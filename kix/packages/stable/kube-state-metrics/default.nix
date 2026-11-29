@@ -119,7 +119,7 @@ in
           collector:
           !(collectorsSince ? ${collector})
           || k8sVersion == null
-          || kix.version.atLeast k8sVersion collectorsSince.${collector} != false;
+          || kix.versionAtLeast k8sVersion collectorsSince.${collector} != false;
 
         # Upstream's default collectors (DefaultResources in
         # pkg/options/resource.go). Move the list with `release`.

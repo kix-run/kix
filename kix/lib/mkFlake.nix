@@ -123,12 +123,7 @@ let
     in
     if ref == null then null else lib.removePrefix "refs/tags/" ref;
 
-  cargoToml = ../../cli/Cargo.toml;
-  libraryVersion =
-    if builtins.pathExists cargoToml then
-      (builtins.fromTOML (builtins.readFile cargoToml)).workspace.package.version
-    else
-      null;
+  libraryVersion = import ./library-version.nix;
 
   # Split a Kix version such as `0.12.3` or `0.12.0-rc.1` into its three
   # numbers and the parts of its pre-release label. Return null for text

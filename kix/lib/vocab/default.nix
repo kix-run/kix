@@ -72,12 +72,16 @@ compose
       message = "kix.options.mail moved to kix.contracts.smtp.options.";
     };
   };
-  # Compare version strings such as a cluster's `k8sVersion`. Both return
-  # null when the version is less precise than the bound. `ofTag` reads the
-  # version a tag names, as `kix.image.version` does for an image.
-  version = {
-    inherit (versions) atLeast atMost ofTag;
-  };
+  # The version of this Kix library, such as "0.10.0-rc.8", or null. A
+  # package shared by clusters on different Kix versions branches on it.
+  version = import ../library-version.nix;
+  # Compare version strings such as a cluster's `k8sVersion` or `version`.
+  # Both return null when the version is less precise than the bound, and
+  # sort a prerelease before its release. `versionOfTag` reads the version a
+  # tag names, as `kix.image.version` does for an image.
+  versionAtLeast = versions.atLeast;
+  versionAtMost = versions.atMost;
+  versionOfTag = versions.ofTag;
   # Map availability levels to replica counts, quorums, and topology spread
   # constraints (`core/availability.nix`). Single-replica workloads set a
   # ceiling of "none" via `availability.max` on the builder call or
