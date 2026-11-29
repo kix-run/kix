@@ -74,17 +74,18 @@
 # `alertmanagerConfig` dependency opens no receiver ports either, since Kix
 # cannot read it; add a `networkPolicy.platformIntents` entry for the pods.
 #
-# Upgrades: v0.35.0 takes over directly from v0.33.1. The operator rolls the
-# StatefulSet one pod at a time, and the new pods read the silences and the
-# notification log the old ones left on their claims. Replicas of the two
-# versions gossip with each other during the roll. Going back works too.
-# Deploying the v0.33.1 package restarts the pods on v0.33.1, which read the
-# files v0.35.0 wrote. Upstream gives no upgrade or downgrade policy beyond
-# the CHANGE entries in its release notes. From v0.34.2 the API sends no CORS
-# headers, so a browser page served from another origin cannot call it.
-# Restore them with `extraSpec.additionalArgs = [ { name =
-# "web.cors.origin"; value = "<origin regex>"; } ]`. From v0.35.0 each
-# event recorder output needs a `name`.
+# Upgrades: v0.35.1 takes over directly from v0.35.0, a patch release that
+# writes the same files. The operator rolls the StatefulSet one pod at a
+# time, and the new pods read the silences and the notification log the old
+# ones left on their claims. Replicas of the two versions gossip with each
+# other during the roll. Going
+# back works too. Deploying the v0.35.0 package restarts the pods on v0.35.0,
+# which read the files v0.35.1 wrote. Upstream gives no upgrade or downgrade
+# policy beyond the CHANGE entries in its release notes. From v0.34.2 the API
+# sends no CORS headers, so a browser page served from another origin cannot
+# call it. Restore them with `extraSpec.additionalArgs = [ { name =
+# "web.cors.origin"; value = "<origin regex>"; } ]`. From v0.35.0 each event
+# recorder output needs a `name`.
 #
 # Escape hatches: `settings` for alertmanager.yaml, `extraSpec` for the
 # Alertmanager resource's spec, and the instance's `partsOverlays`.
@@ -96,7 +97,7 @@
   availability,
 }:
 let
-  release = "v0.35.0";
+  release = "v0.35.1";
   name = scope.instanceName;
   ns = scope.namespaceName;
 
@@ -140,7 +141,7 @@ in
     image = kix.options.image {
       repository = "quay.io/prometheus/alertmanager";
       tag = release;
-      digest = "sha256:5f6e66c01bd610aef6dd671642a52eee775fd3a89bd8788ebada33efaf373d10";
+      digest = "sha256:03d4e362b9948eee910802ddac55f9175b320862a2de1fdef5206c3213875a09";
       pullPolicy = null;
     };
     resources = kix.options.resources {
