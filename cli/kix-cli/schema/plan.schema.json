@@ -1368,6 +1368,10 @@
           },
           "type": "array"
         },
+        "import_marker": {
+          "description": "Whether the object is an import marker: a PackageInstance that an\nolder Kix applied for an object it does not own. Kix no longer\napplies markers, so `kix gc` deletes each one a deploy keeps.",
+          "type": "boolean"
+        },
         "left_behind": {
           "anyOf": [
             {

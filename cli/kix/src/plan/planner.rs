@@ -467,6 +467,11 @@ impl CheckedPlan {
         kinds_leaving(&self.prior.manifests, &self.orphans, added)
     }
 
+    /// Return the orphans that are import markers ([`import_markers`]).
+    pub fn orphan_markers(&self) -> HashSet<ResourceId> {
+        import_markers(&self.prior.manifests, &self.orphans)
+    }
+
     /// Return the package-grouped comparison of the old side with the new build.
     pub fn pkg_diff(&self) -> &PackageDiff {
         &self.pkg_diff
@@ -2023,6 +2028,20 @@ pub async fn keep_held(
         .map_err(|e| PlanError::HeldObjects(Box::new(e)))
 }
 
+/// Return each of `orphans` that `old_manifests` describes as an import
+/// marker. A build no longer applies markers, so a marker on the cluster is
+/// one that an older Kix applied, and `kix gc` or `kix deploy --prune`
+/// deletes it like any other orphan.
+pub fn import_markers(old_manifests: &[Value], orphans: &[ResourceId]) -> HashSet<ResourceId> {
+    let orphans: HashSet<&ResourceId> = orphans.iter().collect();
+    old_manifests
+        .iter()
+        .filter(|m| lifecycle::is_marker(m))
+        .map(ResourceId::from_value)
+        .filter(|rid| orphans.contains(rid))
+        .collect()
+}
+
 /// Return each CustomResourceDefinition that an orphan of `old_manifests`
 /// declares and that no other object of `old_manifests` and none of `added`
 /// declares, with the orphan: the definition itself when it is an orphan,
@@ -2083,6 +2102,31 @@ mod tests {
     use crate::manifest::lifecycle::{PHASE_ACTIVE, PHASE_SUPERSEDED};
     use crate::manifest::types::CLUSTER_SCOPED;
     use serde_json::json;
+
+    /// An orphan is an import marker when its manifest says so, whatever its
+    /// name. A marker that is not an orphan is not listed.
+    #[test]
+    fn import_markers_are_read_from_the_manifests() {
+        let instance = |name: &str, mode: Option<&str>| {
+            let mut m = json!({
+                "apiVersion": keys::API_VERSION,
+                "kind": "PackageInstance",
+                "metadata": { "name": name },
+            });
+            if let Some(mode) = mode {
+                m["metadata"]["annotations"] = json!({ (keys::MODE): mode });
+            }
+            m
+        };
+        let manifests = [
+            instance("database", Some("import")),
+            instance("crd-ref-lookalike", None),
+            instance("staying", Some("import")),
+        ];
+        let orphans: Vec<ResourceId> = manifests[..2].iter().map(ResourceId::from_value).collect();
+        let markers = import_markers(&manifests, &orphans);
+        assert_eq!(markers, HashSet::from([orphans[0].clone()]));
+    }
 
     fn record(cluster: &str, hash: &str) -> Value {
         json!({
