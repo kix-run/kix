@@ -7,12 +7,11 @@ the labels it targets. Every `matchExpressions` entry must be an object that
 sets `key` and sets `operator` to `"In"`, `"NotIn"`, `"Exists"`, or
 `"DoesNotExist"`. Each selector must match its intended pods or `Service`, and
 workloads in the same package instance must not match each other's pods. If a
-`NetworkPolicy` or `PodDisruptionBudget` selects pods that a controller creates
-at runtime, add the `kix.run/operand-of` annotation (`"<group>/<Kind>/<name>"`)
-and name the resource whose controller creates them. That can be an operator's
-custom resource, or a Deployment that starts Jobs or Pods, such as
-`"apps/Deployment/runner"`. A selector over such pods that uses
-`matchExpressions` no longer passes without it. If a
+`NetworkPolicy` or `PodDisruptionBudget` selects pods created at runtime by an
+operator or a controller workload, set its `kix.run/operand-of` annotation to
+`"<group>/<Kind>/<name>"`. Name the custom resource (such as
+`"postgresql.cnpg.io/Cluster/db"`) or workload (such as
+`"apps/Deployment/runner"`) in the same namespace. If a
 `ServiceMonitor` or `VMServiceScrape` targets a `Service` created outside Kix,
 add the `kix.run/monitors-external-service: "true"` annotation.
 

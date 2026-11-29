@@ -811,7 +811,8 @@ in
 
   # Without the annotation, the failure tells the author about it.
   v12f-networkpolicy-runtime-pods-hint =
-    onlyFailure "If a controller creates the pods at runtime, set ${kixKeys.operandOf}"
+    onlyFailure
+      "If an operator or controller creates these pods at runtime, set the ${kixKeys.operandOf} annotation"
       (
         base "a"
         ++ [
@@ -874,14 +875,17 @@ in
     base "a" ++ [ (pdb "a" "lost" { app = "nope"; } { }) ]
   );
 
-  v14b-pdb-operand-of-missing-cr = onlyFailure "but that resource is not in the build" (
-    base "a"
-    ++ [
-      (pdb "a" "am" { "app.kubernetes.io/name" = "alertmanager"; } {
-        metadata.annotations.${kixKeys.operandOf} = "monitoring.coreos.com/Alertmanager/am";
-      })
-    ]
-  );
+  v14b-pdb-operand-of-missing-cr =
+    onlyFailure
+      "sets ${kixKeys.operandOf}=monitoring.coreos.com/Alertmanager/am, but that resource is not in namespace 'a'"
+      (
+        base "a"
+        ++ [
+          (pdb "a" "am" { "app.kubernetes.io/name" = "alertmanager"; } {
+            metadata.annotations.${kixKeys.operandOf} = "monitoring.coreos.com/Alertmanager/am";
+          })
+        ]
+      );
 
   p14-pdb-selects-pod-template = clean (base "a" ++ [ (pdb "a" "web" podLabels { }) ]);
 

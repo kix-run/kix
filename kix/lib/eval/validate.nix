@@ -395,8 +395,8 @@ rec {
           else if operandOf svc != null then
             [
               {
-                message = "Service ${ns}/${svc.metadata.name} sets ${operandOfAnnotation}=${operandOf svc}, but that resource is not in namespace '${ns}' in this build.";
-                fix = "Check the annotation for a typo in the API group, kind, or name, or add the resource in namespace '${ns}'.";
+                message = "Service ${ns}/${svc.metadata.name} sets ${operandOfAnnotation}=${operandOf svc}, but that resource is not in namespace '${ns}' in this build, so Kix stopped the build.";
+                fix = "Check ${operandOfAnnotation} for a typo in the API group, kind, or name, or add the resource in namespace '${ns}'.";
               }
             ]
           else
@@ -672,8 +672,10 @@ rec {
         else
           [
             {
-              message = "NetworkPolicy ${ns}/${np.metadata.name} podSelector ${builtins.toJSON selector} matches no workload pod template in namespace ${ns}.";
-              fix = "Check the selector against the intended workload's pod labels. If a controller creates the pods at runtime, set ${operandOfAnnotation} on the NetworkPolicy to \"<group>/<Kind>/<name>\" of the resource whose controller creates them, for example \"apps/Deployment/runner\" or \"postgresql.cnpg.io/Cluster/db\".";
+              message = "NetworkPolicy ${ns}/${np.metadata.name} podSelector ${builtins.toJSON selector} matches no workload pod template in namespace '${ns}', so Kix stopped the build.";
+              fix =
+                "Update spec.podSelector to match the target workload's pod labels."
+                + "\nIf an operator or controller creates these pods at runtime, set the ${operandOfAnnotation} annotation to \"<group>/<Kind>/<name>\" of the custom resource or controller workload in namespace '${ns}' (such as \"postgresql.cnpg.io/Cluster/db\" or \"apps/Deployment/runner\"). In a package, you can also build the policy with kix.operandPolicy.";
             }
           ]
       ) (builtins.filter (r: r.kind == "NetworkPolicy" && !(isDerivedPolicy r)) resources);
@@ -752,7 +754,10 @@ rec {
           ]
         else if decl != null then
           [
-            "PodDisruptionBudget ${ns}/${pdb.metadata.name} declares ${operandOfAnnotation}=${decl} but that resource is not in the build in namespace ${ns}. Check the annotation and include the referenced resource"
+            {
+              message = "PodDisruptionBudget ${ns}/${pdb.metadata.name} sets ${operandOfAnnotation}=${decl}, but that resource is not in namespace '${ns}' in this build, so Kix stopped the build.";
+              fix = "Check ${operandOfAnnotation} for a typo in the API group, kind, or name, or add the resource in namespace '${ns}'.";
+            }
           ]
         else
           [
