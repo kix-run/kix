@@ -113,9 +113,13 @@ jobs:
           fail() { echo "::error::$1"; exit 1; }
           [[ "$PACKAGE" =~ ^[a-z0-9][a-z0-9.-]*$ ]] || fail "package '$PACKAGE' is not a lowercase name"
           read -ra newer <<<"$NEWER"
-          for v in "$PINNED" "$TARGET" "$TAG" "${newer[@]}"; do
-            [[ "$v" =~ ^[A-Za-z0-9][A-Za-z0-9._+@-]*$ ]] || fail "'$v' is not a version or tag"
+          for v in "$PINNED" "$TARGET" "${newer[@]}"; do
+            [[ "$v" =~ ^[A-Za-z0-9][A-Za-z0-9._+@-]*$ ]] || fail "'$v' is not a version"
           done
+          # A tag may have a path prefix, such as `operator/v1.2.3`, but no
+          # empty or `..` part.
+          [[ "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._+@-]*(/[A-Za-z0-9][A-Za-z0-9._+@-]*)*$ && "$TAG" != *..* ]] \
+            || fail "'$TAG' is not a tag"
           [[ "$GIT_URL" =~ ^https://[A-Za-z0-9.-]+/[A-Za-z0-9._/-]+$ ]] || fail "'$GIT_URL' is not an https git URL"
           [[ "$MINUTES" =~ ^[0-9]+$ && "$MINUTES" -ge 10 && "$MINUTES" -le 120 ]] || fail "minutes must be 10 to 120"
           for d in $DIRS; do
@@ -511,10 +515,12 @@ jobs:
     needs: [agent, verify, publish]
     # A failed or stalled run with a smaller model gets one more try with
     # Opus. A run that ended with an outcome other than "upgraded" is not a
-    # failure, and a failure while publishing is not the agent's.
+    # failure, and a failure while publishing is not the agent's. A run that
+    # failed before it chose a model has no model output and is not retried,
+    # since the retry would fail the same way.
     if: >-
       always()
-      && needs.agent.outputs.model != 'opus'
+      && (needs.agent.outputs.model == 'haiku' || needs.agent.outputs.model == 'sonnet')
       && (needs.agent.result == 'failure'
           || needs.agent.outputs.outcome == 'invalid'
           || needs.verify.result == 'failure')

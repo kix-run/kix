@@ -199,7 +199,7 @@ jobs:
         if: needs.build.result == 'success'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          BATCH: ${{ fromJSON(needs.list.outputs.plan).batch }}
+          BATCH: ${{ fromJSON(needs.list.outputs.plan).batch || '' }}
         run: |
           applied="$RUNNER_TEMP/in/applied.json"
           if [ "$(jq length "$applied")" -eq 0 ]; then
@@ -244,7 +244,7 @@ jobs:
             echo "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
           } > "$RUNNER_TEMP/body.md"
           title="Package bumps: $names"
-          if [ "$BATCH" != null ]; then
+          if [ -n "$BATCH" ]; then
             jq -n --arg title "$title" --rawfile body "$RUNNER_TEMP/body.md" '{title: $title, body: $body}' \
               | api PATCH "pulls/$BATCH" > /dev/null
             echo "Updated #$BATCH"
