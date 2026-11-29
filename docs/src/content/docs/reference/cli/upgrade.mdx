@@ -398,7 +398,7 @@ moved by hand gets no refusal. Commit `kix-upgrade.json` with the upgrade.
 | `sensitiveChanges` | How many changed objects are sensitive. |
 | `cliHits` | Each project line that uses a changed command or flag: `text`, `file`, `line`. |
 | `before` | The directory of the builds made with the version the upgrade started from. |
-| `packageIdsInUse` | Built-in package IDs (such as `harbor` or `experimental/coredns`) installed by the upgraded clusters, read from `spec.package` on each `PackageInstance` in the `from` and `to` builds. Written when the upgrade finishes; Kix itself does not read this field. Omitted while the upgrade is unfinished, or when either build records no built-in package IDs (such as builds from Kix 0.10.0-rc.4 and older, or projects that install no built-in packages). |
+| `packageIdsInUse` | Built-in package IDs (such as `harbor` or `experimental/coredns`) installed by the upgraded clusters, read from `spec.package` on each `PackageInstance` in the `from` and `to` builds. Written when the upgrade finishes; Kix itself does not read this field. Omitted while the upgrade is unfinished, when either build cannot be read, or when either build records no built-in package IDs (such as builds from Kix 0.10.0-rc.4 and older, or projects that install no built-in packages). |
 
 Programs that read the file must skip fields they do not know.
 

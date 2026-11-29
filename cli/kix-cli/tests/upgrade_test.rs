@@ -971,6 +971,35 @@ fn a_build_that_names_no_package_leaves_the_packages_unknown() {
 }
 
 #[test]
+fn an_acknowledgement_given_while_stopped_survives_the_finish() {
+    let s = Setup::new();
+    s.releases(vec![
+        data_record("move-db-data", "db"),
+        data_record("move-registry-data", "harbor"),
+    ]);
+    s.write("fake/fail-9.2.1", "");
+    s.write("fake/fail-9.3.0", "");
+    let (code, out) = s.upgrade(&[]);
+    assert_eq!(code, 1, "{out}");
+    let (code, out) = s.upgrade(&["--acknowledge", "move-db-data", "move-registry-data"]);
+    assert_eq!(code, 0, "{out}");
+
+    std::fs::remove_file(s.project.join("fake/fail-9.2.1")).unwrap();
+    std::fs::remove_file(s.project.join("fake/fail-9.3.0")).unwrap();
+    let (code, out) = s.upgrade(&[]);
+    assert_eq!(code, 3, "{out}");
+    assert!(!out.contains("--acknowledge"), "{out}");
+    // `harbor` is not installed, so its change and acknowledgement go.
+    assert_eq!(data_changes(&s), ["move-db-data"]);
+    assert_eq!(
+        s.state()["acknowledged"],
+        serde_json::json!(["move-db-data"])
+    );
+    let (_, out) = deploy(&s);
+    assert!(out.contains("Building cluster 'east'"), "{out}");
+}
+
+#[test]
 fn a_resume_reads_the_packages_from_the_builds() {
     let s = Setup::new();
     s.releases(vec![

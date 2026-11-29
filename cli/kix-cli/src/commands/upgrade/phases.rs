@@ -199,8 +199,10 @@ impl Run {
             .filter(|v| *v < failing)
             .max()
             .unwrap_or(&route.from);
-        // The marks name the packages the clusters install now. The failed
-        // step built only some clusters, so its ids are not complete.
+        // Mark only the notes that name a package in `before/`, since the
+        // failed step built only some clusters. A note that names a package
+        // by the id it graduates to is not marked. Every error record is
+        // printed either way.
         let marks = packages_in_use(&[self.work.join("before")]);
         let matching: Vec<Applying> = plan::applying(
             &route.records,

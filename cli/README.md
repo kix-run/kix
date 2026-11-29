@@ -606,7 +606,8 @@ alone and changes no decision.
   acknowledgements, and `requested` (the first run's
   `--to`, or `latest`, used when the resume passes none) come from the
   file, and the target and any required stop are worked out again. The
-  packages in use are read from the cached builds, never from
+  packages in use are read when the upgrade finishes, from the cached
+  `before/` build and the goal's new build, never from
   `packageIdsInUse`. A
   state that Kix 0.10.0-rc.4 or older wrote has no `requested`, and its
   resume without `--to` is `ResumeNeedsTo`. A resume refuses a
