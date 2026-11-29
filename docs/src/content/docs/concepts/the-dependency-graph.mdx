@@ -1,18 +1,11 @@
 ---
 title: "The dependency graph"
-description: "When one Kubernetes resource references another in Kix, that reference automatically records a dependency for deploy ordering and network policy."
+description: "Reference one resource from another in Kix to record rollout order and network policy rules in a single dependency graph."
 ---
 
 import Video from '/src/components/Video.astro';
 
-In most Kubernetes setups, YAML files know nothing about each other. If a Deployment reads a ConfigMap or dials a database Service, you have to remember to configure deploy ordering, readiness waits, and network policies in separate places. In Kix, referencing another resource's output automatically records that relationship in a cluster-wide dependency graph, and Kix uses that single graph to order deployments and generate firewall rules.
-
-:::note[Helpful background]
-- [01. Orientation: what Kix is and why it exists](/docs/tutorials/01-orientation/): A quick introduction to what Kix compiles and how a cluster project is organized.
-- [08. Basic dependency resolution and namespace boundaries](/docs/tutorials/08-basic-dependency-resolution-and-namespace-boundaries/): A hands-on walkthrough of wiring two packages together in a local cluster.
-- [Resources and `out`](/docs/reference/resources-and-out/): Reference tables for the `.out` attributes that every Kix resource exposes.
-- [Nix string context](https://nix.dev/manual/nix/latest/language/string-context.html): How Nix tracks hidden store-path references inside ordinary strings.
-:::
+In plain Kubernetes YAML, files know nothing about each other. When a web Deployment mounts a ConfigMap and connects to a database Service, nothing in those files tells your deploy tool what order to apply them in or which ports to open between them. In Kix, reading an output value from another resource records that relationship in a cluster-wide dependency graph, which drives both rollout order and generated network policies.
 
 <Video
   title="The dependency graph"
@@ -22,79 +15,28 @@ In most Kubernetes setups, YAML files know nothing about each other. If a Deploy
   captions="https://media.kix.run/videos/explanation-dependency-graph/v3/captions.en.vtt"
 />
 
-## How output references become dependency edges
+## Turning references into relationships
 
-Kix does not ask you to maintain a separate `dependsOn` list for ordinary resource references. Instead, it uses Nix string context to discover dependencies from the values you actually use.
+You rarely need to maintain separate dependency lists in Kix. Kix discovers dependencies directly from the values that pass between resources during compilation.
 
-When a package builds a resource with `scope.mkResource` or `scope.mkDeployment`, Kix serializes the manifest to JSON and writes it to a content-addressed file in Kix's local store. The file path includes a hash of the manifest's contents. Kix then builds the resource's public `out` attributes (`out.name`, `out.fqdn`, `out.selector`, `out.url`, and any custom `outputs`) and attaches the resource's store path to each string's hidden context.
+Each built Kubernetes resource exposes output strings such as its name, internal DNS hostname, or URL. Kix attaches a hidden reference to that resource onto each output string while rendering ordinary text into your final YAML. When a gateway ConfigMap or Deployment reads a backend Service's hostname output, the manifest gets the normal DNS string and Kix records that the gateway depends on the backend Service. Because the value and the dependency travel together, you cannot read another resource's output and forget to wire the dependency. If someone writes a hardcoded cluster hostname string instead, Kix's scorecard rules flag the untracked literal before deployment.
 
-When another resource reads one of those `out` values, the rendered string looks like an ordinary Kubernetes value, such as `"backend.app.svc.cluster.local"`, while carrying the hidden store-path reference alongside it:
-
-```nix
-# Inside the gateway package:
-proxy_pass = "http://${backend.out.fqdn}:${toString backend.out.port}/";
-```
-
-When Kix seals the consuming resource, `scope.mkResource` inspects the string context of the serialized JSON (`builtins.getContext`), extracts every referenced resource hash, and stamps those hashes into the `kix.run/depends-on` annotation. Because the value and the dependency travel together on the same string, you cannot read `backend.out.fqdn` and forget to declare the dependency. Conversely, typing a literal string like `"backend.app.svc.cluster.local"` carries no context and records no dependency, which is why Kix provides scorecard rules and cross-resource checks to catch untracked literals.
-
-String context carries two distinct kinds of tokens:
-
-- **Identity paths** identify the upstream resource in Kix's local store. Every `out` attribute carries an identity path, which tells Kix that the consumer was computed from the provider and must be deployed after it.
-- **Endpoint facts** attach to address-shaped attributes such as `out.fqdn` and `out.url`. An endpoint fact records the target Service's namespace, pod selector, and ports. Non-workload resources such as ConfigMaps conduct endpoint facts onward when mounted, and workloads terminate them. This lets Kix distinguish between a workload that merely names a resource and a workload that dials a Service over the network.
-
-Sometimes one resource must be applied before another even though no string value flows between their manifests. A CustomResourceDefinition must be established before any custom resource of its kind is applied, and a network policy must be in place before the pod it governs starts. For those cases, builders accept `requires` (hard ordering dependencies that must be ready first) and `extraDeps` (additional ordering hints). Kix folds both into `kix.run/depends-on` before sealing the resource.
-
-For RBAC bindings, Kix adds this ordering automatically without `requires`. A `RoleBinding` or `ClusterRoleBinding` names its `ServiceAccount` in `subjects`, so the binding depends on the `ServiceAccount`, while the workload's pod spec names only the `ServiceAccount` and never the binding. When Kix builds the dependency graph, it makes every workload depend on each `RoleBinding` and `ClusterRoleBinding` whose `subjects` include the workload's `ServiceAccount` (`default` when the pod spec sets none), unless the binding already depends on the workload. `kix deploy` applies those bindings before the workload, and pruning deletes them after the workload. When you prune custom resources and their operator together, the operator keeps its permissions until it finishes removing finalizers.
-
-For network policies, Kix adds the same ordering automatically. Every workload (except pods with `hostNetwork: true`) depends on each `NetworkPolicy`, `CiliumNetworkPolicy`, and `CiliumClusterwideNetworkPolicy` whose selector matches its pods, unless the policy already depends on the workload. `kix deploy` applies matching policies before the workload, and pruning deletes them after the workload. See [Network policy](/docs/concepts/network-policy/#default-deny-baseline-and-paired-rules).
-
-Kix also orders admission webhook deletions automatically. During pruning and garbage collection, Kix deletes each `ValidatingWebhookConfiguration` and `MutatingWebhookConfiguration` before any `Service` in the build referenced in `clientConfig.service` (unless that `Service` already depends on the webhook configuration). This keeps the API server from sending requests to a webhook after its `Service` is removed. Kix does not enforce this order when applying resources, because a webhook configuration often must exist before the pods behind its `Service` can start (for example, when a controller writes the webhook's certificate into the configuration).
-
-:::note[Reference]
-See [Resources and `out`](/docs/reference/resources-and-out/) for the attributes exposed on `out` and how `requires` and `extraDeps` affect resource sealing.
-:::
+That metadata also distinguishes naming a resource from connecting to it over the network. Reading a ConfigMap or ServiceAccount name orders the pod after that object without opening any ports. Reading a Service's hostname or URL carries endpoint metadata, even through an intermediate ConfigMap or Secret, so Kix knows which pod labels and ports need a firewall rule when network policies are enabled. Kix also orders RBAC role bindings and network policies automatically: it applies them before the pods they govern and deletes them only after those pods finish shutting down.
 
 ## Dependency resolution and explicit deps
 
-Within a single package, resources reference siblings through the `self` fixpoint (`self.configmap.out.name`). Across packages, a package declares what it needs by naming arguments on its `build` function:
+Each package declares the other services it requires or can optionally use, such as a PostgreSQL database or a Redis cache. Before building manifests, Kix matches those inputs against the cluster's instances in a fixed priority order.
 
-```nix
-build = { self, config, database, redis ? null, ... }: {
-  # database is required; redis is optional
-};
-```
+First, an explicit link in your cluster file always wins. Second, Kix looks in the application's own namespace for a matching service. Keeping automatic matching inside the namespace prevents teams in separate namespaces from binding to each other's databases by accident, and if two services in the same namespace match, Kix stops and asks you to choose one.
 
-Kix inspects the `build` function arguments before building any resources and resolves each non-system argument against the cluster's instances. The resolver acts like a linker with a strict priority ladder:
-
-1. **Explicit wiring (`deps.<arg>`):** If the consuming instance sets `deps.database = ref.data.postgres`, Kix binds the argument directly to that target instance.
-2. **Same-namespace match:** Otherwise, Kix looks in the consumer's own namespace for an instance whose name, `aliases`, or package `meta.defaultAliases` (or claimed `meta.roles`) matches the argument name. If two candidates in the same namespace match, evaluation fails with an ambiguity error.
-3. **Cluster-wide match:** If nothing matches in the same namespace, Kix looks across all other namespaces for candidates whose package serves the whole cluster: it sets `meta.scope = "cluster"`, claims a role in `meta.roles`, or declares `meta.conflictsWith` on a `cluster:` key. Stand-ins made with `kix.mkImport` serve the whole cluster unless they set `scope = "namespace"`. An instance that Kix created from `availablePackages` or enabled via `optional = true` to satisfy a dependency also counts, because the cluster definition chose where it lives. If exactly one such candidate matches, Kix binds it. If several match, evaluation fails and lists a `deps` line for each. An instance whose package does none of these is used from another namespace only through step 1; when it is the only match for a required argument, evaluation fails and the error prints the `deps` line to add. `meta.scope = "namespace"` (or `scope = "namespace"` on an import) goes further: the instance is never used from another namespace, not even with `ref`.
-4. **Auto-instantiation (`availablePackages`):** When a required argument has no matching instance, Kix checks `availablePackages`. If one catalog entry matches the name, Kix creates an instance in the entry's `namespace`, in `autoNamespace`, or in the consumer's namespace. A package that runs once per cluster, such as an operator, needs its own namespace. Unless `autoNamespace` or `namespace` on its catalog entry is set, evaluation fails. When Kix creates one instance from `availablePackages` or enables an `optional = true` instance for a dependency, consumers in other namespaces can bind to it too.
-5. **Default or error:** If no candidate is found and the argument has a Nix default (`? null`), Kix leaves it unbound so the package receives `null`. When an instance in another namespace answers the name but does not serve the whole cluster, Kix also prints a warning with the `deps` line that would bind it. If the argument is required, evaluation fails with a missing-dependency diagnostic.
-
-At every step of the ladder, managed instances take precedence over external imports (`kix.mkImport`). This allows cluster flavors to provide fallback imports for platform services like DNS or storage classes that are automatically shadowed as soon as the cluster installs a managed package for the same role.
-
-Imports and managed packages differ in their default scope. A managed package with `meta.scope` unset is used from another namespace only through `ref`. An import is used from every namespace unless it sets `scope = "namespace"`, because an environment-provided service is normally shared. This includes imported Secrets and the service grants created by `kix.interface`. When several imports answer the same name from different namespaces, name the one you mean with `ref`.
-
-Explicit `deps` wiring with `ref.<namespace>.<instance>` is the right tool whenever a cluster runs multiple providers of the same kind (such as two database clusters or public and internal ingress controllers) or when you want cross-namespace dependencies to stay visible at the call site in `cluster.nix`. A `ref` pointer goes through the same validation as automatic resolution: it activates optional instances, enforces `meta.scope` and `meta.compatibleWith` version bounds, and forwards any dependency config injections declared by the consumer. See [Dependency injection](/docs/concepts/dependency-injection/) for how connected packages configure each other in both directions.
-
-:::tip[Use it in a task]
-See [Wire cross-namespace dependencies explicitly](/docs/how-to/debug-dependency-wiring/wire-cross-namespace-dependencies-explicitly/) and [Debug a missing dependency](/docs/how-to/debug-dependency-wiring/debug-a-missing-dependency/) for practical wiring workflows.
-:::
+Third, if nothing matches in the same namespace, Kix checks the rest of the cluster for services marked as cluster-wide, such as an ingress controller, certificate manager, or imported cloud service. Fourth, if a required input is still missing and the cluster offers a package catalog for on-demand creation, Kix adds a stable instance automatically; otherwise, optional inputs stay empty and missing required inputs fail the build with a suggested fix. At every step, Kix-managed instances take precedence over fallback platform imports, so you can replace a built-in default later without editing consuming applications.
 
 ## DAG-driven deployment scheduler
 
-At the top of a compiled cluster sits a single `Activation` custom resource. The `Activation` references every `PackageInstance` marker, and each `PackageInstance` references its package's root resource and transitively reachable manifests. Together with the `kix.run/depends-on` annotations on each manifest, this forms a complete directed acyclic graph (DAG) of the cluster.
+Once compilation finishes, Kix links every resource and dependency into a directed acyclic graph.
 
-When you run `kix deploy` (or when `kix-operator` reconciles an `Activation` in the cluster), Kix does not apply files in alphabetical order or sleep between numbered waves. Instead, it runs a graph-streaming scheduler over the DAG:
+During deployment, Kix streams updates across that graph in parallel. It applies a resource as soon as all of its upstream dependencies are ready, so a stateless web service never waits behind an unrelated database rollout in another namespace.
 
-- **Predecessor gating:** A resource becomes eligible for server-side apply at the exact moment every resource in its `kix.run/depends-on` set reaches `Ready`. Independent branches of the graph deploy in parallel without waiting for unrelated slow resources in the same tier.
-- **Structured readiness gates:** Applying an object to the API server is separate from waiting for it to work. For Deployments, StatefulSets, DaemonSets, and Jobs, the scheduler watches pod rollout and completion conditions. For custom resources whose operators report health on custom status fields, packages attach a `kix.run/readiness` rule on the CRD handle so the scheduler waits for the operator's actual readiness condition before unblocking downstream dependents.
-- **CRD and import barriers:** Custom resources automatically depend on their CRD (or a `scope.mkCRDRef` marker). During deployment, Kix waits until the CRD reports `Established=True` and serves the required API versions before applying any custom resource of that kind. For external resources declared via `kix.mkImport` or `scope.mkSecretRef`, Kix polls until the target object (and any required Secret keys) exists in the cluster before unblocking consumers. Kix does not write these markers to the cluster.
-- **Post-deploy health checks:** Packages can attach `postHooks` (such as a `kix.healthCheck` probe Job or database migration Job) that depend on the package's primary workload. These jobs run after the workload is ready and gate completion of the `PackageInstance` node.
+Applying an object to the API server is separate from marking it ready. Before starting downstream workloads, Kix waits for pod rollouts to complete, waits for custom resource definitions to report established, checks that external Secrets and imported Services exist on the cluster, and waits for operator health conditions and post-deploy migration jobs to succeed.
 
-Because the deployment scheduler follows the exact same dependencies that resource references created during evaluation, any dependency expressed through `out` is respected during rollout.
-
-:::note[Reference]
-See [Instances and composition](/docs/reference/instances-and-composition/) for `ref` and `availablePackages`, and [Annotations, CRDs, and receipts](/docs/reference/annotations-crds-and-receipts/) for the `Activation` and `PackageInstance` schemas.
-:::
+Next, read [Dependency contracts](/docs/concepts/dependency-contracts/) to see how shared service interfaces decouple applications from specific operators and cloud services. For wiring fields and graph inspection commands, see [Instances and composition](/docs/reference/instances-and-composition/) and [Visualize the dependency graph](/docs/how-to/debug-dependency-wiring/visualize-the-dependency-graph-with-kix-graph/).

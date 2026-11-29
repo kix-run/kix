@@ -64,7 +64,7 @@ Five build-only annotations describe a Kix cluster's dependency graph and packag
 Earlier versions of Kix wrote seven annotations onto deployed objects. Kix no
 longer writes any of them, and the first deploy after upgrading removes them
 from each object (see
-[The first deploy after upgrading](/docs/concepts/server-side-apply-and-drift/#the-first-deploy-after-upgrading)).
+[The first deploy after upgrading](#the-first-deploy-after-upgrading)).
 Built manifests still carry the five graph annotations described in
 [Build identity and live ownership annotations](#build-identity-and-live-ownership-annotations).
 
@@ -77,11 +77,28 @@ Built manifests still carry the five graph annotations described in
 | `kix.run/package`, `kix.run/package-namespace` | The owning package instance. | `spec.slot` on the revision that lists the object. |
 | `kix.run/lifecycle` | The package's `meta.lifecycle`. | `spec.slot.lifecycle` on the instance's revision. |
 
-If another Kix cluster on an earlier version also deploys a shared object, Kix
-keeps every retired annotation on that object until the other cluster upgrades,
-because the earlier version reads `kix.run/activations` before deleting orphans
-and `kix.run/applied-hash` to find drift. Meanwhile, Kix appends its own
-deployment record hash to `kix.run/activations`.
+### The first deploy after upgrading
+
+On the first deploy after upgrading from an earlier version that tracked state in object annotations, Kix migrates that cluster's deployment records to revisions in two steps:
+
+1. **Convert deployment records.** Under the deploy lock and before changing any workload object, Kix creates `PackageInstanceRevision` objects for the active deployment record and any `Failed` or `Partial` records. For each record, Kix finds the objects from `status.packageIndex` (or by listing live objects whose `kix.run/activations` annotation names the record) and copies each object's dependencies and package lifecycle from its annotations into the new revisions. When an object keeps the same `kix.run/identity-hash` in the new build and its live fields still match `kix.run/applied-hash`, Kix computes and stores the new applied hash so the deploy skips reapplying it; otherwise, Kix reapplies the object once. If the active record lists earlier builds in `status.orphansKeptFrom`, Kix also writes a kept-orphans revision from live objects naming those builds, then links the revisions onto each deployment record in a single update.
+2. **Update object metadata.** On each object, Kix renames the `kix` entry in `metadata.managedFields` to `kix/<cluster>` and removes the seven retired annotations. Kix updates changed objects right before applying them so Kubernetes does not report a conflict against the old `kix` manager, and updates unchanged objects afterward. `kix plan` reports the count on an `Upgrade:` line. Controllers that copy object annotations onto Pod templates may roll those Pods once; later deploys touch only objects whose own manifest changes.
+
+Kix treats import-marker `PackageInstance` objects written by earlier versions as removed resources: deploying without `--prune` keeps them on the kept-orphans list, and `kix deploy --prune` or `kix gc` deletes them. The Kix operator (during deploys and drift repair) and `kix deploy --only` run the same record conversion.
+
+If every deployment record already includes object names in `status.packageIndex` and has no kept orphans, conversion does not list cluster resources. Kix 0.9 and earlier omitted object names from `status.packageIndex` (or wrote no index). To convert those records or kept orphans, Kix lists every object labeled `app.kubernetes.io/managed-by=kix` across all resource kinds on the cluster. If your Kubernetes account lacks cluster-wide `list` permission on any resource kind, `kix plan`, `kix deploy`, and the operator stop with `[K9558]` and name the missing kinds instead of missing objects in other namespaces. Grant cluster-wide `list` on those kinds for this first deploy, or run that deploy once with an account that has it.
+
+When a deployment record has no package index, Kix puts all of its objects into one `PackageInstanceRevision`. If that revision exceeds the Kubernetes object size limit, Kix stops and tells you to deploy once with Kix 0.9 (which writes a package index), then upgrade Kix and redeploy.
+
+Record conversion leaves live workload objects untouched and links revisions onto each record in one write, so an interrupted deploy keeps deployment records consistent. Objects whose metadata was not yet updated keep their old annotations until the next deploy finishes updating them. If an earlier version of Kix deploys afterward, it writes the retired annotations again, and the next deploy on this version converts that new record.
+
+### Kix clusters on two versions of Kix
+
+A repository can pin Kix clusters to [different versions of Kix](/docs/how-to/start-and-inspect/hold-clusters-on-different-kix-versions/). Versions without revisions read `kix.run/activations` before pruning shared objects, so removing that annotation early could let the older version delete an object still in use.
+
+While another Kix cluster on the same Kubernetes cluster still uses annotation-based records, Kix keeps the `kix` entry in `metadata.managedFields` and all seven retired annotations on any shared object, and appends its own deployment record hash to `kix.run/activations`. Server-Side Apply adds `kix/<cluster>` alongside `kix` without taking field ownership from `kix`; if either cluster sets a shared field to a different value, Kubernetes rejects the apply with a field ownership conflict naming `kix`.
+
+Updating `kix.run/activations` on a shared object is best-effort and does not stop the deploy if the write fails. Once the last sharing Kix cluster upgrades and deploys with revisions, its deploy removes the retired annotations and the `kix` field-manager entry from those shared objects.
 
 ### Field manager
 

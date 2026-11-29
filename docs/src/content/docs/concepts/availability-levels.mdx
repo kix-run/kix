@@ -1,18 +1,11 @@
 ---
 title: "Availability levels"
-description: "Set a single availability target on a cluster and let Kix configure replica counts, pod placement across nodes and zones, and disruption budgets."
+description: "Set one availability target on a cluster and let Kix configure replica counts, pod placement across nodes and zones, and disruption budgets."
 ---
 
 import Video from '/src/components/Video.astro';
 
-When you move a Kubernetes cluster from a single-node laptop environment to a multi-zone cloud environment, you normally have to revisit every Deployment and StatefulSet to bump replica counts, add pod anti-affinity rules, and create PodDisruptionBudgets. In Kix, you declare the failure scope your cluster needs (`none`, `pod`, `node`, or `zone`) in one place, and Kix works with each package to configure replicas, placement constraints, and disruption budgets automatically.
-
-:::note[Helpful background]
-- [Set the cluster availability level](/docs/how-to/platform-capabilities/set-the-cluster-availability-level/): A quick guide to setting `cluster.availability.default` on a cluster and inspecting the generated resources.
-- [Map the availability level in a package](/docs/how-to/author-packages-and-clusters/map-the-availability-level-in-a-package/): How package authors translate an availability level into replica counts.
-- [Pod Topology Spread Constraints](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/): How Kubernetes spreads pods across nodes and availability zones.
-- [PodDisruptionBudgets](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/): How Kubernetes limits voluntary evictions during node drains and upgrades.
-:::
+Moving a Kubernetes stack from a single-node laptop cluster to a multi-zone cloud cluster usually means editing every Deployment and StatefulSet to raise replica counts, add pod anti-affinity rules, and create disruption budgets. In Kix, you set the failure scope your cluster must survive in one place, and Kix works with each package to configure replicas, placement constraints, and disruption budgets.
 
 <Video
   title="Availability levels"
@@ -22,58 +15,31 @@ When you move a Kubernetes cluster from a single-node laptop environment to a mu
   captions="https://media.kix.run/videos/explanation-availability-levels/v3/captions.en.vtt"
 />
 
-## One setting, four failure scopes
+## Declaring the failure your cluster must survive
 
-Rather than asking a cluster operator to know the replica flags of every package in the cluster, Kix defines four availability levels based on what kind of failure the cluster must survive without downtime:
+Kix defines four availability levels based on the outage your services must survive without downtime:
 
-| Level | What the service must survive |
-| --- | --- |
-| `none` | Nothing guaranteed; a pod crash or rolling update may cause brief downtime. |
-| `pod` | Losing a single pod, or replacing pods during a rolling update, must not cause downtime. |
-| `node` | Losing an entire Kubernetes worker node must not cause downtime. |
-| `zone` | Losing an entire cloud availability zone must not cause downtime. |
+- **none:** Used on single-node laptop clusters or preview environments; pod restarts or rolling updates may cause brief downtime.
+- **pod:** Losing one pod or rolling out a new image keeps services online.
+- **node:** Losing an entire worker node keeps services running on remaining nodes.
+- **zone:** Losing an entire cloud availability zone leaves surviving zones serving traffic.
 
-The cluster's declared hardware capabilities establish the read-only `cluster.availability.substrate` option, which records the highest level the underlying nodes can support and provides the default for `cluster.availability.default`. Each package then translates the active level into its own replica and quorum counts, and Kix adds the matching placement rules and PodDisruptionBudgets.
+Your cluster's hardware capabilities set a default level matching what the nodes support. You can set one target for the whole cluster and override individual package instances when a workload needs a higher or lower level.
 
-## One requirement, several compiled decisions
+## Translating one target across different architectures
 
-Different kinds of software need different numbers of replicas to survive the same failure. A stateless HTTP server only needs 2 replicas to survive a pod, node, or zone outage, as long as those 2 pods sit in different failure domains. A Raft or Paxos quorum store needs at least 3 members so it can lose one member and still keep a majority. A legacy controller that does not support leader election may only be able to run 1 replica no matter what the cluster asks for.
+Different programs need different replica counts to survive the same failure. A stateless HTTP API needs two replicas to survive a node or zone outage, provided those two pods run on separate nodes or zones. A Raft or Paxos quorum store needs at least three members so one member can fail without losing quorum. A controller without leader election can safely run only one active replica.
 
-Kix splits this decision cleanly between the package author and the cluster operator:
+Kix splits that decision between the package and the cluster. Each package author maps the four availability levels to the right replica or quorum counts for that software, while you set the cluster's availability level without configuring each package's scaling options separately.
 
-- **The package author** knows the software's architecture and uses `kix.availability.pick availability { ... }` to map `none`, `pod`, `node`, and `zone` to appropriate replica counts.
-- **The cluster operator** sets `cluster.availability.default` on the cluster (or overrides `availability` on a specific instance) without needing to memorize each package's internal options.
+Whenever a Deployment or StatefulSet resolves to more than one replica at an availability level above **none**, Kix adds the matching Kubernetes scheduling and eviction rules. It spreads pods evenly across worker nodes and availability zones, requires strict separation on the failure domain your level demands while keeping best-effort spread on wider domains, and creates a PodDisruptionBudget so node drains and cluster upgrades cannot evict too many pods at once.
 
-Whenever a Deployment or StatefulSet resolves to more than one replica under an availability level above `none`, Kix automatically derives:
+## Checking against hardware capabilities and ceilings
 
-- `topologySpreadConstraints` across the cluster's failure-domain labels (`kubernetes.io/hostname` and `topology.kubernetes.io/zone`);
-- hard placement (`DoNotSchedule`) on the domain required by the chosen level, and best-effort placement (`ScheduleAnyway`) on the remaining domains;
-- a `PodDisruptionBudget` with `maxUnavailable = 1` selecting the workload's pods.
+Running three replicas on a single-node cluster gives no node resilience: if that machine reboots, all three pods stop together. Likewise, requiring zone spread on a cluster with only one availability zone can leave pods stuck pending in the scheduler.
 
-The generated topology spread constraints use `maxSkew = 1`. That balances pods evenly across the available failure domains without requiring the replica count to be an exact multiple of the zone count (for example, 5 replicas across 3 zones settle cleanly as `2/2/1`).
+During local checks, Kix compares the requested availability level against the hardware capabilities declared by your cluster flavor and settings. Requesting **node** or **zone** availability on a confirmed single-node cluster, or requesting **zone** availability when fewer than two zones are declared, fails the build with a clear error. When hardware capabilities are left unset so Kix cannot verify node or zone counts at build time, Kix emits a warning so the assumption stays visible in review.
 
-## Checking against hardware capabilities
+Kix handles scaling limits the same way. When a package (or a single-leader controller inside a multi-component package) declares a maximum availability level, Kix caps that workload at its supported ceiling and warns when the cluster requested a higher level. When a package defines custom pod spread constraints on a workload, Kix skips its generated spread rules and default disruption budget, warning only if a multi-replica workload has no PodDisruptionBudget.
 
-Setting `replicas = 3` on a single-node cluster gives a false sense of security: if the one node goes down, all three pods go down with it. Similarly, adding zone spread constraints on a cluster whose nodes have no `topology.kubernetes.io/zone` labels will either leave pods Pending or pack them onto the same hardware.
-
-Kix checks the requested availability level against `cluster.capabilities.multiNode` and `cluster.capabilities.availabilityZones`:
-
-- A confirmed single-node cluster (`multiNode = false`, such as `kix.flavors.kind`) supports at most `none`.
-- A multi-node cluster without multiple zones supports up to `node`.
-- A multi-node cluster with two or more declared zones supports `zone`.
-
-If you request a level higher than the cluster's substrate and the deciding capabilities are explicitly set (`multiNode = false` or an explicit `availabilityZones` list with fewer than two zones), evaluation fails immediately with a clear error. When the requested level is above the inferred substrate and the substrate is uncertain because a deciding capability is left unset (`null`), Kix emits a warning so you know the substrate guarantees could not be verified at build time.
-
-## Package and workload ceilings
-
-Some programs cannot run multiple active replicas safely. When a package declares `meta.availability.max` (for example, `max = "none"` or `max = "pod"`), Kix caps the resolved availability level for that package at its ceiling and emits a warning when the cluster requested a higher level.
-
-Other packages combine a replicated data plane with a single-replica management component in the same package. For those cases, the individual workload builder (`scope.mkDeployment` or `scope.mkStatefulSet`) can set `availability.max = "none"` on just that workload while the rest of the package honors the full cluster level. Because a `none` ceiling means the workload cannot safely run concurrent copies, Kix rejects a workload that sets `availability.max = "none"` alongside `replicas > 1`.
-
-## Explicit placement takes ownership
-
-When a package explicitly sets its own `topologySpreadConstraints` on a workload, Kix steps back: it neither injects generated spread constraints nor generates a default `PodDisruptionBudget` for that workload. If a multi-replica workload supplies custom placement constraints without shipping a matching `PodDisruptionBudget` in the same instance, Kix emits a warning so voluntary-disruption protection is not forgotten by accident.
-
-:::tip[Use it in a task]
-See [Set the cluster availability level](/docs/how-to/platform-capabilities/set-the-cluster-availability-level/) to configure a cluster and inspect the generated resources, or [Map the availability level in a package](/docs/how-to/author-packages-and-clusters/map-the-availability-level-in-a-package/) to use `kix.availability.pick` in your own packages.
-:::
+Next, read [Network policy](/docs/concepts/network-policy/) to see how Kix derives default-deny namespace isolation and service-to-service rules from the dependency graph. For cluster and package availability options, see [Set the cluster availability level](/docs/how-to/platform-capabilities/set-the-cluster-availability-level/) and [Cluster configuration](/docs/reference/cluster-configuration/).

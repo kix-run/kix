@@ -136,11 +136,12 @@ little or no Nix experience:
   paragraph.** Ease a non-expert into the page in 2 to 4 sentences: explain
   what problem or part of the workflow the page covers and when to reach for
   it before introducing internal vocabulary or code.
-- **Follow the warm-up with a `:::note[Helpful background]` box.** List 3 to 4
-  bullet links to prerequisite material so readers can get up to speed before
-  diving in. Link to Kix Concepts pages, Tutorials, Reference pages, or
-  authoritative external documentation (such as official Kubernetes or Nix
-  docs), with a short description after each link explaining why to read it:
+- **Follow the warm-up on Reference pages with a `:::note[Helpful background]`
+  box (omit on Start and Concepts pages).** Because `Start` and `Concepts` are
+  the first pages newcomers read to understand Kix, never place prerequisite
+  reading lists at the top of `Start` or `Concepts` pages. On `Reference` pages
+  (which jump straight into dense schema tables), list 3 to 4 bullet links to
+  prerequisite material so readers can get up to speed before diving in:
 
   ```md
   :::note[Helpful background]
@@ -178,12 +179,13 @@ Reference pages describe the machinery. Be complete, terse, and easy to scan.
 Do not teach by story. Do not bury defaults, types, flags, or edge cases in
 paragraphs when a table or list is clearer.
 
-Concepts pages (the understanding quadrant, placed right after `Start` so
-engineers working with coding agents can build the mental model first) answer
-how Kix fits together, why it works this way, and what tradeoffs are involved.
-Structure each page as an inverted pyramid: lead with the plain-English model
-and video overview, then cover production details and edge cases below. Do not
-turn them into step-by-step procedures.
+Concepts pages sit right after `Start` because engineers working with AI coding
+agents read `Concepts` first to understand what Kix can do and how to direct
+their agents, while the agents themselves read `Reference` and `How-to`. Keep
+Concepts high-level, calm, and readable in one pass: write flowing paragraphs
+under clear headings, avoid code blocks and inline monospace identifier clutter,
+and leave option names, error codes, and platform edge-case tables to
+`Reference`. Do not turn them into step-by-step procedures.
 
 ## Build on What Came Before
 
@@ -332,18 +334,26 @@ generator over hand-editing pages that will drift.
 
 ## Concepts
 
-Concepts pages should make the system easier to reason about.
+Concepts pages are the primary human entry point for understanding Kix and
+directing AI coding agents.
 
-- Lead with a clear mental model that an engineer directing a coding agent or reviewing a pull request can absorb quickly, then place deeper edge cases below.
-- Start from a real confusion a Kix user will have.
-- Explain tradeoffs and consequences, not just architecture.
-- Compare with familiar Kubernetes/Helm/Kustomize/GitOps ideas where useful.
-- Use diagrams or short examples when they clarify a relationship.
-- Link to reference for exact fields and to tutorials/how-to guides for action.
-- Avoid turning a concept page into a dumping ground for every fact about a topic.
-
-Good conceptual writing makes future tutorials shorter because the reader can
-understand the model first and then jump straight into action.
+- **Assume zero prior Kix reading:** Do not put `Helpful background` reading
+  lists at the top of Concepts pages. Each page should stand on its own in the
+  curated `Core model` -> `Policy, networking, and operations` sequence.
+- **Keep code and syntax out of Concepts:** Avoid `.nix` or YAML code blocks,
+  command blocks, reference tables, error codes, and inline monospace option
+  paths (`scope.mkDeployment`, `cluster.flavor.eks.*`) in paragraphs. Describe
+  ideas in plain Kubernetes and everyday English so readers never wear out on
+  minutiae their coding agent will look up in `Reference`.
+- **Write flowing paragraphs and clear headings throughout:** Favor well-paced,
+  connected paragraphs over fragmented bullet dumps or specification lists.
+- **Explain boundaries and tradeoffs:** Focus on what decisions belong to the
+  human engineer, what Kix derives or checks automatically, and what tradeoffs
+  matter when choosing an approach (such as wrapping a Helm chart versus using
+  a native package).
+- **Point to Reference and How-to at the very end:** Close with one or two
+  sentences linking the next Concept page and naming the `Reference` / `How-to`
+  pages an agent or hands-on reader should consult for exact syntax.
 
 ## Examples and Snippets
 

@@ -1,17 +1,11 @@
 ---
 title: "Server-side apply and drift"
-description: "How Kix shares Kubernetes objects safely with in-cluster controllers, detects out-of-band drift, and keeps deploy inputs committed in Git."
+description: "Co-own live Kubernetes objects with controllers, detect drift on Kix-owned fields, and keep deploy inputs committed in Git."
 ---
 
 import Video from '/src/components/Video.astro';
 
-In a live Kubernetes cluster, your deployment tool is rarely the only thing modifying objects. HorizontalPodAutoscalers adjust `spec.replicas`, operators inject webhook conversion blocks into CRDs, and the Kubernetes API server fills in default values on every pod spec. Kix uses Kubernetes **Server-Side Apply** to track exactly which fields Kix owns, so it can detect real configuration drift without fighting in-cluster controllers or flagging harmless API server defaults.
-
-:::note[Helpful background]
-- [05. The basic graph and deploy loop](/docs/tutorials/05-basic-graph-and-deploy-loop/): See how `kix plan` and `kix deploy` work against a live local cluster.
-- [Annotations, CRDs, and receipts](/docs/reference/annotations-crds-and-receipts/): Reference for `PackageInstanceRevision`, the field manager name, and the `Activation` receipt schema.
-- [Kubernetes Server-Side Apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/): How the Kubernetes API server tracks per-field ownership in `metadata.managedFields`.
-:::
+In a live Kubernetes cluster, your deployment tool is rarely the only writer modifying objects. Autoscalers adjust replica counts during traffic spikes, operators inject webhook certificates into custom resource definitions, and the Kubernetes API server fills in default pod fields. Kix uses Kubernetes **Server-Side Apply** to track ownership field by field, detecting out-of-band changes to Kix-owned fields without overwriting controller updates or flagging API server defaults.
 
 <Video
   title="Server-side apply and drift"
@@ -21,99 +15,25 @@ In a live Kubernetes cluster, your deployment tool is rarely the only thing modi
   captions="https://media.kix.run/videos/explanation-server-side-apply-and-drift/v3/captions.en.vtt"
 />
 
-## Per-field ownership in Server-Side Apply
+## Sharing live objects safely with controllers
 
-When `kix deploy` applies a manifest, it uses Kubernetes Server-Side Apply with the field manager name `kix/<cluster>`, where `<cluster>` is the name of the Kix cluster, such as `kix/production`. Instead of storing a giant "last-applied-configuration" JSON blob in an annotation, the Kubernetes API server records which manager owns each individual field inside `metadata.managedFields`.
+Kix applies manifests with Kubernetes Server-Side Apply under a field manager named after your Kix cluster. The Kubernetes API server records field ownership individually, so Kix can own a Deployment's container image, environment variables, and resource requests while a HorizontalPodAutoscaler owns the replica count on that same Deployment.
 
-Because ownership is tracked per field rather than per object, Kix and an in-cluster controller can safely co-own the same Deployment:
+When two writers try to set the same field, Kubernetes returns a field ownership conflict instead of letting one overwrite the other silently. How you handle a conflict depends on who should own the field:
 
-- Kix can own the Deployment's container image, environment variables, and resource requests.
-- A HorizontalPodAutoscaler can own `spec.replicas` on that same Deployment.
-- Fields that Kix never included in its manifest (such as `status` or API server defaults) stay outside Kix's owned field set.
+- **When Kix should own the field:** If someone edited a Kix-managed field in the cluster with `kubectl`, Kix's plan shows the modified field and field manager, and deploying takes the field back after checking that nothing else changed since the plan ran. When adopting an existing resource into Kix for the first time, passing a one-time conflict-transfer flag hands field ownership to Kix.
+- **When an in-cluster controller should own the field:** For fields such as an autoscaled Deployment's replica count or webhook conversion settings on a custom resource definition, the package cedes ownership of that field path to the controller. Kix sends an initial value when creating the object, omits controller-owned fields on later deploys (including forced ones), and never treats controller updates on those paths as drift.
 
-When Kix tries to change a field that another manager currently owns, the Kubernetes API server returns a **field ownership conflict** instead of silently overwriting the value. That conflict is a useful safety check: it tells you that your Nix manifest and a live controller (or a manual `kubectl edit`) are both trying to control the same setting.
+## Detecting real drift without noisy annotations
 
-## Two ways to resolve an ownership conflict
+Comparing desired YAML against an entire live object produces constant false positives from controller status updates and API server defaults. Kix hashes and compares *only* the live fields owned by its field manager, excluding fields ceded to controllers. Routine cluster updates produce no noise, while out-of-band edits to Kix-owned fields show up immediately, even when checking status from a machine without the source repository.
 
-How you resolve a conflict depends on who *should* control the field going forward:
-
-1. **Kix should own the field:** When someone changes a field that Kix applied (for example with `kubectl edit`), `kix plan` shows the object as changed on the cluster and the next `kix deploy` takes the field back (see [Drift detection](#drift-detection-uses-the-same-ownership-boundary) below). When Kix has never owned the field, such as when you move a resource from Helm to Kix, pass `--force-conflicts` to `kix deploy` once for that transition. A forced Server-Side Apply transfers ownership of the conflicting fields to Kix and writes the values from your build. Avoid leaving `--force-conflicts` enabled on every routine deploy, because it would also steamroll legitimate conflicts from controllers.
-2. **A controller should own the field (`ownership.cede`):** Sometimes a resource must include an initial value when it is first created, even though an in-cluster controller will take over that field afterward (for example, `spec.replicas` on an autoscaled workload, or webhook `spec.conversion` fields on a CRD). In those cases, the package declares the field path under `ownership.cede` on `scope.mkResource`. Kix sends the field when creating the object, and if a later apply conflicts *only* on declared ceded paths, Kix automatically retries without those fields so the controller keeps ownership. Forced applies (including `--force-conflicts`) also omit any ceded field that another manager owns, and Kix never counts a ceded field as drift or takes it back.
-
-Because `ownership.cede` lists the exact field paths a controller may take over, expected controller updates go through cleanly, while any other change to a field Kix applied still shows up as drift.
-
-## Drift detection uses the same ownership boundary
-
-Most diff and drift tools compare your desired YAML against the entire live object returned by the cluster, which creates constant noise whenever controllers update status fields or the API server adds default fields.
-
-Kix compares only the fields that its field manager owns. After each apply, Kix hashes the live fields it owns (excluding fields listed in `ownership.cede`) and records that applied hash in the status of a [`PackageInstanceRevision`](/docs/reference/annotations-crds-and-receipts/#packageinstancerevision), an in-cluster record of the objects one build produces for one package instance. Each applied hash is keyed by a hash of the manifest Kix sent. Live objects carry no deploy-tracking annotations.
-
-Using those two hashes, `kix plan` and `kix deploy` evaluate each object in the build:
-
-1. **The object is missing, its manifest changed in the build, or a field in `ownership.cede` that Kix still owns differs from the build.** Kix applies the manifest from the build. Because ceded fields are excluded from the applied hash, Kix compares any ceded field still owned by its own field-manager entry against the build: while that entry owns the field, nobody else has changed it, so a differing value was written by another build of this Kix cluster. If only a dependency changed and the object's own manifest is unchanged, Kix skips it.
-2. **The manifest is unchanged, but Kix has no recorded applied hash.** Kix reapplies the object and records the hash. This happens once if an earlier deploy stopped after applying the object but before recording its hash, or if a cluster backup restored revisions without their status.
-3. **The recorded applied hash differs from the live fields Kix owns.** Another writer changed a field that Kix applied. `kix plan` marks the object as changed on the cluster and names the modified fields and their current field managers. `kix deploy` reapplies the object with force to take those fields back.
-
-   Before forcing an apply, Kix sends an unforced dry-run apply to see which fields and field managers Kubernetes reports as conflicting (including fields written in a different form in the build, such as a port without a default `protocol` or a Secret key in `stringData`). Kix runs this check during planning and again right before writing, and proceeds only if the conflicting fields, field managers, and live values still match the plan. If anything changed after planning, the deploy stops rather than overwriting an unreviewed edit. If the dry run cannot check conflicts during planning, Kix applies the object without force so any conflict stops the deploy normally. Updates to `status` or to fields other than the conflicting ones do not block the apply, and any field in `ownership.cede` owned by another manager is omitted so that manager keeps it.
-
-Otherwise, the object matches the build and Kix leaves it untouched.
-
-`kix status` compares each live object against its recorded applied hash without needing the build, so it reports drift on any machine. Because it has no build to compare ceded fields against, it cannot detect a ceded field whose value differs from the build. If a controller updates `status`, or a field is listed in `ownership.cede` (which the applied hash excludes), Kix ignores it. If someone changes a Kix-owned field out of band (even through a subresource like `kubectl scale`), Kix names the field and the field manager that changed it.
-
-The [Kix operator](/docs/reference/cli/operator-mode/) never takes fields back from another field manager. When another manager owns a drifted field, the operator applies the manifest without the fields that manager holds (restoring the rest of the object) and emits a `DriftNotReverted` Warning Event until the drift is resolved. It still repairs drift when no manager owns the change, such as a deleted field. If an object has no `managedFields` entry for this Kix cluster (for example, a shared object that an earlier version of Kix applied under `kix`), the operator applies it without force: Kubernetes adds this cluster's entry when values match and rejects the apply when they conflict.
-
-## Several Kix clusters on one Kubernetes cluster
-
-Multiple Kix clusters can deploy to the same Kubernetes cluster and share an object, such as a Namespace or ClusterRole. Because each Kix cluster applies under its own `kix/<cluster>` field manager, `metadata.managedFields` records which Kix clusters manage the object.
-
-- **Matching values:** When both clusters render the same field values, they co-own those fields and neither apply changes the object.
-- **Conflicting values:** When the two clusters set a field to different values, Kubernetes rejects the second apply and `kix deploy` stops with `[K5636]`, naming the other Kix cluster and the conflicting fields (`kix plan` reports the same refusal beforehand). Update the cluster definitions to match, or deploy the object from only one Kix cluster. Passing `--force-conflicts` takes ownership for the cluster you deploy, which causes the other cluster's next deploy to fail with `[K5636]`.
-- **Drift owned by another Kix cluster:** Kix never forces fields away from another Kix cluster. Instead, it applies the object without force (counted separately in the plan from reverted drift). Kubernetes adds this cluster's field manager entry when the values match and rejects the apply with `[K5636]` when they differ.
-- **Removing a shared object from one cluster:** When one Kix cluster removes the object from its build, pruning keeps the object because the other cluster's deployment records still list it. Kix sends an empty Server-Side Apply under the first cluster's field manager to release its field ownership, and removes the object from the first cluster's kept-orphans list only after confirming that field-manager entry is gone. Until then, the next deploy retries the release even if nothing else in the build changed. Once the last Kix cluster removes the object, its prune deletes it.
-
-Kix determines whether another Kix cluster still deploys a shared object from that cluster's deployment records. A leftover field-manager entry from a Kix cluster whose deployment records no longer list the object does not prevent deletion.
-
-Before deleting an orphan, prune checks the deployment records and revisions of every other Kix cluster and passes the `resourceVersion` it read on the delete request. If another Kix cluster applies the object in the meantime, adding its field manager bumps `resourceVersion` and Kubernetes rejects the stale delete.
-
-## The first deploy after upgrading
-
-Earlier versions of Kix applied every object under the shared field manager `kix` and wrote seven [annotations](/docs/reference/annotations-crds-and-receipts/#retired-annotations) onto deployed objects. Two of them (`kix.run/activations` and `kix.run/applied-hash`) were patched onto every object after each apply. The other five (`kix.run/identity-hash`, `kix.run/depends-on`, `kix.run/package`, `kix.run/package-namespace`, and `kix.run/lifecycle`) described the deploying Kix cluster's dependency graph, so a change to one object rewrote every object that depended on it, and two Kix clusters sharing an object conflicted on them. Earlier versions also wrote a `PackageInstance` object for every import marker.
-
-The first deploy of a Kix cluster after upgrading migrates its tracking to revisions in two steps:
-
-1. **Convert deployment records.** Under the deploy lock, before modifying any workload object, Kix creates `PackageInstanceRevision` objects for the active deployment record and any `Failed` or `Partial` records. Kix reads each record's objects from its package index (or by listing live objects whose `kix.run/activations` annotation names the record), reads each object's dependencies and package lifecycle from its annotations, and records them in the revisions. If an object has the same `kix.run/identity-hash` in the new build and its live fields still match `kix.run/applied-hash`, Kix computes and records its new applied hash so the deploy can skip reapplying it; otherwise, the deploy reapplies the object once. If the active deployment record lists earlier builds in `status.orphansKeptFrom`, Kix also creates a kept-orphans revision from live objects naming those builds. Kix then links the revisions onto each deployment record in a single update.
-2. **Update object metadata.** Kix updates each object's metadata once to rename its `kix` entry in `metadata.managedFields` to `kix/<cluster>` and remove the seven retired annotations. Objects being applied are updated right before their apply so Kubernetes does not report conflicts against the old `kix` manager. Unchanged objects are updated afterward. `kix plan` shows the count on an `Upgrade:` line. Controllers that copy object annotations onto Pod templates may roll those Pods once, and later deploys touch only objects whose own manifest changes.
-
-Import-marker `PackageInstance` objects written by earlier versions of Kix are treated as removed resources: a deploy without `--prune` keeps them on the kept-orphans list, and `kix deploy --prune` or `kix gc` deletes them.
-
-The Kix operator (during deploys and drift repair) and `kix deploy --only` convert records in the same way.
-
-When every deployment record already includes object names in `status.packageIndex`, conversion does not list cluster resources. Kix 0.9 and earlier omitted object names from the index (or wrote no index at all). For those records and for kept orphans, Kix lists every object carrying `app.kubernetes.io/managed-by=kix` across all resource kinds on the cluster. If your Kubernetes account cannot `list` some resource kinds cluster-wide, `kix plan`, `kix deploy`, and the operator stop with `[K9558]` and name the missing permissions so Kix never misses objects in other namespaces. Grant cluster-wide `list` on those kinds for this first deploy, or run that deploy once with an account that has it.
-
-If a deployment record has no package index, Kix places all of its objects into a single `PackageInstanceRevision`. If they exceed the Kubernetes size limit for one revision, Kix stops and tells you to deploy an updated build once with Kix 0.9 (which writes a package index), then upgrade Kix again and redeploy.
-
-Record conversion does not modify live workload objects and links revisions onto each record atomically, so an interrupted deploy leaves deployment records consistent. Any objects whose metadata was not yet updated keep their old annotations, and the next deploy updates the rest. If an older version of Kix deploys to the cluster afterward, it writes the legacy annotations again, and the next deploy on this version converts that new record.
-
-### Kix clusters on two versions of Kix
-
-A repository can pin Kix clusters to [different versions of Kix](/docs/how-to/start-and-inspect/hold-clusters-on-different-kix-versions/). Versions before revisions check `kix.run/activations` to see whether another Kix cluster still uses a shared object, so removing that annotation early could let the older version's prune delete it.
-
-While another Kix cluster on the same Kubernetes cluster still runs on an older version without revisions, Kix preserves the `kix` `managedFields` entry and every retired annotation on any object shared between the clusters, and appends its own deployment record to `kix.run/activations`. Its Server-Side Apply adds `kix/<cluster>` alongside `kix` without taking ownership from `kix`. If either cluster changes a shared field to a conflicting value, Kubernetes rejects the apply with a field ownership conflict naming `kix`.
-
-Updating `kix.run/activations` on a shared object is best-effort and does not abort the deploy if it fails. If that write fails, the annotation lists only the older cluster's records until this cluster's next deploy retries it (so if the older cluster drops the object first, its prune could delete it, just as before upgrading). Once the other Kix cluster upgrades and deploys with revisions, its deploy removes the legacy annotations and `kix` manager entry from those shared objects.
+Kix stores manifest and applied-field hashes in dedicated in-cluster revision records instead of writing tracking annotations onto live Deployments and Services. Keeping live workloads free of tracking annotations means changing one shared Secret or Service never rewrites metadata on unchanged downstream Deployments. It also lets multiple Kix clusters on the same Kubernetes cluster share objects such as a Namespace or ClusterRole: matching field values co-exist, conflicting values fail the deploy immediately, and pruning keeps the shared object until the last Kix cluster removes it.
 
 ## Why deploy inputs are committed
 
-Just as Kix avoids hidden state in the cluster, it avoids hidden inputs at deploy time. Every input that affects a compiled manifest, including frequently updated values like container image digests, lives in a committed file in your repository and is read during evaluation:
+Kix avoids hidden inputs at deploy time as well as hidden state in the cluster. Every input that affects a compiled manifest, including frequently updated container image digests, lives in a committed file in Git and is read during build evaluation.
 
-- **Content-addressed manifests:** During evaluation, Kix writes each resource's serialized JSON to Kix's local store, and `kix deploy` compares a hash of each manifest against the hashes recorded in the cluster's revisions to determine which objects the build changes. Reading all inputs during evaluation guarantees that the hashes in your build match the manifests applied to the cluster.
-- **Committed JSON image pins (`pins.json`):** To make automated image updates easy without letting a CI bot rewrite Nix code, Kix stores image versions in a structured `pins.json` file managed by `kix pin`. Running `kix pin set <key> --tag <tag>` queries the container registry, records the immutable `sha256` digest alongside the tag, and writes the update to `pins.json`.
-- **Verifiable deploy receipts (`status.receipt`):** When `kix deploy` finishes applying an `Activation`, it records a deploy receipt on the `Activation` status subresource containing the activation hash, timestamp, Git commit, locked flake inputs, and container image digests. Because every input was committed before evaluation, `kix compliance attest --from-cluster` can generate a verifiable SLSA provenance statement directly from the live cluster receipt.
+To support automated image updates without CI bots editing Nix expressions, Kix stores image tags and `sha256` digests in a JSON pin file managed by Kix's pin command. Because every library input and image digest is committed before compilation, the content-addressed manifest hashes in Kix's local store always match what deploys to the cluster. When a deploy finishes, Kix writes a receipt onto the cluster's activation record with the build hash, Git commit, locked inputs, and image digests, so you can generate verifiable SLSA provenance attestations directly from the live cluster.
 
-:::tip[Resolve a conflict or promote an image]
-Use [Handle server-side-apply conflicts safely](/docs/how-to/adopt-existing-resources/handle-server-side-apply-conflicts-safely/) when Kix should take ownership, [Cede fields to a controller](/docs/how-to/adopt-existing-resources/cede-fields-to-a-controller/) when another manager should keep a field, or [Create a committed image pin file](/docs/how-to/promote-images/create-a-committed-image-pin-file/) to manage image digests with `kix pin`.
-:::
-
-:::note[Reference]
-See [Annotations, CRDs, and receipts](/docs/reference/annotations-crds-and-receipts/) for `PackageInstanceRevision`, the field manager name, and the `Activation` receipt schema.
-:::
+Next, see [Working with coding agents](/docs/working-with-coding-agents/) to direct an agent on a cluster, follow the hands-on [Tutorials](/docs/tutorials/) on a local kind cluster, or browse the [How-to guides](/docs/how-to/) for task recipes. For revision schemas, upgrade migration details, and conflict flags, see [Annotations, CRDs, and receipts](/docs/reference/annotations-crds-and-receipts/).

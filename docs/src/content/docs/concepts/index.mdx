@@ -1,56 +1,52 @@
 ---
 title: "Concepts"
-description: "How Kix models a Kubernetes cluster, why its pieces fit together the way they do, and what tradeoffs are involved."
+description: "Core ideas and video overviews for designing Kix clusters, directing coding agents, and reviewing deployment plans."
 ---
 
 import { Card, CardGrid } from '@astrojs/starlight/components';
 
-Start here to see how Kix models a Kubernetes cluster, especially when a coding agent writes most of the `.nix` files while you choose the cluster design and review `kix plan` output. Each page begins with a short summary and video, followed by design details and production edge cases.
+Start here to learn how Kix models a Kubernetes cluster. Each guide covers the ideas, boundaries, and tradeoffs you need to design clusters, direct coding agents, and review plans, while leaving option schemas and flags to [Reference](/docs/reference/).
 
 ## Core model
 
-Read these five pages in order for a complete picture of how Kix builds and connects applications:
+Read these five pages in order to see how Kix builds and connects services:
 
 <CardGrid>
   <Card title="Architecture overview">
-    [Architecture overview](/docs/concepts/overview/): The main building blocks (packages, instances, `config`, `.out`, `deps`, contracts, and flavors) and how changes move through `kix check`, `kix diff`, `kix plan`, and `kix deploy`.
+    [Architecture overview](/docs/concepts/overview/): Compile one cluster definition into standard Kubernetes manifests, from local checks to ordered rollouts.
   </Card>
   <Card title="Packages and clusters">
-    [Packages and clusters](/docs/concepts/packages-and-clusters/): Why Kix separates reusable application packages from cluster configuration and platform flavors, while keeping standard Kubernetes resource schemas.
+    [Packages and clusters](/docs/concepts/packages-and-clusters/): Separate reusable application packages from cluster configuration and platform flavors while keeping standard Kubernetes objects.
   </Card>
   <Card title="The dependency graph">
-    [The dependency graph](/docs/concepts/the-dependency-graph/): Reading another resource's `.out` fields passes the value and records a dependency, driving deploy order and generated firewall rules.
+    [The dependency graph](/docs/concepts/the-dependency-graph/): Record resource dependencies from output references to order rollouts and generate firewall rules.
   </Card>
   <Card title="Dependency contracts">
-    [Dependency contracts](/docs/concepts/dependency-contracts/): How shared `kix.contracts.*` interfaces let applications switch between in-cluster operators and external cloud services without changing application configuration.
+    [Dependency contracts](/docs/concepts/dependency-contracts/): Use shared service interfaces so applications switch between in-cluster operators and cloud services without config changes.
   </Card>
   <Card title="Dependency injection">
-    [Dependency injection](/docs/concepts/dependency-injection/): How connected packages configure each other in both directions, enable shared services on demand, and use cloud identities instead of Secrets.
+    [Dependency injection](/docs/concepts/dependency-injection/): Let connected packages configure each other in both directions, enable shared services on demand, and use cloud identities.
   </Card>
 </CardGrid>
 
 ## Policy, networking, and operations
 
-Read these pages when you set cluster-wide policies, adopt existing Helm charts or services, or run Kix in production:
+Read these pages when setting cluster-wide policies, migrating Helm charts or existing services, or running Kix in production:
 
 <CardGrid>
   <Card title="Availability levels">
-    [Availability levels](/docs/concepts/availability-levels/): Declare what kind of failure a cluster must survive (`none`, `pod`, `node`, or `zone`), and let Kix configure replica counts, pod placement, and disruption budgets.
+    [Availability levels](/docs/concepts/availability-levels/): Choose whether a cluster must survive a pod, node, or zone outage, and let Kix configure replicas, pod spread, and disruption budgets.
   </Card>
   <Card title="Network policy">
-    [Network policy](/docs/concepts/network-policy/): Generate default-deny rules and matching ingress and egress policies (`CiliumNetworkPolicy` or standard `NetworkPolicy`) from your service connections.
+    [Network policy](/docs/concepts/network-policy/): Derive default-deny namespace isolation and paired ingress and egress rules from service connections.
   </Card>
   <Card title="Scorecard levels">
-    [Scorecard levels](/docs/concepts/scorecard-levels/): How always-on validation checks differ from configurable scorecard rules across manifest, package, namespace, and cluster scopes.
+    [Scorecard levels](/docs/concepts/scorecard-levels/): Separate always-on checks for broken references from phased policy rules across manifests, packages, namespaces, and clusters.
   </Card>
   <Card title="Helm integration">
-    [Helm integration](/docs/concepts/helm-integration/): Render third-party Helm charts at build time, infer resource ordering inside a chart, and connect to existing cluster services one step at a time.
+    [Helm integration](/docs/concepts/helm-integration/): Render third-party Helm charts at build time, connect to external cluster services, and migrate one service at a time.
   </Card>
   <Card title="Server-side apply and drift">
-    [Server-side apply and drift](/docs/concepts/server-side-apply-and-drift/): Share Kubernetes objects safely with in-cluster controllers, detect live changes to Kix-owned fields, and keep image digests committed in Git.
+    [Server-side apply and drift](/docs/concepts/server-side-apply-and-drift/): Co-own live Kubernetes objects with autoscalers and operators, detect drift on Kix-owned fields, and commit image digests in Git.
   </Card>
 </CardGrid>
-
-:::tip[Ready to try it or delegate to an agent?]
-Read [Working with coding agents](/docs/working-with-coding-agents/) for the agent workflow, follow the hands-on [Tutorials](/docs/tutorials/) on a local `kind` cluster, or jump to the [How-to guides](/docs/how-to/) for task recipes.
-:::
