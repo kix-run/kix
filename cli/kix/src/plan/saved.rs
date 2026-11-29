@@ -194,7 +194,7 @@ pub fn flags_for(
             (
                 format!("the plan was saved with `{saved_flags}`, which does not match `{asked}`"),
                 format!(
-                    "remove `--only` to deploy the instances the plan names, or save and review \
+                    "remove `--only` to deploy the instances in this plan, or save and review \
                      a new plan with `kix plan {cluster} {asked} --out {file}`"
                 ),
             )
@@ -940,7 +940,7 @@ mod tests {
             "{err}"
         );
         assert!(
-            err.contains("remove `--only` to deploy the instances the plan names"),
+            err.contains("remove `--only` to deploy the instances in this plan"),
             "{err}"
         );
         assert!(

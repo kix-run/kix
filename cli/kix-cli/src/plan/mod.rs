@@ -660,8 +660,8 @@ pub fn render_plan_orphans(
     if !marked.is_empty() {
         let _ = write!(
             out,
-            "  {} import marker(s) from an earlier version of Kix left the build, {fate}. \
-             This version of Kix does not apply import markers",
+            "  {} import marker(s) from an earlier version of Kix, {fate}. \
+             Kix now tracks imported resources without writing marker objects",
             output::red(&marked.len().to_string())
         );
         if list_markers {
@@ -1041,16 +1041,16 @@ mod render_tests {
         );
         assert!(
             text.contains(
-                "2 import marker(s) from an earlier version of Kix left the build, still on the \
-                 cluster (run `kix gc c` to delete them). This version of Kix does not apply \
-                 import markers. Run with `-v` to list them."
+                "2 import marker(s) from an earlier version of Kix, still on the \
+                 cluster (run `kix gc c` to delete them). Kix now tracks imported \
+                 resources without writing marker objects. Run with `-v` to list them."
             ),
             "{text}"
         );
         assert!(!text.contains("crd-ref-a"), "{text}");
         let listed = render_plan_orphans(&orphans, &markers, &fate, true);
         assert!(
-            listed.contains("does not apply import markers:\n"),
+            listed.contains("without writing marker objects:\n"),
             "{listed}"
         );
         assert!(listed.contains("crd-ref-a"), "{listed}");

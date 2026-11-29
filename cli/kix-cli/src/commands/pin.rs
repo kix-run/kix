@@ -695,9 +695,8 @@ fn resolve(reference: &Reference, runtime: &tokio::runtime::Runtime) -> Result<S
 fn resolve_error(e: &RegistryError) -> String {
     match e {
         RegistryError::Unauthorized { .. } => format!(
-            "{e}\n\nIf you know the image's digest, run the same command with \
-             `--digest sha256:<digest>`. Kix then records that digest without asking \
-             the registry."
+            "{e}\n\nIf you already know the image digest, run the same command with \
+             `--digest sha256:<digest>` to record it without querying the registry."
         ),
         e => e.to_string(),
     }

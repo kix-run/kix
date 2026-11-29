@@ -326,10 +326,9 @@ lib.mapAttrs' (
     (
       about (messagesOn "1.36") == [ ]
       && has "the upstream project supports or tests Kubernetes 1.36 only" (messagesOn "1.37")
-      && !(has "This Kix release supports" (messagesOn "1.37"))
-      && has "This Kix release supports Kubernetes ${window.minVersion} to ${window.maxVersion}, and is untested with Kubernetes 1.38" (
-        messagesOn "1.38"
-      )
+      && !(has "This version of Kix supports" (messagesOn "1.37"))
+      && has "Kubernetes ${window.minVersion} to ${window.maxVersion}" (messagesOn "1.38")
+      && has "has not been tested on Kubernetes 1.38" (messagesOn "1.38")
       && has "Review the plan before you deploy" (
         map builtins.toJSON (clusterOn "1.38").diagnostics.warnings
       )

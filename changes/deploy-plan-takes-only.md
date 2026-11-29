@@ -2,4 +2,4 @@
 kind = "changed"
 cli = ["kix deploy --plan"]
 +++
-`kix deploy --plan <file>` now deploys the instances that a partial plan (saved with `kix plan --only ... --out`) names, without requiring you to repeat `--only`. If you pass `--only`, it must name the same instances as the plan, otherwise Kix stops before changing the cluster.
+You no longer need to repeat `--only` when running `kix deploy --plan <file>` on a partial plan saved with `kix plan --only ... --out`: Kix deploys the instances recorded in the plan. If you also pass `--only`, it must list the same instances as the plan, or Kix stops before changing the cluster.
