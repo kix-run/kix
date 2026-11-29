@@ -2,7 +2,8 @@
 //! directories. Each released Kix is a shell script that lists the
 //! project's clusters from `fake/clusters.json`, and exports a cluster by
 //! copying `fake/out-<version>/<cluster>` (or `fake/out`). A file
-//! `fake/fail-<version>` makes that version's builds fail. The project's
+//! `fake/fail-<version>` makes that version's builds fail, and
+//! `fake/fail-<version>-<cluster>` makes one cluster's build fail. The project's
 //! Kix library is a local Git repository with a tag for each version, so
 //! the tests need no network. They need a Kix runtime (`KIX_RUNTIME_DIR` in
 //! the development shell), since Kix pins the library with Nix.
@@ -34,7 +35,7 @@ case "$1" in
     cat "$f/clusters.json" ;;
   export)
     c="$2"; out="$4"
-    if [ -e "$f/fail-$V" ]; then
+    if [ -e "$f/fail-$V" ] || [ -e "$f/fail-$V-$c" ]; then
       echo "error: [K0001] cluster $c sets replicaCount, which Kix $V renamed" >&2
       exit 1
     fi
@@ -879,13 +880,28 @@ fn a_package_only_the_new_build_installs_counts() {
     );
 }
 
+/// Install the experimental package `keycloak` in cluster `east`, and make
+/// 9.3.0 graduate it: east fails to build on 9.3.0 until the project uses
+/// the new name, and then its build installs `keycloak`.
+fn graduate_keycloak(s: &Setup) {
+    s.instance("out", "east", "sso", Some("experimental/keycloak"));
+    s.out_for("9.3.0");
+    s.instance("out-9.3.0", "east", "sso", Some("keycloak"));
+    s.write("fake/fail-9.3.0-east", "");
+}
+
 #[test]
 fn a_graduated_package_counts() {
     let s = Setup::new();
     s.releases(vec![data_record("move-keycloak-data", "keycloak")]);
-    s.instance("out", "east", "sso", Some("experimental/keycloak"));
-    s.out_for("9.3.0");
-    s.instance("out-9.3.0", "east", "sso", Some("keycloak"));
+    graduate_keycloak(&s);
+    let (code, out) = s.upgrade(&[]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("Stopped at Kix 9.3.0"), "{out}");
+    assert_eq!(data_changes(&s), ["move-keycloak-data"]);
+
+    // The person renames the package, and the resume finishes.
+    std::fs::remove_file(s.project.join("fake/fail-9.3.0-east")).unwrap();
     let (code, out) = s.upgrade(&[]);
     assert_eq!(code, 3, "{out}");
     assert!(out.contains("  * [move-keycloak-data] keycloak"), "{out}");
@@ -897,20 +913,82 @@ fn a_graduated_package_counts() {
 }
 
 #[test]
+fn a_stopped_upgrade_blocks_deploys_for_every_data_record() {
+    let s = Setup::new();
+    s.releases(vec![
+        data_record("move-keycloak-data", "keycloak"),
+        data_record("move-registry-data", "harbor"),
+    ]);
+    // Only east would install `keycloak`, and east fails at that step, so
+    // no complete build names the package yet.
+    graduate_keycloak(&s);
+    let (code, out) = s.upgrade(&[]);
+    assert_eq!(code, 1, "{out}");
+    let state = s.state();
+    assert_eq!(state["status"], "fix-needed");
+    assert!(state.get("packageIdsInUse").is_none(), "{state}");
+    assert_eq!(
+        data_changes(&s),
+        ["move-keycloak-data", "move-registry-data"]
+    );
+    let (code, out) = deploy(&s);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("move-keycloak-data"), "{out}");
+}
+
+#[test]
+fn a_resume_that_stops_before_it_builds_keeps_every_data_record() {
+    let s = Setup::new();
+    s.releases(vec![data_record("move-registry-data", "harbor")]);
+    s.write("fake/fail-9.3.0", "");
+    let system = kix::release::system().unwrap();
+    let archive = s.site.join(format!("download/9.2.1/kix-{system}.tar.gz"));
+    std::fs::rename(&archive, archive.with_extension("hidden")).unwrap();
+    let (code, out) = s.upgrade(&[]);
+    assert_eq!(code, 1, "{out}");
+    assert_eq!(data_changes(&s), ["move-registry-data"]);
+    let (code, out) = s.upgrade(&[]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("Cannot download Kix 9.2.1"), "{out}");
+    assert_eq!(data_changes(&s), ["move-registry-data"]);
+}
+
+#[test]
+fn a_build_that_names_no_package_leaves_the_packages_unknown() {
+    let s = Setup::new();
+    s.releases(vec![data_record("move-registry-data", "harbor")]);
+    // Kix 0.10.0-rc.4 and older write instances without an id.
+    for cluster in ["east", "west"] {
+        for name in ["frontend", "db", "site"] {
+            s.instance("out", cluster, name, None);
+        }
+    }
+    let (code, out) = s.upgrade(&[]);
+    assert_eq!(code, 3, "{out}");
+    let state = s.state();
+    assert!(state.get("packageIdsInUse").is_none(), "{state}");
+    assert_eq!(data_changes(&s), ["move-registry-data"]);
+}
+
+#[test]
 fn a_resume_reads_the_packages_from_the_builds() {
     let s = Setup::new();
-    s.releases(vec![data_record("move-cache-data", "cache")]);
+    s.releases(vec![
+        data_record("move-cache-data", "cache"),
+        data_record("move-registry-data", "harbor"),
+    ]);
     s.write("fake/fail-9.2.1", "");
     s.write("fake/fail-9.3.0", "");
     let (code, out) = s.upgrade(&[]);
     assert_eq!(code, 1, "{out}");
     assert_eq!(s.state()["status"], "fix-needed");
-    assert_eq!(data_changes(&s), Vec::<String>::new());
+    // Until the upgrade finishes, every data record counts.
+    assert_eq!(data_changes(&s), ["move-cache-data", "move-registry-data"]);
 
-    // A saved list is not read again: the resume reads the cached baseline
-    // and the new builds, in which 9.3.0 adds the package `cache`.
+    // A saved list is not read: the resume reads the cached baseline and
+    // the new builds, in which 9.3.0 adds the package `cache`.
     let mut state = s.state();
-    state["packageIdsInUse"] = serde_json::json!(["unrelated"]);
+    state["packageIdsInUse"] = serde_json::json!(["harbor"]);
     s.write("kix-upgrade.json", &state.to_string());
     std::fs::remove_file(s.project.join("fake/fail-9.2.1")).unwrap();
     std::fs::remove_file(s.project.join("fake/fail-9.3.0")).unwrap();

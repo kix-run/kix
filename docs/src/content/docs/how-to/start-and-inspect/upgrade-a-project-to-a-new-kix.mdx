@@ -107,9 +107,11 @@ upgrade changes. Then preview it:
 <Command commands={["kix upgrade --dry-run"]} cwd="my-project/" />
 
 The preview opens with the version the project uses and the release it would
-move to, such as `Kix 0.10.0 -> 0.12.1 (preview, no files changed)`. It lists
-the release notes that apply to your project under `Config changes required`,
-`Behavior & data changes`, `Security fixes`, and `Notes`. It changes nothing.
+move to, such as `Kix 0.10.0 -> 0.12.1 (dry run, no files changed)`. It lists
+every release note between the two versions under `Config changes required`,
+`Behavior & data changes`, `Security fixes`, and `Notes`. It changes nothing
+and builds nothing, so it cannot yet tell which notes affect the packages
+your clusters use. The upgrade itself marks those notes.
 
 To move to a release other than the newest, pass `--to`, such as
 `--to 0.10` for the newest 0.10 release. To wait until a release has been out
@@ -172,10 +174,11 @@ cluster before you deploy:
 
 When a change moves or reinterprets the data a package stores, `kix deploy`
 blocks deploys for the upgraded clusters until someone acknowledges the change.
-Stored-data changes that apply only to packages the upgraded clusters do not
-install need no acknowledgement, as long as the version of Kix you upgraded
-from could report which packages are installed. For any other stored-data
-change, `kix deploy` stops with an error.
+Once the upgrade finishes, stored-data changes that apply only to packages
+the upgraded clusters install neither before nor after the upgrade need no
+acknowledgement. While an upgrade is stopped part of the way, and after an
+upgrade from Kix 0.10.0-rc.4 or older, every stored-data change needs one.
+For a change that needs an acknowledgement, `kix deploy` stops with an error.
 The error prints the release note. Read it, take any backup it asks for, and
 acknowledge the change by ID:
 

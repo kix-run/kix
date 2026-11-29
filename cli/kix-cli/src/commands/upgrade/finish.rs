@@ -10,6 +10,7 @@ use miette::{Result, miette};
 
 use super::EXIT_NEEDS_PERSON;
 use super::halt::Flow;
+use super::phases::packages_in_use;
 use super::plan::{self, Applying};
 use super::route::Route;
 use super::run::Run;
@@ -25,15 +26,13 @@ impl Run {
     pub(super) fn finish(&mut self, route: &Route) -> Flow<Exit> {
         let (from, goal) = (&route.from, &route.goal);
         let mut state = self.state.take().expect("the steps ran with a state");
-        // The last step built is the goal, so the state holds the packages
-        // the builds before and after the upgrade install.
-        let applying = &plan::applying(
-            &route.records,
-            from,
-            goal,
-            state.in_use().as_ref(),
-            &route.shipped,
-        );
+        // Both ends built every cluster, so the packages in use are known
+        // from here on. A package whose id changed within the range is in
+        // the union under each id.
+        let in_use = packages_in_use(&[self.work.join("before"), self.work.join(goal.release())]);
+        let applying = &plan::applying(&route.records, from, goal, in_use.as_ref(), &route.shipped);
+        state.data_changes = data_changes(applying);
+        state.package_ids_in_use = in_use.map(|p| p.into_iter().collect());
         let report = report_changes(
             &self.work.join("before"),
             &self.work.join(goal.release()),
@@ -46,7 +45,7 @@ impl Run {
         if !notes.is_empty() {
             println!();
             println!("Release notes for this upgrade:");
-            if let Some(legend) = out::legend(applying, None) {
+            if let Some(legend) = out::legend(applying) {
                 println!("{legend}");
             }
             for line in notes {

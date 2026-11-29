@@ -18,7 +18,6 @@ use super::route::{Route, Walk, stopped_lines, walk_from};
 use super::run::{Failures, Outcome, Run};
 use super::state::{self, Status, UpgradeState};
 use super::subject::Subject;
-use super::subprocess::records_package_ids;
 
 /// The phases of a run, in the order [`super::upgrade`] calls them.
 impl Run {
@@ -130,7 +129,8 @@ impl Run {
     /// pin and after each step, so a project left pinned part of the way
     /// always has a state to resume from.
     pub(super) fn begin(&mut self, resume: Option<&UpgradeState>, route: &Route) -> Flow<()> {
-        // The records by kind do not depend on the packages in use.
+        // Until both ends of the upgrade built every cluster, the packages in
+        // use are not known, so every record counts.
         let applying = plan::applying(
             &route.records,
             &route.from,
@@ -156,37 +156,14 @@ impl Run {
             status: Status::FixNeeded,
             steps: resume.map(|s| s.steps.clone()).unwrap_or_default(),
             records: by_kind(&applying),
-            data_changes: Vec::new(),
+            data_changes: data_changes(&applying),
             acknowledged: resume.map(|s| s.acknowledged.clone()).unwrap_or_default(),
             sensitive_changes: 0,
             cli_hits: Vec::new(),
             before: self.work.join("before"),
             package_ids_in_use: None,
         });
-        self.read_in_use(route, None);
         self.save()
-    }
-
-    /// Read the packages in use from the builds with the version the
-    /// upgrade started from and, when given, the build of the step `last`.
-    /// Record them and the data changes they lead to in the state. The
-    /// caller saves it.
-    pub(super) fn read_in_use(&mut self, route: &Route, last: Option<&Version>) {
-        let mut builds = vec![(self.work.join("before"), &route.from)];
-        if let Some(v) = last {
-            builds.push((self.work.join(v.release()), v));
-        }
-        let in_use = packages_in_use(&builds);
-        let applying = plan::applying(
-            &route.records,
-            &route.from,
-            &route.goal,
-            in_use.as_ref(),
-            &route.shipped,
-        );
-        let state = self.state_mut();
-        state.data_changes = data_changes(&applying);
-        state.package_ids_in_use = in_use.map(|p| p.into_iter().collect());
     }
 
     /// Pin and build the steps of `route`, going on from where a stopped
@@ -202,8 +179,8 @@ impl Run {
             self.state_mut().steps.pop();
         }
         match walk {
-            Walk::Jump => self.jump(route),
-            Walk::Through(remaining) => self.step_through(route, &remaining),
+            Walk::Jump => self.jump(&route.goal, &route.steps),
+            Walk::Through(remaining) => self.step_through(&remaining),
         }
     }
 
@@ -222,11 +199,14 @@ impl Run {
             .filter(|v| *v < failing)
             .max()
             .unwrap_or(&route.from);
+        // The marks name the packages the clusters install now. The failed
+        // step built only some clusters, so its ids are not complete.
+        let marks = packages_in_use(&[self.work.join("before")]);
         let matching: Vec<Applying> = plan::applying(
             &route.records,
             previous_step,
             failing,
-            self.state().in_use().as_ref(),
+            marks.as_ref(),
             &route.shipped,
         )
         .into_iter()
@@ -246,17 +226,17 @@ impl Run {
     }
 }
 
-/// Return the ids of Kix's own packages that `builds` install. Each build
-/// is a directory of exported clusters and the version of Kix that made
-/// it. Return `None` when a version records no ids or a build cannot be
-/// read, since the set is then unknown.
-fn packages_in_use(builds: &[(PathBuf, &Version)]) -> Option<BTreeSet<String>> {
+/// Return the ids of Kix's own packages that `builds` install, each a
+/// directory of every cluster exported with one version of Kix. Return
+/// `None` when the set is unknown: a build cannot be read, or none of its
+/// PackageInstance objects names a package. Kix 0.10.0-rc.4 and older
+/// record no ids, and their builds look like that. So does a build of a
+/// project that installs no Kix package, which then counts every record.
+pub(super) fn packages_in_use(builds: &[PathBuf]) -> Option<BTreeSet<String>> {
     let mut in_use = BTreeSet::new();
-    for (dir, version) in builds {
-        if !records_package_ids(version) {
-            return None;
-        }
+    for dir in builds {
         match compare::package_ids(dir) {
+            Ok(ids) if ids.is_empty() => return None,
             Ok(ids) => in_use.extend(ids),
             Err(e) => {
                 tracing::warn!(error = %e, "could not read the packages a build installs");
@@ -334,33 +314,41 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_packages_in_use_are_unknown_when_a_build_records_no_ids() {
+    fn the_packages_in_use_are_unknown_unless_every_build_names_one() {
         let dir = tempfile::tempdir().unwrap();
-        let write = |build: &str, package: &str| {
+        let write = |build: &str, name: &str, package: Option<&str>| {
             let d = dir.path().join(build).join("east/shop");
             std::fs::create_dir_all(&d).unwrap();
+            let spec = package
+                .map(|p| format!("  package: {p}\n"))
+                .unwrap_or_default();
             std::fs::write(
-                d.join(format!("PackageInstance-{}.yaml", package.replace('/', "-"))),
+                d.join(format!("PackageInstance-{name}.yaml")),
                 format!(
-                    "apiVersion: {}\nkind: PackageInstance\nmetadata:\n  name: x\nspec:\n  package: {package}\n",
+                    "apiVersion: {}\nkind: PackageInstance\nmetadata:\n  name: {name}\nspec:\n  instanceName: {name}\n{spec}",
                     kix::manifest::keys::API_VERSION
                 ),
             )
             .unwrap();
         };
-        write("before", "experimental/keycloak");
-        write("after", "keycloak");
-        let v = |s: &str| s.parse::<Version>().unwrap();
-        let (old, recording, new) = (v("0.10.0-rc.4"), v("0.10.0-rc.5"), v("0.10.0"));
-        let (before, after) = (dir.path().join("before"), dir.path().join("after"));
+        write("before", "sso", Some("experimental/keycloak"));
+        write("before", "site", None);
+        write("after", "sso", Some("keycloak"));
+        write("old", "sso", None);
+        let (before, after, old) = (
+            dir.path().join("before"),
+            dir.path().join("after"),
+            dir.path().join("old"),
+        );
         let both: BTreeSet<String> = ["experimental/keycloak", "keycloak"]
             .into_iter()
             .map(String::from)
             .collect();
         assert_eq!(
-            packages_in_use(&[(before.clone(), &recording), (after.clone(), &new)]),
+            packages_in_use(&[before.clone(), after.clone()]),
             Some(both)
         );
-        assert_eq!(packages_in_use(&[(before, &old), (after, &new)]), None);
+        assert_eq!(packages_in_use(&[old, after.clone()]), None);
+        assert_eq!(packages_in_use(&[before, dir.path().join("gone")]), None);
     }
 }

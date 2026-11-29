@@ -75,12 +75,8 @@ pub fn load_dir(dir: &Path) -> Result<BTreeMap<String, Object>, String> {
 /// Return the ids of Kix's own packages that the export in `dir` installs,
 /// such as `harbor` or `experimental/coredns`. Each PackageInstance holds
 /// its package's id in `spec.package`. An instance of a project's own
-/// package, an inline package, or an import has none and is skipped. A
-/// missing `dir` installs nothing.
+/// package, an inline package, or an import has none and is skipped.
 pub fn package_ids(dir: &Path) -> Result<BTreeSet<String>, String> {
-    if !dir.exists() {
-        return Ok(BTreeSet::new());
-    }
     Ok(manifests(dir)?
         .iter()
         .filter(|m| is_package_instance(m))
@@ -372,6 +368,6 @@ mod tests {
             .map(String::from)
             .collect();
         assert_eq!(got, want);
-        assert!(package_ids(&dir.path().join("gone")).unwrap().is_empty());
+        assert!(package_ids(&dir.path().join("gone")).is_err());
     }
 }

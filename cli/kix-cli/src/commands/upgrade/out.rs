@@ -138,19 +138,12 @@ fn group(a: &Applying) -> Kind {
 }
 
 /// Return the legend for the `*` mark, or `None` when no listed note names
-/// a package the project's clusters use. `clusters` is the number of
-/// clusters when Kix knows it.
-pub fn legend(applying: &[Applying], clusters: Option<usize>) -> Option<String> {
+/// a package the project's clusters use.
+pub fn legend(applying: &[Applying]) -> Option<String> {
     listed(applying)
         .iter()
         .any(|a| a.names_package_in_use)
-        .then(|| match clusters {
-            Some(n) => format!(
-                "  * package used in this project ({n} {})",
-                if n == 1 { "cluster" } else { "clusters" }
-            ),
-            None => "  * package used in this project".to_string(),
-        })
+        .then(|| "  * package used in this project".to_string())
 }
 
 /// Return the release notes grouped by what the reader must do, then the

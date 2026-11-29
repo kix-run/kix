@@ -535,12 +535,15 @@ version it reads only `-o json list clusters` and the directory `export <c>
 the older spelling `export --for audit`, which `new_command_line` picks.
 The packages in use come from those exports: `compare::package_ids` reads
 `spec.package` of each PackageInstance (null for a project's own package,
-an inline package, or an import). `Run::read_in_use` (`phases.rs`) takes
-the union of the ids in `before/` and in the build of the last step, and
-records them (`packageIdsInUse`) and the `dataChanges` they lead to in the
-state. `begin` calls it with the baseline alone, and `Run::step` after
-every build. Versions before 0.10.0-rc.5 record no ids
-(`records_package_ids`), and the set is then unknown.
+an inline package, or an import). `phases::packages_in_use` takes the
+union over complete builds, and is unknown when a build cannot be read or
+names no package (Kix 0.10.0-rc.4 and older record none; a project that
+installs no Kix package looks the same and counts every record). The set
+is known only once both ends built every cluster: `begin` writes every
+data record into `dataChanges` and no `packageIdsInUse`, and `finish`
+reads `before/` and the goal's build, then writes both. A failed step
+built only some clusters, so `stopped_at` marks notes from `before/`
+alone and changes no decision.
 
 - `target.rs` (pure): `decide` is the one place that chooses the target.
   It reads the pin, the stopped run being resumed (its baseline `from` and
@@ -565,7 +568,7 @@ every build. Versions before 0.10.0-rc.5 record no ids
   out), and `touches_project` (false only for a record whose sole subject
   is packages not in use; the ids in use come from the builds before and
   after, so a package that graduates within the range is in use under
-  both its ids; `read_in_use` and `finish.rs` keep only touching records in
+  both its ids; `finish.rs` keeps only touching records in
   `dataChanges`, the review list, and the needs-person finding). When the baseline is a prerelease, `route.rs`
   fetches its records into `Route::shipped`, and `applying` leaves out a
   record of the same version that is identical to one it shipped. The
@@ -603,7 +606,7 @@ every build. Versions before 0.10.0-rc.5 record no ids
   acknowledgements, and `requested` (the first run's
   `--to`, or `latest`, used when the resume passes none) come from the
   file, and the target and any required stop are worked out again. The
-  packages in use are read again from the cached builds, never from
+  packages in use are read from the cached builds, never from
   `packageIdsInUse`. A
   state that Kix 0.10.0-rc.4 or older wrote has no `requested`, and its
   resume without `--to` is `ResumeNeedsTo`. A resume refuses a
@@ -628,9 +631,8 @@ every build. Versions before 0.10.0-rc.5 record no ids
   where a stopped run goes on), and `stopped_at` (a failed step;
   `stopped_lines`), all in `phases.rs`, and `finish` (compare, notes,
   review list; `finished_status` decides the final status) in `finish.rs`.
-  `subprocess.rs` runs the other Kix (`run_kix`, `clusters`) and says
-  what each version's command line and exports hold (`new_command_line`,
-  `records_package_ids`), and `acknowledge.rs` holds `--acknowledge` and
+  `subprocess.rs` runs the other Kix (`run_kix`, `clusters`,
+  `new_command_line`), and `acknowledge.rs` holds `--acknowledge` and
   `check_deploy`. The builds live under
   `default_cache_dir()/upgrade/<sha256 of the project path, 16 hex>/`
   (`before/`, and one directory per version). `Run::step` plans the

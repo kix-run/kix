@@ -11,7 +11,6 @@ use miette::miette;
 use super::halt::{Flow, Halt, refused};
 use super::out::{self, Failed};
 use super::pin::{self, edit_message};
-use super::route::Route;
 use super::state::{Status, Step, UpgradeState};
 use super::subject::Subject;
 use super::subprocess::{clusters, new_command_line, run_kix};
@@ -241,15 +240,9 @@ impl Run {
         self.save()
     }
 
-    /// Move the project to `version`, a step of `route`, and build its
-    /// clusters. A first try of the target (`jump`) names the failed
-    /// clusters only.
-    fn step(
-        &mut self,
-        route: &Route,
-        version: &Version,
-        jump: bool,
-    ) -> Flow<std::result::Result<(), Failures>> {
+    /// Move the project to `version` and build its clusters. A first try of
+    /// the target (`jump`) names the failed clusters only.
+    fn step(&mut self, version: &Version, jump: bool) -> Flow<std::result::Result<(), Failures>> {
         self.state_mut().steps.push(Step {
             version: version.release(),
             result: "started".into(),
@@ -276,7 +269,6 @@ impl Run {
             "{}",
             out::build_line(built.clusters.len(), version, false, None, how)
         );
-        self.read_in_use(route, Some(version));
         if built.failures.is_empty() {
             self.finish_step("ok", &Vec::new())?;
             Ok(Ok(()))
@@ -286,12 +278,11 @@ impl Run {
         }
     }
 
-    /// Move straight to the goal of `route`. When the project does not
-    /// build with it, take the steps one at a time.
-    pub(super) fn jump(&mut self, route: &Route) -> Flow<Outcome> {
-        let (goal, steps) = (&route.goal, &route.steps);
+    /// Move straight to `goal`. When the project does not build with it,
+    /// take `steps` one at a time.
+    pub(super) fn jump(&mut self, goal: &Version, steps: &[Version]) -> Flow<Outcome> {
         let single = steps.len() <= 1;
-        match self.step(route, goal, !single)? {
+        match self.step(goal, !single)? {
             Ok(()) => Ok(Ok(goal.clone())),
             Err(failures) if single => Ok(Err((goal.clone(), failures))),
             Err(_) => {
@@ -300,17 +291,16 @@ impl Run {
                     "Stepping one minor release at a time ({}):",
                     plan.join(" -> ")
                 );
-                self.step_through(route, steps)
+                self.step_through(steps)
             }
         }
     }
 
-    /// Take each of `steps` of `route` in turn, and stop at the first that
-    /// fails.
-    pub(super) fn step_through(&mut self, route: &Route, steps: &[Version]) -> Flow<Outcome> {
+    /// Take each of `steps` in turn, and stop at the first that fails.
+    pub(super) fn step_through(&mut self, steps: &[Version]) -> Flow<Outcome> {
         let mut last = None;
         for v in steps {
-            if let Err(failures) = self.step(route, v, false)? {
+            if let Err(failures) = self.step(v, false)? {
                 return Ok(Err((v.clone(), failures)));
             }
             last = Some(v.clone());

@@ -54,28 +54,3 @@ pub(super) fn new_command_line(version: &Version) -> bool {
     };
     *version >= first
 }
-
-/// Return whether Kix `version` records the id of each instance's package
-/// in `spec.package` of its PackageInstance. Earlier versions write no id,
-/// so their builds cannot tell which of Kix's packages a project installs.
-pub(super) fn records_package_ids(version: &Version) -> bool {
-    let first = Version {
-        pre: Some("rc.5".to_string()),
-        ..Version::new(0, 10, 0)
-    };
-    *version >= first
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn package_ids_are_recorded_from_0_10_0_rc_5() {
-        let v = |s: &str| s.parse::<Version>().unwrap();
-        assert!(!records_package_ids(&v("0.9.2")));
-        assert!(!records_package_ids(&v("0.10.0-rc.4")));
-        assert!(records_package_ids(&v("0.10.0-rc.5")));
-        assert!(records_package_ids(&v("0.10.0")));
-    }
-}
