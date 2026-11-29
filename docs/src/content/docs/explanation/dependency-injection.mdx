@@ -1,0 +1,261 @@
+---
+title: "Dependency injection"
+description: "How connected Kix packages configure each other, enable shared services when needed, and use cloud identities instead of Secrets."
+---
+
+import Command from '/src/components/Command.astro';
+import Video from '/src/components/Video.astro';
+
+Connecting applications in Kubernetes usually means maintaining glue configuration by hand: datasource files for Grafana, extension lists on PostgreSQL databases, and cloud IAM annotations on ServiceAccounts. In Kix, packages declare what they need as function arguments, and connected packages configure each other automatically during `kix check` and `kix build`. Read this page to see how two-way configuration works, how Kix enables shared services only when an application needs them, and how packages use cloud identities instead of Secrets.
+
+:::note[Helpful background]
+- [The dependency graph](/docs/explanation/the-dependency-graph/): see how Kix matches package dependencies and uses `.out` references to order deployments and generate network policies.
+- [Dependency contracts](/docs/explanation/dependency-contracts/): learn how shared `kix.contracts.*` interfaces let applications switch between in-cluster operators and external cloud services.
+- [08. Basic dependency resolution and namespace boundaries](/docs/tutorials/08-basic-dependency-resolution-and-namespace-boundaries/): walk through wiring two packages together in a local cluster.
+- [Instances and composition](/docs/reference/instances-and-composition/): look up the exact instance fields (`deps`, `aliases`, `optional`, and `kix.cloudIdentity.*`).
+:::
+
+<Video
+  title="Dependency injection"
+  duration="5:19"
+  src="https://media.kix.run/videos/explanation-dependency-injection/v3/explanation-dependency-injection.mp4"
+  poster="https://media.kix.run/videos/explanation-dependency-injection/v3/poster.webp"
+  captions="https://media.kix.run/videos/explanation-dependency-injection/v3/captions.en.vtt"
+/>
+
+## Configuration flows in both directions
+
+When Kix connects two packages in a cluster, configuration can flow in both directions across that link:
+
+1. **From provider to consumer (`.out`):** A backing service publishes endpoints, credentials, and custom resource definitions on `.out`. Any package whose `build` function declares a matching required or optional (`? null`) argument reads those values and writes its own ConfigMaps, environment variables, and Secret references.
+2. **From consumer to provider (`deps.<arg>.config`):** An application can also push settings back into a service it depends on. For example, an analytics app can ask its PostgreSQL database to enable the `citext` extension, or ask ClickHouse for `SELECT` grants on system tables.
+
+Both steps run locally when Kix compiles your cluster. Adding or removing a package updates every connected ConfigMap, Secret reference, custom resource, and network policy in the same build.
+
+## Configuring packages from required and optional dependencies
+
+Every Kix package declares its cross-package dependencies as named arguments on its `build` function. Arguments without a default value are required; arguments with `? null` are optional:
+
+```nix
+# Inside a package definition:
+build = {
+  self,
+  config,
+  grafanaAdmin,
+  prometheusServer ? null,
+  alertmanager ? null,
+  loki ? null,
+  tempo ? null,
+  oidc ? null,
+  smtp ? null,
+  ...
+}: {
+  # Render ConfigMaps, Deployments, and Secret references from whatever is connected
+};
+```
+
+`packages.grafana` shows how optional dependencies work in practice. On its own, Grafana requires only `grafanaAdmin`, a Secret with keys `admin-user` and `admin-password`:
+
+```nix
+instances.monitoring = {
+  grafana.package = packages.grafana;
+  grafana-admin = {
+    package = packages.secret;
+    aliases = [ "grafanaAdmin" ];
+    config = {
+      source = ./secrets/grafana-admin.sops.yaml;
+      keys = [ "admin-user" "admin-password" ];
+    };
+  };
+};
+```
+
+With only those two instances in `monitoring`, every optional argument (`prometheusServer`, `alertmanager`, `loki`, `tempo`, `oidc`, and `smtp`) resolves to `null`. Grafana starts with no preconfigured datasources and uses its built-in login.
+
+Now suppose you add Prometheus, Alertmanager, Loki, and Tempo to the `monitoring` namespace (with `prometheus-operator` installed in the cluster and dedicated storage claims for Loki and Tempo):
+
+```nix
+instances.monitoring = {
+  grafana.package = packages.grafana;
+  grafana-admin = {
+    package = packages.secret;
+    aliases = [ "grafanaAdmin" ];
+    config = {
+      source = ./secrets/grafana-admin.sops.yaml;
+      keys = [ "admin-user" "admin-password" ];
+    };
+  };
+
+  prometheus.package = packages.experimental.prometheus;
+  alertmanager.package = packages.experimental.alertmanager;
+
+  loki-storage = {
+    package = packages.persistent-volume-claim;
+    aliases = [ "lokiStorage" ];
+    config.size = "20Gi";
+  };
+  loki = {
+    package = packages.experimental.loki;
+    deps.storage = ref.monitoring.loki-storage;
+  };
+
+  tempo-storage = {
+    package = packages.persistent-volume-claim;
+    aliases = [ "tempoStorage" ];
+    config.size = "20Gi";
+  };
+  tempo = {
+    package = packages.experimental.tempo;
+    deps.storage = ref.monitoring.tempo-storage;
+  };
+};
+```
+
+The `grafana` entry itself did not change. Each observability backend declares a matching `meta.defaultAliases` name (`prometheusServer`, `alertmanager`, `loki`, and `tempo`), so Kix connects all four to Grafana and configures the stack automatically:
+
+- **Provisioned datasources:** Grafana writes `datasources.yaml` into its datasources ConfigMap with `Prometheus` (`prometheusServer.out.serviceUrl`, marked `isDefault = true`), `Alertmanager` (`alertmanager.out.serviceUrl`), `Loki` (`loki.out.serviceUrl`), and `Tempo` (`tempo.out.queryUrl`). Each gets a fixed default UID (`prometheus`, `alertmanager`, `loki`, and `tempo`) so dashboards work across clusters without edits.
+- **Trace and log links:** Because `tempo` and `loki` are both connected, Grafana configures `tracesToLogsV2` on the Tempo datasource pointing at Loki's UID, filtering by trace ID and mapping `k8s.namespace.name` and `k8s.pod.name`. Because `prometheusServer` is also connected, Grafana points Tempo's `serviceMap.datasourceUid` at Prometheus's UID.
+- **Single sign-on and mail:** Adding an `oidc-client` instance (or imported OIDC client) in `monitoring` fills `[auth.generic_oauth]` in `grafana.ini` and sets `GF_AUTH_GENERIC_OAUTH_CLIENT_ID` and `GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET` from `oidc.out.credentials`. Adding an `smtp` provider fills `[smtp]` and sets `GF_SMTP_USER` and `GF_SMTP_PASSWORD` from `smtp.out.credentials`.
+- **Deploy order and firewall rules:** Because every datasource URL comes from an `.out` attribute, Kix orders the rollout and, when `networkPolicy.enable = true`, opens egress from Grafana and ingress on Prometheus, Alertmanager, Loki, and Tempo. Prometheus also declares `alertmanager ? null`, so the same `alertmanager` instance configures Prometheus's `spec.alerting` block at the same time.
+
+If those services run in separate namespaces (for example, `tracing.tempo` and `logging.loki`), Kix will not cross namespace boundaries on its own because `meta.scope` is unset on those packages. Pointing `deps.tempo = ref.tracing.tempo;` and `deps.loki = ref.logging.loki;` on `grafana` sets up the same datasources, trace-to-log links, and firewall rules.
+
+## Pushing settings into upstream services (`deps.<arg>.config`)
+
+Sometimes an application needs specific settings enabled *on* its database before its first migration can run:
+
+- `packages.experimental.plausible` runs `CREATE EXTENSION citext` during its first PostgreSQL migration, creates custom SQL functions in ClickHouse, and reads six ClickHouse `system.*` tables.
+- `packages.experimental.immich` needs `vchord`, `earthdistance`, `cube`, `uuid-ossp`, `unaccent`, and `pg_trgm` enabled on its PostgreSQL database.
+
+With Helm or raw Kubernetes YAML, you have to read each application's setup docs and copy those extensions and SQL grants into the database manifest yourself. Miss one, and the database starts fine while the application crashes during startup migrations.
+
+In Kix, the application package declares those requirements in `deps.<arg>.config`:
+
+```nix
+# Inside kix/packages/experimental/plausible/default.nix:
+deps = {
+  database = {
+    config.extensions = [ "citext" ];
+    assertions = kix.contracts.postgresDatabase.assertions;
+  };
+
+  clickhouseDatabase = {
+    config.grants = requiredGrants;
+    assertions = dep: [ /* ... */ ];
+  };
+};
+```
+
+When Kix connects `plausible`'s `database` argument to a managed database instance such as `cnpg-database` or `stackgres-database`, it merges `{ extensions = [ "citext" ]; }` into that database instance's settings (`deps.<arg>.config` can also be a function of the consumer's `config` when a requirement depends on an option). If the cluster file and `plausible` both list `citext`, Kix merges their lists and `cnpg-database` removes duplicates before rendering the `Database` resource.
+
+### Why two-way configuration never loops
+
+Two-way configuration might look circular: `plausible` pushes settings into `cnpg-database`, while `cnpg-database` passes `.out` connection details back to `plausible`.
+
+Kix avoids a loop by compiling in two phases:
+
+1. **Merge all instance settings:** After matching dependencies to instances, Kix merges each active instance's package defaults, cluster `config`, and incoming `deps.<arg>.config` settings. No Kubernetes manifests or `.out` values exist yet.
+2. **Build manifests and pass `.out`:** Once every instance's settings are final, Kix runs each package's `build` function, passes `.out` values to consumers, and checks the rendered manifests.
+
+Because `deps.<arg>.config` can depend on instance settings (`config`) and never on `.out` manifests, compilation finishes without cycles.
+
+### Locking provider settings (`kix.mkLocked`) and checking external services (`kix.mkImport`)
+
+Two situations call for explicit control over database settings: a restricted database where applications should not enable extra extensions on their own, and an external cloud database managed outside Kix.
+
+- **Locking provider settings (`kix.mkLocked`):** Suppose your team runs a PostgreSQL database where only approved extensions may be enabled. Wrapping a top-level option on the provider instance in `kix.mkLocked` stops any consuming package from adding to or changing that option:
+
+  ```nix
+  instances.analytics.plausible-db = {
+    package = packages.experimental.cnpg-database;
+    config.extensions = kix.mkLocked [ "pg_stat_statements" ];
+    deps.password = ref.analytics.plausible-db-password;
+  };
+  ```
+
+  If someone then adds `plausible` to `analytics`, `kix check` fails, names the consumer (`analytics/plausible`) and the locked option (`extensions`), and tells you either to add `"citext"` to the locked list or remove `kix.mkLocked`.
+- **Checking external services (`kix.mkImport`):** Suppose PostgreSQL runs on Amazon RDS outside Kix, represented in your cluster file with `kix.mkImport`. Because Kix does not manage the RDS server, it skips `deps.<arg>.config` and cannot install `citext` for you. Instead, list the extensions installed on RDS under `out.extensions` on the import, and `plausible`'s `deps.database.assertions` verifies during `kix check` that `"citext"` is listed before anything deploys.
+
+:::note[Reference]
+See [Enriching dependencies with `deps.<arg>`](/docs/reference/package-anatomy/#enriching-dependencies-with-depsarg) and [Locking fields against dependency injection (`kix.mkLocked`)](/docs/reference/instances-and-composition/#locking-fields-against-dependency-injection-kixmklocked) for module priority and locking rules.
+:::
+
+## On-demand services and cluster roles
+
+Shared backing services and operators often belong only on clusters whose applications use them, and need to fit what the Kubernetes distribution already runs. Kix handles this with `optional = true` instances, `availablePackages`, and `cluster.roles`.
+
+### Optional instances (`optional = true`) and `availablePackages`
+
+Both `optional = true` and `availablePackages` let a cluster module offer backing services or operators without deploying them on clusters where nothing uses them:
+
+- **`optional = true` on a declared instance** defines a preconfigured service (such as a two-shard ClickHouse cluster in `data`) that stays off until an application needs it:
+
+  ```nix
+  instances.data.clickhouse = {
+    package = packages.experimental.clickhouse-cluster;
+    optional = true;
+    config.shards = 2;
+  };
+  ```
+
+  While unused, ClickHouse renders no manifests, triggers no scorecard findings, and pushes no settings into other instances. When you add an active application that requires ClickHouse, or point `deps.<arg> = ref.data.clickhouse` at it, Kix enables the instance, sets `kix.run/optional-activated: "true"` on its `PackageInstance`, and deploys it with the application.
+- **`availablePackages` on the cluster** lets Kix add missing required dependencies from a package catalog automatically. Suppose an application requires a `redis` cache and your cluster file declares none. With `availablePackages = packages;`, Kix adds a `valkey` instance automatically. `availablePackages = packages;` includes only **stable** packages, so Kix never adds an experimental package unless you list it (`availablePackages = packages // { inherit (packages.experimental) cert-manager; };`). When an application needs a package that runs once per cluster, such as an operator (`meta.scope = "cluster"`, a role in `meta.roles`, or a `cluster:*` entry in `meta.conflictsWith`), Kix refuses with `[K2377]` to place it inside the application's own namespace, because removing that application later would delete the operator for the whole cluster. Set `autoNamespace = "platform";` (or `namespace` on the catalog entry) to give shared operators their own namespace.
+
+In both cases, **optional `? null` arguments never turn on extra services**. Grafana's `loki ? null` argument connects to Loki when your cluster already runs Loki, leaves an `optional = true` Loki off, and never adds Loki from `availablePackages`.
+
+### Cluster roles and flavor bindings (`absent`, `shadowable`, `exclusive`)
+
+Kix tracks ten cluster-wide infrastructure roles: `cni`, `network-policy-enforcer`, `dns`, `storageClasses`, `loadBalancer`, `metricsApi`, `registryMirror`, `gatewayApi`, `snapshotController`, and `cloudIdentity`. Each role name also works as a dependency argument (`{ storageClasses ? null }:`, `{ gatewayApi ? null }:`).
+
+Built-in cluster flavors (`kix.flavors.kind`, `k3s`, `eks`, `gke`, `aks`, `talos`, and others) set `cluster.roles.<role>.binding` so Kix knows what the cluster environment already provides:
+
+| Binding | What the cluster provides | Adding a Kix package for the role |
+| --- | --- | --- |
+| `"absent"` | Nothing built in (such as `loadBalancer` on stock `kind` or `kubeadm`) | Required when workloads need the role; the package fills it |
+| `"shadowable"` | A built-in default exposed as a fallback `kix.mkImport` (such as CoreDNS or default storage classes) | Replaces the built-in fallback automatically |
+| `"exclusive"` | A built-in component owned by the platform (such as `kindnet` on stock `kind` or bundled `metrics-server`) | Fails `kix check` instead of deploying a duplicate CNI or `APIService` |
+
+:::tip[Use it in a task]
+See [Use auto-instantiation with `availablePackages`, `optional`, and `autoNamespace`](/docs/how-to/debug-dependency-wiring/use-auto-instantiation-with-availablepackages-optional-and-autonamespace/) and [Select and configure a cluster flavor](/docs/how-to/start-and-inspect/select-and-configure-a-cluster-flavor/) for practical cluster setup patterns.
+:::
+
+## Using cloud identities instead of Secrets
+
+Authenticating a workload like ExternalDNS, Velero, Tempo, or CloudNativePG against AWS, Google Cloud, or Azure works differently depending on where the cluster runs. On bare metal or local `kind`, the pod reads static API keys from a `Secret`. On EKS, GKE, or AKS, no `Secret` exists: instead, the `ServiceAccount` carries cloud-specific annotations (and pod labels on Azure) so the cloud platform issues short-lived credentials to the pod.
+
+In Kix, packages that call cloud APIs accept **either** a `Secret` instance **or** a `kix.cloudIdentity.{aws,gcp,azure}` value on the same dependency argument:
+
+```nix
+# On bare metal or local kind, pass a Secret instance:
+instances.dns.route53 = {
+  package = packages.experimental.external-dns;
+  config = {
+    provider = "aws";
+    env.AWS_REGION = "eu-west-1";
+  };
+  deps.providerCredentials = ref.dns.aws-keys;
+};
+
+# On EKS, pass a cloud identity on the same dependency:
+instances.dns.route53 = {
+  package = packages.experimental.external-dns;
+  config.provider = "aws";
+  deps.providerCredentials = kix.cloudIdentity.aws {
+    roleArn = "arn:aws:iam::111122223333:role/external-dns";
+  };
+};
+```
+
+Passing `kix.cloudIdentity.*` configures four things across build and deploy:
+
+1. **Environment-specific annotations and labels:** The cluster's `cloudIdentity` role provider (included in `kix.flavors.eks`, `gke`, `gke-autopilot`, and `aks`, or added on self-managed clusters with `kix.modules.experimental.irsa-webhook` or `kix.modules.experimental.azure-workload-identity-webhook`) writes the annotations and labels that cloud expects: `eks.amazonaws.com/role-arn` for IRSA, no ServiceAccount role annotation when `cluster.flavor.eks.cloudIdentity = "pod-identity"`, `iam.gke.io/gcp-service-account` on GKE, or `azure.workload.identity/client-id` plus pod label `azure.workload.identity/use: "true"` on AKS. `kix check` fails if you pass an AWS identity on a GKE cluster or on a cluster with no `cloudIdentity` provider.
+2. **Pod restarts when an identity changes:** Kubernetes does not restart pods when a `ServiceAccount` annotation changes. Kix adds `checksum/cloud-identity` to every pod template Kix renders for that `ServiceAccount`, so changing `roleArn`, `serviceAccount`, or `clientId` rolls the pods on the next deploy.
+3. **IAM trust subjects for Terraform or OpenTofu:** Kix does not create cloud IAM roles outside Kubernetes, and each cloud formats ServiceAccount trust subjects differently. Run `kix list resources <cluster>` to list every ServiceAccount with a cloud identity, or pass `-o json` to read the `cloudIdentities` array (`namespace`, `serviceAccount`, `cloud`, `mechanism`, `identity`, `subject`, `subjectPlaceholders`, `kubernetesSubject`, and `trustPrincipal`):
+
+   <Command commands={["kix list resources prod -o json"]} />
+
+4. **Pod credential checks during `kix deploy`:** On AWS and Azure, an inactive webhook or missing EKS Pod Identity association lets pods start without receiving cloud token variables, so cloud API calls fail later at runtime. Kix records the expected variables (`AWS_ROLE_ARN` and `AWS_WEB_IDENTITY_TOKEN_FILE` for IRSA, `AWS_CONTAINER_CREDENTIALS_FULL_URI` and `AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE` for EKS Pod Identity, or `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and `AZURE_FEDERATED_TOKEN_FILE` for Entra Workload ID) in `kix.run/cloud-identity-env`. During rollout, `kix deploy` checks new pods and fails the workload with `CloudIdentityNotApplied` if a variable is missing or overridden in the container's `env`.
+
+:::note[Reference]
+See [Cloud identities](/docs/reference/instances-and-composition/#cloud-identities) for supported packages, operator-managed pod caveats, and IAM trust subject formats across AWS, Google Cloud, and Azure.
+:::

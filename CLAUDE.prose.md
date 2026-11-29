@@ -18,6 +18,8 @@ whenever Adam corrects writing style.
 
 - **"quietly"** as a dramatizing adverb ("quietly becomes a headcount line").
   Just state the thing.
+- **"honest"** as an adjective ("keeps configuration honest", "honest defaults",
+  "an honest error"). State what the check or rule actually verifies.
 - Pre-existing (from CLAUDE.md): no sentence-ending "with confidence"; no
   "unlock", "empower", "supercharge", "seamless".
 - **No insider shorthand for ordinary actions.** "Take a release" means

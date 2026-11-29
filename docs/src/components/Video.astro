@@ -1,0 +1,139 @@
+---
+interface Props {
+  src: string;
+  poster?: string;
+  captions?: string;
+  title: string;
+  duration?: string;
+}
+
+const { src, poster, captions, title, duration } = Astro.props;
+const buttonLabel = duration ? `Watch video (${duration})` : 'Watch video';
+---
+
+<figure class="kix-video not-content" data-kix-video data-captions={captions}>
+  <div class="kix-video-stage">
+    <video
+      controls
+      preload="metadata"
+      playsinline
+      width="1920"
+      height="1080"
+      poster={poster}
+      aria-label={title}
+    >
+      <source src={src} type="video/mp4" />
+    </video>
+
+    <button type="button" class="kix-video-overlay" aria-label={`${buttonLabel}: ${title}`} hidden>
+      <span class="kix-video-pill">
+        <svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="currentColor">
+          <path d="M4 2.75a.75.75 0 0 1 1.14-.64l8.25 5.25a.75.75 0 0 1 0 1.28l-8.25 5.25A.75.75 0 0 1 4 13.25V2.75Z"></path>
+        </svg>
+        <span>{buttonLabel}</span>
+      </span>
+    </button>
+  </div>
+</figure>
+
+<style>
+  .kix-video {
+    margin: 1.5rem 0;
+    border: 1px solid var(--kix-line);
+    border-radius: 10px;
+    overflow: hidden;
+    background: #eef2f7;
+  }
+
+  .kix-video-stage {
+    position: relative;
+    aspect-ratio: 16 / 9;
+    width: 100%;
+    background: #eef2f7;
+  }
+
+  video {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background: #eef2f7;
+  }
+
+  .kix-video-overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    padding: 0;
+    background: rgba(12, 17, 23, 0.08);
+    cursor: pointer;
+    transition: background-color 140ms ease;
+  }
+
+  .kix-video-overlay[hidden] {
+    display: none;
+  }
+
+  .kix-video-overlay:hover {
+    background: rgba(12, 17, 23, 0.14);
+  }
+
+  .kix-video-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    border-radius: 999px;
+    padding: 0.65rem 1.25rem;
+    background: var(--kix-cta-bg);
+    color: var(--kix-cta-fg);
+    font-family: var(--sl-font);
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1;
+    box-shadow: 0 12px 28px rgba(29, 101, 236, 0.38);
+    transition: transform 140ms ease;
+  }
+
+  .kix-video-overlay:hover .kix-video-pill {
+    transform: scale(1.03);
+  }
+</style>
+
+<script>
+  const corsOrigins = new Set(['https://kix.run', 'http://localhost:4321']);
+
+  for (const root of document.querySelectorAll<HTMLElement>('[data-kix-video]')) {
+    const video = root.querySelector<HTMLVideoElement>('video');
+    const overlay = root.querySelector<HTMLButtonElement>('.kix-video-overlay');
+    if (!video || !overlay) continue;
+
+    const captionsUrl = root.dataset.captions;
+    if (captionsUrl && corsOrigins.has(window.location.origin)) {
+      video.crossOrigin = 'anonymous';
+      const track = document.createElement('track');
+      track.kind = 'captions';
+      track.src = captionsUrl;
+      track.srclang = 'en';
+      track.label = 'English';
+      video.appendChild(track);
+    }
+
+    video.controls = false;
+    overlay.hidden = false;
+
+    const activate = () => {
+      overlay.hidden = true;
+      video.controls = true;
+      void video.play();
+    };
+
+    overlay.addEventListener('click', activate);
+    video.addEventListener('play', () => {
+      overlay.hidden = true;
+      video.controls = true;
+    });
+  }
+</script>

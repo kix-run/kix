@@ -3,6 +3,8 @@ title: "Packages and clusters"
 description: "Why Kix splits reusable application packages from cluster configuration and environment flavors, while keeping standard Kubernetes resource schemas."
 ---
 
+import Video from '/src/components/Video.astro';
+
 In many Kubernetes repositories, application flags, cloud storage classes, ingress annotations, and node-sizing rules end up tangled together in the same Helm `values.yaml` or Kustomize overlay. Moving an application from a laptop cluster to production then requires editing the application's own files. Kix avoids this by splitting configuration into three layers: reusable **packages**, **cluster** composition files, and environment **flavors**.
 
 :::note[Helpful background]
@@ -11,6 +13,14 @@ In many Kubernetes repositories, application flags, cloud storage classes, ingre
 - [11. Flavors, roles, and imports](/docs/tutorials/11-flavors-roles-and-imports/): Switch a cluster between local and production environments using flavors.
 - [Kubernetes Objects](https://kubernetes.io/docs/concepts/overview/working-with-objects/): Standard Kubernetes `apiVersion`, `kind`, `metadata`, and `spec` structure, which Kix preserves directly.
 :::
+
+<Video
+  title="Packages and clusters"
+  duration="4:07"
+  src="https://media.kix.run/videos/explanation-packages-and-clusters/v3/explanation-packages-and-clusters.mp4"
+  poster="https://media.kix.run/videos/explanation-packages-and-clusters/v3/poster.webp"
+  captions="https://media.kix.run/videos/explanation-packages-and-clusters/v3/captions.en.vtt"
+/>
 
 ## The three personas
 

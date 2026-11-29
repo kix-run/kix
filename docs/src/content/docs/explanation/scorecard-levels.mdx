@@ -3,13 +3,23 @@ title: "Scorecard levels"
 description: "Why Kix splits compile-time checks into always-on structural validation and configurable scorecard rules across four scopes."
 ---
 
+import Video from '/src/components/Video.astro';
+
 Catching a misconfigured resource before `kubectl apply` is much cheaper than debugging a broken rollout in production. Kix runs two kinds of checks when you build a cluster: **always-on validation checks** that stop the build if manifests have broken references or mismatched selectors, and **scorecard rules** that grade your cluster against security, reliability, and operational best practices.
 
 :::note[Helpful background]
 - [12. Scorecards and compile-time policy](/docs/tutorials/12-scorecards-and-compile-time-policy/): A hands-on walkthrough of running the scorecard, capping severities, and fixing findings.
-- [Scorecard and rules](/docs/reference/scorecard-and-rules/): Reference tables for all 30 built-in scorecard rules and the custom rule schema.
+- [Scorecard and rules](/docs/reference/scorecard-and-rules/): Reference tables for all 29 built-in scorecard rules and the custom rule schema.
 - [Validation checks](/docs/reference/validation-checks/): Reference tables for the always-on structural checks that run on every cluster build.
 :::
+
+<Video
+  title="Scorecard levels"
+  duration="4:03"
+  src="https://media.kix.run/videos/explanation-scorecard-levels/v3/explanation-scorecard-levels.mp4"
+  poster="https://media.kix.run/videos/explanation-scorecard-levels/v3/poster.webp"
+  captions="https://media.kix.run/videos/explanation-scorecard-levels/v3/captions.en.vtt"
+/>
 
 ## The four scorecard levels
 
@@ -37,7 +47,7 @@ Because rules inspect the finished manifests, a policy check tests what Kix will
 
 ## Findings and enforcement are separate decisions
 
-When adopting a policy tool on an existing cluster, turning on all 30 built-in rules at once can produce a wall of errors that blocks every deployment until the whole backlog is cleaned up. Kix avoids that trap by separating a rule's **severity** from the cluster's **enforcement cap** (`scorecard.maxSeverity`):
+Turning on all 29 built-in rules on an existing cluster at once can block every deployment until you fix every old finding. Kix separates each rule's **severity** from the cluster's **enforcement cap** (`scorecard.maxSeverity`):
 
 1. Each rule declares its own severity (`error`, `warning`, or `info`), and `scorecard.ruleOverrides` (`byRule`, `byOwner`, and `byNamespace`) can adjust that severity for specific rules, package owners, or namespaces.
 2. `scorecard.maxSeverity` then caps the effective severity across the cluster. Because `maxSeverity` defaults to `"warning"`, even rules that declare `severity = "error"` report as warnings on a new cluster rather than failing the build.

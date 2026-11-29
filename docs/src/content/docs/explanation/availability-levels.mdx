@@ -3,6 +3,8 @@ title: "Availability levels"
 description: "Set a single availability target on a cluster and let Kix configure replica counts, pod placement across nodes and zones, and disruption budgets."
 ---
 
+import Video from '/src/components/Video.astro';
+
 When you move a Kubernetes cluster from a single-node laptop environment to a multi-zone cloud environment, you normally have to revisit every Deployment and StatefulSet to bump replica counts, add pod anti-affinity rules, and create PodDisruptionBudgets. In Kix, you declare the failure scope your cluster needs (`none`, `pod`, `node`, or `zone`) in one place, and Kix works with each package to configure replicas, placement constraints, and disruption budgets automatically.
 
 :::note[Helpful background]
@@ -11,6 +13,14 @@ When you move a Kubernetes cluster from a single-node laptop environment to a mu
 - [Pod Topology Spread Constraints](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/): How Kubernetes spreads pods across nodes and availability zones.
 - [PodDisruptionBudgets](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/): How Kubernetes limits voluntary evictions during node drains and upgrades.
 :::
+
+<Video
+  title="Availability levels"
+  duration="3:41"
+  src="https://media.kix.run/videos/explanation-availability-levels/v3/explanation-availability-levels.mp4"
+  poster="https://media.kix.run/videos/explanation-availability-levels/v3/poster.webp"
+  captions="https://media.kix.run/videos/explanation-availability-levels/v3/captions.en.vtt"
+/>
 
 ## One setting, four failure scopes
 
@@ -42,7 +52,7 @@ Whenever a Deployment or StatefulSet resolves to more than one replica under an 
 
 The generated topology spread constraints use `maxSkew = 1`. That balances pods evenly across the available failure domains without requiring the replica count to be an exact multiple of the zone count (for example, 5 replicas across 3 zones settle cleanly as `2/2/1`).
 
-## Hardware capabilities keep configuration honest
+## Checking against hardware capabilities
 
 Setting `replicas = 3` on a single-node cluster gives a false sense of security: if the one node goes down, all three pods go down with it. Similarly, adding zone spread constraints on a cluster whose nodes have no `topology.kubernetes.io/zone` labels will either leave pods Pending or pack them onto the same hardware.
 
