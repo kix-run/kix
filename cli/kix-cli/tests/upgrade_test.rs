@@ -875,13 +875,20 @@ fn an_upgrade_between_prereleases_lists_only_the_newer_records() {
     s.publish(
         "9.2.0-rc.1",
         "2026-01-02",
-        Some(serde_json::json!([data_record("early", "db")])),
+        Some(serde_json::json!([
+            data_record("early", "db"),
+            data_record("edited", "db")
+        ])),
     );
+    // A record edited after rc.1 says something new.
+    let mut edited = data_record("edited", "db");
+    edited["body"] = serde_json::json!("Data moves again; back up first.");
     s.publish(
         "9.2.0-rc.2",
         "2026-01-03",
         Some(serde_json::json!([
             data_record("early", "db"),
+            edited,
             data_record("late", "db")
         ])),
     );
@@ -890,9 +897,15 @@ fn an_upgrade_between_prereleases_lists_only_the_newer_records() {
     assert_eq!(code, 3, "{out}");
     assert!(!out.contains("[early]"), "{out}");
     assert!(out.contains("[late]"), "{out}");
+    assert!(out.contains("[edited]"), "{out}");
     let state = s.state();
-    assert_eq!(state["dataChanges"].as_array().unwrap().len(), 1, "{state}");
-    assert_eq!(state["dataChanges"][0]["reference"], "late");
+    let refs: Vec<&str> = state["dataChanges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["reference"].as_str().unwrap())
+        .collect();
+    assert_eq!(refs, ["edited", "late"], "{state}");
 }
 
 #[test]

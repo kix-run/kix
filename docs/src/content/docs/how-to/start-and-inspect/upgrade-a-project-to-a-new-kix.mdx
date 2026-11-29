@@ -172,8 +172,10 @@ cluster before you deploy:
 
 When a change moves or reinterprets the data a package stores, `kix deploy`
 blocks deploys for the upgraded clusters until someone acknowledges the change.
-It blocks only when an upgraded cluster installs that package, or when the
-version of Kix you upgraded from could not list installed packages.
+A change that names only packages, none of which an upgraded cluster
+installs, does not block deploys. Every other change does, and so does every
+change when the version of Kix you upgraded from could not list installed
+packages.
 The error prints the release note. Read it, take any backup it asks for, and
 acknowledge the change by ID:
 

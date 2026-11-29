@@ -381,7 +381,7 @@ moved by hand gets no refusal. Commit `kix-upgrade.json` with the upgrade.
 | `status` | `done`, `fix-needed` (a build failed, or the run stopped part of the way), `edit-needed` (manual edit needed in `flake.nix` or `kix.toml`), `needs-person`, or `required-stop`. |
 | `steps` | Each version the project was built with: `version`, `result` (`ok`, `failed`, or `started` for a step that stopped before it built), and `failed`, the clusters that did not build. |
 | `records` | The ids (or names, for a note without an id) of the release notes that apply, by kind. |
-| `dataChanges` | Changes to stored data that require acknowledgement: `reference`, `release`, and `body`. Omits changes that apply only to packages none of the upgraded clusters install (when `packageIdsInUse` is present), and any changes already included in `from` when `from` is a prerelease. |
+| `dataChanges` | Changes to stored data that require acknowledgement: `reference`, `release`, and `body`. Omits changes that apply only to packages none of the upgraded clusters install (when `packageIdsInUse` is present), and any changes that `from` already shipped unchanged when `from` is a prerelease. |
 | `acknowledged` | The data changes someone acknowledged with `--acknowledge`. |
 | `sensitiveChanges` | How many changed objects are sensitive. |
 | `cliHits` | Each project line that uses a changed command or flag: `text`, `file`, `line`. |

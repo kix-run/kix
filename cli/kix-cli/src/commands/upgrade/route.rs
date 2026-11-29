@@ -1,6 +1,7 @@
 //! Work out the steps from the baseline to the goal, and where a stopped run
 //! goes on from.
 
+use kix::changes::Record;
 use kix::release::{self, Source};
 use kix::version::Version;
 use miette::{Result, miette};
@@ -27,7 +28,12 @@ pub(super) struct Route {
     pub(super) stop: Option<(Version, Version)>,
     /// The versions a stepping upgrade takes, ending at `goal`.
     pub(super) steps: Vec<Version>,
+    /// Every record of the releases in range, for working out the route.
     pub(super) records: Vec<ReleaseRecords>,
+    /// The records that `from` shipped, when it is a prerelease. Later
+    /// documents of its version repeat them, and the release notes leave
+    /// them out.
+    pub(super) shipped: Vec<Record>,
     /// The releases on the way that shipped no change records.
     pub(super) without_notes: Vec<String>,
 }
@@ -46,6 +52,7 @@ pub(super) fn plan_route(
         .expect("a decision to proceed reads the release index");
     let releases = plan::usable(&index.releases, &chosen.system);
     let (records, without_notes) = fetch_records(&chosen.source, &index.releases, &from, &target)?;
+    let shipped = shipped_records(&chosen.source, &index.releases, &from);
     let stop = plan::required_stop(&releases, &records, &from, &target);
     let goal = stop
         .as_ref()
@@ -59,6 +66,7 @@ pub(super) fn plan_route(
         stop,
         steps,
         records,
+        shipped,
         without_notes,
     })
 }
@@ -144,8 +152,7 @@ pub(super) fn stopped_lines(
 /// Fetch the change records of every release after `from` up to `target`
 /// that is not a prerelease, and of `target` itself, whichever systems it
 /// was built for: a change applies to a project whatever machine upgrades
-/// it. Also return the releases that shipped no records. Records that a
-/// prerelease `from` already shipped are left out.
+/// it. Also return the releases that shipped no records.
 fn fetch_records(
     source: &Source,
     releases: &[release::index::Release],
@@ -174,16 +181,26 @@ fn fetch_records(
             document,
         });
     }
-    // A prerelease's records come back in every later document of its
-    // version, so drop the ones `from` already shipped. When `from` has no
-    // records to compare with, every record counts.
-    if from.is_prerelease()
-        && let Some(shipped) = releases.iter().find(|r| &r.version == from)
-        && let Some(document) = release::changes(source, shipped).map_err(|e| miette!("{e}"))?
-    {
-        plan::drop_shipped(&mut out, from, &document);
-    }
     Ok((out, without))
+}
+
+/// Return the change records that `from` shipped when it is a prerelease,
+/// or none. A record that cannot be fetched or read counts as not shipped,
+/// so the upgrade lists it again rather than hiding it.
+fn shipped_records(
+    source: &Source,
+    releases: &[release::index::Release],
+    from: &Version,
+) -> Vec<Record> {
+    if !from.is_prerelease() {
+        return Vec::new();
+    }
+    releases
+        .iter()
+        .find(|r| &r.version == from)
+        .and_then(|r| release::changes(source, r).ok().flatten())
+        .map(|d| d.records)
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

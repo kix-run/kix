@@ -46,7 +46,7 @@ Every record requires `kind` (and `kind = "error"` also requires [`id`](#error-i
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `kind` | string | Required. One of the values in [Which kind to choose](#which-kind-to-choose). |
-| `packages` | list of strings | Packages the change affects: `<name>` for a package in `kix/packages/stable/`, or `experimental/<name>` for one in `kix/packages/experimental/`. Leave this out when the change is not about particular packages. |
+| `packages` | list of strings | Packages the change affects: `<name>` for a package in `kix/packages/stable/`, or `experimental/<name>` for one in `kix/packages/experimental/`. Leave this out when the change is not about particular packages. `kix upgrade` uses this list to decide whether a `silent` record can reach a project: a record that names only packages, none of which the project's clusters install, needs no review or acknowledgement. So list every package whose objects or stored data the change reaches, or leave the list out. |
 | `library` | list of strings | Symbols in the Kix library, such as `kix.contracts.redis`, or `kix.contracts.experimental.<name>` for an experimental contract. |
 | `cli` | list of strings | `kix` commands or flags removed or changed, written as a user types them: `--old-flag`, `kix oldcmd`. |
 
