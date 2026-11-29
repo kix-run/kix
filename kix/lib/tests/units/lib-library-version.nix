@@ -67,5 +67,7 @@ in
     && !(publicKix.versionAtLeast "0.10.0-rc.8" "0.10.0")
     && publicKix.versionAtLeast "0.10.0-rc.10" "0.10.0-rc.8"
     && publicKix.versionAtMost "0.10.0-rc.8" "0.10.0"
-    && publicKix.versionOfTag "v0.10.0-rc.8" == "0.10.0-rc.8";
+    && publicKix.versionOfTag "v0.10.0-rc.8" == "0.10.0-rc.8"
+    # A two-number bound compares only those numbers, as the docs say.
+    && publicKix.versionAtLeast "0.11.0-rc.1" "0.11";
 }

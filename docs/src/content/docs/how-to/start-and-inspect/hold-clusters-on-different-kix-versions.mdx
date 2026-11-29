@@ -152,7 +152,9 @@ for how Kix keeps that shared object compatible until both upgrade.
 
 Every cluster in the repository still shares `flake.nix`, `kix.toml`, and any
 imported `.nix` modules, so keep shared modules compatible with both versions of
-Kix until all clusters have upgraded.
+Kix until all clusters have upgraded. A shared package or module can check which
+version evaluates it with
+[`kix.version`](/docs/reference/composition-helpers/#kixversion).
 
 ## Upgrade `prod` later
 

@@ -560,7 +560,9 @@ Packages can read `clusterConfig.k8sVersion` in `build` and compare it against a
 
 `kix.version` and the version helpers below are available in packages (`{ scope, kix, ... }:`), cluster definitions (`{ kix, packages, ... }:`), and cluster modules in `modules` or `clusterModules` (`{ kix, ref, ... }:`).
 
-In a project that keeps clusters on different versions of Kix with the [`[versions]` table](/docs/reference/kix-toml/#the-versions-table), shared packages and cluster modules can check `kix.version` with `kix.versionAtLeast`, which sorts pre-releases such as `"0.10.0-rc.8"` before `"0.10.0"` (unlike `lib.versionAtLeast`).
+In a project that keeps clusters on different versions of Kix with the [`[versions]` table](/docs/reference/kix-toml/#the-versions-table), shared packages and cluster modules can check `kix.version` with `kix.versionAtLeast`. Give the bound in full, such as `kix.versionAtLeast kix.version "0.11.0"`. With a full bound, a pre-release such as `"0.11.0-rc.1"` sorts before `"0.11.0"`, which `lib.versionAtLeast` gets wrong. A shorter bound such as `"0.11"` compares only the first two numbers, so it counts `"0.11.0-rc.1"` as 0.11.
+
+A Kix library taken from a branch or a local folder reports the version in its `cli/Cargo.toml`, which is the last release or release candidate, even when it holds later changes.
 
 ### `kix.versionAtLeast`, `kix.versionAtMost`, and `kix.versionOfTag`
 
