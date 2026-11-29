@@ -1209,12 +1209,13 @@ mod tests {
             .iter()
             .map(|p| (p.resource.as_str(), p.import_marker))
             .collect();
+        let marker = format!(
+            "PackageInstance.{}/secret-ref-db@app",
+            kix::manifest::keys::GROUP
+        );
         assert_eq!(
             marked,
-            [
-                ("ConfigMap/removed@app", false),
-                ("PackageInstance.kix.run/secret-ref-db@app", true),
-            ]
+            [("ConfigMap/removed@app", false), (marker.as_str(), true)]
         );
         let text = text_output(&result);
         assert!(text.contains("- ConfigMap/removed@app"), "{text}");
