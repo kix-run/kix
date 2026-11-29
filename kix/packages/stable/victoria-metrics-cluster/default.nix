@@ -602,7 +602,7 @@ in
             remoteWriteUrl = "http://${self.insertService.out.fqdn}:8480/insert/0/prometheus/api/v1/write";
             insertBaseUrl = "http://${self.insertService.out.fqdn}:8480/insert/0/prometheus";
             inherit (config) scrapeInterval;
-            version = kix.version.ofTag config.clusterVersion;
+            version = kix.versionOfTag config.clusterVersion;
             # Operand images are reconciled by the operator, not in any
             # Kix-generated pod spec.
             extraImages = [

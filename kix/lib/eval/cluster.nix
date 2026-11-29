@@ -71,9 +71,17 @@ in
         modules = [ (import ../modules.nix) ] ++ modules;
         specialArgs = {
           inherit ref;
+          # A module shared by clusters on different Kix versions reads
+          # `kix.version` to choose what it writes.
           kix = {
             inherit mkImport;
             inherit (consumersMod) interface;
+            inherit (kixlib)
+              version
+              versionAtLeast
+              versionAtMost
+              versionOfTag
+              ;
           };
         }
         // specialArgs;

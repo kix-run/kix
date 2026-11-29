@@ -819,7 +819,7 @@ prints `check-bump: PASS` and the upgrade deploy below has run.
   `reason` with its ID in brackets (`[Kxxxx]`).
 - Before setting a hard bound, check whether the package can disable just the
   incompatible feature on older clusters. Read `clusterConfig.k8sVersion` in
-  `build` and compare it with `kix.version.atLeast` or `kix.version.atMost`
+  `build` and compare it with `kix.versionAtLeast` or `kix.versionAtMost`
   (leaving upstream's defaults enabled when `k8sVersion` is `null`). For
   example, `kube-state-metrics` disables collectors whose APIs the cluster
   does not serve and omits their resource types from its ClusterRole, so it

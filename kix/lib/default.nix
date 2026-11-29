@@ -32,17 +32,6 @@ let
 
   inherit (normalize) normalizeManifest;
 
-  # Read the Kix version from the workspace version in cli/Cargo.toml, the
-  # file a release bumps. Kix reports the same version, so Kix
-  # can tell a project which program matches its library. A copy of the
-  # library without that file has no version.
-  cargoToml = ../../cli/Cargo.toml;
-  version =
-    if builtins.pathExists cargoToml then
-      (builtins.fromTOML (builtins.readFile cargoToml)).workspace.package.version
-    else
-      null;
-
   # Encode colons in the filename because Nix store path names cannot contain
   # them. Resource identity comes from the manifest itself.
   manifestFileName =
@@ -63,8 +52,6 @@ let
 in
 
 {
-  inherit version;
-
   inherit (k8s)
     clusterScoped
     mkResource
@@ -114,9 +101,14 @@ in
 
   inherit kixlib;
 
-  # Expose the image, pin, and cloud identity helpers to cluster definitions
-  # as well as packages.
+  # Expose the library version, the version comparisons, and the image, pin,
+  # and cloud identity helpers to cluster definitions as well as packages.
+  # The CLI reads `version` through mkFlake's `kixLibrary.version`.
   inherit (kixlib)
+    version
+    versionAtLeast
+    versionAtMost
+    versionOfTag
     pins
     image
     fail
