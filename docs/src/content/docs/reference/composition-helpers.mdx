@@ -560,16 +560,7 @@ Packages can read `clusterConfig.k8sVersion` in `build` and compare it against a
 
 Packages, cluster functions, and cluster modules all read it as `kix.version`. A package receives `kix` when its function names it, as in `{ scope, kix, ... }:`. A cluster module, such as a file listed in `clusterModules`, receives it the same way: `{ kix, ref, ... }:`.
 
-Use it when one project builds clusters with different versions of Kix through the [`[versions]` table](/docs/reference/kix-toml/#the-versions-table), and a package or cluster definition they share must work under each version. Compare it with `kix.versionAtLeast`, not with `lib.versionAtLeast` or `builtins.compareVersions`: Nix's own comparison sorts `"0.10.0-rc.8"` after `"0.10.0"`, while `kix.versionAtLeast` sorts a prerelease before its release.
-
-```nix
-# Choose between two forms of a call whose arguments changed in Kix 0.11.0.
-args = if kix.versionAtLeast kix.version "0.11.0" then newArgs else oldArgs;
-```
-
-In packages, `kix.version` is a string from Kix 0.10.0 on. Release candidates up to `0.10.0-rc.8` did not give packages that string. Under that name they had nothing or a set of comparison functions, and they had no `kix.versionAtLeast`. A package that must also build under one of them tests `builtins.isString (kix.version or null)` first, which is `false` under those release candidates.
-
-The `kix` a cluster function receives has had `kix.version` since Kix 0.9.2. The `kix` a cluster module receives has it from 0.10.0 on, and release candidates up to `0.10.0-rc.8` left it out.
+A package or cluster module shared by clusters on different versions of Kix (the [`[versions]` table](/docs/reference/kix-toml/#the-versions-table)) can branch on it with `kix.versionAtLeast`, which sorts `"0.10.0-rc.8"` before `"0.10.0"`, unlike `lib.versionAtLeast`.
 
 ### `kix.versionAtLeast`, `kix.versionAtMost`, and `kix.versionOfTag`
 
