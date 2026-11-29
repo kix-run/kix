@@ -44,6 +44,12 @@
 # Escape hatches: `extraArgs` and `env` for the operator; `partsOverlays` on
 # parts `deployment` and `connection`.
 #
+# `extraArgs = [ "--namespace-isolation" ]` makes the operator refuse a
+# v1beta1 resource that references an object in another namespace. The
+# default connection and `mkInfisicalAuth`'s default reference are in the
+# operator's namespace, so with isolation on, auths in other namespaces need
+# their own InfisicalConnection.
+#
 # `out`:
 #   out.mkInfisicalSecret scope { name; spec; }        (v1alpha1)
 #   out.mkInfisicalStaticSecret scope { name; spec; }  (v1beta1)
@@ -116,14 +122,15 @@
 # custom resource. Without either, the deploy waits on the connection's
 # IsReady until it times out.
 #
-# Upgrades: 0.11.18 needs the InfisicalStaticSecretPush CRD and a patch
-# verb on apps, and the deploy applies both before the operator starts.
-# Upstream states no upgrade path. Tested on kind from 0.11.10: the
-# InfisicalAuth and InfisicalStaticSecret written on 0.11.10 were read by
-# 0.11.18 unchanged, and the operator's 401 error gained Infisical's
-# response body. Going back to 0.11.10 keeps the InfisicalStaticSecretPush
-# CRD, which the old operator ignores, so no object is deleted. Delete that
-# CRD by hand once no InfisicalStaticSecretPush remains.
+# Upgrades: 0.11.19 changes no CRD or RBAC rule from 0.11.18 and reads the
+# objects 0.11.18 left behind. Upstream states no upgrade path. Tested on
+# kind from 0.11.18: the InfisicalAuth and InfisicalStaticSecret written on
+# 0.11.18 were read by 0.11.19 unchanged. Going back to 0.11.18 is a deploy
+# of the older package and deletes nothing.
+# From 0.11.17, upstream starts the InfisicalStaticSecretPush controller with
+# the manager and needs a patch verb on apps. Going back to 0.11.10 or older
+# keeps the InfisicalStaticSecretPush CRD, which the old operator ignores.
+# Delete that CRD by hand once no InfisicalStaticSecretPush remains.
 #
 # root = the operator Deployment.
 
@@ -136,7 +143,7 @@
 let
   # The upstream release: meta.version, the default image.tag, the CRD tag
   # in crds/sources.txt (checked below), and the RBAC rules in the build.
-  release = "v0.11.18";
+  release = "v0.11.19";
   sourceUrls = builtins.filter (l: l != "" && !lib.hasPrefix "#" l) (
     lib.splitString "\n" (builtins.readFile ./crds/sources.txt)
   );
@@ -211,7 +218,8 @@ in
     annotationDomains = [ "secrets.infisical.com" ];
     # Upstream states support for Kubernetes 1.29 through 1.33 in the
     # supported-versions list on its Kubernetes documentation page. Its CI
-    # tests 1.30 through 1.33 only, which does not narrow that list. The CRDs
+    # runs envtest at 1.33 and one kind cluster, which does not narrow that
+    # list. The CRDs
     # carry no validation rules and the manifests use only v1 APIs, so no
     # hard range is set.
     k8s.supported = {
@@ -255,7 +263,7 @@ in
     image = kix.options.image {
       repository = "docker.io/infisical/kubernetes-operator";
       tag = release;
-      digest = "sha256:95d6ac1384d80a1181dda22c2a3b663955b01693b88d84c08e185760a12b7fa5";
+      digest = "sha256:19a8362fe05c7696ff25e01f5e31f3b9406371c5a87f94ef9f0be26d9565807a";
     };
 
     address = lib.mkOption {
@@ -648,8 +656,8 @@ in
             readiness = condition "LastReconcileStatus" "True";
             usesAtLeast = _: { };
           };
-          # Upstream 0.11.18 starts its push controller with the manager, so
-          # the kind must exist before the operator's first reconcile.
+          # The operator starts its push controller with the manager, so the
+          # kind must exist before the operator's first reconcile.
           infisicalStaticSecretPushes = scope.mkCRD {
             spec = vendored "infisicalstaticsecretpushes";
             controller = self.deployment;
