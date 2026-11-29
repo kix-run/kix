@@ -189,6 +189,14 @@ let
         "1.34.0"
       ];
     };
+    "experimental/reloader" = {
+      refuses = [ "1.18" ];
+      id = "K8986";
+      accepts = [
+        "1.19"
+        "1.37"
+      ];
+    };
   };
 
   rangeProblems =
