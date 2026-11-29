@@ -4,6 +4,7 @@ description: "Why Kix validates shared service interfaces like databases, Redis 
 ---
 
 import Snippet from '/src/components/Snippet.astro';
+import Video from '/src/components/Video.astro';
 import postgresSwapConsumer from '/src/snippets/clusters/test-postgres-swap/consumer/postgresSwapConsumer.json';
 import postgresSwapStackgres from '/src/snippets/clusters/test-postgres-swap/stackgres/postgresSwapStackgres.json';
 import postgresSwapCnpg from '/src/snippets/clusters/test-postgres-swap/cnpg/postgresSwapCnpg.json';
@@ -15,9 +16,18 @@ When you deploy an application in Kubernetes, connecting it to backing services 
 :::note[Helpful background]
 - [Packages and clusters](/docs/explanation/packages-and-clusters/): see why Kix separates reusable application packages from cluster-level wiring.
 - [The dependency graph](/docs/explanation/the-dependency-graph/): learn how `.out` references track deployment order and generate network policy rules.
+- [Dependency injection](/docs/explanation/dependency-injection/): see how connected packages configure each other, enable shared services on demand, and use cloud identities instead of Secrets.
 - [11. Flavors, roles, and imports](/docs/tutorials/11-flavors-roles-and-imports/): see how `kix.mkImport` represents external services in the dependency graph.
 - [Dependency contracts reference](/docs/reference/dependency-contracts/): look up the exact fields, secret keys, and helper functions for every contract in `kix.contracts.*`.
 :::
+
+<Video
+  title="Dependency contracts"
+  duration="3:35"
+  src="https://media.kix.run/videos/explanation-dependency-contracts/v3/explanation-dependency-contracts.mp4"
+  poster="https://media.kix.run/videos/explanation-dependency-contracts/v3/poster.webp"
+  captions="https://media.kix.run/videos/explanation-dependency-contracts/v3/captions.en.vtt"
+/>
 
 ## Decoupling what an application needs from who provides it
 

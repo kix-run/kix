@@ -3,6 +3,8 @@ title: "Helm integration"
 description: "Use upstream Helm charts and existing cluster services inside Kix as a migration bridge, and understand what guarantees you trade away compared to native Kix packages."
 ---
 
+import Video from '/src/components/Video.astro';
+
 You do not need to rewrite every third-party operator from scratch or migrate an entire cluster in a single weekend to use Kix. Kix can render upstream Helm charts at build time when a native Kix package is not available yet, and it can link to existing cluster services, Secrets, and CRDs that are still managed outside Kix.
 
 :::note[Helpful background]
@@ -11,6 +13,14 @@ You do not need to rewrite every third-party operator from scratch or migrate an
 - [Helm and imports](/docs/reference/helm-and-imports/): Reference tables for `kix.helmChart`, `scope.helm.importChart`, and `kix.mkImport`.
 - [Helm Charts](https://helm.sh/docs/topics/charts/): How upstream Helm charts package templated Kubernetes YAML.
 :::
+
+<Video
+  title="Helm integration"
+  duration="4:26"
+  src="https://media.kix.run/videos/explanation-helm-integration/v3/explanation-helm-integration.mp4"
+  poster="https://media.kix.run/videos/explanation-helm-integration/v3/poster.webp"
+  captions="https://media.kix.run/videos/explanation-helm-integration/v3/captions.en.vtt"
+/>
 
 ## Trade-offs of wrapping a Helm chart
 
