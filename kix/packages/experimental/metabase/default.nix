@@ -102,7 +102,7 @@
 }:
 
 let
-  release = "0.65.6";
+  release = "0.65.7";
   name = scope.instanceName;
 
   # The first start creates Metabase's schema. A pod killed during a
@@ -132,7 +132,7 @@ in
     image = kix.options.image {
       repository = "docker.io/metabase/metabase";
       tag = "v${release}";
-      digest = "sha256:21a0c25c12a9d6334c9efb3d74db9973707baaf543ae6abb43bd6d42818e01af";
+      digest = "sha256:f8dbde1aa67b525ed64637f1903a79c9320319360a9d7a3b995d68b8c0f3c2bb";
     };
     # A memory limit also sizes the heap (see JAVA_OPTS).
     resources = kix.options.resources {

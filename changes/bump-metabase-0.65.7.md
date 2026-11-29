@@ -1,0 +1,5 @@
++++
+kind = "fixed"
+packages = ["experimental/metabase"]
++++
+`metabase` runs Metabase 0.65.7, which fixes bugs from 0.65.6 and earlier. Custom maps can load GeoJSON files from hosts on private networks again. The new variable `MB_GEOJSON_ALLOWED_NETWORKS`, which you can set through `env`, controls this: `allow-private` is the default, `external-only` blocks private hosts, and `allow-all` also allows loopback and link-local addresses. Pods that share an application database no longer run the same requested schema sync at the same time. Questions built on a model that joins multi-stage saved questions are fast again. Enabling encryption on an application database that was never encrypted no longer fails. Dashboard iframe cards now load only from the allowed domains and their subdomains, not from other domains whose names end with the same text. The new version adds a table to the application database when it starts, so going back to 0.65.6 needs the same `migrate down` step as going back to 0.63.19.
