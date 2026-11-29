@@ -554,7 +554,7 @@ in
   # The declaration is namespaced: the CR must be in the Service's namespace.
   v04d-operand-of-is-namespaced =
     onlyFailure
-      "sets ${kixKeys.operandOf}=monitoring.coreos.com/Prometheus/prom, which no custom resource"
+      "sets ${kixKeys.operandOf}=monitoring.coreos.com/Prometheus/prom, but that resource is not in namespace"
       (
         base "a"
         ++ base "b"
@@ -777,6 +777,162 @@ in
     ]
   );
 
+  # A controller Deployment that starts Jobs at runtime is named the same
+  # way. The pods it creates have no template in the build.
+  p12e-networkpolicy-operand-of-deployment = clean (
+    base "a"
+    ++ [
+      (res "NetworkPolicy" "a" "jobs" {
+        apiVersion = "networking.k8s.io/v1";
+        metadata.annotations.${kixKeys.operandOf} = "apps/Deployment/web";
+        spec.podSelector.matchExpressions = [
+          {
+            key = "runner.example/job";
+            operator = "Exists";
+          }
+        ];
+      })
+    ]
+  );
+
+  v12e-networkpolicy-operand-of-missing-deployment =
+    onlyFailure
+      "sets ${kixKeys.operandOf}=apps/Deployment/runner, but that resource is not in namespace 'a'"
+      (
+        base "a"
+        ++ [
+          (res "NetworkPolicy" "a" "jobs" {
+            apiVersion = "networking.k8s.io/v1";
+            metadata.annotations.${kixKeys.operandOf} = "apps/Deployment/runner";
+            spec.podSelector.matchLabels."runner.example/job" = "build";
+          })
+        ]
+      );
+
+  # Without the annotation, the failure tells the author about it.
+  v12f-networkpolicy-runtime-pods-hint =
+    onlyFailure
+      "If an operator or controller creates these pods at runtime, set the ${kixKeys.operandOf} annotation"
+      (
+        base "a"
+        ++ [
+          (res "NetworkPolicy" "a" "jobs" {
+            apiVersion = "networking.k8s.io/v1";
+            spec.podSelector.matchLabels."runner.example/job" = "build";
+          })
+        ]
+      );
+
+  # The target must be a workload or a custom resource. Naming another
+  # resource in the build, such as a ConfigMap, a Service, or the policy
+  # itself, would let a selector with a typo pass.
+  v12g-networkpolicy-operand-of-configmap =
+    onlyFailure
+      "[K9077] NetworkPolicy a/jobs sets ${kixKeys.operandOf}=/ConfigMap/cfg, but ConfigMap in the core API group is not a custom resource or a built-in workload"
+      (
+        base "a"
+        ++ [
+          (res "ConfigMap" "a" "cfg" { data.k = "v"; })
+          (res "NetworkPolicy" "a" "jobs" {
+            apiVersion = "networking.k8s.io/v1";
+            metadata.annotations.${kixKeys.operandOf} = "/ConfigMap/cfg";
+            spec.podSelector.matchLabels."runner.example/job" = "build";
+          })
+        ]
+      );
+
+  v12h-networkpolicy-operand-of-service =
+    onlyFailure "sets ${kixKeys.operandOf}=/Service/web, but Service in the core API group"
+      (
+        base "a"
+        ++ [
+          (res "NetworkPolicy" "a" "jobs" {
+            apiVersion = "networking.k8s.io/v1";
+            metadata.annotations.${kixKeys.operandOf} = "/Service/web";
+            spec.podSelector.matchLabels."runner.example/job" = "build";
+          })
+        ]
+      );
+
+  v12i-networkpolicy-operand-of-itself =
+    onlyFailure
+      "sets ${kixKeys.operandOf}=networking.k8s.io/NetworkPolicy/jobs, but NetworkPolicy in API group 'networking.k8s.io'"
+      (
+        base "a"
+        ++ [
+          (res "NetworkPolicy" "a" "jobs" {
+            apiVersion = "networking.k8s.io/v1";
+            metadata.annotations.${kixKeys.operandOf} = "networking.k8s.io/NetworkPolicy/jobs";
+            spec.podSelector.matchLabels."runner.example/job" = "build";
+          })
+        ]
+      );
+
+  # A workload kind counts only in its own API group.
+  v12j-networkpolicy-operand-of-deployment-wrong-group =
+    onlyFailure "sets ${kixKeys.operandOf}=/Deployment/web, but Deployment in the core API group"
+      (
+        base "a"
+        ++ [
+          (res "NetworkPolicy" "a" "jobs" {
+            apiVersion = "networking.k8s.io/v1";
+            metadata.annotations.${kixKeys.operandOf} = "/Deployment/web";
+            spec.podSelector.matchLabels."runner.example/job" = "build";
+          })
+        ]
+      );
+
+  # Checks 4 and 14 share the kind rule.
+  v04h-service-operand-of-configmap =
+    onlyFailure "[K9077] Service a/jobs sets ${kixKeys.operandOf}=/ConfigMap/cfg, but ConfigMap"
+      (
+        base "a"
+        ++ [
+          (res "ConfigMap" "a" "cfg" { data.k = "v"; })
+          (service "a" "jobs" { "runner.example/job" = "build"; } {
+            metadata.annotations.${kixKeys.operandOf} = "/ConfigMap/cfg";
+            spec.ports = [
+              {
+                port = 80;
+                targetPort = 8080;
+              }
+            ];
+          })
+        ]
+      );
+
+  v14e-pdb-operand-of-configmap =
+    onlyFailure
+      "[K9077] PodDisruptionBudget a/jobs sets ${kixKeys.operandOf}=/ConfigMap/cfg, but ConfigMap"
+      (
+        base "a"
+        ++ [
+          (res "ConfigMap" "a" "cfg" { data.k = "v"; })
+          (pdb "a" "jobs" { "runner.example/job" = "build"; } {
+            metadata.annotations.${kixKeys.operandOf} = "/ConfigMap/cfg";
+          })
+        ]
+      );
+
+  p14e-pdb-operand-of-deployment = clean (
+    base "a"
+    ++ [
+      (pdb "a" "jobs" { "runner.example/job" = "build"; } {
+        metadata.annotations.${kixKeys.operandOf} = "apps/Deployment/web";
+      })
+    ]
+  );
+
+  v14f-pdb-runtime-pods-hint =
+    onlyFailure
+      "If an operator or controller creates these pods at runtime, set the ${kixKeys.operandOf} annotation"
+      (
+        base "a"
+        ++ [
+          (pdb "a" "jobs" { "runner.example/job" = "build"; } { })
+        ]
+      );
+
   v13-named-targetport-missing = onlyFailure "targetPort 'grpc'" (
     base "a"
     ++ [
@@ -829,14 +985,17 @@ in
     base "a" ++ [ (pdb "a" "lost" { app = "nope"; } { }) ]
   );
 
-  v14b-pdb-operand-of-missing-cr = onlyFailure "but that custom resource is not in the build" (
-    base "a"
-    ++ [
-      (pdb "a" "am" { "app.kubernetes.io/name" = "alertmanager"; } {
-        metadata.annotations.${kixKeys.operandOf} = "monitoring.coreos.com/Alertmanager/am";
-      })
-    ]
-  );
+  v14b-pdb-operand-of-missing-cr =
+    onlyFailure
+      "sets ${kixKeys.operandOf}=monitoring.coreos.com/Alertmanager/am, but that resource is not in namespace 'a'"
+      (
+        base "a"
+        ++ [
+          (pdb "a" "am" { "app.kubernetes.io/name" = "alertmanager"; } {
+            metadata.annotations.${kixKeys.operandOf} = "monitoring.coreos.com/Alertmanager/am";
+          })
+        ]
+      );
 
   p14-pdb-selects-pod-template = clean (base "a" ++ [ (pdb "a" "web" podLabels { }) ]);
 
@@ -1052,7 +1211,7 @@ in
   # A cluster-scoped CR (no namespace) cannot be the operand source of a namespaced Service.
   p04d-cluster-scoped-cr-does-not-exempt =
     onlyFailure
-      "sets ${kixKeys.operandOf}=monitoring.coreos.com/Prometheus/prom, which no custom resource"
+      "sets ${kixKeys.operandOf}=monitoring.coreos.com/Prometheus/prom, but that resource is not in namespace"
       (
         base "a"
         # A ref that declares the kind cluster-scoped, so check 18 accepts

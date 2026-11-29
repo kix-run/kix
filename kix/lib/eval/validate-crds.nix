@@ -95,6 +95,10 @@ let
   instanceClause = owner: if owner == null then "" else " (instance ${owner})";
 in
 {
+  # The API groups the Kubernetes API server serves itself, plus Kix's own.
+  # A kind in any other group is a custom resource.
+  inherit builtInGroups;
+
   checkCrds =
     {
       resources,
