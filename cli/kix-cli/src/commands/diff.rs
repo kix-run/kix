@@ -60,6 +60,14 @@ pub(crate) struct DiffResult {
     #[serde(skip)]
     #[schemars(skip)]
     orphans: Vec<ResourceId>,
+    /// The orphans that are import markers.
+    #[serde(skip)]
+    #[schemars(skip)]
+    markers: HashSet<ResourceId>,
+    /// Whether the text lists each import marker (`-v`).
+    #[serde(skip)]
+    #[schemars(skip)]
+    list_markers: bool,
     doc: Plan,
 }
 
@@ -247,6 +255,7 @@ pub(super) fn compare(args: &Comparison, ctx: &mut CommandContext) -> Result<Exi
     };
     let mut result = diff_graphs(&old_graph, &new_graph, &side, detail);
     result.command = args.command;
+    result.list_markers = ctx.global.verbose > 0;
     result.doc.warnings = warnings;
     if let Some(path) = args.out {
         let sha256 = plan::save(result.doc.clone(), &new_graph, path)?;
@@ -427,6 +436,7 @@ fn diff_graphs(old: &StoreGraph, new: &StoreGraph, side: &OldSide, detail: Detai
                     .map(|rid| {
                         let mut entry = super::plan::prune_entry(rid, PrunePolicy::WarnOnly, None);
                         entry.left_behind = live.left_behind.get(rid).cloned();
+                        entry.import_marker = live.markers.contains(rid);
                         entry
                     })
                     .collect(),
@@ -434,15 +444,17 @@ fn diff_graphs(old: &StoreGraph, new: &StoreGraph, side: &OldSide, detail: Detai
             doc
         }
     };
-    let orphans = match side {
-        OldSide::Live(live) => live.orphans.clone(),
-        _ => Vec::new(),
+    let (orphans, markers) = match side {
+        OldSide::Live(live) => (live.orphans.clone(), live.markers.clone()),
+        _ => (Vec::new(), HashSet::new()),
     };
     DiffResult {
         command: "kix diff",
         packages,
         migration_pairs,
         orphans,
+        markers,
+        list_markers: false,
         doc,
     }
 }
@@ -534,6 +546,8 @@ struct LiveSide {
     /// The live objects a deploy of the build would find orphaned: each
     /// stamped, prunable object that is not in the build, sorted.
     orphans: Vec<ResourceId>,
+    /// The orphans that are import markers ([`kix::plan::import_markers`]).
+    markers: HashSet<ResourceId>,
     /// The Kubernetes cluster the objects were read from, or `None` when
     /// they were read from a snapshot.
     connection: Option<Connection>,
@@ -563,6 +577,7 @@ impl LiveSide {
             .map(ResourceId::from_value)
             .collect();
         self.orphans.sort();
+        self.markers = kix::plan::import_markers(&[&self.manifests], &self.orphans);
         let Some(deployed) = deployed else {
             return;
         };
@@ -783,6 +798,7 @@ fn live_side(read: LiveRead, new_graph: &StoreGraph) -> LiveSide {
         drift_unchecked,
         deployed_as_new,
         orphans: Vec::new(),
+        markers: HashSet::new(),
         connection,
         left_behind: HashMap::new(),
     }
@@ -872,7 +888,10 @@ fn text_output(result: &DiffResult) -> String {
     if !result.orphans.is_empty() {
         out.push_str(&plan::render_plan_orphans(
             &result.orphans,
+            &result.markers,
             &plan::kept_orphans_fate(&result.doc.cluster),
+            PrunePolicy::WarnOnly,
+            result.list_markers,
         ));
     }
 
@@ -1052,6 +1071,7 @@ mod tests {
             drift_unchecked,
             deployed_as_new: [ResourceId::new("apps", "Deployment", "app", "web")].into(),
             orphans: Vec::new(),
+            markers: HashSet::new(),
             connection: Some(Connection::InCluster),
             left_behind: HashMap::new(),
         }));
@@ -1127,6 +1147,7 @@ mod tests {
             drift_unchecked: 0,
             deployed_as_new: HashSet::new(),
             orphans: Vec::new(),
+            markers: HashSet::new(),
             connection: Some(Connection::InCluster),
             left_behind: HashMap::new(),
         };
@@ -1143,6 +1164,66 @@ mod tests {
         assert!(!result.has_diff(), "{}", result.doc.to_json());
         let prune: Vec<_> = result.doc.prune.items().iter().map(|p| p.fate).collect();
         assert_eq!(prune, [PruneFate::KeptWarnOnly, PruneFate::KeptWarnOnly]);
+    }
+
+    /// An import marker an older Kix applied is an orphan. The plan
+    /// document marks its prune entry as an import marker, and the text
+    /// gives the markers one line apart from the other orphans.
+    #[test]
+    fn a_live_diff_marks_an_import_marker_an_older_kix_left() {
+        let marker = json!({
+            "apiVersion": keys::API_VERSION, "kind": "PackageInstance",
+            "metadata": {"name": "secret-ref-db", "namespace": "app",
+                         "annotations": {keys::MODE: "import",
+                                         keys::IDENTITY_HASH: "m".repeat(32)}},
+        });
+        let removed = json!({
+            "apiVersion": "v1", "kind": "ConfigMap",
+            "metadata": {"name": "removed", "namespace": "app",
+                         "annotations": {keys::IDENTITY_HASH: "r".repeat(32)}},
+        });
+        let new = StoreGraph::empty("c");
+        let mut live = LiveSide {
+            manifests: vec![marker, removed],
+            namespaceless: Vec::new(),
+            current: None,
+            deployed: None,
+            instances: Instances::default(),
+            managed: HashMap::new(),
+            manager: FieldManager::unmigrated("a"),
+            drifted: Vec::new(),
+            drift_unchecked: 0,
+            deployed_as_new: HashSet::new(),
+            orphans: Vec::new(),
+            markers: HashSet::new(),
+            connection: Some(Connection::InCluster),
+            left_behind: HashMap::new(),
+        };
+        live.set_aside_left_earlier(&new, None);
+        let old = StoreGraph::synthesize(&live.manifests, &new);
+        let result = diff_graphs(&old, &new, &OldSide::Live(Box::new(live)), Detail::Plain);
+        let marked: Vec<_> = result
+            .doc
+            .prune
+            .items()
+            .iter()
+            .map(|p| (p.resource.as_str(), p.import_marker))
+            .collect();
+        let marker = format!(
+            "PackageInstance.{}/secret-ref-db@app",
+            kix::manifest::keys::GROUP
+        );
+        assert_eq!(
+            marked,
+            [("ConfigMap/removed@app", false), (marker.as_str(), true)]
+        );
+        let text = text_output(&result);
+        assert!(text.contains("- ConfigMap/removed@app"), "{text}");
+        assert!(
+            text.contains("1 unused import marker(s) from an earlier version of Kix, still on"),
+            "{text}"
+        );
+        assert!(!text.contains("PackageInstance"), "{text}");
     }
 
     /// Return a build of cluster `c` with a Namespace at cluster level and a
@@ -1714,6 +1795,7 @@ mod tests {
             drift_unchecked: 0,
             deployed_as_new: HashSet::new(),
             orphans: Vec::new(),
+            markers: HashSet::new(),
             connection: Some(Connection::InCluster),
             left_behind: HashMap::new(),
         }
@@ -1740,8 +1822,8 @@ mod tests {
     }
 
     /// A marker an older Kix applied is on the cluster, and the build does
-    /// not make it. `kix plan --read-only` lists it as an object that left
-    /// the build, as a deploy finds.
+    /// not make it. `kix plan --read-only` counts it among the import
+    /// markers that left the build, as a deploy finds.
     #[test]
     fn a_live_diff_lists_a_marker_an_older_kix_applied_as_left_the_build() {
         let (new, web, marker, mut deployed) = build_with_import();
@@ -1761,7 +1843,11 @@ mod tests {
             .map(|p| p.resource.clone())
             .collect();
         assert_eq!(pruned.len(), 1, "{pruned:?}");
+        assert!(result.doc.prune.items()[0].import_marker);
         let text = text_output(&result);
-        assert!(text.contains("platform-dns"), "{text}");
+        assert!(
+            text.contains("1 unused import marker(s) from an earlier version of Kix, still on"),
+            "{text}"
+        );
     }
 }

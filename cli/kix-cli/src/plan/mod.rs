@@ -11,7 +11,7 @@ pub mod migrations;
 pub mod progress;
 pub mod render;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::{BufReader, BufWriter};
 use std::path::Path;
 
@@ -586,7 +586,13 @@ pub fn print_checked(checked: &CheckedPlan, fate: &str, verbose: bool) {
         checked.plan(),
         &[RerunReason::Changed, RerunReason::LastRunFailed],
     );
-    output::progress_text(&render_plan_orphans(checked.orphans(), fate));
+    output::progress_text(&render_plan_orphans(
+        checked.orphans(),
+        checked.orphan_markers(),
+        fate,
+        checked.flags().prune,
+        verbose,
+    ));
 }
 
 /// Return what a run of a plan made with `flags` does with the orphans of
@@ -626,19 +632,48 @@ pub fn kept_orphans_cleanup(cluster: &str) -> String {
 /// Render the orphaned and protected-resource sections of a deploy or rollback
 /// plan. `fate` describes how prunable orphans will be handled, while kinds
 /// protected by `lifecycle::never_pruned` are listed separately.
-pub fn render_plan_orphans(orphans: &[ResourceId], fate: &str) -> String {
+///
+/// The orphans in `markers` are import markers an older Kix applied. A
+/// cluster first deployed by such a release can hold many, so they get one
+/// line of their own after the other orphans. They are listed one by one
+/// when `verbose` is set, or when the run deletes them (`prune` is
+/// [`PrunePolicy::Delete`]), so a delete always names what it deletes.
+pub fn render_plan_orphans(
+    orphans: &[ResourceId],
+    markers: &HashSet<ResourceId>,
+    fate: &str,
+    prune: PrunePolicy,
+    verbose: bool,
+) -> String {
     use std::fmt::Write;
     let mut out = String::new();
     let (prunable, kept) = split_never_pruned(orphans.to_vec());
-    if !prunable.is_empty() {
-        let orphan_str = prunable.len().to_string();
+    let (marked, objects): (Vec<ResourceId>, Vec<ResourceId>) =
+        prunable.into_iter().partition(|rid| markers.contains(rid));
+    if !objects.is_empty() {
         let _ = writeln!(
             out,
             "  {} object(s) left the build, {fate}:",
-            output::red(&orphan_str)
+            output::red(&objects.len().to_string())
         );
-        for rid in &prunable {
+        for rid in &objects {
             let _ = writeln!(out, "    {} {}", output::red("-"), rid.display_id());
+        }
+    }
+    if !marked.is_empty() {
+        let _ = write!(
+            out,
+            "  {} unused import marker(s) from an earlier version of Kix, {fate}. \
+             Your imported resources are unaffected; Kix no longer creates marker objects for them",
+            output::red(&marked.len().to_string())
+        );
+        if verbose || prune == PrunePolicy::Delete {
+            let _ = writeln!(out, ":");
+            for rid in &marked {
+                let _ = writeln!(out, "    {} {}", output::red("-"), rid.display_id());
+            }
+        } else {
+            let _ = writeln!(out, ". Run with `-v` to list them.");
         }
     }
     out.push_str(&render_never_pruned(&kept, KeptFrom::LeftTheBuild));
@@ -971,7 +1006,13 @@ mod render_tests {
                 namespace: kix::manifest::types::CLUSTER_SCOPED.into(),
             },
         ];
-        let text = render_plan_orphans(&orphans, "to be deleted after the apply (`--prune`)");
+        let text = render_plan_orphans(
+            &orphans,
+            &HashSet::new(),
+            "to be deleted after the apply (`--prune`)",
+            PrunePolicy::Delete,
+            false,
+        );
         assert!(
             text.contains("1 object(s) left the build, to be deleted after the apply (`--prune`):"),
             "{text}"
@@ -979,6 +1020,70 @@ mod render_tests {
         assert!(text.contains("- ConfigMap/old@app"), "{text}");
         assert!(!text.contains("- Namespace"), "{text}");
         assert!(text.contains("! Namespace/gone"), "{text}");
+    }
+
+    /// Import markers an older Kix applied get one line after the other
+    /// orphans, which stay listed one by one, and `-v` lists the markers.
+    #[test]
+    fn plan_orphans_group_import_markers_on_one_line() {
+        let config = ResourceId::new("", "ConfigMap", "app", "old");
+        let marker = |name: &str| {
+            ResourceId::new(
+                kix::manifest::keys::GROUP,
+                "PackageInstance",
+                kix::manifest::types::CLUSTER_SCOPED,
+                name,
+            )
+        };
+        let orphans = [config, marker("crd-ref-a"), marker("secret-ref-b")];
+        let markers: HashSet<ResourceId> = orphans[1..].iter().cloned().collect();
+        let fate = kept_orphans_fate("c");
+        let text = render_plan_orphans(&orphans, &markers, &fate, PrunePolicy::WarnOnly, false);
+        assert!(
+            text.contains("1 object(s) left the build, still on the cluster (run `kix gc c` to delete them):\n    - ConfigMap/old@app\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "2 unused import marker(s) from an earlier version of Kix, still on the \
+                 cluster (run `kix gc c` to delete them). Your imported resources are \
+                 unaffected; Kix no longer creates marker objects for them. Run with `-v` to list them."
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("crd-ref-a"), "{text}");
+        let listed = render_plan_orphans(&orphans, &markers, &fate, PrunePolicy::WarnOnly, true);
+        assert!(
+            listed.contains("no longer creates marker objects for them:\n"),
+            "{listed}"
+        );
+        assert!(listed.contains("crd-ref-a"), "{listed}");
+        assert!(listed.contains("secret-ref-b"), "{listed}");
+    }
+
+    /// A prune names each import marker it deletes, without `-v`.
+    #[test]
+    fn plan_orphans_list_import_markers_a_prune_deletes() {
+        let marker = ResourceId::new(
+            kix::manifest::keys::GROUP,
+            "PackageInstance",
+            kix::manifest::types::CLUSTER_SCOPED,
+            "crd-ref-a",
+        );
+        let markers = HashSet::from([marker.clone()]);
+        let text = render_plan_orphans(
+            std::slice::from_ref(&marker),
+            &markers,
+            "to be deleted after the apply (`--prune`)",
+            PrunePolicy::Delete,
+            false,
+        );
+        assert!(
+            text.contains("1 unused import marker(s) from an earlier version of Kix, to be deleted after the apply (`--prune`)."),
+            "{text}"
+        );
+        assert!(text.contains("crd-ref-a"), "{text}");
+        assert!(!text.contains("`-v`"), "{text}");
     }
 }
 

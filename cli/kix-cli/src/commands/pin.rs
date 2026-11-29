@@ -685,8 +685,22 @@ fn resolve(reference: &Reference, runtime: &tokio::runtime::Runtime) -> Result<S
     let client = RegistryClient::new().into_diagnostic()?;
     let resolved = runtime
         .block_on(client.resolve(reference))
-        .map_err(|e| miette!("{e}"))?;
+        .map_err(|e| miette!("{}", resolve_error(&e)))?;
     Ok(resolved.digest)
+}
+
+/// Return what `kix pin set` says when the registry gives no digest. A
+/// registry that refuses the request may need credentials Kix cannot find,
+/// and `--digest` records a digest without asking it.
+fn resolve_error(e: &RegistryError) -> String {
+    match e {
+        RegistryError::Unauthorized { .. } => format!(
+            "{e}\n\nKix did not save the pin. If you already know the image digest, \
+             run the command again with `--digest sha256:<digest>` to save it without \
+             contacting the registry."
+        ),
+        e => e.to_string(),
+    }
 }
 
 /// Return `true` when the promoted image reference or source revision differs
@@ -771,6 +785,28 @@ mod tests {
             resolved_at: Some("2026-01-01T00:00:00Z".into()),
             note: None,
         }
+    }
+
+    /// A registry that refuses the request may need credentials Kix cannot
+    /// find, so the error offers `--digest`. Other errors do not.
+    #[test]
+    fn a_refused_resolve_suggests_digest() {
+        let refused = RegistryError::Unauthorized {
+            reference: "reg.example/app:v1".into(),
+            registry: "reg.example".into(),
+            via: "anonymous",
+        };
+        let text = resolve_error(&refused);
+        assert!(text.contains("docker login reg.example"), "{text}");
+        assert!(text.contains("Kix did not save the pin."), "{text}");
+        assert!(
+            text.contains("run the command again with `--digest sha256:<digest>`"),
+            "{text}"
+        );
+        let missing = RegistryError::NotFound {
+            reference: "reg.example/app:v1".into(),
+        };
+        assert!(!resolve_error(&missing).contains("--digest"));
     }
 
     #[test]

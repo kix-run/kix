@@ -863,6 +863,11 @@ pub struct PruneEntry {
     /// of that kind on the cluster that this prune does not delete.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left_behind: Option<LeftBehind>,
+    /// Whether the object is an import marker: a PackageInstance that an
+    /// older Kix applied for an object it does not own. Kix no longer
+    /// applies markers, so `kix gc` deletes each one a deploy keeps.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub import_marker: bool,
 }
 
 /// The objects of a kind that stay on the cluster after the definition of
@@ -905,6 +910,7 @@ impl PruneEntry {
             deleting_since: None,
             controllers: Vec::new(),
             left_behind: None,
+            import_marker: false,
         }
     }
 }

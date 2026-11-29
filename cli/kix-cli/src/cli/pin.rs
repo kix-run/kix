@@ -45,12 +45,15 @@ pub struct PinSetArgs {
     #[arg(long)]
     pub repository: Option<String>,
 
-    /// Record this digest directly instead of querying the registry (for
-    /// air-gapped environments)
+    /// Record this digest instead of querying the registry, for air-gapped
+    /// environments or a registry that refuses Kix's request. It already skips
+    /// the registry, so it cannot be combined with `--no-resolve`, which
+    /// records no digest.
     #[arg(long, conflicts_with = "no_resolve")]
     pub digest: Option<String>,
 
-    /// Record the tag without resolving a digest from the registry
+    /// Record the tag without a digest and without querying the registry. To
+    /// skip the registry and still record a digest, use `--digest` instead.
     #[arg(long)]
     pub no_resolve: bool,
 
