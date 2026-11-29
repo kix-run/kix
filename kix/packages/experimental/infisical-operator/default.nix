@@ -219,9 +219,8 @@ in
     # Upstream states support for Kubernetes 1.29 through 1.33 in the
     # supported-versions list on its Kubernetes documentation page. Its CI
     # runs envtest at 1.33 and one kind cluster, which does not narrow that
-    # list. The CRDs
-    # carry no validation rules and the manifests use only v1 APIs, so no
-    # hard range is set.
+    # list. The CRDs carry no validation rules and the manifests use only v1
+    # APIs, so no hard range is set.
     k8s.supported = {
       minVersion = "1.29";
       maxVersion = "1.33";
