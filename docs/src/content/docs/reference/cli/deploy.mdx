@@ -531,7 +531,7 @@ any of these:
 | New build | The build's identity hash. A store path that moved, with the same manifests, still matches. |
 | Deployed build | The identity hash of the build the cluster runs: another deploy landed after the review. |
 | Lock generation | The generation of the cluster's [deploy lock](#the-deploy-lock): another run modified the cluster after the plan was saved (such as `kix deploy --only` or `kix gc`). Skipped when the saved plan has no lock generation (for example, from `--offline` or an older Kix). |
-| Planning flags | `--prune`, `--skip-orphan-check`, `--reconcile`, `--force-conflicts`, `--accept-migrations`, `--operator-removed`, or `--only`. Passing a flag on the command line that was not set when the plan was saved fails before building. `--only` must match the saved plan: pass the exact same `--only` instances for a partial plan, and omit `--only` for a full plan. |
+| Planning flags | `--prune`, `--skip-orphan-check`, `--reconcile`, `--force-conflicts`, `--accept-migrations`, `--operator-removed`, or `--only`. Passing a flag on the command line that was not set when the plan was saved fails before building. Without `--only`, the deploy takes the instances a partial plan names. With `--only`, it must name the same instances as the plan, and a full plan takes no `--only`. |
 | Refusals | A conflict, by object, or an admission refusal, by object and reason, that the reviewed plan did not have. |
 | Reverted drift | A drifted field (by object and path) that the deploy would restore and the reviewed plan did not list, or one whose field managers or live value changed since the plan was saved. Plans saved by earlier versions omit live values, so Kix compares only field paths for them. Plan files omit Secret values and replace values over 16 KiB with their byte length, so checking a saved plan cannot detect a second change to a Secret value or a same-length change over 16 KiB (though the deploy still verifies exact live values between its fresh plan and the write). |
 | Prune deletes | An orphan the deploy would delete that the reviewed plan did not list. |
@@ -607,8 +607,9 @@ current step:
   resources still to create or update, and resources removed from the build.
   Because that count compares the build against the active deployment record,
   earlier `--only` runs may already have applied some of those changes.
-- Saved plans (`kix plan --only ... --out`) record the selected instances for
-  `kix deploy --plan` (see [Deploy a reviewed plan](#deploy-a-reviewed-plan)).
+- Saved plans (`kix plan --only ... --out`) record the selected instances, and
+  `kix deploy --plan` deploys them without `--only` being passed again (see
+  [Deploy a reviewed plan](#deploy-a-reviewed-plan)).
 
 A `--only` run leaves the cluster's `Active` deployment record unchanged. Kix
 marks the new build's `Activation` record `Partial` and lists every deployed

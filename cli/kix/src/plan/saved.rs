@@ -167,9 +167,10 @@ pub fn flags_for(
         return Ok(given.clone());
     };
     // A saved plan of part of a build deploys that part, and one of the
-    // whole build deploys all of it, so `--only` must name what the plan
-    // names, or nothing on both sides.
-    if given.only != planned.only {
+    // whole build deploys all of it. A deploy without `--only` takes the
+    // plan's selection. An `--only` given on the command line must name
+    // what the plan names.
+    if !given.only.is_empty() && given.only != planned.only {
         let only = |names: &[String]| {
             names
                 .iter()
@@ -177,8 +178,8 @@ pub fn flags_for(
                 .collect::<Vec<_>>()
                 .join(" ")
         };
+        let asked = only(&given.only);
         let (mismatch, next) = if planned.only.is_empty() {
-            let asked = only(&given.only);
             (
                 format!(
                     "the plan was saved without `--only` (for the full build), so it cannot be deployed with `{asked}`"
@@ -188,23 +189,13 @@ pub fn flags_for(
                      `kix plan {cluster} {asked} --out {file}`"
                 ),
             )
-        } else if given.only.is_empty() {
-            let saved_flags = only(&planned.only);
-            (
-                format!("the plan was saved with `{saved_flags}`, so `--only` must match"),
-                format!(
-                    "pass `{saved_flags}` to deploy this plan, or save and review a full plan with \
-                     `kix plan {cluster} --out {file}`"
-                ),
-            )
         } else {
             let saved_flags = only(&planned.only);
-            let asked = only(&given.only);
             (
                 format!("the plan was saved with `{saved_flags}`, which does not match `{asked}`"),
                 format!(
-                    "pass `{saved_flags}` to deploy this plan, or save and review a new plan with \
-                     `kix plan {cluster} {asked} --out {file}`"
+                    "remove `--only` to deploy the instances the plan names, or save and review \
+                     a new plan with `kix plan {cluster} {asked} --out {file}`"
                 ),
             )
         };
@@ -922,8 +913,9 @@ mod tests {
         assert!(read.operator_removed);
     }
 
-    /// A saved plan of part of a build deploys only with the same `--only`,
-    /// and a saved plan of the whole build only without it.
+    /// A saved plan of part of a build deploys that part, with no `--only`
+    /// or the same `--only`. A saved plan of the whole build deploys only
+    /// without `--only`.
     #[test]
     fn only_must_name_what_the_plan_names() {
         let whole = plan().flags.unwrap();
@@ -938,9 +930,19 @@ mod tests {
             flags_for(&partial, &only(&["app/web"]), "p.kixplan", "c"),
             Ok(only(&["app/web"]))
         );
-        let err = flags_for(&partial, &whole, "p.kixplan", "c").unwrap_err();
-        assert!(err.contains("saved with `--only app/web`"), "{err}");
+        assert_eq!(
+            flags_for(&partial, &whole, "p.kixplan", "c"),
+            Ok(only(&["app/web"]))
+        );
         let err = flags_for(&partial, &only(&["app/db"]), "p.kixplan", "c").unwrap_err();
+        assert!(
+            err.contains("saved with `--only app/web`, which does not match `--only app/db`"),
+            "{err}"
+        );
+        assert!(
+            err.contains("remove `--only` to deploy the instances the plan names"),
+            "{err}"
+        );
         assert!(
             err.contains("`kix plan c --only app/db --out p.kixplan`"),
             "{err}"
