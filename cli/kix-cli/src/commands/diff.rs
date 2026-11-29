@@ -1219,7 +1219,7 @@ mod tests {
         let text = text_output(&result);
         assert!(text.contains("- ConfigMap/removed@app"), "{text}");
         assert!(
-            text.contains("1 import marker(s) from an earlier version of Kix, still on"),
+            text.contains("1 unused import marker(s) from an earlier version of Kix, still on"),
             "{text}"
         );
         assert!(!text.contains("PackageInstance"), "{text}");
@@ -1845,7 +1845,7 @@ mod tests {
         assert!(result.doc.prune.items()[0].import_marker);
         let text = text_output(&result);
         assert!(
-            text.contains("1 import marker(s) from an earlier version of Kix, still on"),
+            text.contains("1 unused import marker(s) from an earlier version of Kix, still on"),
             "{text}"
         );
     }

@@ -980,8 +980,8 @@ in
             && versions.atMost cfg.k8sVersion window.maxVersion != false;
         in
         lib.optional (cfg.k8sVersion != null && !inside) {
-          message = "cluster '${name}' sets k8sVersion to ${cfg.k8sVersion}. This version of Kix supports Kubernetes ${window.minVersion} to ${window.maxVersion} and has not been tested on Kubernetes ${cfg.k8sVersion}. The build continues and checks each package's own Kubernetes version limits. Builds and deploys may still work.";
-          fix = "Review the plan before you deploy. To clear this warning, move the cluster to Kubernetes ${window.minVersion} to ${window.maxVersion} and update k8sVersion.";
+          message = "cluster '${name}' sets k8sVersion to ${cfg.k8sVersion}. This version of Kix supports Kubernetes ${window.minVersion} to ${window.maxVersion} and has not been tested on Kubernetes ${cfg.k8sVersion}. The build continues and still checks each package's Kubernetes version range, and deploys may still work.";
+          fix = "Review the `kix plan` output before deploying. To clear this warning, move the cluster to Kubernetes ${window.minVersion} to ${window.maxVersion} and update k8sVersion.";
         };
 
       # Report missing DNS once for the cluster, however many instances

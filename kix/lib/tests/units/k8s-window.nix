@@ -329,7 +329,7 @@ lib.mapAttrs' (
       && !(has "This version of Kix supports" (messagesOn "1.37"))
       && has "Kubernetes ${window.minVersion} to ${window.maxVersion}" (messagesOn "1.38")
       && has "has not been tested on Kubernetes 1.38" (messagesOn "1.38")
-      && has "Review the plan before you deploy" (
+      && has "Review the `kix plan` output before deploying" (
         map builtins.toJSON (clusterOn "1.38").diagnostics.warnings
       )
       && !(has "use a version of Kix" (map builtins.toJSON (clusterOn "1.38").diagnostics.warnings))

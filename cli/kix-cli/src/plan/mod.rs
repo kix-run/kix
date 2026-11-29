@@ -663,8 +663,8 @@ pub fn render_plan_orphans(
     if !marked.is_empty() {
         let _ = write!(
             out,
-            "  {} import marker(s) from an earlier version of Kix, {fate}. \
-             Kix now tracks imported resources without writing marker objects",
+            "  {} unused import marker(s) from an earlier version of Kix, {fate}. \
+             Your imported resources are unaffected; Kix no longer creates marker objects for them",
             output::red(&marked.len().to_string())
         );
         if verbose || prune == PrunePolicy::Delete {
@@ -1045,16 +1045,16 @@ mod render_tests {
         );
         assert!(
             text.contains(
-                "2 import marker(s) from an earlier version of Kix, still on the \
-                 cluster (run `kix gc c` to delete them). Kix now tracks imported \
-                 resources without writing marker objects. Run with `-v` to list them."
+                "2 unused import marker(s) from an earlier version of Kix, still on the \
+                 cluster (run `kix gc c` to delete them). Your imported resources are \
+                 unaffected; Kix no longer creates marker objects for them. Run with `-v` to list them."
             ),
             "{text}"
         );
         assert!(!text.contains("crd-ref-a"), "{text}");
         let listed = render_plan_orphans(&orphans, &markers, &fate, PrunePolicy::WarnOnly, true);
         assert!(
-            listed.contains("without writing marker objects:\n"),
+            listed.contains("no longer creates marker objects for them:\n"),
             "{listed}"
         );
         assert!(listed.contains("crd-ref-a"), "{listed}");
@@ -1079,7 +1079,7 @@ mod render_tests {
             false,
         );
         assert!(
-            text.contains("1 import marker(s) from an earlier version of Kix, to be deleted after the apply (`--prune`)."),
+            text.contains("1 unused import marker(s) from an earlier version of Kix, to be deleted after the apply (`--prune`)."),
             "{text}"
         );
         assert!(text.contains("crd-ref-a"), "{text}");

@@ -695,8 +695,9 @@ fn resolve(reference: &Reference, runtime: &tokio::runtime::Runtime) -> Result<S
 fn resolve_error(e: &RegistryError) -> String {
     match e {
         RegistryError::Unauthorized { .. } => format!(
-            "{e}\n\nIf you already know the image digest, run the same command with \
-             `--digest sha256:<digest>` to record it without querying the registry."
+            "{e}\n\nKix did not save the pin. If you already know the image digest, \
+             run the command again with `--digest sha256:<digest>` to save it without \
+             contacting the registry."
         ),
         e => e.to_string(),
     }
@@ -797,8 +798,9 @@ mod tests {
         };
         let text = resolve_error(&refused);
         assert!(text.contains("docker login reg.example"), "{text}");
+        assert!(text.contains("Kix did not save the pin."), "{text}");
         assert!(
-            text.contains("run the same command with `--digest sha256:<digest>`"),
+            text.contains("run the command again with `--digest sha256:<digest>`"),
             "{text}"
         );
         let missing = RegistryError::NotFound {
