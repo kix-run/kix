@@ -1,0 +1,3 @@
+# 2026-11-29 · `kix/lib/eval/validate.nix` · Check 12 cannot compare a policy's selector with the labels of pods made at run time.
+
+A NetworkPolicy over pods that a controller or operator creates at run time passes check 12 when its `kix.run/operand-of` names a custom resource or workload in the build. The check never compares the selector with the labels those pods will carry, so a selector with a typo still passes once the annotation is set. The same holds for checks 4 and 14. Nothing lets a controller workload declare the labels of the pods it starts, the way `factBehavior.podSelector` and `out.operandSelectors` do for an operator's custom resources.

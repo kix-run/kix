@@ -823,6 +823,116 @@ in
         ]
       );
 
+  # The target must be a workload or a custom resource. Naming another
+  # resource in the build, such as a ConfigMap, a Service, or the policy
+  # itself, would let a selector with a typo pass.
+  v12g-networkpolicy-operand-of-configmap =
+    onlyFailure
+      "[K9077] NetworkPolicy a/jobs sets ${kixKeys.operandOf}=/ConfigMap/cfg, but ConfigMap in the core API group is neither a workload nor a custom resource"
+      (
+        base "a"
+        ++ [
+          (res "ConfigMap" "a" "cfg" { data.k = "v"; })
+          (res "NetworkPolicy" "a" "jobs" {
+            apiVersion = "networking.k8s.io/v1";
+            metadata.annotations.${kixKeys.operandOf} = "/ConfigMap/cfg";
+            spec.podSelector.matchLabels."runner.example/job" = "build";
+          })
+        ]
+      );
+
+  v12h-networkpolicy-operand-of-service =
+    onlyFailure "sets ${kixKeys.operandOf}=/Service/web, but Service in the core API group"
+      (
+        base "a"
+        ++ [
+          (res "NetworkPolicy" "a" "jobs" {
+            apiVersion = "networking.k8s.io/v1";
+            metadata.annotations.${kixKeys.operandOf} = "/Service/web";
+            spec.podSelector.matchLabels."runner.example/job" = "build";
+          })
+        ]
+      );
+
+  v12i-networkpolicy-operand-of-itself =
+    onlyFailure
+      "sets ${kixKeys.operandOf}=networking.k8s.io/NetworkPolicy/jobs, but NetworkPolicy in API group 'networking.k8s.io'"
+      (
+        base "a"
+        ++ [
+          (res "NetworkPolicy" "a" "jobs" {
+            apiVersion = "networking.k8s.io/v1";
+            metadata.annotations.${kixKeys.operandOf} = "networking.k8s.io/NetworkPolicy/jobs";
+            spec.podSelector.matchLabels."runner.example/job" = "build";
+          })
+        ]
+      );
+
+  # A workload kind counts only in its own API group.
+  v12j-networkpolicy-operand-of-deployment-wrong-group =
+    onlyFailure "sets ${kixKeys.operandOf}=/Deployment/web, but Deployment in the core API group"
+      (
+        base "a"
+        ++ [
+          (res "NetworkPolicy" "a" "jobs" {
+            apiVersion = "networking.k8s.io/v1";
+            metadata.annotations.${kixKeys.operandOf} = "/Deployment/web";
+            spec.podSelector.matchLabels."runner.example/job" = "build";
+          })
+        ]
+      );
+
+  # Checks 4 and 14 share the kind rule.
+  v04h-service-operand-of-configmap =
+    onlyFailure "[K9077] Service a/jobs sets ${kixKeys.operandOf}=/ConfigMap/cfg, but ConfigMap"
+      (
+        base "a"
+        ++ [
+          (res "ConfigMap" "a" "cfg" { data.k = "v"; })
+          (service "a" "jobs" { "runner.example/job" = "build"; } {
+            metadata.annotations.${kixKeys.operandOf} = "/ConfigMap/cfg";
+            spec.ports = [
+              {
+                port = 80;
+                targetPort = 8080;
+              }
+            ];
+          })
+        ]
+      );
+
+  v14e-pdb-operand-of-configmap =
+    onlyFailure
+      "[K9077] PodDisruptionBudget a/jobs sets ${kixKeys.operandOf}=/ConfigMap/cfg, but ConfigMap"
+      (
+        base "a"
+        ++ [
+          (res "ConfigMap" "a" "cfg" { data.k = "v"; })
+          (pdb "a" "jobs" { "runner.example/job" = "build"; } {
+            metadata.annotations.${kixKeys.operandOf} = "/ConfigMap/cfg";
+          })
+        ]
+      );
+
+  p14e-pdb-operand-of-deployment = clean (
+    base "a"
+    ++ [
+      (pdb "a" "jobs" { "runner.example/job" = "build"; } {
+        metadata.annotations.${kixKeys.operandOf} = "apps/Deployment/web";
+      })
+    ]
+  );
+
+  v14f-pdb-runtime-pods-hint =
+    onlyFailure
+      "If an operator or controller creates these pods at runtime, set the ${kixKeys.operandOf} annotation"
+      (
+        base "a"
+        ++ [
+          (pdb "a" "jobs" { "runner.example/job" = "build"; } { })
+        ]
+      );
+
   v13-named-targetport-missing = onlyFailure "targetPort 'grpc'" (
     base "a"
     ++ [

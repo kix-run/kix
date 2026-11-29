@@ -11,7 +11,8 @@ workloads in the same package instance must not match each other's pods. If a
 operator or a controller workload, set its `kix.run/operand-of` annotation to
 `"<group>/<Kind>/<name>"`. Name the custom resource (such as
 `"postgresql.cnpg.io/Cluster/db"`) or workload (such as
-`"apps/Deployment/runner"`) in the same namespace. If a
+`"apps/Deployment/runner"`) in the same namespace; other kinds fail with
+`[K9077]`. If a
 `ServiceMonitor` or `VMServiceScrape` targets a `Service` created outside Kix,
 add the `kix.run/monitors-external-service: "true"` annotation.
 

@@ -878,9 +878,10 @@ for that shape (design: `discussions/133`, shipped 2026-09-07):
   `scope.mkServiceRef` for the Services the operator creates
   (`vmselect-<name>`, `vminsert-<name>`), and builds `out.serviceUrl` /
   `out.remoteWriteUrl` on the ref's `out.fqdn` so consumers keep dependency
-  context. A Service Kix renders itself over operator pods declares the CR
+  context. A Service Kix renders itself over operator pods names the CR
   with
-  `metadata.annotations."kix.run/operand-of" = "<group>/<Kind>/<name>"`;
+  `metadata.annotations."kix.run/operand-of" = "<group>/<Kind>/<name>"`
+  (a custom resource or a built-in workload; other kinds are refused);
   otherwise the cross-resource check refuses a selector that matches no pod
   template in the build. There is no list of operator kinds anywhere.
 - Trial posture: `lifecycle = "ephemeral"` on the cluster package means

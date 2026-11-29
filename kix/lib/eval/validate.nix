@@ -237,11 +237,13 @@ rec {
       # a controller creates at runtime, so no pod template in the build
       # matches it. It sets `kix.run/operand-of = "<group>/<Kind>/<name>"` to
       # name the resource in its own namespace whose controller creates those
-      # pods. That resource can be an operator's custom resource or a workload
-      # such as a Deployment whose program starts Jobs or Pods. The check only
-      # requires that the named resource is in the build, of any kind.
+      # pods. The target must be a kind that can stand for those pods: a
+      # built-in workload kind, or a custom resource, which is any kind outside
+      # the built-in API groups. Restricting the kind stops the annotation from
+      # naming a ConfigMap or the policy itself, which would let a selector
+      # with a typo pass.
       operandOfAnnotation = kixKeys.operandOf;
-      crIds = builtins.listToAttrs (
+      resourceIds = builtins.listToAttrs (
         map (r: {
           name = "${groupOf (r.apiVersion or "")}/${r.kind}/${
             r.metadata.namespace or "cluster-scoped"
@@ -249,16 +251,74 @@ rec {
           value = true;
         }) resources
       );
-      operandOf = svc: svc.metadata.annotations.${operandOfAnnotation} or null;
-      operandCrPresent =
-        svc:
+      operandOf = obj: obj.metadata.annotations.${operandOfAnnotation} or null;
+      isOperandKind =
+        group: kind:
+        (workloadKinds.kinds ? ${kind} && workloadKinds.kinds.${kind}.group == group)
+        || !(builtins.elem group validateCrds.builtInGroups);
+
+      # Return "absent", "malformed", "wrong-kind", "missing", or "ok" for the
+      # operand-of annotation on `obj`.
+      operandStatus =
+        obj:
         let
-          decl = operandOf svc;
-          parts = if decl == null then [ ] else lib.splitString "/" decl;
-          ns = svc.metadata.namespace or "cluster-scoped";
+          decl = operandOf obj;
+          parts = lib.splitString "/" decl;
+          group = builtins.elemAt parts 0;
+          kind = builtins.elemAt parts 1;
+          name = builtins.elemAt parts 2;
+          ns = obj.metadata.namespace or "cluster-scoped";
         in
-        builtins.length parts == 3
-        && crIds ? "${builtins.elemAt parts 0}/${builtins.elemAt parts 1}/${ns}/${builtins.elemAt parts 2}";
+        if decl == null then
+          "absent"
+        else if builtins.length parts != 3 then
+          "malformed"
+        else if !(isOperandKind group kind) then
+          "wrong-kind"
+        else if resourceIds ? "${group}/${kind}/${ns}/${name}" then
+          "ok"
+        else
+          "missing";
+      operandCrPresent = obj: operandStatus obj == "ok";
+
+      # Return the failure for an operand-of annotation whose status is not
+      # "absent" or "ok".
+      operandFailure =
+        obj:
+        let
+          decl = operandOf obj;
+          ns = obj.metadata.namespace or "cluster-scoped";
+          who = "${obj.kind} ${ns}/${obj.metadata.name}";
+          parts = lib.splitString "/" decl;
+          group = builtins.elemAt parts 0;
+          kind = builtins.elemAt parts 1;
+          status = operandStatus obj;
+        in
+        if status == "malformed" then
+          {
+            message = "${who} sets ${operandOfAnnotation}=${decl}, which is not in the form <group>/<Kind>/<name>, so Kix stopped the build.";
+            fix = "Set ${operandOfAnnotation} to \"<group>/<Kind>/<name>\", for example \"postgresql.cnpg.io/Cluster/db\" or \"apps/Deployment/runner\".";
+          }
+        else if status == "wrong-kind" then
+          {
+            # The change record for the kind restriction. Earlier releases
+            # accepted a target of any kind.
+            id = "K9077";
+            message = "${who} sets ${operandOfAnnotation}=${decl}, but ${kind} in ${
+              if group == "" then "the core API group" else "API group '${group}'"
+            } is neither a workload nor a custom resource, so Kix stopped the build.";
+            fix = "Name the custom resource or the workload (${builtins.concatStringsSep ", " workloadKinds.podKinds}) whose controller creates the selected pods.";
+          }
+        else
+          {
+            message = "${who} sets ${operandOfAnnotation}=${decl}, but that resource is not in namespace '${ns}' in this build, so Kix stopped the build.";
+            fix = "Check ${operandOfAnnotation} for a typo in the API group, kind, or name, or add the resource in namespace '${ns}'.";
+          };
+
+      # The fix line for a selector that matches no pod template.
+      operandHint =
+        ns:
+        "If an operator or controller creates these pods at runtime, set the ${operandOfAnnotation} annotation to \"<group>/<Kind>/<name>\" of the custom resource or controller workload in namespace '${ns}' (such as \"postgresql.cnpg.io/Cluster/db\" or \"apps/Deployment/runner\").";
 
       systemComponentSelectors = [
         { "k8s-app" = "kube-dns"; }
@@ -385,20 +445,8 @@ rec {
           in
           if matchesAny then
             [ ]
-          else if operandOf svc != null && builtins.length (lib.splitString "/" (operandOf svc)) != 3 then
-            [
-              {
-                message = "Service ${ns}/${svc.metadata.name} sets ${operandOfAnnotation}=${operandOf svc}, which is not in the form <group>/<Kind>/<name>.";
-                fix = "Write the annotation as \"<group>/<Kind>/<name>\", for example \"postgresql.cnpg.io/Cluster/db\".";
-              }
-            ]
           else if operandOf svc != null then
-            [
-              {
-                message = "Service ${ns}/${svc.metadata.name} sets ${operandOfAnnotation}=${operandOf svc}, but that resource is not in namespace '${ns}' in this build, so Kix stopped the build.";
-                fix = "Check ${operandOfAnnotation} for a typo in the API group, kind, or name, or add the resource in namespace '${ns}'.";
-              }
-            ]
+            [ (operandFailure svc) ]
           else
             [
               {
@@ -506,9 +554,10 @@ rec {
 
       # Checks 9, 12, 14, and 25 read `matchExpressions`, so a selector that
       # built before can fail them now. Their failures carry the id of the
-      # change record that tells users what to change.
+      # change record that tells users what to change, unless a failure
+      # already carries the id of a more specific record.
       withSelectorRecord =
-        f: (if builtins.isString f then { message = f; } else f) // { id = labelSelector.recordId; };
+        f: { id = labelSelector.recordId; } // (if builtins.isString f then { message = f; } else f);
 
       # --- 9. Selector consistency ---
       # A workload's spec.selector must match its pod template labels,
@@ -627,14 +676,15 @@ rec {
       # --- 12. NetworkPolicy podSelector matching ---
       # A NetworkPolicy's podSelector should match at least one workload's pod
       # template labels or a ServiceRef selector. A policy over pods that a
-      # controller creates at runtime names that controller's resource with
-      # `kix.run/operand-of`, as checks 4 and 14 accept. An unmatched
+      # controller creates at runtime names that controller's custom resource
+      # or workload with `kix.run/operand-of`, as checks 4 and 14 accept. An unmatched
       # NetworkPolicy is dead config.
       # A policy the netpol plugin derives (`kix.run/derived`) is skipped. It
       # often selects pods an operator or the platform creates, which have no
       # template in the build, and its selector comes from a source another
       # check covers: a Service's selector (check 4 refuses one that matches
-      # no pod template unless it names its operator with `kix.run/operand-of`), a ServiceRef's
+      # no pod template unless its `kix.run/operand-of` names a resource in
+      # the build that creates the pods), a ServiceRef's
       # declared selector, a custom resource's operand selector from its CRD
       # declaration (`factBehavior.podSelector`, or `out.operandSelectors` an
       # operator package publishes), a workload's own selector (check 9), or
@@ -655,27 +705,15 @@ rec {
           [ ]
         else if selectsPodsIn ns selector || selectsRefPods ns selector || operandCrPresent np then
           [ ]
-        else if decl != null && builtins.length (lib.splitString "/" decl) != 3 then
-          [
-            {
-              message = "NetworkPolicy ${ns}/${np.metadata.name} sets ${operandOfAnnotation}=${decl}, which is not in the form <group>/<Kind>/<name>, so Kix stopped the build.";
-              fix = "Set ${operandOfAnnotation} to \"<group>/<Kind>/<name>\", for example \"postgresql.cnpg.io/Cluster/db\".";
-            }
-          ]
         else if decl != null then
-          [
-            {
-              message = "NetworkPolicy ${ns}/${np.metadata.name} sets ${operandOfAnnotation}=${decl}, but that resource is not in namespace '${ns}' in this build, so Kix stopped the build.";
-              fix = "Check ${operandOfAnnotation} for a typo in the API group, kind, or name, or add the resource in namespace '${ns}'.";
-            }
-          ]
+          [ (operandFailure np) ]
         else
           [
             {
               message = "NetworkPolicy ${ns}/${np.metadata.name} podSelector ${builtins.toJSON selector} matches no workload pod template in namespace '${ns}', so Kix stopped the build.";
               fix =
                 "Update spec.podSelector to match the target workload's pod labels."
-                + "\nIf an operator or controller creates these pods at runtime, set the ${operandOfAnnotation} annotation to \"<group>/<Kind>/<name>\" of the custom resource or controller workload in namespace '${ns}' (such as \"postgresql.cnpg.io/Cluster/db\" or \"apps/Deployment/runner\"). In a package, you can also build the policy with kix.operandPolicy.";
+                + "\n${operandHint ns} In a package, you can also build the policy with kix.operandPolicy.";
             }
           ]
       ) (builtins.filter (r: r.kind == "NetworkPolicy" && !(isDerivedPolicy r)) resources);
@@ -748,20 +786,14 @@ rec {
           || operandCrPresent pdb
         then
           [ ]
-        else if decl != null && builtins.length (lib.splitString "/" decl) != 3 then
-          [
-            "PodDisruptionBudget ${ns}/${pdb.metadata.name} declares ${operandOfAnnotation}=${decl}, which is not of the form <group>/<Kind>/<name>"
-          ]
         else if decl != null then
-          [
-            {
-              message = "PodDisruptionBudget ${ns}/${pdb.metadata.name} sets ${operandOfAnnotation}=${decl}, but that resource is not in namespace '${ns}' in this build, so Kix stopped the build.";
-              fix = "Check ${operandOfAnnotation} for a typo in the API group, kind, or name, or add the resource in namespace '${ns}'.";
-            }
-          ]
+          [ (operandFailure pdb) ]
         else
           [
-            "PodDisruptionBudget ${ns}/${pdb.metadata.name} selector ${builtins.toJSON selector} matches no workload pod template in namespace ${ns}. Check the selector against the intended workload's pod labels"
+            {
+              message = "PodDisruptionBudget ${ns}/${pdb.metadata.name} selector ${builtins.toJSON selector} matches no workload pod template in namespace '${ns}', so Kix stopped the build.";
+              fix = "Update spec.selector to match the target workload's pod labels.\n${operandHint ns}";
+            }
           ]
       ) (builtins.filter (r: r.kind == "PodDisruptionBudget") resources);
 
