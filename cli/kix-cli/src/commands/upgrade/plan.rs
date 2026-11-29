@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use chrono::NaiveDate;
-use kix::changes::{Document, Kind, Record};
+use kix::changes::{Document, Record};
 use kix::release::index::Release;
 use kix::version::Version;
 use kix::version::policy::{Requirement, satisfies};
@@ -96,6 +96,29 @@ pub struct ReleaseRecords {
     pub document: Option<Document>,
 }
 
+/// Remove from `records` the records that `from` already shipped, when
+/// `from` is a prerelease. A prerelease ships every record written since the
+/// last release, and the next prerelease or the release of the same version
+/// ships them again, so without this an upgrade from rc.6 to rc.8 would list
+/// rc.1's records. Records are matched by name, and only in documents of
+/// the same version, because a later release may reuse a record's name.
+pub fn drop_shipped(records: &mut [ReleaseRecords], from: &Version, shipped: &Document) {
+    if !from.is_prerelease() {
+        return;
+    }
+    let names: BTreeSet<&str> = shipped.records.iter().map(|r| r.name.as_str()).collect();
+    let same_version = |v: &Version| {
+        (v.major, v.minor, v.patch) == (from.major, from.minor, from.patch) && v > from
+    };
+    for r in records.iter_mut().filter(|r| same_version(&r.version)) {
+        if let Some(document) = r.document.as_mut() {
+            document
+                .records
+                .retain(|rec| !names.contains(rec.name.as_str()));
+        }
+    }
+}
+
 /// Return the earliest release after `from` and before `target` with a
 /// record that asks clusters to deploy it before upgrading further, and the
 /// version the upgrade stops at for it: the newest patch of that release's
@@ -135,6 +158,17 @@ pub fn names_package_in_use(record: &Record, in_use: Option<&BTreeSet<String>>) 
     in_use.is_some_and(|in_use| record.packages.iter().any(|p| in_use.contains(p)))
 }
 
+/// Return whether `record` can change the project's clusters. A record
+/// whose only subject is packages the clusters do not install cannot. Any
+/// other record can, and so can every record when `in_use` is unknown.
+pub fn touches_project(record: &Record, in_use: Option<&BTreeSet<String>>) -> bool {
+    let only_packages = !record.packages.is_empty()
+        && record.library.is_empty()
+        && record.cli.is_empty()
+        && !record.state;
+    !only_packages || in_use.is_none() || names_package_in_use(record, in_use)
+}
+
 /// One record in the range of an upgrade, with the release that shipped it.
 #[derive(Debug, Clone)]
 pub struct Applying {
@@ -142,6 +176,8 @@ pub struct Applying {
     pub record: Record,
     /// The record names a package that the project's clusters install.
     pub names_package_in_use: bool,
+    /// The record [can change the project's clusters](touches_project).
+    pub touches_project: bool,
 }
 
 impl Applying {
@@ -173,19 +209,16 @@ pub fn applying(
                     release: r.version.clone(),
                     record: rec.clone(),
                     names_package_in_use: names_package_in_use(rec, in_use),
+                    touches_project: touches_project(rec, in_use),
                 })
         })
         .collect()
 }
 
-/// Return the applying records of `kind`.
-pub fn of_kind(applying: &[Applying], kind: Kind) -> Vec<&Applying> {
-    applying.iter().filter(|a| a.record.kind == kind).collect()
-}
-
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use kix::changes::Kind;
 
     fn release(version: &str, date: &str) -> Release {
         Release {
@@ -439,6 +472,95 @@ pub(super) mod tests {
         let all = applying(&records, &v("0.9.0"), &v("0.11.1"), None);
         assert_eq!(all.len(), 4);
         assert!(all.iter().all(|a| !a.names_package_in_use));
-        assert_eq!(of_kind(&all, Kind::Error).len(), 2);
+        assert_eq!(
+            all.iter().filter(|a| a.record.kind == Kind::Error).count(),
+            2
+        );
+    }
+    #[test]
+    fn a_record_about_unused_packages_does_not_touch_the_project() {
+        let harbor = record(
+            "bump-harbor",
+            "+++\nkind = \"silent\"\ntouches-data = true\npackages = [\"harbor\"]\n+++\nMoves data.\n",
+        );
+        let general = record(
+            "general",
+            "+++\nkind = \"silent\"\ntouches-data = true\n+++\nMoves data.\n",
+        );
+        let with_state = record(
+            "with-state",
+            "+++\nkind = \"silent\"\nstate = true\npackages = [\"harbor\"]\n+++\nMoves state.\n",
+        );
+        let caddy: BTreeSet<String> = ["caddy".to_string()].into();
+        let uses_harbor: BTreeSet<String> = ["harbor".to_string()].into();
+        assert!(!touches_project(&harbor, Some(&caddy)));
+        assert!(touches_project(&harbor, Some(&uses_harbor)));
+        assert!(touches_project(&harbor, None));
+        assert!(touches_project(&general, Some(&caddy)));
+        assert!(touches_project(&with_state, Some(&caddy)));
+        let got = applying(
+            &[doc("0.10.0", vec![harbor, general])],
+            &v("0.9.2"),
+            &v("0.10.0"),
+            Some(&caddy),
+        );
+        let touching: Vec<String> = got
+            .iter()
+            .filter(|a| a.touches_project)
+            .map(Applying::reference)
+            .collect();
+        assert_eq!(touching, ["general"]);
+    }
+
+    #[test]
+    fn records_a_prerelease_shipped_are_not_listed_again() {
+        let early = record(
+            "early",
+            "+++\nkind = \"silent\"\ntouches-data = true\n+++\nA.\n",
+        );
+        let late = record(
+            "late",
+            "+++\nkind = \"silent\"\ntouches-data = true\n+++\nB.\n",
+        );
+        let next = record(
+            "early",
+            "+++\nkind = \"silent\"\ntouches-data = true\n+++\nReused name.\n",
+        );
+        let shipped = doc("0.10.0-rc.6", vec![early.clone()]).document.unwrap();
+        let names = |records: &[ReleaseRecords]| -> Vec<(String, String)> {
+            records
+                .iter()
+                .flat_map(|r| {
+                    r.document
+                        .iter()
+                        .flat_map(|d| &d.records)
+                        .map(|rec| (r.version.release(), rec.name.clone()))
+                })
+                .collect()
+        };
+
+        // From rc.6 to rc.8: only the record rc.6 did not ship.
+        let mut rc = vec![doc("0.10.0-rc.8", vec![early.clone(), late.clone()])];
+        drop_shipped(&mut rc, &v("0.10.0-rc.6"), &shipped);
+        assert_eq!(names(&rc), [("0.10.0-rc.8".into(), "late".into())]);
+
+        // From rc.6 past the release: a later release may reuse the name.
+        let mut past = vec![
+            doc("0.10.0", vec![early.clone(), late.clone()]),
+            doc("0.10.1", vec![next]),
+        ];
+        drop_shipped(&mut past, &v("0.10.0-rc.6"), &shipped);
+        assert_eq!(
+            names(&past),
+            [
+                ("0.10.0".into(), "late".into()),
+                ("0.10.1".into(), "early".into())
+            ]
+        );
+
+        // From a release, nothing is dropped.
+        let mut released = vec![doc("0.10.1", vec![early.clone()])];
+        drop_shipped(&mut released, &v("0.10.0"), &shipped);
+        assert_eq!(names(&released).len(), 1);
     }
 }

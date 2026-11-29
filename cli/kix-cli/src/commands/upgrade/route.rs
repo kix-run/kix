@@ -144,7 +144,8 @@ pub(super) fn stopped_lines(
 /// Fetch the change records of every release after `from` up to `target`
 /// that is not a prerelease, and of `target` itself, whichever systems it
 /// was built for: a change applies to a project whatever machine upgrades
-/// it. Also return the releases that shipped no records.
+/// it. Also return the releases that shipped no records. Records that a
+/// prerelease `from` already shipped are left out.
 fn fetch_records(
     source: &Source,
     releases: &[release::index::Release],
@@ -172,6 +173,15 @@ fn fetch_records(
             version: r.version.clone(),
             document,
         });
+    }
+    // A prerelease's records come back in every later document of its
+    // version, so drop the ones `from` already shipped. When `from` has no
+    // records to compare with, every record counts.
+    if from.is_prerelease()
+        && let Some(shipped) = releases.iter().find(|r| &r.version == from)
+        && let Some(document) = release::changes(source, shipped).map_err(|e| miette!("{e}"))?
+    {
+        plan::drop_shipped(&mut out, from, &document);
     }
     Ok((out, without))
 }

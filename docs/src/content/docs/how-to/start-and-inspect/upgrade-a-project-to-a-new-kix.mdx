@@ -172,6 +172,7 @@ cluster before you deploy:
 
 When a change moves or reinterprets the data a package stores, `kix deploy`
 blocks deploys for the upgraded clusters until someone acknowledges the change.
+Kix asks only about packages the upgraded clusters install.
 The error prints the release note. Read it, take any backup it asks for, and
 acknowledge the change by ID:
 

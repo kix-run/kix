@@ -10,7 +10,7 @@ use miette::{Result, miette};
 
 use super::EXIT_NEEDS_PERSON;
 use super::halt::Flow;
-use super::plan::{self, Applying};
+use super::plan::Applying;
 use super::route::Route;
 use super::run::Run;
 use super::state::{self, DataChange, Status};
@@ -51,7 +51,7 @@ impl Run {
             .acknowledged
             .retain(|a| state.data_changes.iter().any(|d| &d.reference == a));
         let mut items = report.review.items();
-        for a in plan::of_kind(applying, Kind::Silent) {
+        for a in silent(applying) {
             if !a.record.touches_data {
                 items.push(out::silent_item(a));
             } else if !state.acknowledged.contains(&a.reference()) {
@@ -62,7 +62,7 @@ impl Run {
             stop: route.stop.is_some(),
             changed: report.any_changed,
             sensitive: report.sensitive,
-            silent: !plan::of_kind(applying, Kind::Silent).is_empty(),
+            silent: silent(applying).next().is_some(),
             unacknowledged: !state.unacknowledged().is_empty(),
         });
         state.write(&self.dir).map_err(|e| miette!("{e}"))?;
@@ -214,17 +214,25 @@ pub(super) fn by_kind(applying: &[Applying]) -> BTreeMap<String, Vec<String>> {
     out
 }
 
-/// Return the applying records that change stored data with no error.
+/// Return the applying records that change stored data with no error and
+/// [can change the project's clusters](super::plan::touches_project).
 pub(super) fn data_changes(applying: &[Applying]) -> Vec<DataChange> {
-    applying
-        .iter()
-        .filter(|a| a.record.kind == Kind::Silent && a.record.touches_data)
+    silent(applying)
+        .filter(|a| a.record.touches_data)
         .map(|a| DataChange {
             reference: a.reference(),
             release: a.release.release(),
             body: a.record.body.trim().to_string(),
         })
         .collect()
+}
+
+/// Return the applying records that change behaviour with no error and
+/// [can change the project's clusters](super::plan::touches_project).
+fn silent(applying: &[Applying]) -> impl Iterator<Item = &Applying> {
+    applying
+        .iter()
+        .filter(|a| a.record.kind == Kind::Silent && a.touches_project)
 }
 
 /// Search the project's tracked files in `dir` for the commands and flags

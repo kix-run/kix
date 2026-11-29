@@ -558,7 +558,12 @@ writes. Versions before 0.10.0-rc.4 take the older spellings `list packages
   lists every record in range and sets `names_package_in_use` when an
   entry of the record's `packages` is one of the package ids in use; ids
   match exactly, such as `experimental/coredns`, and no record is left
-  out).
+  out), and `touches_project` (false only for a record whose sole subject
+  is packages the clusters do not install; `finish.rs` keeps only touching
+  records in `dataChanges`, the review list, and the needs-person finding).
+  `route.rs` `fetch_records` calls `drop_shipped` when the baseline is a
+  prerelease: every later document of the same version repeats the
+  records the baseline already shipped, so those are removed by name.
 - `compare.rs` (pure): `load_dir` reads an export, keeps the
   `kix.run/package` annotation, strips Kix's annotations, and drops
   Activation and PackageInstance; `compare` gives added, removed, and
