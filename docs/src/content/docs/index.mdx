@@ -1,7 +1,6 @@
 ---
 title: Kix documentation
 description: Compile your whole Kubernetes cluster from one definition, verify it before deploy, and roll it out in dependency order.
-template: splash
 ---
 
 import Snippet from '/src/components/Snippet.astro';
@@ -13,17 +12,18 @@ Kix is a Kubernetes compiler. You define packages and clusters in Nix, evaluate 
 
 | Section | What you will find |
 | --- | --- |
-| [Tutorials](/docs/tutorials/) | Step-by-step lessons that build a working local cluster and teach one concept at a time. |
+| [Concepts](/docs/concepts/) | How packages, dependencies, contracts, availability levels, network policies, scorecards, and Server-Side Apply fit together, with a short video on every page. |
+| [Working with coding agents](/docs/working-with-coding-agents/) | Use Claude Code, Antigravity, Cursor, Codex, or OpenCode with `/docs/llms.txt` and offline `kix check` while you guide the cluster design and review `kix plan` output. |
+| [Tutorials](/docs/tutorials/) | Hands-on lessons that build a working local `kind` cluster one step at a time. |
 | [How-to guides](/docs/how-to/) | Focused recipes for operating clusters, authoring packages, wiring dependencies, adopting existing resources, and running Kix in CI. |
-| [Reference](/docs/reference/) | Complete schema, builder, helper, scorecard, and CLI reference tables. |
-| [Explanation](/docs/explanation/) | How the dependency graph, personas, network policy compiler, availability levels, scorecards, and server-side apply work together. |
+| [Reference](/docs/reference/) | Schema, builder, helper, scorecard, package catalog, and `kix` command reference tables. |
 
 ## Using Kix docs with coding agents
 
 Every documentation page is published as clean Markdown alongside its HTML view:
 
-- **Content negotiation:** Send `Accept: text/markdown` to any `/docs/...` URL (or append `.md` to the URL path) to receive the Markdown source directly.
-- **Discovery index:** Point your coding agent or IDE at [`/docs/llms.txt`](/docs/llms.txt) for the complete documentation index and GitHub Discussions feedback instructions.
+- **Content negotiation:** send `Accept: text/markdown` to any `/docs/...` URL (or append `.md` to the URL path) to receive the Markdown source directly.
+- **Discovery index:** point your coding agent or IDE at [`/docs/llms.txt`](/docs/llms.txt) for the documentation index and GitHub Discussions feedback instructions. See [Working with coding agents](/docs/working-with-coding-agents/) for starter prompts and review steps.
 
 ## Live source snippets
 

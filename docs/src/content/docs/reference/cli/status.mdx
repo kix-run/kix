@@ -102,7 +102,7 @@ made through the `/scale` subresource, such as `kubectl scale` or an
 autoscaler, counts when Kix set the replica count. For a changed object, Kix
 reads `metadata.managedFields` to name each changed field and the field
 manager that now owns it. See
-[Server-side apply and drift](/docs/explanation/server-side-apply-and-drift/).
+[Server-side apply and drift](/docs/concepts/server-side-apply-and-drift/).
 
 A Job that finished counts as present and ready. Jobs that Kix builds do not
 delete themselves, so a Job that is gone is missing.

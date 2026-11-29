@@ -51,6 +51,11 @@ const DOWNLOAD_PATH = /^\/download\/(\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za
 // an older minor release (.github/workflows/pages.yml).
 const VERSION_ROOT = /^\/docs(?:\/(?:main|v\d+\.\d+))?(?=\/|$)/;
 
+// Releases 0.5 through 0.9 served conceptual guides under /explanation/, while
+// 0.10 onwards serves them under /concepts/. Redirecting only after an asset
+// miss keeps older versioned docs working at their original URLs.
+const EXPLANATION_PATH = /^(\/docs(?:\/(?:main|v\d+\.\d+))?)\/explanation(?=\/|\.md$|$)(.*)$/;
+
 /**
  * True when the client explicitly asked for Markdown.
  *
@@ -141,6 +146,17 @@ function isNegotiablePage(url) {
   return VERSION_ROOT.test(url.pathname.replace(/\/+$/, ''));
 }
 
+/** Map a legacy /explanation docs pathname to /concepts, or return null. */
+function conceptsRedirectLocation(url) {
+  const match = url.pathname.match(EXPLANATION_PATH);
+  if (!match) {
+    return null;
+  }
+  const [, root, rest] = match;
+  const suffix = rest === '' ? '/' : rest;
+  return `${root}/concepts${suffix}${url.search}`;
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -197,6 +213,15 @@ export default {
     }
 
     const response = await env.ASSETS.fetch(request);
+    if (readOnly && response.status === 404) {
+      const location = conceptsRedirectLocation(url);
+      if (location) {
+        return new Response(null, {
+          status: 301,
+          headers: { location },
+        });
+      }
+    }
 
     // The HTML representation of a negotiable page depends on Accept, so
     // caches must not serve one representation for the other.

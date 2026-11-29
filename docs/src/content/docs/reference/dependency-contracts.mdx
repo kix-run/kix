@@ -16,7 +16,7 @@ import externalOidcImport from '/src/snippets/clusters/test-doc-how-tos/external
 When an application package depends on a database, Redis cache, mail server, single sign-on provider, Gateway, or OpenTelemetry collector, Kix validates the connection details against a shared **dependency contract** (`kix.contracts.*`). Reach for this page when you are wiring an external service into a cluster with `kix.mkImport`, setting up `oidc-client` or `smtp`, or writing a package that provides or consumes one of these interfaces.
 
 :::note[Helpful background]
-- [Dependency contracts](/docs/explanation/dependency-contracts/): understand why Kix uses contracts to decouple application packages from in-cluster operators and external cloud services.
+- [Dependency contracts](/docs/concepts/dependency-contracts/): understand why Kix uses contracts to decouple application packages from in-cluster operators and external cloud services.
 - [Connect external databases, caches, mail, and single sign-on](/docs/how-to/adopt-existing-resources/connect-external-databases-caches-mail-and-sso/): follow task recipes for wiring contract-backed services in `cluster.nix`.
 - [Package anatomy](/docs/reference/package-anatomy/#build-and-deps): see how packages declare dependencies in `build` and attach contract assertions in `deps`.
 - [Helm and imports](/docs/reference/helm-and-imports/#mkimport): review the arguments and namespace scoping rules for `kix.mkImport`.

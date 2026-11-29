@@ -35,8 +35,8 @@ You can think of Kix as sitting one step before YAML: it builds the YAML, keeps
 track of relationships while doing so, and gives the CLI enough structure to
 operate on the result.
 
-:::note[Explanation]
-See [Kix as a strict Kubernetes superset](/docs/explanation/packages-and-clusters/#kix-as-a-strict-kubernetes-superset)
+:::note[Concepts]
+See [Kix as a strict Kubernetes superset](/docs/concepts/packages-and-clusters/#kix-as-a-strict-kubernetes-superset)
 for the design argument behind "the output is still Kubernetes."
 :::
 
@@ -58,8 +58,8 @@ Kix can coexist with the tools you already use. It gets more powerful as you use
 it for more of the cluster, because more of the system becomes visible to the
 same graph.
 
-:::note[Explanation]
-See [The dependency graph as the model](/docs/explanation/the-dependency-graph/)
+:::note[Concepts]
+See [The dependency graph as the model](/docs/concepts/the-dependency-graph/)
 when you want a deeper look at how the graph drives Kix.
 :::
 
@@ -135,8 +135,11 @@ into one large YAML pile.
 
 The docs are split by job.
 
-**Tutorials** are the path you are on now. They are lessons, meant to be read in
-order. They introduce one new idea at a time.
+**Concepts** explains how Kix works, why it is designed this way, and what
+tradeoffs are involved, with a short video on every page.
+
+**Tutorials** are the path you are on now. They are hands-on lessons meant to
+be read in order, introducing one new idea at a time.
 
 **How-to guides** are recipes. Use them when you already know the model and need
 the steps for a task, like deploying to kind or using `kix port-forward`.
@@ -144,9 +147,7 @@ the steps for a task, like deploying to kind or using `kix port-forward`.
 **Reference** is for exact command flags, schema fields, helper names, and
 defaults.
 
-**Explanation** is for design reasoning and tradeoffs.
-
-When a tutorial links to a how-to, reference page, or explanation page, it is
+When a tutorial links to a concept page, how-to guide, or reference page, it is
 usually optional background. Stay on the tutorial path when you want the guided
 route.
 

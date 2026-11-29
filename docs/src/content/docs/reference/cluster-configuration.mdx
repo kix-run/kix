@@ -7,8 +7,8 @@ A cluster module is where you describe your Kubernetes environment as a whole: w
 
 :::note[Helpful background]
 - [04. First cluster from scratch](/docs/tutorials/04-first-cluster-from-scratch/): walk through creating a minimal cluster file and deploying it locally.
-- [Personas, packages, and clusters](/docs/explanation/packages-and-clusters/): see how Kix separates cluster-wide operator settings from individual package definitions.
-- [Availability levels and derived pod spread](/docs/explanation/availability-levels/): learn how `cluster.availability` drives replica counts, pod spread constraints, and disruption budgets.
+- [Personas, packages, and clusters](/docs/concepts/packages-and-clusters/): see how Kix separates cluster-wide operator settings from individual package definitions.
+- [Availability levels and derived pod spread](/docs/concepts/availability-levels/): learn how `cluster.availability` drives replica counts, pod spread constraints, and disruption budgets.
 - [Module system (nix.dev)](https://nix.dev/tutorials/module-system/): understand the NixOS module syntax and merging rules that Kix cluster modules use.
 :::
 
@@ -113,8 +113,8 @@ Packages receive the resolved level as their `availability` argument and use [`k
 See [Set the cluster availability level](/docs/how-to/platform-capabilities/set-the-cluster-availability-level/) for configuring capabilities and inspecting derived replicas and PodDisruptionBudgets.
 :::
 
-:::note[Explanation]
-See [Availability levels and derived pod spread](/docs/explanation/availability-levels/) for how availability ceilings, replica counts, and spread constraints interact.
+:::note[Concepts]
+See [Availability levels and derived pod spread](/docs/concepts/availability-levels/) for how availability ceilings, replica counts, and spread constraints interact.
 :::
 
 ## Cluster topology
@@ -421,7 +421,7 @@ See [Use auto-instantiation with `availablePackages`, `optional`, and `autoNames
 
 `networkPolicy` controls automatic network policy generation from the dependency graph. When enabled, Kix uses the cluster's `network-policy-enforcer` provider (such as `cilium`) to emit policies for service-to-service traffic, DNS, API server access, ingress controllers, Prometheus and VictoriaMetrics scraping, StatefulSet peer traffic, and package intents.
 
-The active `network-policy-enforcer` provider determines which Kubernetes resources Kix writes. On `gke` and `gke-autopilot`, and on `eks` when `cluster.flavor.eks.networkPolicy = "vpc-cni"`, the flavor provides `platform-network-policy` and Kix writes every generated policy as a namespaced `NetworkPolicy` (`networking.k8s.io/v1`). Standard `NetworkPolicy` generation reads cluster IP ranges from [`cluster.network`](#cluster-network) and rejects `networkPolicy.platformIntents` entries with `scope = "clusterwide"` (see [Standard NetworkPolicy](/docs/explanation/network-policy/#standard-networkpolicy)). With `packages.experimental.cilium`, most generated policies are namespaced `CiliumNetworkPolicy` objects, and Kix writes cluster-wide `CiliumClusterwideNetworkPolicy` objects in three cases:
+The active `network-policy-enforcer` provider determines which Kubernetes resources Kix writes. On `gke` and `gke-autopilot`, and on `eks` when `cluster.flavor.eks.networkPolicy = "vpc-cni"`, the flavor provides `platform-network-policy` and Kix writes every generated policy as a namespaced `NetworkPolicy` (`networking.k8s.io/v1`). Standard `NetworkPolicy` generation reads cluster IP ranges from [`cluster.network`](#cluster-network) and rejects `networkPolicy.platformIntents` entries with `scope = "clusterwide"` (see [Standard NetworkPolicy](#standard-networkpolicy)). With `packages.experimental.cilium`, most generated policies are namespaced `CiliumNetworkPolicy` objects, and Kix writes cluster-wide `CiliumClusterwideNetworkPolicy` objects in three cases:
 
 | Object | Kind | Scope | Written when |
 | --- | --- | --- | --- |
@@ -432,7 +432,7 @@ The active `network-policy-enforcer` provider determines which Kubernetes resour
 | `cilium-cluster-dns-egress` (`endpointSelector: {}` to `k8s-app: kube-dns` in `kube-system` on UDP and TCP port 53) | `CiliumClusterwideNetworkPolicy` | Cluster-wide | The `cilium` instance configures Cilium (chart install or RKE2 `HelmChartConfig`), effective `policyEnforcementMode` is `"always"`, and `clusterDnsEgress = true` (default) |
 | `cilium-health-probes` (node-to-node probes between Cilium `health` and `remote-node` entities) | `CiliumClusterwideNetworkPolicy` | Cluster-wide | The `cilium` instance configures Cilium and effective `policyEnforcementMode` is `"always"` |
 
-See [Which policy objects Kix writes](/docs/explanation/network-policy/#which-policy-objects-kix-writes) for how Cilium's `"always"` enforcement mode behaves in unmanaged namespaces and how to replace existing cluster-wide policies.
+When the `cilium` instance configures Cilium (by installing the Helm chart or writing a `HelmChartConfig` on RKE2) and `networkPolicy.enable = true`, Kix sets Cilium's `policyEnforcementMode` to `"always"` unless `values.policyEnforcementMode` overrides it. In `"always"` mode, Cilium blocks unmatched traffic on every pod in the cluster, including pods in unmanaged namespaces (except DNS when `cilium-cluster-dns-egress` is active). Move any existing `CiliumClusterwideNetworkPolicy` rules into Kix under `networkPolicy.platformIntents` with `scope = "clusterwide"`, or build them directly with `scope.mkCR cilium.out.crds.CiliumClusterwideNetworkPolicy`. When the platform manages Cilium externally (`out.helmChartConfig = null`), Kix leaves Cilium's enforcement mode unchanged and omits both cluster-wide policies.
 
 ```nix
 networkPolicy = {
@@ -461,8 +461,46 @@ Each `networkPolicy.platformIntents.<name>` entry supports:
 | `ingress` | `listOf attrs` | Ingress rules (`{ from = "world" \| "all-pods" \| "apiserver"; ports?; entities?; }`). |
 | `egress` | `listOf attrs` | Egress rules (`{ to = "world" \| "pods" \| "all-pods" \| "apiserver" \| "dns" \| "node-local"; ports?; entities?; cidr?; }`). `cidr` is required when `to = "node-local"`. |
 
-:::note[Explanation]
-See [Network policy derivation from the graph](/docs/explanation/network-policy/) for how Kix discovers traffic paths and synthesizes policies.
+### Standard NetworkPolicy
+
+On GKE and EKS, Kix writes standard Kubernetes `NetworkPolicy` objects (`networking.k8s.io/v1`). Every policy sets `spec.policyTypes` explicitly, and each `<namespace>-default-deny` policy uses `podSelector: {}` with no allow rules for the enforced directions. Kubernetes has no cluster-wide `NetworkPolicy` kind, so `networkPolicy.platformIntents` entries with `scope = "clusterwide"` fail the build.
+
+Standard `NetworkPolicy` has no built-in selectors for cluster nodes, the Kubernetes API server, or external addresses. Kix represents those targets with CIDR blocks (`ipBlock`), and each cloud CNI matches `ipBlock` rules differently against pod, node, and Service IPs:
+
+| Rule | Standard `NetworkPolicy` representation | GKE Dataplane V2 | EKS with Amazon VPC CNI |
+| --- | --- | --- | --- |
+| Pods by label, default deny, DNS, StatefulSet peers, callers | Pod and namespace selectors; DNS peers by selector or IP range | Exact | Exact |
+| API server egress | `ipBlock` for `cluster.network.apiServer.cidrs` on TCP `cluster.network.apiServer.port` | Exact once `cidrs` is set; fails the build when empty | Exact; uses the first IPv4 address of `cluster.network.serviceCidr` when `cidrs` is empty, or fails the build if both are unset |
+| Admission webhook and aggregated API ingress (`from = "apiserver"`) | Peers from `cluster.network.apiServer.sources` | Exact; defaults to `konnectivity-agent` pods in `kube-system` | Fails the build when `sources` is empty; wider (`apiserver-sources-pods`) when set to CIDR ranges because `ipBlock` also matches pods in those ranges |
+| External egress (`to = "world"`) | `0.0.0.0/0` and `::/0`, always excluding link-local `169.254.0.0/16` and `fe80::/10` | Exact once `cluster.network.nodeCidrs` is set (excluded from `0.0.0.0/0` and `::/0`); wider (`world-egress-nodes`) when empty | Wider: pods and nodes share VPC subnets with VPC endpoints, load balancers, and databases, so Kix keeps those subnets (`world-egress-pod-subnets`, `world-egress-node-subnets`) and ignores `podCidr` and `nodeCidrs` here; also wider (`world-egress-services`) until `serviceCidr` is set |
+| External ingress (`LoadBalancer` target ports and `from = "world"`) | `0.0.0.0/0` and `::/0`, excluding link-local ranges | Wider (`world-ingress-nodes`): also accepts traffic from cluster nodes | Wider (`world-ingress-pods`, `world-ingress-nodes`): also accepts traffic from pods and cluster nodes |
+| Node rules (`host`, `remote-node`, and host-network scrape targets) | `ipBlock` for `cluster.network.nodeCidrs` | Fails the build when `nodeCidrs` is empty; exact when targeting all nodes, or wider (`host-all-nodes`) when targeting `host` without `remote-node` | Fails the build when `nodeCidrs` is empty; wider (`node-range-pods`) because `ipBlock` also matches pods in `nodeCidrs`, plus `host-all-nodes` when targeting `host` without `remote-node` |
+| `cluster` entity | All pods, cluster nodes, and the API server | Exact once `nodeCidrs` and the API server option for that direction are set; fails the build when unset | Requires `nodeCidrs` and the API server option for that direction; inherits any widening from those rules |
+| `all-pods` intent | `namespaceSelector: {}` and `podSelector: {}` | Exact: matches pods in all namespaces (Cilium maps `all-pods` to its `cluster` entity, which also includes nodes and the API server) | Exact: matches pods in all namespaces |
+| Every egress policy | `policyTypes` includes `Egress` | Exact | Wider (`pod-start-egress-open`): in VPC CNI standard mode, new pods can send outbound traffic for about one second before egress rules take effect |
+
+When a generated `NetworkPolicy` allows broader traffic than intended, Kix lists the reason codes in its `kix.run/network-policy-widened` annotation. During `kix check`, the `security.networkPolicyWidened` scorecard rule reports reasons fixable in `cluster.network` (such as an unset `cluster.network.serviceCidr` on EKS or `cluster.network.nodeCidrs` on GKE) as warnings, and reports platform limits as `info` findings (`kix check -v`). Raising `security.networkPolicyWidened` to `"error"` (with `scorecard.maxSeverity = "error"`) fails the build only on reasons fixable in `cluster.network`.
+
+Kix does not verify `cluster.network.apiServer.cidrs` against the live cluster during `kix build`, `kix check`, `kix plan`, or `kix deploy`, so a stale IP deploys without error and blocks API server calls once pods restart. Update `cluster.network.apiServer.cidrs` whenever you rotate a control plane IP.
+
+### Known limits by platform
+
+| Platform | Limit |
+| --- | --- |
+| GKE and GKE Autopilot | External ingress rules (`LoadBalancer` Services and `from = "world"`) also accept traffic from cluster nodes because nodes forward load balancer traffic (`world-ingress-nodes`). |
+| GKE and GKE Autopilot | Local-node (`host`) rules allow every node in `cluster.network.nodeCidrs` because `NetworkPolicy` cannot select only the node a pod runs on (`host-all-nodes`). |
+| EKS with the VPC CNI | External egress rules (`to = "world"`) also allow pods to reach pods and nodes in the cluster because VPC subnets hold pods and nodes alongside VPC endpoints, load balancers, and databases (`world-egress-pod-subnets`, `world-egress-node-subnets`). |
+| EKS with the VPC CNI | External ingress rules (`LoadBalancer` Services and `from = "world"`) also accept traffic from pods and cluster nodes (`world-ingress-pods`, `world-ingress-nodes`). |
+| EKS with the VPC CNI | CIDR rules for cluster nodes and for incoming API server calls also match pods whose IPs fall in those subnets (`node-range-pods`, `apiserver-sources-pods`). |
+| EKS with the VPC CNI | New pods can send outbound traffic for about one second before egress rules take effect (`pod-start-egress-open`). Turning on `strict` mode in the Amazon VPC CNI add-on closes this window, at the cost of blocking all traffic for pods without a `NetworkPolicy` (including pods in `kube-system`). |
+| EKS with the VPC CNI | Local-node (`host`) rules allow every node in `cluster.network.nodeCidrs` (`host-all-nodes`). |
+
+### DNS peers
+
+Generated DNS egress rules allow UDP and TCP port 53 to the cluster's DNS peers. By default, these are pods labeled `k8s-app: kube-dns` in `kube-system` (kubeadm, kind, k3s, RKE2, and EKS). A package claiming the `dns` role can override this list in `meta.dnsPeers`, and a `dns` import (`kix.mkImport`, such as `platform-dns`) accepts the same list in its `dnsPeers` argument (`{ namespace?; podSelector; }` or `{ cidr; }`). The `gke` and `gke-autopilot` flavors set `dnsPeers` on `platform-dns` to `kube-dns`, `node-local-dns`, `169.254.169.254/32`, and `169.254.20.10/32`. Because Cilium cannot combine pod selectors and IP ranges in a single DNS rule, the `cilium` enforcer accepts only pod selector entries and rejects `{ cidr; }` entries.
+
+:::note[Concepts]
+See [Network policy](/docs/concepts/network-policy/) for how Kix discovers traffic paths and generates policies.
 :::
 
 ## Scorecard

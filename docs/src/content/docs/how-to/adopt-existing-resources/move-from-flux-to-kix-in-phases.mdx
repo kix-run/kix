@@ -146,8 +146,8 @@ Start with `instances.web.web` enabled in `clusters/test.nix` and follow these s
          --force-conflicts takes the fields; `ownership.cede` on the resource leaves them to the other manager
    ```
 
-   :::note[Explanation]
-   Flux's `kustomize-controller` applies as field manager `kustomize-controller`, `helm-controller` applies as `helm-controller`, and Kix applies as `kix`. Applying a minimal stub manifest under Flux's manager name removes that manager from `metadata.managedFields` and deletes any field that only Flux owned. Fields co-owned by `kix` stay in place. See [Server-side apply and drift](/docs/explanation/server-side-apply-and-drift/).
+   :::note[Concepts]
+   Flux's `kustomize-controller` applies as field manager `kustomize-controller`, `helm-controller` applies as `helm-controller`, and Kix applies as `kix`. Applying a minimal stub manifest under Flux's manager name removes that manager from `metadata.managedFields` and deletes any field that only Flux owned. Fields co-owned by `kix` stay in place. See [Server-side apply and drift](/docs/concepts/server-side-apply-and-drift/).
    :::
 
    Write a stub file containing only `apiVersion`, `kind`, `metadata.name`, and `metadata.namespace` for each object in the layer:

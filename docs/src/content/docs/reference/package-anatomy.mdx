@@ -8,7 +8,7 @@ A Kix package is a reusable blueprint for an application or cluster service. It 
 :::note[Helpful background]
 - [07. Package anatomy and safe resource composition](/docs/tutorials/07-package-anatomy-and-safe-resource-composition/): walk through a complete Kix package from top to bottom.
 - [09. Typed package options](/docs/tutorials/09-typed-package-options/): learn how to declare typed options with `lib.mkOption` and catch invalid settings at build time.
-- [Personas, packages, and clusters](/docs/explanation/packages-and-clusters/): see how packages separate application authoring from cluster-specific configuration.
+- [Personas, packages, and clusters](/docs/concepts/packages-and-clusters/): see how packages separate application authoring from cluster-specific configuration.
 - [Module system (nix.dev)](https://nix.dev/tutorials/module-system/): review the NixOS `lib.mkOption` and `lib.types` system that Kix packages use for option declarations.
 :::
 
@@ -197,7 +197,7 @@ meta = {
 | `podSecurity` | `"privileged"` \| `"baseline"` \| `"restricted"` | None | Pod Security Standards enforcement level applied to the instance namespace. |
 | `unsafe` | list of strings | `[ ]` | Acknowledged security or architectural exceptions (`"raw-pvc"`, `"host-network"`, `"privileged"`, `"run-as-root"`, `"cluster-admin"`). |
 | `annotationDomains` | list of strings | `[ ]` | Annotation domain prefixes (such as `"cert-manager.io"`) owned and consumed by this package. |
-| `dnsPeers` | list | unset | DNS endpoints allowed on UDP and TCP port 53 by generated network policies when this package claims the `"dns"` role. Each entry is `{ namespace?; podSelector; }` (`namespace` defaults to the instance's namespace) or `{ cidr; }` (rejected by the `cilium` enforcer). When unset, policies allow pods labeled `k8s-app: kube-dns` in `kube-system`. See [DNS peers](/docs/explanation/network-policy/#dns-peers). |
+| `dnsPeers` | list | unset | DNS endpoints allowed on UDP and TCP port 53 by generated network policies when this package claims the `"dns"` role. Each entry is `{ namespace?; podSelector; }` (`namespace` defaults to the instance's namespace) or `{ cidr; }` (rejected by the `cilium` enforcer). When unset, policies allow pods labeled `k8s-app: kube-dns` in `kube-system`. See [DNS peers](/docs/reference/cluster-configuration/#dns-peers). |
 | `network` | attrset | `{ }` | Ambient network intents (`intents.<part>.{egress,ingress}`) and `externalIngressEntities`. |
 | `lifecycle` | `"stateful"` | None | Sets `spec.lifecycle: stateful` on the `PackageInstance` and `spec.slot.lifecycle` on the instance's [revision](/docs/reference/annotations-crds-and-receipts/#packageinstancerevision). |
 | `scope` | `"cluster"` \| `"namespace"` | unset | `"cluster"`: consumers in every namespace find an instance by name, and auto-instantiation places the package once per cluster in `autoNamespace` or the catalog entry's `namespace` (without either, evaluation fails; declare the instance under `instances` or set `autoNamespace`). `"namespace"`: an instance is never used from another namespace, not even with `ref`. Unset: an instance in another namespace is used only when the consumer names it with `deps.<arg> = ref.<namespace>.<instance>`. Packages that claim a role or declare a `cluster:` conflict still serve the whole cluster, as do instances that Kix creates from `availablePackages` or enables via `optional = true` to satisfy a dependency. A `kix.mkImport` stand-in defaults to `"cluster"`. |

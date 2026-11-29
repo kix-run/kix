@@ -36,8 +36,8 @@ Kix resolves `backend` inside the consumer's namespace using a strict resolution
 
 Notice that step 2 stays in the consumer's own namespace. Step 3 reaches another namespace only for a package that serves the whole cluster (such as an operator or an ingress controller), and step 4 reaches another namespace only when the cluster definition placed the instance there. If two namespaces both define an instance named `backend`, or if `backend` lives in another namespace and does not serve the whole cluster, Kix will not guess which one you meant. Crossing a namespace boundary is an architectural decision, so Kix makes it visible in `cluster.nix`.
 
-:::note[Explanation]
-See [Dependency resolution and explicit deps](/docs/explanation/the-dependency-graph/#dependency-resolution-and-explicit-deps) for the design rationale behind the resolution order.
+:::note[Concepts]
+See [Dependency resolution and explicit deps](/docs/concepts/the-dependency-graph/#dependency-resolution-and-explicit-deps) for the design rationale behind the resolution order.
 :::
 
 ## Inspect `08-namespace-deps`

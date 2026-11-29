@@ -311,8 +311,8 @@ Because standard `NetworkPolicy` uses CIDR blocks for nodes and external traffic
 
 Kix applies `NetworkPolicy` objects before the workloads they select. Although Kubernetes `NetworkPolicy` has no readiness status for `kix deploy` to wait on, Dataplane V2 filters a new pod's first packet with no startup gap.
 
-:::note[Explanation]
-See [Network policy](/docs/explanation/network-policy/) for how Kix synthesizes standard `NetworkPolicy` rules and the platform limits on GKE.
+:::note[Concepts]
+See [Network policy](/docs/concepts/network-policy/) for how Kix synthesizes standard `NetworkPolicy` rules and the platform limits on GKE.
 :::
 
 ## Known limits and cleanup

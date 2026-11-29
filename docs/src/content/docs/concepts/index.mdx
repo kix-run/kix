@@ -1,0 +1,52 @@
+---
+title: "Concepts"
+description: "Core ideas and video overviews for designing Kix clusters, directing coding agents, and reviewing deployment plans."
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+Start here to learn how Kix models a Kubernetes cluster. Each guide covers the ideas, boundaries, and tradeoffs you need to design clusters, direct coding agents, and review plans, while leaving option schemas and flags to [Reference](/docs/reference/).
+
+## Core model
+
+Read these five pages in order to see how Kix builds and connects services:
+
+<CardGrid>
+  <Card title="Architecture overview">
+    [Architecture overview](/docs/concepts/overview/): Compile one cluster definition into standard Kubernetes manifests, from local checks to ordered rollouts.
+  </Card>
+  <Card title="Packages and clusters">
+    [Packages and clusters](/docs/concepts/packages-and-clusters/): Separate reusable application packages from cluster configuration and platform flavors while keeping standard Kubernetes objects.
+  </Card>
+  <Card title="The dependency graph">
+    [The dependency graph](/docs/concepts/the-dependency-graph/): Record resource dependencies from output references to order rollouts and generate firewall rules.
+  </Card>
+  <Card title="Dependency contracts">
+    [Dependency contracts](/docs/concepts/dependency-contracts/): Use shared service interfaces so applications switch between in-cluster operators and cloud services without config changes.
+  </Card>
+  <Card title="Dependency injection">
+    [Dependency injection](/docs/concepts/dependency-injection/): Let connected packages configure each other in both directions, enable shared services on demand, and use cloud identities.
+  </Card>
+</CardGrid>
+
+## Policy, networking, and operations
+
+Read these pages when setting cluster-wide policies, migrating Helm charts or existing services, or running Kix in production:
+
+<CardGrid>
+  <Card title="Availability levels">
+    [Availability levels](/docs/concepts/availability-levels/): Choose whether a cluster must survive a pod, node, or zone outage, and let Kix configure replicas, pod spread, and disruption budgets.
+  </Card>
+  <Card title="Network policy">
+    [Network policy](/docs/concepts/network-policy/): Derive default-deny namespace isolation and paired ingress and egress rules from service connections.
+  </Card>
+  <Card title="Scorecard levels">
+    [Scorecard levels](/docs/concepts/scorecard-levels/): Separate always-on checks for broken references from phased policy rules across manifests, packages, namespaces, and clusters.
+  </Card>
+  <Card title="Helm integration">
+    [Helm integration](/docs/concepts/helm-integration/): Render third-party Helm charts at build time, connect to external cluster services, and migrate one service at a time.
+  </Card>
+  <Card title="Server-side apply and drift">
+    [Server-side apply and drift](/docs/concepts/server-side-apply-and-drift/): Co-own live Kubernetes objects with autoscalers and operators, detect drift on Kix-owned fields, and commit image digests in Git.
+  </Card>
+</CardGrid>

@@ -101,8 +101,8 @@ Look at how `custom.noProxyPathCollision` works:
 3. **Group by `config.proxyPath`**: Reads `e.inst._meta.config.proxyPath` on every reverse-proxy instance and groups instances by path.
 4. **Report collisions**: Any `proxyPath` claimed by more than one gateway produces an error finding that lists every colliding `<namespace>/<instance>` pair.
 
-:::note[Explanation]
-See [Scorecard levels: manifest, package, namespace, cluster](/docs/explanation/scorecard-levels/) for how the four scorecard levels divide responsibility.
+:::note[Concepts]
+See [Scorecard levels: manifest, package, namespace, cluster](/docs/concepts/scorecard-levels/) for how the four scorecard levels divide responsibility.
 :::
 
 ## Run `kix check` And `kix build`
@@ -193,5 +193,5 @@ You completed the 12-part Kix tutorial path:
 ## Next Steps
 
 - Browse the [How-to guides](/docs/how-to/) for step-by-step recipes on secrets, CRDs, Helm chart adoption, NetworkPolicies, and scorecard customization.
-- Read the [Explanation](/docs/explanation/) pages for deeper dives into the dependency graph, availability synthesis, NetworkPolicy derivation, and Server-Side Apply field ownership.
+- Read the [Concepts](/docs/concepts/) pages for deeper dives into the dependency graph, availability synthesis, NetworkPolicy derivation, and Server-Side Apply field ownership.
 - Keep the [Reference](/docs/reference/cluster-configuration/) handy while authoring your own clusters and packages.

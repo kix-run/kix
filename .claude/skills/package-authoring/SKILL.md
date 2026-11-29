@@ -15,7 +15,7 @@ makes keeping this file current part of changing the package conventions.
 
 | Need | Read |
 |---|---|
-| The values a package is judged against | `PRINCIPLES.md`; `docs/src/content/docs/explanation/packages-and-clusters.mdx`; `docs/src/content/docs/explanation/availability-levels.mdx` |
+| The values a package is judged against | `PRINCIPLES.md`; `docs/src/content/docs/concepts/packages-and-clusters.mdx`; `docs/src/content/docs/concepts/availability-levels.mdx` |
 | The package file contract and option contract | `docs/src/content/docs/reference/package-anatomy.mdx`; `docs/src/content/docs/reference/resources-and-out.mdx`; `.claude/skills/kix-migration/SKILL.md` "Package Anatomy" (line 78) and "Package Meta" (line 780) |
 | Second implementation of an alias, facades, operator stacks | kix-migration "Two Implementations, One Alias" (line 870) and "Operator-Managed Stacks" (line 818); `.claude/skills/kix-migration/MULTI_COMPONENT.md`, `STORAGE.md`, and `SECRETS.md` |
 | CRDs and operator RBAC | `.claude/skills/crd-vendoring/SKILL.md`; `docs/src/content/docs/reference/secrets-crds-and-rbac.mdx` |
@@ -67,7 +67,7 @@ rewrites the later ones.
 
 ### 1. Shape and boundary
 
-- Tier (`docs/src/content/docs/explanation/helm-integration.mdx` `#evaluating-helm-charts-at-build-time`, `docs/src/content/docs/reference/helm-and-imports.mdx`): a package with consumers is native (tier 3).
+- Tier (`docs/src/content/docs/concepts/helm-integration.mdx` `#evaluating-helm-charts-at-build-time`, `docs/src/content/docs/reference/helm-and-imports.mdx`): a package with consumers is native (tier 3).
   `importChart` (tier 2) is for a chart whose values you only lock and pass
   through; once the package reads or computes a field inside the chart, go
   native. A chart's singleton default, hooks, and release-name prefixing are
@@ -85,7 +85,7 @@ rewrites the later ones.
   writes paths as `kix/packages/experimental/<pkg>`. Read `stable` there for
   a stable package.
 - One package per upstream unit. A multi-component application stays one
-  package (`docs/src/content/docs/explanation/packages-and-clusters.mdx` `#packages-versus-instances`). A component other packages would
+  package (`docs/src/content/docs/concepts/packages-and-clusters.mdx` `#packages-versus-instances`). A component other packages would
   reuse becomes a dependency instead.
 - An operator and the kinds it serves are separate packages (`cnpg-operator`,
   `cnpg-cluster`). A server that hands consumers their own database or user
@@ -614,7 +614,7 @@ Conditional:
 12. `clusters/test-<contract>-swap/` for a second implementation of an alias,
     and `flake.nix` to add both clusters to `clusters` and a `<contract>-swap`
     check to `checks`.
-13. `docs/src/content/docs/reference/` and `docs/src/content/docs/explanation/`,
+13. `docs/src/content/docs/reference/` and `docs/src/content/docs/concepts/`,
     and the kix-migration, package-review, and crd-vendoring skills and this
     one, when a lib API, role, `meta` key, or convention changes (T6).
 14. `kix/lib/eval/roles.nix` and `kix/lib/flavors/*.nix` only for a new role.
@@ -665,7 +665,7 @@ deploy is the slowest and most informative step.
 1. **Self-check.** Run the `package-review` skill as written ("How to run a
    review"). Fix every blocker and should-fix.
 2. **Red team.** A fresh agent, given the code and not your conclusions, runs
-   package-review and `docs/src/content/docs/explanation/packages-and-clusters.mdx` against the change. Past passes found
+   package-review and `docs/src/content/docs/concepts/packages-and-clusters.mdx` against the change. Past passes found
    Keeper ACLs, a silently dropped config injection, and a dangerous upstream
    default (`discussions/148_clickhouse_packages_plan.md:150-157, 179-188`).
    Take every finding, or record in housekeeping why not.

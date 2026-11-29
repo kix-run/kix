@@ -164,3 +164,36 @@ test('leaves other /p/ paths to the assets', async () => {
   assert.deepEqual(sent, []);
   assert.deepEqual(seen, ['/p/other.js']);
 });
+
+test('redirects missing /explanation docs routes to /concepts', async () => {
+  for (const [from, to] of [
+    ['/docs/explanation', '/docs/concepts/'],
+    ['/docs/explanation/', '/docs/concepts/'],
+    ['/docs/explanation/the-dependency-graph/', '/docs/concepts/the-dependency-graph/'],
+    ['/docs/main/explanation/dependency-injection/?v=3', '/docs/main/concepts/dependency-injection/?v=3'],
+    ['/docs/explanation/network-policy.md', '/docs/concepts/network-policy.md'],
+  ]) {
+    const { response } = await get(from);
+    assert.equal(response.status, 301, from);
+    assert.equal(response.headers.get('location'), to, from);
+  }
+
+  const { response: unmatched } = await get('/docs/explanation-extra/');
+  assert.equal(unmatched.status, 404);
+});
+
+test('keeps serving /explanation routes on older versions where the asset exists', async () => {
+  const env = {
+    ASSETS: {
+      async fetch() {
+        return new Response('<html>v0.9</html>', { status: 200, headers: { 'content-type': 'text/html' } });
+      },
+    },
+  };
+  const response = await worker.fetch(
+    new Request('https://kix.run/docs/v0.9/explanation/the-dependency-graph/'),
+    env,
+  );
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), '<html>v0.9</html>');
+});
