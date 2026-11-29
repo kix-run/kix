@@ -101,8 +101,8 @@ Whether a `database` dependency is satisfied by an in-cluster operator (`cnpg-da
 
 Because a pod can only read `Secret` objects in its own namespace, an import that carries `out.credentials` (`credentials = ref.<namespace>.<secret>`) sits in the consuming application's namespace with `scope = "namespace"`. If a required contract field or secret key is missing on `out`, `kix check` catches it before deployment.
 
-:::note[Explanation]
-See [Dependency contracts](/docs/explanation/dependency-contracts/) and [Helm integration](/docs/explanation/helm-integration/) for how contracts and `kix.mkImport` let you swap between in-cluster operators and external cloud services without editing application configuration.
+:::note[Concepts]
+See [Dependency contracts](/docs/concepts/dependency-contracts/) and [Helm integration](/docs/concepts/helm-integration/) for how contracts and `kix.mkImport` let you swap between in-cluster operators and external cloud services without editing application configuration.
 :::
 
 :::tip[Use it in a task]

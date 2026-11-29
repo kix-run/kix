@@ -98,6 +98,35 @@ export default defineConfig({
               icon: 'star',
               items: [
                 { label: 'Welcome', link: '/' },
+                'working-with-coding-agents',
+              ],
+            },
+            {
+              id: 'concepts',
+              label: 'Concepts',
+              link: '/concepts/',
+              icon: 'puzzle',
+              items: [
+                {
+                  label: 'Core model',
+                  items: [
+                    'concepts/overview',
+                    'concepts/packages-and-clusters',
+                    'concepts/the-dependency-graph',
+                    'concepts/dependency-contracts',
+                    'concepts/dependency-injection',
+                  ],
+                },
+                {
+                  label: 'Policy, networking, and operations',
+                  items: [
+                    'concepts/availability-levels',
+                    'concepts/network-policy',
+                    'concepts/scorecard-levels',
+                    'concepts/helm-integration',
+                    'concepts/server-side-apply-and-drift',
+                  ],
+                },
               ],
             },
             {
@@ -164,22 +193,14 @@ export default defineConfig({
                 { label: 'Package catalog', items: [{ autogenerate: { directory: 'reference/package-catalog' } }] },
               ],
             },
-            {
-              id: 'explanation',
-              label: 'Explanation',
-              link: '/explanation/',
-              icon: 'puzzle',
-              items: [
-                { autogenerate: { directory: 'explanation' } },
-              ],
-            },
           ],
           {
             topics: {
+              home: ['/working-with-coding-agents', '/working-with-coding-agents/**', '/*/working-with-coding-agents', '/*/working-with-coding-agents/**'],
+              concepts: ['/concepts', '/concepts/**', '/*/concepts', '/*/concepts/**'],
               tutorials: ['/tutorials', '/tutorials/**', '/*/tutorials', '/*/tutorials/**'],
               'how-to': ['/how-to', '/how-to/**', '/*/how-to', '/*/how-to/**'],
               reference: ['/reference', '/reference/**', '/*/reference', '/*/reference/**'],
-              explanation: ['/explanation', '/explanation/**', '/*/explanation', '/*/explanation/**'],
             },
           },
         ),

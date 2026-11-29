@@ -5,6 +5,8 @@ import type { StarlightRouteData } from '@astrojs/starlight/route-data';
 import { splitLessonNumber } from './lesson-number';
 
 const SECTION_NAMES: Record<string, string> = {
+  Start: 'Start',
+  Concepts: 'Concept',
   Tutorials: 'Tutorial',
   'How-to guides': 'How-to guide',
   Reference: 'Reference',

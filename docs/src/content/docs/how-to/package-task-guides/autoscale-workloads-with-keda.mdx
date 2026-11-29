@@ -179,7 +179,7 @@ and the KEDA operator logs:
     `ScaledJob` resources, creates a HorizontalPodAutoscaler for each
     `ScaledObject`, polls trigger sources, and serves metrics over gRPC on TCP
     port 9666. It uses leader election and runs 1 replica at
-    [availability levels](/docs/explanation/availability-levels/) `none` and
+    [availability levels](/docs/concepts/availability-levels/) `none` and
     `pod`, and 2 replicas at `node` and `zone`.
   - **Metrics API server (`<instance>-metrics-apiserver`):** Serves
     `external.metrics.k8s.io` to HorizontalPodAutoscalers and reads metric

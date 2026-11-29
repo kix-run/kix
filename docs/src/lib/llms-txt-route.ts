@@ -27,11 +27,25 @@ const REFERENCE_GROUPS: SectionGroup[] = [
 
 const NAVIGATION_INDEX_IDS = new Set([
   'index',
+  'concepts',
   'tutorials',
   'how-to',
   'reference',
   'explanation',
 ]);
+
+const CONCEPTS_ORDER = [
+  'concepts/overview',
+  'concepts/packages-and-clusters',
+  'concepts/the-dependency-graph',
+  'concepts/dependency-contracts',
+  'concepts/dependency-injection',
+  'concepts/availability-levels',
+  'concepts/network-policy',
+  'concepts/scorecard-levels',
+  'concepts/helm-integration',
+  'concepts/server-side-apply-and-drift',
+];
 
 function normalizeId(rawId: string): string {
   return rawId.replace(/\.(mdx|md)$/u, '').replace(/\/index$/u, '');
@@ -82,8 +96,18 @@ export const GET: APIRoute = async (context) => {
   const sortById = (a: (typeof entries)[number], b: (typeof entries)[number]) =>
     normalizeId(a.id).localeCompare(normalizeId(b.id));
 
+  const startEntries = entries.filter((e) => normalizeId(e.id) === 'working-with-coding-agents');
+  const concepts = entries
+    .filter((e) => normalizeId(e.id).startsWith('concepts/'))
+    .sort((a, b) => {
+      const ia = CONCEPTS_ORDER.indexOf(normalizeId(a.id));
+      const ib = CONCEPTS_ORDER.indexOf(normalizeId(b.id));
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return sortById(a, b);
+    });
   const tutorials = entries.filter((e) => normalizeId(e.id).startsWith('tutorials/')).sort(sortById);
-  const explanations = entries.filter((e) => normalizeId(e.id).startsWith('explanation/')).sort(sortById);
   const howToEntries = entries.filter((e) => normalizeId(e.id).startsWith('how-to/')).sort(sortById);
   // The package catalog has a page for every package, which would push
   // llms.txt past its size limit. Its index page lists them all, so only the
@@ -167,6 +191,10 @@ export const GET: APIRoute = async (context) => {
     'rm -f /tmp/kix-discussion.md',
     '```',
     '',
+    '## Concepts',
+    '',
+    [...startEntries, ...concepts].map((e) => formatEntryLine(e, false)).join('\n'),
+    '',
     '## Tutorials',
     '',
     tutorials.map((e) => formatEntryLine(e, false)).join('\n'),
@@ -178,10 +206,6 @@ export const GET: APIRoute = async (context) => {
     '## Reference',
     '',
     renderGroupedSection('reference', referenceEntries, REFERENCE_GROUPS).join('\n\n'),
-    '',
-    '## Explanation',
-    '',
-    explanations.map((e) => formatEntryLine(e, false)).join('\n'),
     '',
   ];
 

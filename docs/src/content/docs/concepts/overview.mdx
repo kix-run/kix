@@ -1,0 +1,130 @@
+---
+title: "Architecture overview"
+description: "How packages, instances, contracts, and cluster flavors fit together, and how Kix checks, plans, and deploys a cluster."
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+import Command from '/src/components/Command.astro';
+import Loop from '/src/components/Loop.astro';
+import Video from '/src/components/Video.astro';
+
+Kix compiles a whole Kubernetes cluster from one definition, checks how resources connect before anything reaches the API server, and deploys changes in dependency order. Start here to learn Kix's main building blocks and how changes move from a local edit to production, whether you write `.nix` files yourself or guide a coding agent and review its diffs.
+
+:::note[Helpful background]
+- [Working with coding agents](/docs/working-with-coding-agents/): see how you set the cluster design and review plans while a coding agent iterates locally with `kix check`.
+- [01. Orientation: what Kix is and why it exists](/docs/tutorials/01-orientation/): start the hands-on tutorials from the beginning.
+- [Packages and clusters](/docs/concepts/packages-and-clusters/): see why Kix separates reusable application packages from cluster settings and flavors.
+:::
+
+<Video
+  title="How Kix works"
+  duration="1:42"
+  src="https://media.kix.run/videos/kix-explainer/v1/kix-explainer.mp4"
+  poster="https://media.kix.run/videos/kix-explainer/v1/poster.webp"
+  captions="https://media.kix.run/videos/kix-explainer/v1/captions.en.vtt"
+/>
+
+## One cluster definition before YAML
+
+Most Kubernetes repositories spread cluster configuration across several tools: Helm charts for third-party software, Kustomize overlays for environments, separate `NetworkPolicy` and `PodDisruptionBudget` files, and GitOps controllers to apply the result. Because no single tool sees the whole cluster at build time, a misspelled Service selector, a missing Secret key, or a blocked port often shows up only after `kubectl apply`.
+
+Kix sits one step before Kubernetes YAML. You describe what runs in a cluster, and Kix builds standard Kubernetes resources while recording every dependency between them in one graph. From that graph, Kix:
+
+- checks selectors, Secret keys, volume mounts, custom resource definitions, and policy scorecards locally during `kix check`;
+- generates `PodDisruptionBudget` objects, pod spread constraints, ingress and egress network policies, and deploy order;
+- compares changes by package against an earlier build (`kix diff`) or the live cluster (`kix plan --read-only`);
+- applies manifests with Kubernetes Server-Side Apply in dependency order (`kix deploy`), or exports plain YAML files (`kix export`) for Flux or Argo CD.
+
+## The building blocks
+
+Seven terms appear throughout Kix projects, command output, and pull request diffs:
+
+<CardGrid>
+  <Card title="Package">
+    A reusable blueprint for one application or operator, such as `packages.grafana`, `packages.valkey`, or `packages.cnpg-cluster`. Kix ships built-in stable packages (`packages.<name>`) and experimental packages (`packages.experimental.<name>`), and your repository can define local packages alongside them.
+  </Card>
+  <Card title="Package instance">
+    One copy of a package placed in a cluster namespace (`instances.monitoring.grafana`). You can place the same package many times with different names, namespaces, and settings.
+  </Card>
+  <Card title="Config">
+    Typed options passed to a package instance under `config`, such as storage size, domain name, or replica count. Unknown option names and wrong value types fail during `kix check`.
+  </Card>
+  <Card title="Out (`.out`)">
+    Values a resource or package instance publishes for others to read, such as `db.out.fqdn`, `db.out.port`, or `secret.out.keyRef "password"`. Reading an `.out` field passes the value and records a dependency at the same time.
+  </Card>
+  <Card title="Dependencies (`deps`)">
+    Connections between package instances. A package declares required and optional inputs, and Kix connects matching instances in the same namespace or follows explicit `ref.<namespace>.<instance>` links across namespaces.
+  </Card>
+  <Card title="Contract (`kix.contracts.*`)">
+    A shared interface between an application and a backing service, such as `postgresDatabase`, `redis`, `oidc`, or `smtp`. Any in-cluster provider or `kix.mkImport` external service that satisfies the contract works without changing the application's configuration.
+  </Card>
+  <Card title="Cluster flavor (`kix.flavors.*`)">
+    A platform preset (`kind`, `k3s`, `eks`, `gke`, `aks`, `talos`, and others) that tells Kix whether the cluster is single-node or multi-node and which CNI, DNS, storage, load balancer, and cloud identity features the platform already provides.
+  </Card>
+</CardGrid>
+
+## What lives in a Kix repository
+
+A Kix project is an ordinary Git repository with these files:
+
+- **`flake.nix` and `flake.lock`:** list the project's clusters (`clusters.<name>`) and pin the version of the Kix library (`inputs.kix`). Before running a command, `kix` reads `flake.lock` and runs the matching version of Kix automatically.
+- **Cluster and package `.nix` files:** configure cluster flavors, namespaces, and `instances.<namespace>.<name>`, along with any local packages.
+- **`kix.toml` and `pins.json` (optional):** `kix.toml` chooses the project's `builder` (`"kix"` by default, or `"nix"`), `[upgrade]` rules, and `[versions]` mappings when clusters stay on different versions of Kix; `pins.json` records container image tags and `sha256` digests managed by `kix pin`.
+
+For example, this cluster file runs a web service backed by Valkey on EKS with node-level availability and generated network policies:
+
+```nix title="clusters/prod.nix"
+{ kix, packages, ... }:
+
+kix.buildCluster {
+  modules = [
+    kix.flavors.eks
+    {
+      cluster.availability.default = "node";
+      cluster.flavor.eks.networkPolicy = "vpc-cni";
+      networkPolicy.enable = true;
+
+      namespaces.app = { };
+
+      instances.app = {
+        cache.package = packages.valkey;
+        cache-password = {
+          package = packages.secret;
+          aliases = [ "valkeyPassword" ];
+          config = {
+            source = ./secrets/cache-password.sops.yaml;
+            keys = [ "password" ];
+          };
+        };
+
+        web = {
+          package = ./packages/web.nix;
+          config.replicas = 3;
+        };
+      };
+    }
+  ];
+}
+```
+
+## The daily workflow
+
+Whether you or a coding agent edit the cluster definition, every change goes through the same four commands:
+
+<Loop>
+1. `kix check <cluster>` Evaluate the cluster offline and run validation checks and scorecard rules
+2. `kix diff <cluster> --from <baseline>` Compare packages and changed fields offline without cluster credentials
+3. `kix plan <cluster> --read-only` Preview changes and live drift against the cluster, grouped by package
+4. `kix deploy <cluster>` Apply changed resources with Server-Side Apply in dependency order and write a deploy receipt
+</Loop>
+
+To inspect the dependency graph or export plain Kubernetes YAML at any point:
+
+<Command commands={["kix graph <cluster>", "kix export <cluster> --out ./manifests"]} />
+
+## Where to read next
+
+The rest of **Concepts** follows the order in which questions come up when you design or review a cluster:
+
+1. **Core model:** read [Packages and clusters](/docs/concepts/packages-and-clusters/), [The dependency graph](/docs/concepts/the-dependency-graph/), [Dependency contracts](/docs/concepts/dependency-contracts/), and [Dependency injection](/docs/concepts/dependency-injection/) to see how packages are structured and how connected packages configure each other.
+2. **Policy, networking, and operations:** read [Availability levels](/docs/concepts/availability-levels/), [Network policy](/docs/concepts/network-policy/), [Scorecard levels](/docs/concepts/scorecard-levels/), [Helm integration](/docs/concepts/helm-integration/), and [Server-side apply and drift](/docs/concepts/server-side-apply-and-drift/) when setting cluster-wide policies, adopting Helm charts or existing services, or operating live clusters.

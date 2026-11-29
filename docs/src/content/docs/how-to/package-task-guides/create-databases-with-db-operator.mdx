@@ -210,8 +210,8 @@ Two package-specific notes:
   Operator cannot pin. Kix rejects `immich` with `db-operator-database` during
   `kix check`; use `cnpg-database` or `stackgres-database` for `immich`.
 
-:::note[Explanation]
-See [Dependency contracts](/docs/explanation/dependency-contracts/) for how Kix
+:::note[Concepts]
+See [Dependency contracts](/docs/concepts/dependency-contracts/) for how Kix
 decouples application packages from database providers through
 `kix.contracts.postgresDatabase`.
 :::
@@ -237,7 +237,7 @@ Because DB Operator generates the password inside the cluster, Kix cannot track
 changes to the `Secret`'s contents; restart application pods yourself after
 rotating a password.
 
-When [network policies](/docs/explanation/network-policy/) are enabled
+When [network policies](/docs/concepts/network-policy/) are enabled
 (`networkPolicy.enable = true`), Kix generates rules allowing traffic from the
 Kubernetes API server to the webhook on TCP 9443, and from the operator
 controller and applications that use the database to in-cluster PostgreSQL

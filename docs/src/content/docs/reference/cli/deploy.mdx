@@ -293,7 +293,7 @@ object carrying `app.kubernetes.io/managed-by=kix` to find what that record
 deployed, and stops with `[K9558]` naming any kinds it cannot list. Grant
 cluster-wide `list` on those kinds or run that first deploy once with an account
 that has it (see
-[The first deploy after upgrading](/docs/explanation/server-side-apply-and-drift/#the-first-deploy-after-upgrading)).
+[The first deploy after upgrading](/docs/concepts/server-side-apply-and-drift/#the-first-deploy-after-upgrading)).
 In the [`Plan` document](/docs/reference/cli/plan/#the-plan-document),
 `objects.writes[].reason` records why Kix writes any object whose manifest did
 not change in the build.
@@ -302,7 +302,7 @@ On the first deploy of a Kix cluster after upgrading, Kix converts earlier
 deployment records to revisions before modifying any workload object, and
 updates each object's metadata once to remove the retired annotations. `kix plan`
 reports that count on an `Upgrade:` line. See
-[The first deploy after upgrading](/docs/explanation/server-side-apply-and-drift/#the-first-deploy-after-upgrading).
+[The first deploy after upgrading](/docs/concepts/server-side-apply-and-drift/#the-first-deploy-after-upgrading).
 
 ## The deploy lock
 
@@ -750,7 +750,7 @@ See [Deploy with dry-run, timeouts, pruning, and log or TUI output modes](/docs/
 for the common flag combinations.
 :::
 
-:::note[Explanation]
-See [The DAG-driven deployment scheduler](/docs/explanation/the-dependency-graph/#dag-driven-deployment-scheduler)
+:::note[Concepts]
+See [The DAG-driven deployment scheduler](/docs/concepts/the-dependency-graph/#dag-driven-deployment-scheduler)
 for how ordering, readiness, and pruning fit together.
 :::

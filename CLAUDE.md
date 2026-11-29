@@ -23,7 +23,7 @@ When implementing new features or completing existing ones, check `ROADMAP.md` a
 
 If you want to understand internals of `kix/lib`, read `kix/lib/architecture.md`. If you edit anything in `kix/lib`, you may or may not need to update `architecture.md`.
 
-The user-facing documentation lives in `docs/src/content/docs/` (deployed to `https://kix.run/docs/`). When you change user-visible API surface, package-authoring helpers, cluster options, or durable conceptual guidance, update the corresponding pages in `docs/src/content/docs/reference/` and `docs/src/content/docs/explanation/`. Follow `docs/CLAUDE.md` and `CLAUDE.prose.md` when editing docs. Do not create separate top-level documentation folders outside `docs/`.
+The user-facing documentation lives in `docs/src/content/docs/` (deployed to `https://kix.run/docs/`). When you change user-visible API surface, package-authoring helpers, cluster options, or durable conceptual guidance, update the corresponding pages in `docs/src/content/docs/reference/` and `docs/src/content/docs/concepts/`. Follow `docs/CLAUDE.md` and `CLAUDE.prose.md` when editing docs. Do not create separate top-level documentation folders outside `docs/`.
 
 | Topic | Documentation file |
 |---|---|
@@ -39,7 +39,7 @@ The user-facing documentation lives in `docs/src/content/docs/` (deployed to `ht
 | Scorecard schemas and built-in rules | `docs/src/content/docs/reference/scorecard-and-rules.mdx` |
 | Always-on cross-resource validation checks | `docs/src/content/docs/reference/validation-checks.mdx` |
 | `kix.run/*` annotations/labels, `Activation`, `PackageInstance`, deploy receipts | `docs/src/content/docs/reference/annotations-crds-and-receipts.mdx` |
-| Core architecture & mental model explanations | `docs/src/content/docs/explanation/the-dependency-graph.mdx`, `docs/src/content/docs/explanation/dependency-injection.mdx`, `docs/src/content/docs/explanation/packages-and-clusters.mdx`, `docs/src/content/docs/explanation/network-policy.mdx`, `docs/src/content/docs/explanation/helm-integration.mdx` |
+| Core architecture & mental model explanations | `docs/src/content/docs/concepts/the-dependency-graph.mdx`, `docs/src/content/docs/concepts/dependency-injection.mdx`, `docs/src/content/docs/concepts/packages-and-clusters.mdx`, `docs/src/content/docs/concepts/network-policy.mdx`, `docs/src/content/docs/concepts/helm-integration.mdx` |
 
 ## Housekeeping: log what you notice
 

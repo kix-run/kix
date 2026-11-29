@@ -84,7 +84,7 @@ Full documentation is at [kix.run/docs](https://kix.run/docs/):
 - [Tutorials](https://kix.run/docs/tutorials/): step-by-step lessons that build a working local cluster one concept at a time.
 - [How-to guides](https://kix.run/docs/how-to/): task guides for operating clusters, writing packages, wiring dependencies, adopting existing resources, and running Kix in CI.
 - [Reference](https://kix.run/docs/reference/): cluster and package options, resource helpers, built-in packages, policy rules, and `kix` commands.
-- [Explanation](https://kix.run/docs/explanation/): how the dependency graph, packages and contracts, dependency injection, generated network policies, Helm charts, availability levels, policy rules, and Server-Side Apply fit together.
+- [Concepts](https://kix.run/docs/concepts/): how the dependency graph, packages and contracts, dependency injection, generated network policies, Helm charts, availability levels, policy rules, and Server-Side Apply fit together.
 
 ## Status
 

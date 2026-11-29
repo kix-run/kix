@@ -1,0 +1,74 @@
+---
+title: "Working with coding agents"
+description: "Use coding agents with Kix's Markdown docs and offline `kix check` and `kix diff` commands while keeping cluster design and deploy reviews in your hands."
+---
+
+import Command from '/src/components/Command.astro';
+import Video from '/src/components/Video.astro';
+
+Plain Kubernetes YAML and Helm templates give coding agents little local feedback: a manifest can pass syntax checks and still fail in production because a Service selector misses its pods, a Secret key name is wrong, or a `NetworkPolicy` blocks traffic. Kix gives agents a fast offline check loop (`kix check` and `kix diff`) that needs no cluster credentials, while you decide the cluster design and review `kix plan` output before deploying.
+
+:::note[Helpful background]
+- [Architecture overview](/docs/concepts/overview/): learn Kix's main building blocks so you can state what you want clearly and review agent diffs.
+- [`check`](/docs/reference/cli/check/): see what `kix check` verifies and its output formats (`text`, `json`, `yaml`, and `sarif`).
+- [`diff`](/docs/reference/cli/diff/) and [`plan`](/docs/reference/cli/plan/): compare two offline builds or preview changes against a live cluster.
+:::
+
+<Video
+  title="Kix with coding agents"
+  duration="0:56"
+  src="https://media.kix.run/videos/kix-coding-agents/v2/kix-coding-agents.mp4"
+  poster="https://media.kix.run/videos/kix-coding-agents/v2/poster.webp"
+  captions="https://media.kix.run/videos/kix-coding-agents/v2/captions.en.vtt"
+/>
+
+## How you and an agent split the work
+
+With a coding agent, you decide how the cluster is structured while the agent writes and checks the `.nix` definitions:
+
+| Role | Responsibilities | Docs and commands |
+| --- | --- | --- |
+| **Engineer** | Choose cluster flavors, availability levels, namespace boundaries, scorecard rules, and external service contracts; review diffs and approve deploys. | [Concepts](/docs/concepts/), `kix diff`, `kix plan`, and `kix deploy` |
+| **Coding agent** | Write or update `.nix` packages and cluster wiring, wrap Helm charts, pin image digests, and iterate locally until every check and scorecard rule passes. | [`/docs/llms.txt`](/docs/llms.txt), [How-to guides](/docs/how-to/), [Reference](/docs/reference/), and `kix check` |
+
+Because `kix check` runs offline, an agent on a laptop or in an isolated sandbox never needs credentials for your cluster.
+
+## Pointing your agent at Kix documentation
+
+Every page on `kix.run/docs/` has a Markdown version alongside its HTML page:
+
+1. **Give your agent the discovery index:** point Claude Code, Antigravity, Cursor, Codex, or OpenCode at `https://kix.run/docs/llms.txt`. It lists Kix's documentation in under 28 KB so an agent can read the whole index in one request.
+2. **Fetch any page as Markdown:** agents that send `Accept: text/markdown` receive the Markdown version automatically, and any tool can fetch the `.md` URL directly by replacing the trailing `/` of a docs URL with `.md` (for example, `https://kix.run/docs/reference/package-anatomy.md`).
+
+To see how Kix fits an existing Kubernetes repository before migrating anything, run this prompt inside your repository:
+
+```text
+Read https://kix.run/docs/llms.txt and follow the documentation links relevant to our stack to understand how Kix works, what it generates from resource references, and what checks, packages, and escape hatches it provides.
+
+Then inspect this infrastructure repository and the last few months of commit history. Explain:
+1. Which recurring wiring bugs, separate RBAC or NetworkPolicy changes, drift issues, or environment duplication Kix would prevent or catch at build time.
+2. Which workloads, operators, and external cloud services map to Kix packages, kix.mkImport, or kix.helmChart today, and where we would hit migration cost.
+```
+
+## Running a local check loop
+
+When asking an agent to add a service, write a package, or change cluster settings, tell it to check its work with `kix check` before finishing:
+
+<Command commands={["kix check <cluster>", "kix check <cluster> -o json"]} />
+
+`kix check` catches wrong option types, unmatched Service and NetworkPolicy selectors, missing ConfigMap or Secret keys, missing CRDs, duplicate cluster-role providers, and scorecard findings in seconds, naming the affected instance, resource, option, and fix.
+
+To compare what changed in the built cluster against a saved baseline without cluster access, have the agent or CI job export the baseline with Kix metadata and run `kix diff`:
+
+<Command commands={["kix export <cluster> --with-kix-metadata --out /tmp/baseline", "kix diff <cluster> --from /tmp/baseline -o markdown"]} />
+
+## Reviewing changes before deploy
+
+Instead of reading hundreds of lines of generated YAML, review agent pull requests at two levels:
+
+1. **Changes in `.nix`:** check the cluster or package diff to see which packages were added, which `config` options or `deps` changed, and whether any `ownership.cede` or `partsOverlays` escape hatches were used.
+2. **Rendered changes in `kix diff` or `kix plan`:** inspect the summary grouped by package, showing added, removed, and modified Kubernetes resources and exact field diffs:
+
+<Command commands={["kix graph <cluster>", "kix plan <cluster> --read-only"]} />
+
+Once the plan matches what you expect, deploy with `kix deploy <cluster>` or apply the reviewed plan in CI.

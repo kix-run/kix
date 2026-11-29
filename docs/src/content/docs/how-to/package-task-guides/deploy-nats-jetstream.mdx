@@ -42,7 +42,7 @@ Set `clustered` to choose between a standalone server and a NATS cluster:
 - **Standalone (`clustered = false`, default):** runs 1 server (`replicas` must be `1`) and requires availability level `none`.
 - **Clustered (`clustered = true`):** runs an odd number of at least 3 servers (`replicas` defaults to `3`; `5` tolerates two lost servers) because JetStream requires a majority quorum. Requires availability level `pod`, `node`, or `zone`. Pods connect to each other on port 6222 through `<instance>-headless`. The NATS cluster is named after the instance, and each server is named after its pod.
 
-An instance inherits `cluster.availability.default` unless you set `instances.<namespace>.<instance>.availability`. [Availability levels](/docs/explanation/availability-levels/) never change `clustered` automatically, and `kix check` rejects any mismatch before deploying so running servers and their streams stay untouched. For example, if you raise `cluster.availability.default` from `none` to `pod`, `kix check` stops on every standalone NATS instance until you choose how to handle it:
+An instance inherits `cluster.availability.default` unless you set `instances.<namespace>.<instance>.availability`. [Availability levels](/docs/concepts/availability-levels/) never change `clustered` automatically, and `kix check` rejects any mismatch before deploying so running servers and their streams stay untouched. For example, if you raise `cluster.availability.default` from `none` to `pod`, `kix check` stops on every standalone NATS instance until you choose how to handle it:
 
 - **Keep an existing server standalone:** set `instances.<namespace>.<instance>.availability = "none"`.
 - **Start a new cluster with no existing streams:** set `clustered = true`.

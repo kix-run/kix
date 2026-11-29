@@ -351,8 +351,8 @@ On EKS with the Amazon VPC CNI, `kix check -v` reports these platform limits:
 - **Shared VPC subnets.** Nodes and pods share VPC subnets with VPC endpoints (such as STS), load balancers, and databases, so Kix cannot exclude those subnets from outbound `world` rules. As a result, outbound `world` rules also reach nodes and pods on the allowed ports, and CIDR rules for `nodeCidrs` and `apiServer.sources` also match pods in those subnets.
 - **LoadBalancer ingress.** Classic ELB forwards external traffic from a node or load balancer address inside the VPC, so `world` ingress rules on `LoadBalancer` Services also accept traffic from pods and nodes.
 
-:::note[Explanation]
-See [Network policy](/docs/explanation/network-policy/) for how Kix synthesizes standard `NetworkPolicy` rules and the full platform limits on EKS.
+:::note[Concepts]
+See [Network policy](/docs/concepts/network-policy/) for how Kix synthesizes standard `NetworkPolicy` rules and the full platform limits on EKS.
 :::
 
 ## Known limits and cleanup

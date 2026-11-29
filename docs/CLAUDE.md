@@ -26,7 +26,7 @@ little or no Nix experience:
 - Explain Kix behavior in Kix terms ("Kix's local store", "content-addressed
   manifest", "resource") rather than Nix implementation terms ("the local Nix
   store", `/nix/store`, "Nix store derivation", "the Nix sandbox"). Keep Nix
-  internal mechanics (such as string context) in the specific Explanation or
+  internal mechanics (such as string context) in the specific Concepts or
   Reference sections that explain how Kix works under the hood.
 
 ## Source of Truth
@@ -124,7 +124,7 @@ little or no Nix experience:
 ## Page Openings, Titles, and `Helpful background`
 
 - **Keep page titles and filenames short and scannable.** Prefer concise noun
-  phrases for Explanation and Reference chapters (`Availability levels` in
+  phrases for Concepts and Reference chapters (`Availability levels` in
   `availability-levels.mdx`, `Helm integration` in `helm-integration.mdx`,
   `Network policy` in `network-policy.mdx`). Rename the `.mdx` file whenever a
   page title changes so the URL slug matches the title.
@@ -132,20 +132,20 @@ little or no Nix experience:
   render `description` under the `<h1>`. Keep `description` accurate in
   frontmatter for `<head>` metadata and `llms.txt`, and never write dense
   "How X drives Y, Z, and W" taglines at the top of a page.
-- **Start Reference and Explanation pages with a plain-English warm-up
+- **Start Reference and Concepts pages with a plain-English warm-up
   paragraph.** Ease a non-expert into the page in 2 to 4 sentences: explain
   what problem or part of the workflow the page covers and when to reach for
   it before introducing internal vocabulary or code.
 - **Follow the warm-up with a `:::note[Helpful background]` box.** List 3 to 4
   bullet links to prerequisite material so readers can get up to speed before
-  diving in. Link to Kix Tutorials, Explanation pages, Reference pages, or
+  diving in. Link to Kix Concepts pages, Tutorials, Reference pages, or
   authoritative external documentation (such as official Kubernetes or Nix
   docs), with a short description after each link explaining why to read it:
 
   ```md
   :::note[Helpful background]
   - [07. Package anatomy and safe resource composition](/docs/tutorials/07-package-anatomy-and-safe-resource-composition/): walk through a complete Kix package from top to bottom.
-  - [Packages and clusters](/docs/explanation/packages-and-clusters/): see how packages separate application authoring from cluster-specific configuration.
+  - [Packages and clusters](/docs/concepts/packages-and-clusters/): see how packages separate application authoring from cluster-specific configuration.
   - [Module system (nix.dev)](https://nix.dev/tutorials/module-system/): review the NixOS `lib.mkOption` and `lib.types` system that Kix packages use for option declarations.
   :::
   ```
@@ -153,7 +153,7 @@ little or no Nix experience:
 - **Build-time link badges, tooltips, and external icons are automatic.**
   `src/lib/rehype-link-types.mjs` inspects every Markdown link at build time:
   - Inside `:::note[Helpful background]`, internal links automatically render a
-    monospace pill badge (`TUTORIAL`, `HOW-TO`, `EXPLANATION`, `REFERENCE`).
+    monospace pill badge (`CONCEPT`, `TUTORIAL`, `HOW-TO`, `REFERENCE`).
   - External links (`http://`, `https://`) everywhere automatically render a
     Wikipedia-style external link icon.
   - Internal links in body prose and tables automatically get a hover tooltip
@@ -171,16 +171,19 @@ state. Use them to introduce concepts in the planned order, one layer at a
 time.
 
 How-to guides are recipes. They assume the reader knows the concepts and wants
-to accomplish one task. Do not re-teach the mental model; link to the tutorial
-or explanation that does.
+to accomplish one task. Do not re-teach the mental model; link to the concept
+page or tutorial that does.
 
 Reference pages describe the machinery. Be complete, terse, and easy to scan.
 Do not teach by story. Do not bury defaults, types, flags, or edge cases in
 paragraphs when a table or list is clearer.
 
-Explanation pages build understanding. They answer why the system works this
-way, what tradeoffs are involved, and how concepts relate. Do not turn them
-into step-by-step procedures.
+Concepts pages (the understanding quadrant, placed right after `Start` so
+engineers working with coding agents can build the mental model first) answer
+how Kix fits together, why it works this way, and what tradeoffs are involved.
+Structure each page as an inverted pyramid: lead with the plain-English model
+and video overview, then cover production details and edge cases below. Do not
+turn them into step-by-step procedures.
 
 ## Build on What Came Before
 
@@ -244,8 +247,8 @@ when you already know the model and just need the steps.
 See [`deps`](/docs/reference/instances-and-composition/#deps) for the exact instance schema.
 :::
 
-:::note[Explanation]
-See [Dependency resolution and why explicit deps matter](/docs/explanation/the-dependency-graph/#dependency-resolution-and-explicit-deps)
+:::note[Concepts]
+See [Dependency resolution and why explicit deps matter](/docs/concepts/the-dependency-graph/#dependency-resolution-and-explicit-deps)
 for the design reasoning behind this rule.
 :::
 ```
@@ -327,19 +330,20 @@ Reference must be accurate before it is elegant.
 When documenting generated or generated-adjacent material, prefer improving the
 generator over hand-editing pages that will drift.
 
-## Explanation
+## Concepts
 
-Explanation pages should make the system easier to reason about.
+Concepts pages should make the system easier to reason about.
 
+- Lead with a clear mental model that an engineer directing a coding agent or reviewing a pull request can absorb quickly, then place deeper edge cases below.
 - Start from a real confusion a Kix user will have.
 - Explain tradeoffs and consequences, not just architecture.
 - Compare with familiar Kubernetes/Helm/Kustomize/GitOps ideas where useful.
 - Use diagrams or short examples when they clarify a relationship.
 - Link to reference for exact fields and to tutorials/how-to guides for action.
-- Avoid turning explanation into a dumping ground for every fact about a topic.
+- Avoid turning a concept page into a dumping ground for every fact about a topic.
 
-Good explanation writing makes future tutorials shorter because the reader can
-leave the lesson, understand the model, and come back.
+Good conceptual writing makes future tutorials shorter because the reader can
+understand the model first and then jump straight into action.
 
 ## Examples and Snippets
 

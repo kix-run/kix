@@ -66,11 +66,11 @@ cd docs && npm install && npm run dev
 
 ## Layout
 
-- `src/content/docs/`: MDX content, organized by [Diátaxis](https://diataxis.fr/) quadrant:
+- `src/content/docs/`: MDX content, organized by section:
+  - `concepts/`: core mental models, architecture, and design tradeoffs
   - `tutorials/`: learning-oriented walkthroughs
   - `how-to/`: task-oriented recipes
   - `reference/`: information-oriented API/option docs
-  - `explanation/`: understanding-oriented background
 - `astro.config.mjs`: site config, sidebar, and plugins
 - `src/content.config.ts`: Starlight content collection schema
 

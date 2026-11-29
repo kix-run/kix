@@ -9,8 +9,8 @@ import Video from '/src/components/Video.astro';
 Connecting applications in Kubernetes usually means maintaining glue configuration by hand: datasource files for Grafana, extension lists on PostgreSQL databases, and cloud IAM annotations on ServiceAccounts. In Kix, packages declare what they need as function arguments, and connected packages configure each other automatically during `kix check` and `kix build`. Read this page to see how two-way configuration works, how Kix enables shared services only when an application needs them, and how packages use cloud identities instead of Secrets.
 
 :::note[Helpful background]
-- [The dependency graph](/docs/explanation/the-dependency-graph/): see how Kix matches package dependencies and uses `.out` references to order deployments and generate network policies.
-- [Dependency contracts](/docs/explanation/dependency-contracts/): learn how shared `kix.contracts.*` interfaces let applications switch between in-cluster operators and external cloud services.
+- [The dependency graph](/docs/concepts/the-dependency-graph/): see how Kix matches package dependencies and uses `.out` references to order deployments and generate network policies.
+- [Dependency contracts](/docs/concepts/dependency-contracts/): learn how shared `kix.contracts.*` interfaces let applications switch between in-cluster operators and external cloud services.
 - [08. Basic dependency resolution and namespace boundaries](/docs/tutorials/08-basic-dependency-resolution-and-namespace-boundaries/): walk through wiring two packages together in a local cluster.
 - [Instances and composition](/docs/reference/instances-and-composition/): look up the exact instance fields (`deps`, `aliases`, `optional`, and `kix.cloudIdentity.*`).
 :::

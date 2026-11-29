@@ -1,6 +1,6 @@
 // Classifies Markdown links at build time by target document type:
 // - Internal links (`/docs/tutorials/...`, `/docs/how-to/...`,
-//   `/docs/explanation/...`, `/docs/reference/...`) receive:
+//   `/docs/concepts/...`, `/docs/reference/...`) receive:
 //   - `data-link-kind`: "tutorial" | "how-to" | "explanation" | "reference"
 //   - `data-link-badge`: short label ("Tutorial", "How-to", "Explanation", "Reference")
 //   - `data-link-tooltip`: "<Quadrant> · <Target Page Title>" (plus "· #<Section>" when linking to an anchor)
@@ -16,9 +16,11 @@ const docsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const contentRoot = join(docsRoot, 'src', 'content', 'docs');
 
 const QUADRANTS = {
+  'working-with-coding-agents': { kind: 'start', badge: 'Start' },
+  concepts: { kind: 'concept', badge: 'Concept' },
+  explanation: { kind: 'concept', badge: 'Concept' },
   tutorials: { kind: 'tutorial', badge: 'Tutorial' },
   'how-to': { kind: 'how-to', badge: 'How-to' },
-  explanation: { kind: 'explanation', badge: 'Explanation' },
   reference: { kind: 'reference', badge: 'Reference' },
 };
 
