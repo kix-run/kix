@@ -4,6 +4,10 @@ Kix is a Kubernetes compiler. You define packages and clusters in Nix, check the
 
 The output is standard Kubernetes manifests. When one resource references another, Kix records the dependency and uses that graph to order deploys, generate network policies when enabled, run policy checks, and show what a change affects.
 
+[![Watch Kix walkthrough on YouTube (1:42)](https://media.kix.run/videos/kix-github-readme/v1/poster.webp)](https://www.youtube.com/watch?v=hVmGca7hvmU)
+
+**Walkthroughs on YouTube:** [How Kix works (1:42)](https://www.youtube.com/watch?v=hVmGca7hvmU) · [Five bugs Kix catches (2:06)](https://www.youtube.com/watch?v=f1P8xgg2MRA) · [Helm, cloud services, and escape hatches (1:10)](https://www.youtube.com/watch?v=zbg930Lh7Go) · [Drift, rollouts, and rollback (1:10)](https://www.youtube.com/watch?v=5cH4CHizeyI) · [Kix with coding agents (0:56)](https://www.youtube.com/watch?v=kLAKIUqFckk)
+
 Here is a minimal `cluster.nix` that runs one package on a local `kind` cluster:
 
 ```nix
@@ -80,7 +84,7 @@ Full documentation is at [kix.run/docs](https://kix.run/docs/):
 - [Tutorials](https://kix.run/docs/tutorials/): step-by-step lessons that build a working local cluster one concept at a time.
 - [How-to guides](https://kix.run/docs/how-to/): task guides for operating clusters, writing packages, wiring dependencies, adopting existing resources, and running Kix in CI.
 - [Reference](https://kix.run/docs/reference/): cluster and package options, resource helpers, built-in packages, policy rules, and `kix` commands.
-- [Explanation](https://kix.run/docs/explanation/): how the dependency graph, packages and contracts, generated network policies, Helm charts, availability levels, policy rules, and Server-Side Apply fit together.
+- [Explanation](https://kix.run/docs/explanation/): how the dependency graph, packages and contracts, dependency injection, generated network policies, Helm charts, availability levels, policy rules, and Server-Side Apply fit together.
 
 ## Status
 
