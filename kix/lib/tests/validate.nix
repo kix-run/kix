@@ -828,7 +828,7 @@ in
   # itself, would let a selector with a typo pass.
   v12g-networkpolicy-operand-of-configmap =
     onlyFailure
-      "[K9077] NetworkPolicy a/jobs sets ${kixKeys.operandOf}=/ConfigMap/cfg, but ConfigMap in the core API group is neither a workload nor a custom resource"
+      "[K9077] NetworkPolicy a/jobs sets ${kixKeys.operandOf}=/ConfigMap/cfg, but ConfigMap in the core API group is not a custom resource or a built-in workload"
       (
         base "a"
         ++ [

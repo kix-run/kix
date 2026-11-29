@@ -379,7 +379,7 @@ Kix models cluster availability across four ordered levels: `"none"` < `"pod"` <
 
 ## operandPolicy
 
-`kix.operandPolicy` builds a network policy for pods that something else creates at runtime: an operator working from a custom resource (such as database replicas or proxy pods), or a controller workload of the package that starts Jobs or Pods. It also serves workload rules whose ports come from instance `config`. Because Kix does not build these pods directly, the package that renders the custom resource or the controller declares their allowed traffic. `selector` takes `matchLabels` only, so the pods need a label with a fixed value. Check 12 does not check policies built this way:
+`kix.operandPolicy` builds a network policy for pods created at runtime, such as database replicas managed by an operator or `Job` and `Pod` resources started by a package's own controller. Because those pods have no pod template in the build, the package that defines the custom resource or controller declares their allowed traffic here. You can also use `kix.operandPolicy` for a package workload when allowed ports come from instance `config`. `selector` sets `matchLabels` directly, so the target pods must share fixed `key = value` labels. Policies built with `kix.operandPolicy` skip [pod-selector validation](/docs/reference/validation-checks/#how-names-and-selectors-resolve) and need no `kix.run/operand-of` annotation. For example:
 
 ```nix
 build = { self, scope, kix, ... }: {

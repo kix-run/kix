@@ -296,8 +296,8 @@ rec {
         in
         if status == "malformed" then
           {
-            message = "${who} sets ${operandOfAnnotation}=${decl}, which is not in the form <group>/<Kind>/<name>, so Kix stopped the build.";
-            fix = "Set ${operandOfAnnotation} to \"<group>/<Kind>/<name>\", for example \"postgresql.cnpg.io/Cluster/db\" or \"apps/Deployment/runner\".";
+            message = "${who} sets ${operandOfAnnotation}=${decl}, which is not in the form <group>/<Kind>/<name>. Kix stopped the build.";
+            fix = "Set ${operandOfAnnotation} to \"<group>/<Kind>/<name>\" (for example, \"postgresql.cnpg.io/Cluster/db\" or \"apps/Deployment/runner\").";
           }
         else if status == "wrong-kind" then
           {
@@ -306,19 +306,19 @@ rec {
             id = "K9077";
             message = "${who} sets ${operandOfAnnotation}=${decl}, but ${kind} in ${
               if group == "" then "the core API group" else "API group '${group}'"
-            } is neither a workload nor a custom resource, so Kix stopped the build.";
-            fix = "Name the custom resource or the workload (${builtins.concatStringsSep ", " workloadKinds.podKinds}) whose controller creates the selected pods.";
+            } is not a custom resource or a built-in workload. Kix stopped the build.";
+            fix = "Set the annotation to the custom resource or built-in workload (${builtins.concatStringsSep ", " workloadKinds.podKinds}) that creates the selected pods at runtime, including its API group (for example, \"postgresql.cnpg.io/Cluster/db\" or \"apps/Deployment/runner\").";
           }
         else
           {
-            message = "${who} sets ${operandOfAnnotation}=${decl}, but that resource is not in namespace '${ns}' in this build, so Kix stopped the build.";
-            fix = "Check ${operandOfAnnotation} for a typo in the API group, kind, or name, or add the resource in namespace '${ns}'.";
+            message = "${who} sets ${operandOfAnnotation}=${decl}, but that resource is not in namespace '${ns}' in this build. Kix stopped the build.";
+            fix = "Check ${operandOfAnnotation} for a typo in the API group, kind, or name, or add that resource to namespace '${ns}'.";
           };
 
       # The fix line for a selector that matches no pod template.
       operandHint =
         ns:
-        "If an operator or controller creates these pods at runtime, set the ${operandOfAnnotation} annotation to \"<group>/<Kind>/<name>\" of the custom resource or controller workload in namespace '${ns}' (such as \"postgresql.cnpg.io/Cluster/db\" or \"apps/Deployment/runner\").";
+        "If an operator or controller creates these pods at runtime, set the ${operandOfAnnotation} annotation to \"<group>/<Kind>/<name>\". Name the custom resource or built-in workload in namespace '${ns}' that creates them, such as \"postgresql.cnpg.io/Cluster/db\" or \"apps/Deployment/runner\".";
 
       systemComponentSelectors = [
         { "k8s-app" = "kube-dns"; }
@@ -710,10 +710,10 @@ rec {
         else
           [
             {
-              message = "NetworkPolicy ${ns}/${np.metadata.name} podSelector ${builtins.toJSON selector} matches no workload pod template in namespace '${ns}', so Kix stopped the build.";
+              message = "NetworkPolicy ${ns}/${np.metadata.name} podSelector ${builtins.toJSON selector} matches no workload pod template in namespace '${ns}'. Kix stopped the build.";
               fix =
                 "Update spec.podSelector to match the target workload's pod labels."
-                + "\n${operandHint ns} In a package, you can also build the policy with kix.operandPolicy.";
+                + "\n${operandHint ns} When writing a package, you can build the policy with kix.operandPolicy instead.";
             }
           ]
       ) (builtins.filter (r: r.kind == "NetworkPolicy" && !(isDerivedPolicy r)) resources);
@@ -791,7 +791,7 @@ rec {
         else
           [
             {
-              message = "PodDisruptionBudget ${ns}/${pdb.metadata.name} selector ${builtins.toJSON selector} matches no workload pod template in namespace '${ns}', so Kix stopped the build.";
+              message = "PodDisruptionBudget ${ns}/${pdb.metadata.name} selector ${builtins.toJSON selector} matches no workload pod template in namespace '${ns}'. Kix stopped the build.";
               fix = "Update spec.selector to match the target workload's pod labels.\n${operandHint ns}";
             }
           ]

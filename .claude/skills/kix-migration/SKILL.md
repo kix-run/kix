@@ -878,12 +878,12 @@ for that shape (design: `discussions/133`, shipped 2026-09-07):
   `scope.mkServiceRef` for the Services the operator creates
   (`vmselect-<name>`, `vminsert-<name>`), and builds `out.serviceUrl` /
   `out.remoteWriteUrl` on the ref's `out.fqdn` so consumers keep dependency
-  context. A Service Kix renders itself over operator pods names the CR
-  with
-  `metadata.annotations."kix.run/operand-of" = "<group>/<Kind>/<name>"`
-  (a custom resource or a built-in workload; other kinds are refused);
-  otherwise the cross-resource check refuses a selector that matches no pod
-  template in the build. There is no list of operator kinds anywhere.
+  context. When Kix renders a Service for runtime pods instead, set
+  `metadata.annotations."kix.run/operand-of" = "<group>/<Kind>/<name>"` to
+  the custom resource or built-in workload in the same namespace that
+  creates them (other kinds fail with `[K9077]`). Without that annotation,
+  selector validation rejects a selector that matches no pod template in
+  the build. There is no list of operator kinds anywhere.
 - Trial posture: `lifecycle = "ephemeral"` on the cluster package means
   historical metrics are expendable on a storage swap. Revisit before VM
   becomes a long-term store.
