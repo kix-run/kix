@@ -96,7 +96,6 @@ export const GET: APIRoute = async (context) => {
   const sortById = (a: (typeof entries)[number], b: (typeof entries)[number]) =>
     normalizeId(a.id).localeCompare(normalizeId(b.id));
 
-  const startEntries = entries.filter((e) => normalizeId(e.id) === 'working-with-coding-agents');
   const concepts = entries
     .filter((e) => normalizeId(e.id).startsWith('concepts/'))
     .sort((a, b) => {
@@ -193,7 +192,7 @@ export const GET: APIRoute = async (context) => {
     '',
     '## Concepts',
     '',
-    [...startEntries, ...concepts].map((e) => formatEntryLine(e, false)).join('\n'),
+    concepts.map((e) => formatEntryLine(e, false)).join('\n'),
     '',
     '## Tutorials',
     '',

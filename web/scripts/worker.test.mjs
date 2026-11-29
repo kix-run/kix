@@ -182,6 +182,25 @@ test('redirects missing /explanation docs routes to /concepts', async () => {
   assert.equal(unmatched.status, 404);
 });
 
+test('redirects missing /working-with-coding-agents docs routes to Start section', async () => {
+  for (const [from, to] of [
+    ['/docs/working-with-coding-agents', '/docs/#working-with-coding-agents'],
+    ['/docs/working-with-coding-agents/', '/docs/#working-with-coding-agents'],
+    ['/docs/main/working-with-coding-agents/?nocache=1', '/docs/main/?nocache=1#working-with-coding-agents'],
+    ['/docs/working-with-coding-agents.md', '/docs/index.md'],
+  ]) {
+    const { response } = await get(from);
+    assert.equal(response.status, 301, from);
+    assert.equal(response.headers.get('location'), to, from);
+  }
+
+  const { response: mdNegotiated } = await get('/docs/main/working-with-coding-agents/', {
+    headers: { accept: 'text/markdown' },
+  });
+  assert.equal(mdNegotiated.status, 301);
+  assert.equal(mdNegotiated.headers.get('location'), '/docs/main/index.md');
+});
+
 test('keeps serving /explanation routes on older versions where the asset exists', async () => {
   const env = {
     ASSETS: {

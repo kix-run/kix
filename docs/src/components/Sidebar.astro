@@ -11,13 +11,24 @@ import MobileMenuFooter from 'virtual:starlight/components/MobileMenuFooter';
 import SidebarPersister from '@astrojs/starlight/components/SidebarPersister.astro';
 import SidebarSublist from '@astrojs/starlight/components/SidebarSublist.astro';
 import { splitLessonNumber } from '../lib/lesson-number';
+import { getVideoPagePaths, markSidebarVideos } from '../lib/sidebar-videos';
 import { stripSidebarBackticks } from '../lib/title-code';
 
-const sidebar = stripSidebarBackticks(Astro.locals.starlightRoute.sidebar);
+const videoPaths = await getVideoPagePaths(import.meta.env.BASE_URL);
+const sidebar = markSidebarVideos(
+  stripSidebarBackticks(Astro.locals.starlightRoute.sidebar),
+  videoPaths,
+);
 const topics = Astro.locals.starlightSidebarTopics?.topics ?? [];
 const currentTopic = topics.find((topic) => topic.isCurrent);
 
-type Lesson = { href: string; label: string; number: string; state: 'done' | 'current' | 'next' };
+type Lesson = {
+  href: string;
+  label: string;
+  number: string;
+  state: 'done' | 'current' | 'next';
+  hasVideo: boolean;
+};
 
 const links = sidebar.filter((entry) => entry.type === 'link');
 const isLessonList =
@@ -30,6 +41,7 @@ const lessons: Lesson[] = links
     href: entry.href,
     ...splitLessonNumber(entry.label),
     state: index === currentIndex ? 'current' : index < currentIndex ? 'done' : 'next',
+    hasVideo: entry.attrs?.['data-has-video'] !== undefined,
   }))
   .filter((lesson) => lesson.number !== '') as Lesson[];
 ---
@@ -69,6 +81,7 @@ const lessons: Lesson[] = links
               href={lesson.href}
               class={lesson.state}
               aria-current={lesson.state === 'current' ? 'page' : undefined}
+              data-has-video={lesson.hasVideo ? '' : undefined}
             >
               <span class="number">{lesson.number}</span>
               <span>{lesson.label}</span>
@@ -218,5 +231,36 @@ const lessons: Lesson[] = links
     color: var(--kix-ink-2);
     font-size: 0.875rem;
     font-weight: 500;
+  }
+
+  /* Video indicator in the existing left gutter: never shifts label text. */
+  .kix-lessons a,
+  .kix-groups :global(a) {
+    --kix-video-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect x='2' y='4' width='20' height='16' rx='3.5' stroke='black' stroke-width='2'/%3E%3Cpath d='M10 8.75v6.5L15.5 12 10 8.75Z' fill='black'/%3E%3C/svg%3E");
+    position: relative;
+  }
+  .kix-lessons a[data-has-video]::before,
+  .kix-groups :global(a[data-has-video])::before {
+    content: '';
+    position: absolute;
+    inset-block-start: 0.625rem;
+    inset-inline-start: -0.375rem;
+    width: 0.875rem;
+    height: 0.875rem;
+    background-color: var(--kix-dim);
+    -webkit-mask: var(--kix-video-icon) center / contain no-repeat;
+    mask: var(--kix-video-icon) center / contain no-repeat;
+    pointer-events: none;
+  }
+  .kix-groups :global(ul ul a[data-has-video])::before {
+    inset-inline-start: 0.8125rem;
+  }
+  .kix-lessons a[data-has-video]:hover::before,
+  .kix-groups :global(a[data-has-video]:hover)::before {
+    background-color: var(--kix-ink-2);
+  }
+  .kix-lessons a.current[data-has-video]::before,
+  .kix-groups :global(a[aria-current='page'][data-has-video])::before {
+    background-color: var(--kix-accent-text);
   }
 </style>

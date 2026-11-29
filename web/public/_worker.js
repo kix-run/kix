@@ -52,9 +52,12 @@ const DOWNLOAD_PATH = /^\/download\/(\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za
 const VERSION_ROOT = /^\/docs(?:\/(?:main|v\d+\.\d+))?(?=\/|$)/;
 
 // Releases 0.5 through 0.9 served conceptual guides under /explanation/, while
-// 0.10 onwards serves them under /concepts/. Redirecting only after an asset
-// miss keeps older versioned docs working at their original URLs.
+// 0.10 onwards serves them under /concepts/ and folds the standalone
+// /working-with-coding-agents/ page into a section on the Start page.
+// Redirecting only after an asset miss keeps older versioned docs working at
+// their original URLs.
 const EXPLANATION_PATH = /^(\/docs(?:\/(?:main|v\d+\.\d+))?)\/explanation(?=\/|\.md$|$)(.*)$/;
+const CODING_AGENTS_PATH = /^(\/docs(?:\/(?:main|v\d+\.\d+))?)\/working-with-coding-agents(\.md)?\/?$/;
 
 /**
  * True when the client explicitly asked for Markdown.
@@ -146,15 +149,23 @@ function isNegotiablePage(url) {
   return VERSION_ROOT.test(url.pathname.replace(/\/+$/, ''));
 }
 
-/** Map a legacy /explanation docs pathname to /concepts, or return null. */
-function conceptsRedirectLocation(url) {
-  const match = url.pathname.match(EXPLANATION_PATH);
-  if (!match) {
-    return null;
+/** Map a legacy docs pathname to its current route, or return null. */
+function legacyDocsRedirectLocation(url, request) {
+  const explanationMatch = url.pathname.match(EXPLANATION_PATH);
+  if (explanationMatch) {
+    const [, root, rest] = explanationMatch;
+    const suffix = rest === '' ? '/' : rest;
+    return `${root}/concepts${suffix}${url.search}`;
   }
-  const [, root, rest] = match;
-  const suffix = rest === '' ? '/' : rest;
-  return `${root}/concepts${suffix}${url.search}`;
+  const agentsMatch = url.pathname.match(CODING_AGENTS_PATH);
+  if (agentsMatch) {
+    const [, root, mdExt] = agentsMatch;
+    if (mdExt || prefersMarkdown(request.headers.get('accept'))) {
+      return `${root}/index.md${url.search}`;
+    }
+    return `${root}/${url.search}#working-with-coding-agents`;
+  }
+  return null;
 }
 
 export default {
@@ -214,7 +225,7 @@ export default {
 
     const response = await env.ASSETS.fetch(request);
     if (readOnly && response.status === 404) {
-      const location = conceptsRedirectLocation(url);
+      const location = legacyDocsRedirectLocation(url, request);
       if (location) {
         return new Response(null, {
           status: 301,

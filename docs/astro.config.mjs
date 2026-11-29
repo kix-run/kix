@@ -98,7 +98,6 @@ export default defineConfig({
               icon: 'star',
               items: [
                 { label: 'Welcome', link: '/' },
-                'working-with-coding-agents',
               ],
             },
             {
@@ -196,7 +195,6 @@ export default defineConfig({
           ],
           {
             topics: {
-              home: ['/working-with-coding-agents', '/working-with-coding-agents/**', '/*/working-with-coding-agents', '/*/working-with-coding-agents/**'],
               concepts: ['/concepts', '/concepts/**', '/*/concepts', '/*/concepts/**'],
               tutorials: ['/tutorials', '/tutorials/**', '/*/tutorials', '/*/tutorials/**'],
               'how-to': ['/how-to', '/how-to/**', '/*/how-to', '/*/how-to/**'],
