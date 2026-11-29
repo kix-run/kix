@@ -10,7 +10,7 @@ use miette::{Result, miette};
 
 use super::EXIT_NEEDS_PERSON;
 use super::halt::Flow;
-use super::plan::Applying;
+use super::plan::{self, Applying};
 use super::route::Route;
 use super::run::Run;
 use super::state::{self, DataChange, Status};
@@ -22,9 +22,18 @@ use kix::flake_lock::INPUT;
 impl Run {
     /// Compare the builds, print the release notes and what a person should
     /// review, save the final state, and return how the run ends.
-    pub(super) fn finish(&mut self, route: &Route, applying: &[Applying]) -> Flow<Exit> {
+    pub(super) fn finish(&mut self, route: &Route) -> Flow<Exit> {
         let (from, goal) = (&route.from, &route.goal);
         let mut state = self.state.take().expect("the steps ran with a state");
+        // The last step built is the goal, so the state holds the packages
+        // the builds before and after the upgrade install.
+        let applying = &plan::applying(
+            &route.records,
+            from,
+            goal,
+            state.in_use().as_ref(),
+            &route.shipped,
+        );
         let report = report_changes(
             &self.work.join("before"),
             &self.work.join(goal.release()),

@@ -1,7 +1,7 @@
 //! `kix-upgrade.json`: what the last `kix upgrade` did, kept in the project
 //! so a later run can resume and `kix deploy` can ask about data changes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -99,10 +99,12 @@ pub struct UpgradeState {
     pub cli_hits: Vec<CliHit>,
     /// The builds made with the version the upgrade started from.
     pub before: PathBuf,
-    /// The ids of Kix's own packages that the project's clusters install,
-    /// such as `harbor` or `experimental/coredns`, as the version the upgrade
-    /// started from listed them. Absent when that Kix could not list them,
-    /// and then no record is marked.
+    /// The ids of Kix's own packages, such as `harbor` or
+    /// `experimental/coredns`, that the builds install: the builds with the
+    /// version the upgrade started from, and the builds of the last step.
+    /// Kix reads them again after every build, so a resume never uses a
+    /// saved list. Absent when a build came from a Kix that records no ids,
+    /// and then every record counts and none is marked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package_ids_in_use: Option<Vec<String>>,
 }
@@ -134,6 +136,13 @@ impl UpgradeState {
         let mut text = serde_json::to_string_pretty(self).expect("the state serializes");
         text.push('\n');
         std::fs::write(&path, text).map_err(|e| format!("could not write {}: {e}", path.display()))
+    }
+
+    /// Return [`Self::package_ids_in_use`] as a set.
+    pub fn in_use(&self) -> Option<BTreeSet<String>> {
+        self.package_ids_in_use
+            .as_ref()
+            .map(|p| p.iter().cloned().collect())
     }
 
     /// Return the data changes no one has acknowledged.

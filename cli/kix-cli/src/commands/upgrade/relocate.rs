@@ -12,7 +12,6 @@ use miette::miette;
 
 use super::choose::{Chosen, check_acknowledged};
 use super::halt::{Flow, refused};
-use super::plan;
 use super::preview::dry_run;
 use super::route::plan_route;
 use super::run::{Run, work_dir};
@@ -124,7 +123,7 @@ pub(super) fn relocate(
     // pins a version between the two.
     route.steps = vec![route.goal.clone()];
     if args.dry_run {
-        dry_run(dir, &subject, resume, &route, args, verbose);
+        dry_run(&subject, &route, args, verbose);
         return Ok(Exit::Success);
     }
     let mut run = Run {
@@ -138,19 +137,12 @@ pub(super) fn relocate(
         verbose,
         subject,
     };
-    let in_use = run.baseline(resume, &route)?;
-    let applying = plan::applying(
-        &route.records,
-        &route.from,
-        &route.goal,
-        in_use.as_ref(),
-        &route.shipped,
-    );
-    run.begin(resume, &route, &applying, in_use.as_ref())?;
+    run.baseline(resume, &route)?;
+    run.begin(resume, &route)?;
     if let Err((failing, failures)) = run.walk(&route)? {
-        return Err(run.stopped_at(&route, &failing, &failures, in_use.as_ref()));
+        return Err(run.stopped_at(&route, &failing, &failures));
     }
-    run.finish(&route, &applying)
+    run.finish(&route)
 }
 
 /// List the cluster under its new input without building, and say `why`

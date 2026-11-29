@@ -530,13 +530,17 @@ upgrade built.
 selection, and the Kix that runs it evaluates nothing: every list and build
 is a subprocess of the installed Kix of the version being tried (`run_kix`,
 with `KIX_SELECTED_BY` set, per the hand-over contract). From another
-version it reads only `-o json list clusters`, `-o json list packages <c>`
-(the packages in use: the `package` id of each row whose `status` is not
-`available`, skipping rows whose `package` is null; a row without the
-`package` key comes from a Kix too old to report ids, and the set is then
-unknown), and the directory `export <c> --out <dir> --with-kix-metadata`
-writes. Versions before 0.10.0-rc.4 take the older spellings `list packages
---cluster <c>` and `export --for audit`, which `new_command_line` picks.
+version it reads only `-o json list clusters` and the directory `export <c>
+--out <dir> --with-kix-metadata` writes. Versions before 0.10.0-rc.4 take
+the older spelling `export --for audit`, which `new_command_line` picks.
+The packages in use come from those exports: `compare::package_ids` reads
+`spec.package` of each PackageInstance (null for a project's own package,
+an inline package, or an import). `Run::read_in_use` (`phases.rs`) takes
+the union of the ids in `before/` and in the build of the last step, and
+records them (`packageIdsInUse`) and the `dataChanges` they lead to in the
+state. `begin` calls it with the baseline alone, and `Run::step` after
+every build. Versions before 0.10.0-rc.5 record no ids
+(`records_package_ids`), and the set is then unknown.
 
 - `target.rs` (pure): `decide` is the one place that chooses the target.
   It reads the pin, the stopped run being resumed (its baseline `from` and
@@ -559,16 +563,17 @@ writes. Versions before 0.10.0-rc.4 take the older spellings `list packages
   entry of the record's `packages` is one of the package ids in use; ids
   match exactly, such as `experimental/coredns`, and no record is left
   out), and `touches_project` (false only for a record whose sole subject
-  is packages the clusters do not install at either level, stable or
-  experimental, since a package can graduate within the range; `finish.rs`
-  keeps only touching records in `dataChanges`, the review list, and the
-  needs-person finding). When the baseline is a prerelease, `route.rs`
+  is packages not in use; the ids in use come from the builds before and
+  after, so a package that graduates within the range is in use under
+  both its ids; `read_in_use` and `finish.rs` keep only touching records in
+  `dataChanges`, the review list, and the needs-person finding). When the baseline is a prerelease, `route.rs`
   fetches its records into `Route::shipped`, and `applying` leaves out a
   record of the same version that is identical to one it shipped. The
   route itself (`required_stop`) still reads every record.
 - `compare.rs` (pure): `load_dir` reads an export, keeps the
   `kix.run/package` annotation, strips Kix's annotations, and drops
-  Activation and PackageInstance; `compare` gives added, removed, and
+  Activation and PackageInstance; `package_ids` reads the package ids of
+  an export's PackageInstance objects; `compare` gives added, removed, and
   changed objects, each `sensitive` (RBAC, Secret, NetworkPolicy, Cilium policies,
   Certificate, or an Ingress or Gateway whose TLS changed).
 - `pin.rs`: `prepare` returns the `kix::pin_library::Plan` for a step, and
@@ -595,9 +600,11 @@ writes. Versions before 0.10.0-rc.4 take the older spellings `list packages
   before the first pin (`fix-needed`, the step `started`) and after each
   step, so a project left part of the way always has one. A state that is
   `fix-needed` or `edit-needed` resumes: `from`, `before`, the steps, the
-  acknowledgements, `packageIdsInUse`, and `requested` (the first run's
+  acknowledgements, and `requested` (the first run's
   `--to`, or `latest`, used when the resume passes none) come from the
-  file, and the target and any required stop are worked out again. A
+  file, and the target and any required stop are worked out again. The
+  packages in use are read again from the cached builds, never from
+  `packageIdsInUse`. A
   state that Kix 0.10.0-rc.4 or older wrote has no `requested`, and its
   resume without `--to` is `ResumeNeedsTo`. A resume refuses a
   target below the version the project is pinned to now. A resume never runs the
@@ -621,8 +628,9 @@ writes. Versions before 0.10.0-rc.4 take the older spellings `list packages
   where a stopped run goes on), and `stopped_at` (a failed step;
   `stopped_lines`), all in `phases.rs`, and `finish` (compare, notes,
   review list; `finished_status` decides the final status) in `finish.rs`.
-  `subprocess.rs` runs the other Kix (`run_kix`, `clusters`,
-  `packages_in_use`), and `acknowledge.rs` holds `--acknowledge` and
+  `subprocess.rs` runs the other Kix (`run_kix`, `clusters`) and says
+  what each version's command line and exports hold (`new_command_line`,
+  `records_package_ids`), and `acknowledge.rs` holds `--acknowledge` and
   `check_deploy`. The builds live under
   `default_cache_dir()/upgrade/<sha256 of the project path, 16 hex>/`
   (`before/`, and one directory per version). `Run::step` plans the
@@ -637,8 +645,9 @@ writes. Versions before 0.10.0-rc.4 take the older spellings `list packages
   with `library = "self"` is refused. When a person moved the tag in
   `flake.nix` by hand (`TagMoved`), `project_version` sets it back to the
   lock's tag (`pin_library::reset_moved_tag`) and the upgrade runs from the
-  lock's version; a dry run changes nothing and does not ask the installed
-  Kix which packages are in use. A dry run's `Next:` line
+  lock's version. A dry run changes nothing, runs no Kix, and builds
+  nothing, so it does not know the packages in use and marks no note.
+  A dry run's `Next:` line
   repeats `--to` as typed. An exact prerelease in `--to` is a target, found in the full
   index, and its own change records count.
   Exit 2 on a failed build or lock, 3 when a person should read the result

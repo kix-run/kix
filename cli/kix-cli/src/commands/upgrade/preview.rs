@@ -1,73 +1,27 @@
 //! Print what an upgrade would do, for `kix upgrade --dry-run`.
 
-use std::collections::BTreeSet;
-use std::path::Path;
-
 use kix::changes::Kind;
 use kix::installs;
 use kix::version::Version;
 
-use super::choose::tag_moved;
 use super::out;
 use super::plan::{self, Applying};
 use super::route::Route;
-use super::state::UpgradeState;
 use super::subject::Subject;
-use super::subprocess::{clusters, packages_in_use};
 use crate::cli::UpgradeArgs;
 
 /// Print what the upgrade of `subject` along `route` would do, changing
-/// nothing.
-pub(super) fn dry_run(
-    dir: &Path,
-    subject: &Subject,
-    resume: Option<&UpgradeState>,
-    route: &Route,
-    args: &UpgradeArgs,
-    verbose: bool,
-) {
+/// nothing. A dry run builds nothing, so it does not know which packages the
+/// clusters install, and every record counts.
+pub(super) fn dry_run(subject: &Subject, route: &Route, args: &UpgradeArgs, verbose: bool) {
     let from = &route.from;
-    let from_kix = installs::installed()
-        .into_iter()
-        .find(|i| &i.version == from)
-        .map(|i| i.bin());
-    let (in_use, known) = match (resume, &from_kix) {
-        (Some(s), _) => (
-            saved_in_use(s),
-            Known::of(s.package_ids_in_use.is_some(), None),
-        ),
-        // Kix X would evaluate the tag flake.nix now names, and Nix
-        // would rewrite the lock, so a dry run does not ask it.
-        (None, Some(_)) if subject.input().is_some_and(|input| tag_moved(dir, input)) => {
-            (None, Known::Nothing)
-        }
-        (None, Some(kix)) => {
-            let names = match subject.clusters() {
-                Some(names) => Some(names),
-                None => clusters(kix, dir).ok(),
-            };
-            let in_use = names
-                .as_ref()
-                .and_then(|names| packages_in_use(kix, from, dir, names));
-            let known = Known::of(in_use.is_some(), names.map(|n| n.len()));
-            (in_use, known)
-        }
-        (None, None) => (None, Known::Nothing),
-    };
-    let applying = plan::applying(
-        &route.records,
-        from,
-        &route.goal,
-        in_use.as_ref(),
-        &route.shipped,
-    );
+    let applying = plan::applying(&route.records, from, &route.goal, None, &route.shipped);
     preview(&Preview {
         from,
         target: &route.target,
         steps: &route.steps,
         stop: route.stop.as_ref(),
         applying: &applying,
-        known,
         without_notes: &route.without_notes,
         verbose,
         command: &match (subject, args.to.as_deref()) {
@@ -77,46 +31,12 @@ pub(super) fn dry_run(
     });
 }
 
-/// Return the packages in use that a stopped run recorded.
-pub(super) fn saved_in_use(s: &UpgradeState) -> Option<BTreeSet<String>> {
-    s.package_ids_in_use
-        .as_ref()
-        .map(|p| p.iter().cloned().collect())
-}
-
-/// What a preview knows about the project.
-#[derive(Clone, Copy)]
-enum Known {
-    /// The packages in use and how many clusters there are.
-    Clusters(usize),
-    /// The packages in use only.
-    Packages,
-    /// Neither, because the current Kix is not installed: every change in
-    /// the range counts.
-    Nothing,
-    /// Neither, because the current Kix did not report the packages in use,
-    /// such as a Kix too old to report package ids: every change in the
-    /// range counts.
-    Unreported,
-}
-
-impl Known {
-    fn of(packages: bool, clusters: Option<usize>) -> Self {
-        match (packages, clusters) {
-            (true, Some(n)) => Known::Clusters(n),
-            (true, None) => Known::Packages,
-            (false, _) => Known::Unreported,
-        }
-    }
-}
-
 struct Preview<'a> {
     from: &'a Version,
     target: &'a Version,
     steps: &'a [Version],
     stop: Option<&'a (Version, Version)>,
     applying: &'a [Applying],
-    known: Known,
     without_notes: &'a [String],
     verbose: bool,
     /// The command that runs this upgrade, as the person typed it without
@@ -151,19 +71,9 @@ fn preview(p: &Preview) {
         };
         println!();
         println!("{changes} between {from} and {target}:");
-        let legend = match p.known {
-            Known::Clusters(n) => out::legend(p.applying, Some(n)),
-            Known::Packages => out::legend(p.applying, None),
-            Known::Nothing => Some(format!(
-                "  (current Kix {from} is not installed, so notes for packages you use are not marked)"
-            )),
-            Known::Unreported => Some(format!(
-                "  (current Kix {from} did not report which packages your clusters use, so matching notes are not marked)"
-            )),
-        };
-        if let Some(legend) = legend {
-            println!("{legend}");
-        }
+        println!(
+            "  (`kix upgrade` learns which packages your clusters use when it builds them, so no note is marked here)"
+        );
         println!();
     } else if p.without_notes.is_empty() {
         println!();

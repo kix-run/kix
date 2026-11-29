@@ -139,29 +139,29 @@ you must do. Added, changed, and fixed notes are counted. It changes
 nothing:
 
 ```text
-Kix 0.10.0 -> 0.12.1 (preview, no files changed)
+Kix 0.10.0 -> 0.12.1 (dry run, no files changed)
 
 6 changes between 0.10.0 and 0.12.1:
-  * package used in this project (6 clusters)
+  (`kix upgrade` learns which packages your clusters use when it builds them, so no note is marked here)
 
   Config changes required (will fail the build until updated):
-  * [K0003] caddy (0.11.0): `replicaCount` was renamed to `replicas`.
+    [K0003] caddy (0.11.0): `replicaCount` was renamed to `replicas`.
     [K0005] echo-server (0.11.0): `port` was renamed to `servicePort`.
 
   Behavior & data changes (builds cleanly, requires review before deploy):
     [K0009] (0.11.0): Cluster-wide default network policy mode now drops
       unmatched egress traffic in namespaces with at least one workload.
-  * [K0007] harbor (0.12.0, moves stored data): Registry blob metadata moved
+    [K0007] harbor (0.12.0, moves stored data): Registry blob metadata moved
       to v2 layout; existing PVCs are migrated in place on first start.
       Requires `kix upgrade --acknowledge K0007` before `kix deploy`.
 
   Security fixes (builds cleanly, recommended for this upgrade):
-  * [K0008] caddy (0.11.2, CVE-2026-4102): Fixes HTTP/2 CONTINUATION frame
+    [K0008] caddy (0.11.2, CVE-2026-4102): Fixes HTTP/2 CONTINUATION frame
       flood.
       Without upgrading: Set `caddy.http2 = false` in the cluster.
 
   Notes:
-  * [metrics-port] caddy (0.11.2): Admin metrics endpoint now binds to
+    [metrics-port] caddy (0.11.2): Admin metrics endpoint now binds to
       127.0.0.1:2019 by default.
 
   14 minor feature and bugfix changes between 0.10.0 and 0.12.1 are not shown (see CHANGELOG.md).
@@ -170,12 +170,14 @@ Kix 0.10.0 -> 0.12.1 (preview, no files changed)
 Next: run `kix upgrade`.
 ```
 
-A note names packages, and Kix sees only the instance names a cluster uses
-(from `kix list packages <name>`, run with the project's current Kix). So Kix cannot tell which notes affect a project. It lists them all,
-and marks with `*` a note whose package name equals the name of an instance
-in use. An unmarked note can still affect an instance with another name.
-When the current Kix is not installed, the preview marks nothing. When the
-range has no breaking, security, or upgrade notes, it says
+A dry run builds nothing, so it does not know which of Kix's packages your
+clusters install. It lists every note and marks none, and each note that
+moves stored data says it requires `--acknowledge`. A run reads the
+packages from its builds, those made with the current version and those
+made with the new one, and marks with `*` each note that names one of
+them. A package that changes its name within the range, such as one that
+moves from `experimental/keycloak` to `keycloak`, counts under both names.
+When the range has no breaking, security, or upgrade notes, it says
 `No breaking, security, or upgrade notes between 0.10.0 and 0.12.1.`
 
 ## What a run does
@@ -226,7 +228,7 @@ range has no breaking, security, or upgrade notes, it says
 
    Fix the errors against that
    release, then run `kix upgrade` again. The next run reuses the builds from
-   step 1 and the package list made then, tries that release again, and
+   step 1, tries that release again, and
    continues to the version the first run aimed at, such as the release
    candidate it named with `--to`. So does a run after an interruption, since Kix writes
    `kix-upgrade.json` before it first pins the project. If the cached builds
@@ -338,8 +340,12 @@ Other rules when moving a cluster:
 
 A change that moves or reinterprets stored data with no error goes into
 `dataChanges` in `kix-upgrade.json`. `kix upgrade` leaves it out when it
-applies only to packages the upgraded clusters do not install and the starting
-version of Kix reports which packages are installed. Until someone acknowledges it, `kix deploy` blocks any
+applies only to packages that neither the builds with the starting version
+nor the builds with the new version install. Kix 0.10.0-rc.4 and older do
+not record which packages a build installs, so an upgrade from one of them
+keeps every such change. Kix reads the packages again after each build, so
+while an upgrade is stopped part of the way, `dataChanges` holds the
+changes for the packages the builds made so far install. Until someone acknowledges it, `kix deploy` blocks any
 cluster that the upgrade built, prints the note, and shows the command to run:
 
 ```text
@@ -382,12 +388,12 @@ moved by hand gets no refusal. Commit `kix-upgrade.json` with the upgrade.
 | `status` | `done`, `fix-needed` (a build failed, or the run stopped part of the way), `edit-needed` (manual edit needed in `flake.nix` or `kix.toml`), `needs-person`, or `required-stop`. |
 | `steps` | Each version the project was built with: `version`, `result` (`ok`, `failed`, or `started` for a step that stopped before it built), and `failed`, the clusters that did not build. |
 | `records` | The ids (or names, for a note without an id) of the release notes that apply, by kind. |
-| `dataChanges` | Changes to stored data that require acknowledgement: `reference`, `release`, and `body`. When `packageIdsInUse` is present, omits changes that apply only to packages the upgraded clusters do not install. When `from` is a prerelease, also omits changes already included in `from` unless the note changed. |
+| `dataChanges` | Changes to stored data that require acknowledgement: `reference`, `release`, and `body`. When `packageIdsInUse` is present, omits changes that apply only to packages not in it. When `from` is a prerelease, also omits changes already included in `from` unless the note changed. |
 | `acknowledged` | The data changes someone acknowledged with `--acknowledge`. |
 | `sensitiveChanges` | How many changed objects are sensitive. |
 | `cliHits` | Each project line that uses a changed command or flag: `text`, `file`, `line`. |
 | `before` | The directory of the builds made with the version the upgrade started from. |
-| `packageIdsInUse` | Built-in package IDs installed across the project's clusters (such as `harbor` or `experimental/coredns`), reported by the Kix version the upgrade started from. Omitted when that version does not report package IDs or could not list packages. |
+| `packageIdsInUse` | Built-in package IDs (such as `harbor` or `experimental/coredns`) that the upgraded clusters install, read from the `spec.package` field of each PackageInstance in the builds with the version the upgrade started from and in the builds of the last step. Kix writes it after each build and does not read it back. Omitted when one of those versions is Kix 0.10.0-rc.4 or older, which does not record package IDs. |
 
 Programs that read the file must skip fields they do not know.
 
