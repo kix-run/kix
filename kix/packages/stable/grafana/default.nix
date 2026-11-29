@@ -98,7 +98,7 @@
   kix,
 }:
 let
-  release = "13.3.1";
+  release = "13.3.2";
   name = scope.instanceName;
   ns = scope.namespaceName;
 
