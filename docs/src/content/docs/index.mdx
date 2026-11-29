@@ -1,6 +1,7 @@
 ---
 title: Kix documentation
 description: Compile your whole Kubernetes cluster from one definition, verify it before deploy, and roll it out in dependency order.
+template: splash
 ---
 
 import Snippet from '/src/components/Snippet.astro';
@@ -13,17 +14,16 @@ Kix is a Kubernetes compiler. You define packages and clusters in Nix, evaluate 
 | Section | What you will find |
 | --- | --- |
 | [Concepts](/docs/concepts/) | How packages, dependencies, contracts, availability levels, network policies, scorecards, and Server-Side Apply fit together, with a short video on every page. |
-| [Working with coding agents](/docs/working-with-coding-agents/) | Use Claude Code, Antigravity, Cursor, Codex, or OpenCode with `/docs/llms.txt` and offline `kix check` while you guide the cluster design and review `kix plan` output. |
 | [Tutorials](/docs/tutorials/) | Hands-on lessons that build a working local `kind` cluster one step at a time. |
 | [How-to guides](/docs/how-to/) | Focused recipes for operating clusters, authoring packages, wiring dependencies, adopting existing resources, and running Kix in CI. |
 | [Reference](/docs/reference/) | Schema, builder, helper, scorecard, package catalog, and `kix` command reference tables. |
 
-## Using Kix docs with coding agents
+## Working with coding agents
 
-Every documentation page is published as clean Markdown alongside its HTML view:
+If you use a coding agent such as Claude Code, Antigravity, Cursor, Codex, or OpenCode, start with [Concepts](/docs/concepts/). You design the cluster and review `kix diff` and `kix plan` output, while the agent writes `.nix` files and runs `kix check` locally without cluster credentials.
 
-- **Content negotiation:** send `Accept: text/markdown` to any `/docs/...` URL (or append `.md` to the URL path) to receive the Markdown source directly.
-- **Discovery index:** point your coding agent or IDE at [`/docs/llms.txt`](/docs/llms.txt) for the documentation index and GitHub Discussions feedback instructions. See [Working with coding agents](/docs/working-with-coding-agents/) for starter prompts and review steps.
+- **Documentation index:** Point your agent or IDE at [`/docs/llms.txt`](/docs/llms.txt) (under 28 KB), which lists the docs and explains how to report issues or request packages on GitHub Discussions.
+- **Markdown pages:** Every page is available as Markdown. Send `Accept: text/markdown` to any `/docs/...` URL, or replace a page's trailing `/` with `.md` (such as `/docs/concepts/overview.md`).
 
 ## Live source snippets
 

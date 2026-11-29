@@ -55,31 +55,39 @@
   --ansi-bright-cyan: #67e8f9;
   --ansi-bright-white: #ffffff;
 
-  /* Layout: a two-row header (top bar + topic tabs) on wide screens. */
+  /* Layout: a two-row header (top bar + topic tabs) on wide screens, inside
+     a centered 96rem (1536px) shell on wide viewports. */
   --kix-topbar-height: 4rem;
   --kix-tabs-height: 2.625rem;
+  --kix-shell-max: 96rem;
 }
 
 @media (min-width: 50rem) {
   :root {
     --sl-nav-height: calc(var(--kix-topbar-height) + var(--kix-tabs-height));
     --sl-nav-pad-x: 2rem;
-    --sl-content-width: 45rem;
+    --sl-sidebar-width: 17.5rem;
+  }
+  /* Keep splash pages (Start) at Starlight's 67.5rem (1080px), and widen
+     sidebar docs pages from 45rem (720px) to 55rem (880px). */
+  [data-has-sidebar] {
+    --sl-content-width: 55rem;
   }
 }
 
-/* At 1440px the design is: 300px sidebar, 80px gutters around a 720px
-   article, and a 260px right rail (TwoColumnContent.astro lays them out).
-   Between 72rem and 90rem the gutters shrink. */
+/* At 96rem (1536px) and up the centered shell holds: 280px sidebar, 56px
+   gutters around an 880px article, and a 264px right rail
+   (TwoColumnContent.astro lays them out). Between 72rem and 96rem the
+   gutters step down to 40px so laptop viewports stay generous. */
 @media (min-width: 72rem) {
   :root {
     --sl-content-pad-x: 2.5rem;
-    --kix-rail-width: 16.25rem;
+    --kix-rail-width: 16.5rem;
   }
 }
-@media (min-width: 90rem) {
+@media (min-width: 96rem) {
   :root {
-    --sl-content-pad-x: 5rem;
+    --sl-content-pad-x: 3.5rem;
   }
 }
 
@@ -188,7 +196,13 @@ body {
     padding: 0;
   }
   .sidebar-pane {
+    inset-inline-start: max(0px, calc((100% - var(--kix-shell-max)) / 2));
     border-inline-end-color: var(--kix-line);
+  }
+  [data-has-sidebar] .main-frame {
+    width: 100%;
+    max-width: var(--kix-shell-max);
+    margin-inline: auto;
   }
 }
 

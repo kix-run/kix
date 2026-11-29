@@ -16,7 +16,6 @@ const docsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const contentRoot = join(docsRoot, 'src', 'content', 'docs');
 
 const QUADRANTS = {
-  'working-with-coding-agents': { kind: 'start', badge: 'Start' },
   concepts: { kind: 'concept', badge: 'Concept' },
   explanation: { kind: 'concept', badge: 'Concept' },
   tutorials: { kind: 'tutorial', badge: 'Tutorial' },

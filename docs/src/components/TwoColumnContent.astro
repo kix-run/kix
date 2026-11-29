@@ -1,8 +1,8 @@
 ---
-// Article column and right rail. At 72rem and up this is a grid: the
-// article column (720px plus its gutters, shrinking when space is short)
-// next to the left sidebar, then the 260px rail, which sticks under the
-// header. Spare width on wide screens collects to the right of the rail.
+// Article column and right rail inside the centered --kix-shell-max frame.
+// At 72rem and up this is a two-column grid: a flexible main pane that
+// centers the 55rem (880px) article between the left sidebar and the right
+// rail, followed by the sticky 16.5rem (264px) "On this page" rail.
 //
 // Below 72rem the rail slot only holds Starlight's fixed-position mobile
 // "On this page" bar (see PageSidebar.astro), so the aside takes no space.
@@ -22,14 +22,9 @@ const { toc, hasSidebar } = Astro.locals.starlightRoute;
 
 <style>
   @media (min-width: 72rem) {
-    .kix-columns.has-sidebar {
-      --sl-content-margin-inline: 0;
-    }
-    .kix-columns.has-rail {
+    .kix-columns:is(.has-rail, .has-sidebar) {
       display: grid;
-      grid-template-columns:
-        minmax(0, calc(var(--sl-content-width) + 2 * var(--sl-content-pad-x)))
-        var(--kix-rail-width);
+      grid-template-columns: minmax(0, 1fr) var(--kix-rail-width);
     }
     .rail {
       position: sticky;
