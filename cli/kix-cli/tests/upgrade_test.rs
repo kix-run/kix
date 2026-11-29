@@ -1,8 +1,9 @@
 //! `kix upgrade` against a release site and a data directory in temporary
 //! directories. Each released Kix is a shell script that lists the
-//! project's clusters and packages from files in `fake/`, and exports a
-//! cluster by copying `fake/out-<version>/<cluster>` (or `fake/out`). A file
-//! `fake/fail-<version>` makes that version's builds fail. The project's
+//! project's clusters from `fake/clusters.json`, and exports a cluster by
+//! copying `fake/out-<version>/<cluster>` (or `fake/out`). A file
+//! `fake/fail-<version>` makes that version's builds fail, and
+//! `fake/fail-<version>-<cluster>` makes one cluster's build fail. The project's
 //! Kix library is a local Git repository with a tag for each version, so
 //! the tests need no network. They need a Kix runtime (`KIX_RUNTIME_DIR` in
 //! the development shell), since Kix pins the library with Nix.
@@ -31,10 +32,10 @@ f="$flake/fake"
 echo "$V $*" >> "$f/calls.log"
 case "$1" in
   list)
-    if [ "$2" = clusters ]; then cat "$f/clusters.json"; else cat "$f/packages.json"; fi ;;
+    cat "$f/clusters.json" ;;
   export)
     c="$2"; out="$4"
-    if [ -e "$f/fail-$V" ]; then
+    if [ -e "$f/fail-$V" ] || [ -e "$f/fail-$V-$c" ]; then
       echo "error: [K0001] cluster $c sets replicaCount, which Kix $V renamed" >&2
       exit 1
     fi
@@ -57,7 +58,8 @@ struct Setup {
 
 impl Setup {
     /// A project on Kix 9.1.0 with clusters `east` and `west`, which install
-    /// the packages `web` and `db`.
+    /// Kix's packages `web` (as the instance `frontend`) and `db`, and the
+    /// project's own package `site`.
     fn new() -> Self {
         let tmp = common::tempdir();
         let root = tmp.path().canonicalize().unwrap();
@@ -80,14 +82,10 @@ impl Setup {
         }
         s.pin_to("9.1.0");
         s.write("fake/clusters.json", r#"["east", "west"]"#);
-        s.write(
-            "fake/packages.json",
-            r#"[{"name": "frontend", "status": "installed [shop]", "package": "web"},
-                {"name": "db", "status": "installed [shop]", "package": "db"},
-                {"name": "site", "status": "installed [shop]", "package": null},
-                {"name": "echo-server", "status": "available", "package": "echo-server"}]"#,
-        );
         for cluster in ["east", "west"] {
+            s.instance("out", cluster, "frontend", Some("web"));
+            s.instance("out", cluster, "db", Some("db"));
+            s.instance("out", cluster, "site", None);
             s.manifest("out", cluster, "Deployment", "web", "web", "image: web:1");
             s.manifest(
                 "out",
@@ -160,6 +158,22 @@ impl Setup {
             &format!(
                 "apiVersion: {api_version}\nkind: {kind}\nmetadata:\n  name: {name}\n{ns_line}  annotations:\n    {key}: {package}\nspec:\n  {spec}\n",
                 key = kix::manifest::keys::PACKAGE
+            ),
+        );
+    }
+
+    /// Write the PackageInstance of the instance `name` of `cluster` under
+    /// `fake/<out>`. It runs Kix's package `package`, or a project's own
+    /// package when `package` is `None`.
+    fn instance(&self, out: &str, cluster: &str, name: &str, package: Option<&str>) {
+        let package = package
+            .map(|p| format!("  package: {p}\n"))
+            .unwrap_or_default();
+        self.write(
+            &format!("fake/{out}/{cluster}/shop/PackageInstance-{name}.yaml"),
+            &format!(
+                "apiVersion: {}\nkind: PackageInstance\nmetadata:\n  name: {name}\n  namespace: shop\nspec:\n  instanceName: {name}\n  namespaceName: shop\n{package}",
+                kix::manifest::keys::API_VERSION
             ),
         );
     }
@@ -396,8 +410,11 @@ fn dry_run_lists_the_steps_and_records_and_changes_nothing() {
         out.contains("Release 9.2.1 predated structured release notes"),
         "{out}"
     );
-    // Kix 9.1.0 is not installed, so every change counts.
-    assert!(out.contains("current Kix 9.1.0 is not installed"), "{out}");
+    // A dry run builds nothing, so every change counts and none is marked.
+    assert!(
+        out.contains("`--dry-run` does not build clusters; `kix upgrade` marks notes for packages you use with `*`"),
+        "{out}"
+    );
     assert!(
         out.contains("    [K0001] web (9.2.0): `web` renames"),
         "{out}"
@@ -416,7 +433,7 @@ fn dry_run_lists_the_steps_and_records_and_changes_nothing() {
 }
 
 #[test]
-fn dry_run_asks_the_installed_kix_which_packages_are_in_use() {
+fn dry_run_marks_nothing_and_asks_the_installed_kix_nothing() {
     let s = Setup::new();
     s.releases(vec![]);
     let bin = s.data.join("9.1.0/bin");
@@ -424,42 +441,13 @@ fn dry_run_asks_the_installed_kix_which_packages_are_in_use() {
     common::write_executable(&bin.join("kix"), FAKE.replace("__VERSION__", "9.1.0"));
     let (code, out) = s.upgrade(&["--dry-run"]);
     assert_eq!(code, 0, "{out}");
-    // Every note is listed. The one that names a package the clusters use
-    // is marked.
     assert!(
-        out.contains(
-            "2 changes between 9.1.0 and 9.3.0:\n  * package used in this project (2 clusters)\n"
-        ),
-        "{out}"
-    );
-    assert!(out.contains("  * [K0001] web (9.2.0):"), "{out}");
-    assert!(out.contains("    [K0002] echo-server (9.2.0):"), "{out}");
-    assert!(
-        s.calls().contains("9.1.0 list packages east"),
-        "{}",
-        s.calls()
-    );
-}
-
-#[test]
-fn dry_run_marks_nothing_when_the_installed_kix_reports_no_package_ids() {
-    let s = Setup::new();
-    s.releases(vec![]);
-    s.write(
-        "fake/packages.json",
-        r#"[{"name": "web", "status": "installed [shop]"},
-            {"name": "echo-server", "status": "available"}]"#,
-    );
-    let bin = s.data.join("9.1.0/bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    common::write_executable(&bin.join("kix"), FAKE.replace("__VERSION__", "9.1.0"));
-    let (code, out) = s.upgrade(&["--dry-run"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(
-        out.contains("current Kix 9.1.0 did not report which packages your clusters use"),
+        out.contains("2 changes between 9.1.0 and 9.3.0:\n  (`--dry-run` does not build clusters; `kix upgrade` marks notes for packages you use with `*`)\n"),
         "{out}"
     );
     assert!(out.contains("    [K0001] web (9.2.0):"), "{out}");
+    assert!(out.contains("    [K0002] echo-server (9.2.0):"), "{out}");
+    assert_eq!(s.calls(), "", "a dry run runs no Kix");
 }
 
 #[test]
@@ -864,6 +852,186 @@ fn a_data_record_for_a_package_no_cluster_installs_does_not_block_deploys() {
     assert_eq!(code, 0, "{out}");
     let (_, out) = deploy(&s);
     assert!(out.contains("Building cluster 'east'"), "{out}");
+}
+
+/// Return the references of the data changes in the state of `s`.
+fn data_changes(s: &Setup) -> Vec<String> {
+    s.state()["dataChanges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["reference"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn a_package_only_the_new_build_installs_counts() {
+    let s = Setup::new();
+    s.releases(vec![data_record("move-cache-data", "cache")]);
+    s.out_for("9.3.0");
+    s.instance("out-9.3.0", "east", "cache", Some("cache"));
+    let (code, out) = s.upgrade(&[]);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("  * [move-cache-data] cache"), "{out}");
+    assert_eq!(data_changes(&s), ["move-cache-data"]);
+    assert_eq!(
+        s.state()["packageIdsInUse"],
+        serde_json::json!(["cache", "db", "web"])
+    );
+}
+
+/// Install the experimental package `keycloak` in cluster `east`, and make
+/// 9.3.0 graduate it: east fails to build on 9.3.0 until the project uses
+/// the new name, and then its build installs `keycloak`.
+fn graduate_keycloak(s: &Setup) {
+    s.instance("out", "east", "sso", Some("experimental/keycloak"));
+    s.out_for("9.3.0");
+    s.instance("out-9.3.0", "east", "sso", Some("keycloak"));
+    s.write("fake/fail-9.3.0-east", "");
+}
+
+#[test]
+fn a_graduated_package_counts() {
+    let s = Setup::new();
+    s.releases(vec![data_record("move-keycloak-data", "keycloak")]);
+    graduate_keycloak(&s);
+    let (code, out) = s.upgrade(&[]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("Stopped at Kix 9.3.0"), "{out}");
+    assert_eq!(data_changes(&s), ["move-keycloak-data"]);
+
+    // The person renames the package, and the resume finishes.
+    std::fs::remove_file(s.project.join("fake/fail-9.3.0-east")).unwrap();
+    let (code, out) = s.upgrade(&[]);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("  * [move-keycloak-data] keycloak"), "{out}");
+    assert_eq!(data_changes(&s), ["move-keycloak-data"]);
+    assert_eq!(
+        s.state()["packageIdsInUse"],
+        serde_json::json!(["db", "experimental/keycloak", "keycloak", "web"])
+    );
+}
+
+#[test]
+fn a_stopped_upgrade_blocks_deploys_for_every_data_record() {
+    let s = Setup::new();
+    s.releases(vec![
+        data_record("move-keycloak-data", "keycloak"),
+        data_record("move-registry-data", "harbor"),
+    ]);
+    // Only east would install `keycloak`, and east fails at that step, so
+    // no complete build names the package yet.
+    graduate_keycloak(&s);
+    let (code, out) = s.upgrade(&[]);
+    assert_eq!(code, 1, "{out}");
+    let state = s.state();
+    assert_eq!(state["status"], "fix-needed");
+    assert!(state.get("packageIdsInUse").is_none(), "{state}");
+    assert_eq!(
+        data_changes(&s),
+        ["move-keycloak-data", "move-registry-data"]
+    );
+    let (code, out) = deploy(&s);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("move-keycloak-data"), "{out}");
+}
+
+#[test]
+fn a_resume_that_stops_before_it_builds_keeps_every_data_record() {
+    let s = Setup::new();
+    s.releases(vec![data_record("move-registry-data", "harbor")]);
+    s.write("fake/fail-9.3.0", "");
+    let system = kix::release::system().unwrap();
+    let archive = s.site.join(format!("download/9.2.1/kix-{system}.tar.gz"));
+    std::fs::rename(&archive, archive.with_extension("hidden")).unwrap();
+    let (code, out) = s.upgrade(&[]);
+    assert_eq!(code, 1, "{out}");
+    assert_eq!(data_changes(&s), ["move-registry-data"]);
+    let (code, out) = s.upgrade(&[]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("Cannot download Kix 9.2.1"), "{out}");
+    assert_eq!(data_changes(&s), ["move-registry-data"]);
+}
+
+#[test]
+fn a_build_that_names_no_package_leaves_the_packages_unknown() {
+    let s = Setup::new();
+    s.releases(vec![data_record("move-registry-data", "harbor")]);
+    // Kix 0.10.0-rc.4 and older write instances without an id.
+    for cluster in ["east", "west"] {
+        for name in ["frontend", "db", "site"] {
+            s.instance("out", cluster, name, None);
+        }
+    }
+    let (code, out) = s.upgrade(&[]);
+    assert_eq!(code, 3, "{out}");
+    let state = s.state();
+    assert!(state.get("packageIdsInUse").is_none(), "{state}");
+    assert_eq!(data_changes(&s), ["move-registry-data"]);
+}
+
+#[test]
+fn an_acknowledgement_given_while_stopped_survives_the_finish() {
+    let s = Setup::new();
+    s.releases(vec![
+        data_record("move-db-data", "db"),
+        data_record("move-registry-data", "harbor"),
+    ]);
+    s.write("fake/fail-9.2.1", "");
+    s.write("fake/fail-9.3.0", "");
+    let (code, out) = s.upgrade(&[]);
+    assert_eq!(code, 1, "{out}");
+    let (code, out) = s.upgrade(&["--acknowledge", "move-db-data", "move-registry-data"]);
+    assert_eq!(code, 0, "{out}");
+
+    std::fs::remove_file(s.project.join("fake/fail-9.2.1")).unwrap();
+    std::fs::remove_file(s.project.join("fake/fail-9.3.0")).unwrap();
+    let (code, out) = s.upgrade(&[]);
+    assert_eq!(code, 3, "{out}");
+    assert!(!out.contains("--acknowledge"), "{out}");
+    // `harbor` is not installed, so its change and acknowledgement go.
+    assert_eq!(data_changes(&s), ["move-db-data"]);
+    assert_eq!(
+        s.state()["acknowledged"],
+        serde_json::json!(["move-db-data"])
+    );
+    let (_, out) = deploy(&s);
+    assert!(out.contains("Building cluster 'east'"), "{out}");
+}
+
+#[test]
+fn a_resume_reads_the_packages_from_the_builds() {
+    let s = Setup::new();
+    s.releases(vec![
+        data_record("move-cache-data", "cache"),
+        data_record("move-registry-data", "harbor"),
+    ]);
+    s.write("fake/fail-9.2.1", "");
+    s.write("fake/fail-9.3.0", "");
+    let (code, out) = s.upgrade(&[]);
+    assert_eq!(code, 1, "{out}");
+    assert_eq!(s.state()["status"], "fix-needed");
+    // Until the upgrade finishes, every data record counts.
+    assert_eq!(data_changes(&s), ["move-cache-data", "move-registry-data"]);
+
+    // A saved list is not read: the resume reads the cached baseline and
+    // the new builds, in which 9.3.0 adds the package `cache`.
+    let mut state = s.state();
+    state["packageIdsInUse"] = serde_json::json!(["harbor"]);
+    s.write("kix-upgrade.json", &state.to_string());
+    std::fs::remove_file(s.project.join("fake/fail-9.2.1")).unwrap();
+    std::fs::remove_file(s.project.join("fake/fail-9.3.0")).unwrap();
+    std::fs::remove_file(s.project.join("fake/calls.log")).unwrap();
+    s.out_for("9.3.0");
+    s.instance("out-9.3.0", "west", "cache", Some("cache"));
+    let (code, out) = s.upgrade(&[]);
+    assert_eq!(code, 3, "{out}");
+    assert!(!s.calls().contains("9.1.0 "), "{}", s.calls());
+    assert_eq!(data_changes(&s), ["move-cache-data"]);
+    assert_eq!(
+        s.state()["packageIdsInUse"],
+        serde_json::json!(["cache", "db", "web"])
+    );
 }
 
 #[test]

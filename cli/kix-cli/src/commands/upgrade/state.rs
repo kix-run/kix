@@ -99,10 +99,13 @@ pub struct UpgradeState {
     pub cli_hits: Vec<CliHit>,
     /// The builds made with the version the upgrade started from.
     pub before: PathBuf,
-    /// The ids of Kix's own packages that the project's clusters install,
-    /// such as `harbor` or `experimental/coredns`, as the version the upgrade
-    /// started from listed them. Absent when that Kix could not list them,
-    /// and then no record is marked.
+    /// The ids of Kix's own packages, such as `harbor` or
+    /// `experimental/coredns`, that the builds with the version the upgrade
+    /// started from and the builds with the target install. Written only
+    /// when the upgrade finishes, since until then the target has not built
+    /// every cluster, and never read back. Absent while the upgrade is
+    /// unfinished, and when a build names no package, such as one made by
+    /// Kix 0.10.0-rc.4 or older. Then every record counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package_ids_in_use: Option<Vec<String>>,
 }

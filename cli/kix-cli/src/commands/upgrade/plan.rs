@@ -151,20 +151,15 @@ pub fn names_package_in_use(record: &Record, in_use: Option<&BTreeSet<String>>) 
 /// whose only subject is packages the clusters do not install cannot. Any
 /// other record can, and so can every record when `in_use` is unknown.
 ///
-/// `in_use` comes from the version the upgrade starts from, and a package
-/// can change level within the range: graduation moves
-/// `experimental/<name>` to `<name>`, and an experimental rework replaces
-/// the stable package of the same name. So a package counts as installed
-/// when the clusters install it at either level.
+/// `in_use` holds the ids that the builds before and after the upgrade
+/// install. A package whose id changes within the range, such as one that
+/// graduates from `experimental/<name>` to `<name>`, appears under each id.
 pub fn touches_project(record: &Record, in_use: Option<&BTreeSet<String>>) -> bool {
     let only_packages = !record.packages.is_empty()
         && record.library.is_empty()
         && record.cli.is_empty()
         && !record.state;
-    let Some(in_use) = in_use else { return true };
-    let name = |id: &str| id.strip_prefix("experimental/").unwrap_or(id).to_string();
-    let installed: BTreeSet<String> = in_use.iter().map(|id| name(id)).collect();
-    !only_packages || record.packages.iter().any(|p| installed.contains(&name(p)))
+    in_use.is_none() || !only_packages || names_package_in_use(record, in_use)
 }
 
 /// One record in the range of an upgrade, with the release that shipped it.
@@ -580,23 +575,5 @@ pub(super) mod tests {
             required_stop(&r, &records, &from, &v("0.11.1")),
             Some((v("0.10.0"), v("0.10.1")))
         );
-    }
-
-    #[test]
-    fn a_package_counts_as_installed_at_either_level() {
-        let graduated = record(
-            "keycloak-data",
-            "+++\nkind = \"silent\"\ntouches-data = true\npackages = [\"keycloak\"]\n+++\nMoves data.\n",
-        );
-        let reworked = record(
-            "rework-data",
-            "+++\nkind = \"silent\"\ntouches-data = true\npackages = [\"experimental/caddy\"]\n+++\nMoves data.\n",
-        );
-        let in_use: BTreeSet<String> =
-            ["experimental/keycloak".to_string(), "caddy".to_string()].into();
-        assert!(touches_project(&graduated, Some(&in_use)));
-        assert!(touches_project(&reworked, Some(&in_use)));
-        let other: BTreeSet<String> = ["web".to_string()].into();
-        assert!(!touches_project(&graduated, Some(&other)));
     }
 }

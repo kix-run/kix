@@ -93,15 +93,6 @@ impl Subject {
         })
     }
 
-    /// Return the input whose release tag in `flake.lock` this run changes,
-    /// or `None` for a cluster, which changes only `kix.toml`.
-    pub(super) fn input(&self) -> Option<&str> {
-        match self {
-            Subject::Input { name, .. } => Some(name),
-            Subject::Cluster { .. } => None,
-        }
-    }
-
     /// Return the clusters this run builds, or `None` for every cluster of
     /// the project.
     pub(super) fn clusters(&self) -> Option<Vec<String>> {

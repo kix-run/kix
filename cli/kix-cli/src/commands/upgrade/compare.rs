@@ -7,7 +7,7 @@ use std::path::Path;
 use kix::manifest::hash::strip_kix_annotations;
 use kix::manifest::keys;
 use kix::manifest::kinds::{self, GroupKind};
-use kix::manifest::lifecycle::{is_kix_crd, is_kix_internal_kind};
+use kix::manifest::lifecycle::{is_kix_crd, is_kix_internal_kind, is_package_instance};
 use kix::manifest::types::ResourceId;
 use serde_json::Value;
 
@@ -22,11 +22,9 @@ pub struct Object {
     pub manifest: Value,
 }
 
-/// Read every manifest in `dir` and its subdirectories, keyed by its display
-/// id. Kix's own records (Activation, PackageInstance) and their definitions
-/// are left out.
-pub fn load_dir(dir: &Path) -> Result<BTreeMap<String, Object>, String> {
-    let mut out = BTreeMap::new();
+/// Read every manifest in `dir` and its subdirectories.
+fn manifests(dir: &Path) -> Result<Vec<Value>, String> {
+    let mut out = Vec::new();
     let mut pending = vec![dir.to_path_buf()];
     while let Some(d) = pending.pop() {
         let entries =
@@ -44,22 +42,48 @@ pub fn load_dir(dir: &Path) -> Result<BTreeMap<String, Object>, String> {
             }
             let text = std::fs::read_to_string(&path)
                 .map_err(|e| format!("could not read {}: {e}", path.display()))?;
-            let mut manifest: Value = kix::yaml::from_str(&text)
-                .map_err(|e| format!("{} is not a manifest: {e}", path.display()))?;
-            let id = ResourceId::from_value(&manifest);
-            if is_kix_internal_kind(id.group_kind()) || is_kix_crd(&manifest) {
-                continue;
-            }
-            let package = manifest
-                .pointer("/metadata/annotations")
-                .and_then(|a| a.get(keys::PACKAGE))
-                .and_then(Value::as_str)
-                .map(str::to_string);
-            strip_kix_annotations(&mut manifest);
-            out.insert(id.display_id(), Object { package, manifest });
+            out.push(
+                kix::yaml::from_str(&text).map_err(|e| {
+                    format!("could not parse YAML manifest {}: {e}", path.display())
+                })?,
+            );
         }
     }
     Ok(out)
+}
+
+/// Read every manifest in `dir` and its subdirectories, keyed by its display
+/// id. Kix's own records (Activation, PackageInstance) and their definitions
+/// are left out.
+pub fn load_dir(dir: &Path) -> Result<BTreeMap<String, Object>, String> {
+    let mut out = BTreeMap::new();
+    for mut manifest in manifests(dir)? {
+        let id = ResourceId::from_value(&manifest);
+        if is_kix_internal_kind(id.group_kind()) || is_kix_crd(&manifest) {
+            continue;
+        }
+        let package = manifest
+            .pointer("/metadata/annotations")
+            .and_then(|a| a.get(keys::PACKAGE))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        strip_kix_annotations(&mut manifest);
+        out.insert(id.display_id(), Object { package, manifest });
+    }
+    Ok(out)
+}
+
+/// Return the ids of Kix's own packages that the export in `dir` installs,
+/// such as `harbor` or `experimental/coredns`. Each PackageInstance holds
+/// its package's id in `spec.package`. An instance of a project's own
+/// package, an inline package, or an import has none and is skipped.
+pub fn package_ids(dir: &Path) -> Result<BTreeSet<String>, String> {
+    Ok(manifests(dir)?
+        .iter()
+        .filter(|m| is_package_instance(m))
+        .filter_map(|m| m.pointer("/spec/package").and_then(Value::as_str))
+        .map(str::to_string)
+        .collect())
 }
 
 /// How an object differs after the upgrade.
@@ -305,5 +329,46 @@ mod tests {
         let web = &got["Deployment.apps/web@shop"];
         assert_eq!(web.package.as_deref(), Some("web"));
         assert!(web.manifest["metadata"].get("annotations").is_none());
+    }
+
+    #[test]
+    fn package_ids_are_read_from_package_instances() {
+        let dir = tempfile::tempdir().unwrap();
+        let instance = |name: &str, spec: &str| {
+            format!(
+                "apiVersion: {}\nkind: PackageInstance\nmetadata:\n  name: {name}\n  namespace: shop\nspec:\n  instanceName: {name}\n{spec}",
+                keys::API_VERSION
+            )
+        };
+        std::fs::create_dir_all(dir.path().join("east/shop")).unwrap();
+        std::fs::create_dir_all(dir.path().join("west/kube-system")).unwrap();
+        std::fs::write(
+            dir.path().join("east/shop/PackageInstance-frontend.yaml"),
+            instance("frontend", "  package: web\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("east/shop/PackageInstance-site.yaml"),
+            instance("site", ""),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("west/kube-system/PackageInstance-dns.yaml"),
+            instance("dns", "  package: experimental/coredns\n"),
+        )
+        .unwrap();
+        // An object of another kind that has a `spec.package` is not an instance.
+        std::fs::write(
+            dir.path().join("east/shop/ConfigMap-x.yaml"),
+            "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: x\nspec:\n  package: harbor\n",
+        )
+        .unwrap();
+        let got = package_ids(dir.path()).unwrap();
+        let want: BTreeSet<String> = ["web", "experimental/coredns"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        assert_eq!(got, want);
+        assert!(package_ids(&dir.path().join("gone")).is_err());
     }
 }

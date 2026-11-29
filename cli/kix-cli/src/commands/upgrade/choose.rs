@@ -298,15 +298,6 @@ fn project_version(dir: &Path, input: &str) -> Flow<Option<Version>> {
     }
 }
 
-/// Return whether a person moved the tag of the input `input` in the
-/// `flake.nix` of `dir` after `flake.lock` was written.
-pub(super) fn tag_moved(dir: &Path, input: &str) -> bool {
-    matches!(
-        kix::flake_lock::project_kix_on(dir, &[], input),
-        Err(kix::flake_lock::LockError::TagMoved { .. })
-    )
-}
-
 /// Return whether git shows the file `rel` in `dir` changed since the last
 /// commit. Moving a project from Kix 0.9 deletes the `kix` line of
 /// `kix.toml`, so that file is committed with the pin.

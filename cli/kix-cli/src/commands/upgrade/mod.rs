@@ -3,8 +3,7 @@
 //! The Kix that runs this command never evaluates the project. Every list
 //! and build runs as a subprocess of the installed Kix that matches the
 //! project at that step, handed over as `select` does. From another version
-//! it reads only the cluster list, the package list, and an exported
-//! manifest directory.
+//! it reads only the cluster list and an exported manifest directory.
 
 mod acknowledge;
 mod choose;
@@ -178,7 +177,7 @@ fn upgrade_input(
     }
     let route = plan_route(&chosen, from, target, requested)?;
     if args.dry_run {
-        dry_run(&dir, &subject, resume, &route, args, verbose);
+        dry_run(&subject, &route, args, verbose);
         return Ok(Exit::Success);
     }
 
@@ -193,19 +192,12 @@ fn upgrade_input(
         state: None,
         verbose,
     };
-    let in_use = run.baseline(resume, &route)?;
-    let applying = plan::applying(
-        &route.records,
-        &route.from,
-        &route.goal,
-        in_use.as_ref(),
-        &route.shipped,
-    );
-    run.begin(resume, &route, &applying, in_use.as_ref())?;
+    run.baseline(resume, &route)?;
+    run.begin(resume, &route)?;
     if let Err((failing, failures)) = run.walk(&route)? {
-        return Err(run.stopped_at(&route, &failing, &failures, in_use.as_ref()));
+        return Err(run.stopped_at(&route, &failing, &failures));
     }
-    run.finish(&route, &applying)
+    run.finish(&route)
 }
 
 #[cfg(test)]
