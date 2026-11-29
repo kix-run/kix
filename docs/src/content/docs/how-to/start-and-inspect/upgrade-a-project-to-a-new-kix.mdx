@@ -172,6 +172,10 @@ cluster before you deploy:
 
 When a change moves or reinterprets the data a package stores, `kix deploy`
 blocks deploys for the upgraded clusters until someone acknowledges the change.
+Stored-data changes that apply only to packages the upgraded clusters do not
+install need no acknowledgement, as long as the version of Kix you upgraded
+from could report which packages are installed. For any other stored-data
+change, `kix deploy` stops with an error.
 The error prints the release note. Read it, take any backup it asks for, and
 acknowledge the change by ID:
 

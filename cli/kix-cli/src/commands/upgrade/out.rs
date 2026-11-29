@@ -85,7 +85,7 @@ pub fn note(a: &Applying, indent: usize, preview: bool) -> Vec<String> {
             workaround,
         ));
     }
-    if preview && r.kind == Kind::Silent && r.touches_data {
+    if preview && r.kind == Kind::Silent && r.touches_data && a.touches_project {
         lines.push(format!(
             "{more}Requires `kix upgrade --acknowledge {}` before `kix deploy`.",
             a.reference()

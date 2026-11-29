@@ -1,6 +1,7 @@
 //! Work out the steps from the baseline to the goal, and where a stopped run
 //! goes on from.
 
+use kix::changes::Record;
 use kix::release::{self, Source};
 use kix::version::Version;
 use miette::{Result, miette};
@@ -27,7 +28,12 @@ pub(super) struct Route {
     pub(super) stop: Option<(Version, Version)>,
     /// The versions a stepping upgrade takes, ending at `goal`.
     pub(super) steps: Vec<Version>,
+    /// Every record of the releases in range, for working out the route.
     pub(super) records: Vec<ReleaseRecords>,
+    /// The records that `from` shipped, when it is a prerelease. Later
+    /// documents of its version repeat them, and the release notes leave
+    /// them out.
+    pub(super) shipped: Vec<Record>,
     /// The releases on the way that shipped no change records.
     pub(super) without_notes: Vec<String>,
 }
@@ -46,6 +52,7 @@ pub(super) fn plan_route(
         .expect("a decision to proceed reads the release index");
     let releases = plan::usable(&index.releases, &chosen.system);
     let (records, without_notes) = fetch_records(&chosen.source, &index.releases, &from, &target)?;
+    let shipped = shipped_records(&chosen.source, &index.releases, &from);
     let stop = plan::required_stop(&releases, &records, &from, &target);
     let goal = stop
         .as_ref()
@@ -59,6 +66,7 @@ pub(super) fn plan_route(
         stop,
         steps,
         records,
+        shipped,
         without_notes,
     })
 }
@@ -174,6 +182,25 @@ fn fetch_records(
         });
     }
     Ok((out, without))
+}
+
+/// Return the change records that `from` shipped when it is a prerelease,
+/// or none. A record that cannot be fetched or read counts as not shipped,
+/// so the upgrade lists it again rather than hiding it.
+fn shipped_records(
+    source: &Source,
+    releases: &[release::index::Release],
+    from: &Version,
+) -> Vec<Record> {
+    if !from.is_prerelease() {
+        return Vec::new();
+    }
+    releases
+        .iter()
+        .find(|r| &r.version == from)
+        .and_then(|r| release::changes(source, r).ok().flatten())
+        .map(|d| d.records)
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

@@ -202,11 +202,16 @@ impl Run {
             .filter(|v| *v < failing)
             .max()
             .unwrap_or(&route.from);
-        let matching: Vec<Applying> =
-            plan::applying(&route.records, previous_step, failing, in_use)
-                .into_iter()
-                .filter(|a| a.record.kind == Kind::Error)
-                .collect();
+        let matching: Vec<Applying> = plan::applying(
+            &route.records,
+            previous_step,
+            failing,
+            in_use,
+            &route.shipped,
+        )
+        .into_iter()
+        .filter(|a| a.record.kind == Kind::Error)
+        .collect();
         print_matching(&matching, previous_step, failing);
         println!();
         for line in stopped_lines(&self.subject, failing, &route.goal, &route.steps) {

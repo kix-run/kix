@@ -54,7 +54,13 @@ pub(super) fn dry_run(
         }
         (None, None) => (None, Known::Nothing),
     };
-    let applying = plan::applying(&route.records, from, &route.goal, in_use.as_ref());
+    let applying = plan::applying(
+        &route.records,
+        from,
+        &route.goal,
+        in_use.as_ref(),
+        &route.shipped,
+    );
     preview(&Preview {
         from,
         target: &route.target,

@@ -827,16 +827,85 @@ fn data_record(name: &str, package: &str) -> serde_json::Value {
 #[test]
 fn a_silent_record_applies_whatever_the_instance_is_called() {
     let s = Setup::new();
-    // No instance is called `postgres`: the cluster's database instance is `db`.
-    s.releases(vec![data_record("move-pg-data", "postgres")]);
+    // No instance is called `web`: the instance of package `web` is `frontend`.
+    s.releases(vec![data_record("move-web-data", "web")]);
     let (code, out) = s.upgrade(&[]);
     assert_eq!(code, 3, "{out}");
     let state = s.state();
     assert_eq!(state["status"], "needs-person");
-    assert_eq!(state["dataChanges"][0]["reference"], "move-pg-data");
+    assert_eq!(state["dataChanges"][0]["reference"], "move-web-data");
     let (code, out) = deploy(&s);
     assert_eq!(code, 1, "{out}");
-    assert!(out.contains("move-pg-data"), "{out}");
+    assert!(out.contains("move-web-data"), "{out}");
+}
+
+#[test]
+fn a_data_record_for_a_package_no_cluster_installs_does_not_block_deploys() {
+    let s = Setup::new();
+    s.releases(vec![
+        data_record("move-registry-data", "harbor"),
+        data_record("move-db-data", "db"),
+    ]);
+    let (code, out) = s.upgrade(&[]);
+    assert_eq!(code, 3, "{out}");
+    // The release notes still list it, without the mark for a package in use.
+    assert!(out.contains("[move-registry-data] harbor"), "{out}");
+    let state = s.state();
+    assert_eq!(
+        state["dataChanges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["reference"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["move-db-data"]
+    );
+    let (code, out) = s.upgrade(&["--acknowledge", "move-db-data"]);
+    assert_eq!(code, 0, "{out}");
+    let (_, out) = deploy(&s);
+    assert!(out.contains("Building cluster 'east'"), "{out}");
+}
+
+#[test]
+fn an_upgrade_between_prereleases_lists_only_the_newer_records() {
+    let s = Setup::new();
+    s.publish("9.1.0", "2026-01-01", Some(serde_json::json!([])));
+    // A prerelease ships every record since the last release, so rc.2
+    // repeats rc.1's record.
+    s.publish(
+        "9.2.0-rc.1",
+        "2026-01-02",
+        Some(serde_json::json!([
+            data_record("early", "db"),
+            data_record("edited", "db")
+        ])),
+    );
+    // A record edited after rc.1 says something new.
+    let mut edited = data_record("edited", "db");
+    edited["body"] = serde_json::json!("Data moves again; back up first.");
+    s.publish(
+        "9.2.0-rc.2",
+        "2026-01-03",
+        Some(serde_json::json!([
+            data_record("early", "db"),
+            edited,
+            data_record("late", "db")
+        ])),
+    );
+    s.pin_to("9.2.0-rc.1");
+    let (code, out) = s.upgrade(&["--to", "9.2.0-rc.2"]);
+    assert_eq!(code, 3, "{out}");
+    assert!(!out.contains("[early]"), "{out}");
+    assert!(out.contains("[late]"), "{out}");
+    assert!(out.contains("[edited]"), "{out}");
+    let state = s.state();
+    let refs: Vec<&str> = state["dataChanges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["reference"].as_str().unwrap())
+        .collect();
+    assert_eq!(refs, ["edited", "late"], "{state}");
 }
 
 #[test]
@@ -1077,6 +1146,7 @@ const LIBRARY_VERSIONS: &[&str] = &[
     "9.1.0-rc.1",
     "9.1.0",
     "9.2.0-rc.1",
+    "9.2.0-rc.2",
     "9.2.0",
     "9.2.1",
     "9.3.0",

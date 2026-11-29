@@ -139,7 +139,13 @@ pub(super) fn relocate(
         subject,
     };
     let in_use = run.baseline(resume, &route)?;
-    let applying = plan::applying(&route.records, &route.from, &route.goal, in_use.as_ref());
+    let applying = plan::applying(
+        &route.records,
+        &route.from,
+        &route.goal,
+        in_use.as_ref(),
+        &route.shipped,
+    );
     run.begin(resume, &route, &applying, in_use.as_ref())?;
     if let Err((failing, failures)) = run.walk(&route)? {
         return Err(run.stopped_at(&route, &failing, &failures, in_use.as_ref()));
