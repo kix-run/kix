@@ -142,7 +142,7 @@ nothing:
 Kix 0.10.0 -> 0.12.1 (dry run, no files changed)
 
 6 changes between 0.10.0 and 0.12.1:
-  (`kix upgrade` learns which packages your clusters use when it builds them, so no note is marked here)
+  (`--dry-run` does not build clusters; `kix upgrade` marks notes for packages you use with `*`)
 
   Config changes required (will fail the build until updated):
     [K0003] caddy (0.11.0): `replicaCount` was renamed to `replicas`.
@@ -170,17 +170,18 @@ Kix 0.10.0 -> 0.12.1 (dry run, no files changed)
 Next: run `kix upgrade`.
 ```
 
-A dry run builds nothing, so it does not know which of Kix's packages your
-clusters install. It lists every note and marks none, and each note that
-moves stored data says it requires `--acknowledge`. When an upgrade
-finishes, it reads the packages from its builds, those made with the
-current version and those made with the new one, and marks with `*` each
-note that names one of them. A package that changes its name within the
-range, such as one that moves from `experimental/keycloak` to `keycloak`,
-counts under both names. When an upgrade stops at a step that fails, it
-marks the notes that name a package the clusters install with the current
-version.
-When the range has no breaking, security, or upgrade notes, it says
+Because `--dry-run` does not build clusters, it cannot tell which built-in
+packages your clusters install. It leaves all notes unmarked and shows the
+`--acknowledge` notice on every stored-data change. When `kix upgrade`
+finishes, it collects the built-in package IDs from the builds on both the
+starting version and the new version, and marks matching notes with `*`. If a
+package changes its ID within the range (for example, moving from
+`experimental/keycloak` to `keycloak`), Kix matches both IDs. If `kix upgrade`
+stops at a failing step, it marks config-change notes using the packages from
+the starting version's build. When either build records no built-in package IDs
+(such as on Kix 0.10.0-rc.4 and older, or in a project that installs no
+built-in packages), Kix leaves notes unmarked. When the range has no breaking,
+security, or upgrade notes, `--dry-run` prints
 `No breaking, security, or upgrade notes between 0.10.0 and 0.12.1.`
 
 ## What a run does
@@ -342,15 +343,14 @@ Other rules when moving a cluster:
 ## Changes to stored data
 
 A change that moves or reinterprets stored data with no error goes into
-`dataChanges` in `kix-upgrade.json`. While the upgrade is stopped part of
-the way, `dataChanges` holds every such change in the range, because the
-new version has not yet built every cluster. When the upgrade finishes,
-Kix leaves out each change that applies only to packages that neither the
-builds with the starting version nor the builds with the new version
-install. It reads the packages from the PackageInstance objects of those
-builds. When a build names no package, Kix keeps every change. That
-happens for builds made by Kix 0.10.0-rc.4 and older, which do not record
-packages, and for a project that installs none of Kix's packages. Until someone acknowledges it, `kix deploy` blocks any
+`dataChanges` in `kix-upgrade.json`. While an upgrade is unfinished,
+`dataChanges` holds every stored-data change in the version range because the
+new version has not built every cluster yet. Once the upgrade finishes, Kix
+reads the built-in package IDs (`spec.package` on `PackageInstance` resources)
+from the starting and new builds, and omits any change that applies only to
+packages installed in neither build. If either build records no built-in package IDs (on Kix
+0.10.0-rc.4 and older, or in a project that installs no built-in packages), Kix
+keeps the change in `dataChanges`. Until someone acknowledges it, `kix deploy` blocks any
 cluster that the upgrade built, prints the note, and shows the command to run:
 
 ```text
@@ -393,12 +393,12 @@ moved by hand gets no refusal. Commit `kix-upgrade.json` with the upgrade.
 | `status` | `done`, `fix-needed` (a build failed, or the run stopped part of the way), `edit-needed` (manual edit needed in `flake.nix` or `kix.toml`), `needs-person`, or `required-stop`. |
 | `steps` | Each version the project was built with: `version`, `result` (`ok`, `failed`, or `started` for a step that stopped before it built), and `failed`, the clusters that did not build. |
 | `records` | The ids (or names, for a note without an id) of the release notes that apply, by kind. |
-| `dataChanges` | Changes to stored data that require acknowledgement: `reference`, `release`, and `body`. Until the upgrade finishes, lists every such change in the range. Once it finishes and `packageIdsInUse` is present, omits changes that apply only to packages not in it. When `from` is a prerelease, also omits changes already included in `from` unless the note changed. |
+| `dataChanges` | Changes to stored data that require acknowledgement: `reference`, `release`, and `body`. Lists every stored-data change in the range while the upgrade is unfinished. Once the upgrade finishes, when `packageIdsInUse` is present, omits changes that apply only to packages not listed in `packageIdsInUse`. When `from` is a prerelease, also omits unchanged notes already included in `from`. |
 | `acknowledged` | The data changes someone acknowledged with `--acknowledge`. |
 | `sensitiveChanges` | How many changed objects are sensitive. |
 | `cliHits` | Each project line that uses a changed command or flag: `text`, `file`, `line`. |
 | `before` | The directory of the builds made with the version the upgrade started from. |
-| `packageIdsInUse` | Built-in package IDs (such as `harbor` or `experimental/coredns`) that the upgraded clusters install, read from the `spec.package` field of each PackageInstance in the builds with the version the upgrade started from and with the version it moved to. Written when the upgrade finishes, and never read back. Omitted while the upgrade is unfinished, and when either build names no package (Kix 0.10.0-rc.4 and older record none). |
+| `packageIdsInUse` | Built-in package IDs (such as `harbor` or `experimental/coredns`) installed by the upgraded clusters, read from `spec.package` on each `PackageInstance` in the `from` and `to` builds. Written when the upgrade finishes; Kix itself does not read this field. Omitted while the upgrade is unfinished, or when either build records no built-in package IDs (such as builds from Kix 0.10.0-rc.4 and older, or projects that install no built-in packages). |
 
 Programs that read the file must skip fields they do not know.
 

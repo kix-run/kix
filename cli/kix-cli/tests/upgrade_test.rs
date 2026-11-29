@@ -412,7 +412,7 @@ fn dry_run_lists_the_steps_and_records_and_changes_nothing() {
     );
     // A dry run builds nothing, so every change counts and none is marked.
     assert!(
-        out.contains("learns which packages your clusters use when it builds them"),
+        out.contains("`--dry-run` does not build clusters; `kix upgrade` marks notes for packages you use with `*`"),
         "{out}"
     );
     assert!(
@@ -442,7 +442,7 @@ fn dry_run_marks_nothing_and_asks_the_installed_kix_nothing() {
     let (code, out) = s.upgrade(&["--dry-run"]);
     assert_eq!(code, 0, "{out}");
     assert!(
-        out.contains("2 changes between 9.1.0 and 9.3.0:\n  (`kix upgrade` learns which packages your clusters use when it builds them, so no note is marked here)\n"),
+        out.contains("2 changes between 9.1.0 and 9.3.0:\n  (`--dry-run` does not build clusters; `kix upgrade` marks notes for packages you use with `*`)\n"),
         "{out}"
     );
     assert!(out.contains("    [K0001] web (9.2.0):"), "{out}");

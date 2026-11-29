@@ -43,8 +43,9 @@ fn manifests(dir: &Path) -> Result<Vec<Value>, String> {
             let text = std::fs::read_to_string(&path)
                 .map_err(|e| format!("could not read {}: {e}", path.display()))?;
             out.push(
-                kix::yaml::from_str(&text)
-                    .map_err(|e| format!("{} is not a manifest: {e}", path.display()))?,
+                kix::yaml::from_str(&text).map_err(|e| {
+                    format!("could not parse YAML manifest {}: {e}", path.display())
+                })?,
             );
         }
     }

@@ -239,7 +239,10 @@ pub(super) fn packages_in_use(builds: &[PathBuf]) -> Option<BTreeSet<String>> {
             Ok(ids) if ids.is_empty() => return None,
             Ok(ids) => in_use.extend(ids),
             Err(e) => {
-                tracing::warn!(error = %e, "could not read the packages a build installs");
+                tracing::warn!(
+                    error = %e,
+                    "could not read installed packages from an upgrade build, so every release note counts and none is marked with `*`"
+                );
                 return None;
             }
         }

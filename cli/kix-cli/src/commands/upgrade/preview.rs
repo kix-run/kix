@@ -72,7 +72,7 @@ fn preview(p: &Preview) {
         println!();
         println!("{changes} between {from} and {target}:");
         println!(
-            "  (`kix upgrade` learns which packages your clusters use when it builds them, so no note is marked here)"
+            "  (`--dry-run` does not build clusters; `kix upgrade` marks notes for packages you use with `*`)"
         );
         println!();
     } else if p.without_notes.is_empty() {
