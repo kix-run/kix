@@ -750,7 +750,7 @@ fn prune_entries(
 ) -> Vec<PruneEntry> {
     let mut entries = orphan_entries(
         checked.orphans(),
-        &checked.orphan_markers(),
+        checked.orphan_markers(),
         checked.flags().prune,
         answers,
         left_behind,

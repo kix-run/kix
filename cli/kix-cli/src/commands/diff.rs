@@ -577,7 +577,7 @@ impl LiveSide {
             .map(ResourceId::from_value)
             .collect();
         self.orphans.sort();
-        self.markers = kix::plan::import_markers(&self.manifests, &self.orphans);
+        self.markers = kix::plan::import_markers(&[&self.manifests], &self.orphans);
         let Some(deployed) = deployed else {
             return;
         };
@@ -890,6 +890,7 @@ fn text_output(result: &DiffResult) -> String {
             &result.orphans,
             &result.markers,
             &plan::kept_orphans_fate(&result.doc.cluster),
+            PrunePolicy::WarnOnly,
             result.list_markers,
         ));
     }

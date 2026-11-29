@@ -169,6 +169,9 @@ pub struct CheckedPlan {
     /// an older Kix's records reads.
     build_hashes: crate::cluster::revision::convert::BuildHashes,
     orphans: Vec<ResourceId>,
+    /// The orphans that are import markers ([`import_markers`]), judged by
+    /// their live objects where the plan read them.
+    orphan_markers: HashSet<ResourceId>,
     shared_orphans: Vec<SharedOrphan>,
     kept_orphans: KeptOrphans,
     pkg_diff: PackageDiff,
@@ -468,8 +471,8 @@ impl CheckedPlan {
     }
 
     /// Return the orphans that are import markers ([`import_markers`]).
-    pub fn orphan_markers(&self) -> HashSet<ResourceId> {
-        import_markers(&self.prior.manifests, &self.orphans)
+    pub fn orphan_markers(&self) -> &HashSet<ResourceId> {
+        &self.orphan_markers
     }
 
     /// Return the package-grouped comparison of the old side with the new build.
@@ -1637,11 +1640,13 @@ impl<'a> Planner<'a> {
                 .into_iter()
                 .filter(|rid| orphans.contains(rid) && !deleted.contains(rid)),
         );
+        // The live object of an orphan says what it is now. An earlier
+        // build may name a different object with the same kind and name.
+        let baseline_manifests = baseline.manifests();
+        let orphan_markers = import_markers(&[&orphan_manifests, &baseline_manifests], &orphans);
         let prior = {
-            let manifests = crate::cluster::apply::baseline_manifests(
-                &baseline.manifests(),
-                &[orphan_manifests],
-            );
+            let manifests =
+                crate::cluster::apply::baseline_manifests(&baseline_manifests, &[orphan_manifests]);
             match ledger {
                 Some(ledger) => ledger.prior(manifests),
                 None => Prior::of_build(manifests),
@@ -1662,6 +1667,7 @@ impl<'a> Planner<'a> {
             build_hashes: crate::cluster::revision::convert::BuildHashes::of(new_manifests),
             plan,
             orphans,
+            orphan_markers,
             shared_orphans,
             kept_orphans,
             pkg_diff,
@@ -2028,17 +2034,26 @@ pub async fn keep_held(
         .map_err(|e| PlanError::HeldObjects(Box::new(e)))
 }
 
-/// Return each of `orphans` that `old_manifests` describes as an import
-/// marker. A build no longer applies markers, so a marker on the cluster is
-/// one that an older Kix applied, and `kix gc` or `kix deploy --prune`
-/// deletes it like any other orphan.
-pub fn import_markers(old_manifests: &[Value], orphans: &[ResourceId]) -> HashSet<ResourceId> {
+/// Return each of `orphans` that is an import marker. Each orphan is
+/// judged by its manifest in the first of `sources` that has one, so pass
+/// the live objects first and earlier builds after them. A build no longer
+/// applies markers, so a marker on the cluster is one that an older Kix
+/// applied, and `kix gc` or `kix deploy --prune` deletes it like any other
+/// orphan.
+pub fn import_markers(sources: &[&[Value]], orphans: &[ResourceId]) -> HashSet<ResourceId> {
     let orphans: HashSet<&ResourceId> = orphans.iter().collect();
-    old_manifests
-        .iter()
-        .filter(|m| lifecycle::is_marker(m))
-        .map(ResourceId::from_value)
-        .filter(|rid| orphans.contains(rid))
+    let mut judged: HashMap<ResourceId, bool> = HashMap::new();
+    for manifest in sources.iter().flat_map(|s| s.iter()) {
+        let rid = ResourceId::from_value(manifest);
+        if orphans.contains(&rid) {
+            judged
+                .entry(rid)
+                .or_insert_with(|| lifecycle::is_marker(manifest));
+        }
+    }
+    judged
+        .into_iter()
+        .filter_map(|(rid, marker)| marker.then_some(rid))
         .collect()
 }
 
@@ -2124,8 +2139,36 @@ mod tests {
             instance("staying", Some("import")),
         ];
         let orphans: Vec<ResourceId> = manifests[..2].iter().map(ResourceId::from_value).collect();
-        let markers = import_markers(&manifests, &orphans);
+        let markers = import_markers(&[&manifests], &orphans);
         assert_eq!(markers, HashSet::from([orphans[0].clone()]));
+    }
+
+    /// A package replaced by an import of the same name leaves its real
+    /// PackageInstance on the cluster. The live object decides, so the
+    /// orphan is not an import marker although an earlier build's manifest
+    /// of that name is one. Without a live object the build's manifest
+    /// decides.
+    #[test]
+    fn the_live_object_decides_whether_an_orphan_is_a_marker() {
+        let instance = |marker: bool| {
+            let mut m = json!({
+                "apiVersion": keys::API_VERSION,
+                "kind": "PackageInstance",
+                "metadata": { "name": "database", "namespace": "data" },
+            });
+            if marker {
+                m["metadata"]["annotations"] = json!({ (keys::MODE): "import" });
+            }
+            m
+        };
+        let live = [instance(false)];
+        let built = [instance(true)];
+        let orphans = [ResourceId::from_value(&live[0])];
+        assert!(import_markers(&[&live, &built], &orphans).is_empty());
+        assert_eq!(
+            import_markers(&[&[], &built], &orphans),
+            HashSet::from([orphans[0].clone()])
+        );
     }
 
     fn record(cluster: &str, hash: &str) -> Value {
