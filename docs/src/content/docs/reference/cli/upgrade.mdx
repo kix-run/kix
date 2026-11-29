@@ -337,8 +337,8 @@ Other rules when moving a cluster:
 ## Changes to stored data
 
 A change that moves or reinterprets stored data with no error goes into
-`kix-upgrade.json`, unless it names only packages that none of the upgraded
-clusters install. Until someone acknowledges it, `kix deploy` blocks any
+`dataChanges` in `kix-upgrade.json`, unless it applies only to packages that
+Kix knows none of the upgraded clusters install. Until someone acknowledges it, `kix deploy` blocks any
 cluster that the upgrade built, prints the note, and shows the command to run:
 
 ```text
@@ -381,7 +381,7 @@ moved by hand gets no refusal. Commit `kix-upgrade.json` with the upgrade.
 | `status` | `done`, `fix-needed` (a build failed, or the run stopped part of the way), `edit-needed` (manual edit needed in `flake.nix` or `kix.toml`), `needs-person`, or `required-stop`. |
 | `steps` | Each version the project was built with: `version`, `result` (`ok`, `failed`, or `started` for a step that stopped before it built), and `failed`, the clusters that did not build. |
 | `records` | The ids (or names, for a note without an id) of the release notes that apply, by kind. |
-| `dataChanges` | The changes to stored data that can reach the upgraded clusters: `reference`, `release`, and `body`. A change that names only packages the clusters do not install is left out. When the version you upgrade from is a prerelease, so are the changes it already shipped. |
+| `dataChanges` | Changes to stored data that require acknowledgement: `reference`, `release`, and `body`. Omits changes that apply only to packages none of the upgraded clusters install (when `packageIdsInUse` is present), and any changes already included in `from` when `from` is a prerelease. |
 | `acknowledged` | The data changes someone acknowledged with `--acknowledge`. |
 | `sensitiveChanges` | How many changed objects are sensitive. |
 | `cliHits` | Each project line that uses a changed command or flag: `text`, `file`, `line`. |
