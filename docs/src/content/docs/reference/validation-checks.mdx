@@ -84,7 +84,23 @@ The following markers satisfy existence and selector checks:
 - **Untracked references**: A name wrapped in [`kix.untrackedRef`](/docs/reference/composition-helpers/#facts-and-untrackedref) satisfies name checks in the referring resource's namespace regardless of kind.
 - **Service and Secret ref markers**: `scope.mkServiceRef` and `scope.mkSecretRef` satisfy `Service` and `Secret` checks in their namespace, and the `selector` declared on `scope.mkServiceRef` counts as a pod template for checks 4 and 12. (Check 6 still requires a rendered `Service` with `clusterIP: None`.)
 - **Platform and service imports**: `kix.mkImport` markers with `kind` and `out.name` satisfy checks for that kind. Built-in cluster-scoped kinds (`StorageClass`, `IngressClass`) imported via `kix.mkImport` satisfy references across all namespaces.
-- **Operator-managed pods**: A `Service` (check 4), `NetworkPolicy` (check 12), or `PodDisruptionBudget` (check 14) that selects pods created at runtime by an operator can set `metadata.annotations."kix.run/operand-of" = "<group>/<Kind>/<name>"`. The check passes when that custom resource exists in the same namespace in the build.
+- **Pods created at runtime**: A `Service` (check 4), `NetworkPolicy` (check 12), or `PodDisruptionBudget` (check 14) can select pods that a controller creates at runtime, which have no pod template in the build. Set `metadata.annotations."kix.run/operand-of" = "<group>/<Kind>/<name>"` to name the resource whose controller creates them. The check passes when a resource with that API group, kind, and name is in the same namespace in the build. Kix does not check what kind it is. For pods an operator creates, name the operator's custom resource, such as `"postgresql.cnpg.io/Cluster/db"`. For Jobs or Pods that your own controller starts, name its workload, such as `"apps/Deployment/runner"`.
+
+  In a package, build the network policy for these pods with [`kix.operandPolicy`](/docs/reference/composition-helpers/#operandpolicy). Check 12 skips the policies Kix generates, so it needs no annotation. A `NetworkPolicy` you write yourself needs the annotation:
+
+  ```nix
+  build = { self, scope, kix, ... }: {
+    runner = scope.mkDeployment { name = "runner"; /* ... */ };
+    runnerJobs = scope.mkResource {
+      apiVersion = "networking.k8s.io/v1";
+      kind = "NetworkPolicy";
+      name = "runner-jobs";
+      annotations.${kix.keys.operandOf} = "apps/Deployment/${self.runner.out.name}";
+      spec.podSelector.matchLabels."runner.example/job" = "build";
+      # ...
+    };
+  };
+  ```
 
 ## Failure output
 

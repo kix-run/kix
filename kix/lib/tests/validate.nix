@@ -554,7 +554,7 @@ in
   # The declaration is namespaced: the CR must be in the Service's namespace.
   v04d-operand-of-is-namespaced =
     onlyFailure
-      "sets ${kixKeys.operandOf}=monitoring.coreos.com/Prometheus/prom, which no custom resource"
+      "sets ${kixKeys.operandOf}=monitoring.coreos.com/Prometheus/prom, but that resource is not in namespace"
       (
         base "a"
         ++ base "b"
@@ -777,6 +777,51 @@ in
     ]
   );
 
+  # A controller Deployment that starts Jobs at runtime is named the same
+  # way. The pods it creates have no template in the build.
+  p12e-networkpolicy-operand-of-deployment = clean (
+    base "a"
+    ++ [
+      (res "NetworkPolicy" "a" "jobs" {
+        apiVersion = "networking.k8s.io/v1";
+        metadata.annotations.${kixKeys.operandOf} = "apps/Deployment/web";
+        spec.podSelector.matchExpressions = [
+          {
+            key = "runner.example/job";
+            operator = "Exists";
+          }
+        ];
+      })
+    ]
+  );
+
+  v12e-networkpolicy-operand-of-missing-deployment =
+    onlyFailure
+      "sets ${kixKeys.operandOf}=apps/Deployment/runner, but that resource is not in namespace 'a'"
+      (
+        base "a"
+        ++ [
+          (res "NetworkPolicy" "a" "jobs" {
+            apiVersion = "networking.k8s.io/v1";
+            metadata.annotations.${kixKeys.operandOf} = "apps/Deployment/runner";
+            spec.podSelector.matchLabels."runner.example/job" = "build";
+          })
+        ]
+      );
+
+  # Without the annotation, the failure tells the author about it.
+  v12f-networkpolicy-runtime-pods-hint =
+    onlyFailure "If a controller creates the pods at runtime, set ${kixKeys.operandOf}"
+      (
+        base "a"
+        ++ [
+          (res "NetworkPolicy" "a" "jobs" {
+            apiVersion = "networking.k8s.io/v1";
+            spec.podSelector.matchLabels."runner.example/job" = "build";
+          })
+        ]
+      );
+
   v13-named-targetport-missing = onlyFailure "targetPort 'grpc'" (
     base "a"
     ++ [
@@ -829,7 +874,7 @@ in
     base "a" ++ [ (pdb "a" "lost" { app = "nope"; } { }) ]
   );
 
-  v14b-pdb-operand-of-missing-cr = onlyFailure "but that custom resource is not in the build" (
+  v14b-pdb-operand-of-missing-cr = onlyFailure "but that resource is not in the build" (
     base "a"
     ++ [
       (pdb "a" "am" { "app.kubernetes.io/name" = "alertmanager"; } {
@@ -1052,7 +1097,7 @@ in
   # A cluster-scoped CR (no namespace) cannot be the operand source of a namespaced Service.
   p04d-cluster-scoped-cr-does-not-exempt =
     onlyFailure
-      "sets ${kixKeys.operandOf}=monitoring.coreos.com/Prometheus/prom, which no custom resource"
+      "sets ${kixKeys.operandOf}=monitoring.coreos.com/Prometheus/prom, but that resource is not in namespace"
       (
         base "a"
         # A ref that declares the kind cluster-scoped, so check 18 accepts

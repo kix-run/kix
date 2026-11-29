@@ -233,10 +233,13 @@ rec {
           "extension-apiserver-authentication-reader"
         ];
 
-      # Services and PodDisruptionBudgets that select pods created at runtime
-      # by an operator have no pod template in the build. They annotate
-      # `kix.run/operand-of = "<group>/<Kind>/<name>"` to reference the custom
-      # resource in the same namespace whose operand pods they select.
+      # A Service, NetworkPolicy, or PodDisruptionBudget can select pods that
+      # a controller creates at runtime, so no pod template in the build
+      # matches it. It sets `kix.run/operand-of = "<group>/<Kind>/<name>"` to
+      # name the resource in its own namespace whose controller creates those
+      # pods. That resource can be an operator's custom resource or a workload
+      # such as a Deployment whose program starts Jobs or Pods. The check only
+      # requires that the named resource is in the build, of any kind.
       operandOfAnnotation = kixKeys.operandOf;
       crIds = builtins.listToAttrs (
         map (r: {
@@ -392,8 +395,8 @@ rec {
           else if operandOf svc != null then
             [
               {
-                message = "Service ${ns}/${svc.metadata.name} sets ${operandOfAnnotation}=${operandOf svc}, which no custom resource in namespace '${ns}' creates.";
-                fix = "Check the annotation for a typo, or include the custom resource in namespace '${ns}'.";
+                message = "Service ${ns}/${svc.metadata.name} sets ${operandOfAnnotation}=${operandOf svc}, but that resource is not in namespace '${ns}' in this build.";
+                fix = "Check the annotation for a typo in the API group, kind, or name, or add the resource in namespace '${ns}'.";
               }
             ]
           else
@@ -623,9 +626,10 @@ rec {
 
       # --- 12. NetworkPolicy podSelector matching ---
       # A NetworkPolicy's podSelector should match at least one workload's pod
-      # template labels, a ServiceRef selector, or the operand pods of the
-      # custom resource its `kix.run/operand-of` names, as check 14 accepts
-      # for a PodDisruptionBudget. An unmatched NetworkPolicy is dead config.
+      # template labels or a ServiceRef selector. A policy over pods that a
+      # controller creates at runtime names that controller's resource with
+      # `kix.run/operand-of`, as checks 4 and 14 accept. An unmatched
+      # NetworkPolicy is dead config.
       # A policy the netpol plugin derives (`kix.run/derived`) is skipped. It
       # often selects pods an operator or the platform creates, which have no
       # template in the build, and its selector comes from a source another
@@ -661,13 +665,16 @@ rec {
         else if decl != null then
           [
             {
-              message = "NetworkPolicy ${ns}/${np.metadata.name} sets ${operandOfAnnotation}=${decl}, but that custom resource is not in namespace '${ns}' in this build, so Kix stopped the build.";
-              fix = "Check ${operandOfAnnotation} for a typo in the API group, kind, or name, or add the custom resource in namespace '${ns}'.";
+              message = "NetworkPolicy ${ns}/${np.metadata.name} sets ${operandOfAnnotation}=${decl}, but that resource is not in namespace '${ns}' in this build, so Kix stopped the build.";
+              fix = "Check ${operandOfAnnotation} for a typo in the API group, kind, or name, or add the resource in namespace '${ns}'.";
             }
           ]
         else
           [
-            "NetworkPolicy ${ns}/${np.metadata.name} podSelector ${builtins.toJSON selector} matches no workload pod template in namespace ${ns}. Check the selector against the intended workload's pod labels"
+            {
+              message = "NetworkPolicy ${ns}/${np.metadata.name} podSelector ${builtins.toJSON selector} matches no workload pod template in namespace ${ns}.";
+              fix = "Check the selector against the intended workload's pod labels. If a controller creates the pods at runtime, set ${operandOfAnnotation} on the NetworkPolicy to \"<group>/<Kind>/<name>\" of the resource whose controller creates them, for example \"apps/Deployment/runner\" or \"postgresql.cnpg.io/Cluster/db\".";
+            }
           ]
       ) (builtins.filter (r: r.kind == "NetworkPolicy" && !(isDerivedPolicy r)) resources);
 
@@ -721,8 +728,8 @@ rec {
       ) (builtins.filter (r: r.kind == "Service") resources);
 
       # Validate that each PodDisruptionBudget selector matches a
-      # workload pod template, a ServiceRef selector, or an `operand-of` custom
-      # resource.
+      # workload pod template, a ServiceRef selector, or the resource its
+      # `operand-of` names.
 
       pdbFailures = builtins.concatMap (
         pdb:
@@ -745,7 +752,7 @@ rec {
           ]
         else if decl != null then
           [
-            "PodDisruptionBudget ${ns}/${pdb.metadata.name} declares ${operandOfAnnotation}=${decl} but that custom resource is not in the build in namespace ${ns}. Check the annotation and include the referenced resource"
+            "PodDisruptionBudget ${ns}/${pdb.metadata.name} declares ${operandOfAnnotation}=${decl} but that resource is not in the build in namespace ${ns}. Check the annotation and include the referenced resource"
           ]
         else
           [
