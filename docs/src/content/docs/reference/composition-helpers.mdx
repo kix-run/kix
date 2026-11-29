@@ -552,15 +552,15 @@ The cluster's flavor or cloud identity module (such as `kix.modules.experimental
 
 ## Version helpers
 
-Packages can read `clusterConfig.k8sVersion` in `build` and compare it against a version bound to omit flags, collectors, or RBAC rules that older Kubernetes releases do not support. Packages and cluster definitions can also read the version of the Kix library that evaluates them.
+Packages can read `clusterConfig.k8sVersion` in `build` and compare it against a version bound to omit flags, collectors, or RBAC rules that older Kubernetes releases do not support. Packages, cluster definitions, and cluster modules can also read `kix.version` to check the version of the Kix library.
 
 ### `kix.version`
 
-`kix.version` is the version of the Kix library as a string, such as `"0.10.0"` or `"0.10.0-rc.8"`. It is the version in the library's `cli/Cargo.toml`, the same version the Kix program reports and compares with the project's library after evaluation. A copy of the library that lacks that file, such as one vendored without `cli/`, gives `null`.
+`kix.version` (`string or null`) is the version of the Kix library, such as `"0.10.0"` or `"0.10.0-rc.8"`, matching the version Kix reports for that release. If the Kix library is copied without `cli/Cargo.toml` from the Kix repository, `kix.version` is `null`.
 
-Packages, cluster functions, and cluster modules all read it as `kix.version`. A package receives `kix` when its function names it, as in `{ scope, kix, ... }:`. A cluster module, such as a file listed in `clusterModules`, receives it the same way: `{ kix, ref, ... }:`.
+`kix.version` and the version helpers below are available in packages (`{ scope, kix, ... }:`), cluster definitions (`{ kix, packages, ... }:`), and cluster modules in `modules` or `clusterModules` (`{ kix, ref, ... }:`).
 
-A package or cluster module shared by clusters on different versions of Kix (the [`[versions]` table](/docs/reference/kix-toml/#the-versions-table)) can branch on it with `kix.versionAtLeast`, which sorts `"0.10.0-rc.8"` before `"0.10.0"`, unlike `lib.versionAtLeast`.
+In a project that keeps clusters on different versions of Kix with the [`[versions]` table](/docs/reference/kix-toml/#the-versions-table), shared packages and cluster modules can check `kix.version` with `kix.versionAtLeast`, which sorts pre-releases such as `"0.10.0-rc.8"` before `"0.10.0"` (unlike `lib.versionAtLeast`).
 
 ### `kix.versionAtLeast`, `kix.versionAtMost`, and `kix.versionOfTag`
 
@@ -570,7 +570,7 @@ A package or cluster module shared by clusters on different versions of Kix (the
 | `kix.versionAtMost` | `version -> bound -> bool or null` | Returns `true` when `version` is `bound` or older, `false` when newer, or `null` when `version` is too imprecise to tell. |
 | `kix.versionOfTag` | `string -> string or null` | Extracts the version from a tag string, stripping any leading `v`, vendor suffix, or `@digest` while keeping pre-release suffixes (the same rules as [`kix.image.version`](#image-and-pin-helpers)). For example, `"v1.156.0-cluster"` returns `"1.156.0"`, `"2.0.0-rc1"` returns `"2.0.0-rc1"`, and `"latest"` returns `null`. Use it for standalone tag strings outside an image option, such as a custom resource's version field. |
 
-Both comparison functions compare up to the segment precision of `bound` (using the [version rules](/docs/reference/package-anatomy/#metaversion)), so `kix.versionAtLeast "1.36.2" "1.36"` and `kix.versionAtMost "1.36.2" "1.36"` both return `true`. When `version` has fewer numeric segments than `bound` and matches its prefix (such as `"1.36"` against `"1.36.2"`), both return `null`; if an earlier segment already differs (such as `"1.35"` against `"1.36.2"`), they still return `true` or `false`.
+`kix.versionAtLeast` and `kix.versionAtMost` compare up to the segment precision of `bound` (using the [version rules](/docs/reference/package-anatomy/#metaversion)), so `kix.versionAtLeast "1.36.2" "1.36"` and `kix.versionAtMost "1.36.2" "1.36"` both return `true`. When `version` has fewer numeric segments than `bound` and matches its prefix (such as `"1.36"` against `"1.36.2"`), both return `null`; if an earlier segment already differs (such as `"1.35"` against `"1.36.2"`), they still return `true` or `false`.
 
 Passing `null` or a non-version string throws an evaluation error. Because `clusterConfig.k8sVersion` is `null` when the cluster leaves it unset, check for `null` first. Comparing with `!= false` keeps the feature enabled when `k8sVersion` is unset or less precise than `bound`:
 
