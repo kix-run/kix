@@ -137,6 +137,14 @@ let
         "1.37"
       ];
     };
+    "experimental/stackgres-operator" = {
+      refuses = [ "1.24" ];
+      warns = [ "1.38" ];
+      accepts = [
+        "1.25"
+        "1.37"
+      ];
+    };
     "experimental/traefik" = {
       warns = [
         "1.34"
