@@ -30,10 +30,10 @@
 # controller refuses a gate it does not know.
 #
 # Upgrades: the controller keeps no data of its own. Its state is the
-# VolumeSnapshot objects, and v8.6 and v8.7 serve the same CRD schema
-# (snapshot.storage.k8s.io/v1), so a deploy replaces the pod and the new
-# controller picks up the snapshots and contents the old one left. To go
-# back, deploy the previous Kix release. The v8.6 controller reads the same
+# VolumeSnapshot objects, and v8.6.0 through v8.7.1 serve the same CRD
+# schema (snapshot.storage.k8s.io/v1), so a deploy replaces the pod and the
+# new controller picks up the snapshots and contents the old one left. To go
+# back, deploy the previous Kix release. The older controller reads the same
 # objects, and nothing needs undoing.
 #
 # out.crds.<Kind>: handles for VolumeSnapshotClass, VolumeSnapshotContent,
@@ -62,7 +62,7 @@
 }:
 let
   # meta.version and image.tag read this; crds/sources.txt names the same tag.
-  release = "8.7.0";
+  release = "8.7.1";
 
   name = scope.instanceName;
   ns = scope.namespaceName;
@@ -95,11 +95,16 @@ in
     # The role admits one managed claimant per cluster, which also keeps a
     # second set of the cluster-scoped CRDs out.
     roles = [ "snapshotController" ];
-    # The CRDs' x-kubernetes-validations rules need CEL. Upstream states
-    # no maximum.
+    # The CRDs' x-kubernetes-validations rules need CEL, so versions before
+    # 1.25 are refused. Upstream states the same minimum and no maximum.
+    # Move `supported` with `release`.
     k8s = {
       minVersion = "1.25";
       reason = "external-snapshotter v${release} supports Kubernetes 1.25 and later";
+      supported = {
+        minVersion = "1.25";
+        source = "the Minimum Kubernetes version in external-snapshotter's v${release} release notes";
+      };
     };
   };
 
@@ -120,7 +125,7 @@ in
     image = kix.options.image {
       repository = "registry.k8s.io/sig-storage/snapshot-controller";
       tag = "v${release}";
-      digest = "sha256:8511f417d0072efcd937aedd7cc79a937d5066e64ee17beb6097301c92742f19";
+      digest = "sha256:d3c3893704c86f0fe428a6429c705b7103a653bea151db0fc5ab0fdb25bb2290";
       description = "Image of the snapshot controller. Its major.minor must match the vendored CRDs.";
     };
 
@@ -319,7 +324,7 @@ in
       // mkClusterRoleSet scope {
         inherit subjects;
         labels = scope.selectorLabels;
-        # external-snapshotter v8.7.0
+        # external-snapshotter v8.7.1
         # deploy/kubernetes/snapshot-controller/rbac-snapshot-controller.yaml,
         # without the groupsnapshot.storage.k8s.io rules.
         roles."${name}-${scope.namespaceName}" = grant [

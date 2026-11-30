@@ -179,6 +179,13 @@ let
         "1.37"
       ];
     };
+    "experimental/snapshot-controller" = {
+      refuses = [ "1.24" ];
+      accepts = [
+        "1.25"
+        "1.37"
+      ];
+    };
     "experimental/keycloak" = {
       warns = [
         "1.30"
