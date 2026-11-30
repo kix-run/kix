@@ -7,9 +7,9 @@
 # role, deploying the new one, and reading the rows back after the Job ran
 # again.
 #
-# Build:  kix build test-stackgres-database
+# Build:  kix build stackgres-database
 # Deploy: SOPS_AGE_KEY_FILE=clusters/dev-secrets/age-key.txt \
-#           kix deploy test-stackgres-database --context <kind context>
+#           kix deploy stackgres-database --context <kind context>
 #         on a kind cluster created with `disableDefaultCNI: true`.
 
 { kix, packages }:
