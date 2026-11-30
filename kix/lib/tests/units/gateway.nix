@@ -128,6 +128,68 @@ let
       package = traefik;
       inherit config;
     } netpolOn;
+
+  # traefik beside a platform import that claims the gatewayApi role at
+  # `version` with the CRDs in `kinds`.
+  traefikOnImport =
+    version: kinds:
+    let
+      plural = {
+        GatewayClass = "gatewayclasses";
+        Gateway = "gateways";
+        HTTPRoute = "httproutes";
+        GRPCRoute = "grpcroutes";
+        TCPRoute = "tcproutes";
+        TLSRoute = "tlsroutes";
+        ReferenceGrant = "referencegrants";
+        BackendTLSPolicy = "backendtlspolicies";
+        ListenerSet = "listenersets";
+      };
+      readiness = {
+        GatewayClass = "Accepted";
+        Gateway = "Programmed";
+      };
+      entry =
+        kind:
+        {
+          group = "gateway.networking.k8s.io";
+          inherit kind;
+          plural = plural.${kind};
+          version = "v1";
+        }
+        // lib.optionalAttrs (kind == "GatewayClass") { crdScope = "Cluster"; }
+        // lib.optionalAttrs (readiness ? ${kind}) {
+          readiness.condition = {
+            type = readiness.${kind};
+            status = "True";
+          };
+        };
+    in
+    mkCluster [
+      {
+        cluster.domain = "test.local";
+        cluster.roles.gatewayApi.binding = "exclusive";
+        instances.gatewayapi.platform-gateway-api.package = eval.mkImport {
+          roles = [ "gatewayApi" ];
+          out = { inherit version; };
+          crds = map entry kinds;
+        };
+        instances.gwns.gw.package = traefik;
+      }
+    ];
+  traefik37Kinds = [
+    "GatewayClass"
+    "Gateway"
+    "HTTPRoute"
+    "GRPCRoute"
+    "TLSRoute"
+    "ReferenceGrant"
+    "BackendTLSPolicy"
+  ];
+  traefikKinds = traefik37Kinds ++ [
+    "TCPRoute"
+    "ListenerSet"
+  ];
 in
 {
   # A provider out with every field passes `check` unchanged, nulls
@@ -673,6 +735,7 @@ in
     && fails { extraArgs = [ "-entrypoints.http.address=:81" ]; }
     && fails { extraArgs = [ "-providers.kubernetesCRD=true" ]; }
     && fails { extraArgs = [ "--providers.kubernetesGateway.labelSelector=a=b" ]; }
+    && fails { extraArgs = [ "--providers.kubernetesGateway.gatewayClass=other" ]; }
     && fails { extraArgs = [ "--providers.kubernetesGateway.statusAddress.service.name=x" ]; }
     && fails { extraArgs = [ "--providers.kubernetesGateway.statusAddress.service.namespace=x" ]; }
     && fails { extraArgs = [ "--providers.kubernetesGateway.experimentalChannel=true" ]; }
@@ -711,6 +774,14 @@ in
         }
       ];
     });
+
+  # A platform import of Gateway API 1.7.0 with every kind Traefik watches
+  # serves traefik. One at 1.6.1, or one without ListenerSet and TCPRoute,
+  # is refused with K3665.
+  gateway-traefik-needs-gateway-api-1-7 =
+    !evalFails (traefikOnImport "1.7.0" traefikKinds)
+    && evalFails (traefikOnImport "1.6.1" traefikKinds)
+    && evalFails (traefikOnImport "1.7.0" traefik37Kinds);
 
   # traefik's rules select its metrics Service, take their thresholds from
   # the metrics options, and need a prometheus dependency and
