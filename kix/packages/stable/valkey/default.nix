@@ -16,20 +16,23 @@
 # primary, without AUTH. It also carries `version`, the Valkey version
 # `image.tag` names.
 #
-# Upgrades: Valkey 9 reads the data files of 8.1, so a deploy from 8.1
-# restarts the pods and keeps the data. With Sentinel the pods restart from
-# the highest ordinal down, and the preStop hook moves the primary to a pod
-# that has already restarted. Upstream sends replication data in a format
-# that older replicas read, so pods of the two versions replicate during
-# the restart. Valkey 9 writes its RDB and AOF files in format version 80,
-# and Valkey 8.1 refuses to start on them. A replica writes such a file as
-# soon as it syncs from a Valkey 9 primary. To go back to 8.1, run
-# BGREWRITEAOF on every pod, then deploy the older image with
-# `settings.rdb-version-check = "relaxed"`. Valkey 8.1 then loads the
-# files, unless a hash has fields with their own expiry (set with HSETEX
-# or HEXPIRE), which 8.1 cannot read. The rewrite matters because a pod
-# whose AOF logged such a command since its last rewrite fails to start on
-# 8.1, even when the key is gone.
+# Upgrades: Valkey 9.2 reads the data files of 9.1, 9.0, and 8.1, so a
+# deploy from any of them restarts the pods and keeps the data. With
+# Sentinel the pods restart from the highest ordinal down, and the preStop
+# hook moves the primary to a pod that has already restarted. A Valkey 9.2
+# primary sends each replica the data format of the replica's own version,
+# so pods of the two versions replicate during the restart. Valkey 9.2
+# writes its RDB and AOF files in format version 81, which Valkey 9.1
+# refuses to load, and a replica writes such a file as soon as it syncs
+# from a 9.2 primary. To go back to 9.1, run BGREWRITEAOF on every pod,
+# then deploy the older image with `settings.rdb-version-check =
+# "relaxed"`. Valkey 9.1 then loads the files, unless they hold a path
+# hash (a key written with the PH* commands that 9.2 adds), which 9.1
+# cannot read. The rewrite matters because a pod whose AOF logged a
+# command 9.1 does not know since its last rewrite fails to start on 9.1,
+# even when the key is gone. Valkey 8.1 cannot read the files of 9.0 or
+# later, unless the same steps are taken and no hash has fields with their
+# own expiry (set with HSETEX or HEXPIRE).
 
 {
   scope,
@@ -39,7 +42,7 @@
 }:
 
 let
-  release = "9.1.3";
+  release = "9.2.1";
 
   name = scope.instanceName;
 
@@ -105,7 +108,7 @@ in
     image = kix.options.image {
       repository = "docker.io/valkey/valkey";
       tag = release;
-      digest = "sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7";
+      digest = "sha256:169567d6288e5f08aa141847c0c3e0864a32e727682ca6f052a20567c7103ef8";
       description = "Image of valkey-server and the Sentinel sidecar.";
     };
 
