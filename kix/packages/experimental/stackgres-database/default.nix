@@ -83,6 +83,11 @@
 # Escape hatches: `bootstrap.image` and `bootstrap.resources` for the Job,
 # and the instance's `partsOverlays`.
 #
+# Upgrades: the bootstrap image is only a PostgreSQL client and keeps no
+# data, so a new image tag runs the Job again with the new psql and changes
+# nothing it created. Going back is deploying the older package, which runs
+# the Job again with the older image.
+#
 # Limits: Kix copies only a value it decrypts itself, so a password from any
 # other source has to be delivered to both namespaces. With such a source a
 # changed password does not run the Job again, because the build cannot see
@@ -206,8 +211,8 @@ in
 
     bootstrap.image = kix.options.image {
       repository = "docker.io/library/postgres";
-      tag = "18.6-alpine";
-      digest = "sha256:77f585114c32fbca283dc835b0596f4e52b51b4c6662d7810b2f4084f60a1873";
+      tag = "18.7-alpine";
+      digest = "sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71";
       pullPolicy = null;
       description = "Image of the bootstrap Job. It must contain `psql` and `pg_isready`, and run as uid 70, the `postgres` user of the official Alpine images.";
     };
