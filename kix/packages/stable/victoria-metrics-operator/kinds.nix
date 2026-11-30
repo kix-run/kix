@@ -6,7 +6,7 @@
 # two reasons:
 #   1. At startup it unconditionally registers status-condition field
 #      indexers for every kind in ChildConditionIndexedKinds
-#      (factory/k8stools/child_condition_index.go @ v0.75.2) and the manager
+#      (factory/k8stools/child_condition_index.go @ v0.76.0) and the manager
 #      crashes immediately ("cannot register status condition indexers")
 #      if any of those CRDs is absent.
 #   2. It then starts informer watches for every controller; a watch on a
@@ -14,7 +14,7 @@
 #      to sync" (for example *v1.VLAgent) and takes the manager down: a
 #      slow crashloop.
 # So this table mirrors upstream's CRD bundle (config/crd/overlay/crd.yaml)
-# for the pinned operator version (26 kinds @ v0.75.2), plurals verbatim;
+# for the pinned operator version (27 kinds @ v0.76.0), plurals verbatim;
 # note the irregulars (vmanomalies, vmdistributed, vldistributed).
 # crds.nix throws at eval time if the table stops covering
 # `indexedKinds`, so a "trim the CRDs" edit fails at compile time
@@ -249,9 +249,14 @@
       plural = "vtagents";
       version = "v1";
     };
+    vmEstimators = {
+      kind = "VMEstimator";
+      plural = "vmestimators";
+      version = "v1";
+    };
   };
 
-  # ChildConditionIndexedKinds @ v0.75.2: the hard floor. Update alongside
+  # ChildConditionIndexedKinds @ v0.76.0: the hard floor. Update alongside
   # operator version bumps.
   indexedKinds = [
     "VMRule"

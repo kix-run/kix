@@ -36,15 +36,20 @@
 # `sgConfig` keeps its old value there; set it explicitly instead.
 #
 # Upgrades: upstream allows an upgrade to a release at most two minor
-# versions newer than the installed one (its Helm upgrade page), so 1.19.2
-# to 1.19.5 is one deploy. The operator reinstalls its CRDs and webhook
+# versions newer than the installed one (its Helm upgrade page), so 1.19.5
+# to 1.19.6 is one deploy. The operator reinstalls its CRDs and webhook
 # entries when it starts. It updates the StatefulSet of each SGCluster at
 # once, but it does not restart the Pods: each SGCluster reports
 # PendingRestart until a restart or a securityUpgrade SGDbOps moves its Pods
-# to the new images. Upstream says nothing about going back to an older
-# release. Deploying 1.19.2 over 1.19.5 works: the older operator reads the
-# cluster state and the data the newer one wrote, and the Pods keep the
-# newer images until they restart.
+# to the new images. A restart keeps the cluster's PostgreSQL minor. Only an
+# SGDbOps of type `minorVersionUpgrade` moves it to a newer minor of the
+# release's table. Upstream says nothing about going back to an older
+# release. Deploying 1.19.5 over 1.19.6 works while every SGCluster runs a
+# minor that 1.19.5 ships: the older operator reads the cluster state and
+# the data the newer one wrote. An SGCluster moved to a minor that only
+# 1.19.6 ships, such as 17.12, keeps serving under 1.19.5, but the operator
+# refuses to reconcile it ("Unsupported postgres version") until 1.19.6 is
+# deployed again.
 #
 # Minimal instance:
 #
@@ -195,6 +200,11 @@ in
     defaultAliases = [ "stackgresOperator" ];
     conflictsWith = [ "cluster:stackgresOperator" ];
     k8s.minVersion = "1.25";
+    k8s.supported = {
+      minVersion = "1.25";
+      maxVersion = "1.37";
+      source = "kubeVersion in the StackGres operator Helm chart's Chart.yaml";
+    };
     network.intents = {
       # The operator reads extension metadata from extensions.stackgres.io.
       extensions.egress = [
@@ -247,7 +257,7 @@ in
     image = kix.options.image {
       repository = "quay.io/stackgres/operator";
       tag = release;
-      digest = "sha256:c619e41641ff67a26eeab8618eab49c0b9c6029cbf61c22b30cf6cbefaa62b3a";
+      digest = "sha256:751309a64cb870d61889a89d99517d53e6dbb88f21ae110e3c7f56327ebd59b6";
       description = "Operator image. Its tag must be the package's StackGres release (a -jvm tag is accepted). The repository minus /stackgres/operator is the registry prefix StackGres pulls operand images from, and pullPolicy is their pull policy.";
     };
 
@@ -281,8 +291,8 @@ in
 
     webhookCheck.image = kix.options.image {
       repository = "quay.io/ongres/kubectl";
-      tag = "v1.37.2-build-6.57";
-      digest = "sha256:1546f3ca9a7763cdbf4273810f4d5124733a117cd903734c1516df39824fbbd7";
+      tag = "v1.37.2-build-6.59";
+      digest = "sha256:a1b6b3eaab2d4f919cd9480ad1491fc1ac9a3d4aaf012fd0bbeb7d19b15e109c";
       description = "Image of the webhook-check Job, StackGres's kubectl image. It needs bash and kubectl. The declared tag is the newest kubectl entry in versions.properties. Its repository follows the registry prefix of `image.repository` and its pull policy follows `image.pullPolicy`.";
     };
 

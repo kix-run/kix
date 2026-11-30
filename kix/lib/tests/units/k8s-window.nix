@@ -48,6 +48,13 @@ let
       ];
       accepts = [ "1.36.4" ];
     };
+    "stable/victoria-metrics-operator" = {
+      refuses = [ "1.24" ];
+      accepts = [
+        "1.25"
+        "1.37"
+      ];
+    };
     "stable/cnpg-operator" = {
       refuses = [ "1.30" ];
       warns = [
@@ -137,6 +144,14 @@ let
         "1.37"
       ];
     };
+    "experimental/stackgres-operator" = {
+      refuses = [ "1.24" ];
+      warns = [ "1.38" ];
+      accepts = [
+        "1.25"
+        "1.37"
+      ];
+    };
     "experimental/traefik" = {
       warns = [
         "1.34"
@@ -194,6 +209,14 @@ let
       accepts = [
         "1.31.2"
         "1.34.0"
+      ];
+    };
+    "experimental/n8n" = {
+      refuses = [ "1.24" ];
+      id = "K1269";
+      accepts = [
+        "1.25"
+        "1.37"
       ];
     };
     "experimental/reloader" = {

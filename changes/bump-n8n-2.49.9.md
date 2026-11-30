@@ -1,0 +1,5 @@
++++
+kind = "security"
+packages = ["experimental/n8n"]
++++
+`n8n` runs n8n 2.49.9 instead of 2.48.8, with a matching `n8nio/runners` sidecar. The new version fixes four advisories that affect 2.48.8. GHSA-w6f8-8qh4-h3j4 (high) lets a user who can edit workflows escape the expression sandbox and run code in the n8n process. GHSA-p3cc-p7wp-f2x7 lets an unauthenticated client exhaust the server's file descriptors with WebSocket upgrade requests. GHSA-rqx8-m8xf-23ff sends unredacted node errors to the editor when execution data redaction is on. GHSA-g45f-rmpv-24vc lets a member use the host's `CHROMA_API_KEY` through the Chroma Vector Store node. The first deploy restarts the main pod and the workers once, and n8n adds 14 database migrations when it starts. Workflows, credentials, and past executions carry over. Upstream documents no way back to an older version. In our test, n8n 2.48.8 started on a database that 2.49.9 had migrated and read its workflows, credentials, and executions, so to go back, deploy the previous Kix release.
