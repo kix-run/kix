@@ -424,6 +424,39 @@ in
     )
     || throw "vmagent self scrapes: ${show p}";
 
+  # The operator moves the config-reloader to the port of `http.listenAddr`
+  # in configReloaderExtraArgs, and keeps 8435 when the value has no valid
+  # port.
+  victoria-metrics-agent-scrapes-moved-config-reloader =
+    let
+      ports =
+        addr:
+        portsOf (
+          egressTo "vmagent" (
+            scrapeEgress (netpolStack {
+              agentConfig.extraSpec.configReloaderExtraArgs."http.listenAddr" = addr;
+            })
+          )
+        );
+    in
+    (
+      ports ":9435" == [
+        "8429"
+        "9435"
+      ]
+      &&
+        ports "[::]:9436" == [
+          "8429"
+          "9436"
+        ]
+      &&
+        ports "9437" == [
+          "8429"
+          "8435"
+        ]
+    )
+    || throw "moved config-reloader: ${show (ports ":9435")}";
+
   # A ServiceMonitor reaches the agent through the operator's converter,
   # and not once the converter is off.
   victoria-metrics-agent-scrapes-converted-service-monitor =

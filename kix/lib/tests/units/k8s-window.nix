@@ -48,6 +48,13 @@ let
       ];
       accepts = [ "1.36.4" ];
     };
+    "stable/victoria-metrics-operator" = {
+      refuses = [ "1.24" ];
+      accepts = [
+        "1.25"
+        "1.37"
+      ];
+    };
     "stable/cnpg-operator" = {
       refuses = [ "1.30" ];
       warns = [

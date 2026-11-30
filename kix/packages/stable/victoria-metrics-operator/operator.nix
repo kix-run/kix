@@ -5,7 +5,7 @@
 # (ServiceMonitor, PodMonitor, PrometheusRule, Probe) into VM equivalents.
 #
 # RBAC is curated from upstream's config/rbac/role.yaml at operator
-# v0.75.2. The wide core/apps/rbac grants are
+# v0.76.0. The wide core/apps/rbac grants are
 # required: the operator creates operand workloads, their Services,
 # ServiceAccounts, and per-operand RBAC. K8s escalation prevention means
 # the operator must itself hold everything it grants (nodes, /metrics
