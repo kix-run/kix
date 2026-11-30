@@ -189,6 +189,14 @@ let
         "1.34.0"
       ];
     };
+    "experimental/n8n" = {
+      refuses = [ "1.24" ];
+      id = "K1269";
+      accepts = [
+        "1.25.0"
+        "1.36"
+      ];
+    };
   };
 
   rangeProblems =

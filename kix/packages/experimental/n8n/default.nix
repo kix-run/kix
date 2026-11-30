@@ -113,13 +113,13 @@
 # Upgrades: n8n migrates its database when a pod starts, and every pod
 # takes a lock in the database first, so only one pod migrates. The
 # Recreate strategy stops the old main pod before the new one starts.
-# Upstream documents no way back to an older version. n8n 2.48.8 adds one
-# database migration to 2.48.6, which gives existing custom instance roles
-# the permission to read the migration report. n8n 2.48.6 started on a
-# database that 2.48.8 had migrated and read its workflows, credentials,
-# and executions, and n8n 2.41.5 did the same on a database from 2.48.6, so
-# going back from 2.48.8 is deploying the previous package. For a larger
-# step back, restore a database backup taken before the upgrade.
+# Upstream documents no way back to an older version. n8n 2.49.8 adds 14
+# database migrations to 2.48.8. Each adds a table, an index, a column
+# with a default, or a value that a status column accepts. n8n 2.48.8
+# started on a database that 2.49.8 had migrated and read its workflows,
+# credentials, and executions, so going back from 2.49.8 is deploying the
+# previous package. For a larger step back, restore a database backup taken
+# before the upgrade.
 
 {
   scope,
@@ -129,7 +129,7 @@
 }:
 
 let
-  release = "2.48.8";
+  release = "2.49.8";
 
   name = scope.instanceName;
 
@@ -205,6 +205,10 @@ in
     k8s = {
       minVersion = "1.25";
       reason = "[K1269] n8n ${release} requires Kubernetes 1.25 or later, according to upstream's n8n Helm chart. Move the cluster to Kubernetes 1.25 or later first";
+      supported = {
+        minVersion = "1.25";
+        source = "upstream's n8n Helm chart (n8n-io/n8n-hosting, charts/n8n), whose `kubeVersion` is `>=1.25.0-0`";
+      };
     };
     # Workflows call services the workflow author chooses, on any port.
     # `world` does not include endpoints inside the cluster.
@@ -233,7 +237,7 @@ in
     image = kix.options.image {
       repository = "docker.io/n8nio/n8n";
       tag = release;
-      digest = "sha256:e0df076a41076127d5f765e05acb8ba746bddff86442a92269c0f5a7219a7e4b";
+      digest = "sha256:9a83f64039070a846723cdf7d95b85db9ad1e6fadb38cad1ca12eceb04e04f33";
       description = "The n8n image, for the main instance, the workers, and the init container that writes the task-runner token.";
     };
 
@@ -290,7 +294,7 @@ in
       image = kix.options.image {
         repository = "docker.io/n8nio/runners";
         tag = release;
-        digest = "sha256:ae28d2510cfe84731825e5bf2fcb675f52a612802fd1ed2bb3f5baedeed9883d";
+        digest = "sha256:8139b6e36b45c93d4300f3c3742648a81b0e96fd7f4f56a10a25823d009c13eb";
         tagText = "config.image.tag";
         description = "The task-runner sidecar image. Its version must match the n8n image's, so its tag follows `image.tag`.";
       };
