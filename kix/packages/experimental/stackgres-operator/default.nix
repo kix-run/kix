@@ -36,15 +36,20 @@
 # `sgConfig` keeps its old value there; set it explicitly instead.
 #
 # Upgrades: upstream allows an upgrade to a release at most two minor
-# versions newer than the installed one (its Helm upgrade page), so 1.19.2
-# to 1.19.5 is one deploy. The operator reinstalls its CRDs and webhook
+# versions newer than the installed one (its Helm upgrade page), so 1.19.5
+# to 1.19.6 is one deploy. The operator reinstalls its CRDs and webhook
 # entries when it starts. It updates the StatefulSet of each SGCluster at
 # once, but it does not restart the Pods: each SGCluster reports
 # PendingRestart until a restart or a securityUpgrade SGDbOps moves its Pods
-# to the new images. Upstream says nothing about going back to an older
-# release. Deploying 1.19.2 over 1.19.5 works: the older operator reads the
-# cluster state and the data the newer one wrote, and the Pods keep the
-# newer images until they restart.
+# to the new images. A restart keeps the cluster's PostgreSQL minor. Only an
+# SGDbOps of type `minorVersionUpgrade` moves it to a newer minor of the
+# release's table. Upstream says nothing about going back to an older
+# release. Deploying 1.19.5 over 1.19.6 works while every SGCluster runs a
+# minor that 1.19.5 ships: the older operator reads the cluster state and
+# the data the newer one wrote. An SGCluster moved to a minor that only
+# 1.19.6 ships, such as 17.12, keeps serving under 1.19.5, but the operator
+# refuses to reconcile it ("Unsupported postgres version") until 1.19.6 is
+# deployed again.
 #
 # Minimal instance:
 #
