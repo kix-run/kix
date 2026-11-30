@@ -192,7 +192,7 @@ is a finding from the upstream source, not a default.
 3. If it replicates with configuration, configure it (keycloak's jdbc-ping,
    header 74-81).
 4. A ceiling needs evidence from upstream source, in the comment beside it
-   and in the header's `Limits:` line (grafana:67, 425; tempo:57). A
+   and in the header's `Limits:` line (grafana:83, 466; tempo:57). A
    program-wide limit is `meta.availability.max = "none";`; a limit that
    depends on config, wiring, or one workload is `availability.max` on that
    builder (pattern table, "Ceilings"). Both accept an optional `reason`
