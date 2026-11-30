@@ -195,6 +195,11 @@ in
     defaultAliases = [ "stackgresOperator" ];
     conflictsWith = [ "cluster:stackgresOperator" ];
     k8s.minVersion = "1.25";
+    k8s.supported = {
+      minVersion = "1.25";
+      maxVersion = "1.37";
+      source = "kubeVersion in the StackGres operator Helm chart's Chart.yaml";
+    };
     network.intents = {
       # The operator reads extension metadata from extensions.stackgres.io.
       extensions.egress = [
@@ -247,7 +252,7 @@ in
     image = kix.options.image {
       repository = "quay.io/stackgres/operator";
       tag = release;
-      digest = "sha256:c619e41641ff67a26eeab8618eab49c0b9c6029cbf61c22b30cf6cbefaa62b3a";
+      digest = "sha256:751309a64cb870d61889a89d99517d53e6dbb88f21ae110e3c7f56327ebd59b6";
       description = "Operator image. Its tag must be the package's StackGres release (a -jvm tag is accepted). The repository minus /stackgres/operator is the registry prefix StackGres pulls operand images from, and pullPolicy is their pull policy.";
     };
 
@@ -281,8 +286,8 @@ in
 
     webhookCheck.image = kix.options.image {
       repository = "quay.io/ongres/kubectl";
-      tag = "v1.37.2-build-6.57";
-      digest = "sha256:1546f3ca9a7763cdbf4273810f4d5124733a117cd903734c1516df39824fbbd7";
+      tag = "v1.37.2-build-6.59";
+      digest = "sha256:a1b6b3eaab2d4f919cd9480ad1491fc1ac9a3d4aaf012fd0bbeb7d19b15e109c";
       description = "Image of the webhook-check Job, StackGres's kubectl image. It needs bash and kubectl. The declared tag is the newest kubectl entry in versions.properties. Its repository follows the registry prefix of `image.repository` and its pull policy follows `image.pullPolicy`.";
     };
 
