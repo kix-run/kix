@@ -16,9 +16,11 @@
 # possible and allows skipping releases after a test in a development
 # environment. Upgrading from 3.7.8 to 3.7.10 in one deploy, which skips
 # 3.7.9, kept the logs and the index, and Grafana's Loki data source stayed
-# healthy. Upstream documents no way back. In a test, 3.7.8 started on a
-# claim that 3.7.10 had written, reported ready, and read its logs. To go
-# back, deploy the previous package version.
+# healthy. Upgrading from 3.7.10 to 3.7.11 kept the logs and the index in
+# a kind test, and the pod read them back. Upstream documents no way back.
+# In a test, 3.7.8 started on a claim that 3.7.10 had written, reported
+# ready, and read its logs. In a test, 3.7.10 did the same with a claim that
+# 3.7.11 had written. To go back, deploy the previous package version.
 #
 # Beside a workload whose own `storage` dependency is optional (Grafana),
 # give Loki's claim another instance name and `aliases`, and wire
@@ -92,7 +94,7 @@
 }:
 let
   name = scope.instanceName;
-  release = "3.7.10";
+  release = "3.7.11";
 
   httpPort = 3100;
   dataPath = "/var/loki";
@@ -231,10 +233,14 @@ in
     # One process owns the volume (WAL, TSDB index, chunks). A second
     # replica has no volume of its own and no shared store to read.
     availability.max = "none";
-    # Upstream's Helm install page for Loki 3.7.10 says "Kubernetes 1.25 or
+    # Upstream's Helm install page for Loki 3.7.11 says "Kubernetes 1.25 or
     # later" and states no newest version, so no maxVersion is set.
     k8s = {
       minVersion = "1.25";
+      supported = {
+        minVersion = "1.25";
+        source = "the prerequisites on the Helm install page for Loki 3.7.11 (docs/sources/setup/install/helm/install-monolithic/_index.md at v3.7.11)";
+      };
       reason = "[K0459] loki ${release} requires Kubernetes 1.25 or later. Deploy a Kix release with an older loki package, or move the cluster to a supported Kubernetes version first";
     };
   };
@@ -243,7 +249,7 @@ in
     image = kix.options.image {
       repository = "docker.io/grafana/loki";
       tag = release;
-      digest = "sha256:b43c257ccfc925d4a50b8717cac61a3b51df8c48d01847936057e5c4075a24a7";
+      digest = "sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e";
     };
 
     settings = lib.mkOption {
