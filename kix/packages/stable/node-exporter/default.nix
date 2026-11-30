@@ -34,6 +34,13 @@
 # Limits: `meta.unsafe` declares `host-network`. The textfile collector
 # reads /var/lib/node_exporter/textfile_collector on each host when
 # `textfileCollector.enabled` is on.
+#
+# Upgrades: node_exporter keeps no state, so any release replaces any other,
+# and going back is deploying the older package. Metric names can change
+# between releases. Since 1.13.0 the netstat collector no longer exports
+# some TcpExt and MPTcpExt counters that a custom
+# `--collector.netstat.fields` can select (prometheus/node_exporter#3916).
+# The default field list is unaffected.
 
 {
   scope,
@@ -41,7 +48,7 @@
   kix,
 }:
 let
-  release = "v1.12.1";
+  release = "v1.13.1";
   name = scope.instanceName;
   ns = scope.namespaceName;
   port = 9100;
@@ -68,7 +75,7 @@ in
     image = kix.options.image {
       repository = "quay.io/prometheus/node-exporter";
       tag = release;
-      digest = "sha256:1b4e4438faca4dd7e001dd445d161a4a2091b0fededa84093b3a8dfeae1f1be0";
+      digest = "sha256:011e2d12c5bff759b90804bda642664775d7b4b127bf5148539bb82d3f590bb7";
     };
     resources = kix.options.resources {
       requests = {

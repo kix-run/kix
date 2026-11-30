@@ -206,11 +206,11 @@ meta = {
 
 ### `meta.version`
 
-Set `meta.version` to the software version the package deploys by default, such as `"1.30.6"` for nginx 1.30.6. Define the version once in a local `release` variable and reuse it for the default image tag so the two stay in sync. If the upstream image tag starts with `v` (such as `"v1.12.1"`), pass `release` directly to `meta.version`. Kix strips the leading `v` when reading `meta.version`, so `kix list packages`, the `PackageInstance` record, and `compatibleWith` all see `"1.12.1"`, matching `kix.image.version`:
+Set `meta.version` to the software version the package deploys by default, such as `"1.30.6"` for nginx 1.30.6. Define the version once in a local `release` variable and reuse it for the default image tag so the two stay in sync. If the upstream image tag starts with `v` (such as `"v1.13.1"`), pass `release` directly to `meta.version`. Kix strips the leading `v` when reading `meta.version`, so `kix list packages`, the `PackageInstance` record, and `compatibleWith` all see `"1.13.1"`, matching `kix.image.version`:
 
 ```nix
 let
-  release = "v1.12.1";
+  release = "v1.13.1";
 in
 {
   meta = {
@@ -221,7 +221,7 @@ in
   options.image = kix.options.image {
     repository = "quay.io/prometheus/node-exporter";
     tag = release;
-    digest = "sha256:1b4e4438faca4dd7e001dd445d161a4a2091b0fededa84093b3a8dfeae1f1be0";
+    digest = "sha256:011e2d12c5bff759b90804bda642664775d7b4b127bf5148539bb82d3f590bb7";
   };
 
   ...
