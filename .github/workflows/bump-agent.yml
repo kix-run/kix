@@ -190,14 +190,21 @@ jobs:
         # while the nixpkgs-unstable channel waits for a full Hydra
         # evaluation and runs further behind. The federated sign-in was
         # tested with 2.1.326, so refuse anything older.
+        #
+        # Neither fetch calls the GitHub API. A `github:` reference without
+        # a locked commit asks the API which commit a branch is on, and
+        # without a token GitHub allows 60 of those an hour for each address,
+        # which a wave of bump runs uses up. The tools come from the nixpkgs
+        # that flake.lock pins, and Claude Code from the master archive.
         env:
           NIXPKGS_ALLOW_UNFREE: '1'
           MIN_VERSION: 2.1.326
+          MASTER: https://github.com/NixOS/nixpkgs/archive/refs/heads/master.tar.gz
         run: |
           for tool in kind kubectl kubernetes-helm; do
-            echo "$(nix build --no-link --print-out-paths "nixpkgs#$tool")/bin" >> "$GITHUB_PATH"
+            echo "$(nix build --no-link --print-out-paths --inputs-from . "nixpkgs#$tool")/bin" >> "$GITHUB_PATH"
           done
-          out=$(nix build --impure --no-link --print-out-paths github:NixOS/nixpkgs/master#claude-code)
+          out=$(nix build --impure --no-link --print-out-paths "$MASTER#claude-code")
           echo "$out/bin" >> "$GITHUB_PATH"
           version=$("$out/bin/claude" --version | grep -oE '^[0-9]+\.[0-9]+\.[0-9]+')
           echo "Claude Code $version"
@@ -372,7 +379,7 @@ jobs:
         run: |
           system=$(nix eval --impure --raw --expr builtins.currentSystem)
           nix eval --json ".#legacyPackages.$system.kixPackages" > "$RUNNER_TEMP/packages.json"
-          got=$(nix shell nixpkgs#python3 -c \
+          got=$(nix shell --inputs-from . nixpkgs#python3 -c \
             python3 .github/bump/detect.py --pinned "$PACKAGE" "$RUNNER_TEMP/packages.json")
           if [ "$got" != "$TARGET" ]; then
             echo "::error::$PACKAGE pins $got after the bump, and the target is $TARGET"
@@ -386,7 +393,7 @@ jobs:
         if: env.OUTCOME == 'upgraded'
         run: |
           read -ra dirs <<<"$DIRS"
-          nix shell nixpkgs#crane nixpkgs#python3 nixpkgs#git -c \
+          nix shell --inputs-from . nixpkgs#crane nixpkgs#python3 nixpkgs#git -c \
             python3 .github/bump/readiness.py --base "$BASE" "${dirs[@]}"
 
   publish:
