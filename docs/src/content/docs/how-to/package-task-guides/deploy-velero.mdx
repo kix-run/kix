@@ -15,7 +15,7 @@ import veleroAksIdentity from '/src/snippets/clusters/test-cloud-identity-velero
 Use the `velero` package to deploy the Velero server and node agent, connect
 them to S3-compatible object storage, and schedule recurring backups.
 
-The package deploys Velero 1.18.4 with the AWS object-store plugin 1.14.4 and
+The package deploys Velero 1.19.0 with the AWS object-store plugin 1.15.0 and
 installs Velero's custom resource definitions itself. It assumes you have an
 existing bucket and credentials that can read, write, list, and delete objects
 in it.
@@ -312,6 +312,14 @@ before the deploy finishes with the previous identity.
 
 ## Upgrades
 
-Velero supports upgrading to 1.18 only from 1.17 and supports no downgrade.
-The vendored CRDs match Velero 1.18, so the package refuses an `image.tag` from
+Velero supports upgrading to 1.19 only from 1.18 and documents no downgrade.
+The vendored CRDs match Velero 1.19, so the package refuses an `image.tag` from
 another minor release.
+
+Velero 1.19 removed Restic. It cannot restore a backup taken with Restic, so
+restore any Restic backup you still need before you upgrade. It also ignores
+`config.credentialsFile` on a location. Name a Secret in the location's
+`credential` instead.
+
+To go back to 1.18, deploy the previous Kix version. Velero 1.18.4 restores
+backups that 1.19 wrote, including from a kopia repository that 1.19 created.
