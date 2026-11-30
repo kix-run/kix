@@ -196,6 +196,14 @@ let
         "1.34.0"
       ];
     };
+    "experimental/n8n" = {
+      refuses = [ "1.24" ];
+      id = "K1269";
+      accepts = [
+        "1.25"
+        "1.37"
+      ];
+    };
     "experimental/reloader" = {
       refuses = [ "1.18" ];
       id = "K8986";
