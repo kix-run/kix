@@ -99,8 +99,19 @@ else
 fi
 run "change records valid" scripts/change-records.py check
 
+# The same nixfmt and deadnix checks as .github/workflows/lint.yml, on the
+# Nix files the bump changed, with the tools from this flake's locked
+# nixpkgs. Another nixfmt version formats some files differently.
+mapfile -d '' changed_nix < <(git diff -z --name-only --diff-filter=AM "$base" HEAD -- '*.nix' ':!docs/src/snippets/**')
+if [ "${#changed_nix[@]}" -gt 0 ]; then
+  run "nix files formatted" "${nix[@]}" shell --inputs-from . nixpkgs#nixfmt -c nixfmt --check "${changed_nix[@]}"
+  run "no dead nix code" "${nix[@]}" run --inputs-from . nixpkgs#deadnix -- --fail --no-lambda-pattern-names "${changed_nix[@]}"
+else
+  say skip "nix files formatted (the bump changed none)"
+fi
+
 if [ -d "$pkgdir/crds" ] || [ -d "$pkgdir/rbac" ]; then
-  if command -v uv >/dev/null; then uv=(uv); else uv=("${nix[@]}" shell nixpkgs#uv -c uv); fi
+  if command -v uv >/dev/null; then uv=(uv); else uv=("${nix[@]}" shell --inputs-from . nixpkgs#uv -c uv); fi
   run "vendored CRDs and roles current" "${uv[@]}" run --frozen scripts/vendor-crds.py --check
 else
   say skip "vendored CRDs and roles (the package vendors none)"
