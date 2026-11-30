@@ -13,6 +13,9 @@
       "kind": "PodVolumeRestore",
       "listKind": "PodVolumeRestoreList",
       "plural": "podvolumerestores",
+      "shortNames": [
+        "pvr"
+      ],
       "singular": "podvolumerestore"
     },
     "scope": "Namespaced",
@@ -23,6 +26,13 @@
             "description": "PodVolumeRestore status such as New/InProgress",
             "jsonPath": ".status.phase",
             "name": "Status",
+            "type": "string"
+          },
+          {
+            "description": "Restore type such as Full/Incremental",
+            "jsonPath": ".spec.restoreType",
+            "name": "Restore Type",
+            "priority": 10,
             "type": "string"
           },
           {
@@ -43,6 +53,14 @@
             "format": "int64",
             "jsonPath": ".status.progress.totalBytes",
             "name": "Total Bytes",
+            "type": "integer"
+          },
+          {
+            "description": "Incremental bytes",
+            "format": "int64",
+            "jsonPath": ".status.incrementalBytes",
+            "name": "Incremental Bytes",
+            "priority": 10,
             "type": "integer"
           },
           {
@@ -135,6 +153,10 @@
                     "description": "RepoIdentifier is the backup repository identifier.",
                     "type": "string"
                   },
+                  "restoreType": {
+                    "description": "RestoreType indicates the type of the restore.",
+                    "type": "string"
+                  },
                   "snapshotID": {
                     "description": "SnapshotID is the ID of the volume snapshot to be restored.",
                     "type": "string"
@@ -174,6 +196,7 @@
                   "backupStorageLocation",
                   "pod",
                   "repoIdentifier",
+                  "restoreType",
                   "snapshotID",
                   "sourceNamespace",
                   "volume"
@@ -189,14 +212,31 @@
                     "nullable": true,
                     "type": "string"
                   },
+                  "activities": {
+                    "description": "Activities contains one or more messages about what have been done for this pod volume restore.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "nullable": true,
+                    "type": "array"
+                  },
                   "completionTimestamp": {
                     "description": "CompletionTimestamp records the time a restore was completed.\nCompletion time is recorded even on failed restores.\nThe server's time is used for CompletionTimestamps",
                     "format": "date-time",
                     "nullable": true,
                     "type": "string"
                   },
+                  "fallbackFull": {
+                    "description": "FallbackFull indicates whether the incremental restore has fallen back to full restore",
+                    "type": "boolean"
+                  },
+                  "incrementalBytes": {
+                    "description": "IncrementalBytes holds the number of bytes restored incrementally",
+                    "format": "int64",
+                    "type": "integer"
+                  },
                   "message": {
-                    "description": "Message is a message about the pod volume restore's status.",
+                    "description": "Message is a message describing the pod volume restore when it reaches to a terminal status.",
                     "type": "string"
                   },
                   "node": {

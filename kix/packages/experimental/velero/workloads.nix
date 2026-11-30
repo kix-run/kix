@@ -438,7 +438,13 @@ in
             livenessProbe = metricsProbe;
             readinessProbe = metricsProbe;
             resources = config.server.resources;
-            securityContext.readOnlyRootFilesystem = true;
+            # Upstream's install sets the same context on the server since 1.19.
+            securityContext = {
+              readOnlyRootFilesystem = true;
+              allowPrivilegeEscalation = false;
+              capabilities.drop = [ "ALL" ];
+              seccompProfile.type = "RuntimeDefault";
+            };
             volumeMounts = commonMounts ++ [
               {
                 name = "plugins";

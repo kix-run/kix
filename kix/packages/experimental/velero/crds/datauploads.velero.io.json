@@ -13,6 +13,9 @@
       "kind": "DataUpload",
       "listKind": "DataUploadList",
       "plural": "datauploads",
+      "shortNames": [
+        "du"
+      ],
       "singular": "dataupload"
     },
     "scope": "Namespaced",
@@ -103,6 +106,10 @@
                     "description": "If SnapshotType is CSI, CSISnapshot provides the information of the CSI snapshot.",
                     "nullable": true,
                     "properties": {
+                      "cleanUp": {
+                        "description": "CleanUp indicates request to clean up the volume snapshot after the backup/restore is completed.",
+                        "type": "boolean"
+                      },
                       "driver": {
                         "description": "Driver is the driver used by the VolumeSnapshotContent",
                         "type": "string"
@@ -117,6 +124,10 @@
                       },
                       "volumeSnapshot": {
                         "description": "VolumeSnapshot is the name of the volume snapshot to be backed up",
+                        "type": "string"
+                      },
+                      "volumeSnapshotNamespace": {
+                        "description": "VolumeSnapshotNamespace is the namespece of the volume snapshot to be backed up",
                         "type": "string"
                       }
                     },
@@ -135,15 +146,23 @@
                     "type": "object"
                   },
                   "datamover": {
-                    "description": "DataMover specifies the data mover to be used by the backup.\nIf DataMover is \"\" or \"velero\", the built-in data mover will be used.",
+                    "description": "DataMover specifies the data mover to be used by the backup.\nIf DataMover is \"\" or \"velero\", the built-in fs data mover will be used.",
                     "type": "string"
                   },
                   "operationTimeout": {
                     "description": "OperationTimeout specifies the time used to wait internal operations,\nbefore returning error as timeout.",
                     "type": "string"
                   },
+                  "parentSnapshot": {
+                    "description": "ParentSnapshot specifies the parent snapshot that current backup is based on.\nIf its value is \"\" or \"auto\", the data mover finds the recent backup of the same volume as parent.\nIf its value is \"none\", the data mover will do a full backup\nIf its value is a specific snapshotID, the data mover finds the specific snapshot as parent.",
+                    "type": "string"
+                  },
                   "snapshotType": {
                     "description": "SnapshotType is the type of the snapshot to be backed up.",
+                    "type": "string"
+                  },
+                  "sourceFSType": {
+                    "description": "SourceFSType is the file system type of the source volume.",
                     "type": "string"
                   },
                   "sourceNamespace": {
@@ -177,6 +196,14 @@
                     "nullable": true,
                     "type": "string"
                   },
+                  "activities": {
+                    "description": "Activities contains one or more messages about what have been done for this DataUpload.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "nullable": true,
+                    "type": "array"
+                  },
                   "completionTimestamp": {
                     "description": "CompletionTimestamp records the time a backup was completed.\nCompletion time is recorded even on failed backups.\nCompletion time is recorded before uploading the backup object.\nThe server's time is used for CompletionTimestamps",
                     "format": "date-time",
@@ -191,13 +218,17 @@
                     "nullable": true,
                     "type": "object"
                   },
+                  "fallbackFull": {
+                    "description": "FallbackFull indicates whether the incremental backup has fallen back to full backup",
+                    "type": "boolean"
+                  },
                   "incrementalBytes": {
-                    "description": "IncrementalBytes holds the number of bytes new or changed since the last backup",
+                    "description": "IncrementalBytes holds the number of bytes new or changed since the last backup.\nA nil value means the uploader did not report a figure; a pointer to 0 means it\nreported zero, i.e. nothing changed and nothing was transferred. The two are\ndistinct: erasing a measured zero makes a perfect incremental indistinguishable\nfrom a full transfer in every downstream report.",
                     "format": "int64",
                     "type": "integer"
                   },
                   "message": {
-                    "description": "Message is a message about the DataUpload's status.",
+                    "description": "Message is a message describing the DataUpload when it reaches to a terminal status.",
                     "type": "string"
                   },
                   "node": {
@@ -248,6 +279,11 @@
                   "snapshotID": {
                     "description": "SnapshotID is the identifier for the snapshot in the backup repository.",
                     "type": "string"
+                  },
+                  "sourceSize": {
+                    "description": "SourceSize holds the total size of the source volume.",
+                    "format": "int64",
+                    "type": "integer"
                   },
                   "startTimestamp": {
                     "description": "StartTimestamp records the time a backup was started.\nSeparate from CreationTimestamp, since that value changes\non restores.\nThe server's time is used for StartTimestamps",

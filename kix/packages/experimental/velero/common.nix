@@ -8,7 +8,7 @@
 
 rec {
   # meta.version and image.tag read this; crds/sources.txt names the same tag.
-  release = "v1.18.4";
+  release = "v1.19.0";
 
   # The provider the AWS plugin serves.
   awsProvider = "velero.io/aws";
