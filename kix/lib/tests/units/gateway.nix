@@ -203,7 +203,8 @@ in
         podSelector = null;
         podNamespace = null;
       }
-    ) ? podSelector
+    )
+    ? podSelector
     && !succeeds (contract.check scope importOut)
     && !succeeds (contract.check scope (providerOut // { podNamespace = null; }))
     && !succeeds (contract.check scope (providerOut // { podSelector = { }; }));

@@ -285,8 +285,9 @@ in
         derives from are refused: each listener entrypoint's address and
         `--entryPoints.traefik.address`, `--ping`, `--metrics.prometheus`,
         `--providers.kubernetesGateway` and its GatewayClass, label
-        selector, status Service, and experimental channel, `--configFile`, and every flag of
-        the other Kubernetes providers. Traefik reads flag names in any case.
+        selector, status Service, and experimental channel, `--configFile`,
+        and every flag of the other Kubernetes providers. Traefik reads flag
+        names in any case.
       '';
     };
     env = kix.options.env // {
@@ -629,8 +630,7 @@ in
             served
           else
             map (e: { id = "K3665"; } // e) (gatewayApiErrors crdKinds "1.7.0");
-        crds =
-          if crdErrors == [ ] then gatewayApi.out.crds else scope.fail (builtins.head crdErrors);
+        crds = if crdErrors == [ ] then gatewayApi.out.crds else scope.fail (builtins.head crdErrors);
         watchedCrds = map (k: crds.${k}) crdKinds;
       in
       if listenerProblems != [ ] then
