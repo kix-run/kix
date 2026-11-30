@@ -1,0 +1,5 @@
+# 2026-11-29 · `kix/packages/experimental/clickhouse-database` · On a fresh `clickhouse-cluster`, the schema DDL ran on one replica, so the second replica has no table.
+
+Seen on kind with `clusters/test-clickhouse.nix` and ClickHouse 26.8.40.7, before any upgrade. The `ha-events` bootstrap Job printed both hosts for its database and grant DDL, but only `chi-ch-default-0-0` for `CREATE TABLE IF NOT EXISTS ... ON CLUSTER '{cluster}'`. Afterwards `events.events` existed on `chi-ch-default-0-0` and not on `chi-ch-default-0-1`, and `SELECT` on the second replica failed with `UNKNOWN_TABLE`. The Job still reported success. Nobody has found the cause yet. Look at how the bootstrap script runs schema files and whether the operator's schema propagation or the `distributed_ddl` output mode hides a host.
+
+A later deploy ran the bootstrap again and created the table on the second replica, but under a new UUID. Each replica then had its own `ReplicatedMergeTree` table with its own Keeper path (`/clickhouse/tables/<uuid>/0`, `total_replicas = 1`), so rows written on one never reached the other.

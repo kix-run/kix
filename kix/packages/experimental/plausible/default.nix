@@ -25,9 +25,12 @@
 #                                  migrations and the replicate step need,
 #                                  and refuses a user without ALL on its
 #                                  database.
-#   secretKeyBase (required)       a secret with key `key`, at least 32
+#   secretKeyBase (required)       a secret with key `key`, at least 64
 #                                  bytes, that signs sessions and derives
-#                                  the two-factor vault key. A `secret`, or a
+#                                  the two-factor vault key. Plausible
+#                                  starts with 32 bytes, but every page
+#                                  that sets a session cookie then fails
+#                                  with a 500. A `secret`, or a
 #                                  `secret-ref` for a Secret that ESO, Vault,
 #                                  or Infisical writes.
 #   smtp (optional)                a mail server honouring the SMTP
@@ -130,6 +133,12 @@
 # `partsOverlays` for probes, placement, and resources of the init
 # container.
 #
+# Upgrades: v3.2.2 adds no migration to v3.2.1, so either version runs on
+# the databases the other left, and going back is a deploy of the older
+# package or `kix rollback`. v3.2.2 signs the Plugins API pagination
+# cursors and refuses unsigned ones, so a Plugins API client that holds a
+# cursor from v3.2.1 starts again from the first page.
+#
 # Limits:
 #   One replica at every availability level (`meta.availability.max`).
 #   Community Edition keeps each visitor's session in the memory of the
@@ -165,7 +174,7 @@
 }:
 
 let
-  release = "3.2.1";
+  release = "3.2.2";
   name = scope.instanceName;
 
   # Return whether the clickhouseDatabase dependency's server has more than
@@ -274,7 +283,7 @@ in
     image = kix.options.image {
       repository = "ghcr.io/plausible/community-edition";
       tag = "v${release}";
-      digest = "sha256:33e60bfb40f2df5da00f8753b76fad04f67dba3abe6d73eb516e440e3fb62985";
+      digest = "sha256:f92a0d7f608187ae6163fb9a033281d0a0c1d4fcb895205676432eff82c9aec4";
     };
     # No CPU limit, so a burst of events or a CSV import is not throttled;
     # the memory limit bounds the pod.

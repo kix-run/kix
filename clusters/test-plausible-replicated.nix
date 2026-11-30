@@ -110,7 +110,7 @@ kix.buildCluster {
           plausible-secret-key-base = {
             package = packages.secret;
             aliases = [ "secretKeyBase" ];
-            config.stringData.key = "test-only-0123456789abcdef0123456789abcdef0123456789abcdef";
+            config.stringData.key = "test-only-0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
           };
         };
       }

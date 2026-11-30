@@ -1,0 +1,3 @@
+# 2026-11-29 · `kix/packages/experimental/loki` · The hard Kubernetes minimum of 1.25 rests on a support statement only.
+
+`meta.k8s.minVersion = "1.25"` (refused with `[K0459]`) comes from Loki's Helm install page, which says "Kubernetes 1.25 or later". The package-authoring skill says a support table alone is not evidence for a hard bound. The 3.7.11 bump kept the bound and added the same range as `meta.k8s.supported`, without finding a Loki-side incompatibility. Where to look: `meta.k8s` in the package's `default.nix` and `changes/bump-loki-k8s-range.md`. Decide whether the bound stays hard or becomes `supported` only, and record what fails below 1.25 if it stays.

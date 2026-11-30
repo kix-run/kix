@@ -32,8 +32,9 @@
 # Node prerequisites, which Kix cannot apply. The package reads them from
 # the cluster definition and refuses a cluster that cannot serve:
 #   - Kubernetes 1.34 or later (meta.k8s), for `trafficDistribution:
-#     PreferSameNode`. Spegel supports 1.35 to 1.37, and a cluster outside
-#     that gets a warning.
+#     PreferSameNode`. Spegel's integration tests run 1.35 to 1.37, and
+#     upstream states no Kubernetes range, so a cluster outside that gets
+#     a warning.
 #   - containerd 2.2 or later, with a registry `config_path`. The registry
 #     container exits with an error on an older containerd. Kix has no
 #     fact for the containerd version, so it cannot refuse one. The socket, the config
@@ -84,7 +85,10 @@
 # KubeDaemonSetRolloutStuck). A mirror miss falls back the same way, so
 # hit and miss counts (`spegel_mirror_requests_total`) are for dashboards.
 #
-# Upgrades: Spegel keeps no data the version reads. Each node holds the
+# Upgrades: From 0.8.1 to 0.8.2, Spegel's code, flags, and metrics do not
+# change. Only its Go toolchain and dependencies move, so the key and the
+# files below stay as they are, and going back to 0.8.1 works the same
+# way. Spegel keeps no data the version reads. Each node holds the
 # pod's libp2p key in /var/lib/spegel and the `hosts.toml` files the init
 # container writes. Spegel 0.8 reads the key 0.7 wrote, and its init
 # container rewrites each `hosts.toml` to name only the NodePort. During
@@ -103,7 +107,7 @@
 }:
 let
   # meta.version and image.tag read this.
-  release = "v0.8.1";
+  release = "v0.8.2";
 
   name = scope.instanceName;
   ns = scope.namespaceName;
@@ -133,17 +137,17 @@ in
     # The registry Service sets `trafficDistribution: PreferSameNode`, a
     # value that Kubernetes serves from 1.34 (the Spegel pull request that
     # added it names 1.34 as the version that introduced it), so an older
-    # cluster is refused. Upstream supports the latest three Kubernetes
-    # minors at the time of a release and tests 1.35 to 1.37 at 0.8. It
-    # states no failure on a newer version, so none is refused. Move
-    # `supported` with `release`.
+    # cluster is refused. Upstream states no Kubernetes range. Its
+    # integration tests run 1.35 to 1.37 at 0.8.2, and it states no failure
+    # on a newer version, so none is refused. Move `supported` with
+    # `release`.
     k8s = {
       minVersion = "1.34";
       reason = "[K8826] Spegel ${release} sets trafficDistribution: PreferSameNode on its registry Service, which Kubernetes 1.33 and older reject. Upgrade the cluster to Kubernetes 1.34 or newer and update k8sVersion, or stay on an older version of Kix.";
       supported = {
         minVersion = "1.35";
         maxVersion = "1.37";
-        source = "Spegel's support policy (the three latest Kubernetes minor versions) and integration tests";
+        source = "Spegel v0.8.2 Kubernetes integration tests (test/integration/kubernetes/kubernetes_test.go): 1.35.6, 1.36.2, and 1.37.0. Upstream states no Kubernetes support range.";
       };
     };
     # The registry container reads the containerd socket and content store,
@@ -167,7 +171,7 @@ in
     image = kix.options.image {
       repository = "ghcr.io/spegel-org/spegel";
       tag = release;
-      digest = "sha256:bdc1d14e4ab76e9a74520d331f485d09a596110118bd1a7706fa0411f17b3703";
+      digest = "sha256:b9897d9fca912fb667a794be7cb458b6002999c87e6c08db11c869fd685975f6";
     };
 
     # Memory as upstream's chart sets it, a request equal to the limit;

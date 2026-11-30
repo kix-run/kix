@@ -179,6 +179,13 @@ let
         "1.37"
       ];
     };
+    "experimental/snapshot-controller" = {
+      refuses = [ "1.24" ];
+      accepts = [
+        "1.25"
+        "1.37"
+      ];
+    };
     "experimental/keycloak" = {
       warns = [
         "1.30"
@@ -187,6 +194,14 @@ let
       accepts = [
         "1.31.2"
         "1.34.0"
+      ];
+    };
+    "experimental/reloader" = {
+      refuses = [ "1.18" ];
+      id = "K8986";
+      accepts = [
+        "1.19"
+        "1.37"
       ];
     };
   };

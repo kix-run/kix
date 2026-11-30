@@ -38,12 +38,12 @@
 # sets are refused), and `partsOverlays` on `deployment` for placement.
 #
 # Upgrades: the flags, RBAC rules, Lease name, probe paths, and port are the
-# same in 1.4.22 and 1.4.24, so the first deploy restarts the reloader pods
+# same in 1.4.24 and 1.4.25, so the first deploy restarts the reloader pods
 # once, and the new leader takes over the Lease about 15 to 20 seconds later.
-# Reloader 1.4.24 no longer serves `/debug/pprof` on port 9090. The
+# Reloader 1.4.24 and later no longer serve `/debug/pprof` on port 9090. The
 # `--enable-pprof` flag serves it on port 6060 of each pod instead. To go
-# back, deploy the previous Kix version: reloader 1.4.22 takes the Lease from
-# 1.4.24 and restarts a workload when its Secret changes.
+# back, deploy the previous Kix version: reloader 1.4.24 takes the Lease from
+# 1.4.25 and restarts a workload when its Secret changes.
 
 {
   scope,
@@ -52,7 +52,7 @@
   availability,
 }:
 let
-  release = "v1.4.24";
+  release = "v1.4.25";
   name = scope.instanceName;
   reloadAnnotation = "secret.reloader.stakater.com/reload";
 
@@ -123,6 +123,10 @@ in
     # The README's Compatibility section states an open range.
     k8s = {
       minVersion = "1.19";
+      supported = {
+        minVersion = "1.19";
+        source = "the Compatibility section of Reloader's README at v1.4.25";
+      };
       reason = "[K8986] reloader ${release} supports Kubernetes 1.19 or later. Move the cluster to Kubernetes 1.19 or later, or use a Kix release whose reloader package still accepts it";
     };
     # The domains of the annotations this configuration reads. The index
@@ -152,7 +156,7 @@ in
     image = kix.options.image {
       repository = "ghcr.io/stakater/reloader";
       tag = release;
-      digest = "sha256:3ab43d3eb96c59798644bf826b0444a846c0197d22ab4b6c101c4da3e1d6ef23";
+      digest = "sha256:db8b1818f5da373ab85c05b30220fcae80a9ac0532052e6d68a6a5999111f18f";
     };
 
     # The informer caches every Secret in the watched namespaces.
