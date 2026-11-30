@@ -1,0 +1,6 @@
++++
+kind = "fixed"
+state = true
+cli = ["kix deploy --log-format json", "kix plan --output json", "kix plan --out", "kix status --output json"]
++++
+All cluster configurations work without changes. If you saved a plan file with an earlier version of Kix, save a fresh plan with `kix plan <cluster> --out <file>` using the same flags before running `kix deploy --plan`. Kix now tracks each resource's API group alongside its kind, namespace, and name. Previously, `kix deploy`, `kix plan`, `kix rollback`, `kix gc`, and the Kix operator looked up APIs by kind alone and could read, update, or delete an object in the wrong API group (for example, `Job` in `batch` versus `batch.volcano.sh`). For resources outside the core `v1` API group, resource IDs in `kix deploy --log-format json`, entries in `objects.writes` and `objects.deletes` in `kix plan`, and `PackageInstanceRevision` resources now include a `group` field. On deployment records written by earlier versions without API groups, if a resource is missing or replaced and multiple API groups serve its kind, `kix status` marks it as not checked (`present: "ambiguous"` in JSON and YAML); run `kix deploy <cluster> --reconcile` or deploy a change to record the API groups.
