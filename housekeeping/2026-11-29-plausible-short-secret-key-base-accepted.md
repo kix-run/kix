@@ -1,0 +1,3 @@
+# 2026-11-29 · `kix/packages/experimental/plausible` · The package accepts a secretKeyBase shorter than 64 bytes, and the dashboard then fails.
+
+Plausible starts with a 32-byte SECRET_KEY_BASE (its `config/runtime.exs` checks only that), but Plug's cookie store needs 64 bytes. Every page that sets a session cookie, such as `/login`, then fails with a 500 (`cookie store expects conn.secret_key_base to be at least 64 bytes`), while `/api/event` keeps working, so the pod looks healthy. Both `clusters/test-plausible*.nix` had a 58-byte key until the v3.2.2 bump. The package cannot read the length of a `secret-ref`, so a build check would cover only a `secret` with literal or SOPS content. A check in the init container would cover both.
