@@ -1,0 +1,6 @@
++++
+kind = "security"
+packages = ["experimental/clickhouse", "experimental/clickhouse-cluster", "experimental/clickhouse-keeper", "experimental/clickhouse-database"]
+cve = ["CVE-2026-111959"]
++++
+ClickHouse 26.8.51.4 fixes security issues in 26.8.40.7. It updates the `arrow` and `parquet` libraries that Delta Lake support uses (CVE-2026-111959). A client can no longer pass itself off as another user by sending a forged secondary query to a cluster that has an interserver `secret`. Data a client sends over the native protocol with a `Sparse` or `Replicated` column can no longer crash the server or make it read out of bounds. A grant on a filtered source, such as `GRANT WRITE ON S3('https://bucket/allowed/.*')`, no longer allows a path outside the filter. ClickHouse now checks grants before it loads a dictionary, and it hides secrets in more errors and logs: credentials in URLs, the URL of an `HTTP` dictionary, and the key of keyed SipHash functions. The `clickhouse-keeper` image now upgrades its Alpine packages, such as OpenSSL, when it is built. The release also fixes bugs that lose rows: a projection read with some `WHERE` conditions, a primary key index used through a widening cast such as `toInt64`, and a column TTL on a `Nested` column. The first deploy after you upgrade restarts every ClickHouse and Keeper pod once.
