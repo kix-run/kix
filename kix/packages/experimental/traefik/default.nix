@@ -22,13 +22,13 @@
 # Gateway's status. The Gateway is ready once Traefik reports it
 # Programmed, which does not wait for an address.
 #
-# Each instance serves only its own GatewayClass (a label selector on the
-# class), so several instances can run in one cluster. GatewayClass and
+# Each instance serves only its own GatewayClass, which Traefik selects by
+# name, so several instances can run in one cluster. GatewayClass and
 # Gateway take the instance name, and GatewayClass names are cluster-scoped,
 # so instances in two namespaces need different names.
 #
 # Dependencies:
-#   gatewayApi (required)   the Gateway API CRDs (v1.6.1 or later, standard
+#   gatewayApi (required)   the Gateway API CRDs (v1.7.0 or later, standard
 #                           channel), from the gateway-api package or a
 #                           platform import.
 #   prometheus (optional)   scrapes Traefik while `metrics.enabled`.
@@ -67,10 +67,12 @@
 #
 # Upgrades: Traefik keeps no state of its own. It reads the Gateway API
 # objects and writes their status, so a new version serves the Gateways and
-# routes that the previous one left behind. Going back is a deploy of the
-# previous package version. Both directions were tested on kind with an
-# HTTPRoute serving traffic: the Gateway stayed Programmed, and the route
-# returned 200 after each deploy.
+# routes that the previous one left behind. Traefik 3.8 needs Gateway API
+# v1.7.0, so a platform import of an older bundle is refused [K3665]. Going
+# back is a deploy of the previous package version. Both directions between
+# 3.7.19 and 3.8.0 were tested on kind with two HTTPRoutes serving traffic:
+# the Gateway stayed Programmed, and both routes returned 200 after each
+# deploy.
 #
 # Escape hatches: `extraArgs`, `env`, `service.spec`, `service.annotations`,
 # and the instance's `partsOverlays`.
@@ -81,8 +83,11 @@
 # - IngressRoute and the other Traefik CRDs, and the Kubernetes Ingress
 #   provider, are not available: they need CRDs and RBAC the package does not
 #   install, and kix.expose routes through the Gateway.
-# - TCP and UDP listeners are refused. Traefik serves TCPRoute only with the
-#   experimental channel, and UDPRoute not at all.
+# - TCP and UDP listeners are refused. The package opens and tests HTTP
+#   and TLS listeners only, and Traefik does not serve UDPRoute.
+# - Gateway listener filters are not available. Traefik applies them only
+#   with its experimental channel, which needs the experimental-channel
+#   CRDs that the gatewayApi dependency does not install.
 
 {
   scope,
@@ -92,7 +97,7 @@
 }:
 
 let
-  release = "v3.7.19";
+  release = "v3.8.0";
 
   # Traefik's GatewayClass controller, pkg/provider/kubernetes/gateway/kubernetes.go.
   controllerName = "traefik.io/gateway-controller";
@@ -128,24 +133,29 @@ let
     group
     core
     grant
-    watch
     allow
     mkClusterRoleSet
     ;
   disco = group "discovery.k8s.io" [ "endpointslices" ];
   gatewayApiGroup = "gateway.networking.k8s.io";
-  # The kinds Traefik's Gateway provider watches without experimentalChannel,
+  # The kinds Traefik's Gateway provider watches,
   # pkg/provider/kubernetes/gateway/client.go WatchAll.
   watchedKinds = [
     "gatewayclasses"
     "gateways"
     "httproutes"
     "grpcroutes"
+    "tcproutes"
     "tlsroutes"
     "referencegrants"
     "backendtlspolicies"
+    "listenersets"
   ];
   gwApi = group gatewayApiGroup watchedKinds;
+  # Trust anchors that a BackendTLSPolicy or a listener's client
+  # certificate validation may name. Traefik watches them only where the
+  # cluster serves certificates.k8s.io/v1, Kubernetes 1.37 and later.
+  certs = group "certificates.k8s.io" [ "clustertrustbundles" ];
 in
 {
   meta = {
@@ -159,7 +169,7 @@ in
     # Traefik's docs say it supports the latest three Kubernetes minor
     # versions (docs/content/includes/kubernetes-requirements.md). Nothing is
     # known to fail outside that range, so Kix only warns. Kubernetes v1.37
-    # is the newest minor release at this Traefik release. Move `supported`
+    # is the newest minor release at Traefik 3.8.0. Move `supported`
     # with `release`.
     k8s.supported = {
       minVersion = "1.35";
@@ -191,7 +201,7 @@ in
     image = kix.options.image {
       repository = "docker.io/library/traefik";
       tag = release;
-      digest = "sha256:a6c0194dda77bcb804824580f36fa7edc56e315b1acfe933366c8b52844a78a4";
+      digest = "sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17";
       description = "Image of Traefik.";
     };
     replicas = lib.mkOption {
@@ -274,9 +284,10 @@ in
         Flags appended to Traefik's arguments. Flags the package sets or
         derives from are refused: each listener entrypoint's address and
         `--entryPoints.traefik.address`, `--ping`, `--metrics.prometheus`,
-        `--providers.kubernetesGateway` and its label selector, status
-        Service, and experimental channel, `--configFile`, and every flag of
-        the other Kubernetes providers. Traefik reads flag names in any case.
+        `--providers.kubernetesGateway` and its GatewayClass, label
+        selector, status Service, and experimental channel, `--configFile`,
+        and every flag of the other Kubernetes providers. Traefik reads flag
+        names in any case.
       '';
     };
     env = kix.options.env // {
@@ -447,11 +458,11 @@ in
               reason = "this package runs Traefik as a Gateway API controller.";
             }
             {
-              flags = [
-                "--providers.kubernetesGateway.labelSelector=${
-                  lib.concatStringsSep "," (lib.mapAttrsToList (k: v: "${k}=${v}") selectorLabels)
-                }"
-              ];
+              # The plain name, because the GatewayClass is ready only once
+              # Traefik accepts it, so the Deployment must not wait for it.
+              flags = [ "--providers.kubernetesGateway.gatewayClass=${name}" ];
+              # Traefik refuses to start when both options are set.
+              names = [ "--providers.kubernetesGateway.labelSelector" ];
               reason = "Traefik must select this instance's GatewayClass.";
             }
             {
@@ -484,7 +495,7 @@ in
             }
             {
               names = [ "--providers.kubernetesGateway.experimentalChannel" ];
-              reason = "enabling the experimental channel makes Traefik watch TCPRoute, which requires experimental Gateway API CRDs and RBAC permissions this package does not grant.";
+              reason = "the experimental channel turns on Gateway listener filters, which need the experimental-channel Gateway API CRDs that the gatewayApi dependency does not install.";
             }
             {
               names = [ "--configFile" ];
@@ -552,7 +563,10 @@ in
                 core.secrets
                 core.configmaps
               ]
-              |> watch
+              |> allow [
+                "list"
+                "watch"
+              ]
             )
             (
               disco.endpointslices
@@ -561,7 +575,20 @@ in
                 "watch"
               ]
             )
-            (map (k: gwApi.${k}) watchedKinds |> watch)
+            (
+              certs.clustertrustbundles
+              |> allow [
+                "list"
+                "watch"
+              ]
+            )
+            (
+              map (k: gwApi.${k}) watchedKinds
+              |> allow [
+                "list"
+                "watch"
+              ]
+            )
             (
               map (k: gwApi "${k}/status") (builtins.filter (k: k != "referencegrants") watchedKinds)
               |> allow [ "update" ]
@@ -571,31 +598,40 @@ in
 
         # Traefik's Gateway provider does not start while any watched kind
         # is missing, so the Deployment requires each CRD.
-        crds = kix.contracts.experimental.gatewayApi.helpers.crdsFor {
-          inherit scope;
-          inherit gatewayApi;
-          kinds = [
-            "GatewayClass"
-            "Gateway"
-            "HTTPRoute"
-            "GRPCRoute"
-            "TLSRoute"
-            "ReferenceGrant"
-            "BackendTLSPolicy"
-          ];
-          # Traefik watches TLSRoute and BackendTLSPolicy at v1; the package
-          # is tested with Gateway API 1.6.1.
-          minVersion = "1.6.1";
-        };
-        watchedCrds = [
-          crds.GatewayClass
-          crds.Gateway
-          crds.HTTPRoute
-          crds.GRPCRoute
-          crds.TLSRoute
-          crds.ReferenceGrant
-          crds.BackendTLSPolicy
+        crdKinds = [
+          "GatewayClass"
+          "Gateway"
+          "HTTPRoute"
+          "GRPCRoute"
+          "TCPRoute"
+          "TLSRoute"
+          "ReferenceGrant"
+          "BackendTLSPolicy"
+          "ListenerSet"
         ];
+        # Traefik watches ListenerSet and TCPRoute at v1, which Gateway API
+        # 1.7.0 first serves, and logs that it needs 1.7.0
+        # (minGatewayAPIVersion in client.go). An error about those two
+        # kinds or that version carries the change record's id, which says
+        # how to upgrade a platform import.
+        gatewayApiErrors =
+          kinds: minVersion:
+          kix.contracts.experimental.gatewayApi.helpers.errorsFor {
+            inherit gatewayApi kinds minVersion;
+          };
+        crdErrors =
+          let
+            served = gatewayApiErrors (lib.subtractLists [
+              "TCPRoute"
+              "ListenerSet"
+            ] crdKinds) "1.6.1";
+          in
+          if served != [ ] then
+            served
+          else
+            map (e: { id = "K3665"; } // e) (gatewayApiErrors crdKinds "1.7.0");
+        crds = if crdErrors == [ ] then gatewayApi.out.crds else scope.fail (builtins.head crdErrors);
+        watchedCrds = map (k: crds.${k}) crdKinds;
       in
       if listenerProblems != [ ] then
         scope.fail (
