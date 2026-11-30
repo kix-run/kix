@@ -156,7 +156,17 @@
 # - The namespace gets the `privileged` Pod Security level even with
 #   node-agent off, because `meta` cannot read config.
 #
-# root = the server Deployment, waiting for the location.
+# Upgrades: upstream upgrades to 1.19 only from 1.18. The deploy applies the
+# 1.19 CRDs and restarts the server and node-agent once. Velero 1.19 reads
+# the backups, schedules, and kopia repositories that 1.18 left behind, and
+# restores 1.18 backups. It no longer restores backups taken with Restic,
+# and it ignores `config.credentialsFile` on a location. New kopia
+# repositories use the HMAC-SHA256-128 hash, and existing ones keep theirs.
+# To go back, deploy the 1.18 package over this one. Velero 1.18.4 restores
+# backups that 1.19 wrote, including from a repository that 1.19 created.
+# Upstream documents no way back.
+#
+# root =the server Deployment, waiting for the location.
 
 {
   scope,
