@@ -30,17 +30,6 @@ pub enum KixEvalError {
     )]
     NoKixOutputs { attr: String },
 
-    /// The cluster exists, but its Kix library is older than this binary
-    /// and writes no `activationIndex`.
-    #[error(
-        "cluster '{cluster}' uses a Kix library older than Kix {kix}\n  \
-         No project files or cluster resources were changed.\n\n  \
-         Next:\n    \
-         Run `kix upgrade --to {kix}` to move the project to the {kix} library, then commit the files it changes.",
-        kix = crate::version::running().release()
-    )]
-    NoActivationIndex { cluster: String },
-
     #[error("could not read the built resources and their dependencies: {message}")]
     StoreGraphError { message: String },
 

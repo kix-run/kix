@@ -9,14 +9,12 @@
 //! [`super::evaluator::KixEvaluator`] layers a file cache on top.
 
 use std::path::Path;
-use std::process::Command;
 
 use std::collections::BTreeMap;
 
 use super::error::KixEvalError;
 use super::evaluator::{Builder, ClusterOutput, ClusterPackageInfo, PackageInfo};
 use super::nix;
-use crate::runtime::Tool;
 
 /// The builder that runs `nix` on this machine. The Nix runner decides which
 /// `nix` and which store.
@@ -44,26 +42,15 @@ impl LocalBuilder {
         Self { input_overrides }
     }
 
-    /// Append `--override-input <name> <url>` flags to a `nix` command.
-    fn apply_overrides(&self, cmd: &mut Command) {
-        for (name, url) in &self.input_overrides {
-            cmd.arg("--override-input").arg(name).arg(url);
-        }
-    }
-
-    /// Explain a `legacyPackages.<system>.<attr>` lookup that Nix said the
-    /// flake at `flake_path` does not provide: the flake has that output
-    /// for other systems only, or it has no Kix outputs at all.
-    fn missing_output(&self, flake_path: &Path, attr: &str) -> KixEvalError {
-        nix::system_not_provided(
-            ".",
-            "legacyPackages",
-            Some(flake_path),
-            &self.input_overrides,
-        )
-        .unwrap_or_else(|| KixEvalError::NoKixOutputs {
-            attr: format!("legacyPackages.{}.{attr}", nix::current_system()),
-        })
+    /// Return the error for a flake at which `legacyPackages.<system>.<attr>`
+    /// is `missing`: the flake has that output for other systems only, or
+    /// it has no Kix outputs at all.
+    fn missing_output(&self, missing: nix::Missing, attr: &str) -> KixEvalError {
+        missing
+            .other_systems()
+            .unwrap_or_else(|| KixEvalError::NoKixOutputs {
+                attr: format!("legacyPackages.{}.{attr}", nix::current_system()),
+            })
     }
 }
 
@@ -132,38 +119,16 @@ impl Builder for LocalBuilder {
     fn list_clusters(&mut self, flake_path: &Path) -> Result<Vec<String>, KixEvalError> {
         tracing::debug!("listing clusters via nix eval");
 
-        // Query `legacyPackages.<system>.kixClusters` directly via `nix eval`.
-        // `mkFlake.nix` exports this attribute set for the CLI because
-        // `nix flake show --json` can omit cluster attributes when
-        // `--override-input` introduces a path input.
-        let attr = format!(
-            ".#legacyPackages.{}.{}",
-            nix::current_system(),
-            nix::clusters_attr()
+        // `mkFlake.nix` exports the clusters under `legacyPackages` for the
+        // CLI because `nix flake show --json` can omit cluster attributes
+        // when `--override-input` introduces a path input.
+        let attr = nix::clusters_attr();
+        let body = format!(
+            "if here ? {attr} then {{ value = builtins.attrNames here.{attr}; }} else {{ missing = \"output\"; }}"
         );
-
-        let mut cmd = nix::command(Tool::Nix)?;
-        cmd.args([
-            "eval",
-            &attr,
-            "--apply",
-            "builtins.attrNames",
-            "--json",
-            "--extra-experimental-features",
-            "nix-command flakes pipe-operators",
-        ]);
-        self.apply_overrides(&mut cmd);
-        let output = match nix::output(cmd.current_dir(flake_path)) {
-            Err(e) if e.missing_attribute() => {
-                return Err(self.missing_output(flake_path, nix::clusters_attr()));
-            }
-            output => output?,
-        };
-
         let mut clusters: Vec<String> =
-            serde_json::from_slice(&output).map_err(|e| KixEvalError::StoreGraphError {
-                message: format!("failed to parse cluster names: {e}"),
-            })?;
+            nix::read_outputs(".", Some(flake_path), &self.input_overrides, &body)?
+                .map_err(|missing| self.missing_output(missing, attr))?;
 
         clusters.sort();
         tracing::debug!(count = clusters.len(), "clusters found");
@@ -177,28 +142,10 @@ impl Builder for LocalBuilder {
     ) -> Result<BTreeMap<String, PackageInfo>, KixEvalError> {
         tracing::debug!("listing packages via nix eval");
 
-        let attr = format!(".#legacyPackages.{}.kixPackages", nix::current_system());
-
-        let mut cmd = nix::command(Tool::Nix)?;
-        cmd.args([
-            "eval",
-            &attr,
-            "--json",
-            "--extra-experimental-features",
-            "nix-command flakes pipe-operators",
-        ]);
-        self.apply_overrides(&mut cmd);
-        let output = match nix::output(cmd.current_dir(flake_path)) {
-            Err(e) if e.missing_attribute() => {
-                return Err(self.missing_output(flake_path, "kixPackages"));
-            }
-            output => output?,
-        };
-
+        let body = "if here ? kixPackages then { value = here.kixPackages; } else { missing = \"output\"; }";
         let packages: BTreeMap<String, PackageInfo> =
-            serde_json::from_slice(&output).map_err(|e| KixEvalError::StoreGraphError {
-                message: format!("failed to parse kixPackages output: {e}"),
-            })?;
+            nix::read_outputs(".", Some(flake_path), &self.input_overrides, body)?
+                .map_err(|missing| self.missing_output(missing, "kixPackages"))?;
 
         tracing::debug!(count = packages.len(), "packages found");
         Ok(packages)
@@ -218,39 +165,17 @@ impl Builder for LocalBuilder {
             "listing cluster packages via nix eval"
         );
 
-        let attr = format!(
-            ".#legacyPackages.{}.{}.{}.info",
-            nix::current_system(),
-            nix::clusters_attr(),
-            cluster_name
-        );
-
-        let mut cmd = nix::command(Tool::Nix)?;
-        cmd.args([
-            "eval",
-            &attr,
-            "--json",
-            "--extra-experimental-features",
-            "nix-command flakes pipe-operators",
-        ]);
-        self.apply_overrides(&mut cmd);
-        let output = match nix::output(cmd.current_dir(flake_path)) {
-            Err(e) if e.missing_attribute() => {
-                return Err(nix::system_not_provided(
-                    ".",
-                    "legacyPackages",
-                    Some(flake_path),
-                    &self.input_overrides,
-                )
-                .unwrap_or_else(|| KixEvalError::not_found(cluster_name)));
-            }
-            output => output?,
-        };
-
-        let info: ClusterPackageInfo =
-            serde_json::from_slice(&output).map_err(|e| KixEvalError::StoreGraphError {
-                message: format!("failed to parse cluster info output: {e}"),
-            })?;
+        let info: ClusterPackageInfo = nix::read_outputs(
+            ".",
+            Some(flake_path),
+            &self.input_overrides,
+            &nix::cluster_field(cluster_name, "info"),
+        )?
+        .map_err(|missing| {
+            missing
+                .other_systems()
+                .unwrap_or_else(|| KixEvalError::not_found(cluster_name))
+        })?;
 
         tracing::debug!(
             cluster = cluster_name,
@@ -280,58 +205,24 @@ pub fn eval_cluster_name(
     attr: &str,
     input_overrides: &[(String, String)],
 ) -> Result<Option<String>, KixEvalError> {
-    let Some(mut cmd) = cluster_name_command(flake, attr, input_overrides)? else {
-        return Ok(None);
-    };
-    let output = match nix::output(&mut cmd) {
-        // A flake without `legacyPackages.<sys>.kixClusters` for any system
-        // is not a Kix flake and defines no clusters.
-        Err(e) if e.missing_attribute() => {
-            return match nix::system_not_provided(flake, "legacyPackages", None, input_overrides) {
-                Some(err) => Err(err),
-                None => Ok(None),
-            };
-        }
-        output => output?,
-    };
-    serde_json::from_slice(&output).map_err(|e| KixEvalError::StoreGraphError {
-        message: format!("failed to parse the name of cluster '{attr}': {e}"),
-    })
-}
-
-/// Build the `nix eval` command that reads `kixClusters.<attr>.name` from
-/// `flake`, or return `None` when `attr` is not a valid attribute name.
-pub fn cluster_name_command(
-    flake: &str,
-    attr: &str,
-    input_overrides: &[(String, String)],
-) -> Result<Option<Command>, KixEvalError> {
-    // `attr` is spliced into a Nix string literal below.
+    // `attr` is spliced into a Nix string literal.
     if !nix::is_valid_cluster_name(attr) {
         return Ok(None);
     }
-    let flake_attr = format!(
-        "{flake}#legacyPackages.{}.{}",
-        nix::current_system(),
-        nix::clusters_attr()
-    );
-    let apply = format!(
-        "cs: if builtins.hasAttr \"{attr}\" cs then (builtins.getAttr \"{attr}\" cs).name else null"
-    );
-    let mut cmd = nix::command(Tool::Nix)?;
-    cmd.args([
-        "eval",
-        &flake_attr,
-        "--apply",
-        &apply,
-        "--json",
-        "--extra-experimental-features",
-        "nix-command flakes pipe-operators",
-    ]);
-    for (name, url) in input_overrides {
-        cmd.arg("--override-input").arg(name).arg(url);
+    // A flake without `legacyPackages.<sys>.kixClusters` for any system is
+    // not a Kix flake and defines no clusters.
+    match nix::read_outputs(
+        flake,
+        None,
+        input_overrides,
+        &nix::cluster_field(attr, "name"),
+    )? {
+        Ok(name) => Ok(Some(name)),
+        Err(missing) => match missing.other_systems() {
+            Some(err) => Err(err),
+            None => Ok(None),
+        },
     }
-    Ok(Some(cmd))
 }
 
 /// Read the JSON file a build lists at `path`. A file the build does not list
@@ -382,6 +273,7 @@ pub fn manifest_sort_key(manifest: &serde_json::Value) -> (String, String, Strin
 mod tests {
     use super::*;
     use crate::eval::nix::other_system;
+    use std::process::Command;
 
     fn flake_with(outputs: &str) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
@@ -411,6 +303,28 @@ mod tests {
         assert!(is_system_not_provided(&err), "{err}");
         let err = eval_cluster_name(&dir.path().display().to_string(), "c", &[]).unwrap_err();
         assert!(is_system_not_provided(&err), "{err}");
+    }
+
+    /// A cluster that stops at a Nix type error reports that error in every
+    /// lookup, instead of reporting the cluster as missing.
+    #[test]
+    fn a_type_error_in_a_cluster_is_reported_in_every_lookup() {
+        let dir = flake_with(&format!(
+            "legacyPackages.{}.kixClusters.c = builtins.seq (builtins.length 1) {{ }};",
+            nix::current_system()
+        ));
+        let mut backend = LocalBuilder::new();
+        let is_type_error = |err: &KixEvalError| {
+            matches!(err, KixEvalError::Nix(_))
+                && err
+                    .to_string()
+                    .contains("expected a list but found an integer")
+        };
+        assert_eq!(backend.list_clusters(dir.path()).unwrap(), ["c"]);
+        let err = backend.list_cluster_packages(dir.path(), "c").unwrap_err();
+        assert!(is_type_error(&err), "{err}");
+        let err = eval_cluster_name(&dir.path().display().to_string(), "c", &[]).unwrap_err();
+        assert!(is_type_error(&err), "{err}");
     }
 
     /// A flake with no Kix outputs for any system is not a Kix flake, and
