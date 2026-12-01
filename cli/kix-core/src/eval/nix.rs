@@ -183,7 +183,11 @@ fn parse_answer<T: serde::de::DeserializeOwned>(json: &[u8]) -> Result<Result<T,
         (None, Some("output")) => Err(Missing::Output),
         (None, Some("cluster")) => Err(Missing::Cluster),
         (None, Some("field")) => Err(Missing::Field),
-        (_, other) => return Err(format!("unexpected answer (missing = {other:?})")),
+        (_, other) => {
+            return Err(format!(
+                "expected exactly one of `value` and `missing` (\"system\", \"output\", \"cluster\", or \"field\") in JSON, got `missing` = {other:?}"
+            ));
+        }
     })
 }
 
@@ -255,9 +259,9 @@ pub(crate) fn read_outputs<T: serde::de::DeserializeOwned>(
     }
     let out = output(&mut cmd)?;
     parse_answer(&out).map_err(|e| KixEvalError::Internal {
-        summary: "could not read the project's outputs",
+        summary: "could not read evaluated data from the project",
         library: false,
-        detail: format!("`{body}` returned JSON Kix cannot read: {e}"),
+        detail: format!("evaluating `{body}` returned unexpected JSON: {e}"),
     })
 }
 
@@ -324,7 +328,7 @@ pub fn eval_activation_index(
         status_fn,
     )?;
     let index = parse_answer::<String>(answer.as_bytes()).map_err(|e| KixEvalError::Internal {
-        summary: "could not read the cluster's activation index",
+        summary: "could not read the cluster's build output",
         library: false,
         detail: e,
     })?;
@@ -333,7 +337,7 @@ pub fn eval_activation_index(
         // Every Kix library this Kix runs writes an activation index for
         // each cluster, so a cluster without one is a bug in the library.
         Err(Missing::Field) => Err(KixEvalError::Internal {
-            summary: "the cluster has no activation index",
+            summary: "cluster evaluation produced no build output",
             library: true,
             detail: format!("cluster '{cluster_name}' has no `activationIndex` attribute"),
         }),
