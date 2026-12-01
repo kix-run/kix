@@ -145,9 +145,9 @@ in
     }
   );
 
-  # `kix.service.fromWorkload` refuses a name that is neither its own
-  # argument nor one of `mkResource`, lists its own arguments, and does not
-  # suggest `extra`. The arguments it forwards still build a Service.
+  # A misspelt `kix.service.fromWorkload` argument reaches `scope.mkResource`,
+  # which names it. The fix offers `extra` only for a top-level manifest
+  # field, so it also fits a misspelling such as `port` for `ports`.
   lib-resource-unknown-argument-from-workload =
     let
       composeCaught = helpers.loadCaughtFull ../../vocab/compose.nix { inherit lib; };
@@ -169,25 +169,19 @@ in
         }
       );
       r = refusal (
-        composeCaught.service.fromWorkload {
-          name = "web";
-          port = 80;
-        } web
-      );
-      forwarded = scope.mkResource (
-        composeCaught.service.fromWorkload {
-          name = "web";
-          labels.tier = "test";
-          spec.clusterIP = "None";
-        } web
+        scope.mkResource (
+          composeCaught.service.fromWorkload {
+            name = "web";
+            port = 80;
+          } web
+        )
       );
     in
     (
       r.message
-      == "kix.service.fromWorkload for Service 'web' does not accept `port`, so Kix rejected this Service. It accepts `name`, `ports`, `type`, plus any argument of scope.mkResource."
-      && !(lib.hasInfix "extra" r.fix)
-      && !(forwarded ? thrown)
-      && forwarded.kind == "Service"
+      == "scope.mkResource for Service 'web' does not accept `port`, so Kix rejected this resource."
+      && lib.hasInfix "only if `port` is a top-level Kubernetes manifest field" r.fix
+      && lib.hasInfix "Check the spelling of `port`" r.fix
     )
     || throw "fromWorkload unknown argument: ${builtins.toJSON r}";
 

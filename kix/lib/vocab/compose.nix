@@ -5,7 +5,6 @@
 let
   inherit (import ../core/error.nix { inherit lib; }) fail failOf;
   markers = import ../core/markers.nix { inherit lib; };
-  inherit (import ../core/resource.nix { inherit lib; }) mkResourceArguments;
 
   kixAnnotations = import ../core/annotations.nix;
   kixKeys = kixAnnotations.keys;
@@ -908,20 +907,6 @@ rec {
           else
             p
         ) finalPorts;
-        # A name that is neither an argument of this function nor one of
-        # `mkResource` is most often a misspelling, such as `port` for
-        # `ports`. A Service has no top-level manifest field to set through
-        # `extra`, so the error lists the arguments of this function. Names
-        # that start with `_` are left for the scope builder to judge.
-        ownArguments = builtins.attrNames (builtins.functionArgs service.fromWorkload);
-        unknown = builtins.filter (n: !(lib.hasPrefix "_" n)) (
-          builtins.attrNames (removeAttrs passthrough mkResourceArguments)
-        );
-        quoted = names: builtins.concatStringsSep ", " (map (n: "`${n}`") names);
-        refusal = fail {
-          message = "kix.service.fromWorkload for Service '${name}' does not accept ${quoted unknown}, so Kix rejected this Service. It accepts ${quoted ownArguments}, plus any argument of scope.mkResource.";
-          fix = "Rename or remove ${quoted unknown}. Put Service spec fields under `spec`, such as `spec.clusterIP = \"None\";`. See https://kix.run/docs/reference/composition-helpers/#servicefromworkload.";
-        };
         _portCheck =
           if ports != null && badTargets != [ ] then
             fail {
@@ -936,22 +921,19 @@ rec {
       in
       # Merge passthrough fields into the generated Service so additions such
       # as `spec.clusterIP` preserve its selector and ports.
-      if unknown != [ ] then
-        refusal
-      else
-        builtins.seq _portCheck (
-          lib.recursiveUpdate {
-            apiVersion = "v1";
-            kind = "Service";
-            inherit name;
-            spec = {
-              inherit type;
-              selector = workload.out.selector;
-              ports = resolvedPorts;
-            };
-            outputs = autoOutputs // (cfg.outputs or { });
-          } (removeAttrs passthrough [ "outputs" ])
-        );
+      builtins.seq _portCheck (
+        lib.recursiveUpdate {
+          apiVersion = "v1";
+          kind = "Service";
+          inherit name;
+          spec = {
+            inherit type;
+            selector = workload.out.selector;
+            ports = resolvedPorts;
+          };
+          outputs = autoOutputs // (cfg.outputs or { });
+        } (removeAttrs passthrough [ "outputs" ])
+      );
   };
 
   inherit (normalize) keep;
