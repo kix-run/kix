@@ -658,7 +658,7 @@ See [Dependency contracts](/docs/reference/dependency-contracts/) for the full f
 ### Parts, folders, and conditional `null` entries
 
 Each attribute in a `build` return set is one of the following:
-- **A resource** created by `scope.mkResource`, `scope.mkDeployment`, `scope.mkSecret`, `scope.mkCRD`, or a provider builder.
+- **A resource** created by `scope.mkResource`, `scope.mkDeployment`, `scope.mkSecret`, `scope.mkCRD`, or a provider builder. A resource builder takes `spec`, `data`, and `stringData` as arguments. Set any other top-level manifest field under `extra`, such as `extra.rules` on a `Role` (see [Rules on `extra`](/docs/reference/resources-and-out/#rules-on-extra)).
 - **`null`**, which Kix filters out automatically. Use `if config.metrics.enabled then scope.mkResource { ... } else null` or `scope.mkOptional config.metrics.enabled (scope.mkResource { ... })` for conditional resources.
 - **A nested folder** (up to 3 levels deep) grouping related resources, such as `rbac = { sa = ...; role = ...; binding = ...; };`. Top-level folders are also exposed on the instance's consumer view.
 - **Known folders (`secrets` and `crds`)**:

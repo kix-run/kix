@@ -139,7 +139,7 @@ service = scope.mkResource (
 | `type` | string | `"ClusterIP"` | Kubernetes Service type (`"ClusterIP"`, `"NodePort"`, `"LoadBalancer"`). |
 | `ports` | list of `{ name?; port; targetPort?; protocol?; }` or `null` | `null` | Explicit Service ports. When `null`, Kix extracts all ports declared across the workload's containers (`port = containerPort`, `protocol = protocol or "TCP"`, and `name` when present; no `targetPort` is set). When explicit `ports` are passed, any string `targetPort` is verified against the workload's named container ports and resolved to its numeric port number. |
 | `outputs` | attrset | `{ }` | Extra fields merged onto the Service's `.out` surface (`outputs.port` defaults to the first Service port number). |
-| `...` | any | None | Any additional `scope.mkResource` arguments (`labels`, `annotations`, `requires`, `extra`, or extra `spec` fields) are forwarded to `scope.mkResource`. |
+| `...` | any | None | Any additional `scope.mkResource` arguments (`labels`, `annotations`, `requires`, `extra`, or extra `spec` fields) are forwarded to `scope.mkResource`. Any other name is refused with an error that lists these arguments, which catches a misspelling such as `port` for `ports`. |
 
 ### Related port helpers
 

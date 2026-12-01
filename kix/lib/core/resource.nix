@@ -1101,6 +1101,29 @@ rec {
   ]
   ++ crdSharedArguments;
 
+  # Names of the arguments `mkResource` takes, read from the function itself.
+  mkResourceArguments = builtins.attrNames (builtins.functionArgs mkResource);
+
+  # Call `mkResource` with `args`, or fail naming the arguments in `args`
+  # that it does not take. `builder` is the builder the package called, such
+  # as `scope.mkDeployment`, and `instance` is the `<namespace>/<instance>`
+  # being built. Only the names of `args` are read before the call.
+  mkResourceFor =
+    { builder, instance }:
+    args:
+    let
+      unknown = builtins.attrNames (removeAttrs args mkResourceArguments);
+      quoted = builtins.concatStringsSep ", " (map (n: "`${n}`") unknown);
+    in
+    if unknown == [ ] then
+      mkResource args
+    else
+      fail {
+        inherit instance;
+        message = "${args.kind or "?"} '${args.name or "?"}' passes ${quoted} to ${builder}, which has no argument of that name.";
+        fix = "If it is a top-level field of the manifest, set it under `extra`, for example `extra.${builtins.head unknown} = ...;`. Otherwise check its spelling against the arguments listed at https://kix.run/docs/reference/resources-and-out/#mkresource.";
+      };
+
   # Return `null` when every name in `args` is in `accepted`, or fail naming
   # the unknown ones. `site` is the builder, such as `scope.mkCRD`, and
   # `declares` names the kind being declared.

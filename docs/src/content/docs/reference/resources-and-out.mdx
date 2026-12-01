@@ -54,6 +54,25 @@ configMap = scope.mkResource {
 
 ### Rules on `extra`
 
+A builder takes `spec`, `data`, and `stringData` as arguments of their own. Every other top-level field of a manifest goes under `extra`. For example, a `Role` keeps its `rules` beside `metadata`, so you set `extra.rules`:
+
+```nix
+role = scope.mkResource {
+  apiVersion = "rbac.authorization.k8s.io/v1";
+  kind = "Role";
+  name = "pod-reader";
+  extra.rules = [
+    {
+      apiGroups = [ "" ];
+      resources = [ "pods" ];
+      verbs = [ "get" "list" ];
+    }
+  ];
+};
+```
+
+The same applies to `roleRef` and `subjects` on a `RoleBinding`, `webhooks` on a webhook configuration, `automountServiceAccountToken` on a `ServiceAccount`, and `value` on a `PriorityClass`. The workload builders take `extra` too. A builder refuses an argument it does not know, and the error names the `extra` form to use.
+
 `extra` merges top-level fields onto the manifest, subject to strict shadowing checks:
 - `extra` cannot set `apiVersion` or `kind`.
 - `extra.metadata` cannot set `name` or `namespace` (`labels` and `annotations` inside `extra.metadata` merge additively with the top-level `labels` and `annotations` arguments).

@@ -319,7 +319,7 @@ A CRD an operator installs at runtime is a `scope.mkCRDRef { group; kind; plural
 | `stringData` | For Secrets (prefer `scope.mkSecret`; see `SECRETS.md`) |
 | `labels` | Merged into `metadata.labels` (cluster labels + managed-by added automatically) |
 | `annotations` | Merged into `metadata.annotations` |
-| `extra` | Top-level fields merged outside metadata (e.g. `rules` for ClusterRole, `type` for Secrets) |
+| `extra` | Every top-level manifest field without an argument of its own: `extra.rules` (Role, ClusterRole), `extra.roleRef` and `extra.subjects` (bindings), `extra.webhooks`, `extra.automountServiceAccountToken` (ServiceAccount), `extra.value` (PriorityClass). Passing one as a direct argument fails with an error that names the `extra` form. The workload builders take `extra` too. |
 | `outputs` | Named values with dependency context. `name`, `fqdn`, `identityHash`, `contentHash`, `selector` are auto-derived. |
 | `requires` | Resources that must exist but aren't referenced via `"${self.x}"` |
 | `extraDeps` | Additional dependency edges that don't fit `requires` or string interpolation |
