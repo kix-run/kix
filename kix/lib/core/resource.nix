@@ -1120,8 +1120,8 @@ rec {
     else
       fail {
         inherit instance;
-        message = "${args.kind or "?"} '${args.name or "?"}' passes ${quoted} to ${builder}, which has no argument of that name.";
-        fix = "If it is a top-level field of the manifest, set it under `extra`, for example `extra.${builtins.head unknown} = ...;`. Otherwise check its spelling against the arguments listed at https://kix.run/docs/reference/resources-and-out/#mkresource.";
+        message = "${builder} for ${args.kind or "?"} '${args.name or "?"}' does not accept ${quoted}, so Kix rejected this resource.";
+        fix = "Put top-level manifest fields under `extra`, such as `extra.${builtins.head unknown} = ...;`. Otherwise, check the argument names at https://kix.run/docs/reference/resources-and-out/#mkresource.";
       };
 
   # Return `null` when every name in `args` is in `accepted`, or fail naming

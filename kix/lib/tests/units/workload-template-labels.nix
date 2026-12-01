@@ -215,7 +215,7 @@ in
     (
       result ? thrown
       && lib.hasInfix "value mismatch on key(s) app.kubernetes.io/instance" result.thrown
-      && lib.hasInfix "Remove the key(s) from spec.template.metadata.labels" result.thrown
+      && lib.hasInfix "Remove conflicting keys from spec.template.metadata.labels" result.thrown
     )
     || throw "unexpected check result: ${builtins.toJSON result}";
 

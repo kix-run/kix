@@ -919,8 +919,8 @@ rec {
         );
         quoted = names: builtins.concatStringsSep ", " (map (n: "`${n}`") names);
         refusal = fail {
-          message = "kix.service.fromWorkload '${name}' received ${quoted unknown}, which is neither one of its own arguments (${quoted ownArguments}) nor an argument of scope.mkResource.";
-          fix = "Check the spelling of ${quoted unknown}. A field of the Service's spec goes under `spec`, for example `spec.clusterIP = \"None\";`. The arguments are listed at https://kix.run/docs/reference/composition-helpers/#servicefromworkload.";
+          message = "kix.service.fromWorkload for Service '${name}' does not accept ${quoted unknown}, so Kix rejected this Service. It accepts ${quoted ownArguments}, plus any argument of scope.mkResource.";
+          fix = "Rename or remove ${quoted unknown}. Put Service spec fields under `spec`, such as `spec.clusterIP = \"None\";`. See https://kix.run/docs/reference/composition-helpers/#servicefromworkload.";
         };
         _portCheck =
           if ports != null && badTargets != [ ] then

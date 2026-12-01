@@ -647,7 +647,7 @@ in
               "${kind} spec.selector.matchLabels value mismatch on key(s) "
               + "${builtins.concatStringsSep ", " mismatchedKeys}: "
               + "selector=${fmt selector} templateLabels=${fmt templateLabels}.";
-            fix = "Remove the key(s) from spec.template.metadata.labels, or give them the same value as spec.selector.matchLabels. Kubernetes rejects a ${kind} whose selector does not match its pod template.";
+            fix = "Remove conflicting keys from spec.template.metadata.labels, or set them to match spec.selector.matchLabels. Kubernetes rejects a ${kind} whose selector does not match its pod template.";
           }
         else
           null;

@@ -87,7 +87,9 @@ let
     in
     (
       r.instance == "appns/app"
-      && r.message == "${object} passes `${argument}` to ${builder}, which has no argument of that name."
+      &&
+        r.message
+        == "${builder} for ${object} does not accept `${argument}`, so Kix rejected this resource."
       && lib.hasInfix "`extra.${argument} = ...;`" r.fix
       && lib.hasInfix "https://kix.run/docs/reference/resources-and-out/#mkresource" r.fix
     )
@@ -182,7 +184,7 @@ in
     in
     (
       r.message
-      == "kix.service.fromWorkload 'web' received `port`, which is neither one of its own arguments (`name`, `ports`, `type`) nor an argument of scope.mkResource."
+      == "kix.service.fromWorkload for Service 'web' does not accept `port`, so Kix rejected this Service. It accepts `name`, `ports`, `type`, plus any argument of scope.mkResource."
       && !(lib.hasInfix "extra" r.fix)
       && !(forwarded ? thrown)
       && forwarded.kind == "Service"
@@ -204,7 +206,7 @@ in
       );
     in
     (
-      lib.hasInfix "passes `roleRef`, `subjects` to scope.mkResource" r.message
+      lib.hasInfix "scope.mkResource for Role 'reader' does not accept `roleRef`, `subjects`" r.message
       && lib.hasInfix "`extra.roleRef = ...;`" r.fix
     )
     || throw "several unknown arguments: ${builtins.toJSON r}";
