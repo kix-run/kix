@@ -148,6 +148,24 @@ pub(crate) enum Missing {
 }
 
 impl Missing {
+    /// Return the error for a lookup of `field` of the cluster
+    /// `cluster_name`. Every Kix library this Kix runs writes each field Kix
+    /// reads for every cluster, so a listed cluster without one is a bug in
+    /// the library.
+    pub(crate) fn into_cluster_error(self, cluster_name: &str, field: &str) -> KixEvalError {
+        if let Some(err) = self.other_systems() {
+            return err;
+        }
+        match self {
+            Missing::Field => KixEvalError::Internal {
+                summary: "cluster evaluation produced no build output",
+                library: true,
+                detail: format!("cluster '{cluster_name}' has no `{field}` attribute"),
+            },
+            _ => KixEvalError::not_found(cluster_name),
+        }
+    }
+
     /// Return the error for a flake that has its Kix outputs for other
     /// systems only, or `None` when something else is missing.
     pub(crate) fn other_systems(&self) -> Option<KixEvalError> {
@@ -257,7 +275,8 @@ pub(crate) fn read_outputs<T: serde::de::DeserializeOwned>(
     if let Some(dir) = dir {
         cmd.current_dir(dir);
     }
-    let out = output(&mut cmd)?;
+    let out = output(&mut cmd)
+        .map_err(|e| failed_evaluation(e, dir.unwrap_or_else(|| Path::new("."))))?;
     parse_answer(&out).map_err(|e| KixEvalError::Internal {
         summary: "could not read evaluated data from the project",
         library: false,
@@ -334,16 +353,7 @@ pub fn eval_activation_index(
     })?;
     match index {
         Ok(index) => index_path(cluster_name, &index),
-        // Every Kix library this Kix runs writes an activation index for
-        // each cluster, so a cluster without one is a bug in the library.
-        Err(Missing::Field) => Err(KixEvalError::Internal {
-            summary: "cluster evaluation produced no build output",
-            library: true,
-            detail: format!("cluster '{cluster_name}' has no `activationIndex` attribute"),
-        }),
-        Err(missing) => Err(missing
-            .other_systems()
-            .unwrap_or_else(|| KixEvalError::not_found(cluster_name))),
+        Err(missing) => Err(missing.into_cluster_error(cluster_name, "activationIndex")),
     }
 }
 

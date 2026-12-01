@@ -171,11 +171,7 @@ impl Builder for LocalBuilder {
             &self.input_overrides,
             &nix::cluster_field(cluster_name, "info"),
         )?
-        .map_err(|missing| {
-            missing
-                .other_systems()
-                .unwrap_or_else(|| KixEvalError::not_found(cluster_name))
-        })?;
+        .map_err(|missing| missing.into_cluster_error(cluster_name, "info"))?;
 
         tracing::debug!(
             cluster = cluster_name,
@@ -325,6 +321,23 @@ mod tests {
         assert!(is_type_error(&err), "{err}");
         let err = eval_cluster_name(&dir.path().display().to_string(), "c", &[]).unwrap_err();
         assert!(is_type_error(&err), "{err}");
+    }
+
+    /// A listed cluster without `info` is a bug in the library, not a
+    /// cluster that is not defined.
+    #[test]
+    fn a_cluster_without_info_is_a_library_bug() {
+        let dir = flake_with(&format!(
+            "legacyPackages.{}.kixClusters.c = {{ }};",
+            nix::current_system()
+        ));
+        let err = LocalBuilder::new()
+            .list_cluster_packages(dir.path(), "c")
+            .unwrap_err();
+        assert!(
+            matches!(err, KixEvalError::Internal { library: true, .. }),
+            "{err}"
+        );
     }
 
     /// A flake with no Kix outputs for any system is not a Kix flake, and
