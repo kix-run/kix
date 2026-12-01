@@ -101,11 +101,6 @@ impl NixCommandError {
         self.brief = true;
         self.stderr = shorten_trace(&self.stderr, &project_roots(flake_path));
     }
-
-    /// Return whether stderr matches Nix's message for a missing flake attribute.
-    pub(crate) fn missing_attribute(&self) -> bool {
-        self.stderr.contains("does not provide attribute")
-    }
 }
 
 /// Run `cmd` and return its stdout, or return a [`NixCommandError`] if it
@@ -137,22 +132,140 @@ pub fn current_system() -> &'static str {
     }
 }
 
-/// Return the systems `flake` provides the output `flake_output`
-/// (`legacyPackages` or `packages`) for, or an empty list when the flake has
-/// no such output. `dir` is the working directory for a relative `flake`.
-fn provided_systems(
+/// What a flake lacks at the place Kix read its outputs.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Missing {
+    /// The flake has no `legacyPackages` for this binary's system. It has
+    /// them for `provided`, which is empty for a flake with no Kix outputs.
+    System { provided: Vec<String> },
+    /// `legacyPackages.<system>` lacks the output the lookup reads, such as
+    /// `kixClusters`.
+    Output,
+    /// The clusters output lacks the cluster.
+    Cluster,
+    /// The cluster lacks the field the lookup reads.
+    Field,
+}
+
+impl Missing {
+    /// Return the error for a lookup of `field` of the cluster
+    /// `cluster_name`. Every Kix library this Kix runs writes each field Kix
+    /// reads for every cluster, so a listed cluster without one is a bug in
+    /// the library.
+    pub(crate) fn into_cluster_error(self, cluster_name: &str, field: &str) -> KixEvalError {
+        if let Some(err) = self.other_systems() {
+            return err;
+        }
+        match self {
+            Missing::Field => KixEvalError::Internal {
+                summary: "cluster evaluation produced no build output",
+                library: true,
+                detail: format!("cluster '{cluster_name}' has no `{field}` attribute"),
+            },
+            _ => KixEvalError::not_found(cluster_name),
+        }
+    }
+
+    /// Return the error for a flake that has its Kix outputs for other
+    /// systems only, or `None` when something else is missing.
+    pub(crate) fn other_systems(&self) -> Option<KixEvalError> {
+        match self {
+            Missing::System { provided } if !provided.is_empty() => {
+                Some(KixEvalError::SystemNotProvided {
+                    system: current_system().to_string(),
+                    provided: provided.clone(),
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The JSON that [`outputs_fn`] returns.
+#[derive(serde::Deserialize)]
+struct Answer<T> {
+    value: Option<T>,
+    missing: Option<String>,
+    #[serde(default)]
+    provided: Vec<String>,
+}
+
+/// Parse the JSON that [`outputs_fn`] returns.
+fn parse_answer<T: serde::de::DeserializeOwned>(json: &[u8]) -> Result<Result<T, Missing>, String> {
+    let answer: Answer<T> = serde_json::from_slice(json).map_err(|e| e.to_string())?;
+    Ok(match (answer.value, answer.missing.as_deref()) {
+        (Some(value), None) => Ok(value),
+        (None, Some("system")) => Err(Missing::System {
+            provided: answer.provided,
+        }),
+        (None, Some("output")) => Err(Missing::Output),
+        (None, Some("cluster")) => Err(Missing::Cluster),
+        (None, Some("field")) => Err(Missing::Field),
+        (_, other) => {
+            return Err(format!(
+                "expected exactly one of `value` and `missing` (\"system\", \"output\", \"cluster\", or \"field\") in JSON, got `missing` = {other:?}"
+            ));
+        }
+    })
+}
+
+/// Return the Nix function, for `nix eval --apply`, that reads `body` from
+/// a flake's outputs.
+///
+/// `body` is a Nix expression over `here`, the flake's `legacyPackages` for
+/// this system. It returns `{ value = ...; }`, or `{ missing = "..."; }`
+/// with a name [`parse_answer`] knows.
+///
+/// Kix always evaluates the whole flake (the installable `<flake>#.`) and
+/// selects inside this function. Nix reports an attribute path it cannot
+/// follow as an attribute the flake does not provide, and it does so too
+/// when a type error stops the evaluation of an attribute on the path. A
+/// selection inside the function fails with the evaluation error itself,
+/// and the function reports what is absent as data.
+pub(crate) fn outputs_fn(body: &str) -> String {
+    let system = current_system();
+    format!(
+        "outputs: let all = outputs.legacyPackages or {{ }}; in \
+         if !(all ? \"{system}\") \
+         then {{ missing = \"system\"; provided = builtins.attrNames all; }} \
+         else let here = all.\"{system}\"; in {body}"
+    )
+}
+
+/// Return the body for [`outputs_fn`] that reads `field` of the cluster
+/// `cluster_name`. The caller checks the name with
+/// [`is_valid_cluster_name`].
+pub(crate) fn cluster_field(cluster_name: &str, field: &str) -> String {
+    let clusters = clusters_attr();
+    format!(
+        "if !(here ? {clusters}) then {{ missing = \"output\"; }} \
+         else if !(here.{clusters} ? \"{cluster_name}\") then {{ missing = \"cluster\"; }} \
+         else let cluster = here.{clusters}.\"{cluster_name}\"; in \
+         if cluster ? {field} then {{ value = cluster.{field}; }} else {{ missing = \"field\"; }}"
+    )
+}
+
+/// Return the installable that names every output of `flake`.
+pub(crate) fn all_outputs(flake: &str) -> String {
+    format!("{flake}#.")
+}
+
+/// Evaluate `body` ([`outputs_fn`]) against the outputs of `flake` and
+/// return its value, or what the flake lacks. `dir` is the working
+/// directory for a relative `flake`.
+pub(crate) fn read_outputs<T: serde::de::DeserializeOwned>(
     flake: &str,
-    flake_output: &str,
     dir: Option<&Path>,
     input_overrides: &[(String, String)],
-) -> Result<Vec<String>, NixCommandError> {
+    body: &str,
+) -> Result<Result<T, Missing>, KixEvalError> {
     let mut cmd = command(Tool::Nix)?;
     cmd.args([
         "eval",
-        &format!("{flake}#{flake_output}"),
-        "--apply",
-        "builtins.attrNames",
         "--json",
+        &all_outputs(flake),
+        "--apply",
+        &outputs_fn(body),
         "--extra-experimental-features",
         "nix-command flakes pipe-operators",
     ]);
@@ -162,38 +275,12 @@ fn provided_systems(
     if let Some(dir) = dir {
         cmd.current_dir(dir);
     }
-    let out = match output(&mut cmd) {
-        Err(e) if e.missing_attribute() => return Ok(Vec::new()),
-        out => out?,
-    };
-    Ok(serde_json::from_slice(&out).unwrap_or_default())
-}
-
-/// Explain a lookup under `flake_output` that Nix said the flake does not
-/// provide, when the cause is that the flake provides that output for other
-/// systems and not for this binary's. Return `None` when the flake provides
-/// it for this system or for no system, or when the check itself fails, so
-/// that the caller keeps its own meaning for the missing attribute.
-pub(crate) fn system_not_provided(
-    flake: &str,
-    flake_output: &str,
-    dir: Option<&Path>,
-    input_overrides: &[(String, String)],
-) -> Option<KixEvalError> {
-    let provided = match provided_systems(flake, flake_output, dir, input_overrides) {
-        Ok(provided) => provided,
-        Err(e) => {
-            tracing::debug!(error = %e, "could not list the systems the flake provides");
-            return None;
-        }
-    };
-    let system = current_system();
-    if provided.is_empty() || provided.iter().any(|s| s == system) {
-        return None;
-    }
-    Some(KixEvalError::SystemNotProvided {
-        system: system.to_string(),
-        provided,
+    let out = output(&mut cmd)
+        .map_err(|e| failed_evaluation(e, dir.unwrap_or_else(|| Path::new("."))))?;
+    parse_answer(&out).map_err(|e| KixEvalError::Internal {
+        summary: "could not read evaluated data from the project",
+        library: false,
+        detail: format!("evaluating `{body}` returned unexpected JSON: {e}"),
     })
 }
 
@@ -237,32 +324,36 @@ pub fn eval_activation_index(
 
     let library = check_library(flake_path, input_overrides)?;
 
-    let flake_ref = format!(".#{}", activation_index_attr(cluster_name));
+    let flake_ref = all_outputs(".");
+    // `--raw` prints a string, so the function returns its answer as JSON.
+    let apply = format!(
+        "outputs: builtins.toJSON (({}) outputs)",
+        outputs_fn(&cluster_field(cluster_name, "activationIndex"))
+    );
 
     tracing::info!(
         cluster = cluster_name,
-        flake_ref = %flake_ref,
         flake_path = %flake_path.display(),
         "evaluating cluster activation"
     );
 
     status_fn(&format!("Evaluating cluster '{cluster_name}'..."));
 
-    match eval_with_helm(
+    let answer = eval_with_helm(
         flake_path,
-        &[&flake_ref],
+        &[&flake_ref, "--apply", &apply],
         input_overrides,
         &library,
         status_fn,
-    ) {
+    )?;
+    let index = parse_answer::<String>(answer.as_bytes()).map_err(|e| KixEvalError::Internal {
+        summary: "could not read the cluster's build output",
+        library: false,
+        detail: e,
+    })?;
+    match index {
         Ok(index) => index_path(cluster_name, &index),
-        // Only Nix's wording for a missing flake output. A stack trace says
-        // "while evaluating the attribute", so matching looser words turned
-        // real evaluation errors into "cluster not found".
-        Err(KixEvalError::Nix(e)) if e.missing_attribute() => {
-            Err(missing_index(flake_path, cluster_name, input_overrides))
-        }
-        Err(e) => Err(e),
+        Err(missing) => Err(missing.into_cluster_error(cluster_name, "activationIndex")),
     }
 }
 
@@ -296,11 +387,7 @@ pub fn eval_with_helm(
             Ok(stdout) => return Ok(stdout),
             Err(error) => error,
         };
-        let pending = if error.missing_attribute() {
-            Vec::new()
-        } else {
-            super::helm::pending(&error.stderr)?
-        };
+        let pending = super::helm::pending(&error.stderr)?;
         if pending.is_empty() {
             return Err(failed_evaluation(error, flake_path));
         }
@@ -455,10 +542,6 @@ pub(crate) fn clusters_attr() -> &'static str {
 /// and, unless the project uses a development library, that the library is
 /// the running Kix ([`crate::version::policy::check_library`]). Return the
 /// library's version for the errors that name it.
-///
-/// A library too old to publish its version is left to the checks that
-/// catch it later ([`KixEvalError::NoActivationIndex`] and
-/// [`super::helm::HelmMismatch`]).
 fn check_library(
     flake_path: &Path,
     input_overrides: &[(String, String)],
@@ -551,43 +634,23 @@ fn library_facts(
     flake_path: &Path,
     input_overrides: &[(String, String)],
 ) -> Result<LibraryFacts, KixEvalError> {
-    let attr = format!(".#legacyPackages.{}", current_system());
-    let mut cmd = command(Tool::Nix)?;
-    cmd.args([
-        "eval",
-        "--json",
-        &attr,
-        "--apply",
-        "lp: { builder = lp.kixConfig.builder or null; version = lp.kixLibrary.version or null; project_root = lp.kixLibrary.projectRoot or null; }",
-        "--extra-experimental-features",
-        "nix-command flakes pipe-operators",
-    ]);
-    for (name, url) in input_overrides {
-        cmd.arg("--override-input").arg(name).arg(url);
-    }
-    match output(cmd.current_dir(flake_path)) {
-        Ok(out) => {
-            let facts: LibraryFacts =
-                serde_json::from_slice(&out).map_err(|e| KixEvalError::Internal {
-                    summary: "could not read the Kix library's settings",
-                    library: true,
-                    detail: format!("the Kix library's settings are not the expected JSON: {e}"),
-                })?;
+    let body = "{ value = { builder = here.kixConfig.builder or null; version = here.kixLibrary.version or null; project_root = here.kixLibrary.projectRoot or null; }; }";
+    match read_outputs::<LibraryFacts>(".", Some(flake_path), input_overrides, body) {
+        Ok(Ok(facts)) => {
             if let Some(root) = &facts.project_root {
                 let _ = PROJECT_ROOT.set(root.clone());
             }
             Ok(facts)
         }
-        Err(e) if e.missing_attribute() => {
-            match system_not_provided(".", "legacyPackages", Some(flake_path), input_overrides) {
-                Some(err) => Err(err),
-                None => Ok(LibraryFacts::default()),
-            }
-        }
-        Err(e) => match system_eval_error(&e.stderr) {
+        Ok(Err(missing)) => match missing.other_systems() {
+            Some(err) => Err(err),
+            None => Ok(LibraryFacts::default()),
+        },
+        Err(KixEvalError::Nix(e)) => match system_eval_error(&e.stderr) {
             Some(err) => Err(err),
             None => Err(e.into()),
         },
+        Err(e) => Err(e),
     }
 }
 
@@ -707,43 +770,6 @@ pub(crate) fn activation_index_attr(cluster_name: &str) -> String {
         current_system(),
         clusters_attr()
     )
-}
-
-/// Explain why the flake has no `activationIndex` for `cluster_name`: the
-/// flake has its outputs for other systems only, the cluster does not
-/// exist, or the cluster comes from a Kix library too old to write the
-/// index.
-fn missing_index(
-    flake_path: &Path,
-    cluster_name: &str,
-    input_overrides: &[(String, String)],
-) -> KixEvalError {
-    if let Some(e) = system_not_provided(".", "legacyPackages", Some(flake_path), input_overrides) {
-        return e;
-    }
-    let attr = format!(".#legacyPackages.{}.{}", current_system(), clusters_attr());
-    let listed = command(Tool::Nix).ok().and_then(|mut cmd| {
-        cmd.args([
-            "eval",
-            &attr,
-            "--apply",
-            "builtins.attrNames",
-            "--json",
-            "--extra-experimental-features",
-            "nix-command flakes pipe-operators",
-        ]);
-        for (name, url) in input_overrides {
-            cmd.arg("--override-input").arg(name).arg(url);
-        }
-        let out = output(cmd.current_dir(flake_path)).ok()?;
-        serde_json::from_slice::<Vec<String>>(&out).ok()
-    });
-    match listed {
-        Some(names) if names.iter().any(|n| n == cluster_name) => KixEvalError::NoActivationIndex {
-            cluster: cluster_name.to_string(),
-        },
-        _ => KixEvalError::not_found(cluster_name),
-    }
 }
 
 /// Map every path in the closure of `root_path` that refers to other paths
@@ -1154,6 +1180,53 @@ mod tests {
         ));
     }
 
+    /// A cluster that stops at a Nix type error reports that error. Nix
+    /// reports an attribute path through such a cluster as an attribute the
+    /// flake does not provide.
+    #[test]
+    fn a_type_error_in_a_cluster_is_reported_as_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let system = current_system();
+        std::fs::write(
+            dir.path().join("flake.nix"),
+            format!(
+                "{{ outputs = _: {{ legacyPackages.{system}.kixClusters.c = builtins.seq (builtins.length 1) {{ activationIndex = \"x\"; }}; }}; }}"
+            ),
+        )
+        .unwrap();
+        let err = eval_activation_index(dir.path(), "c", &[], &|_| {}).unwrap_err();
+        assert!(matches!(err, KixEvalError::Nix(_)), "{err}");
+        assert!(
+            err.to_string()
+                .contains("expected a list but found an integer"),
+            "{err}"
+        );
+    }
+
+    /// A remote flake reference is part of the installable.
+    #[test]
+    fn every_output_of_a_remote_flake_is_an_installable() {
+        assert_eq!(all_outputs("github:org/repo"), "github:org/repo#.");
+        assert_eq!(all_outputs("."), ".#.");
+    }
+
+    #[test]
+    fn an_answer_is_a_value_or_what_is_missing() {
+        assert_eq!(parse_answer::<u8>(br#"{"value":1}"#), Ok(Ok(1)));
+        assert_eq!(
+            parse_answer::<u8>(br#"{"missing":"system","provided":["a"]}"#),
+            Ok(Err(Missing::System {
+                provided: vec!["a".into()]
+            }))
+        );
+        assert_eq!(
+            parse_answer::<u8>(br#"{"missing":"cluster"}"#),
+            Ok(Err(Missing::Cluster))
+        );
+        assert!(parse_answer::<u8>(br#"{"missing":"moon"}"#).is_err());
+        assert!(parse_answer::<u8>(b"{}").is_err());
+    }
+
     /// A flake that provides its outputs for other systems only is reported
     /// as such, naming this system and the systems it has, not as a missing
     /// cluster.
@@ -1198,10 +1271,10 @@ mod tests {
         ));
     }
 
-    /// A cluster from a library that writes no activation index is not
-    /// reported as missing.
+    /// A cluster without an activation index is a bug in the library, not
+    /// a missing cluster.
     #[test]
-    fn a_cluster_without_an_index_names_the_old_library() {
+    fn a_cluster_without_an_index_is_a_library_bug() {
         let dir = tempfile::tempdir().unwrap();
         let system = current_system();
         std::fs::write(
@@ -1211,7 +1284,7 @@ mod tests {
         .unwrap();
         let err = eval_activation_index(dir.path(), "c", &[], &|_| {}).unwrap_err();
         assert!(
-            matches!(err, KixEvalError::NoActivationIndex { .. }),
+            matches!(err, KixEvalError::Internal { library: true, .. }),
             "{err}"
         );
         assert!(matches!(

@@ -356,8 +356,7 @@ pins.
   version: `eval::nix::library_version` serves `pin_library` from it. The builder goes to `project::check_agreement`. For a
   project on a release, the version goes to `policy::check_library`, and a
   mismatch is `KixEvalError::LibraryMismatch`. A development library is
-  never compared. A library that publishes no version is left to
-  `NoActivationIndex` and `HelmMismatch`. It returns the library's
+  never compared. It returns the library's
   `LibraryVersion`, which `eval_activation_index` passes to
   `eval_with_helm` for `HelmMismatch`, so no second evaluation reads it.
 - **Installs** (`kix/src/installs.rs`): `data_dir()` is `$XDG_DATA_HOME/kix`,
@@ -719,8 +718,7 @@ current context carries the argument as its `kix.run/cluster` label
 name; otherwise `kix::eval::eval_cluster_name()` evaluates it, and a flake
 that does not define the attribute or has no `kixClusters` leaves the
 argument. The flake reference goes into the installable
-(`<flake>#legacyPackages...`, `eval::cluster_name_command`), so `--flake
-github:...` works. When the evaluation fails, `Lookup::Mutating` (rollback
+(`<flake>#.`, `eval::nix::read_outputs`), so `--flake github:...` works. When the evaluation fails, `Lookup::Mutating` (rollback
 and gc) is an error naming the attribute and the failure;
 `Lookup::ReadOnly` prints a warning and uses the argument. When gc builds the
 current files (`gc::files_build`), it refuses a build whose `cluster_name`
@@ -744,16 +742,23 @@ triple): `legacyPackages.<system>.kixClusters`,
 `kixClusters.<attr>.activationIndex` (evaluated via `nix eval --raw` into
 Kix's local store). There is no `--system` flag and no probing of other
 systems; `kix.lib.mkFlake` emits all four systems by default, so a flake
-usually has the one Kix asks for. When Nix says the flake "does not provide"
-the attribute, the caller runs one `nix eval <flake>#legacyPackages` with
-`builtins.attrNames`
-(`eval::nix::system_not_provided`). When the current system is absent and
-others exist, the lookup fails with `KixEvalError::SystemNotProvided`, which
-names both and says how to add the system to `mkFlake`'s `systems`. When
-the flake has no such output for any system, `kix list` reports
-`NoKixOutputs`, the cluster lookups and the build keep `ClusterNotFound`,
-and `eval_cluster_name` keeps `Ok(None)`. When the check itself fails, the
-caller keeps that same original meaning. Exit codes do not change.
+usually has the one Kix asks for.
+
+Every lookup goes through `eval::nix::read_outputs`: Nix evaluates the
+whole flake (the installable `<flake>#.`) and an `--apply` function
+(`outputs_fn`) selects the attribute. The function returns `{ value }` or
+`{ missing }`, which names the system, the output, the cluster, or the field
+(`eval::nix::Missing`). Kix never asks Nix to follow an attribute path. From
+Nix 2.35, Nix reports a type error raised while it follows a path as an
+attribute the flake "does not provide", which hid the real error. Inside
+the function, the error is an ordinary evaluation error. When the current
+system is absent and others exist, the lookup fails with
+`KixEvalError::SystemNotProvided`, which names both and says how to add the
+system to `mkFlake`'s `systems`. When the flake has no such output for any
+system, `kix list` reports `NoKixOutputs`, the cluster lookups and the build
+report `ClusterNotFound`, and `eval_cluster_name` returns `Ok(None)`. A
+listed cluster without `activationIndex` is `KixEvalError::Internal`, a bug
+in the library. Exit codes do not change.
 
 ## Cluster binding
 
@@ -1974,8 +1979,8 @@ a record line need regenerating.
 - `store_path.rs`: Nix store paths computed from content (text paths for `builtins.toFile`, source paths for `builtins.path` of a file, executable or not), so a bundle's paths can be checked without a Nix store. `name_of` accepts only names Nix's `checkName` accepts
 - `store.rs`: manages Kix's chroot Nix store root (`bundled_store_root()`: `$KIX_STORE_ROOT`, or `$XDG_CACHE_HOME/kix/store`, or `~/.cache/kix/store` on both Linux and macOS; `store_root()` returns it as `Some` under the `Bundled` runner and `None` under `System`, where every helper leaves `/nix/store` paths unchanged) and translates between logical `/nix/store/...` paths and physical `<store_root>/nix/store/...` paths (`disk_path`, `real_path`, `canonicalize`). Also manages the activation cache at `<cache_dir>/kix/activations/`: `save/load_activation_path()`, `resolve_activation_by_hash()`, `save_activation_path` (registering `<cluster>.root` via `nix-store --add-root`), and `sync_kept_roots` (`<cluster>.kept-<identity-hash>` roots for builds listed under `status.orphansKeptFrom`).
 - `evaluator.rs`: `KixEvaluator` wrapping a `Builder` trait with the file cache. `cached` asks the builder for the flake's fingerprint (`Builder::source_fingerprint`) once before the first lookup and again after an evaluation, and stores the result only when the two agree, so a file that changed during the evaluation leaves nothing in the cache. `new_uncached` has no cache and never asks for the fingerprint
-- `cli_backend.rs`: **production builder.** `LocalBuilder` shells out to the `nix` commands `runtime::tool` gives (the Nix in the Kix runtime, or the machine's under the `nix` builder): `nix eval --json` of the flake's `kixClusters` (`kixClustersNix` under the `nix` builder, chosen by `eval::nix::clusters_attr`) and `kixPackages` for listing clusters, packages, and cluster info (via `eval::nix::eval_with_helm`, which calls `helm::pending` in a loop whenever evaluation hits an unbuilt `kix-helm` chart derivation), and `eval_activation_index` + a stamped `StoreGraph` for cluster evaluation. Benefits from Nix's built-in eval cache.
-- `nix.rs`: every `nix`/`nix-store` command Kix runs (`Tool::Nix` / `Tool::NixStore`, using Kix's local store configured via `<store_root>/etc/nix/nix.conf` and `NIX_CONF_DIR` under `NixRunner::Bundled`, or the machine's `nix` on `PATH` under `NixRunner::System`): `eval_activation_index()` (runs `check_library_builder` once per process to verify `kix.toml` agrees with `legacyPackages.<system>.kixConfig.builder`, then runs `nix eval --raw <flake>#legacyPackages.<system>.<kixClusters|kixClustersNix>.<cluster>.activationIndex`, fulfilling any `kix-helm` derivations along the way via `eval_with_helm`), `flake_revision()` (`nix flake metadata --json`, reporting git `rev` or `dirtyRev`), `flake_fingerprint()` (the `fingerprint` field of the same command, which the eval cache keys on), `closure_graph()`, `path_info()`, `add_gc_root()`, and `version()`. `output()` runs a command and reports a failure with the command, exit status, and stderr. A failed cluster evaluation goes through `failed_evaluation`: an error the Kix library raised with `kix.fail` or `scope.fail` becomes `KixEvalError::Library`, read from its `kix-error/1` line (`library_error.rs`); any other error is Nix's, cut by `shorten_trace` to the frames in the project (under the flake directory or `kixLibrary.projectRoot`) when the place nearest the error is in the project, and to Nix's message alone otherwise
+- `cli_backend.rs`: **production builder.** `LocalBuilder` shells out to the `nix` commands `runtime::tool` gives (the Nix in the Kix runtime, or the machine's under the `nix` builder): `nix eval --json` of the flake's `kixClusters` (`kixClustersNix` under the `nix` builder, chosen by `eval::nix::clusters_attr`) and `kixPackages` for listing clusters, packages, and cluster info (via `eval::nix::eval_with_helm`, which calls `helm::pending` in a loop whenever evaluation hits an unbuilt `kix-helm` chart derivation), and `eval_activation_index` + a stamped `StoreGraph` for cluster evaluation. Each lookup evaluates the whole flake with an `--apply` function (`eval::nix::read_outputs`), so Nix's eval cache cannot serve its value; `KixEvaluator`'s file cache does that instead. A failed lookup goes through `failed_evaluation`, like a failed cluster evaluation.
+- `nix.rs`: every `nix`/`nix-store` command Kix runs (`Tool::Nix` / `Tool::NixStore`, using Kix's local store configured via `<store_root>/etc/nix/nix.conf` and `NIX_CONF_DIR` under `NixRunner::Bundled`, or the machine's `nix` on `PATH` under `NixRunner::System`): `eval_activation_index()` (runs `check_library_builder` once per process to verify `kix.toml` agrees with `legacyPackages.<system>.kixConfig.builder`, then runs `nix eval --raw <flake>#.` with an `--apply` function that selects `legacyPackages.<system>.<kixClusters|kixClustersNix>.<cluster>.activationIndex` (see System resolution), fulfilling any `kix-helm` derivations along the way via `eval_with_helm`), `flake_revision()` (`nix flake metadata --json`, reporting git `rev` or `dirtyRev`), `flake_fingerprint()` (the `fingerprint` field of the same command, which the eval cache keys on), `closure_graph()`, `path_info()`, `add_gc_root()`, and `version()`. `output()` runs a command and reports a failure with the command, exit status, and stderr. A failed cluster evaluation goes through `failed_evaluation`: an error the Kix library raised with `kix.fail` or `scope.fail` becomes `KixEvalError::Library`, read from its `kix-error/1` line (`library_error.rs`); any other error is Nix's, cut by `shorten_trace` to the frames in the project (under the flake directory or `kixLibrary.projectRoot`) when the place nearest the error is in the project, and to Nix's message alone otherwise
 - `library_record.rs`: `LibraryRecord`, the one type for the library's errors and warnings (`id`, `instance`, `package`, `object` (`LibraryObject`: `kind`, `namespace`, `name`), `option`, `dependency`, `clusterOption`, `message`, `fix`; unknown fields skipped), with `describe` for its text. `read_warnings` reads a build's `kix-warnings.json`, and `describe_warnings` is the text every command prints for them.
 - `library_error.rs`: `parse()` reads the `kix-error/1 {json}` line from the final `error:` block of Nix's stderr (the frames above it quote source that contains the marker) into `LibraryErrors` (a list of `LibraryRecord`). Its `Display` renders the errors as `kix/lib/core/error.nix` writes them, without a stack trace, and adds Nix's trace under `-v`. `kix check -o json` carries the errors as the eval row's `findings`
 - `stamp.rs`: `stamp_annotations()`, run by `Build` as it is made, by `Build::deployed_build` on the record's build it returns, and by `kix bundle` on the bundle it reads back to compare with the build (a `CarriedBuild` reader and `CarriedBuild::deployed_build` give unstamped graphs, which `Build` then stamps). It writes `kix.run/*` annotations onto StoreGraph manifests in-place; renames the Record to `<cluster>-<hash12>` so each deploy creates a distinct CR

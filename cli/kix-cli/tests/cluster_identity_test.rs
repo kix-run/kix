@@ -41,21 +41,3 @@ fn a_flake_without_kix_clusters_has_no_name() {
         None
     );
 }
-
-/// A remote flake reference is passed to `nix eval` as part of the
-/// installable, not used as a working directory.
-#[test]
-fn a_remote_flake_reference_is_an_installable() {
-    let cmd = kix::eval::cluster_name_command("github:org/repo", "harbor", &[])
-        .unwrap()
-        .unwrap();
-    assert_eq!(cmd.get_current_dir(), None);
-    let args: Vec<String> = cmd
-        .get_args()
-        .map(|a| a.to_string_lossy().into_owned())
-        .collect();
-    assert!(
-        args[1].starts_with("github:org/repo#legacyPackages."),
-        "{args:?}"
-    );
-}
