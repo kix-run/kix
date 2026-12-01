@@ -91,7 +91,7 @@ Next, the package builds a Deployment that runs nginx and mounts `self.configmap
 Three pieces work together here:
 
 1. **`self.configmap.out.name` via the `self` fixpoint**: `self` refers to the attribute set returned by `build`. Referencing `self.configmap.out.name` in `volumes` ensures the volume reference and the ConfigMap resource name cannot drift apart, and records a dependency from the Deployment to the ConfigMap so ConfigMap changes trigger a Deployment rollout. (When a workload mounts several volumes, you can also use `kix.withMounts [ (kix.mount.configMap self.configmap { mountPath = "/etc/nginx/conf.d"; readOnly = true; }) ]` around the workload attribute set to populate both `volumes` and `volumeMounts` from one declaration.)
-2. **`scope.selectorLabels` and `scope.mkDeployment`**: `scope.mkDeployment` wraps the workload spec into an `apps/v1` Deployment. It requires `spec.selector.matchLabels` (throwing an error if omitted, so you pass `scope.selectorLabels`), copies those labels onto `spec.template.metadata.labels` when pod template labels are not set explicitly, and exposes `self.deployment.out.selector` for downstream Services.
+2. **`scope.selectorLabels` and `scope.mkDeployment`**: `scope.mkDeployment` wraps the workload spec into an `apps/v1` Deployment. It requires `spec.selector.matchLabels` (throwing an error if omitted, so you pass `scope.selectorLabels`), adds those labels to `spec.template.metadata.labels`, and exposes `self.deployment.out.selector` for downstream Services.
 3. **The `|>` pipe operator**: `expr |> scope.mkDeployment` is left-to-right function application, equivalent to `scope.mkDeployment expr`.
 
 :::note[Reference]

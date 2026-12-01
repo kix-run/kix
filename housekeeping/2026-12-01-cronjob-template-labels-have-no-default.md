@@ -1,0 +1,3 @@
+# 2026-12-01 · `kix/lib/scope/builders.nix` · `mkCronJob` refuses a pod template without labels, while every other workload builder supplies a default.
+
+`mkCronJob` fails with "spec.jobTemplate.spec.template.metadata.labels is required" and tells the author to use `scope.selectorLabels`. `mkDeployment`, `mkStatefulSet`, `mkDaemonSet` and `mkJob` put their selector labels under the template labels, so the author writes only labels of their own. A CronJob has no selector, so the builder has nothing to merge, and an author who sets one label of their own gets pods without the instance labels. The builder also does not add `app.kubernetes.io/name` to a CronJob or a Job, as it does for the other three kinds.

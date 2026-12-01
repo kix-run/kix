@@ -580,18 +580,23 @@ in
           # Workload metadata gets the selector labels, overridden by explicit
           # workload labels. A selector that follows upstream (`app`, `name`)
           # lacks `app.kubernetes.io/name`, so it defaults to the instance name.
-          # Pod template labels get the same value unless the author sets it
-          # there. `spec.selector` is left alone because it is immutable once
-          # applied.
+          # `spec.selector` is left alone because it is immutable once applied.
           workloadLabels = {
             "app.kubernetes.io/name" = instanceName;
           }
           // selector
           // (attrs.labels or { });
+          # Pod template labels get the same `app.kubernetes.io/name`, then the
+          # selector labels, then the labels the author sets on the template.
+          # The author's labels add to the selector labels, so a template that
+          # sets one label of its own still matches the selector.
+          # checkSelectorSubset refuses an author label that gives a selector
+          # key another value.
           effectiveTemplateLabels = {
             "app.kubernetes.io/name" = workloadLabels."app.kubernetes.io/name";
           }
-          // (if userSuppliedLabels then templateMeta.labels else selector);
+          // selector
+          // (templateMeta.labels or { });
 
           hostNetwork = templateSpec.hostNetwork or false;
 
@@ -642,7 +647,7 @@ in
             (validators.checkCriticalPriority templateSpec)
             (
               if userSuppliedLabels then
-                validators.checkSelectorSubset selector templateMeta.labels kind
+                validators.checkSelectorSubset selector effectiveTemplateLabels kind
               else
                 null
             )
@@ -748,7 +753,12 @@ in
 
           hostNetwork = templateSpec.hostNetwork or false;
 
-          effectiveTemplateLabels = templateMeta.labels or selector;
+          # Put the selector labels under the template's own labels, as
+          # mkWorkload does. Without `spec.selector` the selector is the
+          # template labels, and the merge changes nothing. The cross-resource
+          # selector check refuses a template label that gives a selector key
+          # another value.
+          effectiveTemplateLabels = selector // (templateMeta.labels or { });
 
           finalSpec =
             removeAttrs rawSpec [
