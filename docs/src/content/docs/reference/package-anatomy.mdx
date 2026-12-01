@@ -595,8 +595,10 @@ Any argument to a `build` function outside the built-in list above requests anot
 - **Optional dependency** (`{ prometheus ? null, ... }:` with `? null`): Bound to the provider's output object if present in the cluster, or `null` if absent.
 
 When a dependency is bound, the argument receives the provider's consumer view:
-- `dep.out`: Full output attribute set (`dep.root.resource.out // dep.root.out`).
+- `dep.out`: Full output attribute set. It is the `out` of the provider's root resource merged with the provider's `root.out`.
 - Top-level convenience fields: every key in `dep.out` is promoted directly onto `dep` (for example, `postgres.fqdn` and `postgres.port`), alongside any top-level part folders from the provider's `build` (such as `dep.crds` and `dep.secrets`) and the view's system keys (`_type`, `_packageInstance`, `root`, `out`, `raw`, and `_meta`). A `root.out` key or part folder that collides with a system key (or a part folder other than `crds` and `secrets` that collides with a `root.out` key) throws an evaluation error.
+- Only part folders appear on `dep`. A single part does not. If the provider's `build` sets `ghcrPull = scope.mkSecret { ... }`, `dep.ghcrPull` does not exist. Put the part in a folder (`secrets.ghcrPull = ...`) to make it `dep.secrets.ghcrPull`, or export the value a consumer needs through `root.out`.
+- `dep.root` is the provider's `PackageInstance` resource, not the provider's `root` attribute set, so `dep.root.resource` does not exist. The provider's own `root` is at `dep.raw.root`.
 - `dep.crds`: Attribute set of CRD resources from the provider's `crds` part folder (unless overridden by `root.out.crds`).
 
 ### Enriching dependencies with `deps.<arg>`
