@@ -1,0 +1,3 @@
+# 2026-12-01 · `kix/lib/scope/builders.nix` · Builders other than the resource builders still show Nix's own error for a wrong argument.
+
+`scope.mkSecret`, `scope.mkSecretRef`, `scope.mkServiceRef`, and `scope.mkWebhookService` name their arguments in the function head. A misspelt argument stops the build with `called with unexpected argument` and a stack trace, with no instance and no fix. A missing required argument does the same on every builder: `scope.mkResource` without `name` fails with `called without required argument 'name'`. `mkResourceFor` in `kix/lib/core/resource.nix` covers only unknown arguments on the builders that end in `mkResource`.

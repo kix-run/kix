@@ -54,6 +54,25 @@ configMap = scope.mkResource {
 
 ### Rules on `extra`
 
+`scope.mkResource` and `scope.mkClusterResource` accept `spec`, `data`, and `stringData` as direct arguments. Put any other top-level manifest field under `extra`. For example, `rules` is a top-level field on a `Role`, so pass `extra.rules`:
+
+```nix
+role = scope.mkResource {
+  apiVersion = "rbac.authorization.k8s.io/v1";
+  kind = "Role";
+  name = "pod-reader";
+  extra.rules = [
+    {
+      apiGroups = [ "" ];
+      resources = [ "pods" ];
+      verbs = [ "get" "list" ];
+    }
+  ];
+};
+```
+
+Use `extra` in the same way for `roleRef` and `subjects` on a `RoleBinding` or `ClusterRoleBinding`, `webhooks` on a webhook configuration, `automountServiceAccountToken` on a `ServiceAccount`, and `value` on a `PriorityClass`. Workload builders accept `extra` too. Passing an unknown argument fails the build with an error that shows the `extra.<field>` form.
+
 `extra` merges top-level fields onto the manifest, subject to strict shadowing checks:
 - `extra` cannot set `apiVersion` or `kind`.
 - `extra.metadata` cannot set `name` or `namespace` (`labels` and `annotations` inside `extra.metadata` merge additively with the top-level `labels` and `annotations` arguments).
@@ -121,7 +140,7 @@ deployment = scope.mkDeployment {
 
 When you call a workload builder, Kix performs the following steps before sealing the resource:
 
-1. **Selector propagation**: On `Deployment`, `StatefulSet`, and `DaemonSet`, `spec.selector.matchLabels` is required and is automatically merged into `spec.template.metadata.labels` when `spec.template.metadata.labels` is omitted. On `Job`, either `spec.selector.matchLabels` or `spec.template.metadata.labels` is required (`spec.template.metadata.labels` defaults to `spec.selector.matchLabels` when omitted); on `CronJob`, `spec.jobTemplate.spec.template.metadata.labels` is required. Both `mkJob` and `mkCronJob` throw an error if neither selector nor pod template labels are provided.
+1. **Selector propagation**: On `Deployment`, `StatefulSet`, and `DaemonSet`, `spec.selector.matchLabels` is required and is automatically merged into `spec.template.metadata.labels`. Custom labels on the pod template (such as `spec.template.metadata.labels.team = "billing"`) are kept alongside the selector labels, while setting a selector key to a different value fails the build. On `Job`, either `spec.selector.matchLabels` or `spec.template.metadata.labels` is required (when `spec.selector.matchLabels` is set, Kix merges it into `spec.template.metadata.labels` the same way). On `CronJob`, `spec.jobTemplate.spec.template.metadata.labels` is required. Omitting these required labels fails the build.
 2. **`serviceAccount` shorthand**: Setting `spec.template.spec.serviceAccount = self.serviceAccount` (passing the `ServiceAccount` resource directly) sets `serviceAccountName = self.serviceAccount.out.name` (creating a deployment dependency) and clears the shorthand key. If that ServiceAccount binds a cloud identity via `kix.cloudIdentity.use`, the builder also adds any required pod labels and a `checksum/cloud-identity` annotation to the pod template (see [`cloudIdentity`](/docs/reference/composition-helpers/#cloudidentity)).
 3. **StatefulSet `headlessService` shorthand**: On `scope.mkStatefulSet`, passing `spec.headlessService = self.headlessSvc` checks that `self.headlessSvc` is a `Service` resource in the same namespace and sets `spec.serviceName = self.headlessSvc.name` (without a string-context dependency, avoiding a cycle with the headless Service's selector). Cluster validation then verifies that `spec.serviceName` matches a headless `Service` (`clusterIP = "None"`) in the same namespace.
 4. **Availability spread and PDB derivation**: For `Deployment` and `StatefulSet` workloads with `replicas > 1` on a cluster with non-empty `cluster.topology.failureDomainKeys` (`cluster.capabilities.multiNode` is not `false`) and without custom `spec.template.spec.topologySpreadConstraints`, Kix injects `topologySpreadConstraints` across the cluster's failure-domain keys (`DoNotSchedule` for the zone key at `"zone"` and for the host key at `"node"`, and `ScheduleAnyway` otherwise) and generates a companion `PodDisruptionBudget` (`maxUnavailable = 1`) unless an existing `PodDisruptionBudget` in the instance already selects the workload's pods. See [Availability levels and derived pod spread](/docs/concepts/availability-levels/).
@@ -133,7 +152,7 @@ When you call a workload builder, Kix performs the following steps before sealin
 
 | Validator | Builders | What it enforces |
 | --- | --- | --- |
-| `checkSelectorSubset` | `mkDeployment`, `mkStatefulSet`, `mkDaemonSet` | When `spec.template.metadata.labels` is explicitly set, every key-value pair in `spec.selector.matchLabels` must be present with the same value in `spec.template.metadata.labels`. |
+| `checkSelectorSubset` | `mkDeployment`, `mkStatefulSet`, `mkDaemonSet` | Any key in both `spec.template.metadata.labels` and `spec.selector.matchLabels` must have the same value. Selector keys omitted from the template are merged in automatically. |
 | `checkNamespacedRefs` | All five | Every `ConfigMap`, `Secret`, `PersistentVolumeClaim`, and `ServiceAccount` mounted or referenced by the pod must carry string context (from `.out` or `kix.untrackedRef`) and belong to the same `metadata.namespace` as the workload (unless reflected via `mkSecretRef { reflect = true; }`). |
 | `checkNamedPorts` | `mkDeployment`, `mkStatefulSet`, `mkDaemonSet` | Any string port name referenced by a container's `livenessProbe`, `readinessProbe`, or `startupProbe` (`httpGet.port`, `tcpSocket.port`, or `grpc.port`) must be declared in that container's `ports` list. |
 | `checkContainerResources` | All five | When a container sets both `requests` and `limits` for `cpu` or `memory`, both quantities must fit in a 64-bit integer and `limits` must be `>= requests`. |

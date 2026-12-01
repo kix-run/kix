@@ -617,12 +617,17 @@ in
         in
         builtins.foldl' (acc: check: builtins.seq check acc) null allChecks;
 
+      # Check that the pod template labels carry every selector label with
+      # the selector's value. The typed workload builders pass the labels
+      # they render, which already include the selector's, so for them only a
+      # differing value can fail. Chart workloads pass the chart's labels as
+      # written, so a missing key can fail too.
       checkSelectorSubset =
-        selector: userTemplateLabels: kind:
+        selector: templateLabels: kind:
         let
-          missingKeys = lib.filter (k: !(userTemplateLabels ? ${k})) (builtins.attrNames selector);
+          missingKeys = lib.filter (k: !(templateLabels ? ${k})) (builtins.attrNames selector);
           mismatchedKeys = lib.filter (
-            k: userTemplateLabels ? ${k} && (toString userTemplateLabels.${k}) != (toString selector.${k})
+            k: templateLabels ? ${k} && (toString templateLabels.${k}) != (toString selector.${k})
           ) (builtins.attrNames selector);
           fmt =
             labels:
@@ -633,7 +638,7 @@ in
             message =
               "${kind} pod labels do not include all labels in spec.selector.matchLabels: "
               + "selector key(s) ${builtins.concatStringsSep ", " missingKeys} are missing from template labels. "
-              + "selector=${fmt selector} templateLabels=${fmt userTemplateLabels}.";
+              + "selector=${fmt selector} templateLabels=${fmt templateLabels}.";
             fix = "Add the missing selector labels to spec.template.metadata.labels. Kubernetes requires every selector label to match the pod template.";
           }
         else if mismatchedKeys != [ ] then
@@ -641,7 +646,8 @@ in
             message =
               "${kind} spec.selector.matchLabels value mismatch on key(s) "
               + "${builtins.concatStringsSep ", " mismatchedKeys}: "
-              + "selector=${fmt selector} templateLabels=${fmt userTemplateLabels}.";
+              + "selector=${fmt selector} templateLabels=${fmt templateLabels}.";
+            fix = "Remove conflicting keys from spec.template.metadata.labels, or set them to match spec.selector.matchLabels. Kubernetes rejects a ${kind} whose selector does not match its pod template.";
           }
         else
           null;
