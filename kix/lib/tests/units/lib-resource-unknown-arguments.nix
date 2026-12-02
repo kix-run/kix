@@ -91,7 +91,7 @@ let
         r.message
         == "${builder} for ${object} does not accept `${argument}`, so Kix rejected this resource."
       && lib.hasInfix "`extra.${argument} = ...;`" r.fix
-      && lib.hasInfix "Resources and `out`" r.fix
+      && lib.hasInfix "Resources and out" r.fix
     )
     || throw "unknown argument refusal of ${builder}: ${builtins.toJSON r}";
 
