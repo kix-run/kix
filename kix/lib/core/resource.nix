@@ -1121,7 +1121,7 @@ rec {
       fail {
         inherit instance;
         message = "${builder} for ${args.kind or "?"} '${args.name or "?"}' does not accept ${quoted}, so Kix rejected this resource.";
-        fix = "Check the spelling of ${quoted} against the arguments on the \"Resources and `out`\" reference page. Put fields of the manifest `spec` under `spec`. Use `extra.${builtins.head unknown} = ...;` only if `${builtins.head unknown}` is a top-level Kubernetes manifest field.";
+        fix = "Check the spelling of ${quoted} against the arguments on the \"Resources and out\" reference page. Put fields of the manifest `spec` under `spec`. Use `extra.${builtins.head unknown} = ...;` only if `${builtins.head unknown}` is a top-level Kubernetes manifest field.";
       };
 
   # Return `null` when every name in `args` is in `accepted`, or fail naming
