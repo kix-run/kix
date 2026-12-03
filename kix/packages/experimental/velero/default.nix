@@ -166,7 +166,7 @@
 # backups that 1.19 wrote, including from a repository that 1.19 created.
 # Upstream documents no way back.
 #
-# root =the server Deployment, waiting for the location.
+# root = the server Deployment, waiting for the location.
 
 {
   scope,
