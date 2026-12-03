@@ -9,9 +9,12 @@ interface Props {
 
 const { src, poster, captions, title, duration } = Astro.props;
 const buttonLabel = duration ? `Watch video (${duration})` : 'Watch video';
+// The analytics name for the video: the folder it sits in under /videos/, the
+// same name the landing page uses for its videos.
+const slug = src.match(/\/videos\/([^/]+)\//)?.[1] ?? title;
 ---
 
-<figure class="kix-video not-content" data-kix-video data-captions={captions}>
+<figure class="kix-video not-content" data-kix-video data-captions={captions} data-video={slug}>
   <div class="kix-video-stage">
     <video
       controls
@@ -130,10 +133,26 @@ const buttonLabel = duration ? `Watch video (${duration})` : 'Watch video';
       void video.play();
     };
 
+    // Counted under the same event names as the landing page's videos, with
+    // place "docs". A play counts once per page view, not on each resume.
+    const props = { video: root.dataset.video ?? '', place: 'docs' };
+    let played = false;
+
     overlay.addEventListener('click', activate);
     video.addEventListener('play', () => {
       overlay.hidden = true;
       video.controls = true;
+      if (!played) {
+        played = true;
+        countEvent('Video Play', props);
+      }
     });
+    video.addEventListener('ended', () => countEvent('Video Complete', props));
+  }
+
+  function countEvent(name: string, props: Record<string, string>) {
+    const plausible = (window as { plausible?: (name: string, options: { props: Record<string, string> }) => void })
+      .plausible;
+    plausible?.(name, { props });
   }
 </script>
