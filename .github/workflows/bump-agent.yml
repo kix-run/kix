@@ -302,7 +302,7 @@ jobs:
           {
             cat "$out/report.md"
             echo
-            jq -r '"Agent cost: $\((.cost // 0) * 100 | round / 100), in \(.turns // "unknown") turns."' "$out/usage.json"
+            jq -r '"Agent cost: $\((.cost // 0) * 100 | round / 100) (\(.turns // "unknown") turns)."' "$out/usage.json"
           } >> "$GITHUB_STEP_SUMMARY"
           outcome=$(tr -d '[:space:]' < "$RUNNER_TEMP/outcome" 2>/dev/null || true)
           case "$outcome" in
@@ -480,39 +480,39 @@ jobs:
           quiet() { sed 's/@/@\xe2\x80\x8b/g'; }
           report=$(quiet < "$RUNNER_TEMP/in/report.md" | head -c 50000)
           sources=$(jq -r '.[] | "- \(.)"' <<<"$SOURCES" | quiet)
-          made="An agent ($MODEL) did this work in [this workflow run]($RUN_URL)."
+          made="An agent ($MODEL) ran in [this workflow run]($RUN_URL)."
           hold=true
           case "$OUTCOME" in
             upgraded)
               title="Update $PACKAGE to $TARGET"
-              intro="This moves \`$PACKAGE\` from \`$PINNED\` to \`$TARGET\` (upstream tag \`$TAG\`)."
-              made+=" The workflow then ran \`scripts/check-bump.sh\` on the change, and it passed. Every changed file is in a place a version bump may touch."
+              intro="This pull request updates \`$PACKAGE\` from \`$PINNED\` to \`$TARGET\` (upstream tag \`$TAG\`)."
+              made+=" The workflow then re-ran \`scripts/check-bump.sh\`, which passed, and confirmed that only files allowed in a version bump changed."
               if [ -n "$sources" ]; then
-                todo="Check where these images now come from. This pull request waits for you, because it changes them:"$'\n\n'"$sources"$'\n\n'"The agent reads upstream's release notes, and anyone can write text there. Confirm that each new source belongs to the upstream project. Then remove the label \`$LABEL\`, and the next daily combined pull request merges this bump. If a source is wrong, close this pull request."
+                todo="Verify the image repositories below. This pull request is on hold with \`$LABEL\` because it adds or changes where an image comes from:"$'\n\n'"$sources"$'\n\n'"Because the agent reads upstream text (such as release notes and issues) that could carry untrusted instructions, confirm that each image repository belongs to the upstream project. If it does, remove the \`$LABEL\` label so the next daily combined pull request includes this update. If one is wrong, close this pull request."
               else
                 hold=false
-                todo="Nothing, unless you want to stop this bump. Once its checks pass, the daily combined pull request picks it up, and merging that one closes this one. The agent lists what it was unsure of under \"For the reviewer\" below. To stop the bump, label this pull request \`$LABEL\` or push a commit to it."
+                todo="Nothing, unless you want to hold this update back. Once the checks on this pull request pass, the daily combined pull request includes it and closes this pull request when merged. Any open questions or untested steps appear under \"For the reviewer\" below. To hold this update back, add the \`$LABEL\` label or push a commit to this branch."
               fi
               ;;
             held)
               title="Held: $PACKAGE stays below $TARGET"
-              intro="\`$PACKAGE\` stays at \`$PINNED\`. The agent chose not to move it to \`$TARGET\` (upstream tag \`$TAG\`)."
-              todo="Read why the agent held back, in its report below. If you agree, close this. If you disagree, start the bump workflow again for this package with other instructions."
+              intro="\`$PACKAGE\` stays at \`$PINNED\`. The agent chose not to upgrade it to \`$TARGET\` (upstream tag \`$TAG\`)."
+              todo="Review the reason in the agent's report below. If you agree, close this issue or pull request. If you want to upgrade anyway, run the \`Bump agent\` workflow again for \`$PACKAGE\` with instructions in \`extra\`."
               ;;
             needs-decision)
               title="Decide: $PACKAGE $TARGET"
-              intro="\`$PACKAGE\` pins \`$PINNED\`, and the bump to \`$TARGET\` (upstream tag \`$TAG\`) stopped at a choice the agent may not make."
-              todo="Choose one of the options in the agent's report below. It gives what each option costs and which one it recommends."
+              intro="\`$PACKAGE\` is at \`$PINNED\`. Upgrading to \`$TARGET\` (upstream tag \`$TAG\`) requires a decision from a maintainer."
+              todo="Choose one of the options under \"Outcome\" in the agent's report below, which lists the trade-offs of each option and a recommendation."
               ;;
             not-ready)
               title="Not ready: $PACKAGE $TARGET"
-              intro="\`$PACKAGE\` pins \`$PINNED\`. It cannot move to \`$TARGET\` (upstream tag \`$TAG\`) yet, because something this release needs is not published."
-              todo="Start the bump workflow again for this package once upstream has published what is missing. The agent's report below says what that is. The check that runs before a bump starts (\`.github/bump/readiness.py\`) did not see the gap, so that check needs a fix for this package."
+              intro="\`$PACKAGE\` is at \`$PINNED\`. It cannot upgrade to \`$TARGET\` (upstream tag \`$TAG\`) yet because upstream has not published everything this release needs."
+              todo="See the agent's report below for what is missing, then run the \`Bump agent\` workflow again for \`$PACKAGE\` once upstream publishes it. Update the pre-bump check (\`.github/bump/readiness.py\`), which did not catch what was missing for this package."
               ;;
             blocked-on-kix)
               title="Blocked on Kix: $PACKAGE $TARGET"
-              intro="\`$PACKAGE\` pins \`$PINNED\`. It cannot move to \`$TARGET\` (upstream tag \`$TAG\`) until Kix itself changes."
-              todo="Change Kix first. The agent's report below and its housekeeping entry say what must change. Then start the bump workflow again for this package."
+              intro="\`$PACKAGE\` is at \`$PINNED\`. It cannot upgrade to \`$TARGET\` (upstream tag \`$TAG\`) until Kix changes."
+              todo="Make the Kix change described in the agent's report below and in its housekeeping entry, then run the \`Bump agent\` workflow again for \`$PACKAGE\`."
               ;;
           esac
           {

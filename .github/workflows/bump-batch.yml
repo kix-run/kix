@@ -163,7 +163,7 @@ jobs:
           name: bump-batch
           path: ${{ runner.temp }}/in
 
-      - name: Hand the bumps that conflict to a person
+      - name: Hold conflicting bumps for review
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
@@ -177,7 +177,7 @@ jobs:
             jq -n --arg body "$2" '{body: $body}' | api "issues/$1/comments"
           }
           while read -r number; do
-            hold "$number" "This bump does not merge on its own, because it conflicts with main or with another bump that merges before it. The conflict is in a file that is not generated. Start the bump workflow again for this package, or resolve the conflict on this branch and merge this pull request yourself."
+            hold "$number" "This pull request is on hold with \`$LABEL\` because it conflicts with \`main\` or with an earlier update in the combined pull request (outside \`cli/kix-cli/tests/snapshots\`). Run the \`Bump agent\` workflow again for this package, or resolve the conflict on this branch and merge this pull request yourself."
           done < <(jq -r '.[].number' "$RUNNER_TEMP/in/conflicts.json")
 
       - name: Move the branch and write the pull request
