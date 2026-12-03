@@ -206,11 +206,11 @@ meta = {
 
 ### `meta.version`
 
-Set `meta.version` to the software version the package deploys by default, such as `"1.30.6"` for nginx 1.30.6. Define the version once in a local `release` variable and reuse it for the default image tag so the two stay in sync. If the upstream image tag starts with `v` (such as `"v1.12.1"`), pass `release` directly to `meta.version`. Kix strips the leading `v` when reading `meta.version`, so `kix list packages`, the `PackageInstance` record, and `compatibleWith` all see `"1.12.1"`, matching `kix.image.version`:
+Set `meta.version` to the software version the package deploys by default, such as `"1.30.6"` for nginx 1.30.6. Define the version once in a local `release` variable and reuse it for the default image tag so the two stay in sync. If the upstream image tag starts with `v` (such as `"v1.13.1"`), pass `release` directly to `meta.version`. Kix strips the leading `v` when reading `meta.version`, so `kix list packages`, the `PackageInstance` record, and `compatibleWith` all see `"1.13.1"`, matching `kix.image.version`:
 
 ```nix
 let
-  release = "v1.12.1";
+  release = "v1.13.1";
 in
 {
   meta = {
@@ -221,7 +221,7 @@ in
   options.image = kix.options.image {
     repository = "quay.io/prometheus/node-exporter";
     tag = release;
-    digest = "sha256:1b4e4438faca4dd7e001dd445d161a4a2091b0fededa84093b3a8dfeae1f1be0";
+    digest = "sha256:011e2d12c5bff759b90804bda642664775d7b4b127bf5148539bb82d3f590bb7";
   };
 
   ...
@@ -595,8 +595,10 @@ Any argument to a `build` function outside the built-in list above requests anot
 - **Optional dependency** (`{ prometheus ? null, ... }:` with `? null`): Bound to the provider's output object if present in the cluster, or `null` if absent.
 
 When a dependency is bound, the argument receives the provider's consumer view:
-- `dep.out`: Full output attribute set (`dep.root.resource.out // dep.root.out`).
+- `dep.out`: Full output attribute set, merging `.out` from the provider's root resource with the provider's `root.out` (`root.out` wins on matching keys).
 - Top-level convenience fields: every key in `dep.out` is promoted directly onto `dep` (for example, `postgres.fqdn` and `postgres.port`), alongside any top-level part folders from the provider's `build` (such as `dep.crds` and `dep.secrets`) and the view's system keys (`_type`, `_packageInstance`, `root`, `out`, `raw`, and `_meta`). A `root.out` key or part folder that collides with a system key (or a part folder other than `crds` and `secrets` that collides with a `root.out` key) throws an evaluation error.
+- Top-level resources vs. part folders: `dep` exposes top-level part folders from `build`, while individual top-level resources stay private to the provider (for example, `ghcrPull = scope.mkSecret { ... }` in `build` is absent from `dep`). To share a resource or value with consumers, group the resource in a folder such as `secrets.ghcrPull = ...` (exposed at `dep.secrets.ghcrPull`) or add the needed value to `root.out`.
+- `dep.root` and `dep.raw`: `dep.root` holds the provider's `PackageInstance` resource (`dep.root.resource` does not exist). `dep.raw` holds the raw attribute set returned by the provider's `build`, including `dep.raw.root`.
 - `dep.crds`: Attribute set of CRD resources from the provider's `crds` part folder (unless overridden by `root.out.crds`).
 
 ### Enriching dependencies with `deps.<arg>`
@@ -658,7 +660,7 @@ See [Dependency contracts](/docs/reference/dependency-contracts/) for the full f
 ### Parts, folders, and conditional `null` entries
 
 Each attribute in a `build` return set is one of the following:
-- **A resource** created by `scope.mkResource`, `scope.mkDeployment`, `scope.mkSecret`, `scope.mkCRD`, or a provider builder.
+- **A resource** created by `scope.mkResource`, `scope.mkDeployment`, `scope.mkSecret`, `scope.mkCRD`, or a provider builder. On `scope.mkResource`, `scope.mkClusterResource`, and the workload builders, `spec`, `data`, and `stringData` are direct arguments; put any other top-level manifest field under `extra`, such as `extra.rules` on a `Role` (see [Rules on `extra`](/docs/reference/resources-and-out/#rules-on-extra)).
 - **`null`**, which Kix filters out automatically. Use `if config.metrics.enabled then scope.mkResource { ... } else null` or `scope.mkOptional config.metrics.enabled (scope.mkResource { ... })` for conditional resources.
 - **A nested folder** (up to 3 levels deep) grouping related resources, such as `rbac = { sa = ...; role = ...; binding = ...; };`. Top-level folders are also exposed on the instance's consumer view.
 - **Known folders (`secrets` and `crds`)**:

@@ -38,7 +38,7 @@ pub mod store;
 pub mod store_graph;
 pub mod store_path;
 
-pub use cli_backend::{LocalBuilder, cluster_name_command, eval_cluster_name};
+pub use cli_backend::{LocalBuilder, eval_cluster_name};
 pub use error::KixEvalError;
 pub use evaluator::{
     Builder, ClusterOutput, ClusterPackageInfo, InstanceInfo, KixEvaluator, PackageInfo,

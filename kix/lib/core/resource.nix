@@ -1101,6 +1101,29 @@ rec {
   ]
   ++ crdSharedArguments;
 
+  # Names of the arguments `mkResource` takes, read from the function itself.
+  mkResourceArguments = builtins.attrNames (builtins.functionArgs mkResource);
+
+  # Call `mkResource` with `args`, or fail naming the arguments in `args`
+  # that it does not take. `builder` is the builder the package called, such
+  # as `scope.mkDeployment`, and `instance` is the `<namespace>/<instance>`
+  # being built. Only the names of `args` are read before the call.
+  mkResourceFor =
+    { builder, instance }:
+    args:
+    let
+      unknown = builtins.attrNames (removeAttrs args mkResourceArguments);
+      quoted = builtins.concatStringsSep ", " (map (n: "`${n}`") unknown);
+    in
+    if unknown == [ ] then
+      mkResource args
+    else
+      fail {
+        inherit instance;
+        message = "${builder} for ${args.kind or "?"} '${args.name or "?"}' does not accept ${quoted}, so Kix rejected this resource.";
+        fix = "Check the spelling of ${quoted} against the arguments on the \"Resources and out\" reference page. Put fields of the manifest `spec` under `spec`. Use `extra.${builtins.head unknown} = ...;` only if `${builtins.head unknown}` is a top-level Kubernetes manifest field.";
+      };
+
   # Return `null` when every name in `args` is in `accepted`, or fail naming
   # the unknown ones. `site` is the builder, such as `scope.mkCRD`, and
   # `declares` names the kind being declared.

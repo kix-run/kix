@@ -1,0 +1,3 @@
+# 2026-11-30 · `clusters/test-valkey.nix` · The test cluster asks for more CPU than one kind node has, and its header leaves out the SOPS key.
+
+On the bump runner's single-node kind cluster, `n8n-worker` stayed Pending with "Insufficient cpu". During the 9.2.1 upgrade deploy it took the CPU that `sentinel-1` freed, so the Sentinel rollout stalled until the worker was scaled to 0. The header's kind recipe names no node count or CPU budget. The deploy also fails its dry run until `SOPS_AGE_KEY_FILE=clusters/dev-secrets/age-key.txt` is set for `dev-secrets/n8n-db.sops.yaml`, and the header does not say so.

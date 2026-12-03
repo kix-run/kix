@@ -43,7 +43,16 @@ export default defineConfig({
   integrations: [
     starlight({
       title: 'Kix',
-      description: 'Nix-evaluated Kubernetes packages and clusters',
+      description:
+        'Kix is a Kubernetes compiler. Compile your whole cluster from one definition. If it compiles, it will deploy safely.',
+      head: [
+        { tag: 'meta', attrs: { property: 'og:image', content: 'https://kix.run/og-image@2x.png' } },
+        { tag: 'meta', attrs: { property: 'og:image:width', content: '2400' } },
+        { tag: 'meta', attrs: { property: 'og:image:height', content: '1260' } },
+        { tag: 'meta', attrs: { property: 'og:image:alt', content: 'Kix is a Kubernetes compiler.' } },
+        { tag: 'meta', attrs: { name: 'twitter:image', content: 'https://kix.run/og-image@2x.png' } },
+        { tag: 'meta', attrs: { name: 'twitter:image:alt', content: 'Kix is a Kubernetes compiler.' } },
+      ],
       // Kix theme: tokens, content, and chrome styles. The design source is
       // the kix-oss-handoff folder (frames mJBvI, o1hudj, z240z).
       customCss: [

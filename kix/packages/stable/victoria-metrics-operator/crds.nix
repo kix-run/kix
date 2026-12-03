@@ -81,15 +81,27 @@ let
   # (`factBehavior.selfScrapes`), so the netpol scrape join opens the paths
   # from the VMAgents that select them. The operator makes a VMServiceScrape
   # named and labelled like the operand's Service (factory/build/vmscrape.go
-  # at operator v0.75.2), scraping the `http` port and, with a
-  # config-reloader sidecar, its port 8435. A VMAgent in daemonSetMode gets
+  # at operator v0.76.0), scraping the `http` port and, with a
+  # config-reloader sidecar, its port. A VMAgent in daemonSetMode gets
   # a VMPodScrape labelled with the pod selector instead. A CR with
   # `disableSelfServiceScrape`, or the operator variable
   # VM_DISABLESELFSERVICESCRAPECREATION, turns them off.
   selfScrapesOff = builtins.any (
     e: e.name == "VM_DISABLESELFSERVICESCRAPECREATION" && isGoTrue (e.value or null)
   ) config.env;
-  configReloaderPort = 8435;
+  # Return the config-reloader's port the way the operator reads it
+  # (configReloaderHTTPPort in factory/build/container.go): the port of
+  # `http.listenAddr` in configReloaderExtraArgs, or 8435 when that is
+  # absent or not a valid port.
+  configReloaderPort =
+    spec:
+    let
+      addr = toString ((spec.configReloaderExtraArgs or { })."http.listenAddr" or "");
+      parts = lib.splitString ":" addr;
+      portStr = lib.last parts;
+      port = if builtins.match "[0-9]{1,5}" portStr != null then lib.toInt portStr else 0;
+    in
+    if builtins.length parts > 1 && port >= 1 && port <= 65535 then port else 8435;
   portOf = port: default: lib.toInt (toString (if port == null then default else port));
   # The labels of an operand's pods and Service, `component` being the
   # app.kubernetes.io/name the operator gives them.
@@ -133,7 +145,7 @@ let
       ports = [
         (portOf (spec.port or null) defaultPort)
       ]
-      ++ lib.optional (configReloader cr) configReloaderPort
+      ++ lib.optional (configReloader cr) (configReloaderPort spec)
       ++ extraPorts spec;
     };
 
@@ -341,7 +353,7 @@ let
   #
   # The operator reconciles operand kinds (VMCluster, VMAgent, ...) itself
   # and always writes updateStatus. On a configuration kind, operator
-  # v0.75.2 writes `operational`, or `failed` when it cannot parse the
+  # v0.76.0 writes `operational`, or `failed` when it cannot parse the
   # object's spec, whether or not a VMAgent, VMAlert, or other consumer
   # selects it. Each consumer's verdict goes to status.conditions instead.
   # Operators before v0.75.0 wrote the field only from a selecting

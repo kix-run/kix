@@ -59,7 +59,8 @@ in
         else
           null;
 
-      scopeMkResource = args: builtins.seq (checkNotRawWorkload args) (sealResource args);
+      scopeMkResource =
+        args: builtins.seq (checkNotRawWorkload args) (sealResource "scope.mkResource" args);
 
       # `holdsData` is a fact about a kind, so it is declared once on the
       # kind's mkCRD or mkCRDRef and reaches each custom resource through mkCR.
@@ -74,7 +75,10 @@ in
         else
           null;
 
+      # Seal `args` for `builder`, the builder the package called, such as
+      # `scope.mkDeployment`.
       sealResource =
+        builder:
         {
           labels ? { },
           ...
@@ -109,6 +113,18 @@ in
                 requires = (args.requires or [ ]) ++ [ identityProvider.root ];
               };
           sealedArgs = args // identityArgs;
+          resourceArgs =
+            removeAttrs sealedArgs [
+              "labels"
+              "_cloudIdentity"
+            ]
+            // {
+              namespace = namespaceResource;
+              inherit clusterDomain;
+              labels = clusterLabels // instanceLabels // labels;
+              factBehavior = behavior;
+              requires = (sealedArgs.requires or [ ]) ++ dnsRequires;
+            };
         in
         builtins.seq (checkNoHoldsData args) (
           builtins.seq (validators.checkResourceName args) (
@@ -117,19 +133,10 @@ in
                 builtins.seq metricsApiWarnings (
                   (
                     let
-                      res = k8s.mkResource (
-                        removeAttrs sealedArgs [
-                          "labels"
-                          "_cloudIdentity"
-                        ]
-                        // {
-                          namespace = namespaceResource;
-                          inherit clusterDomain;
-                          labels = clusterLabels // instanceLabels // labels;
-                          factBehavior = behavior;
-                          requires = (sealedArgs.requires or [ ]) ++ dnsRequires;
-                        }
-                      );
+                      res = k8s.mkResourceFor {
+                        inherit builder;
+                        instance = builtBy;
+                      } resourceArgs;
                     in
                     res
                     // {
@@ -185,16 +192,19 @@ in
           labels ? { },
           ...
         }@args:
+        let
+          resourceArgs = removeAttrs args [ "labels" ] // {
+            namespace = clusterScoped;
+            inherit clusterDomain;
+            labels = clusterLabels // instanceLabels // labels;
+            factBehavior = resolveFactBehavior args;
+          };
+        in
         builtins.seq (checkNoHoldsData args) (
-          k8s.mkResource (
-            removeAttrs args [ "labels" ]
-            // {
-              namespace = clusterScoped;
-              inherit clusterDomain;
-              labels = clusterLabels // instanceLabels // labels;
-              factBehavior = resolveFactBehavior args;
-            }
-          )
+          k8s.mkResourceFor {
+            builder = "scope.mkClusterResource";
+            instance = builtBy;
+          } resourceArgs
         )
         // {
           packageLabels = labels;
@@ -349,6 +359,8 @@ in
           # Credential egress of the pod's cloud identity
           # (`_cloudIdentityEgress`).
           cloudIdentityEgress ? [ ],
+          # Builder the package called, named in errors about its arguments.
+          builder ? builderFor.${workloadKind},
         }:
         let
           # Apply a builder ceiling to this workload only. Keep the package's
@@ -469,7 +481,7 @@ in
           # Preserve dependency order: author requirements, interceptor
           # requirements, then DNS. kix.run/depends-on retains list order, so
           # changing it changes the manifest identity.
-          workload = sealResource (
+          workload = sealResource builder (
             removeAttrs patchedInput [ "_helmNetworkDeps" ]
             // {
               requires = (workloadInput.requires or [ ]) ++ interceptorRequires ++ dnsDeps;
@@ -580,18 +592,23 @@ in
           # Workload metadata gets the selector labels, overridden by explicit
           # workload labels. A selector that follows upstream (`app`, `name`)
           # lacks `app.kubernetes.io/name`, so it defaults to the instance name.
-          # Pod template labels get the same value unless the author sets it
-          # there. `spec.selector` is left alone because it is immutable once
-          # applied.
+          # `spec.selector` is left alone because it is immutable once applied.
           workloadLabels = {
             "app.kubernetes.io/name" = instanceName;
           }
           // selector
           // (attrs.labels or { });
+          # Pod template labels get the same `app.kubernetes.io/name`, then the
+          # selector labels, then the labels the author sets on the template.
+          # The author's labels add to the selector labels, so a template that
+          # sets one label of its own still matches the selector.
+          # checkSelectorSubset refuses an author label that gives a selector
+          # key another value.
           effectiveTemplateLabels = {
             "app.kubernetes.io/name" = workloadLabels."app.kubernetes.io/name";
           }
-          // (if userSuppliedLabels then templateMeta.labels else selector);
+          // selector
+          // (templateMeta.labels or { });
 
           hostNetwork = templateSpec.hostNetwork or false;
 
@@ -642,7 +659,7 @@ in
             (validators.checkCriticalPriority templateSpec)
             (
               if userSuppliedLabels then
-                validators.checkSelectorSubset selector templateMeta.labels kind
+                validators.checkSelectorSubset selector effectiveTemplateLabels kind
               else
                 null
             )
@@ -748,7 +765,12 @@ in
 
           hostNetwork = templateSpec.hostNetwork or false;
 
-          effectiveTemplateLabels = templateMeta.labels or selector;
+          # Put the selector labels under the template's own labels, as
+          # mkWorkload does. Without `spec.selector` the selector is the
+          # template labels, and the merge changes nothing. The cross-resource
+          # selector check refuses a template label that gives a selector key
+          # another value.
+          effectiveTemplateLabels = selector // (templateMeta.labels or { });
 
           finalSpec =
             removeAttrs rawSpec [
@@ -871,6 +893,7 @@ in
                             withWarnings (sealWorkload {
                               inherit workloadInput selector hostNetwork;
                               workloadKind = kind;
+                              builder = "scope.mkHelmWorkload";
                             })
                           )
                         )

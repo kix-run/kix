@@ -1,3 +1,0 @@
-# 2026-11-30 · `.github/workflows/bump-agent.yml` · Installing Claude Code fails with HTTP 403 when many bump runs start together.
-
-The "Install Claude Code" step fetches `github:NixOS/nixpkgs/master` without a token, so it uses GitHub's anonymous rate limit. On 29 Nov 2026 five wave-3 bump runs started alongside ten others and all failed with `HTTP error 403` on `api.github.com/repos/NixOS/nixpkgs/commits/master`. Detect then treats each failed run as needing a person, so the bumps stop until someone reruns them. Passing a token to that fetch, or building Claude Code from the flake's pinned nixpkgs, would avoid it.
