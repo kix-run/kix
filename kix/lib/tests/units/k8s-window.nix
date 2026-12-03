@@ -227,6 +227,13 @@ let
         "1.37"
       ];
     };
+    "experimental/velero" = {
+      warns = [ "1.17" ];
+      accepts = [
+        "1.18"
+        "1.37"
+      ];
+    };
   };
 
   rangeProblems =

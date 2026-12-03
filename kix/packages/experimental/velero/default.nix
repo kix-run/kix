@@ -156,6 +156,16 @@
 # - The namespace gets the `privileged` Pod Security level even with
 #   node-agent off, because `meta` cannot read config.
 #
+# Upgrades: upstream upgrades to 1.19 only from 1.18. The deploy applies the
+# 1.19 CRDs and restarts the server and node-agent once. Velero 1.19 reads
+# the backups, schedules, and kopia repositories that 1.18 left behind, and
+# restores 1.18 backups. It no longer restores backups taken with Restic,
+# and it ignores `config.credentialsFile` on a location. New kopia
+# repositories use the HMAC-SHA256-128 hash, and existing ones keep theirs.
+# To go back, deploy the 1.18 package over this one. Velero 1.18.4 restores
+# backups that 1.19 wrote, including from a repository that 1.19 created.
+# Upstream documents no way back.
+#
 # root = the server Deployment, waiting for the location.
 
 {
@@ -197,13 +207,18 @@ in
     # node-agent and the pods it launches mount hostPath volumes. meta cannot
     # read config, so this holds with node-agent off too.
     podSecurity = "privileged";
+    # The matrix names no version that fails, so the package refuses none.
+    k8s.supported = {
+      minVersion = "1.18";
+      source = "the Velero compatibility matrix in Velero's README at v1.19.0";
+    };
   };
 
   options = {
     image = kix.options.image {
       repository = "docker.io/velero/velero";
       tag = release;
-      digest = "sha256:c89fb5b6d1fd6afd368e0f483e6f5555fd62851a1eada8ac5c72482e674ca17b";
+      digest = "sha256:da94e0de154f837db0ada37ea0c168428943dab2c872efc10481189925de395f";
       description = "Image of the server and node-agent. Its major.minor must match the vendored CRDs.";
     };
 
@@ -213,12 +228,12 @@ in
         default = true;
         description = "Install the AWS object-store plugin, which serves provider `velero.io/aws` (S3 and S3-compatible stores).";
       };
-      # Plugin v1.14 is the line built for Velero 1.18 (the compatibility
+      # Plugin v1.15 is the line built for Velero 1.19 (the compatibility
       # table in velero-plugin-for-aws's README).
       image = kix.options.image {
         repository = "docker.io/velero/velero-plugin-for-aws";
-        tag = "v1.14.4";
-        digest = "sha256:c85a7fa803569e3128c33e4f5766f84ab156c8d171c9f1dd2715581d45ce98fa";
+        tag = "v1.15.0";
+        digest = "sha256:cb8fdbefc54e2d99b124f6611bc8cad31a1e546689dfb2a32c9307339c492750";
         description = "Image of the AWS plugin init container.";
       };
     };
@@ -230,7 +245,7 @@ in
         {
           velero-plugin-for-gcp = {
             repository = "docker.io/velero/velero-plugin-for-gcp";
-            tag = "v1.14.0";
+            tag = "v1.15.0";
           };
         }
       '';
