@@ -314,7 +314,7 @@ repo = "https://github.com/vectordotdev/vector"
 
 [velero]
 packages = ["experimental.velero"]
-repo = "https://github.com/vmware-tanzu/velero"
+repo = "https://github.com/velero-io/velero"
 
 [volsync]
 packages = ["experimental.volsync"]

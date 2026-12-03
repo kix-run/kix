@@ -53,7 +53,7 @@ Choose each record's kind from what a user who upgrades gets. Agents most often 
 
 ## Outcome
 
-Write exactly one of these words to `${OUTCOME}`, and give the same word as the first line of your report:
+Write exactly one of these words to `${OUTCOME}`, and give the same word on the first line under the `### Outcome` heading of your report:
 
 - `upgraded`: the package is at the target, it is tested, and `check-bump` passes. If the upgrade migrates data in a way the old version cannot read, you also tested going back the way the record says: the old image against the migrated data, or a restore of a backup.
 - `held`: you chose not to move, because the target is broken, withdrawn, a pre-release, or has a regression that affects users (say which issue). Commit nothing but housekeeping entries.
@@ -75,10 +75,12 @@ Only `upgraded` opens a normal pull request. Every other outcome goes to a perso
 
 ## Report
 
-Write your report to `${REPORT}`, and also give it as your final reply. Keep it under 80 lines, with these sections:
+Write your report to `${REPORT}`, and also give it as your final reply. The workflow puts it in the description of the pull request or issue it opens, under the heading "The agent's report". Its reader is a maintainer who has not seen your work and wants to know first what they must do. Write for that reader: full sentences, no shortened hashes or names they cannot look up, and nothing addressed to yourself.
 
-1. **Outcome**: first line is the outcome word. Then the version you reached, the BASE hash, and your final commit hash. For `needs-decision`, the options and your recommendation go here.
-2. **Upstream changes**: what you found, what you acted on, and what upstream says about the upgrade path and about going back.
-3. **What you changed**: files with a one-line reason each, each image and whether it moved, and the change record kind with the reason.
-4. **Tests**: each command and its real result. Mark any step you did not run. Paste the final `check-bump` output.
-5. **For the reviewer**: anything a person must decide or check before merging.
+Keep it under 80 lines. Use exactly these `###` headings, in this order:
+
+1. `### Outcome`: the outcome word alone on the first line. Then one or two sentences that say what happened, with the version you reached, the BASE hash, and your final commit hash. For `needs-decision`, the options, what each costs, and your recommendation go here.
+2. `### For the reviewer`: each thing a person must decide or check before merging, as a list. Give each one as a question, then your answer and the reason, then what goes wrong if the answer is no. List what you did not test here too. Write "Nothing to decide or check." when there is nothing.
+3. `### Upstream changes`: what you found, what you acted on, and what upstream says about the upgrade path and about going back.
+4. `### What changed`: files with a one-line reason each, each image and whether its repository, tag, or digest changed, and each change record's kind with the reason.
+5. `### Tests`: each command and its real result. Mark any step you did not run. Paste the final `check-bump` output.
