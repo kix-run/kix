@@ -20,6 +20,10 @@ run-name: Bump ${{ inputs.package }} to ${{ inputs.target }}
 #            opens the pull request. The app has no permission to change
 #            workflow files.
 #
+#   The agent job runs a second agent after the first when the update is
+#   risky. It checks what the first one tells users against upstream's text
+#   and corrects it, so that a risky update needs no person either.
+#
 #   escalate when a run with Haiku or Sonnet fails, starts the workflow
 #            again with Opus.
 #
@@ -84,6 +88,7 @@ env:
   MODEL: ${{ inputs.model }}
   EXTRA: ${{ inputs.extra }}
   MINUTES: ${{ inputs.minutes }}
+  REVIEW_MINUTES: '20'
   BRANCH: bump/${{ inputs.package }}-${{ inputs.target }}
 
 jobs:
@@ -238,15 +243,17 @@ jobs:
             NEWER_NOTE="Upstream has also released ${NEWER// /, }. Those are not the target, because the registry does not have all of their images yet. Do not move to them."
           fi
           export PKG_DIRS CHECK_MORE EXTRA NEWER_NOTE
-          brief=$(<.github/bump/brief.md)
-          for v in PKG_DIRS PKG_DIR1 OLD TARGET TAG GIT_URL EXTRA NEWER_NOTE BRANCH BASE CLUSTER KUBECONFIG REPORT OUTCOME NAME MINUTES CHECK_MORE; do
-            brief=${brief//"\${$v}"/${!v}}
+          for file in brief review; do
+            brief=$(<".github/bump/$file.md")
+            for v in PKG_DIRS PKG_DIR1 OLD TARGET TAG GIT_URL EXTRA NEWER_NOTE BRANCH BASE CLUSTER KUBECONFIG REPORT OUTCOME NAME MINUTES REVIEW_MINUTES CHECK_MORE; do
+              brief=${brief//"\${$v}"/${!v}}
+            done
+            printf '%s\n' "$brief" > "$RUNNER_TEMP/$file.md"
+            # shellcheck disable=SC2016
+            if grep -n '\${[A-Z_0-9]*}' "$RUNNER_TEMP/$file.md"; then
+              echo "::error::$file.md has a placeholder with no value"; exit 1
+            fi
           done
-          printf '%s\n' "$brief" > "$RUNNER_TEMP/brief.md"
-          # shellcheck disable=SC2016
-          if grep -n '\${[A-Z_0-9]*}' "$RUNNER_TEMP/brief.md"; then
-            echo "::error::the brief has a placeholder with no value"; exit 1
-          fi
           echo "KUBECONFIG=$KUBECONFIG" >> "$GITHUB_ENV"
 
       - name: Run the agent
@@ -275,9 +282,33 @@ jobs:
               --output-format stream-json --verbose \
               < "$RUNNER_TEMP/brief.md" > "$RUNNER_TEMP/transcript.jsonl"
           status=$?
-          kill "$refresher"
           echo "Claude Code exited with $status"
           tail -n1 "$RUNNER_TEMP/transcript.jsonl" | jq -r '"cost: $\(.total_cost_usd // "unknown"), turns: \(.num_turns // "unknown")"' || true
+          # The first agent's report has a line that starts "Risk:" and
+          # says "routine" or "risky". An upgrade that does not
+          # say "routine" gets the second agent, which corrects the change
+          # records against upstream's text. It always runs Opus. If it
+          # does not finish, nobody has checked what the update tells
+          # users, so the update goes to a person.
+          if [ "$status" = 0 ] \
+            && [ "$(tr -d '[:space:]' < "$RUNNER_TEMP/outcome" 2>/dev/null)" = upgraded ] \
+            && ! grep -qiE '^Risk: *routine' "$RUNNER_TEMP/report.md"; then
+            echo "The update is risky. Starting the second review."
+            timeout --kill-after=60 "${REVIEW_MINUTES}m" \
+              claude -p --model opus --dangerously-skip-permissions \
+                --output-format stream-json --verbose \
+                < "$RUNNER_TEMP/review.md" > "$RUNNER_TEMP/review-transcript.jsonl"
+            review=$?
+            echo "The second review exited with $review"
+            tail -n1 "$RUNNER_TEMP/review-transcript.jsonl" | jq -r '"cost: $\(.total_cost_usd // "unknown"), turns: \(.num_turns // "unknown")"' || true
+            if [ "$review" != 0 ]; then
+              echo needs-decision > "$RUNNER_TEMP/outcome"
+              # The backticks are literal text.
+              # shellcheck disable=SC2016
+              printf '\n### Second review\n\nThe second review of this risky update did not finish (exit status %s). Nobody has checked the change records against upstream, so the outcome is `needs-decision` and not `upgraded`. Run the workflow again, or check the records by hand.\n' "$review" >> "$RUNNER_TEMP/report.md"
+            fi
+          fi
+          kill "$refresher"
           exit "$status"
 
       - name: Collect the commits and the report
@@ -291,7 +322,9 @@ jobs:
           git format-patch -q "$BASE..HEAD" -o "$out/patches"
           echo "$(git rev-list --count "$BASE..HEAD") commit(s)"
           cp "$RUNNER_TEMP/brief.md" "$out/"
-          [ -f "$RUNNER_TEMP/transcript.jsonl" ] && cp "$RUNNER_TEMP/transcript.jsonl" "$out/"
+          for f in transcript.jsonl review.md review-transcript.jsonl; do
+            [ -f "$RUNNER_TEMP/$f" ] && cp "$RUNNER_TEMP/$f" "$out/"
+          done
           if [ -f "$RUNNER_TEMP/report.md" ]; then
             cp "$RUNNER_TEMP/report.md" "$out/report.md"
           else

@@ -845,7 +845,15 @@ prints `check-bump: PASS` and the upgrade deploy below has run.
   works, and what an operator does to go back.
 - Add a change record. Its text tells the user what changes for them and
   what to do. Choose the kind from what a user who upgrades gets, and name
-  the other kind you considered in the pull request.
+  the other kind you considered in the pull request. When the old version
+  cannot read what the new one writes, the record gives the steps in order:
+  what to check before upgrading, what to back up, what cannot be undone,
+  and how to go back. Give only steps you ran, or that upstream documents
+  for the version users are on. Name objects so that the step holds for an
+  instance with any name. Cover every item in upstream's list of breaking
+  changes that makes a user act or changes where their data goes. In the
+  bump workflow, a second agent checks this text against upstream
+  (`.github/bump/review.md`).
 
 ### Files outside the package
 
@@ -868,7 +876,10 @@ Use the package's test cluster (file list, item 3) and the kind deploy in
    pod status alone.
 2. Write state that exercises what the package stores or manages: data in a
    volume, objects it reconciles, records it keeps. A package with
-   dependents in the repository has one in the test cluster.
+   dependents in the repository has one in the test cluster. When the
+   upgrade crosses a major version or migrates data, write state of the
+   kinds the new version migrates, and use the features upstream says it
+   changes.
 3. Deploy the new version with the same command and no extra flag. The plan
    names the old and the new version.
 4. Check what the software itself reports. A deploy can return before an
