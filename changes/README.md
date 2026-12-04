@@ -82,7 +82,7 @@ An error that rejects a removed or renamed form stays for at least one minor rel
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `remove-in` | string | Minor release (`MAJOR.MINOR`, such as `"0.13"`) that should remove the error check or compatibility code this record added. In an unreleased record it must be later than the next minor release after the version in `cli/Cargo.toml`, so with Kix at 0.11.x the earliest is `"0.13"`. |
+| `remove-in` | string | Minor release (`MAJOR.MINOR`, such as `"0.13"`) that should remove the error check or compatibility code this record added. In an unreleased record, `remove-in` must be later than the next minor release (`"0.13"` or later when `cli/Cargo.toml` is at `0.11.x`). |
 | `removed` | bool | `true` once that error check or compatibility code has been removed. Requires `remove-in`. Set this in the pull request that removes the code. |
 
 `scripts/change-records.py due <version>` lists every record (released or unreleased) with `remove-in` at or before `<version>`'s minor release and without `removed = true`. `check --release <version>` and `release <version>` fail while any record is due. Because `kix-<version>-changes.json` omits `remove-in` and `removed`, they are the only fields a pull request may edit in a released record.
