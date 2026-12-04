@@ -47,6 +47,12 @@
 # and `valkey` as the first unless its `deps` name other instances, and two
 # main instances on one database run every trigger twice.
 #
+# The valkey runs one pod, so it is down while that pod restarts. When n8n
+# cannot reach it for `QUEUE_BULL_REDIS_TIMEOUT_THRESHOLD` milliseconds
+# (10000 by default), the main and worker containers exit and restart once.
+# A valkey upgrade or a node drain does this. To wait longer, raise the
+# variable in `env`.
+#
 # On ingress-nginx the package sets three `ingress.annotations` defaults;
 # setting the same key replaces each one:
 #   proxy-body-size                  the larger of `env.N8N_PAYLOAD_SIZE_MAX`
@@ -663,13 +669,13 @@ in
         };
       in
       builtins.seq (bodyMaxMiB config.env) {
-        # The main instance owns triggers and schedules, and multi-main is an
-        # n8n Enterprise feature, so a second main pod, even during a
-        # rolling update, runs every trigger twice.
         deployment =
           {
             inherit name;
-            availability.max = "none";
+            availability = {
+              max = "none";
+              reason = "The n8n main pod runs triggers and schedules, and multi-main mode requires n8n Enterprise. Without it, a second main pod fires every trigger twice, even during a rolling update.";
+            };
             spec = {
               replicas = 1;
               strategy.type = "Recreate";
