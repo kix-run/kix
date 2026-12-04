@@ -1,6 +1,6 @@
 # 183: Suppress, demote, and promote what Kix reports
 
-**Status:** RFC/Draft. First draft, awaiting the maintainer's decisions (section 4).
+**Status:** Design/Decided 2026-12-04. Ready to build, for 0.12. Build plan: `183a_diagnostic_levels_build_plan.md`.
 **Related:** `176_housekeeping_design_read.md` (section 6, the package author's half), `153_packages_reading_scorecard_policy.md` (a package that reads a rule's level), `80_structured_diagnostics.md` (the record a warning or error is carried in), `archive/60_scorecard_rules_design.md` (the rule and override model in use today), `housekeeping/reviews/2026-12-04.md` (theme 9).
 **Code:** `kix/lib/scorecard.nix`, `kix/lib/rules/`, `kix/lib/core/error.nix`, `kix/lib/eval/validate.nix`, `kix/lib/unsafe.nix`, `kix/lib/modules.nix:819-893`, `cli/kix-cli/src/commands/check.rs`, `scripts/change-records.py`.
 
@@ -18,7 +18,7 @@
 
 Kix prints the same known exceptions on every build. cert-manager's controller has no readiness endpoint upstream. descheduler leaves out a CPU limit because upstream sets none. Nine packages select a headless Service by a literal selector to break an evaluation cycle. Each prints a warning in every cluster, so a new finding is hard to see. Theme 9 of the housekeeping review has 15 open entries on this and has been open for three reviews.
 
-The maintainer asked for more than a fix to those entries: a way for a cluster admin to silence a warning, to turn an error into a warning, and to turn a warning into an error. He assumed every warning and error has a code. Section 2 shows that most do not.
+The maintainer asked for more than a fix to those entries: a way for a cluster admin to silence a warning, to turn an error into a warning, and to turn a warning into an error. He assumed every warning and error has a code. Section 2 shows that most do not. Section 4 records what he decided.
 
 ## 2. Kix as it is
 
@@ -54,7 +54,7 @@ What is missing:
 - Nothing targets one instance, one object, or one container. The narrowest admin target is a namespace.
 - A package cannot say anything about a warning-level rule on its own objects.
 - No override takes a reason.
-- `ruleOverrides` has the type `attrsOf anything` (`modules.nix:869`), so a misspelt or removed rule name is ignored. `housekeeping/2026-11-29-removed-scorecard-rule-overrides-ignored.md` records the case from 0.10.
+- `ruleOverrides` has the type `attrsOf anything` (`modules.nix:869`), so a misspelt field or pattern is ignored. A `byRule` entry for a rule that does not exist is ignored on main today and fails with `[K7580]` once the pending small-fix batch merges (`housekeeping/2026-11-29-removed-scorecard-rule-overrides-ignored.md`).
 - When two patterns in one section match, Kix takes the first in attribute order (`scorecard.nix:121`).
 - Raising a rule to `error` does nothing unless `maxSeverity` is also `error`.
 - The validation checks, library warnings, and library errors have no level setting of any kind.
@@ -119,80 +119,52 @@ Sources are listed in section 9.
 - **Silent off.** A disabled rule that leaves no trace cannot be audited. Checkov's `--skip-check` erases the check from the report, where its inline skip keeps it.
 - **A setting that changes nothing.** golangci-lint's `severity` labels output and never changes the exit status. Kix's `severity = "error"` under the default cap is the same trap.
 - **Exceptions with no reason and no end.** Polaris, Kyverno, and Gatekeeper exemptions take no reason and none detects a stale one, so they become permanent.
-- **Stale detection against several configurations.** TypeScript advises the plain "ignore" where a line fails under one compiler version and passes under another. A Kix package is built with many configs, so the same care applies (Q11).
+- **Stale detection against several configurations.** TypeScript advises the plain "ignore" where a line fails under one compiler version and passes under another. A Kix package is built with many configs, so the same care applies (section 5.2).
 
-## 4. Questions to answer
+## 4. Decisions
 
-Each has options, their cost, and a recommendation.
+The maintainer decided these on 2026-12-04. The first four are his own answers. He took the draft's recommendation for the rest.
 
-**Q1. What may be changed at all?**
-- A. Everything Kix reports. Costs: about 460 errors need a name, and a demoted thrown error has no build to continue with.
-- B. Findings only (section 2.4): scorecard rules, library warnings, and, with limits, guards. Thrown errors stay fixed.
-- Recommend B. It follows what the code can do.
+| # | Decision | Why |
+|---|---|---|
+| D1 | Only advice can be changed: the scorecard rules and the library's warnings. An error raised where Kix cannot produce a value stays an error. The 25 reference checks and the Pod Security check cannot be relaxed in this version. The CLI's own warnings and deploy refusals are out. | It follows what the code can do (section 2.4). A deploy refusal needs a decision at the moment of the deploy. |
+| D2 | A reason is required whenever the result is less strict than the default: an accepted finding, `off`, or a lower level. A stricter setting needs none. | A reviewer needs the reason, and it is written once. |
+| D3 | An accepted finding is not listed by default. One line counts them ("23 findings accepted, 1 rule off"), `-v` lists them, and JSON and SARIF always carry them with who accepted and why. | Silence that can still be audited. |
+| D4 | Both halves ship in 0.12 as one release with one breaking change: the package author's acceptance and the cluster admin's settings. | Kix has few users yet, so one break now costs less than two later. |
+| D5 | Every finding has a dotted name, such as `reliability.hasProbes`. One registry lists every name, its class, and its default level, and a test fails a warning that has no name. Change ids keep their one job. | A name tells the reader what it is. A number would collide with change ids. |
+| D6 | A setting that names an unknown rule fails the build and suggests the nearest name. A renamed rule stays in the registry so that the error can give the new name. | An override that stops working unnoticed is the 0.10 case. |
+| D7 | One level setting with four values: `off`, `info`, `warning`, `error`. | One field is easier to read than `severity` plus `enabled`. |
+| D8 | A level the admin writes is used as written. The cap applies only to a rule's built-in level. | The cap protects a cluster from a new rule in a new Kix. An admin's own choice is not that case. |
+| D9 | A package author accepts a finding on the call that builds the object, naming the rule, the container when the rule is per container, and the reason. For a chart, the entry sits on the `importChart` call, keyed by object. | The statement sits beside the thing it excuses and can read config. |
+| D10 | The admin's explicit setting wins over a package's acceptance. A package may accept a rule whose built-in level is `warning` or `info`. A rule whose built-in level is `error` still needs one of the five registered `meta.unsafe` grants. | A strict cluster must be able to see what packages waved through. |
+| D11 | The admin can target a rule, a package owner, a namespace, an instance, an object, and a container. The most specific entry wins. Two entries of equal reach that disagree are an error. | Today's narrowest target is a namespace, and overlap resolves by attribute order. |
+| D12 | An acceptance that matches no finding is reported as a warning, `scorecard.unusedAcceptance`. There are no expiry dates. | Kix evaluates without a clock. An unused entry is the signal that matters. |
+| D13 | `kix check --fail-on warning` changes the exit status and nothing else. | Levels stay in one checked-in place. The run decides how strict to be. |
 
-**Q2. How is a diagnostic named?**
-- A. Give every one a number, such as `K0412`. Costs: collides with change ids, and a number tells the reader nothing.
-- B. A dotted name per rule, as the scorecard has: `reliability.hasProbes`, `references.serviceSelectsPods` (today "check 4"), `library.noDnsInstance`. Change ids keep their one job. One registry file lists every name, its class (guard or policy), and its default level. A test fails a warning with no name.
-- Recommend B. About 60 names to add: 25 checks and about 33 warnings.
+### 4.1 Three points the draft left open, now settled
 
-**Q3. What happens to a name nobody knows?**
-- A. Ignore it, as today. B. Warn. C. Refuse the build and give the nearest name. A renamed rule stays in the registry as an old name that the error points from.
-- Recommend C. This is the rule Kix already has for removed options, and it closes the 0.10 case.
+**Library warnings do not become scorecard rules. They share the scorecard's names, levels, and report.** A scorecard rule is a function over finished objects. A library warning is raised inside the code that knows the fact, such as "Kix skipped this version check because the dependency reports no version". Rewriting 33 warnings as rules over objects would lose that knowledge or copy it. So a warning keeps its call site and gains a required name in the `library.*` group. Kix resolves its level through the same function as a rule's, and the same summary counts it. There are two sources and one path for names, levels, acceptances, and output. A warning raised to `error` fails the build as a rule's finding does.
 
-**Q4. Which levels exist?**
-- A. Keep `info`, `warning`, `error`, and `enabled = false`.
-- B. `off`, `info`, `warning`, `error` as one setting.
-- Recommend B. One setting per rule is easier to read than two fields.
+**`kix plan` and `kix deploy` do not list scorecard findings.** They show what will change in the cluster. A finding is about the definition, and `kix check` is the command that reports on the definition. A finding at `error` already stops the build before any plan. The two commands keep printing library warnings as today, now with names and without the ones set to `off` or `info`.
 
-**Q5. Does an explicit `error` need `maxSeverity = "error"` too?**
-- A. Yes, as today. An admin who promotes one rule must also lift the cap, which turns every error-level rule on at once.
-- B. No. The cap applies to a rule's built-in level only. A level the admin wrote is used as written.
-- Recommend B. The cap exists so that a new Kix version cannot fail a build with a new rule. An admin's own choice is not that case.
+**The option stays `scorecard`.** The rule definitions, the on switch, and the docs pages already use the name, and one option with every setting is easier to find than two. Library warnings appear in it as `library.*` names. `scorecard.enable = false` still turns the rules off and leaves library warnings at their built-in levels.
 
-**Q6. Where does a package author accept a finding?**
-- A. In `meta`, as a list for the whole package. Cost: far from the object, and it cannot read config.
-- B. On the builder call that makes the object, naming the rule, the container when the rule is per container, and the reason. For a chart, on the `importChart` call, keyed by object. Doc 176 settled on this.
-- C. As an annotation on the object. Cost: it ships to the cluster.
-- Recommend B.
+## 5. The design
 
-**Q7. Is a reason required?**
-- A. Never. B. For every setting. C. Whenever the result is less strict than the default: an accepted finding, `off`, or a lower level. A stricter setting needs none.
-- Recommend C. A reason is cheap to write once and is what a reviewer needs.
+### 5.1 Names and classes
 
-**Q8. Whose word wins: the package's or the cluster's?**
-- A. The package's acceptance is final. Cost: an admin with a strict policy cannot see what packages waved through.
-- B. The admin's explicit setting wins. Order: the admin's entry for that object, then the package's acceptance, then the admin's level for the rule, then the rule's default. An admin can also say "do not honor package acceptances for this rule".
-- Recommend B. It is the `forbid` and `noInlineConfig` pattern. The five `meta.unsafe` grants stay as they are for rules that default to `error`: a package may accept a warning-level rule, and needs a registered grant for an error-level one.
+`kix/lib/rules/registry.nix` lists every name. Each entry has a class and a built-in level.
 
-**Q9. How narrow can the admin's target be?**
-- A. Rule, owner, namespace, as today.
-- B. Add instance, object, and container. One list of entries replaces the three tables. The most specific entry wins, and two entries of equal reach that disagree are an error.
-- Recommend B. Findings need two new fields for it, the object's `kind` and the `container`. Both are additions to the JSON.
+| Group | Source | Class | Can change level | Can be accepted |
+|---|---|---|---|---|
+| `architecture.*`, `security.*`, `reliability.*`, `governance.*` | The 29 scorecard rules, and rules a cluster adds in `scorecard.rules` | Policy | Yes | Yes |
+| `library.*` | The library's warnings, about 33 | Policy | Yes | By the admin, per instance |
+| `scorecard.unusedAcceptance` | An acceptance that matched nothing | Policy | Yes | No |
+| `references.*`, `podSecurity.*` | The 25 validation checks and the Pod Security check | Guard | No | No |
 
-**Q10. What does an accepted finding look like?**
-- A. Gone. B. Listed at `info`. C. Not listed, counted in one line, listed in full with `-v`, and always present in JSON and SARIF with who accepted it and why.
-- Recommend C. A rule that is `off` appears in the same count.
+A guard has a name so that its message, the docs, and JSON agree, and so that moving one to "may be accepted per object" later is a one-line change. A setting that names a guard fails the build and says that the check cannot be changed.
 
-**Q11. What catches a stale acceptance?**
-- A. Nothing. B. An acceptance that matched no finding is itself a finding, `diagnostics.unusedAcceptance`, at `warning`. C. Also an expiry date.
-- Recommend B. Kix evaluates without a clock, so a date would have to be checked by the CLI. Leave C until someone asks.
-- One care: a package's acceptance can match in one cluster and not in another, when the finding depends on config. The acceptance sits on the builder call and can read config, so the author states it under the same condition as the thing it excuses. The test that evaluates every package fails on an unused acceptance, so the author sees it before a user does.
-
-**Q12. May a guard be demoted?** (The 25 validation checks and Pod Security.)
-- A. Never. B. One object may be accepted with a reason. No rule-wide setting. C. Same as policy.
-- Recommend A for the first version, with the class recorded in the registry so that moving one check to B later is a one-line change. The checks already have fact-stating markers (`kix.untrackedRef`, `kix.run/operand-of`) for the real cases.
-
-**Q13. How does CI fail on warnings?**
-- A. Only through the cluster definition. B. Also `kix check --fail-on warning`, which changes the exit status and nothing else.
-- Recommend B. Levels stay in one checked-in place, and the run decides how strict to be.
-
-**Q14. Are the CLI's own warnings and refusals part of this?**
-- A. Yes. B. No. Deploy refusals keep their flags, because each needs a decision at the moment of the deploy.
-- Recommend B. Give CLI warnings names later so that JSON readers can match them.
-
-## 5. The shape this recommends
-
-A package author accepts a finding on the object it concerns:
+### 5.2 What a package author writes
 
 ```nix
 controller = scope.mkDeployment {
@@ -219,13 +191,19 @@ chart = scope.importChart {
 };
 ```
 
-A cluster admin sets levels and accepts findings in the cluster definition:
+`accept` never reaches the manifest, so adding one changes no object. An entry with no `reason`, with an unknown rule, with a guard, or with a rule whose built-in level is `error` fails the build. The last error names the `meta.unsafe` grant to use. The grants keep their syntax and meaning. A finding that a grant covers joins the accepted list with `by = "grant"` and the registry's description as the reason.
+
+A package's acceptance can match in one cluster and not in another when the finding depends on config. The author writes it under the same condition as the thing it excuses. The test that evaluates every package fails on `scorecard.unusedAcceptance`, so the author sees a stale entry before a user does.
+
+### 5.3 What a cluster admin writes
 
 ```nix
-diagnostics = {
+scorecard = {
   levels = {
     "reliability.hasProbes" = "error";
     "governance.hasOwner" = { level = "off"; reason = "One team runs this cluster."; };
+    "security.readOnlyRootfs" = { level = "warning"; honorPackageAcceptances = false; };
+    "library.noDnsInstance" = { level = "off"; reason = "The platform team runs DNS outside Kix."; };
   };
   exceptions = [
     {
@@ -243,31 +221,58 @@ diagnostics = {
       reason = "The controller writes nginx.conf to its root filesystem.";
     }
   ];
-  honorPackageAcceptances."security.readOnlyRootfs" = false;
   maxDefaultLevel = "warning";
 };
 ```
 
-`kix check` prints:
+- `levels.<rule>` sets one rule for the whole cluster. The value is a level, or a set with `level`, `reason`, and `honorPackageAcceptances`. The name is exact.
+- `exceptions` is a list. Each entry names a `rule` (exact, or a prefix pattern that must match at least one rule) and any of `owner`, `namespace`, `instance`, `object`, and `container`. It sets `level`, or `accept = true`. An entry must name at least one target besides the rule.
+- Both options have a declared type, so a misspelt field is an error.
+- `maxDefaultLevel` (default `warning`) caps built-in levels only. It replaces `maxSeverity`.
+
+Kix picks a finding's level in this order, and the first that applies wins:
+
+1. The most specific `exceptions` entry that matches. Reach is ranked container, object, instance, namespace, owner.
+2. The package's `accept`, or a `meta.unsafe` grant, unless `honorPackageAcceptances = false` for the rule.
+3. `levels.<rule>`.
+4. The rule's built-in level, capped at `maxDefaultLevel`.
+
+A reason is required at steps 1 and 3 when the level is lower than the built-in one, and for every acceptance.
+
+### 5.4 What `kix check` prints
 
 ```text
 TOOL       RESULT  DETAILS
-eval       pass    212 manifests evaluated, 1 warning
+eval       pass    212 manifests evaluated
 scorecard  pass    0 errors, 3 warnings, 6 info
 
   warning  reliability.boundedResources  apps/web Deployment/web container 'web': no memory limit
+  warning  library.k8sVersionOutsideWindow  cluster 'prod' sets k8sVersion to 1.36. ...
   ...
-  23 findings accepted (21 by packages, 2 by this cluster), 1 rule off. Run with -v to list them.
+  23 findings accepted (20 by packages, 1 by grant, 2 by this cluster), 1 rule off. Run with -v to list them.
 ```
 
-With `-v`, each accepted finding is listed with its reason:
+With `-v`:
 
 ```text
   accepted  reliability.hasProbes  cert-manager/cert-manager Deployment/cert-manager container 'cert-manager-cainjector'
             by package cert-manager: cainjector v1.21 serves /metrics only, and no health endpoint.
+  off       governance.hasOwner
+            by this cluster: One team runs this cluster.
 ```
 
-`-o json` and `kix-scorecard.json` gain fields and lose none:
+A stale acceptance:
+
+```text
+  warning  scorecard.unusedAcceptance  cert-manager/cert-manager Deployment/cert-manager
+           accepts reliability.hasProbes for container 'cert-manager-cainjector', and that rule reports nothing there. Remove the entry.
+```
+
+`kix check --fail-on warning` exits 1 when any finding at `warning` or above is listed. Accepted findings never count.
+
+### 5.5 What JSON and SARIF carry
+
+`kix check -o json` and `kix-scorecard.json` gain fields and lose none:
 
 ```json
 {
@@ -281,49 +286,43 @@ With `-v`, each accepted finding is listed with its reason:
 }
 ```
 
-The report also gains `rulesOff`, a list of `{ rule, reason }`. In SARIF, an accepted finding carries `suppressions: [{ kind: "inSource" | "external", status: "accepted", justification }]`, with `inSource` for a package and `external` for the cluster. GitHub code scanning does not document that it reads this field, so the SARIF output for it may need to leave accepted findings out.
+`accepted.by` is `package`, `grant`, or `cluster`. `severity` is the level the finding would have without the acceptance. The report gains `rulesOff`, a list of `{ rule, reason }`, and `summary.accepted`. A record in `kix-warnings.json` gains `rule` and `severity`.
 
-A stale acceptance prints as:
+In SARIF, an accepted finding carries `suppressions: [{ kind, status: "accepted", justification }]`, with `kind` `inSource` for a package or a grant and `external` for the cluster. GitHub code scanning does not document that it reads this field. `kix check -o sarif` therefore keeps accepted findings out by default and includes them with `-v`.
 
-```text
-  warning  diagnostics.unusedAcceptance  cert-manager/cert-manager Deployment/cert-manager
-           accepts reliability.hasProbes for container 'cert-manager-cainjector', and that rule reports nothing there. Remove the entry.
-```
+## 6. What an existing cluster must change
 
-## 6. What changes for existing users
+One release, 0.12, carries one breaking change with one change id. The build refuses each old option and names the new one.
 
-Kix is not public yet, so the clean form costs little.
+| Today | In 0.12 |
+|---|---|
+| `scorecard.ruleOverrides.byRule.<r>.severity = "info"` | `scorecard.levels.<r> = { level = "info"; reason = "..."; }` |
+| `scorecard.ruleOverrides.byRule.<r>.severity = "error"` | `scorecard.levels.<r> = "error"`. It now fails the build without raising the cap. |
+| `scorecard.ruleOverrides.byRule.<r>.enabled = false` | `scorecard.levels.<r> = { level = "off"; reason = "..."; }` |
+| `scorecard.ruleOverrides.byNamespace.<ns>.<rule>.severity = s` | `scorecard.exceptions = [ { rule = "<rule>"; namespace = "<ns>"; level = s; reason = "..."; } ]` |
+| `scorecard.ruleOverrides.byOwner.<o>.<rule>.severity = s` | The same entry with `owner = "<o>"` |
+| `scorecard.maxSeverity = "error"` | `scorecard.maxDefaultLevel = "error"` |
+| `scorecard.ruleDefaults.severity` | Unchanged |
+| `scorecard.rules`, `scorecard.enable`, `scorecard.knownAnnotationDomains` | Unchanged |
+| `meta.unsafe` in a package | Unchanged |
+| `kix.scorecard.effectiveSeverity` in a package | Unchanged for callers. It reads the new options. |
 
-| Today | After | Kind of change |
-|---|---|---|
-| `scorecard.ruleOverrides.byRule.<r>.severity` and `.enabled` | `diagnostics.levels.<r>` | `error` record. The build refuses the old option and names the new one. |
-| `ruleOverrides.byNamespace` and `byOwner` | Entries in `diagnostics.exceptions` | Same record |
-| `scorecard.maxSeverity` | `diagnostics.maxDefaultLevel`, applied to built-in levels only (Q5) | Same record. A cluster that set `byRule.<r>.severity = "error"` under the default cap gets a failing build where it had a warning. That is what it wrote. |
-| A misspelt rule name in an override | Build error | `error` record |
-| `scorecard.rules`, `scorecard.enable`, `knownAnnotationDomains` | Unchanged | None |
-| `meta.unsafe` grants | Unchanged | None |
-| `kix.scorecard.effectiveSeverity` (doc 153) | Reads the new options | None for callers |
-| `kix check` text | New summary line. Accepted findings leave the default list. | `changed` record |
-| JSON and SARIF | New fields only | `added` record |
-| Validation check "check 4" in docs | A name in the message and the docs | `changed` record |
-| Library warnings | Each gets a name, printed before the message | `changed` record |
+An override for a rule that does not exist already fails with `[K7580]`. That error moves to `scorecard.levels` and `scorecard.exceptions` and keeps its id.
 
-Not part of this design: the rule fixes that doc 176 lists (graceful shutdown accepting the Kubernetes default, the selector rule accepting the cycle-breaking handle, annotation domains matching by suffix). They remove findings that should never have been reported and can ship first.
+Everything else adds: names in messages, the `accept` argument, the summary line, the new JSON fields, and `--fail-on`.
 
-## 7. Phases
+The rule fixes that doc 176 lists are separate work and can ship at any time: graceful shutdown accepting the Kubernetes default, the selector rule accepting the cycle-breaking handle, and annotation domains matching by suffix. They remove findings that should not be reported at all.
 
-1. **Names.** The registry file, a name on every validation check and library warning, the test that keeps it complete, and the refusal of unknown rule names in today's `ruleOverrides`. No new options.
-2. **Package acceptance.** `accept` on the builders and on `importChart`, the `kind` and `container` fields on findings, the summary line and `-v` listing, the JSON and SARIF fields, and `diagnostics.unusedAcceptance`. Then clear the theme 9 entries package by package. This phase only adds.
-3. **Cluster settings.** The `diagnostics` option replaces `ruleOverrides` and `maxSeverity`, with the change record and the refusal of the old names. Library warnings take levels. `kix check --fail-on`.
-4. **Later, on evidence.** Per-object acceptance for single guards (Q12), names for CLI warnings (Q14), expiry dates (Q11), and a view of which acceptances a pull request adds in `kix diff`.
+## 7. Build plan
 
-Phases 1 and 2 clear the housekeeping theme. Phase 3 is the admin system the maintainer asked for, and it is the only breaking one.
+`183a_diagnostic_levels_build_plan.md` has the four steps: names, the acceptance mechanism, the package sweep, and the admin settings. Only the fourth breaks anything.
 
-## 8. Open points this draft does not settle
+## 8. Left for later, on evidence
 
-- Whether library warnings should run through the scorecard as rules, so that there is one path. This draft only gives them names and levels.
-- Whether scorecard findings should also print in `kix plan` and `kix deploy`. Today only `kix check` lists them.
-- The option name. `diagnostics` is a working name. `scorecard` could keep the options if warnings and checks do not join.
+- Per-object acceptance for single reference checks.
+- Names for the CLI's own warnings, so that JSON readers can match them.
+- Expiry dates on acceptances.
+- A view in `kix diff` of the acceptances a pull request adds.
 
 ## 9. Sources
 
