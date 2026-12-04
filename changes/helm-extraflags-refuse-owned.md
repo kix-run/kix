@@ -3,4 +3,4 @@ kind = "error"
 id = "K5336"
 library = ["scope.helm.importChart", "kix.helmChart"]
 +++
-A chart's `extraFlags` can no longer hold `--values`, `--namespace`, `--include-crds`, `--no-hooks`, or `--kube-version` (or `-f` or `-n`). Kix passes these flags itself, and a second copy changed what `helm template` rendered. Remove the flag and set the matching argument instead: `values`, `namespace`, `includeCrds`, `includeHooks`, or `kubeVersion`.
+Remove `--values` (`-f`), `--namespace` (`-n`), `--include-crds`, `--no-hooks`, and `--kube-version` from `extraFlags` on `scope.helm.importChart` and `kix.helmChart`, and use `values`, `namespace`, `includeCrds`, `includeHooks`, or `kubeVersion` instead. Kix already passes those flags to `helm template` itself, and a duplicate in `extraFlags` previously altered the rendered manifests; Kix now stops the build when `extraFlags` includes any of them.

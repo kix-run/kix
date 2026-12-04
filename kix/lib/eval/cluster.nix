@@ -1191,10 +1191,10 @@ in
           assertion = false;
           id = "K7580";
           clusterOption = "scorecard.ruleOverrides.byRule";
-          message = "scorecard.ruleOverrides.byRule overrides ${
+          message = "scorecard.ruleOverrides.byRule names ${
             builtins.concatStringsSep ", " (map (n: "`${n}`") unknown)
-          }, which scorecard.rules does not define.";
-          fix = "Remove the override, or rename it to the rule that replaced it. CHANGELOG.md names rules that a release removed or merged.";
+          }, which scorecard.rules does not define, so Kix stopped the build.";
+          fix = "Check the rule name's spelling, remove the override, or rename it to the replacement rule in CHANGELOG.md.";
         };
 
       # Fail the build when a stateful package renders a custom resource

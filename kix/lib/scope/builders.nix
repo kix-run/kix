@@ -81,18 +81,18 @@ in
           fail {
             id = "K5421";
             instance = builtBy;
-            message = "${builder} for ${args.kind or "?"} '${args.name or "?"}' sets `${first}`, which ${builder} sets itself.";
+            message = "${builder} for ${args.kind or "?"} '${args.name or "?"}' does not accept `${first}` because ${builder} sets it automatically, so Kix rejected this resource.";
             fix = fixes.${first};
           };
 
       placementFixes = {
-        namespace = "Remove `namespace`. To build in another namespace, call the builder on `scope.forNamespace \"<namespace>\"`.";
-        clusterDomain = "Remove `clusterDomain`. Kix reads it from the cluster's top-level `clusterDomain` option.";
+        namespace = "Remove `namespace` from the builder arguments. To place a resource in another namespace, call the builder on `scope.forNamespace \"<namespace>\"` instead.";
+        clusterDomain = "Remove `clusterDomain` from the builder arguments. Set the top-level `clusterDomain` option in the cluster definition instead.";
       };
 
       workloadKindFixes = builder: {
-        apiVersion = "Remove `apiVersion`. ${builder} sets it.";
-        kind = "Remove `kind`, and call the builder for the kind you want, such as scope.mkStatefulSet.";
+        apiVersion = "Remove `apiVersion` from the builder arguments; ${builder} sets it automatically.";
+        kind = "Remove `kind` from the builder arguments. To build a different workload kind, call its builder (such as `scope.mkStatefulSet`).";
       };
 
       # `holdsData` is a fact about a kind, so it is declared once on the

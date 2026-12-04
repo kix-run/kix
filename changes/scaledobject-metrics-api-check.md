@@ -2,4 +2,4 @@
 kind = "error"
 id = "K4238"
 +++
-A KEDA ScaledObject with a `cpu` or `memory` trigger now gets the same Kubernetes Metrics API (`metrics.k8s.io`) check as a HorizontalPodAutoscaler. KEDA turns those triggers into an HPA that reads resource metrics, and without metrics-server it never scales. The build fails when `cluster.roles.metricsApi.binding = "absent"` and no metrics-server instance is declared, and warns when the binding is unset. Add a `metrics-server` instance, or set `cluster.roles.metricsApi.binding = "exclusive"` when the cluster already runs one.
+Declare a `metrics-server` instance, or set `cluster.roles.metricsApi.binding = "exclusive"` if the cluster already runs one outside Kix, when deploying a KEDA `ScaledObject` with a `cpu` or `memory` trigger. KEDA translates those triggers into a `HorizontalPodAutoscaler` that reads `metrics.k8s.io`, so Kix now runs the same Metrics API check on `ScaledObject` as on `HorizontalPodAutoscaler`: stopping the build when `cluster.roles.metricsApi.binding = "absent"` with no `metrics-server` instance, and warning when `binding` is unset.

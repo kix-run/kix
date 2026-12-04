@@ -51,7 +51,7 @@ scorecard.rules.organization.requiresOwner = {
 | `namespace` | Cluster namespace | `instances`, `resources`, `namespaceName`, `networkPolicyKinds` | `namespace` |
 | `cluster` | Cluster build | `allInstances`, `allResources`, `clusterConfig`, `externalNames`, `derivedResources` (manifests generated at the cluster level outside any package instance, such as default-deny, scrape, and `platformIntents` network policies; omitted from `allResources`) | none (the rule's finding may supply `namespace` and `resource`) |
 
-At the `namespace` and `cluster` levels, the manifests carry no Nix string context, so a rule can key an attribute set by a manifest field such as `metadata.name`. At the `manifest` and `package` levels, strings keep their context, which rules such as `architecture.fqdnWithoutContext` read.
+At the `namespace` and `cluster` levels, Kix strips dependency metadata (Nix string context) from manifest strings, so rules can use fields such as `metadata.name` as attribute set keys. At the `manifest` and `package` levels, manifest strings retain that context so rules such as `architecture.fqdnWithoutContext` can inspect it.
 
 At the `manifest` and `package` levels, `resources` includes all resources shipped for the instance, including derived `PodDisruptionBudget` and network policy objects. Kix resolves a rule's effective severity before calling `appliesTo` or `check`; if a rule is disabled via `ruleOverrides.byRule.<name>.enabled = false`, neither function is called.
 
@@ -216,7 +216,7 @@ scorecard = {
 
 | Section | Key pattern | Supported fields | Applies to levels |
 | --- | --- | --- | --- |
-| `byRule.<fullRuleName>` | Exact `<category>.<ruleName>` (no wildcards). The build fails (`[K7580]`) when `scorecard.rules` defines no rule of that name. | `enabled` (`bool`, default `true`), `severity` | `manifest`, `package`, `namespace`, `cluster` |
+| `byRule.<fullRuleName>` | Exact `<category>.<ruleName>` (no wildcards). Naming a rule not in `scorecard.rules` fails the build (`[K7580]`). | `enabled` (`bool`, default `true`), `severity` | `manifest`, `package`, `namespace`, `cluster` |
 | `byOwner.<ownerPattern>.<rulePattern>` | Exact string, `"*"`, or prefix `"prefix*"` | `severity` | `manifest`, `package` (matches `meta.owner`) |
 | `byNamespace.<nsPattern>.<rulePattern>` | Exact string, `"*"`, or prefix `"prefix*"` | `severity` | `manifest`, `package`, `namespace` |
 

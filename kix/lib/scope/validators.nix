@@ -382,7 +382,7 @@ in
           metricsApiWarnings "HorizontalPodAutoscaler '${args.name or "unknown"}'"
         else if isScaledObject && readsResourceTriggers then
           metricsApiProblems {
-            subject = "ScaledObject '${args.name or "unknown"}' (cpu or memory trigger)";
+            subject = "ScaledObject '${args.name or "unknown"}' with a cpu or memory trigger";
             id = "K4238";
           }
         else

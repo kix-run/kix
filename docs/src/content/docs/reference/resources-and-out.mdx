@@ -73,7 +73,7 @@ role = scope.mkResource {
 
 Use `extra` in the same way for `roleRef` and `subjects` on a `RoleBinding` or `ClusterRoleBinding`, `webhooks` on a webhook configuration, `automountServiceAccountToken` on a `ServiceAccount`, and `value` on a `PriorityClass`. Workload builders accept `extra` too. Passing an unknown argument fails the build with an error that shows the `extra.<field>` form.
 
-A builder also refuses an argument it sets itself. `scope.mkResource` and `scope.mkClusterResource` refuse `namespace` and `clusterDomain`; build in another namespace with `scope.forNamespace` instead. The workload builders refuse `apiVersion` and `kind`; call the builder for the kind you want, such as `scope.mkStatefulSet`.
+Builders also reject arguments they set automatically (`[K5421]`). `scope.mkResource` and `scope.mkClusterResource` reject `namespace` (use `scope.forNamespace "<namespace>"` instead) and `clusterDomain` (set top-level `clusterDomain` on the cluster instead). Workload builders reject `apiVersion` and `kind`; call the builder for the target workload kind instead, such as `scope.mkStatefulSet`.
 
 `extra` merges top-level fields onto the manifest, subject to strict shadowing checks:
 - `extra` cannot set `apiVersion` or `kind`.
@@ -107,7 +107,7 @@ Kix provides five workload builders on `scope`:
 
 Builders that support `availability.max` also accept `availability.reason` to explain why the workload cannot run at a higher level. Kix includes `reason` when it caps the workload's availability or rejects multiple replicas under `max = "none"` (see [`meta.availability`](/docs/reference/package-anatomy/#metaavailability)).
 
-`scope.mkCronJob` puts `scope.selectorLabels` under the pod template's own labels (`spec.jobTemplate.spec.template.metadata.labels`), so the template needs no labels of its own. The CronJob itself gets the same labels.
+`scope.mkCronJob` merges `scope.selectorLabels` into `spec.jobTemplate.spec.template.metadata.labels` by default (explicit pod template labels override matching keys), so you do not need to set pod template labels unless adding custom ones. Kix also copies those pod template labels and `app.kubernetes.io/name` onto the `CronJob`'s own `metadata.labels`.
 
 Use `scope.mkOptional cond resource` (or `if cond then ... else null`) when a workload or resource is enabled conditionally.
 
@@ -267,7 +267,7 @@ Every package receives a `scope` configured for its target `instances.<name>.nam
 | `scope.namespaces` | attrset of resources | Map of all `v1/Namespace` resources in the cluster (keyed by namespace name). |
 | `scope.forNamespace` | `string -> scope` | Returns a child `scope` targeting the given namespace name. Resources built with the child scope automatically depend on its `v1/Namespace` resource. |
 | `scope.forService` | `dep -> scope` | Returns a child `scope` targeting the namespace of an upstream dependency `dep` (reads `dep._meta.namespaceName`, throwing an error if missing). Used when creating resources like `RoleBinding` or `Certificate` that must live in a provider's namespace. |
-| `scope.requireMetricsApi` | `string -> [ warning ]` | Checks that the cluster serves the Kubernetes Metrics API (`metrics.k8s.io`) for `subject` (the feature or option named in the message). Include the returned list in the package's `warnings` function, for example `warnings = { config, ... }: lib.optionals config.autoscaling.enabled (scope.requireMetricsApi "autoscaling.enabled");`. Returns `[ ]` when a package or `cluster.roles.metricsApi.binding` provides `metricsApi`, returns a warning when `cluster.roles.metricsApi.binding` is unset and no package provides `metricsApi`, and stops evaluation when `binding` is `"absent"`. `scope.mkResource` runs this check automatically for `HorizontalPodAutoscaler` resources, and `scope.mkCR` for KEDA `ScaledObject` resources with a `cpu` or `memory` trigger. |
+| `scope.requireMetricsApi` | `string -> [ warning ]` | Checks that the cluster serves the Kubernetes Metrics API (`metrics.k8s.io`) for `subject` (the feature or option named in the message). Include the returned list in the package's `warnings` function, for example `warnings = { config, ... }: lib.optionals config.autoscaling.enabled (scope.requireMetricsApi "autoscaling.enabled");`. Returns `[ ]` when a package or `cluster.roles.metricsApi.binding` provides `metricsApi`, returns a warning when `cluster.roles.metricsApi.binding` is unset and no package provides `metricsApi`, and stops evaluation when `binding` is `"absent"`. `scope.mkResource` and `scope.mkCR` run this check automatically for `HorizontalPodAutoscaler` resources and for KEDA `ScaledObject` resources with a `cpu` or `memory` trigger. |
 | `scope.augmentEdge` | `[ resources ] -> string -> string` | Attaches the ordering and endpoint-fact string context of the `passengers` resource list to the given string value. |
 | `scope.augmentAllEdges` | `[ resources ] -> attrset -> attrset` | Applies `scope.augmentEdge passengers` to every string attribute in `outAttrs` (leaving non-string attributes unchanged). |
 | `scope.forwardEdges` | `dep -> [ resources ] -> attrset` | Re-exports `dep.out` with `passengers`' string context attached to every string value, and merges in any `ServiceRef` markers from `dep.raw`. |

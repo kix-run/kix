@@ -43,7 +43,7 @@ This page is maintained alongside `kix/lib/eval/validate.nix`. The test suites i
 | 23 | At most one `PriorityClass` sets `globalDefault: true`, at most one `StorageClass` carries `storageclass.kubernetes.io/is-default-class: "true"` (or the beta `storageclass.beta.kubernetes.io/is-default-class`), and at most one `IngressClass` carries `ingressclass.kubernetes.io/is-default-class: "true"`. | |
 | 24 | A `Job` does not set `spec.ttlSecondsAfterFinished` (so Kubernetes does not delete finished Jobs behind Kix's back and cause later deploys to re-run them). | `CronJob` `spec.jobTemplate` specs (whose Jobs are created and cleaned up by Kubernetes) |
 | 25 | Every `matchExpressions` entry in `spec.selector` (on a `Deployment`, `StatefulSet`, `DaemonSet`, `Job`, `PodDisruptionBudget`, `ServiceMonitor`, `PodMonitor`, `VMServiceScrape`, or `VMPodScrape`) or `spec.podSelector` (on a `NetworkPolicy`) is an object with a string `key` and `operator` set to `In`, `NotIn`, `Exists`, or `DoesNotExist`. Checks 9, 12, and 14 skip selectors that fail this check so an invalid selector is reported once. | |
-| 26 | At most one autoscaler targets each workload: a `HorizontalPodAutoscaler` and a KEDA `ScaledObject` (which creates its own `HorizontalPodAutoscaler`), or two of either, may not share a `scaleTargetRef`. Failures start with `[K9704]`. | |
+| 26 | At most one `HorizontalPodAutoscaler` or KEDA `ScaledObject` (which creates its own `HorizontalPodAutoscaler` at runtime) targets each workload via `spec.scaleTargetRef`. Failures start with `[K9704]`. | |
 
 Failures from checks 9, 12, 14, and 25 start with `[K1895]`, the change ID for `matchExpressions` validation in the changelog.
 

@@ -369,8 +369,8 @@ rec {
     else
       fail {
         id = "K5336";
-        message = "extraFlags passes ${first}, a helm template flag that Kix passes itself.";
-        fix = "Remove ${first} from extraFlags and set the chart's ${kixOwnedHelmFlags.${first}} argument instead.";
+        message = "extraFlags includes ${first}, which Kix sets on helm template itself, so Kix stopped the build.";
+        fix = "Remove ${first} from extraFlags and configure ${kixOwnedHelmFlags.${first}} instead.";
       };
 
   # Return the spec of a chart render. The placeholder route hands it to
@@ -853,8 +853,8 @@ rec {
                 };
                 movedUnderOut = name: {
                   id = "K5888";
-                  message = "The handle for the chart's CustomResourceDefinition ${crdRes.name} in ${instanceLabel} has no `${name}` at the top. Chart CRD handles now match the ones from scope.mkCRD, with `${name}` under `out`.";
-                  fix = "Use `crds.${crKind}.out.${name}`, or pass the handle to scope.mkCR.";
+                  message = "CustomResourceDefinition handle '${crdRes.name}' in ${instanceLabel} no longer exposes `${name}` at the top level, so Kix stopped the build. Chart CRD handles now put `${name}` under `out`, matching scope.mkCRD.";
+                  fix = "Call `crds.${crKind}.out.${name}`, or pass the CRD handle directly to `scope.mkCR`.";
                 };
               in
               crdRes

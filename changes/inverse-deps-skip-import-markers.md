@@ -1,4 +1,4 @@
 +++
 kind = "fixed"
 +++
-The `kix.run/inverse-deps` annotation on a PackageInstance no longer lists import markers, such as the marker of a `scope.mkServiceRef`. Kix never applies those markers, and an entry such as `PackageInstance/postgres` read like a dependency's PackageInstance. The first deploy after the upgrade applies the changed PackageInstance records again.
+`PackageInstance` resources no longer list build-only reference markers (such as markers from `scope.mkServiceRef` or `scope.mkCRDRef`) in their `kix.run/inverse-deps` annotation. Kix never applies those markers to the cluster, and listing them made `kix.run/inverse-deps` look as if it referenced another `PackageInstance`. No configuration changes are needed; the first deploy after upgrading updates affected `PackageInstance` records in the cluster.
