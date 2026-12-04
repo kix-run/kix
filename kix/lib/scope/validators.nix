@@ -85,6 +85,9 @@ in
           message,
           fix ? null,
           clusterOption ? "cluster.capabilities.${cap}",
+          # The change record of the refusal when this case was not always
+          # refused, or null.
+          id ? null,
         }:
         let
           value = capabilities.${cap} or null;
@@ -92,7 +95,14 @@ in
         if capabilities == { } then
           [ ]
         else if value == false then
-          failHere { inherit message fix clusterOption; }
+          failHere {
+            inherit
+              message
+              fix
+              clusterOption
+              id
+              ;
+          }
         else if value == null then
           [
             {
@@ -391,6 +401,7 @@ in
           hostNamespaces = builtins.filter (f: templateSpec.${f} or false) [
             "hostNetwork"
             "hostPID"
+            "hostIPC"
           ];
           volumes = lst (templateSpec.volumes or [ ]);
           hostPathVols = builtins.filter (v: v ? hostPath) volumes;
@@ -420,11 +431,17 @@ in
               };
         in
         if privileged != [ ] || hostNamespaces != [ ] || hostPathVols != [ ] then
-          checkCapability {
-            cap = "privilegedContainers";
-            message = "Pods in this workload ${broken.what}. This cluster does not allow ${broken.rule} (cluster.capabilities.privilegedContainers = false), so Kix stopped the build.";
-            fix = "${broken.fix}, or deploy this workload to a cluster that allows host access and privileged containers. If your cluster does allow them, set cluster.capabilities.privilegedContainers = true in the cluster definition.";
-          }
+          checkCapability (
+            {
+              cap = "privilegedContainers";
+              message = "Pods in this workload ${broken.what}. This cluster does not allow ${broken.rule} (cluster.capabilities.privilegedContainers = false), so Kix stopped the build.";
+              fix = "${broken.fix}, or deploy this workload to a cluster that allows host access and privileged containers. If your cluster does allow them, set cluster.capabilities.privilegedContainers = true in the cluster definition.";
+            }
+            # A refusal for hostIPC alone names the change record that added it.
+            // lib.optionalAttrs (hostNamespaces == [ "hostIPC" ] && privileged == [ ] && hostPathVols == [ ]) {
+              id = "K2061";
+            }
+          )
         else
           [ ];
 

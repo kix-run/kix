@@ -88,6 +88,12 @@ in
   flavor-gke-autopilot-refusal-names-host-namespace = refusalSays {
     hostNetwork = true;
   } "set hostNetwork = true. This cluster does not allow pods to share a host namespace";
+  flavor-gke-autopilot-refusal-names-host-ipc = refusalSays {
+    hostIPC = true;
+  } "set hostIPC = true. This cluster does not allow pods to share a host namespace";
+  flavor-gke-autopilot-refuses-host-ipc = evalFails (clusterWith {
+    hostIPC = true;
+  });
   flavor-gke-autopilot-refusal-names-host-path = refusalSays {
     volumes = [
       {
