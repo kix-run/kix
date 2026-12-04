@@ -150,7 +150,6 @@ in
         ];
       };
     };
-    requires = [ self.agentCoreClusterRoleBinding ];
   };
 
   agentCoreService =
@@ -295,11 +294,6 @@ in
         ];
       };
     };
-    requires = [
-      self.operatorDiskpoolClusterRoleBinding
-      self.operatorDiskpoolRoleBinding
-    ]
-    ++ lib.optional (self.operatorDiskpoolKeyRoleBinding != null) self.operatorDiskpoolKeyRoleBinding;
   };
 
   # Upstream runs the CSI controller on the host network.
@@ -381,7 +375,6 @@ in
     };
     requires = [
       self.csiDriver
-      self.csiControllerClusterRoleBinding
     ]
     ++ lib.optionals (snapshotController != null) (builtins.attrValues snapshotController.out.crds);
   };

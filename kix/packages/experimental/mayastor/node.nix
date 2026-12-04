@@ -256,7 +256,6 @@ in
         ];
       };
     };
-    requires = lib.optional (self.ioEngineKeyRoleBinding != null) self.ioEngineKeyRoleBinding;
   };
 
   csiNode = scope.mkDaemonSet {
@@ -407,7 +406,6 @@ in
           ];
         };
     };
-    requires = [ self.csiNodeClusterRoleBinding ];
   };
 
   agentHaNode = scope.mkDaemonSet {
