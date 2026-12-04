@@ -169,14 +169,9 @@
 #   server can reach the standby and fail until the client reconnects.
 # - A deploy that changes a ScaledObject can report it ready from the
 #   previous Ready condition: KEDA records no observed generation.
-# - A cpu or memory trigger needs the resource metrics API (metrics.k8s.io).
-#   Kix does not check that the cluster serves it for a ScaledObject.
 # - A scale target without `spec.replicas` counts as one replica: Kix adds
 #   no spread or disruption budget for it and counts one pod against a
 #   ResourceQuota, whatever `minReplicaCount` says.
-# - Kix does not refuse a HorizontalPodAutoscaler and a ScaledObject on the
-#   same target, and KEDA's webhook, which refuses it, may be skipped
-#   (failurePolicy Ignore).
 #
 # root = the operator Deployment.
 

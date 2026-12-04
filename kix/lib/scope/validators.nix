@@ -107,8 +107,10 @@ in
       # Check that the cluster provides `metrics.k8s.io` for `subject`. Fail
       # when the metricsApi role is absent, and return a list holding a
       # warning when it is unset.
-      metricsApiWarnings =
-        subject:
+      # `id` is the change record of the refusal when `subject` was not
+      # always checked, or null.
+      metricsApiProblems =
+        { subject, id }:
         let
           status = roleStatus "metricsApi";
           desc = "instance '${instanceName}': ${subject} requires the Kubernetes Metrics API (metrics.k8s.io), and";
@@ -117,6 +119,7 @@ in
           [ ]
         else if status == "absent" then
           fail {
+            inherit id;
             message =
               desc
               + " nothing in this cluster provides it (cluster.roles.metricsApi.binding = \"absent\" and no metrics-server instance is declared).";
@@ -137,6 +140,13 @@ in
           [ ];
 
       # A package returns the result from its top-level `warnings`.
+      metricsApiWarnings =
+        subject:
+        metricsApiProblems {
+          inherit subject;
+          id = null;
+        };
+
       requireMetricsApi = metricsApiWarnings;
 
       _checkDuplicateNames =
@@ -328,12 +338,24 @@ in
           [ ];
 
       # Check that `metrics.k8s.io` is available when a HorizontalPodAutoscaler
-      # uses CPU defaults or `Resource`/`ContainerResource` metrics.
+      # uses CPU defaults or `Resource`/`ContainerResource` metrics, or when a
+      # KEDA ScaledObject has a `cpu` or `memory` trigger. KEDA turns those
+      # triggers into resource metrics of the HPA it creates.
       checkHorizontalPodAutoscaler =
         args:
         let
           spec = args.spec or (args.extra.spec or { });
           metrics = spec.metrics or [ ];
+          triggers = spec.triggers or [ ];
+          isScaledObject =
+            (args.kind or "") == "ScaledObject" && lib.hasPrefix "keda.sh/" (args.apiVersion or "");
+          readsResourceTriggers = builtins.any (
+            t:
+            builtins.elem (t.type or "") [
+              "cpu"
+              "memory"
+            ]
+          ) (if triggers == null then [ ] else triggers);
           readsResourceMetrics =
             (args.apiVersion or "") == "autoscaling/v1"
             || metrics == [ ]
@@ -348,6 +370,11 @@ in
         in
         if (args.kind or "") == "HorizontalPodAutoscaler" && readsResourceMetrics then
           metricsApiWarnings "HorizontalPodAutoscaler '${args.name or "unknown"}'"
+        else if isScaledObject && readsResourceTriggers then
+          metricsApiProblems {
+            subject = "ScaledObject '${args.name or "unknown"}' (cpu or memory trigger)";
+            id = "K4238";
+          }
         else
           [ ];
 
