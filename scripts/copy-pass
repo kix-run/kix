@@ -76,20 +76,25 @@ copy_files() {
   local literal='"([^"\\]|\\.)*("|\\$)|^\+[^"]*\\$'
   local nix_literal="\"([^\"\\\\]|\\\\.)*\"|''"
   local sentence="[A-Za-z][a-z']* [a-z']+ [a-z']+ [a-z']+"
-  local path added
+  # Each `grep -q` reads a variable, never a pipe. `grep -q` exits at its
+  # first match, so a grep feeding it through a pipe dies of SIGPIPE on a
+  # large diff, and `pipefail` turns the match into a failure.
+  local path added code strings
   while IFS= read -r path; do
     [ -n "$path" ] || continue
     added="$(git diff -U0 "$mb" -- "$path" | grep -E '^\+([^+]|$)' || true)"
     case "$path" in
       *.rs)
-        if grep -vE '^\+[[:space:]]*//|(assert[a-z_]*)!\(|\.expect\(' <<<"$added" |
-          grep -oE "$literal" | grep -qE "$sentence"; then
+        code="$(grep -vE '^\+[[:space:]]*//|(assert[a-z_]*)!\(|\.expect\(' <<<"$added" || true)"
+        strings="$(grep -oE "$literal" <<<"$code" || true)"
+        if grep -qE "$sentence" <<<"$strings"; then
           echo "$path"
         fi
         ;;
       *.nix)
-        if grep -vE '^\+[[:space:]]*#' <<<"$added" | grep -qE "$sentence" &&
-          grep -vE '^\+[[:space:]]*#' <<<"$added" | grep -qE "$nix_literal|throw|warn|trace|message"; then
+        code="$(grep -vE '^\+[[:space:]]*#' <<<"$added" || true)"
+        if grep -qE "$sentence" <<<"$code" &&
+          grep -qE "$nix_literal|throw|warn|trace|message" <<<"$code"; then
           echo "$path"
         fi
         ;;
