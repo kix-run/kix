@@ -14,9 +14,9 @@
 # Upgrades: Vector keeps one file of state, the read position in each log
 # file (`kubernetes_logs/checkpoints.json` under the hostPath data
 # directory), and upstream says nothing about upgrading or going back
-# between releases. In a test, 0.62.0 took over the read positions 0.58.0
+# between releases. In a test, 0.63.0 took over the read positions 0.62.0
 # had written and shipped every line once, with none lost or repeated, and
-# 0.58.0 did the same with the positions 0.62.0 wrote. To go back, deploy
+# 0.62.0 did the same with the positions 0.63.0 wrote. To go back, deploy
 # the previous package version.
 
 { lib, kix }:
