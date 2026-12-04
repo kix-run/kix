@@ -391,15 +391,15 @@ in
       got = failedMessages {
         package = operatorPackage;
         instanceName = "db-operator";
-        config.image.tag = "2.46.0";
+        config.image.tag = "2.47.0";
       };
       fine = failedMessages {
         package = operatorPackage;
         instanceName = "db-operator";
-        config.image.tag = "2.47.3";
+        config.image.tag = "2.48.3";
       };
     in
-    (says ''image.tag "2.46.0" is not a 2.47 release'' got && fine == [ ])
+    (says ''image.tag "2.47.0" is not a 2.48 release'' got && fine == [ ])
     || throw "db-operator image refusal: ${builtins.toJSON { inherit got fine; }}";
 
   # Variables the package owns or refuses fail the build; another variable
