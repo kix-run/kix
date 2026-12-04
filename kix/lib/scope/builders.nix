@@ -1139,6 +1139,7 @@ in
       mkCRDRef = k8s.mkCRDRefHandle {
         mkResource = scopeMkResource;
         inherit instanceName namespaceName;
+        failHere = scopeObj.fail;
       };
 
       mkCR = crd: args: crd.out.mkCR scopeObj args;

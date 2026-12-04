@@ -1380,6 +1380,8 @@ rec {
       instanceName,
       namespaceName,
       site ? "scope.mkCRDRef",
+      # The caller's `fail`, which puts the instance on the error record.
+      failHere ? fail,
     }:
     args@{
       group,
@@ -1411,16 +1413,16 @@ rec {
     }:
     let
       declaration = "${site} in ${namespaceName}/${instanceName}";
-      who = "${site} ${group}/${kind} in ${namespaceName}/${instanceName}";
+      who = "${site} ${group}/${kind}";
       isApiVersion = v: builtins.isString v && builtins.match "[a-z]([-a-z0-9]*[a-z0-9])?" v != null;
       _validatedVersion =
         if version == null then
-          fail {
+          failHere {
             message = "${who}: version is not set. Kix does not install this CRD, so it cannot read the version, and a wrong one fails every apply of this kind.";
             fix = "Set version to the API version the CustomResourceDefinition serves for this kind (for example \"v1\" or \"v1beta1\").";
           }
         else if !(isApiVersion version) then
-          fail "${who}: version ${builtins.toJSON version} is not an API version. Kubernetes API versions are lowercase RFC 1035 labels, such as \"v1\" or \"v1beta1\"."
+          failHere "${who}: version ${builtins.toJSON version} is not an API version. Kubernetes API versions are lowercase RFC 1035 labels, such as \"v1\" or \"v1beta1\"."
         else
           version;
       _validatedServed =
@@ -1429,14 +1431,14 @@ rec {
           invalid = builtins.filter (v: !(isApiVersion v)) listed;
         in
         if !(builtins.isList listed) then
-          fail {
+          failHere {
             message = "${who}: servedVersions is a ${builtins.typeOf listed}.";
             fix = "Set servedVersions to a list of API versions, such as [ \"v1\" \"v1beta1\" ].";
           }
         else if invalid != [ ] then
-          fail "${who}: servedVersions entries ${builtins.toJSON invalid} are not API versions. Kubernetes API versions are lowercase RFC 1035 labels, such as \"v1\" or \"v1beta1\"."
+          failHere "${who}: servedVersions entries ${builtins.toJSON invalid} are not API versions. Kubernetes API versions are lowercase RFC 1035 labels, such as \"v1\" or \"v1beta1\"."
         else if !(builtins.elem _validatedVersion listed) then
-          fail {
+          failHere {
             message = "${who}: servedVersions ${builtins.toJSON listed} does not include version \"${_validatedVersion}\".";
             fix = "Add it, or set version to one of the listed versions.";
           }
@@ -1446,7 +1448,7 @@ rec {
         if crdScope == "Namespaced" || crdScope == "Cluster" then
           crdScope
         else
-          fail {
+          failHere {
             message = "${who}: crdScope is ${builtins.toJSON crdScope}.";
             fix = "Use \"Namespaced\" or \"Cluster\", as the CustomResourceDefinition's spec.scope says.";
           };
