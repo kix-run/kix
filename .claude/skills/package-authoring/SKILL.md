@@ -215,7 +215,7 @@ is a finding from the upstream source, not a default.
 
 Lib: levels and `pick` in `kix/lib/core/availability.nix:17, 59`; `resolve`
 caps at the package ceiling with a warning (`:187-256`); builder ceilings in
-`kix/lib/scope/builders.nix:366-429, 513-560` (`sealWorkload`, `workloadCeilingOf`); the plugin derives spread and
+`kix/lib/scope/builders.nix:396-471, 554-602` (`sealWorkload`, `workloadCeilingOf`); the plugin derives spread and
 PDB from `replicas > 1`, warns on a one-replica root workload at `node` and
 above, and throws on `replicas > 1` under an effective `none`
 (`kix/lib/plugins/availability/module.nix:253-274, 292-328`). `every-package-evaluates`

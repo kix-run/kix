@@ -3,7 +3,7 @@ title: "Validation checks"
 description: "The 26 always-on checks that verify cross-resource references, selectors, and CRD ordering on every build."
 ---
 
-Whenever you compile or deploy a cluster, Kix runs 25 cross-resource validation checks across all rendered manifests to catch wiring mistakes that would otherwise fail in Kubernetes. Because these checks guard against broken references (such as a Service pointing to a missing port, a workload mounting a nonexistent ConfigMap, or a custom resource deployed before its CRD), they are always active and cannot be turned off.
+Whenever you compile or deploy a cluster, Kix runs 26 cross-resource validation checks across all rendered manifests to catch wiring mistakes that would otherwise fail in Kubernetes. Because these checks guard against broken references (such as a Service pointing to a missing port, a workload mounting a nonexistent ConfigMap, or a custom resource deployed before its CRD), they are always active and cannot be turned off.
 
 :::note[Helpful background]
 - [05. Basic graph and deploy loop](/docs/tutorials/05-basic-graph-and-deploy-loop/): see how `kix check` validates a cluster before deployment.
@@ -12,7 +12,7 @@ Whenever you compile or deploy a cluster, Kix runs 25 cross-resource validation 
 - [Labels and Selectors (Kubernetes docs)](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/): review how Kubernetes connects Services, NetworkPolicies, and PodDisruptionBudgets to pods using label selectors.
 :::
 
-This page is maintained alongside `kix/lib/eval/validate.nix`. The test suites in `kix/lib/tests/validate.nix` (checks 1 through 18 and check 25) and `kix/lib/tests/units/lib-reference-checks.nix` (checks 18 through 24) contain passing and failing cases for each check.
+This page is maintained alongside `kix/lib/eval/validate.nix`. The test suites in `kix/lib/tests/validate.nix` (checks 1 through 18 and check 25), `kix/lib/tests/units/lib-reference-checks.nix` (checks 18 through 24), and `kix/lib/tests/units/keda.nix` (check 26) contain passing and failing cases for each check.
 
 ## Checks
 
