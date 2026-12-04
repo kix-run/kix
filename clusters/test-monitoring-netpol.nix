@@ -41,8 +41,8 @@ kix.buildCluster {
       instances.stackgres-system.stackgres-operator.package = packages.experimental.stackgres-operator;
       instances.data.pg = {
         package = packages.experimental.stackgres-cluster;
-        # kind has one node and the pods anti-affine, so a second instance
-        # never schedules.
+        # One instance. A kind cluster runs at availability `none`, where
+        # this is also the package's default.
         config.instances = 1;
       };
     }
