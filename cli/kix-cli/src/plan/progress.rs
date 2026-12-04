@@ -31,7 +31,7 @@ pub fn print(event: PlanEvent<'_>) {
             ));
             rollback_rewrites_everything();
             eprintln!(
-                "  This rollback leaves objects that exist only in {activation} on the cluster and records {activation} for cleanup. To delete them later, run {} on a machine that has {activation}'s build, or run `kix gc --full-scan {cluster}` from any machine.",
+                "  This rollback leaves the objects that only {activation} deployed on the cluster, and records {activation} for cleanup. To delete them later, run {} on a machine that has {activation}'s build, or run `kix gc --full-scan {cluster}` from any machine.",
                 super::kept_orphans_cleanup(cluster)
             );
         }
@@ -45,7 +45,7 @@ pub fn print(event: PlanEvent<'_>) {
             ));
             rollback_rewrites_everything();
             eprintln!(
-                "  Objects that exist only in {activation} are not deleted by this rollback and nothing names {activation} afterwards; run `kix gc --full-scan {cluster}` after the rollback to find and remove them."
+                "  This rollback does not delete the objects that only {activation} deployed, and afterwards no record names {activation}; run `kix gc --full-scan {cluster}` after the rollback to find and remove them."
             );
         }
         PlanEvent::ActiveUnresolved { record, cluster } => {
@@ -56,7 +56,7 @@ pub fn print(event: PlanEvent<'_>) {
             ));
             rollback_rewrites_everything();
             eprintln!(
-                "  This rollback leaves objects that exist only in {current} on the cluster and records {current} for cleanup. To delete them later, run {} on a machine that has {current}'s build, or run `kix gc --full-scan {cluster}` from any machine.",
+                "  This rollback leaves the objects that only {current} deployed on the cluster, and records {current} for cleanup. To delete them later, run {} on a machine that has {current}'s build, or run `kix gc --full-scan {cluster}` from any machine.",
                 super::kept_orphans_cleanup(cluster)
             );
         }
