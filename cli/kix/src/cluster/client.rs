@@ -154,8 +154,26 @@ pub async fn build_client(
     // attempt up to 15 times, so the attempt cap and budget here would no
     // longer bound a request.
     config.default_retry = false;
+    set_user_agent(&mut config);
     let builder = ClientBuilder::try_from(config)?;
     Ok(builder.with_layer(&ResilienceLayer::new(policy)).build())
+}
+
+/// Send `kix/<version>` as the User-Agent, so an API server audit log or
+/// per-client metric can tell Kix's requests apart. A User-Agent already in
+/// the config's headers wins.
+fn set_user_agent(config: &mut Config) {
+    if config
+        .headers
+        .iter()
+        .any(|(name, _)| name == http::header::USER_AGENT)
+    {
+        return;
+    }
+    let agent = format!("kix/{}", crate::version::running().release());
+    if let Ok(value) = http::HeaderValue::from_str(&agent) {
+        config.headers.push((http::header::USER_AGENT, value));
+    }
 }
 
 /// Request counters maintained by the layer, read by its tests.
@@ -669,6 +687,25 @@ mod tests {
             connect_timeout: Duration::from_secs(1),
             preflight: true,
         }
+    }
+
+    #[test]
+    fn user_agent_names_kix_and_its_version() {
+        let mut config = Config::new("https://127.0.0.1:6443".parse().unwrap());
+        set_user_agent(&mut config);
+        let expected = format!("kix/{}", crate::version::running().release());
+        assert_eq!(
+            config.headers,
+            vec![(
+                http::header::USER_AGENT,
+                http::HeaderValue::from_str(&expected).unwrap()
+            )]
+        );
+
+        let custom = http::HeaderValue::from_static("mine/1");
+        config.headers = vec![(http::header::USER_AGENT, custom.clone())];
+        set_user_agent(&mut config);
+        assert_eq!(config.headers, vec![(http::header::USER_AGENT, custom)]);
     }
 
     fn empty_body() -> Box<DynBody> {
