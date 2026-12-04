@@ -269,7 +269,6 @@ in
         args = kix.mergeArgs {
           inherit scope;
           parser = "component-base";
-          id = "K9425";
           args = [
             {
               flags = [ "--policy-config-file=${policyDir}/policy.yaml" ];

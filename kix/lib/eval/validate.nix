@@ -552,13 +552,6 @@ rec {
           [ "${r.kind} ${resourceId r} is missing app.kubernetes.io/managed-by=kix label" ]
       ) resources;
 
-      # Checks 9, 12, 14, and 25 read `matchExpressions`, so a selector that
-      # built before can fail them now. Their failures carry the id of the
-      # change record that tells users what to change, unless a failure
-      # already carries the id of a more specific record.
-      withSelectorRecord =
-        f: { id = labelSelector.recordId; } // (if builtins.isString f then { message = f; } else f);
-
       # --- 9. Selector consistency ---
       # A workload's spec.selector must match its pod template labels,
       # otherwise the workload will never match its pods.
@@ -1101,12 +1094,12 @@ rec {
         ++ serviceNameFailures
         ++ duplicateFailures
         ++ managedByFailures
-        ++ map withSelectorRecord selectorConsistencyFailures
+        ++ selectorConsistencyFailures
         ++ ingressFailures
         ++ uniqueNamespaceFailures
-        ++ map withSelectorRecord networkPolicyFailures
+        ++ networkPolicyFailures
         ++ portNameFailures
-        ++ map withSelectorRecord pdbFailures
+        ++ pdbFailures
         ++ jobEndpointFailures
         ++ rerunFailures
         ++ priorityClassFailures
@@ -1117,7 +1110,7 @@ rec {
         ++ keyFailures
         ++ defaultFailures
         ++ jobTtlFailures
-        ++ map withSelectorRecord selectorProblemFailures;
+        ++ selectorProblemFailures;
     in
     allFailures;
 }

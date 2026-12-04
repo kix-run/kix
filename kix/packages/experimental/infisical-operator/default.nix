@@ -333,7 +333,6 @@ in
         args = kix.mergeArgs {
           inherit scope;
           parser = "go";
-          id = "K4740";
           args = [
             {
               flags = [ "--leader-elect" ];

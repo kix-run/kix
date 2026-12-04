@@ -54,10 +54,6 @@ let
     "require"
     "requireAs"
   ];
-  # The names refused since 0.10 (kix/contracts/moved.nix) sit beside a
-  # contract's parts until they are removed.
-  moved = import ../../../contracts/moved.nix { inherit lib; };
-  partsOf = name: contract: removeAttrs contract (builtins.attrNames (moved name));
 in
 {
   # Stable entries are read at the top and under `stable`, and an
@@ -115,13 +111,13 @@ in
   # Every contract file returns the parts `mkContract` builds and no others.
   levels-contract-shape =
     let
-      wrong = lib.filterAttrs (
-        name: contract: builtins.attrNames (partsOf name contract) != contractKeys
-      ) (contracts.stable // entries contracts.experimental);
+      wrong = lib.filterAttrs (_: contract: builtins.attrNames contract != contractKeys) (
+        contracts.stable // entries contracts.experimental
+      );
     in
     wrong == { }
     || throw "contracts with other parts than ${builtins.toJSON contractKeys}: ${
-      builtins.toJSON (lib.mapAttrs (name: c: builtins.attrNames (partsOf name c)) wrong)
+      builtins.toJSON (lib.mapAttrs (_: builtins.attrNames) wrong)
     }";
 
   # A stable package breaks only in a minor release, so it reads no
@@ -152,11 +148,6 @@ in
     in
     readers == { }
     || throw "stable packages that read kix.contracts.experimental or an experimental package's files: ${builtins.toJSON (builtins.attrNames readers)}. Move the package to kix/packages/experimental, or move what it reads to the stable level.";
-
-  # A helper's old name is refused, and its new name works.
-  levels-moved-helper-is-refused =
-    (fails contracts.redis.usesSentinel && builtins.isFunction contracts.redis.helpers.usesSentinel)
-    || throw "contracts: redis.usesSentinel evaluated";
 
   # `packages.stable.<name>` for an experimental package fails when an
   # instance uses it, and `availablePackages = packages` works.
