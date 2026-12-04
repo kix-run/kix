@@ -62,16 +62,7 @@ compose
   contracts = import ../../contracts { inherit lib; };
   # Stop evaluation with an error for a person to fix (`core/error.nix`).
   inherit (errors) fail;
-  options = compose.options // {
-    oidc = errors.fail {
-      id = "K0106";
-      message = "kix.options.oidc moved to kix.contracts.oidc.options.";
-    };
-    mail = errors.fail {
-      id = "K0106";
-      message = "kix.options.mail moved to kix.contracts.smtp.options.";
-    };
-  };
+  inherit (compose) options;
   # The version of this Kix library, such as "0.10.0-rc.8", or null. A
   # package shared by clusters on different Kix versions branches on it.
   version = import ../library-version.nix;

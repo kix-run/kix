@@ -11,5 +11,8 @@
       }
     ]
   },
-  "image": "kindest/node:v1.36.4"
+  "image": "kindest/node:v1.36.4",
+  "env": {
+    "SOPS_AGE_KEY_FILE": "clusters/dev-secrets/age-key.txt"
+  }
 }
