@@ -1900,6 +1900,30 @@ let
       }
     ]);
 
+    # An override for a rule the scorecard does not define, such as one a
+    # release removed, fails the build instead of doing nothing.
+    t27i-scorecard-override-for-unknown-rule-throws =
+      evalFails (mkCluster [
+        baseInstances
+        {
+          scorecard = {
+            enable = true;
+            rules.cat.r = _validScorecardRule;
+            ruleOverrides.byRule."reliability.hasResourceLimits".enabled = false;
+          };
+        }
+      ])
+      && !(evalFails (mkCluster [
+        baseInstances
+        {
+          scorecard = {
+            enable = true;
+            rules.cat.r = _validScorecardRule;
+            ruleOverrides.byRule."cat.r".enabled = false;
+          };
+        }
+      ]));
+
     # The unsafe vocabulary is closed: a typo'd grant fails the cluster
     # even though the package never builds a PVC (mkCmPackage builds none).
     t27-unknown-unsafe-grant-throws = evalFails (mkCluster [

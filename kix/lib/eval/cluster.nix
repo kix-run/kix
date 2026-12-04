@@ -1177,6 +1177,26 @@ in
           message = "kix: ${message}";
         }) (builtins.concatMap ofNamespace realNsNames);
 
+      # Fail the build when `scorecard.ruleOverrides.byRule` names a rule
+      # that `scorecard.rules` does not define, such as a rule a release
+      # removed. Such an override would otherwise stop working unnoticed.
+      scorecardOverrideAssertions =
+        let
+          known = map (r: r.name) (scorecard.flattenRules (scorecardConfig.rules or { }));
+          unknown = builtins.filter (n: !(builtins.elem n known)) (
+            builtins.attrNames (scorecardConfig.ruleOverrides.byRule or { })
+          );
+        in
+        lib.optional (scorecardEnabled && unknown != [ ]) {
+          assertion = false;
+          id = "K7580";
+          clusterOption = "scorecard.ruleOverrides.byRule";
+          message = "scorecard.ruleOverrides.byRule overrides ${
+            builtins.concatStringsSep ", " (map (n: "`${n}`") unknown)
+          }, which scorecard.rules does not define.";
+          fix = "Remove the override, or rename it to the rule that replaced it. CHANGELOG.md names rules that a release removed or merged.";
+        };
+
       # Fail the build when a stateful package renders a custom resource
       # whose kind does not declare `holdsData`. Deploy reads the resulting
       # `kix.run/holds-data` mark to decide which removals are data
@@ -1391,6 +1411,7 @@ in
           ++ sharedClusterObjectAssertions
           ++ podSecurityAssertions
           ++ quotaAssertions
+          ++ scorecardOverrideAssertions
           ++ holdsDataAssertions
           ++ crossResourceAssertions
           ++ (if consumerSide == null then [ ] else consumerSide.assertionsFor rawManifestList);
