@@ -18,6 +18,12 @@ pub struct LibraryRecord {
     /// The change record id, such as `K0001`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    /// The name of the finding, such as `library.noDnsInstance` or
+    /// `references.serviceAccount`. Every warning has one. An error has one
+    /// when a named check raised it. Absent in a record from a Kix library
+    /// older than 0.12.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule: Option<String>,
     /// The instance it is about, as `<namespace>/<name>`. Absent for the
     /// whole cluster.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -90,6 +96,7 @@ impl LibraryRecord {
     pub fn printable(self) -> LibraryRecord {
         let LibraryRecord {
             id,
+            rule,
             instance,
             package,
             object,
@@ -102,6 +109,7 @@ impl LibraryRecord {
         let clean = |s: Option<String>| s.as_deref().map(printable_lines);
         LibraryRecord {
             id: clean(id),
+            rule: clean(rule),
             instance: clean(instance),
             package: clean(package),
             object: object.map(
@@ -123,12 +131,15 @@ impl LibraryRecord {
         }
     }
 
-    /// Return the first line: the id, the instance and package, and the
-    /// first line of the message.
+    /// Return the first line: the id, the name of the finding, the instance
+    /// and package, and the first line of the message.
     fn headline(&self) -> String {
         let mut out = String::new();
         if let Some(id) = &self.id {
             out.push_str(&format!("[{id}] "));
+        }
+        if let Some(rule) = &self.rule {
+            out.push_str(&format!("{rule}: "));
         }
         match (&self.instance, &self.package) {
             (Some(i), Some(p)) => out.push_str(&format!("{i} ({p}): ")),
@@ -244,6 +255,41 @@ mod tests {
              Option: replicas\n    Fix: Leave it out.\n  cluster"
         );
         assert_eq!(describe_warnings(&[]), "");
+    }
+
+    /// A record shows its `rule` before the instance and the message, and
+    /// after the id. A record without one, as an older Kix library writes,
+    /// reads and shows as before.
+    #[test]
+    fn a_record_shows_its_rule_before_the_message() {
+        let named = warning(serde_json::json!({
+            "rule": "library.noDnsInstance",
+            "message": "cluster 'c' has no DNS instance.",
+            "fix": "Add one.",
+        }));
+        assert_eq!(named.rule.as_deref(), Some("library.noDnsInstance"));
+        assert_eq!(
+            named.describe("  "),
+            "library.noDnsInstance: cluster 'c' has no DNS instance.\n  Fix: Add one."
+        );
+        let error = warning(serde_json::json!({
+            "id": "K1895",
+            "rule": "references.labelSelector",
+            "instance": "shop/db",
+            "package": "postgres",
+            "message": "m",
+        }));
+        assert_eq!(
+            error.describe(""),
+            "[K1895] references.labelSelector: shop/db (postgres): m"
+        );
+        let unnamed = warning(serde_json::json!({"instance": "shop/db", "message": "m"}));
+        assert_eq!(unnamed.rule, None);
+        assert_eq!(unnamed.describe(""), "shop/db: m");
+        assert_eq!(
+            serde_json::to_value(&unnamed).unwrap(),
+            serde_json::json!({"instance": "shop/db", "message": "m"})
+        );
     }
 
     /// A build that lists no warnings file, or one Kix cannot read, has no

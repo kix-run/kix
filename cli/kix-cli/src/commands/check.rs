@@ -465,6 +465,7 @@ mod sarif_tests {
             warnings: warnings
                 .iter()
                 .map(|w| kix::eval::library_record::LibraryRecord {
+                    rule: Some("library.packageWarning".into()),
                     instance: Some("a/b".into()),
                     option: Some("replicas".into()),
                     message: w.to_string(),
@@ -484,7 +485,9 @@ mod sarif_tests {
         let text = passed_with(&["first", "second"]).text();
         assert!(text.contains("1 manifests evaluated, 2 warnings"), "{text}");
         assert!(
-            text.contains("Warnings from the Kix library, 2:\n  a/b: first"),
+            text.contains(
+                "Warnings from the Kix library, 2:\n  library.packageWarning: a/b: first"
+            ),
             "{text}"
         );
         assert!(!passed_with(&[]).text().contains("Warnings"));
@@ -496,12 +499,13 @@ mod sarif_tests {
         let response = passed_with(&["first"]);
         let finding = &response.results[0].findings[0];
         assert_eq!(finding["severity"], "warning");
+        assert_eq!(finding["rule"], "library.packageWarning");
         assert_eq!(finding["instance"], "a/b");
         assert_eq!(finding["option"], "replicas");
         assert_eq!(finding["message"], "first");
     }
 
-    /// SARIF lists each library warning under one rule of its own.
+    /// SARIF lists every library warning under one rule, whatever its name.
     #[test]
     fn library_warnings_are_sarif_results() {
         let sarif = passed_with(&["first"]).sarif();
