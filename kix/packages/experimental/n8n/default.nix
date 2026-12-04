@@ -4,9 +4,9 @@
 # database.
 #
 # Code nodes run in an `n8nio/runners` sidecar on each worker pod (n8n's
-# external task-runner mode), outside the n8n process. The main instance
-# hands manual executions to the workers as well, so it runs no code and
-# has no sidecar. An init container writes a random token per pod that the
+# external task-runner mode), outside the n8n process. In queue mode n8n
+# runs manual executions on the workers as well, so the main instance runs
+# no code and has no sidecar. An init container writes a random token per pod that the
 # worker and its sidecar share; the worker's task broker listens on
 # 127.0.0.1 only.
 #
@@ -120,13 +120,17 @@
 # Upgrades: n8n migrates its database when a pod starts, and every pod
 # takes a lock in the database first, so only one pod migrates. The
 # Recreate strategy stops the old main pod before the new one starts.
-# Upstream documents no way back to an older version. n8n 2.49.9 adds 14
-# database migrations to 2.48.8, which add tables and columns for agents,
-# self-healing, and workflow history settings. n8n 2.48.8 started on a
-# database that 2.49.9 had migrated, read its workflows, credentials, and
-# executions, and ran the workflows again, so going back from 2.49.9 is
-# deploying the previous package. For a larger step back, restore a
-# database backup taken before the upgrade.
+# n8n 3 removes some nodes and settings and changes defaults. Before moving
+# from 2.x, fix what Settings > Migration Report lists on the 2.x instance.
+# n8n 3.4.4 adds 21 database migrations to 2.49.9 and turns on encryption
+# key rotation, which encrypts new credentials with a data key kept in the
+# database. Upstream's n8n Helm chart calls the move from 2.x one way and
+# says to go back by restoring a database backup taken before the upgrade,
+# together with the encryption key. Going back is: stop both Deployments,
+# restore the backup, and deploy the previous package. In our test, n8n
+# 2.49.9 also started on a database that 3.4.4 had migrated, ran its
+# workflows, and decrypted credentials that 3.4.4 had written, but upstream
+# does not support that path.
 
 {
   scope,
@@ -136,7 +140,7 @@
 }:
 
 let
-  release = "2.49.9";
+  release = "3.4.4";
 
   name = scope.instanceName;
 
@@ -244,7 +248,7 @@ in
     image = kix.options.image {
       repository = "docker.io/n8nio/n8n";
       tag = release;
-      digest = "sha256:ad0b4e4601b7bdc1bcf21aa19532001536e6db37410854a5bd8558351f08eeea";
+      digest = "sha256:239af82b5092901ccf086942e1312a535faf6e329053ba653dad310eba119d19";
       description = "The n8n image, for the main instance, the workers, and the init container that writes the task-runner token.";
     };
 
@@ -301,7 +305,7 @@ in
       image = kix.options.image {
         repository = "docker.io/n8nio/runners";
         tag = release;
-        digest = "sha256:8d1fcd5f0f2d441f1adb24e890faaab9be2fa69167c74361cb440acaab30465f";
+        digest = "sha256:0846ef45c5d45fb24d75cc30d501c50b6d4afbbc1acbb29d3c6ae73e091e1981";
         tagText = "config.image.tag";
         description = "The task-runner sidecar image. Its version must match the n8n image's, so its tag follows `image.tag`.";
       };
@@ -411,14 +415,17 @@ in
           fix = "Wire a different secret through deps.encryptionKey instead.";
         };
 
+        # The main instance starts no task runner in queue mode. It reads
+        # N8N_RUNNERS_MODE only to warn at startup that internal mode is
+        # deprecated.
         sharedStructure = {
           EXECUTIONS_MODE = "queue";
           N8N_PORT = toString httpPort;
+          N8N_RUNNERS_MODE = "external";
         };
         # The worker's health server answers the probes on the Service's
         # port, and its broker serves the sidecar on 127.0.0.1.
         workerStructure = {
-          N8N_RUNNERS_MODE = "external";
           N8N_RUNNERS_AUTH_TOKEN_FILE = tokenFile;
           N8N_RUNNERS_BROKER_PORT = toString brokerPort;
           QUEUE_HEALTH_CHECK_ACTIVE = "true";
@@ -467,16 +474,10 @@ in
         defaultsFor =
           role:
           exposureDefaults
-          // lib.optionalAttrs (role == "main") (
-            {
-              # Main then runs no executions and starts no task broker.
-              OFFLOAD_MANUAL_EXECUTIONS_TO_WORKERS = "true";
-            }
-            // lib.optionalAttrs config.metrics.enabled {
-              N8N_METRICS = "true";
-              N8N_METRICS_INCLUDE_QUEUE_METRICS = "true";
-            }
-          );
+          // lib.optionalAttrs (role == "main" && config.metrics.enabled) {
+            N8N_METRICS = "true";
+            N8N_METRICS_INCLUDE_QUEUE_METRICS = "true";
+          };
 
         n8nEnv =
           role:
