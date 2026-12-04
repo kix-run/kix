@@ -194,7 +194,6 @@ in
         args = kix.mergeArgs {
           inherit scope;
           parser = "go";
-          id = "K8006";
           args = [
             "--v=2"
             {

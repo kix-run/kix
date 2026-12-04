@@ -256,7 +256,6 @@ in
         registryArgs = kix.mergeArgs {
           inherit scope;
           parser = "go-arg";
-          id = "K8006";
           args = [
             "registry"
             {
