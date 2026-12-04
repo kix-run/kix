@@ -1041,8 +1041,13 @@ rec {
       releaseName ? name,
       root ? null,
       includeCrds ? true,
+      includeHooks ? true,
+      kubeVersion ? null,
+      extraFlags ? [ ],
       strip ? { },
+      preserveAnnotationPrefixes ? [ ],
       patchResources ? lib.id,
+      extraEdges ? [ ],
       # The Helm major version to render with, as a string such as "3".
       helmVersion ? newestHelmMajor,
       # Extra meta merged over the defaults, e.g. `metaExtra.unsafe =
@@ -1084,8 +1089,13 @@ rec {
               scope
               releaseName
               includeCrds
+              includeHooks
+              kubeVersion
+              extraFlags
               strip
+              preserveAnnotationPrefixes
               patchResources
+              extraEdges
               helmVersion
               ;
             values = config.values or { };

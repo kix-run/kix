@@ -235,6 +235,51 @@ let
         resources.mkParts { root = resources.get "Deployment" "annotated"; };
     });
 
+  # kix.helmChart passes its render arguments through to importChart. This
+  # stub renders only when the spec carries them.
+  forwardingHelm = import ../../helm.nix {
+    inherit lib;
+    readRender =
+      drv:
+      let
+        spec = builtins.fromJSON (builtins.unsafeDiscardStringContext drv.kixHelmSpec);
+      in
+      if
+        !spec.includeHooks
+        && spec.kubeVersion == "1.31.0"
+        &&
+          spec.extraFlags == [
+            "--api-versions"
+            "example.com/v1"
+          ]
+      then
+        stubResources
+      else
+        throw "spec: ${drv.kixHelmSpec}";
+  };
+
+  helmChartPackage =
+    forwardingHelm.helmChart
+      (
+        fetchArgs
+        // {
+          root = {
+            kind = "ConfigMap";
+            name = "stub-config";
+          };
+          includeHooks = false;
+          kubeVersion = "1.31.0";
+          extraFlags = [
+            "--api-versions"
+            "example.com/v1"
+          ];
+        }
+      )
+      {
+        inherit lib;
+        scope = null;
+      };
+
   importedWith =
     package:
     manifests (mkCluster [
@@ -492,6 +537,10 @@ in
       && !(annotationsOf strategyKept ? "checksum/config")
     )
     || throw "stripped ${builtins.toJSON stripped.spec}, preserved ${builtins.toJSON preserved.spec}, kept ${builtins.toJSON kept.spec}, strategyKept ${builtins.toJSON strategyKept.spec}";
+
+  helm-chart-forwards-render-arguments =
+    hasName "stub-config" (importedWith helmChartPackage)
+    || throw "kix.helmChart did not render stub-config";
 
   # Lists expand, and empty documents and test hooks drop out.
   helm-import-reads-the-render =
