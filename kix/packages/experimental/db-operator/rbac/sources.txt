@@ -3,5 +3,5 @@
 # crds/sources.txt. default.nix binds them to the controller's
 # ServiceAccount. The webhook server makes no Kubernetes API calls, so it
 # gets no role.
-https://raw.githubusercontent.com/db-operator/db-operator/2.47.0/config/rbac/role.yaml ClusterRole/manager-role
-https://raw.githubusercontent.com/db-operator/db-operator/2.47.0/config/rbac/leader_election_role.yaml Role/leader-election-role
+https://raw.githubusercontent.com/db-operator/db-operator/2.48.1/config/rbac/role.yaml ClusterRole/manager-role
+https://raw.githubusercontent.com/db-operator/db-operator/2.48.1/config/rbac/leader_election_role.yaml Role/leader-election-role

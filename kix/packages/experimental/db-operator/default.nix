@@ -114,7 +114,7 @@
 let
   # meta.version, the default image.tag, and the tag in crds/sources.txt and
   # rbac/sources.txt.
-  release = "2.47.0";
+  release = "2.48.1";
 
   name = scope.instanceName;
   ns = scope.namespaceName;
@@ -243,7 +243,7 @@ in
     image = kix.options.image {
       repository = "ghcr.io/db-operator/db-operator";
       tag = release;
-      digest = "sha256:6fe812470300b55f3e45e603d3b5a0222ddb13102d797d08001b852afe09641c";
+      digest = "sha256:2af305a2d3b901536c88eeb5069d0d0857d94ac2f50beeeeac1de99e963e0894";
       description = "Container image for both the controller and the webhook server. Its major.minor version must match DB Operator ${release}.";
     };
 
