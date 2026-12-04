@@ -5,7 +5,7 @@
 }:
 
 let
-  inherit (import ../../core/error.nix { inherit lib; }) fail;
+  inherit (import ../../core/error.nix { inherit lib; }) fail ownWarnings;
   cfg = config.networkPolicy;
 
   interface = import ./interface.nix { inherit lib; };
@@ -214,7 +214,7 @@ in
       in
       {
         resources = instanceResult.policies;
-        inherit (instanceResult) warnings;
+        warnings = ownWarnings instanceResult.warnings;
       };
 
     hooks.clusterProcessors.netpol =
@@ -267,7 +267,7 @@ in
           ++ platformIntentPolicies
           ++ scrapePolicies.egressPolicies
           ++ scrapePolicies.ingressPolicies;
-        inherit (scrapePolicies) warnings;
+        warnings = ownWarnings scrapePolicies.warnings;
         checks = [
           (
             if provider == null then

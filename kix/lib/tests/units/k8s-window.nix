@@ -306,7 +306,7 @@ let
       resolutionIndex.byKey = { };
     };
   refusals = k8s: v: builtins.filter (a: !a.assertion) (check k8s v).assertions;
-  warnings = k8s: v: (check k8s v).warnings;
+  warnings = k8s: v: map (w: w.message) (check k8s v).warnings;
 
   both = {
     minVersion = "1.30";

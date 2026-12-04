@@ -1,7 +1,7 @@
 { lib, k8s }:
 
 let
-  inherit (import ../core/error.nix { inherit lib; }) fail;
+  inherit (import ../core/error.nix { inherit lib; }) fail named ownWarnings;
   inherit (import ../core/util.nix { inherit lib; }) reasonSentence;
   kixAnnotations = import ../core/annotations.nix;
   kixKeys = kixAnnotations.keys;
@@ -205,7 +205,7 @@ in
                         # Warnings raised while building the resource, outside the
                         # manifest. `eval/instance.nix` collects them from the
                         # instance's parts into its warnings.
-                        _warnings = res._warnings ++ loadBalancerWarnings ++ metricsApiWarnings;
+                        _warnings = res._warnings ++ ownWarnings (loadBalancerWarnings ++ metricsApiWarnings);
                       }
                     )
                   )
@@ -460,6 +460,7 @@ in
             name = builtins.unsafeDiscardStringContext (workloadInput.name or "?");
           };
           ceilingWarnings = lib.optional capped {
+            rule = "library.availabilityCapped";
             object = workloadObject;
             message =
               "${workloadKind} '${workloadInput.name or "?"}' supports at most "
@@ -539,12 +540,15 @@ in
         // {
           _warnings =
             (workload._warnings or [ ])
-            ++ interceptorWarnings
-            ++ ceilingWarnings
-            ++ map (message: {
-              object = workloadObject;
-              inherit message;
-            }) edgeReport.warnings;
+            ++ map (named "library.hookWarning") interceptorWarnings
+            ++ ownWarnings (
+              ceilingWarnings
+              ++ map (message: {
+                rule = "library.serviceReferenceWithoutAddress";
+                object = workloadObject;
+                inherit message;
+              }) edgeReport.warnings
+            );
           _injectedResources = interceptorResources;
           rawSelector = selector;
           # Resolved level used by instance processors after sealing.
@@ -612,7 +616,8 @@ in
         // {
           outPath = builtins.foldl' (acc: c: builtins.seq c acc) res.outPath checks;
           _warnings =
-            (res._warnings or [ ]) ++ builtins.concatMap (c: if builtins.isList c then c else [ ]) checks;
+            (res._warnings or [ ])
+            ++ ownWarnings (builtins.concatMap (c: if builtins.isList c then c else [ ]) checks);
         };
 
       mkWorkload =
@@ -914,7 +919,8 @@ in
             res:
             res
             // {
-              _warnings = (res._warnings or [ ]) ++ daemonSetWarnings ++ spreadWarnings ++ privilegedWarnings;
+              _warnings =
+                (res._warnings or [ ]) ++ ownWarnings (daemonSetWarnings ++ spreadWarnings ++ privilegedWarnings);
             };
         in
         builtins.seq daemonSetWarnings (

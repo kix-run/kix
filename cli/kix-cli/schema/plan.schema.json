@@ -843,6 +843,13 @@
             "string",
             "null"
           ]
+        },
+        "rule": {
+          "description": "The name of the finding, such as `library.noDnsInstance` or\n`validation.serviceAccountExists`. Every warning has one. An error has one\nwhen a named check raised it. Absent in a record from a Kix library\nolder than 0.12.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

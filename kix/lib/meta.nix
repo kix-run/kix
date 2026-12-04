@@ -31,6 +31,7 @@ let
     }:
     let
       skipped = message: {
+        rule = "library.versionCheckSkipped";
         inherit message dependency;
       };
       bounds = builtins.filter (b: constraint ? ${b}) [
@@ -291,7 +292,12 @@ rec {
       # bounds. A bound that is not a version stays an author error.
       supportedWarnings =
         supportedDiag.warnings
-        ++ lib.optionals (!supportedIsMalformed) (lib.unique (map (a: a.message) supportedDiag.assertions));
+        ++ lib.optionals (!supportedIsMalformed) (
+          map (message: {
+            rule = "library.k8sVersionOutsideSupported";
+            inherit message;
+          }) (lib.unique (map (a: a.message) supportedDiag.assertions))
+        );
       supportedAssertions = lib.optionals supportedIsMalformed supportedDiag.assertions;
 
       # Most clusters leave k8sVersion unset, so null does not warn.
@@ -403,10 +409,12 @@ rec {
           [ ]
         else
           [
-            (
-              "package '${instanceName}' is deprecated: ${deprecated.message or "no reason given"}"
-              + lib.optionalString (deprecated ? replacement) ". Use '${deprecated.replacement}' instead"
-            )
+            {
+              rule = "library.packageDeprecated";
+              message =
+                "package '${instanceName}' is deprecated: ${deprecated.message or "no reason given"}"
+                + lib.optionalString (deprecated ? replacement) ". Use '${deprecated.replacement}' instead";
+            }
           ];
     in
     {
@@ -440,6 +448,10 @@ rec {
         inherit clusterConfig;
       };
 
+      # A package's warning that sets no `rule` takes the name every such
+      # warning shares.
+      ownWarning = errors.named "library.packageWarning";
+
       depDiagnostics =
         lib.foldlAttrs
           (
@@ -453,7 +465,9 @@ rec {
               {
                 warnings =
                   acc.warnings
-                  ++ map (aboutDependency depName) (if enrichment ? warnings then enrichment.warnings dep else [ ]);
+                  ++ map (w: ownWarning (aboutDependency depName w)) (
+                    if enrichment ? warnings then enrichment.warnings dep else [ ]
+                  );
                 assertions =
                   acc.assertions
                   ++ map (aboutDependency depName) (
@@ -468,13 +482,14 @@ rec {
           depsEnrichment;
     in
     {
-      warnings = (if raw ? warnings then raw.warnings ctx else [ ]) ++ depDiagnostics.warnings;
+      warnings =
+        map ownWarning (if raw ? warnings then raw.warnings ctx else [ ]) ++ depDiagnostics.warnings;
       assertions = (if raw ? assertions then raw.assertions ctx else [ ]) ++ depDiagnostics.assertions;
     };
 
   # An assertion is `{ assertion; message; fix ? null; id ? null; option ?
   # null; }`, with the fields `kix.fail` takes (`core/error.nix`). A warning
-  # is a message or a record with those fields. Each assertion and warning
+  # is a record with those fields, and `rule` holds its name. Each assertion and warning
   # gets `instance` set to the instance that raised it, and `package` to the
   # id of its package when it has one, so the code that raises one leaves
   # both out of its text.

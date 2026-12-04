@@ -200,6 +200,7 @@ in
       ];
       warnings = cluster.instances.a.consumer._diagnostics.warnings;
       expected = {
+        rule = "library.optionalDependencyInOtherNamespace";
         instance = "a/consumer";
         dependency = "svc";
         message = "optional dependency 'svc' has no instance in namespace 'a', so Kix skipped it. b/svc matches in another namespace.";

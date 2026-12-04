@@ -105,6 +105,7 @@ in
         else if value == null then
           [
             {
+              rule = "library.requiredCapabilityUnset";
               inherit clusterOption;
               message = "This instance requires cluster.capabilities.${cap} = true, which is not set in the cluster definition. Kix built the instance without checking whether the cluster supports this capability.";
               fix = "Set `cluster.capabilities.${cap} = true;` in the cluster definition if the cluster supports it, or `false;` if it does not.";
@@ -139,6 +140,7 @@ in
         else if status == "unknown" then
           [
             {
+              rule = "library.metricsApiUnverified";
               clusterOption = "cluster.roles.metricsApi.binding";
               message = "${subject} requires the Kubernetes Metrics API (metrics.k8s.io), and cluster.roles.metricsApi.binding is not set. Kix built the instance without checking whether anything in the cluster serves metrics.k8s.io.";
               fix = "Add a `metrics-server` instance to the cluster definition, or set `cluster.roles.metricsApi.binding = \"exclusive\";` if the cluster already runs `metrics-server` outside Kix (or `\"absent\";` if it does not).";
@@ -337,6 +339,7 @@ in
                   kind = "Service";
                   name = builtins.unsafeDiscardStringContext (args.name or "unknown");
                 };
+                rule = "library.loadBalancerUnverified";
                 clusterOption = "cluster.roles.loadBalancer.binding";
                 message = "Service '${args.name or "unknown"}' sets type = \"LoadBalancer\", and cluster.roles.loadBalancer.binding is not set. Kix built the Service without checking whether the cluster provides a load balancer.";
                 fix = "Set `cluster.roles.loadBalancer.binding = \"shadowable\";` in the cluster definition if the cluster provides a load balancer (such as a cloud controller or MetalLB), or `\"absent\";` if it does not.";
@@ -539,6 +542,7 @@ in
         else if multiNode == null then
           [
             {
+              rule = "library.spreadMayNotSchedule";
               inherit message fix;
               object = {
                 inherit kind;

@@ -482,6 +482,7 @@ rec {
         {
           found = false;
           warnings = lib.optional (nameable != [ ]) {
+            rule = "library.optionalDependencyInOtherNamespace";
             dependency = argName;
             message =
               "optional dependency '${argName}' has no instance in namespace '${requesterNamespace}', so Kix skipped it. "

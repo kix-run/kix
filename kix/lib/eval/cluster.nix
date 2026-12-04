@@ -32,7 +32,12 @@
 }:
 
 let
-  inherit (import ../core/error.nix { inherit lib; }) fail warning;
+  inherit (import ../core/error.nix { inherit lib; })
+    fail
+    warning
+    named
+    registry
+    ;
   inherit (import ../core/util.nix { inherit lib; }) plain namespaceOf instanceLabel;
   versions = import ../core/version.nix { inherit lib; };
   kubernetes = import ../core/kubernetes.nix;
@@ -976,7 +981,9 @@ in
       # The scorecard report carries the scorecard's own warnings.
       libraryWarnings =
         clusterDiagnostics.warnings
-        ++ map (warning null) (clusterHookWarnings ++ dnsWarnings ++ windowWarnings);
+        ++ map (warning null) (
+          map (named "library.hookWarning") clusterHookWarnings ++ dnsWarnings ++ windowWarnings
+        );
 
       # Report a `k8sVersion` outside the versions this Kix release supports.
       # A package refuses the cluster only where its own range says so.
@@ -988,6 +995,7 @@ in
             && versions.atMost cfg.k8sVersion window.maxVersion != false;
         in
         lib.optional (cfg.k8sVersion != null && !inside) {
+          rule = "library.k8sVersionOutsideWindow";
           message = "cluster '${name}' sets k8sVersion to ${cfg.k8sVersion}. This version of Kix supports Kubernetes ${window.minVersion} to ${window.maxVersion} and has not been tested on Kubernetes ${cfg.k8sVersion}. The build continues and still checks each package's Kubernetes version range, and deploys may still work.";
           fix = "Review the `kix plan` output before deploying. To clear this warning, move the cluster to Kubernetes ${window.minVersion} to ${window.maxVersion} and update k8sVersion.";
         };
@@ -995,6 +1003,7 @@ in
       # Report missing DNS once for the cluster, however many instances
       # lack it.
       dnsWarnings = lib.optional (builtins.any (inst: inst._dnsMissing or false) allInstancesList) {
+        rule = "library.noDnsInstance";
         message = "cluster '${name}' has no DNS instance, so Kix will not wait for DNS to be ready before deploying workloads.";
         fix = "If the cluster already runs DNS, add a cluster flavor (kix.flavors.<name>) to modules, or import the DNS workload with kix.mkImport (setting kind, apiVersion, roles = [ \"dns\" ], out.name, and out.fqdn). To deploy CoreDNS with Kix, add a packages.experimental.coredns instance.";
       };
@@ -1099,6 +1108,7 @@ in
               in
               lib.optional (found != [ ]) {
                 assertion = false;
+                rule = "podSecurity.level";
                 instance = owner;
                 message =
                   "${plain m.kind} ${plain m.metadata.name} breaks Pod Security level \"${level}\", "
@@ -1204,7 +1214,11 @@ in
               message = "In scorecard.ruleOverrides.${option}, no rule in scorecard.rules or kix.rules matches ${
                 builtins.concatStringsSep ", " (map (n: "`${n}`") unknown)
               }. Kix stopped the build.";
-              fix = "Fix any typo in the rule name or pattern, remove the override, or check CHANGELOG.md if an upgrade renamed or removed the rule.";
+              fix =
+                lib.concatMapStrings (n: "${n} ") (
+                  builtins.filter (n: n != null) (map (registry.suggest known) unknown)
+                )
+                + "Fix any typo in the rule name or pattern, remove the override, or check CHANGELOG.md if an upgrade renamed or removed the rule.";
             };
           rulePatternsUnder =
             option:

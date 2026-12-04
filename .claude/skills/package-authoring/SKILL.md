@@ -214,11 +214,11 @@ is a finding from the upstream source, not a default.
    availability depends on the provider's says so in its header.
 
 Lib: levels and `pick` in `kix/lib/core/availability.nix:17, 59`; `resolve`
-caps at the package ceiling with a warning (`:187-256`); builder ceilings in
-`kix/lib/scope/builders.nix:390-471, 554-602` (`sealWorkload`, `workloadCeilingOf`); the plugin derives spread and
+caps at the package ceiling with a warning (`:187-260`); builder ceilings in
+`kix/lib/scope/builders.nix:390-472, 558-606` (`sealWorkload`, `workloadCeilingOf`); the plugin derives spread and
 PDB from `replicas > 1`, warns on a one-replica root workload at `node` and
 above, and throws on `replicas > 1` under an effective `none`
-(`kix/lib/plugins/availability/module.nix:253-274, 292-328`). `every-package-evaluates`
+(`kix/lib/plugins/availability/module.nix:257-279, 297-333`). `every-package-evaluates`
 runs each package's defaults at `none` and `zone`, so a level-dependent bug in
 the defaults fails there.
 
@@ -431,6 +431,12 @@ a `who` prefix. Pass a list to report several problems at once
 stack trace (`docs/src/content/docs/reference/package-anatomy.mdx`,
 "Raising an error with `scope.fail`"). The database packages'
 `_passwordCheck` is the model (cnpg-database).
+
+Return warnings from `warnings` or `deps.<arg>.warnings` as a message string
+or a record with `message` and the same optional fields. Leave `rule` unset on
+a package's own warnings: Kix sets `rule` to `library.packageWarning` and
+prints that name before the message. Warnings returned by library helpers such
+as `scope.requireMetricsApi` already carry their own `rule`.
 
 ### Jobs
 

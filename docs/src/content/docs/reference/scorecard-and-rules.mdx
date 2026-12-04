@@ -311,3 +311,78 @@ Defined in `kix.rules.architecture` (`kix/lib/rules/architecture.nix`). These ru
 | `architecture.externalMonitorTargets` | `manifest` | `info` | Audits every `ServiceMonitor` or `VMServiceScrape` annotated with `kix.run/monitors-external-service: "true"`. |
 | `architecture.fqdnWithoutContext` | `manifest` | `warning` | Strings containing `<service>.<namespace>.svc` in a workload spec must carry Nix dependency context from a `Service` or `scope.mkServiceRef` (`out.fqdn` or `out.url`). |
 | `architecture.clusterDomainLiteral` | `cluster` | `error` | When `clusterDomain` is not `"cluster.local"`, no rendered resource (other than a `CustomResourceDefinition`) may contain a string with literal `cluster.local` DNS labels. |
+
+## Names of findings
+
+Every built-in finding Kix reports has a `<group>.<name>` identifier, listed in the tables on this page and on [Validation checks](/docs/reference/validation-checks/). Each identifier has a class (`policy` or `guard`) and a built-in severity:
+- **`policy`** findings report risks, unverified cluster settings, or policy violations on manifests that can still deploy.
+- **`guard`** findings catch broken references or invalid manifests that Kubernetes would reject or ignore, so they always fail the build (`error`).
+
+| Group | What it covers | Class |
+| --- | --- | --- |
+| `security.*`, `reliability.*`, `governance.*`, `architecture.*` | Built-in scorecard rules (listed above) | `policy` |
+| `library.*` | Warnings from the Kix library (listed below) | `policy` |
+| `validation.*` | Cross-resource [validation checks](/docs/reference/validation-checks/) | `guard` |
+| `podSecurity.level` | Workloads that violate their namespace's Pod Security Standard | `guard` |
+
+Kix prints the finding name before each warning or failed check message. For example:
+
+```text
+Warnings from the Kix library, 1:
+  library.noDnsInstance: cluster 'shop' has no DNS instance, so Kix will not wait for DNS to be ready before deploying workloads.
+```
+
+In `kix check -o json` and in `warnings` in `kix plan -o json`, each record includes the name in its `rule` field.
+
+If `scorecard.ruleOverrides` names an unknown rule, evaluation fails with `[K7580]`. When an earlier release renamed or replaced the rule, the error gives its new name; for a typo, it suggests the closest known rule name.
+
+### How names are formed
+
+- Format each name as `<group>.<name>`, using `lowerCamelCase` letters and digits joined by a single dot.
+- Describe what was checked or found, leaving out the severity (`warn`, `error`), message, or fix.
+- Scorecard rules and `validation.*` checks state the requirement: `hasProbes`, `noHostNetwork`, `serviceAccountExists`, `singleAutoscaler`, `validLabelSelector`, `uniqueResources`.
+- `library.*` warnings state the condition Kix found: `noDnsInstance`, `availabilityCapped`. Names end in `Unverified` when Kix could not verify a cluster requirement, and in `Unset` when a cluster option is unset.
+- Give each distinct condition its own name. Two checks share a name only when you would always configure them together.
+- Treat names as stable public identifiers. Kix never reuses a name for a different meaning, and when a name changes, unknown-rule errors point to the replacement.
+- Spell out full Kubernetes resource kinds (for example, `persistentVolumeClaimExists` rather than `pvcExists`).
+
+These conventions apply to new names; older topic-style scorecard rules such as `reliability.gracefulShutdown` keep their existing names for compatibility.
+
+### Library warnings
+
+Every `library.*` warning has severity `warning` and allows the build to continue. `scorecard.ruleOverrides` does not apply to `library.*` warnings.
+
+| Name | Raised when |
+| --- | --- |
+| `library.packageWarning` | Warning returned by a package (`warnings`, `deps.<name>.warnings`, or resource `_warnings`) |
+| `library.hookWarning` | Warning returned by a cluster hook |
+| `library.versionCheckSkipped` | Version check skipped because a reported version is missing, invalid, or less precise than the constraint |
+| `library.k8sVersionOutsideSupported` | Cluster `k8sVersion` outside the range supported by the package's upstream project |
+| `library.k8sVersionOutsideWindow` | Cluster `k8sVersion` outside the Kubernetes versions supported by this version of Kix |
+| `library.packageDeprecated` | Instance uses a deprecated package |
+| `library.noDnsInstance` | Cluster declares no DNS instance, so Kix does not wait for DNS to be ready before deploying workloads |
+| `library.optionalDependencyInOtherNamespace` | Optional dependency skipped because matching instances exist only in other namespaces |
+| `library.redundantRequires` | Resource lists a dependency in `requires` that its manifest already references |
+| `library.duplicateRequires` | Resource lists the same dependency more than once in `requires` |
+| `library.unreferencedResource` | Resource in `build` is not reachable from `root.resource`, `root.requires`, or `root.postHooks` |
+| `library.postHookUnordered` | Resource in `root.postHooks` does not depend on `root.resource` or any entry in `root.requires` |
+| `library.folderValueLeftOut` | Non-resource value inside `secrets` or `crds` in `build` was omitted |
+| `library.undeclaredFactBehavior` | Custom resource references a `Service` address without declaring `factBehavior` |
+| `library.serviceReferenceWithoutAddress` | Workload references a `Service` without using its address, so no network policy was generated for it |
+| `library.availabilityUnverified` | Requested availability level requires a `cluster.capabilities` setting the cluster has not declared |
+| `library.availabilityCapped` | Package or workload ceiling (`availability.max`) caps availability below the requested level |
+| `library.capabilityUnset` | Availability capability (`multiNode` or `availabilityZones`) is unset in `cluster.capabilities` |
+| `library.requiredCapabilityUnset` | Instance requires a `cluster.capabilities` setting that is unset |
+| `library.spreadWithoutDisruptionBudget` | Workload sets custom `topologySpreadConstraints` with no matching `PodDisruptionBudget` |
+| `library.singleReplica` | Deployment or StatefulSet runs fewer than 2 replicas at `node` or `zone` availability |
+| `library.spreadMayNotSchedule` | Multi-replica workload uses required pod anti-affinity or a `DoNotSchedule` spread constraint while `cluster.capabilities.multiNode` is unset |
+| `library.metricsApiUnverified` | Workload requires `metrics.k8s.io` while `cluster.roles.metricsApi.binding` is unset |
+| `library.loadBalancerUnverified` | `Service` sets `type: LoadBalancer` while `cluster.roles.loadBalancer.binding` is unset |
+| `library.hostNetworkUnfiltered` | Workload uses `hostNetwork`, so network policies do not filter its traffic |
+| `library.helmConnectionsUnverified` | Helm chart workload connections may not all be detected for generated network policies |
+| `library.scrapeTargetsUnread` | Prometheus or VictoriaMetrics scraper selects targets Kix does not read, so no scrape network policy is generated |
+| `library.scrapeTargetPartlyIsolated` | Another ingress policy isolates only a subset of pods in a scrape target |
+| `library.scrapeTargetUnreachable` | Kix writes no network policy rule that lets a monitoring server reach a scrape target |
+| `library.listenerSelectorUnverified` | `HTTPRoute` uses a `Gateway` listener whose namespace label selector Kix cannot verify |
+| `library.routePolicyMissing` | Missing controller or backend selector prevented Kix from generating an ingress or gateway network policy |
+| `library.acmeSolverPolicyUnknown` | `clusterIssuer` omits `out.http01SolverSelector`, so Kix could not generate an HTTP-01 solver network policy |

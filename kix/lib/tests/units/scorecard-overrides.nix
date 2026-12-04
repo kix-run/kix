@@ -15,27 +15,27 @@ let
     self = ../../../..;
   };
   # The ids of the failed assertions of a cluster with `ruleOverrides`.
-  failedIds =
+  failed =
     ruleOverrides:
-    map (a: a.id or null)
-      (evalCaught.buildCluster {
-        name = "test";
-        modules = [
-          baseInstances
-          {
-            scorecard = {
-              enable = true;
-              rules.cat.r = {
-                description = "a rule that reports nothing";
-                level = "manifest";
-                severity = "warning";
-                check = _: [ ];
-              };
-              inherit ruleOverrides;
+    (evalCaught.buildCluster {
+      name = "test";
+      modules = [
+        baseInstances
+        {
+          scorecard = {
+            enable = true;
+            rules.cat.r = {
+              description = "a rule that reports nothing";
+              level = "manifest";
+              severity = "warning";
+              check = _: [ ];
             };
-          }
-        ];
-      }).diagnostics.failedAssertions;
+            inherit ruleOverrides;
+          };
+        }
+      ];
+    }).diagnostics.failedAssertions;
+  failedIds = ruleOverrides: map (a: a.id or null) (failed ruleOverrides);
   refused = ruleOverrides: builtins.elem "K7580" (failedIds ruleOverrides);
 in
 {
@@ -58,4 +58,29 @@ in
     && refused { byNamespace.appns."reliability.noSuchRule".severity = "info"; }
     && refused { byOwner.team."nosuch.*".severity = "info"; }
     || throw "an unknown rule passed";
+
+  # The fix names the rule that replaced a removed one, and the nearest
+  # name to a misspelt one, among the cluster's own rules too. For a rule
+  # that became a library warning, it says that this setting cannot change
+  # the warning.
+  scorecard-overrides-refusal-suggests-a-name =
+    let
+      fixOf = ruleOverrides: (builtins.head (failed ruleOverrides)).fix;
+      removed = fixOf { byRule."reliability.hasResourceLimits".enabled = false; };
+      misspelt = fixOf { byRule."reliability.hasProbe".enabled = false; };
+      own = fixOf { byRule."cat.rr".enabled = false; };
+      unlike = fixOf { byRule."nothing.likeAnyRule".enabled = false; };
+      nowWarning = fixOf { byRule."dependencies.optionalInOtherNamespace".enabled = false; };
+    in
+    (
+      lib.hasPrefix "`reliability.hasResourceLimits` is now `reliability.boundedResources`. " removed
+      && lib.hasPrefix "Did you mean `reliability.hasProbes` instead of `reliability.hasProbe`? " misspelt
+      && lib.hasPrefix "Did you mean `cat.r` instead of `cat.rr`? " own
+      && lib.hasPrefix "Fix any typo" unlike
+      && lib.hasPrefix "`dependencies.optionalInOtherNamespace` is now the library warning `library.optionalDependencyInOtherNamespace`, which cannot be overridden here; remove this override. " nowWarning
+      # The fix offers no name that this setting would refuse.
+      && !(lib.hasInfix "is now `library." nowWarning)
+      && refused { byRule."library.optionalDependencyInOtherNamespace".enabled = false; }
+    )
+    || throw "K7580 fix text: ${removed} | ${misspelt} | ${own} | ${unlike} | ${nowWarning}";
 }

@@ -2,8 +2,9 @@
 # manifests.
 #
 # `crossResourceFailures { manifests, identityHashes, owners, externalNames }`
-# returns a list of failures. A failure is a message, or `{ message; fix; }`
-# when the check knows what to change. `identityHashes` and `owners` align with
+# returns a list of failures. A failure is `{ rule; message; fix ? ; id ? ; }`.
+# `rule` is the check's name in the registry of findings
+# (`rules/registry.nix`), and `fix` is set when the check knows what to change. `identityHashes` and `owners` align with
 # `manifests` and record the store hash used in `kix.run/depends-on` and the
 # `<namespace>/<instance>` owner of each resource. `externalNames` contains
 # `<namespace>/<name>` entries marked with `kix.untrackedRef` before string
@@ -1117,33 +1118,44 @@ rec {
         }) (labelSelector.problems (r.spec.${field} or { }))
       ) (builtins.filter (r: selectorPaths ? ${r.kind or ""}) resources);
 
+      # Return the failures of one check, each with the check's name.
+      named =
+        check:
+        map (
+          f:
+          (if builtins.isString f then { message = f; } else f)
+          // {
+            rule = "validation.${check}";
+          }
+        );
+
       allFailures =
-        saFailures
-        ++ roleRefFailures
-        ++ volumeRefFailures
-        ++ serviceFailures
-        ++ hpaFailures
-        ++ autoscalerFailures
-        ++ serviceNameFailures
-        ++ duplicateFailures
-        ++ managedByFailures
-        ++ selectorConsistencyFailures
-        ++ ingressFailures
-        ++ uniqueNamespaceFailures
-        ++ networkPolicyFailures
-        ++ portNameFailures
-        ++ pdbFailures
-        ++ jobEndpointFailures
-        ++ rerunFailures
-        ++ priorityClassFailures
-        ++ missingNamespaceFailures
-        ++ claimFailures
-        ++ storageClassFailures
-        ++ customResourceFailures
-        ++ keyFailures
-        ++ defaultFailures
-        ++ jobTtlFailures
-        ++ selectorProblemFailures;
+        named "serviceAccountExists" saFailures
+        ++ named "roleRefExists" roleRefFailures
+        ++ named "configMapVolumeExists" volumeRefFailures
+        ++ named "serviceSelectsPods" serviceFailures
+        ++ named "autoscalerTargetExists" hpaFailures
+        ++ named "singleAutoscaler" autoscalerFailures
+        ++ named "statefulSetServiceExists" serviceNameFailures
+        ++ named "uniqueResources" duplicateFailures
+        ++ named "hasManagedByLabel" managedByFailures
+        ++ named "selectorMatchesTemplate" selectorConsistencyFailures
+        ++ named "ingressBackendExists" ingressFailures
+        ++ named "namespaceExists" uniqueNamespaceFailures
+        ++ named "networkPolicySelectsPods" networkPolicyFailures
+        ++ named "servicePortNameExists" portNameFailures
+        ++ named "disruptionBudgetSelectsPods" pdbFailures
+        ++ named "noServiceSelectsJob" jobEndpointFailures
+        ++ named "validRerunAnnotation" rerunFailures
+        ++ named "priorityClassExists" priorityClassFailures
+        ++ named "namespaceSet" missingNamespaceFailures
+        ++ named "persistentVolumeClaimExists" claimFailures
+        ++ named "storageClassExists" storageClassFailures
+        ++ named "customResourceHasDefinition" customResourceFailures
+        ++ named "namedKeyExists" keyFailures
+        ++ named "singleDefaultClass" defaultFailures
+        ++ named "noJobTtl" jobTtlFailures
+        ++ named "validLabelSelector" selectorProblemFailures;
     in
     allFailures;
 }

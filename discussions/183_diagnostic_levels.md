@@ -11,7 +11,7 @@
 - **Level**: how loud a finding is. Today the levels are `info`, `warning`, and `error`.
 - **Accept**: to say that one known finding on one object is expected, and why.
 - **Scorecard**: the 29 policy rules in `kix/lib/rules/`, such as `reliability.hasProbes`.
-- **Validation checks**: the 25 always-on checks in `kix/lib/eval/validate.nix` that look for broken references between objects.
+- **Validation checks**: the 26 always-on checks in `kix/lib/eval/validate.nix` that look for broken references between objects.
 - **Change id**: an id such as `K1895`. It names one breaking change in `CHANGELOG.md`.
 
 ## 1. The problem
@@ -27,7 +27,7 @@ The maintainer asked for more than a fix to those entries: a way for a cluster a
 | Kind | Where | How many | Stable name? |
 |---|---|---|---|
 | Library error | `fail` and `scope.fail` (`core/error.nix`), thrown where a value cannot be computed | About 510 call sites: 254 in `kix/lib`, 256 in packages, contracts, and modules. 10 raw `throw`. | 48 sites set an `id`. The rest have none. |
-| Assertion | A failed check collected after the build: package `assertions`, Pod Security (`eval/pod-security.nix`), the 25 validation checks, scorecard findings at `error` | About 138 `assertion =` sites, plus the 25 checks | Validation checks have a number in the docs only. The message does not carry it. Four checks print `[K1895]`. |
+| Assertion | A failed check collected after the build: package `assertions`, Pod Security (`eval/pod-security.nix`), the 26 validation checks, scorecard findings at `error` | About 138 `assertion =` sites, plus the 25 checks | Validation checks have a number in the docs only. The message does not carry it. Four checks print `[K1895]`. |
 | Library warning | A record in `diagnostics.warnings`, written to `kix-warnings.json` (`eval/cluster.nix:970-979`) | About 22 sites in `kix/lib` and 11 `warnings =` fields in packages | None. One `lib.warn` remains outside the record path (`packages/experimental/cilium/netpol-rules.nix:292`). |
 | Scorecard finding | `kix/lib/rules/*.nix`, run by `scorecard.nix` | 29 rules: 12 architecture, 10 security, 4 reliability, 3 governance | Yes. Every finding carries `category.ruleName`. |
 | CLI error or warning | Rust, `cli/` | 366 `#[error(...)]` variants and about 94 places that print a warning | 41 distinct change ids. Warnings have none. |
@@ -127,7 +127,7 @@ The maintainer decided these on 2026-12-04. The first four are his own answers. 
 
 | # | Decision | Why |
 |---|---|---|
-| D1 | Only advice can be changed: the scorecard rules and the library's warnings. An error raised where Kix cannot produce a value stays an error. The 25 reference checks and the Pod Security check cannot be relaxed in this version. The CLI's own warnings and deploy refusals are out. | It follows what the code can do (section 2.4). A deploy refusal needs a decision at the moment of the deploy. |
+| D1 | Only advice can be changed: the scorecard rules and the library's warnings. An error raised where Kix cannot produce a value stays an error. The 26 validation checks and the Pod Security check cannot be relaxed in this version. The CLI's own warnings and deploy refusals are out. | It follows what the code can do (section 2.4). A deploy refusal needs a decision at the moment of the deploy. |
 | D2 | A reason is required whenever the result is less strict than the default: an accepted finding, `off`, or a lower level. A stricter setting needs none. | A reviewer needs the reason, and it is written once. |
 | D3 | An accepted finding is not listed by default. One line counts them ("23 findings accepted, 1 rule off"), `-v` lists them, and JSON and SARIF always carry them with who accepted and why. | Silence that can still be audited. |
 | D4 | Both halves ship in 0.12 as one release with one breaking change: the package author's acceptance and the cluster admin's settings. | Kix has few users yet, so one break now costs less than two later. |
@@ -160,7 +160,7 @@ The maintainer decided these on 2026-12-04. The first four are his own answers. 
 | `architecture.*`, `security.*`, `reliability.*`, `governance.*` | The 29 scorecard rules, and rules a cluster adds in `scorecard.rules` | Policy | Yes | Yes |
 | `library.*` | The library's warnings, about 33 | Policy | Yes | By the admin, per instance |
 | `scorecard.unusedAcceptance` | An acceptance that matched nothing | Policy | Yes | No |
-| `references.*`, `podSecurity.*` | The 25 validation checks and the Pod Security check | Guard | No | No |
+| `validation.*`, `podSecurity.*` | The 26 validation checks and the Pod Security check | Guard | No | No |
 
 A guard has a name so that its message, the docs, and JSON agree, and so that moving one to "may be accepted per object" later is a one-line change. A setting that names a guard fails the build and says that the check cannot be changed.
 
@@ -319,10 +319,14 @@ The rule fixes that doc 176 lists are separate work and can ship at any time: gr
 
 ## 8. Left for later, on evidence
 
-- Per-object acceptance for single reference checks.
+- Per-object acceptance for single validation checks.
 - Names for the CLI's own warnings, so that JSON readers can match them.
 - Expiry dates on acceptances.
 - A view in `kix diff` of the acceptances a pull request adds.
+
+### 8.1 Open question, to settle before step 4
+
+A package outside this repository cannot register a name of its own. Its warning is reported as `library.packageWarning`, or under another `library.*` name it sets. An admin who wants to silence one such warning in step 4 can only target `library.packageWarning` for that instance, which silences every warning of the package. Decide before step 4 whether a package may declare names, and where they register.
 
 ## 9. Sources
 
