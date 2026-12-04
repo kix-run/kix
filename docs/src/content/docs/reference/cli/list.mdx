@@ -78,8 +78,8 @@ Rows are sorted by name, then by namespace. Each cluster instance gets its own
 row, so two instances with the same name in different namespaces appear
 separately. An `OWNER` column appears when any package declares an owner; the
 rest show `-`. JSON entries have `name`, `version`, `owner`, and `package`,
-plus `status` and `isImport` with a cluster. A cluster instance also has
-`namespace`, which `available` rows leave out. For built-in Kix packages,
+plus `status` and `isImport` with a cluster. Instance entries also include
+`namespace`, which `available` entries omit. For built-in Kix packages,
 `package` is the package ID used in release notes, such as `harbor` or
 `experimental/coredns`. For custom packages and imports, `package` is `null`.
 An empty result prints `No packages found.` on stderr.

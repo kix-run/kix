@@ -11,8 +11,9 @@ complete cluster or package names. The command reads no flake and contacts no
 cluster, and it ignores the global flags. Of the global flags,
 `kix completions --help` lists only `-v`, `-q`, and `--no-color`.
 
-The script offers each command only the global flags it reads, so it does not
-suggest `--flake` or `--context` after a command that ignores them.
+For each subcommand, the script suggests only the global flags shown in that
+subcommand's `--help` output. Flags that a subcommand ignores, such as
+`--flake` or `--context`, are left out.
 
 This page is hand-maintained. Check `cli/kix-cli/src/cli.rs` and
 `cli/kix-cli/src/commands/completions.rs` when in doubt.

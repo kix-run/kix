@@ -704,7 +704,7 @@ impl Plan {
             Ok(LibraryVersion::Known(v)) => v,
             Ok(LibraryVersion::Older) => {
                 return Err(format!(
-                    "The tag {tag} of {} holds a Kix library older than 0.7, which publishes no version.",
+                    "Tag {tag} in {} contains a Kix library older than 0.7. Libraries before 0.7 do not report their version, so Kix cannot verify it. Upgrade to Kix 0.7 or later, or check that tag {tag} points to a matching version of the Kix library.",
                     self.repo
                 ));
             }

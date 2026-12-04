@@ -1,4 +1,4 @@
 +++
 kind = "fixed"
 +++
-Kix now recognizes the API server's "may not change once set" error, such as when a Service changes to `clusterIP: None`, as a change to a field that cannot be updated. The preview reports it like other such fields.
+`kix plan` and `kix deploy` now treat Kubernetes `"may not change once set"` errors, such as changing a Service to `clusterIP: None`, as immutable field changes instead of generic validation errors. `kix plan` now reports that the object must be deleted and recreated (`immutable_field`).

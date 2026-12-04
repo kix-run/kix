@@ -1,4 +1,4 @@
 +++
 kind = "fixed"
 +++
-`kix plan` names an object that another Kix cluster still deploys once on its prune line. It printed the object's name twice before.
+When `--prune` keeps an object because another Kix cluster still deploys it, `kix plan` and `kix deploy` no longer repeat the object's name on its `Prune:` line.
