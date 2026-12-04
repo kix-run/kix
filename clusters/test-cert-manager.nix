@@ -8,6 +8,7 @@
 # that must keep working.
 #
 # Build:  kix build cert-manager
+# Kind:   scripts/kind-for-test.sh cert-manager
 
 { kix, packages }:
 

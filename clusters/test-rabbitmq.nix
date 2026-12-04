@@ -17,8 +17,7 @@
 # default user's credentials.
 #
 # Build:  kix build rabbitmq
-# Deploy: kix deploy rabbitmq --context <kind context>
-#         on a kind cluster created with `disableDefaultCNI: true`.
+# Kind:   scripts/kind-for-test.sh rabbitmq
 
 { kix, packages }:
 

@@ -13,10 +13,7 @@
 # BIND runs outside Kix, from test-external-dns-upgrade.bind.yaml, in
 # namespace `dns-server`. Its Service is `bind.dns-server`.
 #
-# Bring up: kind create cluster --name <name> --config <config>
-#           where the config sets networking.disableDefaultCNI = true
-#           kubectl apply -f clusters/test-external-dns-upgrade.bind.yaml
-# Deploy:   kix deploy external-dns-upgrade --context kind-<name> -y
+# Kind:     scripts/kind-for-test.sh external-dns-upgrade
 # Use:      annotate a Service in any namespace with
 #           external-dns.kubernetes.io/hostname=<name>.example.test, then
 #           `dig @127.0.0.1 example.test AXFR` in the BIND pod lists its A

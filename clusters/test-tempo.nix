@@ -17,8 +17,7 @@
 #
 # Build:  kix build tempo
 # Rules:  scripts/cluster-checks.sh . tempo clusters/test-tempo.rules-test.yaml
-# Deploy: kix deploy tempo --context <kind context>
-#         on a kind cluster created with `disableDefaultCNI: true`.
+# Kind:   scripts/kind-for-test.sh tempo
 
 { kix, packages }:
 

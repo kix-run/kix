@@ -1,0 +1,20 @@
+{
+  "config": {
+    "kind": "Cluster",
+    "apiVersion": "kind.x-k8s.io/v1alpha4",
+    "networking": {
+      "disableDefaultCNI": true
+    },
+    "nodes": [
+      {
+        "role": "control-plane"
+      },
+      {
+        "role": "worker"
+      }
+    ],
+    "containerdConfigPatches": [
+      "[plugins.\"io.containerd.grpc.v1.cri\".containerd]\n  discard_unpacked_layers = false\n[plugins.\"io.containerd.grpc.v1.cri\".registry]\n  config_path = \"/etc/containerd/certs.d\""
+    ]
+  }
+}

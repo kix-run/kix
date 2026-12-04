@@ -20,6 +20,7 @@
 # network path the request needs.
 #
 # Build:  kix build keycloak-oidc
+# Kind:   scripts/kind-for-test.sh keycloak-oidc
 
 { kix, packages }:
 

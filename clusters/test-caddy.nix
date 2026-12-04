@@ -7,14 +7,11 @@
 # HorizontalPodAutoscaler. kind has no LoadBalancer controller, so the main
 # Service is a ClusterIP.
 #
-# Bring-up, on a kind cluster created with `disableDefaultCNI: true` and
-# `podSubnet: "10.244.0.0/16"`:
-#   kix deploy caddy --context kind-<name> -y
-#
 # Check, from inside the pod:
 #   wget -qO- --no-check-certificate --header 'Host: caddy.test' https://127.0.0.1/
 #
 # Build:  kix build caddy
+# Kind:   scripts/kind-for-test.sh caddy
 
 { kix, packages }:
 

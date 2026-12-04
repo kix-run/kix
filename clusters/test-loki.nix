@@ -5,8 +5,7 @@
 # is the whole test.
 #
 # Build:  kix build loki
-# Deploy: kix deploy loki --context <kind context>
-#         on a kind cluster created with `kind create cluster`.
+# Kind:   scripts/kind-for-test.sh loki
 
 { kix, packages }:
 

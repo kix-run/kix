@@ -577,9 +577,16 @@ Mandatory:
    dependencies requires a default limit to build.
 3. `clusters/test-<pkg>.nix`: every toggle on, each optional dependency
    present at least once, a `cilium` instance and `networkPolicy.enable = true`
-   so the kind deploy runs under default deny, and the bring-up, build, and
-   deploy commands in the header (`clusters/test-clickhouse.nix:13-21`,
-   `clusters/test-keycloak.nix:1-15`). A dependency from an unmerged change
+   so the kind deploy runs under default deny, and a header with the build
+   command and `Kind:   scripts/kind-for-test.sh <pkg>`
+   (`clusters/test-keycloak.nix:1-13`). Beside it, add
+   `clusters/test-<pkg>.kind.json` (`clusters/test-clickhouse.kind.json`). Put
+   the kind config there (with `"disableDefaultCNI": true` so Cilium enforces
+   policy), along with any node image, commands that create Secrets Kix does
+   not manage, environment variables such as `SOPS_AGE_KEY_FILE`, and deploy
+   flags such as `--timeout`. The header of `scripts/kind-for-test.sh` lists
+   every field. Explain `.kind.json` choices, such as why the cluster needs
+   three workers, in the `.nix` header. A dependency from an unmerged change
    is a `kix.mkImport` stand-in; note the merge order. If the package's
    network intents target `host`, `remote-node`, `cluster`, or the API server,
    also test it with standard `NetworkPolicy`: add it to
@@ -669,27 +676,19 @@ deploy is the slowest and most informative step.
    Keeper ACLs, a silently dropped config injection, and a dangerous upstream
    default (`discussions/148_clickhouse_packages_plan.md:150-157, 179-188`).
    Take every finding, or record in housekeeping why not.
-3. **Kind deploy.** Create the kind cluster the test cluster's header gives,
-   with no default CNI so Cilium from the test cluster enforces policy. A
-   package with a `zone` mapping is also deployed on three zoned workers; no
-   committed config combines zones with no default CNI, so put this one in
-   the test cluster's header:
-
-   ```yaml
-   kind: Cluster
-   apiVersion: kind.x-k8s.io/v1alpha4
-   networking: { disableDefaultCNI: true, podSubnet: "10.244.0.0/16" }
-   nodes:
-     - role: control-plane
-     - { role: worker, labels: { topology.kubernetes.io/zone: a } }
-     - { role: worker, labels: { topology.kubernetes.io/zone: b } }
-     - { role: worker, labels: { topology.kubernetes.io/zone: c } }
-   ```
-
-   Deploy with `nix run .#kix -- deploy <cluster> --context <context> -y`,
-   taking the cluster key and context from the
-   header (`scripts/kind-operators.sh:49`; add `--timeout` for a slow first
-   start, `clusters/test-keycloak.nix:12-14`). Run clusters one at a time.
+3. **Kind deploy.** Run `scripts/kind-for-test.sh <key>`, then run the deploy
+   command it prints. The script creates the kind cluster from `.kind.json`
+   (where `"disableDefaultCNI": true` lets Cilium from the test cluster
+   enforce policy), runs any `setup` commands, and prints the deploy command
+   with the right key, context, flags, and environment variables. Pass
+   `--dry-run` to print the kind config and commands without running them. If
+   the cluster has its own `scripts/kind-*.sh`, `kind-for-test.sh` exits 3 and
+   names that script; run it instead. For a package with a `zone` mapping,
+   also deploy on three workers with
+   `"labels": { "topology.kubernetes.io/zone": "a" }` (and `"b"`, `"c"`) in
+   the kind config, as in `clusters/test-reloader/kind.kind.json`. When a
+   deploy shows that `.kind.json` is wrong or incomplete (for example, too
+   little CPU), fix it in the same change. Run clusters one at a time.
    Kind finds what evaluation cannot: a wrong uid, a duplicate extension, a
    cross-namespace `untrackedRef`, a config-kind readiness condition, a
    missing grant, a runtime OOM-killed by its own `nofile` sizing. Fix real

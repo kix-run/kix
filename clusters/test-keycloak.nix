@@ -9,9 +9,8 @@
 # so one Keycloak replica runs and no `keycloak-jgroups` policy renders.
 #
 # Build:  kix build keycloak
-# Deploy: kix deploy keycloak --context <kind context> --timeout 20m
-#         on a kind cluster created with `disableDefaultCNI: true`. Every
-#         start runs Keycloak's build step, hence the timeout.
+# Kind:   scripts/kind-for-test.sh keycloak
+#         Every start runs Keycloak's build step, so the deploy waits 20m.
 
 { kix, packages }:
 

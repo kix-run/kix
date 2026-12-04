@@ -12,6 +12,7 @@
 # covered by kix/lib/tests/units/external-secrets.nix.
 #
 # Build:  kix build external-secrets
+# Kind:   scripts/kind-for-test.sh external-secrets
 
 { kix, packages }:
 
