@@ -3,6 +3,8 @@
 # `stable/` holds packages that break only in a minor release.
 # `experimental/` holds packages that may break in any release. A cluster
 # reaches them as `packages.<name>` and `packages.experimental.<name>`.
+# `packages.<name>` for a package that is only experimental fails with an
+# error that gives the experimental spelling.
 # A package listed in `removed.toml` fails under both names.
 { lib }:
 let
@@ -18,7 +20,15 @@ let
 
   merged = levels.merge {
     prefix = "packages";
+    noun = "package";
     inherit (byLevel) stable experimental;
+    # The name of an experimental package at the top is a marker rather than
+    # a throw, so that `availablePackages = packages` skips it. An instance
+    # whose `package` is the marker fails with the error.
+    refuse = error: {
+      _type = "kix-moved";
+      inherit error;
+    };
   };
 
   # The name of a removed package at the top is a marker rather than a

@@ -32,6 +32,7 @@ let
 
   merged = levels.merge {
     prefix = "things";
+    noun = "thing";
     stable = {
       a = 1;
       b = 2;
@@ -70,7 +71,6 @@ in
         }
       && merged.experimental.b == 20
       && merged.experimental.c == 30
-      && !(merged ? c)
     )
     || throw "levels merge: ${builtins.toJSON (builtins.attrNames merged)}";
 
@@ -78,11 +78,54 @@ in
   levels-graduated-name-is-refused =
     fails merged.experimental.a || throw "levels: experimental.a evaluated";
 
+  # A name with only an experimental entry is refused at the top, and a name
+  # at both levels reads the stable entry there.
+  levels-experimental-name-is-refused =
+    let
+      values = levels.merge {
+        prefix = "things";
+        noun = "thing";
+        stable.b = 2;
+        experimental = {
+          b = 20;
+          c = 30;
+        };
+        refuse = error: error;
+      };
+    in
+    (
+      fails merged.c
+      && merged.b == 2
+      && !(merged.stable ? c)
+      &&
+        values.c == {
+          message = "`things.c` does not exist, because c is an experimental thing.";
+          fix = "Write `things.experimental.c`.";
+        }
+      && values.b == 2
+    )
+    || throw "levels: things.c was read, or things.b is not the stable entry";
+
+  # `kix.contracts.<name>` and `kix.modules.<name>` fail for an entry that is
+  # only experimental. Every other name at the top is the stable entry.
+  levels-experimental-contract-and-module-are-refused =
+    let
+      onlyExperimental = set: removeAttrs set.experimental (builtins.attrNames set.stable);
+      holds =
+        set:
+        onlyExperimental set != { }
+        && lib.all (name: fails set.${name}) (builtins.attrNames (onlyExperimental set))
+        && removeAttrs set (builtins.attrNames (onlyExperimental set) ++ levels.names) == set.stable;
+    in
+    (holds contracts && holds (import ../../../modules { inherit lib; }))
+    || throw "levels: an experimental contract or module was read by its stable spelling";
+
   # `stable` and `experimental` cannot be entries.
   levels-reserved-names =
     fails (
       levels.merge {
         prefix = "things";
+        noun = "thing";
         stable.experimental = 1;
         experimental = { };
       }
@@ -149,24 +192,104 @@ in
     readers == { }
     || throw "stable packages that read kix.contracts.experimental or an experimental package's files: ${builtins.toJSON (builtins.attrNames readers)}. Move the package to kix/packages/experimental, or move what it reads to the stable level.";
 
-  # `packages.stable.<name>` for an experimental package fails when an
-  # instance uses it, and `availablePackages = packages` works.
+  # `packages.stable.<name>` and `packages.<name>` for an experimental
+  # package fail when an instance uses them.
   levels-misplaced-package-is-refused =
-    let
-      catalog = mkCluster [
-        {
-          availablePackages = packages;
-          instances.demo.app.package = packages.echo-server;
-        }
-      ];
-    in
     (
       evalFails (mkCluster [ { instances.demo.app.package = packages.stable.dns-exporter; } ])
       && lib.hasPrefix "`packages.stable.dns-exporter` does not exist" packages.stable.dns-exporter.error.message
-      && !(packages ? dns-exporter)
-      && manifests catalog != [ ]
+      && evalFails (mkCluster [ { instances.demo.app.package = packages.dns-exporter; } ])
+      &&
+        packages.dns-exporter.error == {
+          message = "`packages.dns-exporter` does not exist, because dns-exporter is an experimental package.";
+          fix = "Write `packages.experimental.dns-exporter`.";
+        }
     )
-    || throw "levels: packages.stable.dns-exporter was accepted, or the registry failed";
+    || throw "levels: packages.stable.dns-exporter or packages.dns-exporter was accepted";
+
+  # `availablePackages = packages` offers the stable packages and nothing
+  # else, and an experimental package a cluster adds by name is offered.
+  levels-registry-offers-stable-packages =
+    let
+      cluster =
+        available:
+        mkCluster [
+          {
+            availablePackages = available;
+            instances.demo.app.package = packages.echo-server;
+          }
+        ];
+      offered = available: builtins.attrNames (cluster available).info.availablePackages;
+      added = packages // {
+        inherit (packages.experimental) dns-exporter;
+      };
+    in
+    (
+      offered packages == builtins.attrNames packagesByLevel.stable
+      &&
+        offered added
+        == builtins.sort builtins.lessThan (builtins.attrNames packagesByLevel.stable ++ [ "dns-exporter" ])
+      && packageLib.idOf added.dns-exporter == "experimental/dns-exporter"
+      && manifests (cluster packages) != [ ]
+    )
+    || throw "levels: the registry offers ${builtins.toJSON (offered packages)}";
+
+  # An experimental package named in `availablePackages` by its stable
+  # spelling is not offered. The error for the dependency it would have
+  # answered gives both ways to add it, and a dependency no package of
+  # Kix's own set answers keeps the placeholder.
+  levels-missing-dependency-names-experimental-package =
+    let
+      cluster = mkCluster [
+        {
+          availablePackages = packages // {
+            inherit (packages) cert-manager;
+          };
+          instances.demo.app.package = {
+            meta.version = "test";
+            build =
+              { scope, certManager, ... }:
+              scope.mkResource {
+                apiVersion = "v1";
+                kind = "ConfigMap";
+                metadata.name = "app";
+              };
+          };
+        }
+      ];
+      fix =
+        name:
+        (import ../../eval/resolve.nix { inherit lib kixlib; }).catalogFixFor {
+          inherit name;
+          namespace = "demo";
+        };
+    in
+    (
+      evalFails cluster
+      &&
+        fix "certManager" == lib.concatStringsSep "\n" [
+          "Declare an instance named 'certManager' in namespace 'demo':"
+          "  instances.demo.certManager.package = packages.experimental.cert-manager;"
+          "Or let Kix create the instance automatically. `availablePackages = packages` includes only stable packages. To use an experimental package, add it to `availablePackages`:"
+          "  availablePackages = packages // { inherit (packages.experimental) cert-manager; };"
+        ]
+      &&
+        fix "valkey" == lib.concatStringsSep "\n" [
+          "Declare an instance named 'valkey' in namespace 'demo':"
+          "  instances.demo.valkey.package = packages.valkey;"
+        ]
+      &&
+        fix "nothing" == lib.concatStringsSep "\n" [
+          "Declare an instance named 'nothing' in namespace 'demo':"
+          "  instances.demo.nothing.package = packages.<package>;"
+        ]
+    )
+    || throw "levels: the missing dependency fix is ${builtins.toJSON (fix "certManager")}";
+
+  # A package at both levels is the stable one at the top.
+  levels-top-prefers-stable =
+    lib.all (name: packageLib.idOf packages.${name} == name) (builtins.attrNames packagesByLevel.stable)
+    || throw "levels: a top-level name is not the stable package";
 
   # Every package of Kix's own set carries the id change records use for
   # it, and names the arguments its function names.

@@ -18,6 +18,7 @@ let
 in
 levels.merge {
   prefix = "kix.modules";
+  noun = "module";
   stable = load "stable";
   experimental = load "experimental";
 }
