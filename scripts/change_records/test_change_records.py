@@ -435,6 +435,23 @@ class RemovalTest(RepoTest):
             record('kind = "fixed"\nremoved = true'), "`removed` needs `remove-in`"
         )
 
+    def test_unreleased_remove_in_must_be_after_the_next_minor(self):
+        self.repo.write("cli/Cargo.toml", '[workspace.package]\nversion = "0.11.2"\n')
+        self.assertProblem(
+            record('kind = "error"\nid = "K0001"\nremove-in = "0.12"'),
+            "must be later than 0.12",
+        )
+        self.repo.write(
+            "changes/x.md", record('kind = "error"\nid = "K0001"\nremove-in = "0.13"')
+        )
+        self.assertEqual(self.problems(), [])
+        # A released record keeps the `remove-in` it shipped with.
+        self.repo.write(
+            "changes/0.11.0/y.md",
+            record('kind = "error"\nid = "K0002"\nremove-in = "0.12"'),
+        )
+        self.assertEqual(self.problems(), [])
+
     def test_remove_in_stays_out_of_the_json(self):
         self.repo.write("changes/a.md", record('kind = "fixed"\nremove-in = "0.13"'))
         (entry,) = json.loads(self.repo.run("json")[1])["records"]

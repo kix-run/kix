@@ -121,6 +121,7 @@ rec {
           clusterLabels
           clusterDomain
           instanceLabels
+          selectorLabels
           validators
           edgeAnalysis
           workloadInterceptors

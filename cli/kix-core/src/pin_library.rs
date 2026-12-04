@@ -703,10 +703,7 @@ impl Plan {
         let found = match crate::eval::nix::library_version(&self.dir, &overrides) {
             Ok(LibraryVersion::Known(v)) => v,
             Ok(LibraryVersion::Older) => {
-                return Err(format!(
-                    "The tag {tag} of {} holds a Kix library older than 0.8, which publishes no version.",
-                    self.repo
-                ));
+                return Err(older_library_message(&self.input, &tag, &self.repo));
             }
             Ok(LibraryVersion::Unknown) => {
                 return Err("Kix could not read the version of the project's Kix library.".into());
@@ -741,8 +738,31 @@ impl Plan {
     }
 }
 
+/// Return the error for a tag whose Kix library publishes no version. Kix
+/// itself is newer than that library, so the likely cause is an input that
+/// names a fork or mirror whose tags do not match Kix releases.
+fn older_library_message(input: &str, tag: &str, repo: &str) -> String {
+    format!(
+        "Kix cannot upgrade input `{input}` to tag {tag} of {repo}. The Kix library at {tag} publishes no version, which means it is older than 0.7. Make sure `inputs.{input}.url` in flake.nix points to the Kix repository (or a mirror with matching tags) and that {tag} is a Kix release."
+    )
+}
+
 #[cfg(test)]
 mod tests {
+    /// A tag whose library publishes no version points at the input's URL,
+    /// not at upgrading Kix.
+    #[test]
+    fn an_older_library_names_the_input_url() {
+        let text = super::older_library_message("kix", "v0.12.0", "github:example/kix");
+        assert!(text.contains("tag v0.12.0 of github:example/kix"), "{text}");
+        assert!(text.contains("older than 0.7"), "{text}");
+        assert!(
+            text.contains("`inputs.kix.url` in flake.nix points to the Kix repository"),
+            "{text}"
+        );
+        assert!(!text.contains("Upgrade to Kix"), "{text}");
+    }
+
     use super::*;
     use serde_json::json;
 

@@ -837,7 +837,7 @@ mod render_tests {
     use kix::eval::store_graph::StoreGraph;
     use kix::plan::document::{Detail, Packages};
     use kix::plan::fixtures::*;
-    use kix::plan::{ManifestIndex, diff_garbage, diff_graphs};
+    use kix::plan::{ManifestIndex, diff_graphs};
     use serde_json::{Value, json};
 
     /// Serialize the `packages` section of the plan document for `diff`.
@@ -851,7 +851,7 @@ mod render_tests {
         old.push(crd("widgets.example.com", ("app", "web"), &h("crd")));
         let new_graph = StoreGraph::synthesize(&baseline(), &StoreGraph::empty("c"));
         let old_graph = StoreGraph::synthesize(&old, &new_graph);
-        let text = render_package_plan(&diff_garbage(&old_graph, &new_graph), true);
+        let text = render_package_plan(&diff_graphs(&old_graph, &new_graph), true);
         assert!(text.contains("~ web 1.0.0 (1 kept)"), "{text}");
         assert!(
             text.contains(
@@ -902,10 +902,8 @@ mod render_tests {
         ];
         let new_graph = StoreGraph::synthesize(&new, &StoreGraph::empty("c"));
         let old_graph = StoreGraph::synthesize(&old, &new_graph);
-        for d in [
-            diff_garbage(&old_graph, &new_graph),
-            diff_graphs(&old_graph, &new_graph),
-        ] {
+        {
+            let d = diff_graphs(&old_graph, &new_graph);
             assert_eq!(d.removed.len(), 1);
             let removed = d.removed[0].resource_count - 1;
             let text = render_package_plan(&d, true);
@@ -959,7 +957,7 @@ mod render_tests {
         new.remove(3);
         let new_graph = StoreGraph::synthesize(&new, &StoreGraph::empty("c"));
         let old_graph = StoreGraph::synthesize(&baseline(), &new_graph);
-        let text = render_package_plan(&diff_garbage(&old_graph, &new_graph), true);
+        let text = render_package_plan(&diff_graphs(&old_graph, &new_graph), true);
         assert!(text.contains("~ web 1.0.0 (1 removed)"), "{text}");
         assert!(text.contains("- ConfigMap/web@app"), "{text}");
     }

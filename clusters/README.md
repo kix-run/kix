@@ -43,13 +43,6 @@ Files and directories starting with `test-` define test clusters (except
 holds the Helm chart `test-helm.nix` renders). Each cluster file opens with
 a comment explaining what it tests and how to build or deploy it.
 
-A cluster that deploys to kind has a file beside it with the same name and
-the suffix `.kind.json`, such as `test-valkey.kind.json`. It holds the kind
-config, a node image, deploy flags, environment variables such as
-`SOPS_AGE_KEY_FILE`, and commands that create Secrets Kix does not manage.
-Nix never reads it, so it does not change what the cluster builds.
-`scripts/kind-for-test.sh <key>` creates the kind cluster it describes and
-prints the deploy command. Its header lists the fields.
 They fall into five categories:
 
 - **Library features**: dependency resolution, fragments, image pins, secrets,
@@ -67,6 +60,14 @@ They fall into five categories:
   builds.
 - **Package tests**: one package or a small group on kind, typically with all
   options enabled and Cilium enforcing default-deny network policies.
+
+A cluster that deploys to kind has a file beside it with the same name and
+the suffix `.kind.json`, such as `test-valkey.kind.json`. It holds the kind
+config, a node image, deploy flags, environment variables such as
+`SOPS_AGE_KEY_FILE`, and commands that create Secrets Kix does not manage.
+Nix never reads it, so it does not change what the cluster builds.
+`scripts/kind-for-test.sh <key>` creates the kind cluster it describes and
+prints the deploy command. Its header lists the fields.
 
 Supporting files in this directory:
 

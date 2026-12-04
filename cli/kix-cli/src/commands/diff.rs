@@ -567,7 +567,7 @@ impl LiveSide {
     /// in the deployed build either. An earlier deploy left those on the
     /// cluster, so the build does not remove them, and `kix plan` lists
     /// them only as orphans. Without the deployed record's package index,
-    /// every orphan stays in `manifests`.
+    /// every orphan except the import markers stays in `manifests`.
     fn set_aside_left_earlier(&mut self, new: &StoreGraph, deployed: Option<&RecordPackageIndex>) {
         // A build does not make its import markers, so a marker an older Kix
         // applied left the build, as a deploy finds.
@@ -585,6 +585,11 @@ impl LiveSide {
         self.markers = kix::plan::import_markers(&[&self.manifests], &self.orphans);
         self.holding_data = kix::cluster::migrate::holding_data(&self.orphans, &self.manifests);
         let Some(deployed) = deployed else {
+            // No build makes an import marker, so a marker on the cluster is
+            // an orphan that belongs to no package. The orphan list names it.
+            let markers = &self.markers;
+            self.manifests
+                .retain(|m| !markers.contains(&ResourceId::from_value(m)));
             return;
         };
         let named: HashSet<ResourceId> = deployed
@@ -1303,6 +1308,7 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("PackageInstance"), "{text}");
+        assert!(!text.contains("secret-ref-db"), "{text}");
     }
 
     /// Return a build of cluster `c` with a Namespace at cluster level and a

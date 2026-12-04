@@ -37,7 +37,7 @@ pub use crate::cluster::scheduler::LastRuns;
 #[cfg(test)]
 use diff::is_propagation_path;
 pub(crate) use diff::partition_retired;
-pub use diff::{diff_garbage, diff_graphs, diff_sent};
+pub use diff::{diff_graphs, diff_sent};
 pub use planner::{
     CheckedPlan, Connected, Differences, OldSide, Planned, Planner, Replanned, Settle, Start,
     Target, TargetChecks, Work, import_markers, keep_held, keep_shared, kinds_leaving,

@@ -85,17 +85,7 @@ rec {
       ]
     );
 
-  # Return `value` with the string context of every string in it dropped.
-  discardContextDeep =
-    value:
-    if builtins.isString value then
-      builtins.unsafeDiscardStringContext value
-    else if builtins.isAttrs value then
-      lib.mapAttrs (_: discardContextDeep) value
-    else if builtins.isList value then
-      map discardContextDeep value
-    else
-      value;
+  inherit (util) discardContextDeep;
 
   attachCtxDeep =
     ctx: value:
@@ -871,7 +861,7 @@ rec {
   # mkCRD/mkCRDRef force this at declaration time so malformed declarations
   # fail even when the package builds no custom resources of that kind.
   validateReadiness =
-    context: groupKind: readiness:
+    fail: context: groupKind: readiness:
     let
       extraKeys = [
         "failed"
@@ -1063,7 +1053,7 @@ rec {
   # `scope.mkCRD` and `scope.mkCRDRef` call it when the kind is declared, so
   # a wrong value fails even when no custom resource of the kind is built.
   validateCrRequires =
-    declaredBy: groupKind: crRequires:
+    fail: declaredBy: groupKind: crRequires:
     if builtins.isList crRequires then
       crRequires
     else
@@ -1154,7 +1144,7 @@ rec {
   # the kind is declared, so a wrong value fails even when no custom resource
   # of the kind is built.
   validateController =
-    declaredBy: groupKind: controller:
+    fail: declaredBy: groupKind: controller:
     let
       listed =
         if controller == null then
@@ -1240,7 +1230,7 @@ rec {
     let
       crKind = kind;
 
-      _validatedReadiness = validateReadiness "mkCRDBuilders" "${group}/${kind}" readiness;
+      _validatedReadiness = validateReadiness fail "mkCRDBuilders" "${group}/${kind}" readiness;
 
       _validatedHoldsData =
         if holdsData == null then
@@ -1258,7 +1248,7 @@ rec {
         else
           holdsData;
 
-      _validatedCrRequires = validateCrRequires declaredBy "${group}/${kind}" crRequires;
+      _validatedCrRequires = validateCrRequires fail declaredBy "${group}/${kind}" crRequires;
 
       # A CR can override the default version, normally the CRD's storage
       # version, with another served one. `consumer` is "ns/instance" when
@@ -1290,7 +1280,7 @@ rec {
         if args.readiness or null == null then
           _validatedReadiness
         else
-          validateReadiness (
+          validateReadiness fail (
             "${crKind} ${builtins.toJSON (args.name or null)}"
             + lib.optionalString (consumer != null) " in ${consumer}"
           ) "${group}/${kind}" args.readiness;
@@ -1334,7 +1324,13 @@ rec {
               "${consumerScope.namespaceName}/${consumerScope.instanceName}"
             else
               null;
-          enriched = crFor consumer args;
+          crArgs = crFor consumer args;
+          # Name scope.mkCR, the builder the package called, in errors.
+          enriched = crArgs // {
+            _crd = crArgs._crd // {
+              builder = "scope.mkCR";
+            };
+          };
         in
         if crdScope == "Cluster" then
           consumerScope.mkClusterResource enriched
@@ -1384,6 +1380,8 @@ rec {
       instanceName,
       namespaceName,
       site ? "scope.mkCRDRef",
+      # The caller's `fail`, which puts the instance on the error record.
+      failHere ? fail,
     }:
     args@{
       group,
@@ -1415,16 +1413,16 @@ rec {
     }:
     let
       declaration = "${site} in ${namespaceName}/${instanceName}";
-      who = "${site} ${group}/${kind} in ${namespaceName}/${instanceName}";
+      who = "${site} ${group}/${kind}";
       isApiVersion = v: builtins.isString v && builtins.match "[a-z]([-a-z0-9]*[a-z0-9])?" v != null;
       _validatedVersion =
         if version == null then
-          fail {
+          failHere {
             message = "${who}: version is not set. Kix does not install this CRD, so it cannot read the version, and a wrong one fails every apply of this kind.";
             fix = "Set version to the API version the CustomResourceDefinition serves for this kind (for example \"v1\" or \"v1beta1\").";
           }
         else if !(isApiVersion version) then
-          fail "${who}: version ${builtins.toJSON version} is not an API version. Kubernetes API versions are lowercase RFC 1035 labels, such as \"v1\" or \"v1beta1\"."
+          failHere "${who}: version ${builtins.toJSON version} is not an API version. Kubernetes API versions are lowercase RFC 1035 labels, such as \"v1\" or \"v1beta1\"."
         else
           version;
       _validatedServed =
@@ -1433,14 +1431,14 @@ rec {
           invalid = builtins.filter (v: !(isApiVersion v)) listed;
         in
         if !(builtins.isList listed) then
-          fail {
+          failHere {
             message = "${who}: servedVersions is a ${builtins.typeOf listed}.";
             fix = "Set servedVersions to a list of API versions, such as [ \"v1\" \"v1beta1\" ].";
           }
         else if invalid != [ ] then
-          fail "${who}: servedVersions entries ${builtins.toJSON invalid} are not API versions. Kubernetes API versions are lowercase RFC 1035 labels, such as \"v1\" or \"v1beta1\"."
+          failHere "${who}: servedVersions entries ${builtins.toJSON invalid} are not API versions. Kubernetes API versions are lowercase RFC 1035 labels, such as \"v1\" or \"v1beta1\"."
         else if !(builtins.elem _validatedVersion listed) then
-          fail {
+          failHere {
             message = "${who}: servedVersions ${builtins.toJSON listed} does not include version \"${_validatedVersion}\".";
             fix = "Add it, or set version to one of the listed versions.";
           }
@@ -1450,14 +1448,14 @@ rec {
         if crdScope == "Namespaced" || crdScope == "Cluster" then
           crdScope
         else
-          fail {
+          failHere {
             message = "${who}: crdScope is ${builtins.toJSON crdScope}.";
             fix = "Use \"Namespaced\" or \"Cluster\", as the CustomResourceDefinition's spec.scope says.";
           };
-      _validatedReadiness = validateReadiness declaration "${group}/${kind}" readiness;
+      _validatedReadiness = validateReadiness failHere declaration "${group}/${kind}" readiness;
       _validatedBehavior =
         if factBehavior != null then
-          facts.validateBehavior declaration "${group}/${kind}" factBehavior
+          facts.validateBehavior failHere declaration "${group}/${kind}" factBehavior
         else
           null;
       crdName = "${plural}.${group}";
@@ -1474,8 +1472,8 @@ rec {
         else
           [ installedBy ];
 
-      _validatedCrRequires = validateCrRequires declaration "${group}/${kind}" crRequires;
-      _validatedControllers = validateController declaration "${group}/${kind}" controller;
+      _validatedCrRequires = validateCrRequires failHere declaration "${group}/${kind}" crRequires;
+      _validatedControllers = validateController failHere declaration "${group}/${kind}" controller;
       _validatedArguments = refuseUnknownCrdArguments {
         inherit site args;
         declares = "${group}/${kind}";

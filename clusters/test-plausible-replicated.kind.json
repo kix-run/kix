@@ -24,5 +24,8 @@
   "deployFlags": [
     "--timeout",
     "30m"
-  ]
+  ],
+  "env": {
+    "SOPS_AGE_KEY_FILE": "clusters/dev-secrets/age-key.txt"
+  }
 }

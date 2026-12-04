@@ -48,7 +48,8 @@ pub enum PruneAnswer {
     /// The delete was accepted, the object is already being deleted, or it
     /// is already gone. Says what the delete will wait for.
     Deleted(DeleteWait),
-    /// Another Kix cluster's current build contains it, so it stays.
+    /// Another Kix cluster's current build contains it, so it stays. Says
+    /// why, without naming the object.
     KeptShared(String),
     /// It changed since it was read, so it stays.
     KeptChanged,

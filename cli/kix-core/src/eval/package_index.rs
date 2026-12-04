@@ -1,5 +1,6 @@
-//! The package index a deploy writes to its Activation record's
-//! `status.packageIndex`.
+//! The package index of a deployed build: which package each of its objects
+//! belongs to. Kix derives it from the record's revisions, or reads it from
+//! `status.packageIndex` on a record that an older Kix wrote.
 //!
 //! When the deployed build is not on this machine, Kix rebuilds the old side
 //! of a comparison from live objects ([`super::store_graph::StoreGraph::synthesize_placed`]).

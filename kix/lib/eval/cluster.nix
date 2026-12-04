@@ -366,7 +366,7 @@ in
               null;
         in
         builtins.seq _shape (
-          builtins.seq (k8s.facts.validateBehavior "cluster.factBehavior" key
+          builtins.seq (k8s.facts.validateBehavior fail "cluster.factBehavior" key
             factBehaviorOverrides.${key}
           ) acc
         )
@@ -1177,6 +1177,49 @@ in
           message = "kix: ${message}";
         }) (builtins.concatMap ofNamespace realNsNames);
 
+      # Fail the build when a rule override names a rule that neither
+      # `scorecard.rules` nor the built-in `kix.rules` defines, such as a rule
+      # a release removed. `byRule` names one rule. `byNamespace` and
+      # `byOwner` map a pattern to rule patterns, and a rule pattern must
+      # match at least one known rule.
+      scorecardOverrideAssertions =
+        let
+          overrides = scorecardConfig.ruleOverrides or { };
+          known = lib.unique (
+            map (r: r.name) (
+              scorecard.flattenRules (scorecardConfig.rules or { })
+              ++ scorecard.flattenRules (import ../rules { inherit lib; })
+            )
+          );
+          matchesKnown = pattern: builtins.any (scorecard.matchPattern pattern) known;
+          unknownIn =
+            option: names:
+            let
+              unknown = builtins.filter (n: !(matchesKnown n)) names;
+            in
+            lib.optional (unknown != [ ]) {
+              assertion = false;
+              id = "K7580";
+              clusterOption = "scorecard.ruleOverrides.${option}";
+              message = "In scorecard.ruleOverrides.${option}, no rule in scorecard.rules or kix.rules matches ${
+                builtins.concatStringsSep ", " (map (n: "`${n}`") unknown)
+              }. Kix stopped the build.";
+              fix = "Fix any typo in the rule name or pattern, remove the override, or check CHANGELOG.md if an upgrade renamed or removed the rule.";
+            };
+          rulePatternsUnder =
+            option:
+            lib.unique (
+              builtins.concatMap (rules: if builtins.isAttrs rules then builtins.attrNames rules else [ ]) (
+                builtins.attrValues (overrides.${option} or { })
+              )
+            );
+        in
+        lib.optionals scorecardEnabled (
+          unknownIn "byRule" (builtins.attrNames (overrides.byRule or { }))
+          ++ unknownIn "byNamespace" (rulePatternsUnder "byNamespace")
+          ++ unknownIn "byOwner" (rulePatternsUnder "byOwner")
+        );
+
       # Fail the build when a stateful package renders a custom resource
       # whose kind does not declare `holdsData`. Deploy reads the resulting
       # `kix.run/holds-data` mark to decide which removals are data
@@ -1391,6 +1434,7 @@ in
           ++ sharedClusterObjectAssertions
           ++ podSecurityAssertions
           ++ quotaAssertions
+          ++ scorecardOverrideAssertions
           ++ holdsDataAssertions
           ++ crossResourceAssertions
           ++ (if consumerSide == null then [ ] else consumerSide.assertionsFor rawManifestList);

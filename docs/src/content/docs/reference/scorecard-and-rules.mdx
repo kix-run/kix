@@ -51,6 +51,8 @@ scorecard.rules.organization.requiresOwner = {
 | `namespace` | Cluster namespace | `instances`, `resources`, `namespaceName`, `networkPolicyKinds` | `namespace` |
 | `cluster` | Cluster build | `allInstances`, `allResources`, `clusterConfig`, `externalNames`, `derivedResources` (manifests generated at the cluster level outside any package instance, such as default-deny, scrape, and `platformIntents` network policies; omitted from `allResources`) | none (the rule's finding may supply `namespace` and `resource`) |
 
+At the `namespace` and `cluster` levels, Kix strips dependency metadata (Nix string context) from manifest strings, so rules can use fields such as `metadata.name` as attribute set keys. At the `manifest` and `package` levels, manifest strings retain that context so rules such as `architecture.fqdnWithoutContext` can inspect it.
+
 At the `manifest` and `package` levels, `resources` includes all resources shipped for the instance, including derived `PodDisruptionBudget` and network policy objects. Kix resolves a rule's effective severity before calling `appliesTo` or `check`; if a rule is disabled via `ruleOverrides.byRule.<name>.enabled = false`, neither function is called.
 
 :::tip[Use it in a task]
@@ -127,11 +129,10 @@ scorecard = {
 
 Setting `scorecard.rules` replaces the built-in `kix.rules` set, so merge custom rules with `kix.rules // { ... }` to keep the built-in checks. Findings at `severity = "error"` fail the build only when `scorecard.maxSeverity = "error"`.
 
-Three details in `check` handle how Kubernetes and Kix represent PriorityClasses:
+Two details in `check` handle how Kubernetes represents PriorityClasses:
 
 - **Built-in PriorityClasses:** `builtInClasses` lists `system-cluster-critical` and `system-node-critical` directly because Kubernetes creates them outside the build. If a workload names any other class missing from the build, the rule reports a finding because it cannot check that class's `value`.
 - **`globalDefault` fallback:** When a workload omits `priorityClassName`, Kubernetes assigns the cluster's `globalDefault` PriorityClass if one exists, so the rule falls back to `globalDefaults`.
-- **Comparing names with `==` instead of attribute lookup:** When a package sets `priorityClassName = priorityClass.out.name`, that string carries Kix's dependency metadata. Search matching resources with `builtins.filter` and `==` rather than indexing an attribute set (`classes.${name}`), which fails evaluation with an error stating that the string `"is not allowed to refer to a store path"`.
 
 When Deployment `app` in namespace `apps` sets `priorityClassName` from a `packages.priority-class` instance `batch` with `config.value = 500`, `kix check` passes:
 
@@ -215,9 +216,11 @@ scorecard = {
 
 | Section | Key pattern | Supported fields | Applies to levels |
 | --- | --- | --- | --- |
-| `byRule.<fullRuleName>` | Exact `<category>.<ruleName>` (no wildcards) | `enabled` (`bool`, default `true`), `severity` | `manifest`, `package`, `namespace`, `cluster` |
+| `byRule.<fullRuleName>` | Exact `<category>.<ruleName>` (no wildcards). Naming a rule not in `scorecard.rules` or `kix.rules` fails the build (`[K7580]`). | `enabled` (`bool`, default `true`), `severity` | `manifest`, `package`, `namespace`, `cluster` |
 | `byOwner.<ownerPattern>.<rulePattern>` | Exact string, `"*"`, or prefix `"prefix*"` | `severity` | `manifest`, `package` (matches `meta.owner`) |
 | `byNamespace.<nsPattern>.<rulePattern>` | Exact string, `"*"`, or prefix `"prefix*"` | `severity` | `manifest`, `package`, `namespace` |
+
+A `rulePattern` under `byOwner` or `byNamespace` that matches no rule in `scorecard.rules` or `kix.rules` also fails the build (`[K7580]`).
 
 Avoid overlapping wildcard patterns within the same section (`byOwner` or `byNamespace`); Kix picks the first matching pattern in Nix attribute order rather than the most specific prefix.
 
