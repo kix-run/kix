@@ -541,7 +541,8 @@ ServiceAccount, because a ServiceAccount carries a single identity:
   `credentials.identity` (from `use` or `useIdentity`) to
   `kix.cloudIdentity.annotationsFor { inherit scope; identity = credentials.identity; provider = cloudIdentity; }`
   (returns empty `serviceAccountAnnotations` and `podLabels` when `identity` is
-  `null`).
+  `null`). Add its `requires` to the custom resource's `requires`, so the
+  resource waits for a cloud identity webhook that Kix deploys.
 
 A package that chooses the cloud while another package owns the ServiceAccount
 never accepts a cloud identity. It keeps any static Secret and any upstream
