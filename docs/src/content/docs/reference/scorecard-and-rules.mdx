@@ -216,9 +216,11 @@ scorecard = {
 
 | Section | Key pattern | Supported fields | Applies to levels |
 | --- | --- | --- | --- |
-| `byRule.<fullRuleName>` | Exact `<category>.<ruleName>` (no wildcards). Naming a rule not in `scorecard.rules` fails the build (`[K7580]`). | `enabled` (`bool`, default `true`), `severity` | `manifest`, `package`, `namespace`, `cluster` |
+| `byRule.<fullRuleName>` | Exact `<category>.<ruleName>` (no wildcards). Naming a rule that is in neither `scorecard.rules` nor `kix.rules` fails the build (`[K7580]`). | `enabled` (`bool`, default `true`), `severity` | `manifest`, `package`, `namespace`, `cluster` |
 | `byOwner.<ownerPattern>.<rulePattern>` | Exact string, `"*"`, or prefix `"prefix*"` | `severity` | `manifest`, `package` (matches `meta.owner`) |
 | `byNamespace.<nsPattern>.<rulePattern>` | Exact string, `"*"`, or prefix `"prefix*"` | `severity` | `manifest`, `package`, `namespace` |
+
+A `rulePattern` under `byOwner` or `byNamespace` that matches no rule in `scorecard.rules` or `kix.rules` also fails the build (`[K7580]`).
 
 Avoid overlapping wildcard patterns within the same section (`byOwner` or `byNamespace`); Kix picks the first matching pattern in Nix attribute order rather than the most specific prefix.
 

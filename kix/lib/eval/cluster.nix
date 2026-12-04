@@ -1177,25 +1177,48 @@ in
           message = "kix: ${message}";
         }) (builtins.concatMap ofNamespace realNsNames);
 
-      # Fail the build when `scorecard.ruleOverrides.byRule` names a rule
-      # that `scorecard.rules` does not define, such as a rule a release
-      # removed. Such an override would otherwise stop working unnoticed.
+      # Fail the build when a rule override names a rule that neither
+      # `scorecard.rules` nor the built-in `kix.rules` defines, such as a rule
+      # a release removed. `byRule` names one rule. `byNamespace` and
+      # `byOwner` map a pattern to rule patterns, and a rule pattern must
+      # match at least one known rule.
       scorecardOverrideAssertions =
         let
-          known = map (r: r.name) (scorecard.flattenRules (scorecardConfig.rules or { }));
-          unknown = builtins.filter (n: !(builtins.elem n known)) (
-            builtins.attrNames (scorecardConfig.ruleOverrides.byRule or { })
+          overrides = scorecardConfig.ruleOverrides or { };
+          known = lib.unique (
+            map (r: r.name) (
+              scorecard.flattenRules (scorecardConfig.rules or { })
+              ++ scorecard.flattenRules (import ../rules { inherit lib; })
+            )
           );
+          matchesKnown = pattern: builtins.any (scorecard.matchPattern pattern) known;
+          unknownIn =
+            option: names:
+            let
+              unknown = builtins.filter (n: !(matchesKnown n)) names;
+            in
+            lib.optional (unknown != [ ]) {
+              assertion = false;
+              id = "K7580";
+              clusterOption = "scorecard.ruleOverrides.${option}";
+              message = "scorecard.ruleOverrides.${option} names ${
+                builtins.concatStringsSep ", " (map (n: "`${n}`") unknown)
+              }, which matches no rule in scorecard.rules or kix.rules, so Kix stopped the build.";
+              fix = "Check the rule name's spelling, remove the override, or rename it to the replacement rule in CHANGELOG.md.";
+            };
+          rulePatternsUnder =
+            option:
+            lib.unique (
+              builtins.concatMap (rules: if builtins.isAttrs rules then builtins.attrNames rules else [ ]) (
+                builtins.attrValues (overrides.${option} or { })
+              )
+            );
         in
-        lib.optional (scorecardEnabled && unknown != [ ]) {
-          assertion = false;
-          id = "K7580";
-          clusterOption = "scorecard.ruleOverrides.byRule";
-          message = "scorecard.ruleOverrides.byRule names ${
-            builtins.concatStringsSep ", " (map (n: "`${n}`") unknown)
-          }, which scorecard.rules does not define, so Kix stopped the build.";
-          fix = "Check the rule name's spelling, remove the override, or rename it to the replacement rule in CHANGELOG.md.";
-        };
+        lib.optionals scorecardEnabled (
+          unknownIn "byRule" (builtins.attrNames (overrides.byRule or { }))
+          ++ unknownIn "byNamespace" (rulePatternsUnder "byNamespace")
+          ++ unknownIn "byOwner" (rulePatternsUnder "byOwner")
+        );
 
       # Fail the build when a stateful package renders a custom resource
       # whose kind does not declare `holdsData`. Deploy reads the resulting

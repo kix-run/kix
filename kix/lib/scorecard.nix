@@ -203,7 +203,7 @@ let
 
 in
 rec {
-  inherit flattenRules resolveEffectiveSeverity;
+  inherit flattenRules resolveEffectiveSeverity matchPattern;
 
   evaluateManifestRules =
     {
