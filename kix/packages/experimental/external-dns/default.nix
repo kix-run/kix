@@ -231,7 +231,7 @@ in
     owner = "platform";
     availability = {
       max = "none";
-      reason = "external-dns has no leader election, so a second replica writes the same records at the same time.";
+      reason = "ExternalDNS has no leader election, so multiple pods would update the same DNS records at the same time.";
     };
     # Upstream's README ("Kubernetes version compatibility") supports
     # Kubernetes 1.21 and every later version for external-dns 0.18 and

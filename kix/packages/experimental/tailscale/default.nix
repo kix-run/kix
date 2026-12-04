@@ -152,7 +152,7 @@ in
     unsafe = [ "privileged" ];
     availability = {
       max = "none";
-      reason = "The operator keeps one tailnet device in the Secret `<instance>-state`, so a second pod would run the same device.";
+      reason = "The Tailscale operator stores a single tailnet device identity in Secret `<instance>-state`, so multiple pods would share and overwrite the same tailnet node state.";
     };
     network.intents.tailnet.egress = [
       {

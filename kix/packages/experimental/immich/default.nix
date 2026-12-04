@@ -172,7 +172,7 @@ in
     # The server rolls out with Recreate for the same reason.
     availability = {
       max = "none";
-      reason = "The Immich library is one ReadWriteOnce claim (`storage`), so the server runs one pod.";
+      reason = "Immich stores its photo and video library on a single ReadWriteOnce PersistentVolumeClaim (`storage`), which can attach to only one node at a time.";
     };
     # OAuth issuer discovery and token exchange, and the new-release check
     # (`newVersionCheck.enabled`, on by default).

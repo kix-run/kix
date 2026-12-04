@@ -222,7 +222,7 @@ in
     # See Limits in the header.
     availability = {
       max = "none";
-      reason = "Plausible Community Edition keeps each visitor's session in the memory of one pod and runs no Erlang cluster, so a second replica would split sessions between pods.";
+      reason = "Plausible Community Edition stores visitor sessions in pod memory without clustering across pods, so multiple replicas would split a visitor's activity across separate sessions.";
     };
   };
 

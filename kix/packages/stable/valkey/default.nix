@@ -568,7 +568,7 @@ in
           // lib.optionalAttrs (!sentinel) {
             availability = {
               max = "none";
-              reason = "Standalone Valkey runs one server. Set `sentinel.enabled = true` to run a primary with replicas.";
+              reason = "With `sentinel.enabled = false`, Valkey runs as a single standalone server without replication or failover. Set `sentinel.enabled = true` to run a primary with replicas and Sentinel failover.";
             };
           }
           |> kix.withMountsOn "valkey" [

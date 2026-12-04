@@ -317,7 +317,7 @@ in
     defaultAliases = [ "tempo" ];
     availability = {
       max = "none";
-      reason = "This package runs Tempo in single-binary mode on one volume.";
+      reason = "This package runs Tempo in single-binary mode and writes its write-ahead log (and local trace blocks when `objectStorage` is unset) to a single PersistentVolumeClaim (`storage`).";
     };
     # Tempo's documentation requires Kubernetes 1.25 or later for Tempo 3
     # (the Software requirements of the tempo-distributed get-started page),

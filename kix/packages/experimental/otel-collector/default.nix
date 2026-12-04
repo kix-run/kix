@@ -609,7 +609,7 @@ in
                     // lib.optionalAttrs events {
                       availability = {
                         max = "none";
-                        reason = "With `events.enabled`, one replica watches Kubernetes Events, so each event is written once.";
+                        reason = "With `events.enabled = true`, every collector pod watches the same Kubernetes Events and would emit duplicates. Set `events.enabled = false` (or move `events.enabled = true` to a separate `otel-collector` instance) to run multiple gateway replicas.";
                       };
                     }
                   )

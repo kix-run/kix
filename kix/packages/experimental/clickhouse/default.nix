@@ -143,7 +143,7 @@ in
     defaultAliases = [ "clickhouse" ];
     availability = {
       max = "none";
-      reason = "This package runs one ClickHouse server with embedded Keeper and no second copy of the data. Use clickhouse-cluster for replicas.";
+      reason = "This package runs a single ClickHouse server with embedded Keeper and stores only one copy of the data. Use `packages.experimental.clickhouse-cluster` for replicated ClickHouse.";
     };
     k8s.minVersion = "1.25";
   };

@@ -2,4 +2,4 @@
 kind = "fixed"
 packages = ["experimental/cloudflared"]
 +++
-`cloudflared` now declares egress to any address on port 7844, over TCP and UDP. Under a default-deny network policy, the connector can now reach Cloudflare's network and open the tunnel.
+When `networkPolicy.enable = true`, `cloudflared` (`packages.experimental.cloudflared`) now allows outbound TCP and UDP traffic to external addresses on port 7844 so the connector can reach Cloudflare's network and open its tunnel. Previously, the generated network policy blocked port 7844.

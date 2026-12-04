@@ -318,7 +318,7 @@ in
           inherit name;
           availability = {
             max = "none";
-            reason = "kube-state-metrics runs unsharded, so a second replica duplicates every series.";
+            reason = "This package runs kube-state-metrics without sharding, so multiple pods would export duplicate metric series for every cluster object.";
           };
           spec = {
             replicas = 1;

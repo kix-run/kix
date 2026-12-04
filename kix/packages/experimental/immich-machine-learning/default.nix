@@ -226,7 +226,7 @@ in
         // lib.optionalAttrs cached {
           availability = {
             max = "none";
-            reason = "The package treats the `modelCache` claim as ReadWriteOnce, so the worker runs one pod. Leave `modelCache` unset to run several pods.";
+            reason = "With `modelCache`, the worker mounts a single PersistentVolumeClaim as ReadWriteOnce, which can attach to only one node at a time. Remove the `modelCache` dependency to give each pod its own `emptyDir` cache and run multiple replicas.";
           };
         }
         |> kix.withMounts [

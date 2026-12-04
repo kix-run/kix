@@ -334,7 +334,7 @@ in
         labels = componentSelector "exporter";
         availability = {
           max = "none";
-          reason = "Every Harbor exporter reports the same Harbor-wide gauges, so a second pod doubles every sum() over them.";
+          reason = "Each Harbor exporter pod queries and reports the same Harbor-wide metrics, so running multiple pods duplicates every metric series and inflates `sum()` queries.";
         };
         spec = {
           replicas = 1;

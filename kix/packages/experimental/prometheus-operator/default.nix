@@ -116,7 +116,7 @@ in
     version = release;
     availability = {
       max = "none";
-      reason = "Prometheus Operator has no leader election, so a second replica reconciles everything twice.";
+      reason = "Prometheus Operator has no leader election, so multiple pods would reconcile the same monitoring resources at the same time.";
     };
     description = "Prometheus Operator: monitoring.coreos.com CRD controller";
     owner = "platform";

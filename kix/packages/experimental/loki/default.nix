@@ -232,7 +232,7 @@ in
     defaultAliases = [ "loki" ];
     availability = {
       max = "none";
-      reason = "One Loki process owns the volume (WAL, TSDB index, and chunks). A second replica has no volume of its own and no shared store to read.";
+      reason = "This package runs Loki in single-binary mode and stores its write-ahead log, TSDB index, and chunks on a single PersistentVolumeClaim (`storage`), with no shared object storage.";
     };
     # Upstream's Helm install page for Loki 3.7.11 says "Kubernetes 1.25 or
     # later" and states no newest version, so no maxVersion is set.

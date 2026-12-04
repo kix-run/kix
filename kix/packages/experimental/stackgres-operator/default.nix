@@ -649,7 +649,7 @@ in
           inherit name;
           availability = {
             max = "none";
-            reason = "Each StackGres operator pod installs the certificates, webhooks, and definitions when it starts, and upstream runs one.";
+            reason = "Each StackGres operator pod writes the cluster-wide stackgres.io CRDs, webhook configurations, TLS certificate Secret, and SGConfig on startup, so multiple pods would overwrite the same resources.";
           };
           requires = [
             self.validatingWebhook

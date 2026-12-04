@@ -386,7 +386,7 @@ in
     inherit (config.server) annotations;
     availability = {
       max = "none";
-      reason = "The Velero server has no leader election, so a second server would race the first over the same backups.";
+      reason = "The Velero server has no leader election, so multiple pods would reconcile the same backups and schedules at the same time.";
     };
     spec = {
       replicas = 1;

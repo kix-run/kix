@@ -673,7 +673,7 @@ in
             inherit name;
             availability = {
               max = "none";
-              reason = "The n8n main instance owns triggers and schedules, and multi-main is an n8n Enterprise feature, so a second main pod, even during a rolling update, runs every trigger twice.";
+              reason = "The n8n main pod runs triggers and schedules, and multi-main mode requires n8n Enterprise. Without it, a second main pod fires every trigger twice, even during a rolling update.";
             };
             spec = {
               replicas = 1;

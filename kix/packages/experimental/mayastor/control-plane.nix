@@ -55,7 +55,7 @@ in
     name = "${name}-agent-core";
     availability = {
       max = "none";
-      reason = "agent-core is the single writer of Mayastor's records in etcd, and a second pod waits on its etcd lease.";
+      reason = "Only one agent-core pod can hold Mayastor's etcd lease and write cluster state at a time; a second pod blocks waiting on that lease.";
     };
     spec = {
       replicas = 1;
@@ -249,7 +249,7 @@ in
     name = "${name}-operator-diskpool";
     availability = {
       max = "none";
-      reason = "The DiskPool operator runs no leader election.";
+      reason = "The DiskPool operator has no leader election, so multiple pods would reconcile the same DiskPool resources at the same time.";
     };
     spec = {
       replicas = 1;
@@ -301,7 +301,7 @@ in
     name = "${name}-csi-controller";
     availability = {
       max = "none";
-      reason = "The CSI controller's sidecars run without leader election.";
+      reason = "The CSI controller sidecars run without leader election, so multiple pods would act on the same volumes at the same time.";
     };
     spec = {
       replicas = 1;
