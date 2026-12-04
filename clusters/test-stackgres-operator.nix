@@ -6,8 +6,7 @@
 # the old operator and reading them back on the new one.
 #
 # Build:  kix build stackgres-operator
-# Deploy: kix deploy stackgres-operator --context <kind context>
-#         on a kind cluster created with `disableDefaultCNI: true`.
+# Kind:   scripts/kind-for-test.sh stackgres-operator
 
 { kix, packages }:
 

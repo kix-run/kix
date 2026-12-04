@@ -2670,7 +2670,6 @@ let
       (
         good == [ ]
         && builtins.length bad == 1
-        && (builtins.head bad).id == "K1895"
         && lib.hasInfix "selects { app in (web) }" (builtins.head bad).message
       )
       || throw "monitor rule with matchExpressions: good=${builtins.toJSON good} bad=${builtins.toJSON bad}";
@@ -3912,12 +3911,8 @@ let
           ];
         };
       in
-      (
-        builtins.length findings == 1
-        && lib.hasInfix "node-agent" (builtins.head findings).message
-        && (builtins.head findings).id == "K1895"
-      )
-      || throw "expected one selector-overlap finding with an id, got: ${builtins.toJSON findings}";
+      (builtins.length findings == 1 && lib.hasInfix "node-agent" (builtins.head findings).message)
+      || throw "expected one selector-overlap finding, got: ${builtins.toJSON findings}";
 
     # Each workload carrying its own label is the fix, and passes.
     t55c-distinct-workload-selectors-pass =

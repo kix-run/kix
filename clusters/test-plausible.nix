@@ -10,16 +10,9 @@
 # clickhouse-database facade crosses a namespace as it does in a real
 # cluster. All passwords are test values only.
 #
-# Bring up (no default CNI; Cilium comes from this cluster):
-#   kind create cluster --name kix-plausible --config - <<EOF
-#   kind: Cluster
-#   apiVersion: kind.x-k8s.io/v1alpha4
-#   networking: { disableDefaultCNI: true, podSubnet: "10.244.0.0/16" }
-#   nodes: [ { role: control-plane }, { role: worker } ]
-#   EOF
 # Build:   kix build plausible
-# Deploy:  kix deploy plausible --context kind-kix-plausible -y --timeout 20m
-#          The first start runs every migration, hence the timeout.
+# Kind:    scripts/kind-for-test.sh plausible
+#          The first start runs every migration, so the deploy waits 20m.
 
 { kix, packages }:
 

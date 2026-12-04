@@ -9,10 +9,7 @@
 # Prometheus's `/api/v1/targets`, and `node_textfile_*` series for a file
 # written to /var/lib/node_exporter/textfile_collector on a node.
 #
-# Bring up: kind create cluster --name kix-node-exporter --config <config>
-#           where the config sets networking.disableDefaultCNI = true and
-#           adds one worker beside the control plane
-# Deploy:   kix deploy node-exporter --context kind-kix-node-exporter -y
+# Kind:     scripts/kind-for-test.sh node-exporter
 
 { kix, packages }:
 

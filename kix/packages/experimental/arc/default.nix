@@ -353,7 +353,6 @@ in
         args = kix.mergeArgs {
           inherit scope;
           parser = "go";
-          id = "K8006";
           args = [
             {
               flags = [ "--auto-scaling-runner-set-only" ];

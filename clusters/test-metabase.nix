@@ -14,10 +14,8 @@
 # test-metabase.rules-test.yaml tests.
 #
 # Build:  kix build metabase
-# Deploy: SOPS_AGE_KEY_FILE=clusters/dev-secrets/age-key.txt \
-#           kix deploy metabase --context <kind context> --timeout 35m
-#         on a kind cluster created with `disableDefaultCNI: true`. The
-#         first start migrates the schema, hence the timeout.
+# Kind:   scripts/kind-for-test.sh metabase
+#         The first start migrates the schema, so the deploy waits 35m.
 
 { kix, packages }:
 
@@ -51,8 +49,8 @@ kix.buildCluster {
           metabase-pg = {
             package = packages.experimental.stackgres-cluster;
             aliases = [ "postgres" ];
-            # kind has one node and the pods anti-affine, so a second
-            # instance never schedules.
+            # One instance. A kind cluster runs at availability `none`, where
+            # this is also the package's default.
             config.instances = 1;
           };
           metabase-db = {

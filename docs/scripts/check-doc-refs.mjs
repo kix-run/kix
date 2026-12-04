@@ -57,6 +57,7 @@ const repoSourceRefPattern =
   /(?<![a-zA-Z0-9_./-])((?:kix|cli|clusters|scripts|docs|\.claude|kix-cli|kix-kube|kix-helm)\/[a-zA-Z0-9_{}.,/-]+\.(?:nix|rs|py|sh|mdx|md|json|toml))(?:\b|(?=:))(?::(\d+)(?:[-–](\d+))?)?/g;
 const placeholderPaths = new Set([
   'kix/packages/stable/pkg/default.nix',
+  'kix/packages/experimental/pkg/default.nix',
   'kix/packages/stable/foo/default.nix',
   'kix/packages/stable/bar/default.nix',
 ]);

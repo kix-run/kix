@@ -10,6 +10,7 @@
 # prometheus-operator gives both a metrics port and a ServiceMonitor.
 #
 # Build:  kix build otel-collector
+# Kind:   scripts/kind-for-test.sh otel-collector
 
 { kix, packages }:
 
