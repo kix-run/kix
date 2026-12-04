@@ -7,12 +7,8 @@
 # Signups are open so a test can register an account through the API. The
 # database password is a dev-only SOPS value.
 #
-# Bring-up, on a kind cluster created with `disableDefaultCNI: true` and
-# `podSubnet: "10.244.0.0/16"`:
-#   SOPS_AGE_KEY_FILE=clusters/dev-secrets/age-key.txt \
-#     kix deploy vaultwarden --context kind-<name> -y
-#
 # Build:  kix build vaultwarden
+# Kind:   scripts/kind-for-test.sh vaultwarden
 
 { kix, packages }:
 

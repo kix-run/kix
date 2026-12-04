@@ -235,7 +235,7 @@ provider-swap driver appears.
 *(Added 2026-04-15 from ludo flake-check sweep.)*
 
 ### H1. `meta.isHelm` only auto-set by Tier 1 `kix.helmChart`
-**Source:** `kix/lib/helm.nix:683` (Tier 1 auto-stamps `meta.isHelm = true`); no equivalent in `importChart` / `resources.mkParts` (Tier 2 path). `kix/lib/netpol.nix:576` emits *"Helm-wrapped package: intra-package network policies may be incomplete"* gated on `packageMeta.isHelm`.
+**Source:** `kix/lib/helm.nix:683` (Tier 1 auto-stamps `meta.isHelm = true`); no equivalent in `importChart` / `resources.mkParts` (Tier 2 path). The network policy derivation (then `kix/lib/netpol.nix:576`, now `kix/lib/plugins/netpol/derive.nix`) emitted *"Helm-wrapped package: intra-package network policies may be incomplete"* gated on `packageMeta.isHelm`. That warning no longer exists.
 
 Effect on ludo: homeassistant (Tier 1, `ludo/services.nix:70`) is the only package that trips the warning. cilium, loki, valkey, ingress-nginx, promtail, prometheus, alertmanager-stack all use Tier 2 and silently skip it — even though the netpol coverage concern applies identically. Inconsistent surface area.
 
@@ -244,7 +244,7 @@ Effect on ludo: homeassistant (Tier 1, `ludo/services.nix:70`) is the only packa
 **Proposed hook:** Auto-stamp `meta.isHelm = true` inside `resources.mkParts` (or in the return value of `importChart`) so both tiers inherit it. Optionally, add a package-level opt-out `meta.network.helmCoverageReviewed = true` for packages that have had their netpol audited manually, so the warning becomes actionable instead of permanent background noise.
 
 ### H2. No way to acknowledge hostNetwork workloads
-**Source:** `kix/lib/netpol.nix:423-425,570-574`. Warning fires for every hostNetwork workload ("CiliumNetworkPolicy has no effect"). Ludo hits this on cilium's DaemonSets (DS/cilium, DS/cilium-envoy, Deployment/cilium-operator) and on node-exporter — all intentional.
+**Source:** then `kix/lib/netpol.nix:423-425,570-574`, now `kix/lib/plugins/netpol/derive.nix`, which no longer emits this warning. Warning fired for every hostNetwork workload ("CiliumNetworkPolicy has no effect"). Ludo hits this on cilium's DaemonSets (DS/cilium, DS/cilium-envoy, Deployment/cilium-operator) and on node-exporter — all intentional.
 
 **kix/lib status:** None. `meta.network` already houses declarative intents (`meta.network.intents`, `meta.network.externalIngressEntities` consumed at `netpol.nix:558`) — natural extension point.
 

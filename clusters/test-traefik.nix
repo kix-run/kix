@@ -12,6 +12,7 @@
 # gateway-api installs the Gateway API CRDs.
 #
 # Build:  kix build traefik
+# Kind:   scripts/kind-for-test.sh traefik
 
 { kix, packages }:
 

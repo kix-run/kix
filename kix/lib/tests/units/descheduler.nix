@@ -472,7 +472,6 @@ in
     in
     (
       refused ? thrown
-      && lib.hasInfix "[K9425]" refused.thrown
       && lib.hasInfix "--leader_elect=false" refused.thrown
       && builtins.isList (argsFor [ "--v_x=1" ])
     )

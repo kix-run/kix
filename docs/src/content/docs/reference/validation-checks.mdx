@@ -44,8 +44,6 @@ This page is maintained alongside `kix/lib/eval/validate.nix`. The test suites i
 | 24 | A `Job` does not set `spec.ttlSecondsAfterFinished` (so Kubernetes does not delete finished Jobs behind Kix's back and cause later deploys to re-run them). | `CronJob` `spec.jobTemplate` specs (whose Jobs are created and cleaned up by Kubernetes) |
 | 25 | Every `matchExpressions` entry in `spec.selector` (on a `Deployment`, `StatefulSet`, `DaemonSet`, `Job`, `PodDisruptionBudget`, `ServiceMonitor`, `PodMonitor`, `VMServiceScrape`, or `VMPodScrape`) or `spec.podSelector` (on a `NetworkPolicy`) is an object with a string `key` and `operator` set to `In`, `NotIn`, `Exists`, or `DoesNotExist`. Checks 9, 12, and 14 skip selectors that fail this check so an invalid selector is reported once. | |
 
-Failures from checks 9, 12, 14, and 25 start with `[K1895]`, the change ID for `matchExpressions` validation in the changelog.
-
 ## Check 18 and deploy-time scope verification
 
 Check 18 verifies all built-in namespaced kinds, custom kinds whose `CustomResourceDefinition` in the build sets `spec.scope: Namespaced`, and custom kinds declared via `scope.mkCRDRef` with `crdScope = "Namespaced"` (the default). For example, building a `ConfigMap` with `scope.mkClusterResource` fails check 18 at evaluation time.

@@ -1036,7 +1036,7 @@ in
 
   v25-selector-operator-is-not-valid =
     onlyFailure
-      "[K1895] PodDisruptionBudget a/bad has an invalid label selector in spec.selector, so Kix stopped the build: the matchExpressions entry for key 'app' sets operator 'Equals'"
+      "PodDisruptionBudget a/bad has an invalid label selector in spec.selector, so Kix stopped the build: the matchExpressions entry for key 'app' sets operator 'Equals'"
       (
         base "a"
         ++ [
@@ -1052,22 +1052,20 @@ in
         ]
       );
 
-  v12c-networkpolicy-matchexpressions-selects-nothing =
-    onlyFailure "[K1895] NetworkPolicy a/np podSelector"
-      (
-        base "a"
-        ++ [
-          (res "NetworkPolicy" "a" "np" {
-            apiVersion = "networking.k8s.io/v1";
-            spec.podSelector.matchExpressions = [
-              {
-                key = "app";
-                operator = "DoesNotExist";
-              }
-            ];
-          })
-        ]
-      );
+  v12c-networkpolicy-matchexpressions-selects-nothing = onlyFailure "NetworkPolicy a/np podSelector" (
+    base "a"
+    ++ [
+      (res "NetworkPolicy" "a" "np" {
+        apiVersion = "networking.k8s.io/v1";
+        spec.podSelector.matchExpressions = [
+          {
+            key = "app";
+            operator = "DoesNotExist";
+          }
+        ];
+      })
+    ]
+  );
 
   v09b-selector-expression-outside-template-labels =
     onlyFailure "does not match pod template labels"

@@ -1,0 +1,6 @@
+{
+  "setup": [
+    "kubectl create namespace other",
+    "kubectl -n other create secret generic other-dns-token --from-literal=x=unused"
+  ]
+}

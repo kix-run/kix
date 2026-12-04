@@ -7,7 +7,7 @@
 # other. Every package here is stable.
 #
 # Build:  kix build example-hello
-# Deploy: kix deploy example-hello --context <kind context>
+# Kind:   scripts/kind-for-test.sh example-hello
 
 { kix, packages }:
 
