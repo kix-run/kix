@@ -553,11 +553,6 @@ in
           in
           builtins.filter referencesForward nonForward;
 
-        isImportMarker =
-          r:
-          (r.kind or "") == "PackageInstance"
-          && (r.rawManifest.metadata.annotations.${kixKeys.mode} or "") == "import";
-
         uniqueInverseDeps =
           let
             go =
@@ -723,8 +718,7 @@ in
           namespace = recordNamespace;
           mainResource = rootRes;
           inherit packageRequires postHooks;
-          # Kix never applies an import marker, so the record lists none.
-          inverseDeps = builtins.filter (r: !(isImportMarker r)) inverseDeps ++ processorResources;
+          inverseDeps = inverseDeps ++ processorResources;
           lifecycle = packageMeta.lifecycle or null;
           # A package that deploys no software has no version, and the
           # record then omits it.
