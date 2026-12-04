@@ -502,7 +502,7 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | Facade resources in the server's namespace named with the consumer's namespace | clickhouse-database:351 (`serverSideName`) |
 | Job whose inputs can change: fixed name with no content hash, `scope.mkJob` (sets `kix.run/rerun` automatically), and `checksum/*` only for resources reached over the network or the Kubernetes API | stackgres-database:448-463; clickhouse-database:500-517, 571 |
 | Privileges injected into a facade, with the upstream file for each, and asserted on `out` | plausible:192-215, 233-279 |
-| Migrations in an init container sharing the server's env and mounts (`kix.withMountsOn [ "migrate" "plausible" ]`) | plausible:663-669, 736; an init container that is not a migration, vaultwarden:227, 356 |
+| Migrations in an init container sharing the server's env and mounts (`kix.withMountsOn [ "migrate" "plausible" ]`) | plausible:663-669, 736; optional init container sharing only a mount, vaultwarden:227, 356 |
 | One volume written by an init container and read by the main containers (two mount records, one `readOnly`) | n8n:524-535, 705-706 |
 | Literal credentials refused in `env` | plausible:354-377 |
 | Config-derived egress (a port read from config) through `kix.operandPolicy` | cnpg-cluster:476-492, 760-777 |

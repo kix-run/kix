@@ -21,8 +21,7 @@ definition sets a different one). Outside the project, pass the deployed `name`.
 
 ## Check the cluster
 
-Run the command with the cluster name. When everything is in order, the
-output looks like this:
+Run `kix status` with the cluster name:
 
 <Command {...status} />
 
@@ -85,9 +84,9 @@ record without object names and no deploy on this version has converted it yet.
 
 An object is changed when a field Kix applied no longer holds the value Kix
 applied. Kix reads the object's field ownership data to say which field
-changed and which tool changed it. `--check drift` runs only this check. In
-this example, someone scaled the production Deployment from two replicas to
-one with `kubectl scale`:
+changed and which tool changed it. Pass `--check drift` to run the drift
+check on its own. In this example, someone scaled the production Deployment
+from two replicas to one with `kubectl scale`:
 
 <Command {...scaledDeployment} />
 
