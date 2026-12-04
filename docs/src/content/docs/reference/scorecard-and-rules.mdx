@@ -216,7 +216,7 @@ scorecard = {
 
 | Section | Key pattern | Supported fields | Applies to levels |
 | --- | --- | --- | --- |
-| `byRule.<fullRuleName>` | Exact `<category>.<ruleName>` (no wildcards). Naming a rule that is in neither `scorecard.rules` nor `kix.rules` fails the build (`[K7580]`). | `enabled` (`bool`, default `true`), `severity` | `manifest`, `package`, `namespace`, `cluster` |
+| `byRule.<fullRuleName>` | Exact `<category>.<ruleName>` (no wildcards). Naming a rule not in `scorecard.rules` or `kix.rules` fails the build (`[K7580]`). | `enabled` (`bool`, default `true`), `severity` | `manifest`, `package`, `namespace`, `cluster` |
 | `byOwner.<ownerPattern>.<rulePattern>` | Exact string, `"*"`, or prefix `"prefix*"` | `severity` | `manifest`, `package` (matches `meta.owner`) |
 | `byNamespace.<nsPattern>.<rulePattern>` | Exact string, `"*"`, or prefix `"prefix*"` | `severity` | `manifest`, `package`, `namespace` |
 

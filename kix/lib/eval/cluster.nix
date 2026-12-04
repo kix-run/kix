@@ -1201,10 +1201,10 @@ in
               assertion = false;
               id = "K7580";
               clusterOption = "scorecard.ruleOverrides.${option}";
-              message = "scorecard.ruleOverrides.${option} names ${
+              message = "In scorecard.ruleOverrides.${option}, no rule in scorecard.rules or kix.rules matches ${
                 builtins.concatStringsSep ", " (map (n: "`${n}`") unknown)
-              }, which matches no rule in scorecard.rules or kix.rules, so Kix stopped the build.";
-              fix = "Check the rule name's spelling, remove the override, or rename it to the replacement rule in CHANGELOG.md.";
+              }. Kix stopped the build.";
+              fix = "Fix any typo in the rule name or pattern, remove the override, or check CHANGELOG.md if an upgrade renamed or removed the rule.";
             };
           rulePatternsUnder =
             option:

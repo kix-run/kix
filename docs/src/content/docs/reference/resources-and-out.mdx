@@ -73,7 +73,10 @@ role = scope.mkResource {
 
 Use `extra` in the same way for `roleRef` and `subjects` on a `RoleBinding` or `ClusterRoleBinding`, `webhooks` on a webhook configuration, `automountServiceAccountToken` on a `ServiceAccount`, and `value` on a `PriorityClass`. Workload builders accept `extra` too. Passing an unknown argument fails the build with an error that shows the `extra.<field>` form.
 
-Builders also reject arguments they set automatically (`[K5421]`). `scope.mkResource` and the workload builders reject `namespace` (use `scope.forNamespace "<namespace>"` instead). `scope.mkClusterResource` also rejects `namespace`, because a cluster-scoped resource has none. All of them reject `clusterDomain` (set top-level `clusterDomain` on the cluster instead). The workload builders (`scope.mkDeployment`, `scope.mkStatefulSet`, `scope.mkDaemonSet`, `scope.mkJob`, and `scope.mkCronJob`) also reject `apiVersion` and `kind`. Call the builder for the target workload kind instead, such as `scope.mkStatefulSet`.
+Resource and workload builders reject arguments they set themselves (`[K5421]`):
+- `namespace` on `scope.mkResource` and the workload builders (call the builder on `scope.forNamespace "<namespace>"` instead), and on `scope.mkClusterResource` (cluster-scoped resources have no namespace).
+- `clusterDomain` on any builder (set top-level `clusterDomain` in the cluster definition instead).
+- `apiVersion` and `kind` on `scope.mkDeployment`, `scope.mkStatefulSet`, `scope.mkDaemonSet`, `scope.mkJob`, and `scope.mkCronJob` (call the builder for the target kind instead, such as `scope.mkStatefulSet`).
 
 `extra` merges top-level fields onto the manifest, subject to strict shadowing checks:
 - `extra` cannot set `apiVersion` or `kind`.
@@ -107,7 +110,7 @@ Kix provides five workload builders on `scope`:
 
 Builders that support `availability.max` also accept `availability.reason` to explain why the workload cannot run at a higher level. Kix includes `reason` when it caps the workload's availability or rejects multiple replicas under `max = "none"` (see [`meta.availability`](/docs/reference/package-anatomy/#metaavailability)).
 
-When `spec.jobTemplate.spec.template.metadata.labels` is not set, `scope.mkCronJob` sets it to `scope.selectorLabels`. When you set it, Kix keeps exactly your labels and adds no selector labels, so the instance's Services and PodDisruptionBudgets select the CronJob's pods only if your labels match them. Kix also copies the pod template labels onto the `CronJob`'s own `metadata.labels`.
+If `spec.jobTemplate.spec.template.metadata.labels` is unset, `scope.mkCronJob` defaults it to `scope.selectorLabels`. If you set pod template labels, Kix keeps them as written without merging `scope.selectorLabels`, so the instance's Services and PodDisruptionBudgets match the CronJob's pods only when your labels match their selectors. Kix also merges those pod template labels onto the `CronJob`'s own `metadata.labels`.
 
 Use `scope.mkOptional cond resource` (or `if cond then ... else null`) when a workload or resource is enabled conditionally.
 

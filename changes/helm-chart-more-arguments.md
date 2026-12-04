@@ -2,4 +2,4 @@
 kind = "added"
 library = ["kix.helmChart"]
 +++
-`kix.helmChart` now accepts `includeHooks`, `kubeVersion`, `extraFlags`, `extraEdges`, and `preserveAnnotationPrefixes` and forwards them to `scope.helm.importChart`, so inline Helm charts can configure hook rendering, `.Capabilities.KubeVersion`, extra `helm template` flags, intra-chart dependencies, and preserved annotations without wrapping the chart in a custom package.
+`kix.helmChart` now accepts five options previously available only on `scope.helm.importChart`: `includeHooks` (to skip chart hooks), `kubeVersion` (to set `.Capabilities.KubeVersion`), `extraFlags` (to pass extra flags to `helm template`), `extraEdges` (to order resources within the chart), and `preserveAnnotationPrefixes` (to keep matching annotations when Kix strips Helm annotations). You no longer need to wrap an inline chart in a custom package to set them.

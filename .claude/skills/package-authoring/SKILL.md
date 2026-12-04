@@ -540,10 +540,10 @@ ServiceAccount, because a ServiceAccount carries a single identity:
   resource instead, take `cloudIdentity ? null` in `build` and pass
   `credentials.identity` (from `use` or `useIdentity`) to
   `kix.cloudIdentity.annotationsFor { inherit scope; identity = credentials.identity; provider = cloudIdentity; }`
-  (returns empty `serviceAccountAnnotations` and `podLabels` and `requires = [ ]`
-  when `identity` is `null`). Include its returned `requires` in the custom
-  resource's `requires` list so Kix deploys any in-cluster cloud identity webhook
-  before applying the custom resource.
+  (returns empty `serviceAccountAnnotations`, empty `podLabels`, and `requires = [ ]`
+  when `identity` is `null`). Add the returned `requires` list to the custom
+  resource's `requires` so Kix deploys any in-cluster cloud identity webhook
+  first.
 
 A package that chooses the cloud while another package owns the ServiceAccount
 never accepts a cloud identity. It keeps any static Secret and any upstream

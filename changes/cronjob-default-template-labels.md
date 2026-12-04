@@ -2,4 +2,4 @@
 kind = "changed"
 library = ["scope.mkCronJob"]
 +++
-`scope.mkCronJob` no longer requires labels on the pod template. When `spec.jobTemplate.spec.template.metadata.labels` is not set, it now uses `scope.selectorLabels`. A CronJob that sets its own pod template labels builds exactly as before.
+You can now omit `spec.jobTemplate.spec.template.metadata.labels` in `scope.mkCronJob`: Kix defaults it to `scope.selectorLabels`. CronJobs that set their own pod template labels keep those labels unchanged.

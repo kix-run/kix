@@ -2,4 +2,4 @@
 kind = "fixed"
 library = ["scope.mkCR"]
 +++
-Errors for unknown or invalid arguments passed to `scope.mkCR` (or `crd.out.mkCR`) now name `scope.mkCR` instead of the underlying `scope.mkResource` or `scope.mkClusterResource` call.
+Passing an unknown or disallowed argument to `scope.mkCR` (or `crd.out.mkCR`) now names `scope.mkCR` in the error message instead of `scope.mkResource` or `scope.mkClusterResource`.

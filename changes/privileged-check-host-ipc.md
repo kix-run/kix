@@ -2,4 +2,4 @@
 kind = "error"
 id = "K2061"
 +++
-Remove `hostIPC = true` from workloads deployed to clusters where `cluster.capabilities.privilegedContainers = false` (such as the `gke-autopilot` and `openshift` flavors), move the workload to a cluster that allows host namespaces, or set `cluster.capabilities.privilegedContainers = true` if your cluster allows them. Kix now checks `hostIPC` alongside `hostNetwork` and `hostPID` at build time instead of letting the cluster reject the pod during deploy.
+On clusters where `cluster.capabilities.privilegedContainers = false` (such as the `gke-autopilot` and `openshift` flavors), remove `hostIPC = true` from workloads or move those workloads to a cluster that allows host namespaces. If your cluster does allow host namespaces, set `cluster.capabilities.privilegedContainers = true` instead. Kix now checks `hostIPC` alongside `hostNetwork` and `hostPID` during the build (and warns when `privilegedContainers` is unset) rather than letting Kubernetes reject the pod during deploy.

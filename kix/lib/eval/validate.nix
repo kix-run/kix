@@ -506,8 +506,8 @@ rec {
         in
         {
           id = "K9704";
-          message = "${builtins.concatStringsSep " and " names} scale the same target (${target}), so Kix stopped the build. Multiple autoscalers on one workload overwrite each other's replica count.";
-          fix = "Keep only one autoscaler for ${target}. If you use a KEDA ScaledObject, add cpu or memory triggers to it instead of deploying a separate HorizontalPodAutoscaler (KEDA creates its own HorizontalPodAutoscaler at runtime).";
+          message = "${builtins.concatStringsSep " and " names} target the same workload (${target}). Multiple autoscalers on one workload overwrite each other's replica count, so Kix stopped the build.";
+          fix = "Keep only one autoscaler for ${target}. If you use a KEDA ScaledObject, KEDA creates its own HorizontalPodAutoscaler at runtime, so put any CPU or memory rules into cpu or memory triggers on the ScaledObject instead of adding a separate HorizontalPodAutoscaler.";
         }
       ) (lib.filterAttrs (_: rs: builtins.length rs > 1) (builtins.groupBy autoscalerTarget autoscalers));
 
