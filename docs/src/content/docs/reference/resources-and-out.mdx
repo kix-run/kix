@@ -107,7 +107,7 @@ Kix provides five workload builders on `scope`:
 
 Builders that support `availability.max` also accept `availability.reason` to explain why the workload cannot run at a higher level. Kix includes `reason` when it caps the workload's availability or rejects multiple replicas under `max = "none"` (see [`meta.availability`](/docs/reference/package-anatomy/#metaavailability)).
 
-`scope.mkCronJob` merges `scope.selectorLabels` into `spec.jobTemplate.spec.template.metadata.labels` by default (explicit pod template labels override matching keys), so you do not need to set pod template labels unless adding custom ones. Kix also copies those pod template labels and `app.kubernetes.io/name` onto the `CronJob`'s own `metadata.labels`.
+When `spec.jobTemplate.spec.template.metadata.labels` is not set, `scope.mkCronJob` sets it to `scope.selectorLabels`. When you set it, Kix keeps exactly your labels and adds no selector labels, so the instance's Services and PodDisruptionBudgets select the CronJob's pods only if your labels match them. Kix also copies the pod template labels onto the `CronJob`'s own `metadata.labels`.
 
 Use `scope.mkOptional cond resource` (or `if cond then ... else null`) when a workload or resource is enabled conditionally.
 

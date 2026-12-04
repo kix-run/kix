@@ -732,10 +732,11 @@ in
           hostNetwork = templateSpec.hostNetwork or false;
 
           # CronJobs have no selector, so use pod-template labels to identify
-          # their pods during network-policy analysis. Put the scope's
-          # selector labels under the template's own, as the other workload
-          # builders do.
-          selector = selectorLabels // (templateMeta.labels or { });
+          # their pods during network-policy analysis. A template without
+          # labels gets the scope's selector labels. A template with labels
+          # keeps exactly its own, so the instance's Services and
+          # PodDisruptionBudgets select its pods only when it says so.
+          selector = templateMeta.labels or selectorLabels;
 
           finalSpec = rawSpec // {
             jobTemplate = (rawSpec.jobTemplate or { }) // {
@@ -763,11 +764,7 @@ in
             // {
               inherit apiVersion kind;
               spec = finalSpec;
-              labels = {
-                "app.kubernetes.io/name" = instanceName;
-              }
-              // selector
-              // (attrs.labels or { });
+              labels = selector // (attrs.labels or { });
             };
         in
         withChecks
@@ -848,11 +845,7 @@ in
             // {
               inherit apiVersion kind;
               spec = finalSpec;
-              labels = {
-                "app.kubernetes.io/name" = instanceName;
-              }
-              // selector
-              // (attrs.labels or { });
+              labels = selector // (attrs.labels or { });
               annotations = {
                 ${kixKeys.rerun} = kixAnnotations.values.rerunOnChange;
               }
