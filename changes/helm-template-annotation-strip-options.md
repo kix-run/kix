@@ -1,5 +1,7 @@
 +++
-kind = "fixed"
-library = ["scope.helm.importChart"]
+kind = "silent"
+library = ["scope.helm.importChart", "kix.helmChart"]
 +++
-`scope.helm.importChart` (and `kix.helmChart`) now honors `strip.helmAnnotations = false` and `preserveAnnotationPrefixes` on workload pod template annotations (such as `checksum/config`), instead of stripping them whenever `strip.defaultStrategy` was enabled. Setting `strip.defaultStrategy = false` now preserves only default rollout strategy blocks and no longer keeps Helm pod template annotations as a side effect; set `strip.helmAnnotations = false` or `preserveAnnotationPrefixes` if you want to keep those annotations too.
+`scope.helm.importChart` and `kix.helmChart` now apply `strip.helmAnnotations` and `preserveAnnotationPrefixes` to the annotations on a workload's pod template, such as `checksum/config`, and `strip.defaultStrategy` no longer affects them. A chart import with `strip.defaultStrategy = false` used to keep every pod template annotation. It now loses the Helm ones, such as `checksum/*`, so its pods no longer restart when the chart's ConfigMap or Secret changes. To keep them, also set `strip.helmAnnotations = false`, or list their prefixes in `preserveAnnotationPrefixes`, such as `[ "checksum/" ]`.
+
+A chart import with `strip.helmAnnotations = false` or `preserveAnnotationPrefixes` used to lose those pod template annotations. It now keeps them, so its workloads roll once on the first deploy after the upgrade. Nothing needs to change.
