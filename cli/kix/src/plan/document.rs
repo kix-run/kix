@@ -874,8 +874,8 @@ pub struct PruneEntry {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub holds_data: bool,
     /// Whether `holds_data` is true only because nothing says otherwise: the
-    /// object is a custom resource with no holds-data annotation, so its
-    /// kind does not declare whether it holds data.
+    /// object is a custom resource with no holds-data annotation that
+    /// declares no storage.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub holds_data_not_declared: bool,
 }

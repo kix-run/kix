@@ -206,11 +206,12 @@ pub enum DataHeld {
     /// The object holds no data.
     No,
     /// The object holds data. Its `kix.run/holds-data` mark says so, or it
-    /// has no mark and is a built-in kind that declares storage.
+    /// has no mark and declares storage.
     Yes,
-    /// The object is a custom resource with no `kix.run/holds-data` mark,
-    /// such as chart output or an object an older Kix built. Kix cannot see
-    /// where it keeps its data, so it may hold some.
+    /// The object is a custom resource with no `kix.run/holds-data` mark
+    /// that declares no storage, such as chart output or an object an older
+    /// Kix built. Kix cannot see where it keeps its data, so it may hold
+    /// some.
     NotDeclared,
 }
 
@@ -222,15 +223,16 @@ impl DataHeld {
 }
 
 /// Return what the manifest says about holding data. The
-/// `kix.run/holds-data` mark answers when present. Without it, a built-in
-/// kind holds data only when it declares storage, and a custom resource is
-/// [`DataHeld::NotDeclared`].
+/// `kix.run/holds-data` mark answers when present. Without it, an object
+/// that declares storage holds data, whatever its kind. Any other custom
+/// resource is [`DataHeld::NotDeclared`], and any other built-in kind holds
+/// none.
 pub fn data_held(manifest: &Value) -> DataHeld {
     match marked_holds_data(manifest) {
         Some(true) => DataHeld::Yes,
         Some(false) => DataHeld::No,
-        None if !types::is_known_api(manifest) => DataHeld::NotDeclared,
         None if holds_data(manifest) => DataHeld::Yes,
+        None if !types::is_known_api(manifest) => DataHeld::NotDeclared,
         None => DataHeld::No,
     }
 }
@@ -918,17 +920,24 @@ mod tests {
     }
 
     /// A custom resource with no mark is told apart from one that says it
-    /// holds data, and a built-in kind with no mark is judged by its shape.
+    /// holds data. An object with no mark that declares storage holds data,
+    /// whether its kind is built in or custom.
     #[test]
     fn data_held_tells_an_unmarked_custom_resource_apart() {
         let rule = || {
             json!({
                 "apiVersion": "monitoring.coreos.com/v1", "kind": "PrometheusRule",
                 "metadata": {"name": "alerts", "namespace": "db"},
-                "spec": {"storage": {"size": "1Gi"}},
             })
         };
         assert_eq!(data_held(&rule()), DataHeld::NotDeclared);
+        let database = json!({
+            "apiVersion": "db.example.com/v1", "kind": "Database",
+            "metadata": {"name": "main", "namespace": "db"},
+            "spec": {"storage": {"size": "1Gi"}},
+        });
+        assert_eq!(data_held(&database), DataHeld::Yes);
+        assert_eq!(data_held(&marked(database, "false")), DataHeld::No);
         assert_eq!(data_held(&marked(rule(), "true")), DataHeld::Yes);
         assert_eq!(data_held(&marked(rule(), "false")), DataHeld::No);
         let claim = json!({

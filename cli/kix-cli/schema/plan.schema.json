@@ -1373,7 +1373,7 @@
           "type": "boolean"
         },
         "holds_data_not_declared": {
-          "description": "Whether `holds_data` is true only because nothing says otherwise: the\nobject is a custom resource with no holds-data annotation, so its\nkind does not declare whether it holds data.",
+          "description": "Whether `holds_data` is true only because nothing says otherwise: the\nobject is a custom resource with no holds-data annotation that\ndeclares no storage.",
           "type": "boolean"
         },
         "import_marker": {
