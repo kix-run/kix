@@ -47,6 +47,12 @@
 # and `valkey` as the first unless its `deps` name other instances, and two
 # main instances on one database run every trigger twice.
 #
+# The valkey runs one pod, so it is down while that pod restarts. When n8n
+# cannot reach it for `QUEUE_BULL_REDIS_TIMEOUT_THRESHOLD` milliseconds
+# (10000 by default), the main and worker containers exit and restart once.
+# A valkey upgrade or a node drain does this. To wait longer, raise the
+# variable in `env`.
+#
 # On ingress-nginx the package sets three `ingress.annotations` defaults;
 # setting the same key replaces each one:
 #   proxy-body-size                  the larger of `env.N8N_PAYLOAD_SIZE_MAX`
