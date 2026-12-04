@@ -45,9 +45,10 @@
 #     };
 #   };
 #
-# Wired datasources have fixed default uids (`prometheusDatasource`,
-# `alertmanagerDatasource`, `lokiDatasource`, and `tempoDatasource`) so
-# dashboards can reference them portably. `datasources` adds more; clashing
+# Wired datasources have fixed default uids (`prometheus`, `alertmanager`,
+# `loki`, and `tempo`) so dashboards can reference them portably. The
+# `prometheusDatasource`, `alertmanagerDatasource`, `lokiDatasource`, and
+# `tempoDatasource` options change them. `datasources` adds more; clashing
 # names or uids are refused.
 #
 # The dashboards sidecar watches `grafana_dashboard: "1"` across all
