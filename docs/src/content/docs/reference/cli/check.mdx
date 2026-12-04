@@ -22,7 +22,7 @@ kix check <CLUSTER> [-o text|json|yaml|sarif] [--flake <FLAKE>]
 | Argument or flag | Default | Meaning |
 | --- | --- | --- |
 | `<CLUSTER>` | | Cluster name to evaluate. |
-| `-o`, `--output` | `text` | `text` prints a `TOOL`, `RESULT`, `DETAILS` table, followed by any findings and warnings. `json` and `yaml` print an array of `{ tool, result, details }`, plus `findings` on `eval`, `scorecard`, or `sops` when present and `not_read` on `sops`. `sarif` prints SARIF 2.1.0 JSON, described below. |
+| `-o`, `--output` | `text` | `text` prints a `TOOL`, `RESULT`, `DETAILS` table, followed by any findings and warnings. `json` and `yaml` print an array of `{ tool, result, details }`, plus `findings` on `eval`, `scorecard`, or `sops` when present, and `not_read` and `skipped` on `sops`. `sarif` prints SARIF 2.1.0 JSON, described below. |
 | `--flake <FLAKE>` | `.` | Flake to evaluate. |
 | `--override-input <INPUT> <URL>` | None | Override a flake input for the evaluation. Repeatable. |
 | `--no-cache` | Off | Evaluate from Nix instead of reading the [eval cache](/docs/reference/cli/eval-cache-behavior/). |
@@ -33,7 +33,7 @@ kix check <CLUSTER> [-o text|json|yaml|sarif] [--flake <FLAKE>]
 | --- | --- |
 | `eval` | `pass` with the number of manifests and of library warnings, or `fail` with the evaluation error. Evaluation runs the constructor validators, the cross-resource checks, and every error-severity scorecard rule, so a failure in any of them appears here. |
 | `scorecard` | The counts of error, warning, and info findings. `fail` when there is at least one error, `skip` when the cluster does not enable the scorecard. |
-| `sops` | Counts of SOPS files checked, files not on this machine (`not_read` in `json` and `yaml`), errors, and warnings. `fail` when there is at least one error; missing files do not cause errors or warnings. Omitted when no Secret uses a SOPS file. See [SOPS files](#sops-files). |
+| `sops` | Counts of SOPS files checked, files in a format Kix does not read (`skipped` in `json` and `yaml`), files not on this machine (`not_read`), errors, and warnings. A file counts as checked only when Kix read it as a YAML or JSON SOPS file or refused it. `skipped` covers other formats such as dotenv or INI, a file that does not parse, and a file with no `sops` block; `sops` judges those at deploy. `fail` when there is at least one error; skipped and missing files do not cause errors or warnings. Omitted when no Secret uses a SOPS file. See [SOPS files](#sops-files). |
 
 When `eval` fails, the `scorecard` step does not run, and the evaluation error
 is printed under the table.
@@ -47,7 +47,8 @@ rule. Add `-v` to list the info findings too.
 `scope.mkSecret`. Because `sops` leaves key names and file structure in plain
 text, `kix check` reads the file without decrypting it and needs no decryption
 key. It checks `.yaml`, `.yml`, and `.json` files (matching how `sops` detects
-format from the file extension) and skips other formats.
+format from the file extension) and skips other formats, counting them in
+the row.
 
 | Finding | Severity | Meaning |
 | --- | --- | --- |

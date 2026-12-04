@@ -897,8 +897,13 @@ pub struct SopsFinding {
 /// The result of [`check_sops_files`].
 #[derive(Debug, Default)]
 pub struct SopsCheck {
-    /// How many SOPS files Kix read.
+    /// How many SOPS files Kix examined: each one it read as a YAML or JSON
+    /// SOPS file, or refused.
     pub files: usize,
+    /// How many SOPS files Kix found but did not examine: a format other than
+    /// YAML or JSON, a file it could not read or parse, or one with no `sops`
+    /// block. `sops` judges those at deploy.
+    pub skipped: usize,
     /// How many SOPS files the build names that are not on this machine, so
     /// Kix did not check them.
     pub not_read: usize,
@@ -925,10 +930,17 @@ pub fn check_sops_files(manifests: &[Value]) -> SopsCheck {
             continue;
         };
         let file = sops_file_name(source).to_string();
-        let found = read.entry(path.clone()).or_insert_with(|| {
-            check.files += 1;
-            cleartext(&path).map_err(|e| e.to_string())
-        });
+        let found = match read.entry(path.clone()) {
+            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+            std::collections::hash_map::Entry::Vacant(e) => {
+                let found = cleartext(&path).map_err(|e| e.to_string());
+                match found {
+                    Ok(None) => check.skipped += 1,
+                    Ok(Some(_)) | Err(_) => check.files += 1,
+                }
+                e.insert(found)
+            }
+        };
         let secret = ResourceId::from_value(manifest);
         let finding = |error: bool, message: String| SopsFinding {
             secret: secret.clone(),
@@ -1873,7 +1885,7 @@ mod tests {
         let dotenv = local_secret(dir.path(), "db.env", "username=ENC[x]\n", "other");
         let plain = local_secret(dir.path(), "plain.yaml", "username: app\n", "other");
         let check = check_sops_files(&[matching, dotenv, plain]);
-        assert_eq!(check.files, 3);
+        assert_eq!((check.files, check.skipped), (1, 2));
         assert_eq!(check.findings, Vec::new());
     }
 

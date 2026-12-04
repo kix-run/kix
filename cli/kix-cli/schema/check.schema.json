@@ -25,6 +25,15 @@
           "description": "`pass`, `fail`, or `skip`.",
           "type": "string"
         },
+        "skipped": {
+          "description": "On the sops row, how many SOPS files Kix found but did not examine:\na format other than YAML or JSON, a file it could not parse, or one\nwith no `sops` block. Absent on other rows.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "tool": {
           "description": "What ran: `eval`, `scorecard`, or `sops`. The `sops` row checks each\nSecret's SOPS file without decrypting it, and is left out when the\nbuild has no SOPS file.",
           "type": "string"
