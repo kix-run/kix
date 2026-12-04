@@ -18,7 +18,7 @@
 #                 merge base with origin/main.
 #
 # Exit status: 0 when every check passes, 1 when one fails, 2 on a usage
-# error.
+# error or when it cannot list the files the package reads.
 set -uo pipefail
 
 if [ $# -lt 2 ]; then
@@ -69,16 +69,35 @@ else
   fail=1
 fi
 
-if git diff --quiet "$base" HEAD -- "$pkgdir"; then
-  say FAIL "$pkgdir has not changed since $base"
+# A package can take its version from a file in another package's folder,
+# such as loki-logs from clickhouse-logs/vector-agent.nix. Those files
+# count as the package's own.
+if ! listed=$(python3 .github/bump/package_files.py "$pkgdir"); then
+  echo "check-bump: could not list the files '$pkgdir' reads from other packages." >&2
+  exit 2
+fi
+read_files=()
+[ -z "$listed" ] || mapfile -t read_files <<<"$listed"
+files=("$pkgdir" "${read_files[@]}")
+
+if git diff --quiet "$base" HEAD -- "${files[@]}"; then
+  if [ "${#read_files[@]}" -gt 0 ]; then
+    say FAIL "$pkgdir and the files it reads from other packages have not changed since $base:"
+    printf '         %s\n' "${read_files[@]}"
+  else
+    say FAIL "$pkgdir has not changed since $base"
+  fi
   fail=1
+elif git diff --quiet "$base" HEAD -- "$pkgdir"; then
+  say ok "package changed, in files it reads from other packages:"
+  git diff --name-only "$base" HEAD -- "${read_files[@]}" | sed 's/^/         /'
 else
   say ok "package changed"
 fi
 
 # An image digest that the package dropped must not remain anywhere.
-old_digests=$(git grep -hoE 'sha256:[0-9a-f]{64}' "$base" -- "$pkgdir" | sort -u)
-new_digests=$(git grep -hoE 'sha256:[0-9a-f]{64}' HEAD -- "$pkgdir" | sort -u)
+old_digests=$(git grep -hoE 'sha256:[0-9a-f]{64}' "$base" -- "${files[@]}" | sort -u)
+new_digests=$(git grep -hoE 'sha256:[0-9a-f]{64}' HEAD -- "${files[@]}" | sort -u)
 stale=0
 for digest in $old_digests; do
   grep -qxF "$digest" <<<"$new_digests" && continue
