@@ -869,8 +869,8 @@ pub struct PruneEntry {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub import_marker: bool,
     /// Whether the object may hold data, so deleting it may delete that
-    /// data: it is marked `kix.run/holds-data`, declares storage, or is a
-    /// custom resource with no mark.
+    /// data: its holds-data annotation says so, or it has none and declares
+    /// storage or is a custom resource.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub holds_data: bool,
 }

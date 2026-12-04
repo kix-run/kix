@@ -89,6 +89,18 @@ pub(crate) enum SecretError {
         found: &'static str,
     },
 
+    /// A YAML SOPS file holds more than one document. `sops` encrypts each
+    /// document on its own and decrypts only the first.
+    #[error(
+        "[K3761] SOPS file {file} holds {count} YAML documents\n      \
+         Kix cannot build this Secret from the file; any existing Secret on the cluster is unchanged.\n\n      \
+         `sops` encrypts each YAML document separately and decrypts only the first one, so the Secret would lose the keys in the other documents. \
+         Put every key in one flat YAML map in a single document, encrypt the file again with `sops encrypt`, and run the command again \
+         (for a bundle, build a new one with `kix bundle <cluster>` first).",
+        file = sops_file_name(path)
+    )]
+    MultiDocument { path: String, count: usize },
+
     /// A Secret names a SOPS source the build does not carry, or records no
     /// digest of it, when the build carries its SOPS files.
     #[error("secret '{name}': {message}")]
@@ -368,6 +380,9 @@ fn age_only_keys(path: &Path) -> Result<(Vec<String>, &'static str), SecretError
         Ok(_) => "json",
         Err(_) => "yaml",
     };
+    if input_type == "yaml" {
+        refuse_multi_document(path, &text)?;
+    }
     // Reject duplicate keys and oversized expansions before parsing into
     // `Value`, because `Value` keeps the last duplicate key while `sops`
     // rejects duplicates in YAML or merges them in JSON.
@@ -586,6 +601,9 @@ fn hydrate_single(manifest: &mut Value) -> Result<HydrationResult, SecretError> 
     if keys::get(manifest, keys::SOPS_DIGEST).is_some() {
         check_digest(manifest, &file_digest(&sops_path)?)?;
     }
+    // The shape checks need no key, so a file that fails them is refused
+    // before `sops` asks for one.
+    cleartext(&sops_path)?;
     let plaintext = decrypt_sops(&sops_path, None)?;
     let data = parse_secret_data(&sops_path, &plaintext)?;
 
@@ -727,6 +745,216 @@ fn flat_values<'a>(
             Ok((key.clone(), text))
         })
         .collect()
+}
+
+/// Refuse YAML `text` that holds more than one document. Text that does not
+/// parse as YAML passes, for the caller's own parse to refuse.
+fn refuse_multi_document(path: &Path, text: &str) -> Result<(), SecretError> {
+    match serde_saphyr::from_multiple_with_options::<IgnoredAny>(text, sops_read_options()) {
+        Ok(docs) if docs.len() > 1 => Err(SecretError::MultiDocument {
+            path: path.display().to_string(),
+            count: docs.len(),
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// The parts of an encrypted SOPS file that `sops` leaves in clear text.
+#[derive(Debug, Default, PartialEq)]
+struct Cleartext {
+    /// The top-level keys, which become the Secret's keys.
+    keys: Vec<String>,
+    /// The keys whose value was a number when the file was encrypted.
+    numbers: Vec<String>,
+}
+
+/// Read the clear-text parts of the SOPS file at `path` without decrypting
+/// it, or refuse a file whose shape `sops` would not decrypt into a Secret.
+///
+/// `sops` picks the file's format by its extension when it decrypts a local
+/// file, so this does too. It reads YAML and JSON. It returns `None` for
+/// another format, for a file that does not parse, and for a file with no
+/// `sops` metadata, and leaves those to `sops`.
+fn cleartext(path: &Path) -> Result<Option<Cleartext>, SecretError> {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Ok(None);
+    };
+    let doc: Value = match ext {
+        "json" => match serde_json::from_str(&text) {
+            Ok(doc) => doc,
+            Err(_) => return Ok(None),
+        },
+        "yaml" | "yml" => {
+            refuse_multi_document(path, &text)?;
+            match serde_saphyr::from_str_with_options(&text, sops_read_options()) {
+                Ok(doc) => doc,
+                Err(_) => return Ok(None),
+            }
+        }
+        _ => return Ok(None),
+    };
+    let Some(obj) = doc.as_object().filter(|o| o.contains_key("sops")) else {
+        return Ok(None);
+    };
+    let values = flat_values(path, obj.iter().filter(|(k, _)| *k != "sops"))?;
+    let numbers = values
+        .iter()
+        .filter(|(_, v)| encrypted_number(v))
+        .map(|(k, _)| k.clone())
+        .collect();
+    Ok(Some(Cleartext {
+        keys: values.into_keys().collect(),
+        numbers,
+    }))
+}
+
+/// Return whether `value`, an encrypted SOPS value, was a number before
+/// `sops` encrypted it. `sops` records the type at the end of the value, as
+/// in `ENC[AES256_GCM,data:...,type:int]`.
+fn encrypted_number(value: &str) -> bool {
+    value.starts_with("ENC[") && (value.ends_with(",type:int]") || value.ends_with(",type:float]"))
+}
+
+/// What `kix check` found in a Secret's SOPS file without decrypting it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SopsFinding {
+    pub secret: ResourceId,
+    /// Whether the finding is an error. Otherwise it is a warning.
+    pub error: bool,
+    pub message: String,
+}
+
+/// The result of [`check_sops_files`].
+#[derive(Debug, Default)]
+pub struct SopsCheck {
+    /// How many SOPS files Kix read.
+    pub files: usize,
+    pub findings: Vec<SopsFinding>,
+}
+
+/// Check the SOPS file of each Secret in `manifests` without decrypting it.
+///
+/// The checks need no key, so they run where `kix check` runs. They refuse
+/// a file that `sops` would not decrypt into the Secret's keys
+/// ([`cleartext`]). They compare the file's top-level keys with the keys the
+/// Secret declares (`kix.run/secret-keys`): a declared key that has no value
+/// in the manifest and is missing from the file is an error, and a key in the
+/// file that the Secret does not declare is a warning. A value that was a
+/// number when it was encrypted is a warning, because `sops` keeps the number
+/// and drops its spelling. A file Kix cannot find or read is skipped, as the
+/// deploy reports it.
+pub fn check_sops_files(manifests: &[Value]) -> SopsCheck {
+    let mut check = SopsCheck::default();
+    let mut read: HashMap<PathBuf, Result<Option<Cleartext>, String>> = HashMap::new();
+    for manifest in manifests.iter().filter(|m| needs_hydration(m)) {
+        let source = keys::get(manifest, keys::SOPS_SOURCE).unwrap_or_default();
+        let Ok(path) = resolve_sops_path(source) else {
+            continue;
+        };
+        let file = sops_file_name(source).to_string();
+        let found = read.entry(path.clone()).or_insert_with(|| {
+            check.files += 1;
+            cleartext(&path).map_err(|e| e.to_string())
+        });
+        let secret = ResourceId::from_value(manifest);
+        let finding = |error: bool, message: String| SopsFinding {
+            secret: secret.clone(),
+            error,
+            message,
+        };
+        let shape = match found {
+            Err(message) => {
+                check.findings.push(finding(true, message.clone()));
+                continue;
+            }
+            Ok(None) => continue,
+            Ok(Some(shape)) => shape,
+        };
+        for (error, message) in compare_keys(manifest, &file, shape) {
+            check.findings.push(finding(error, message));
+        }
+    }
+    check
+}
+
+/// Compare the clear-text keys of SOPS file `file` with the keys `manifest`
+/// declares, and return each finding with whether it is an error.
+fn compare_keys(manifest: &Value, file: &str, shape: &Cleartext) -> Vec<(bool, String)> {
+    let mut found = Vec::new();
+    let list = |keys: &[&str]| {
+        let names = keys
+            .iter()
+            .map(|k| format!("\"{k}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        match keys.len() {
+            1 => (format!("key {names}"), "it"),
+            _ => (format!("keys {names}"), "them"),
+        }
+    };
+    let in_file = |k: &str| shape.keys.iter().any(|f| f == k);
+    if let Some(declared) = keys::get(manifest, keys::SECRET_KEYS) {
+        let declared: Vec<&str> = declared
+            .split(',')
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+            .collect();
+        let valued = |k: &str| {
+            ["stringData", "data"]
+                .iter()
+                .any(|field| manifest.get(field).and_then(|d| d.get(k)).is_some())
+        };
+        let missing: Vec<&str> = declared
+            .iter()
+            .copied()
+            .filter(|k| !valued(k) && !in_file(k))
+            .collect();
+        if !missing.is_empty() {
+            let has = if shape.keys.is_empty() {
+                "no keys".to_string()
+            } else {
+                list(&shape.keys.iter().map(String::as_str).collect::<Vec<_>>()).0
+            };
+            let (names, them) = list(&missing);
+            found.push((
+                true,
+                format!(
+                    "[K4586] SOPS file {file} has no top-level {names}. The Secret lists {them} in `keys` on `scope.mkSecret` and gives no other value, \
+                     so the deployed Secret would lack {them}, and a pod that reads {them} would not start. \
+                     The file has {has}. Add the missing keys to the file with `sops edit`, or correct `keys`."
+                ),
+            ));
+        }
+        let extra: Vec<&str> = shape
+            .keys
+            .iter()
+            .map(String::as_str)
+            .filter(|k| !declared.contains(k))
+            .collect();
+        if !extra.is_empty() {
+            let (names, them) = list(&extra);
+            found.push((
+                false,
+                format!(
+                    "SOPS file {file} has top-level {names}, which `keys` on `scope.mkSecret` does not list. \
+                     Kix writes {them} to the Secret anyway. Add {them} to `keys`, or remove {them} from the file with `sops edit`."
+                ),
+            ));
+        }
+    }
+    if !shape.numbers.is_empty() {
+        found.push((
+            false,
+            format!(
+                "SOPS file {file}: the value of {} was a number when the file was encrypted. \
+                 `sops` stored the number and dropped its spelling, so `007` reaches the Secret as `7` and `1.10` as `1.1`. \
+                 If the exact text matters, run `sops edit` on the file and write the value in quotes.",
+                list(&shape.numbers.iter().map(String::as_str).collect::<Vec<_>>()).0
+            ),
+        ));
+    }
+    found
 }
 
 /// Compute the hash of secret data that Kix 0.9 and earlier wrote to
@@ -1456,6 +1684,186 @@ mod tests {
         let results = hydrate_secrets_from(&mut manifests, &from_carried(AGE_ONLY, true)).unwrap();
         assert_eq!(results.len(), 1000);
         assert_eq!(AGE_CHECKS.with(|n| n.get()), 1);
+    }
+
+    /// Write `text` to `name` in `dir` and return a Secret that declares
+    /// `declared` and reads its keys from that file.
+    fn local_secret(dir: &Path, name: &str, text: &str, declared: &str) -> Value {
+        let path = dir.join(name);
+        std::fs::write(&path, text).unwrap();
+        json!({
+            "apiVersion": "v1",
+            "kind": "Secret",
+            "metadata": {"name": "db", "namespace": "app", "annotations": {
+                (keys::SOPS_SOURCE): path.display().to_string(),
+                (keys::SECRET_KEYS): declared,
+            }},
+        })
+    }
+
+    /// `kix check` compares the file's keys with the declared keys, without
+    /// a key to decrypt the file. A declared key with a value in the
+    /// manifest need not be in the file.
+    #[test]
+    fn check_compares_the_file_keys_with_the_declared_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = format!(
+            "pasword: ENC[AES256_GCM,data:a,type:str]\nextra: ENC[AES256_GCM,data:b,type:str]\n{AGE_ONLY}"
+        );
+        let mut secret = local_secret(dir.path(), "db.yaml", &text, "username,password,token,mail");
+        secret["stringData"] = json!({"username": "app"});
+        let check = check_sops_files(&[secret]);
+        assert_eq!(check.files, 1);
+        let [missing, extra] = &check.findings[..] else {
+            panic!("{:?}", check.findings);
+        };
+        assert!(missing.error);
+        assert!(
+            missing.message.starts_with(
+                "[K4586] SOPS file db.yaml has no top-level keys \"token\", \"mail\"."
+            ),
+            "{}",
+            missing.message
+        );
+        assert!(
+            missing
+                .message
+                .contains("The file has keys \"extra\", \"password\", \"pasword\"."),
+            "{}",
+            missing.message
+        );
+        assert!(!extra.error);
+        assert!(
+            extra
+                .message
+                .starts_with("SOPS file db.yaml has top-level keys \"extra\", \"pasword\", which"),
+            "{}",
+            extra.message
+        );
+    }
+
+    /// A file whose keys match the declared keys has no finding, and one
+    /// that is not a YAML or JSON SOPS file is left to `sops`.
+    #[test]
+    fn check_passes_a_matching_file_and_skips_other_formats() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = format!("username: ENC[AES256_GCM,data:a,type:str]\n{AGE_ONLY}");
+        let matching = local_secret(dir.path(), "db.yaml", &text, "username,password");
+        let dotenv = local_secret(dir.path(), "db.env", "username=ENC[x]\n", "other");
+        let plain = local_secret(dir.path(), "plain.yaml", "username: app\n", "other");
+        let check = check_sops_files(&[matching, dotenv, plain]);
+        assert_eq!(check.files, 3);
+        assert_eq!(check.findings, Vec::new());
+    }
+
+    /// A value that was a number when it was encrypted is a warning.
+    #[test]
+    fn check_warns_about_numbers_that_lose_their_spelling() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = format!(
+            "pin: ENC[AES256_GCM,data:a,type:int]\nversion: ENC[AES256_GCM,data:b,type:float]\n{AGE_ONLY}"
+        );
+        let secret = local_secret(dir.path(), "db.yaml", &text, "pin,version,password");
+        let check = check_sops_files(&[secret]);
+        let [numbers] = &check.findings[..] else {
+            panic!("{:?}", check.findings);
+        };
+        assert!(!numbers.error);
+        assert!(
+            numbers.message.starts_with(
+                "SOPS file db.yaml: the value of keys \"pin\", \"version\" was a number"
+            ),
+            "{}",
+            numbers.message
+        );
+    }
+
+    /// The shape check runs at `kix check`, and before a local deploy asks
+    /// `sops` for a key.
+    #[test]
+    fn a_nested_or_multi_document_file_is_refused_without_a_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let nested = format!("metadata:\n  name: ENC[x]\n{AGE_ONLY}");
+        let multi = format!("{AGE_ONLY}---\n{AGE_ONLY}");
+        let check = check_sops_files(&[
+            local_secret(dir.path(), "nested.yaml", &nested, "password"),
+            local_secret(dir.path(), "multi.yaml", &multi, "password"),
+        ]);
+        let [not_flat, two] = &check.findings[..] else {
+            panic!("{:?}", check.findings);
+        };
+        assert!(not_flat.error && two.error);
+        assert!(
+            not_flat
+                .message
+                .starts_with("[K6746] SOPS file nested.yaml"),
+            "{}",
+            not_flat.message
+        );
+        assert!(
+            two.message
+                .starts_with("[K3761] SOPS file multi.yaml holds 2 YAML documents"),
+            "{}",
+            two.message
+        );
+
+        let mut secret = local_secret(dir.path(), "multi.yaml", &multi, "password");
+        let err = hydrate_single(&mut secret).unwrap_err();
+        assert!(
+            matches!(err, SecretError::MultiDocument { count: 2, .. }),
+            "{err}"
+        );
+    }
+
+    /// A bundle refuses a multi-document file for that reason.
+    #[test]
+    fn a_carried_multi_document_file_is_refused_for_that_reason() {
+        let text = format!("{AGE_ONLY}---\n{AGE_ONLY}");
+        let mut manifests = [carried_secret(SOURCE, Some(&digest_of(&text)))];
+        let err = hydrate_secrets_from(&mut manifests, &from_carried(&text, true)).unwrap_err();
+        assert!(
+            matches!(err, SecretError::MultiDocument { count: 2, .. }),
+            "{err}"
+        );
+    }
+
+    /// `sops` writes one `sops` block per YAML document, and tags each
+    /// encrypted number with its type.
+    #[test]
+    fn real_sops_files_show_documents_and_numbers_in_clear_text() {
+        const RECIPIENT: &str = "age12uaczkdv3uvyrw6kmvc4s4srykpwtd9uqzejlqt9yzajd986qp8qvtfjmv";
+        let dir = tempfile::tempdir().unwrap();
+        let encrypt = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            let out = runtime::tool(Tool::Sops, Want::Shipped)
+                .unwrap()
+                .current_dir(dir.path())
+                .args(["encrypt", "--age", RECIPIENT, "--in-place"])
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            path
+        };
+        let multi = encrypt("multi.yaml", "a: one\n---\nb: two\n");
+        assert!(matches!(
+            cleartext(&multi),
+            Err(SecretError::MultiDocument { count: 2, .. })
+        ));
+        let numbers = encrypt(
+            "numbers.yaml",
+            "pin: 007\nversion: 1.10\nname: app\nquoted: \"007\"\n",
+        );
+        let shape = cleartext(&numbers).unwrap().unwrap();
+        assert_eq!(
+            shape.numbers,
+            vec!["pin".to_string(), "version".to_string()]
+        );
     }
 }
 

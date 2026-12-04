@@ -1369,7 +1369,7 @@
           "type": "array"
         },
         "holds_data": {
-          "description": "Whether the object may hold data, so deleting it may delete that\ndata: it is marked `kix.run/holds-data`, declares storage, or is a\ncustom resource with no mark.",
+          "description": "Whether the object may hold data, so deleting it may delete that\ndata: its holds-data annotation says so, or it has none and declares\nstorage or is a custom resource.",
           "type": "boolean"
         },
         "import_marker": {

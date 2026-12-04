@@ -10,13 +10,16 @@ use kix::manifest::keys;
 /// One row of `kix check`.
 #[derive(serde::Serialize, schemars::JsonSchema)]
 pub(crate) struct CheckResult {
-    /// What ran: `eval` or `scorecard`.
+    /// What ran: `eval`, `scorecard`, or `sops`. The `sops` row checks each
+    /// Secret's SOPS file without decrypting it, and is left out when the
+    /// build has no SOPS file.
     tool: String,
     /// `pass`, `fail`, or `skip`.
     result: String,
     /// One line, or the evaluation error.
     details: String,
-    /// The scorecard's findings on the scorecard row. On the eval row, the
+    /// The scorecard's findings on the scorecard row, and the SOPS file
+    /// checks' findings on the sops row. On the eval row, the
     /// Kix library's errors when the evaluation failed, which its details
     /// already show as text, or its warnings when it passed. Errors and
     /// warnings have the same fields, and a warning also has `severity`.
@@ -332,6 +335,42 @@ fn warning_finding(w: &kix::eval::library_record::LibraryRecord) -> serde_json::
     finding
 }
 
+/// The rule of the SOPS file checks in findings and SARIF.
+const SOPS_RULE: &str = "kix/sops-file";
+
+/// Return the row of the SOPS file checks, which read each file without
+/// decrypting it, or `None` when the build has no SOPS Secret Kix could read.
+fn sops_row(check: &kix::cluster::SopsCheck) -> Option<CheckResult> {
+    if check.files == 0 {
+        return None;
+    }
+    let errors = check.findings.iter().filter(|f| f.error).count();
+    let warnings = check.findings.len() - errors;
+    let findings = check
+        .findings
+        .iter()
+        .map(|f| {
+            serde_json::json!({
+                "rule": SOPS_RULE,
+                "severity": if f.error { "error" } else { "warning" },
+                "message": f.message,
+                "namespace": f.secret.namespace,
+                "resource": format!("Secret/{}", f.secret.name),
+            })
+        })
+        .collect();
+    Some(CheckResult {
+        tool: "sops".into(),
+        result: if errors > 0 { "fail" } else { "pass" }.into(),
+        details: format!(
+            "{} file(s) checked without decrypting, {errors} errors, {warnings} warnings",
+            check.files
+        ),
+        findings,
+        warnings: Vec::new(),
+    })
+}
+
 pub fn run(args: &CheckArgs, ctx: &mut CommandContext) -> Result<Exit> {
     let mut results: Vec<CheckResult> = Vec::new();
 
@@ -409,6 +448,12 @@ pub fn run(args: &CheckArgs, ctx: &mut CommandContext) -> Result<Exit> {
                 warnings: Vec::new(),
             });
         }
+    }
+
+    if let Some(output) = &cluster_output
+        && let Some(row) = sops_row(&kix::cluster::check_sops_files(&output.raw_manifests))
+    {
+        results.push(row);
     }
 
     let has_failure = results.iter().any(|r| r.result == "fail");
@@ -510,6 +555,39 @@ mod sarif_tests {
         assert_eq!(results[0]["ruleId"], LIBRARY_WARNING_RULE);
         assert_eq!(results[0]["level"], "warning");
         assert_eq!(results[0]["message"]["text"], "first");
+    }
+
+    /// The SOPS row fails on an error, lists each finding under its rule,
+    /// and is left out when the build has no SOPS file.
+    #[test]
+    fn sops_findings_get_a_row_of_their_own() {
+        assert!(sops_row(&kix::cluster::SopsCheck::default()).is_none());
+        let finding = |error: bool, message: &str| kix::cluster::SopsFinding {
+            secret: kix::manifest::types::ResourceId::new("", "Secret", "app", "db"),
+            error,
+            message: message.into(),
+        };
+        let check = kix::cluster::SopsCheck {
+            files: 2,
+            findings: vec![finding(true, "missing"), finding(false, "extra")],
+        };
+        let row = sops_row(&check).expect("row");
+        assert_eq!(row.result, "fail");
+        assert_eq!(
+            row.details,
+            "2 file(s) checked without decrypting, 1 errors, 1 warnings"
+        );
+        let response = CheckResponse {
+            results: vec![row],
+            verbose: false,
+        };
+        let text = response.text();
+        assert!(
+            text.contains("kix/sops-file (error), 1:\n  app/Secret/db: missing"),
+            "{text}"
+        );
+        let sarif = response.sarif();
+        assert_eq!(sarif["runs"][0]["results"][0]["ruleId"], SOPS_RULE);
     }
 
     /// Verify that a successful evaluation with the scorecard disabled emits an
