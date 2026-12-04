@@ -167,6 +167,15 @@ pub fn run(args: &DeployArgs, ctx: &mut CommandContext) -> Result<Exit> {
     }
 
     if !confirm(Command::Deploy, &cluster, args.yes)? {
+        // The log still ends with a summary line, so a program reading it
+        // can tell a declined deploy from one that died before it printed.
+        if args.log_format == LogFormat::Json {
+            let json = super::deploy_log::JsonObserver::new();
+            if let Some(connected) = &p.connected {
+                json.kubernetes(&connected.connection);
+            }
+            json.declined();
+        }
         return Ok(Exit::Success);
     }
 

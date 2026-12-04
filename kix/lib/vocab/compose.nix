@@ -742,18 +742,6 @@ rec {
         values = [ ];
       } args).values;
 
-  # Refuse a call to the function `kix.mergeArgs` replaced.
-  guardArgs =
-    {
-      scope ? null,
-      ...
-    }:
-    (if scope == null then fail else scope.fail) {
-      id = "K5396";
-      message = "kix.guardArgs was removed. kix.mergeArgs replaces it and builds the full argument list (or flag attribute set) in one call.";
-      fix = "Assign `kix.mergeArgs { inherit scope; parser = \"...\"; args = [ ... ]; } config.extraArgs` directly instead of concatenating base flags, and declare reserved flags as `{ flags = [ ... ]; reason = \"...\"; }` (or `from = \"...\";`) entries in `args`.";
-    };
-
   # Validate that a secret dependency `dep` declares all required `keys` (and
   # at least one key group in `anyOf` when set) in `dep.out.keys`, then return
   # `dep`. Read `keyRef` through the returned value so validation runs first.

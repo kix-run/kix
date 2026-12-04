@@ -190,7 +190,7 @@ impl OutputFormat {
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Render manifests to stdout
+    /// Print the built manifests
     Build(BuildArgs),
 
     /// Compare the build with another build, a snapshot, or an export
@@ -231,7 +231,7 @@ pub enum Command {
     /// reports `fail`.
     Check(CheckArgs),
 
-    /// Wave-based deployment with confirmation
+    /// Apply the build to the cluster, in dependency order
     Deploy(DeployArgs),
 
     /// Check that what Kix deployed is present, unchanged, and ready
@@ -250,7 +250,7 @@ pub enum Command {
     /// List clusters, packages, resources, or images
     List(ListArgs),
 
-    /// Dependency DAG visualization
+    /// Show the dependency graph
     Graph(GraphArgs),
 
     /// Package a built cluster into a standalone `.kixbundle` file
@@ -269,7 +269,7 @@ pub enum Command {
     #[command(subcommand)]
     Migrate(MigrateCommand),
 
-    /// Rollback to the previous activation
+    /// Go back to an earlier deploy
     Rollback(RollbackArgs),
 
     /// List the earlier deploys that `kix rollback` can go back to

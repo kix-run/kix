@@ -87,6 +87,7 @@ impl Line {
                 kept: r.kept,
                 only: only.to_vec(),
                 nothing_to_apply: false,
+                declined: false,
                 left_behind: Vec::new(),
             },
         }
@@ -121,9 +122,20 @@ impl Line {
                 kept: 0,
                 only: Vec::new(),
                 nothing_to_apply: true,
+                declined: false,
                 left_behind: Vec::new(),
             },
         }
+    }
+
+    /// Build the summary line of a deploy whose confirmation prompt the user
+    /// declined. Kix wrote nothing, and the command exits 0.
+    pub fn declined(elapsed_ms: u64) -> Line {
+        let mut line = Line::summary(&DeployResult::default(), false, true, &[], elapsed_ms);
+        if let Event::Summary { declined, .. } = &mut line.event {
+            *declined = true;
+        }
+        line
     }
 }
 
@@ -209,6 +221,9 @@ pub enum Event {
     /// The counts the text summary line shows. The last line of the log.
     Summary {
         dry_run: bool,
+        /// Matches the exit status: true when the command exits 0. A deploy
+        /// with nothing to apply and a deploy whose prompt the user
+        /// declined are both true.
         succeeded: bool,
         created: usize,
         configured: usize,
@@ -238,6 +253,11 @@ pub enum Event {
         /// log then holds no `plan` or `node` lines.
         #[serde(default)]
         nothing_to_apply: bool,
+        /// True when the user declined the confirmation prompt, so the
+        /// deploy wrote nothing. The log then holds no `plan` or `node`
+        /// lines. Left out when false.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        declined: bool,
         /// For each kind whose definition left the build, the objects of it
         /// that are still on the cluster after the prune. Kix did not create
         /// them, and nothing clears their finalizers once their controller

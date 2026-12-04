@@ -529,8 +529,6 @@ Packages often expose an escape hatch option (`extraSpec`, `extraEnv`, `extraArg
 
 Pass `inherit scope;` to `kix.mergeGuarded`, `kix.mergeEnv`, and `kix.mergeArgs`. All three report errors through `scope.fail`, which sets `instance` and `package` in Kix's error output and in `kix check -o json`.
 
-`kix.mergeArgs` replaces `kix.guardArgs`; calling `kix.guardArgs` stops the build with `[K5396]`.
-
 ```nix
 # Guarding CLI flags and environment variables owned by typed options
 args = kix.mergeArgs {
