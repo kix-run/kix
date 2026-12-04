@@ -1,0 +1,58 @@
+name: Version branch check
+
+# Version branches (`0.11`, `0.10`, and so on) build the live versioned
+# documentation on kix.run. Because Kix generates its package catalog and
+# option reference from the code in the same checkout, a version branch may
+# only diverge from its latest release tag under `docs/` and
+# `.github/workflows/` unless `cli/Cargo.toml` bumps the patch version for a
+# new release.
+
+on:
+  pull_request:
+    branches:
+      - '[0-9]*.[0-9]*'
+      - '!*-*'
+      - '!*/*'
+      - '!*.*.*'
+  push:
+    branches:
+      - '[0-9]*.[0-9]*'
+      - '!*-*'
+      - '!*/*'
+      - '!*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: version-branch-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: kix-linux-nonix
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Script unit tests
+        if: >-
+          github.event_name == 'workflow_dispatch'
+          || hashFiles('docs/scripts/test-check-version-branch.sh') != ''
+        run: docs/scripts/test-check-version-branch.sh
+
+      - name: Check version branch diff against release tag
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          BRANCH: ${{ github.event_name == 'pull_request' && github.base_ref || github.ref_name }}
+        run: |
+          # Pull the script from origin/main when checking an older version
+          # branch created before check-version-branch.sh existed.
+          if [ -x docs/scripts/check-version-branch.sh ]; then
+            docs/scripts/check-version-branch.sh "$BRANCH" HEAD
+          else
+            git show origin/main:docs/scripts/check-version-branch.sh | bash -s -- "$BRANCH" HEAD
+          fi
