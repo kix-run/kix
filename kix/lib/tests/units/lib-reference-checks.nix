@@ -41,6 +41,7 @@ let
         {
           widgetCrd = scope.mkCRDRef (
             {
+              holdsData = false;
               group = "example.com";
               kind = "Widget";
               plural = "widgets";
@@ -62,6 +63,7 @@ let
       { self, scope, ... }:
       {
         gadgetCrd = scope.mkCRD {
+          holdsData = false;
           spec = {
             group = "example.com";
             scope = "Namespaced";
@@ -619,6 +621,7 @@ in
                     "v1"
                     "v1beta1"
                   ];
+                  holdsData = false;
                 }
               ];
             };

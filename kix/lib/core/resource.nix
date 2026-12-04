@@ -1137,6 +1137,46 @@ rec {
         fix = "Rename or remove the unknown argument(s). Accepted arguments: ${list accepted}.";
       };
 
+  # Return `holdsData` for the kind `group`/`kind`, and stop the build when
+  # it is not a boolean. A kind in a group Kix treats as built-in takes no
+  # `holdsData`, because Kix decides from each object's shape. With
+  # `required`, any other kind must set it. `scope.mkCRD` and `scope.mkCRDRef`
+  # require it when the kind is declared, so a missing answer fails even when
+  # no custom resource of the kind is built.
+  validateHoldsData =
+    {
+      fail,
+      declaredBy,
+      group,
+      kind,
+      required,
+    }:
+    holdsData:
+    let
+      isCustom = facts.isForeignGroup "${group}/v1";
+    in
+    if holdsData == null then
+      if required && isCustom then
+        fail {
+          id = "K0951";
+          message = "${declaredBy} does not say whether ${group}/${kind} objects hold data. Kix marks the objects that hold data wherever it lists what a deploy deletes.";
+          fix = "Add holdsData = true when deleting a ${kind} loses data that exists nowhere else, such as a database, a storage pool, a volume, or a message broker's queues. Add holdsData = false when it does not, such as monitoring, certificates, policy, routing, or configuration.";
+        }
+      else
+        null
+    else if !builtins.isBool holdsData then
+      fail {
+        message = "${declaredBy}: holdsData for ${group}/${kind} is ${builtins.toJSON holdsData}.";
+        fix = "Set it to true when a ${kind} keeps data that deleting it loses, such as a database or a storage pool, and to false otherwise.";
+      }
+    else if !isCustom then
+      fail {
+        message = "${declaredBy}: holdsData is not accepted for ${group}/${kind}. Kix treats the kinds of ${group} as built-in and decides whether they hold data from their shape.";
+        fix = "Remove holdsData.";
+      }
+    else
+      holdsData;
+
   # Return `controller` as a list of workloads, and stop the build when it is
   # anything other than null, a workload, or a list of workloads. A workload
   # is a Deployment, StatefulSet, or DaemonSet, or an import marker for one
@@ -1232,21 +1272,15 @@ rec {
 
       _validatedReadiness = validateReadiness fail "mkCRDBuilders" "${group}/${kind}" readiness;
 
-      _validatedHoldsData =
-        if holdsData == null then
-          null
-        else if !builtins.isBool holdsData then
-          fail {
-            message = "${declaredBy}: holdsData for ${group}/${kind} is ${builtins.toJSON holdsData}.";
-            fix = "Set it to true when a ${kind} keeps data that deleting it loses, such as a database or a storage pool, and to false otherwise.";
-          }
-        else if !(facts.isForeignGroup "${group}/${version}") then
-          fail {
-            message = "${declaredBy}: holdsData is not accepted for ${group}/${kind}. Kix treats the kinds of ${group} as built-in and decides whether they hold data from their shape.";
-            fix = "Remove holdsData.";
-          }
-        else
-          holdsData;
+      _validatedHoldsData = validateHoldsData {
+        inherit
+          fail
+          declaredBy
+          group
+          kind
+          ;
+        required = false;
+      } holdsData;
 
       _validatedCrRequires = validateCrRequires fail declaredBy "${group}/${kind}" crRequires;
 
@@ -1479,10 +1513,18 @@ rec {
         declares = "${group}/${kind}";
         accepted = mkCRDRefArguments;
       };
+      _validatedHoldsData = validateHoldsData {
+        fail = failHere;
+        declaredBy = declaration;
+        inherit group kind;
+        required = true;
+      } holdsData;
       _validated = builtins.seq _validatedArguments (
-        builtins.seq _validatedServed (
-          builtins.seq _validatedScope (
-            builtins.seq _validatedCrRequires (builtins.seq _validatedControllers _validatedReadiness)
+        builtins.seq _validatedHoldsData (
+          builtins.seq _validatedServed (
+            builtins.seq _validatedScope (
+              builtins.seq _validatedCrRequires (builtins.seq _validatedControllers _validatedReadiness)
+            )
           )
         )
       );
@@ -1507,7 +1549,8 @@ rec {
         crdOrRef = marker;
         factBehavior = _validatedBehavior;
         readiness = _validatedReadiness;
-        inherit usesAtLeast holdsData;
+        inherit usesAtLeast;
+        holdsData = _validatedHoldsData;
         crRequires = _validatedCrRequires;
         controllers = _validatedControllers;
         version = _validatedVersion;

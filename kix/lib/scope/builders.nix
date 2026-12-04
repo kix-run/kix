@@ -1085,6 +1085,13 @@ in
             attrs.controller or null
           );
 
+          holdsData = k8s.validateHoldsData {
+            inherit (scopeObj) fail;
+            inherit declaredBy group;
+            kind = crKind;
+            required = true;
+          } (attrs.holdsData or null);
+
           unknownArguments = k8s.refuseUnknownCrdArguments {
             site = "scope.mkCRD";
             declares = "${group}/${crKind}";
@@ -1093,21 +1100,23 @@ in
           };
 
           crdResource = builtins.seq unknownArguments (
-            builtins.seq readiness (
-              builtins.seq crRequires (
-                builtins.seq controllers (scopeMkClusterResource {
-                  apiVersion = "apiextensions.k8s.io/v1";
-                  kind = "CustomResourceDefinition";
-                  name = "${plural}.${group}";
-                  inherit labels;
-                  ownership = attrs.ownership or { };
-                  extra = {
-                    spec = crdSpec;
-                  }
-                  // lib.optionalAttrs (annotations != { }) {
-                    metadata = { inherit annotations; };
-                  };
-                })
+            builtins.seq holdsData (
+              builtins.seq readiness (
+                builtins.seq crRequires (
+                  builtins.seq controllers (scopeMkClusterResource {
+                    apiVersion = "apiextensions.k8s.io/v1";
+                    kind = "CustomResourceDefinition";
+                    name = "${plural}.${group}";
+                    inherit labels;
+                    ownership = attrs.ownership or { };
+                    extra = {
+                      spec = crdSpec;
+                    }
+                    // lib.optionalAttrs (annotations != { }) {
+                      metadata = { inherit annotations; };
+                    };
+                  })
+                )
               )
             )
           );
@@ -1125,7 +1134,7 @@ in
               readiness
               ;
             usesAtLeast = attrs.usesAtLeast or null;
-            holdsData = attrs.holdsData or null;
+            inherit holdsData;
           };
         in
         crdResource

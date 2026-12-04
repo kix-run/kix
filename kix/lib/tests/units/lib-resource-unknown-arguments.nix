@@ -149,6 +149,7 @@ in
   lib-resource-unknown-argument-mkcr =
     let
       widgets = scope.mkCRDRef {
+        holdsData = false;
         group = "example.com";
         kind = "Widget";
         plural = "widgets";

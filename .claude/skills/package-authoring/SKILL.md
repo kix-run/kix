@@ -96,10 +96,11 @@ rewrites the later ones.
   (`discussions/148_clickhouse_packages_plan.md:39`).
 - CRDs: vendor or `mkCRDRef` markers (crd-vendoring skill §1). An operator
   with admission webhooks lists a webhook-check Job in `crRequires` on every
-  `scope.mkCRD` or `scope.mkCRDRef` call for the kinds those webhooks admit (C21). Every declaration sets `holdsData`: `true` when deleting a custom
-  resource of the kind loses data (a database, a storage pool, a backup),
-  `false` otherwise (C24). A stateful package that renders a custom resource
-  of a kind without it fails to build. When a workload reconciles the kind,
+  `scope.mkCRD` or `scope.mkCRDRef` call for the kinds those webhooks admit (C21). Every declaration sets `holdsData`, and one without it fails to build (`[K0951]`): `true` when deleting a custom
+  resource of the kind loses data that exists nowhere else (a database, a storage pool, a volume),
+  `false` otherwise (C24). Decide from what the operator's delete path removes, and choose `true` when
+  you cannot tell. A stateful package that renders a custom resource
+  with `scope.mkResource` instead of `scope.mkCR` fails to build. When a workload reconciles the kind,
   set `controller` on the declaration to that workload, usually
   `self.operator` (C27). Kix then creates custom resources after the operator,
   deletes them before the operator, and names the operator if a delete gets
