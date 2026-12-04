@@ -26,8 +26,8 @@ Use these fields to describe the package:
   `PackageInstance` and `spec.slot.lifecycle` on its
   [`PackageInstanceRevision`](/docs/reference/annotations-crds-and-receipts/#packageinstancerevision).
   Only `"stateful"` changes evaluation and deployment behavior: every custom
-  resource in a `"stateful"` package must come from a declaration with
-  `holdsData` (built with `scope.mkCR`), and replacing a
+  resource in a `"stateful"` package must be built with `scope.mkCR` from a
+  CRD declaration that sets `holdsData`, and replacing a
   data-holding resource in a `"stateful"` package triggers the deployment
   migration gate. Other values are descriptive only.
 - `scope` says which namespaces may use the package. A package argument is

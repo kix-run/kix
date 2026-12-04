@@ -496,18 +496,21 @@ edge but NO netpol hole. Consequences when authoring:
   Declare `usesAtLeast = _: { }` on a kind whose objects run no pods (rules, certificates, policies)
   to drop it from that list.
 
-- **Declare `holdsData` on every CRD.** `scope.mkCRD`, `scope.mkCRDRef`, and each `crds` entry of
-  `kix.mkImport` fail the build with `[K0951]` without it. `holdsData = true`
-  when deleting a custom resource of the kind loses data that exists nowhere else (CNPG `Cluster`,
-  `SGCluster`, mayastor's `DiskPool`, a CDI `DataVolume`), `false` for monitoring, certificate,
-  policy, routing, and configuration kinds, and for a pointer to a backup store whose files stay
-  (a Velero `Backup`). Read what the operator's delete path removes; when unsure, `true`. When the spec decides it, `holdsData` is a function `cr: bool` (external-secrets: an `ExternalSecret` that reads a generator, a `PushSecret` with `deletionPolicy = "Delete"`). Each custom
-  resource carries it as `kix.run/holds-data`. `kix plan`, `kix diff`, `kix deploy --prune`, and
-  `kix gc` mark a delete of a `true` object `(holds data)`, and read it to tell a data
-  migration from an object swap that moves none. A custom resource with no answer (chart output, or
-  one built with `scope.mkResource` instead of `scope.mkCR`) is marked
-  `(may hold data: not declared)`, and a package with `meta.lifecycle = "stateful"` fails
-  to build when it renders one. Built-in kinds need nothing: a PersistentVolumeClaim, a PersistentVolume,
+- **Declare `holdsData` on every CRD.** `scope.mkCRD`, `scope.mkCRDRef`, and each `crds` entry in
+  `kix.mkImport` require `holdsData` and fail the build with `[K0951]` if it is omitted. Set
+  `holdsData = true` when deleting a custom resource loses data stored nowhere else (CNPG `Cluster`,
+  `SGCluster`, mayastor `DiskPool`, CDI `DataVolume`). Set `holdsData = false` for monitoring,
+  certificate, policy, routing, and configuration kinds, or for backup records whose files remain in
+  object storage (Velero `Backup`). Check what the operator's delete handler removes; if you cannot
+  tell, use `true`. When the resource spec determines whether data is lost, pass a function `cr: bool`
+  (for example, in `external-secrets`: an `ExternalSecret` that reads from a generator and owns its
+  Secret, or a `PushSecret` with `deletionPolicy = "Delete"`). `scope.mkCR` stamps the result as
+  `kix.run/holds-data`. Delete and orphan lists (`kix plan`, `kix diff`, `kix deploy`, `kix rollback`,
+  and `kix gc`) mark `"true"` resources with `(holds data)`, and stateful migration checks use it to
+  distinguish data migrations from stateless replacements. Custom resources without `kix.run/holds-data`
+  (such as Helm chart output or resources built with `scope.mkResource` instead of `scope.mkCR`) are
+  marked `(may hold data: not declared)` unless they set a storage field such as `spec.storage`, and
+  packages with `meta.lifecycle = "stateful"` fail to build if they render one. Built-in kinds need nothing: a PersistentVolumeClaim, a PersistentVolume,
   and a StatefulSet with `volumeClaimTemplates` are marked `"true"` from their shape, and
   `holdsData` for a built-in group (`kix/lib/core/api-groups.json`, which includes every `*.k8s.io`
   group) is refused. `scope.mkResource` and `scope.mkCR` refuse a per-object `holdsData`.

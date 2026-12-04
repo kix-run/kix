@@ -337,8 +337,8 @@ rec {
             answer
           else
             fail {
-              message = "k8s-resource '${kind}/${name}': the holdsData function of ${_crd.declaredBy} returned ${builtins.toJSON answer} for this object.";
-              fix = "Return true or false from the function.";
+              message = "${kind} '${name}': the holdsData function on ${_crd.declaredBy} returned ${builtins.toJSON answer} instead of true or false, so Kix rejected this resource.";
+              fix = "Change the holdsData function to return true when deleting the resource loses data, or false when it does not.";
             };
       cede = ownership.cede or [ ];
       _ownershipCheck =
@@ -1176,20 +1176,20 @@ rec {
       if required && isCustom then
         fail {
           id = "K0951";
-          message = "${declaredBy} does not say whether ${group}/${kind} objects hold data. Kix marks the objects that hold data wherever it lists what a deploy deletes.";
-          fix = "Add holdsData = true when deleting a ${kind} loses data that exists nowhere else, such as a database, a storage pool, a volume, or a message broker's queues. Add holdsData = false when it does not, such as monitoring, certificates, policy, routing, or configuration.";
+          message = "${declaredBy} does not set holdsData for ${group}/${kind}, so Kix rejected this CRD declaration. Kix uses holdsData to flag resources that store data before deleting or replacing them.";
+          fix = "Add holdsData = true when deleting a ${kind} loses data stored nowhere else, such as a database, volume, storage pool, or message queue. Add holdsData = false when it does not, such as monitoring rules, certificates, policies, routes, or configuration. If the answer depends on the resource spec, set holdsData to a function (cr: ...) that returns true or false.";
         }
       else
         null
     else if !builtins.isBool holdsData && !builtins.isFunction holdsData then
       fail {
-        message = "${declaredBy}: holdsData for ${group}/${kind} is ${builtins.toJSON holdsData}.";
-        fix = "Set it to true when a ${kind} keeps data that deleting it loses, such as a database or a storage pool, and to false otherwise. When the answer depends on the object, set it to a function from the custom resource to true or false.";
+        message = "${declaredBy}: holdsData for ${group}/${kind} must be true, false, or a function, got ${builtins.toJSON holdsData}. Kix rejected this CRD declaration.";
+        fix = "Set holdsData to true when deleting a ${kind} loses data (such as a database or storage pool), or false when it does not. If the answer depends on the resource spec, set holdsData to a function (cr: ...) that returns true or false.";
       }
     else if !isCustom then
       fail {
-        message = "${declaredBy}: holdsData is not accepted for ${group}/${kind}. Kix treats the kinds of ${group} as built-in and decides whether they hold data from their shape.";
-        fix = "Remove holdsData.";
+        message = "${declaredBy}: holdsData is not accepted for ${group}/${kind}, so Kix rejected this declaration. Kix treats ${group} as a built-in API group and determines automatically whether its resources hold data.";
+        fix = "Remove holdsData from this declaration.";
       }
     else
       holdsData;

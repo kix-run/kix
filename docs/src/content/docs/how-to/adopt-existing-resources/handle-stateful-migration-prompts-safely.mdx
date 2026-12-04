@@ -16,10 +16,12 @@ a data-migration gate.
 An object holds data when its `kix.run/holds-data` annotation is `"true"`.
 Kix sets it on a PersistentVolumeClaim, a PersistentVolume, a StatefulSet
 with volume claim templates, and a custom resource whose kind declares
-`holdsData = true`. A custom resource with no annotation, such as one a Helm
-chart renders, also counts, because Kix cannot tell. Renaming any other
-object, such as a Job, a ConfigMap, or a NetworkPolicy, is an ordinary
-replacement and does not stop the deployment.
+`holdsData = true` (or a `holdsData` function that returns `true`). Kix also
+treats a custom resource without a `kix.run/holds-data` annotation, such as
+one rendered by a Helm chart, as holding data because Kix cannot tell whether
+deleting it loses data. Renaming any other object, such as a Job, a
+ConfigMap, or a NetworkPolicy, is an ordinary replacement and does not stop
+the deployment.
 
 The migration gate applies only when one stateful resource replaces another.
 If a stateful resource is removed without a replacement, Kix treats it as an
