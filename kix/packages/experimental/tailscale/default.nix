@@ -150,7 +150,10 @@ in
     annotationDomains = [ "tailscale.com" ];
     podSecurity = "privileged";
     unsafe = [ "privileged" ];
-    availability.max = "none";
+    availability = {
+      max = "none";
+      reason = "The Tailscale operator stores a single tailnet device identity in Secret `<instance>-state`, so multiple pods would share and overwrite the same tailnet node state.";
+    };
     network.intents.tailnet.egress = [
       {
         to = "world";

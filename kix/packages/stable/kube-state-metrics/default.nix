@@ -316,7 +316,10 @@ in
 
         deployment = scope.mkDeployment {
           inherit name;
-          availability.max = "none";
+          availability = {
+            max = "none";
+            reason = "This package runs kube-state-metrics without sharding, so multiple pods would export duplicate metric series for every cluster object.";
+          };
           spec = {
             replicas = 1;
             selector.matchLabels = scope.selectorLabels;

@@ -1,3 +1,0 @@
-# 2026-11-29 · `kix/packages/stable/grafana/default.nix` · The header says the wired datasources have uids such as `prometheusDatasource`, but the real uids are `prometheus`, `alertmanager`, `loki`, and `tempo`.
-
-The header comment near the top of the file says wired datasources have fixed default uids named `prometheusDatasource`, `alertmanagerDatasource`, `lokiDatasource`, and `tempoDatasource`. Those are the option names. The defaults come from `autoDatasourceOption` in `options.nix`, which sets `prometheus`, `alertmanager`, `loki`, and `tempo`. Anyone who copies the uid from the header gets Grafana's "data source not found". Found while testing grafana 13.3.2 on kind. Fix the comment, or the option names, in a separate change.
