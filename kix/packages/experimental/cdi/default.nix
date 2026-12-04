@@ -627,7 +627,6 @@ in
           ]
           ++ lib.optional (priorityClass != null) [ "priorityClass" ];
         } baseSpec config.extraSpec;
-        requires = [ self.deployment ];
       };
 
       crds = {
