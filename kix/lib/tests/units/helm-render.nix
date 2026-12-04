@@ -185,6 +185,56 @@ let
       };
   };
 
+  # A chart workload whose pod template carries a Helm checksum annotation
+  # and the default rollout strategy.
+  annotatedHelm = import ../../helm.nix {
+    inherit lib;
+    readRender = _: [
+      {
+        apiVersion = "apps/v1";
+        kind = "Deployment";
+        metadata.name = "annotated";
+        spec = {
+          selector.matchLabels.app = "annotated";
+          strategy.type = "RollingUpdate";
+          template = {
+            metadata = {
+              labels.app = "annotated";
+              annotations = {
+                "checksum/config" = "abc";
+                "example.com/keep" = "yes";
+              };
+            };
+            spec.containers = [
+              {
+                name = "app";
+                image = "busybox:1.36";
+              }
+            ];
+          };
+        };
+      }
+    ];
+  };
+
+  annotatedDeployment =
+    importArgs:
+    byName "annotated" (importedWith {
+      meta.version = "test";
+      build =
+        { scope, ... }:
+        let
+          resources = annotatedHelm.importChart (
+            {
+              inherit chart scope;
+              releaseName = "annotated";
+            }
+            // importArgs
+          );
+        in
+        resources.mkParts { root = resources.get "Deployment" "annotated"; };
+    });
+
   importedWith =
     package:
     manifests (mkCluster [
@@ -400,6 +450,28 @@ in
       };
     in
     !(builtins.tryEval (builtins.deepSeq (importedWith oldForm) true)).success;
+
+  # The strip options apply to pod template annotations as they do to the
+  # object's own, and apart from the strategy option.
+  helm-import-template-annotations-follow-strip-options =
+    let
+      annotationsOf = d: d.spec.template.metadata.annotations or { };
+      stripped = annotatedDeployment { };
+      preserved = annotatedDeployment { preserveAnnotationPrefixes = [ "checksum/" ]; };
+      kept = annotatedDeployment { strip.helmAnnotations = false; };
+      strategyKept = annotatedDeployment { strip.defaultStrategy = false; };
+    in
+    (
+      !(annotationsOf stripped ? "checksum/config")
+      && (annotationsOf stripped) ? "example.com/keep"
+      && !(stripped.spec ? strategy)
+      && (annotationsOf preserved) ? "checksum/config"
+      && !(preserved.spec ? strategy)
+      && (annotationsOf kept) ? "checksum/config"
+      && strategyKept.spec.strategy.type == "RollingUpdate"
+      && !(annotationsOf strategyKept ? "checksum/config")
+    )
+    || throw "stripped ${builtins.toJSON stripped.spec}, preserved ${builtins.toJSON preserved.spec}, kept ${builtins.toJSON kept.spec}, strategyKept ${builtins.toJSON strategyKept.spec}";
 
   # Lists expand, and empty documents and test hooks drop out.
   helm-import-reads-the-render =

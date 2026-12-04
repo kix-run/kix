@@ -142,16 +142,21 @@ let
 
   stripHelmLabels = labels: lib.filterAttrs (k: _: !(builtins.elem k helmLabelKeys)) labels;
 
-  # Strip Helm-injected pod template annotations and server-default rollout
-  # strategies that Kubernetes does not persist.
+  # Filter pod template annotations through `stripAnnotations`, and drop
+  # server-default rollout strategies that Kubernetes does not persist when
+  # `stripStrategy` is true.
   cleanSpec =
+    {
+      stripAnnotations ? stripHelmAnnotations,
+      stripStrategy ? true,
+    }:
     spec:
     let
       tmpl = spec.template or null;
       tmplMeta = if tmpl != null then (tmpl.metadata or { }) else { };
       rawTmplAnnotations = tmplMeta.annotations or { };
       tmplAnnotations = if rawTmplAnnotations == null then { } else rawTmplAnnotations;
-      cleanedTmplAnnotations = stripHelmAnnotations tmplAnnotations;
+      cleanedTmplAnnotations = stripAnnotations tmplAnnotations;
       cleanedTmplMeta =
         if tmplAnnotations == { } then
           tmplMeta
@@ -177,12 +182,12 @@ let
       };
       specAfterTemplate = if tmpl == null then spec else spec // { template = cleanedTmpl; };
       specAfterStrategy =
-        if (specAfterTemplate.strategy or null) == defaultStrategy then
+        if stripStrategy && (specAfterTemplate.strategy or null) == defaultStrategy then
           builtins.removeAttrs specAfterTemplate [ "strategy" ]
         else
           specAfterTemplate;
       specAfterUpdateStrategy =
-        if (specAfterStrategy.updateStrategy or null) == defaultUpdateStrategy then
+        if stripStrategy && (specAfterStrategy.updateStrategy or null) == defaultUpdateStrategy then
           builtins.removeAttrs specAfterStrategy [ "updateStrategy" ]
         else
           specAfterStrategy;
@@ -474,7 +479,7 @@ rec {
       }
       // lib.optionalAttrs (cleanedAnnotations != { }) { annotations = cleanedAnnotations; }
       // lib.optionalAttrs (cleanedLabels != { }) { labels = cleanedLabels; }
-      // lib.optionalAttrs (resource ? spec) { spec = stripJobTtl kind (cleanSpec resource.spec); }
+      // lib.optionalAttrs (resource ? spec) { spec = stripJobTtl kind (cleanSpec { } resource.spec); }
       // lib.optionalAttrs (resource ? data) { data = resource.data; }
       // lib.optionalAttrs (resource ? stringData) { stringData = resource.stringData; }
       // lib.optionalAttrs (extra != { }) { inherit extra; }
@@ -535,7 +540,10 @@ rec {
 
       effectiveStripLabels = labels: if !doStripLabels then labels else stripHelmLabels labels;
 
-      effectiveCleanSpec = spec: if doStripStrategy then cleanSpec spec else spec;
+      effectiveCleanSpec = cleanSpec {
+        stripAnnotations = effectiveStripAnnotations;
+        stripStrategy = doStripStrategy;
+      };
 
       # Collect context-carrying strings from each dependency's top-level `out`
       # attributes so the network policy generator discovers cross-package
