@@ -1,0 +1,5 @@
++++
+kind = "fixed"
+packages = ["experimental/db-operator"]
++++
+`db-operator` now runs DB Operator 2.48.1, up from 2.47.0. When a DbInstance sets `endpoint.sslConnection.enabled`, the operator now connects over TLS for the steps it runs for each Database, such as creating the database and its role. 2.47.0 connected without TLS whatever the DbInstance said, so every Database failed on a server that refuses connections without TLS. The DbInstance records the setting in its status at its first reconcile on 2.48.1. An existing Database uses TLS from its next reconcile after that, which follows a change to the Database or a restart of the controller. The `SSL_MODE` key in the ConfigMap the operator writes for each Database keeps the value it had when the Database was created, because the operator never updates that ConfigMap. Nothing in Kix reads it. The release also fixes `ALTER DEFAULT PRIVILEGES` running without the role set for a DbUser, and a crash of the admission webhook on a DbInstance that leaves out required fields. The definitions, roles, and webhook settings do not change. To go back, deploy the previous Kix version.

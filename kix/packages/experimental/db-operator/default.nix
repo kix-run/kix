@@ -94,6 +94,14 @@
 # server's Certificate comes from a self-signed Issuer of its own, as in
 # upstream's chart.
 #
+# Upgrades: 2.48.1 reads the DbInstance, Database, and DbUser resources
+# that 2.47.0 left, and the definitions, roles, and webhook entries are the
+# same. 2.48 hashes specs with hashstructure v2, so after the upgrade the
+# controller finds every Database and DbUser changed and runs its database
+# steps once more. The steps change nothing that exists. To go back, deploy
+# the package at 2.47.0. The steps run once more, and 2.47.0 connects for
+# them without TLS again.
+#
 # root = the controller Deployment; the webhook check runs after it.
 #
 # Moving to another release: set `release` and the digest of `image`
