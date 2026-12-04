@@ -38,8 +38,6 @@
 //!
 //! All modes retire Superseded Activation records under a shared retention
 //! policy (`--keep`, `--keep-max`, and `--keep-for`) via `activation::retire_plan`.
-//! Retiring old records bounds the size of the `kix.run/activations` annotation
-//! on managed resources, which the next deploy compacts.
 
 mod plan;
 mod render;

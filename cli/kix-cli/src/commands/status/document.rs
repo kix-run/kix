@@ -129,7 +129,8 @@ pub struct Deploy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ObjectsFrom {
-    /// The deploy record's package index.
+    /// The deploy record's revisions, or the package index that an older
+    /// Kix stored on the record.
     Index,
     /// The depends-on annotations of the deploy's live objects, for a record
     /// written before Kix stored an index.
