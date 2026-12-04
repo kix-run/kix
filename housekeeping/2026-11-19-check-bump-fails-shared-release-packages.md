@@ -1,3 +1,5 @@
 # 2026-11-19 · `scripts/check-bump.sh` · The "package changed" check fails a package whose version lives in another package's folder.
 
 `immich-machine-learning` reads its tag and digest from `kix/packages/experimental/immich/release.nix`, so a bump changes no file in its own folder. The bump workflow still runs `check-bump.sh` on that folder and requires a change there, which pushes the agent toward an edit made only to satisfy the check. On the Immich 3.4.2 bump the agent made a real header fix instead, but the next bump will not have one.
+
+The Vector 0.63.0 bump hit it on 2026-12-04. `loki-logs` imports its version, image and Kubernetes range from `kix/packages/experimental/clickhouse-logs/vector-agent.nix`, so `check-bump.sh kix/packages/experimental/loki-logs ...` failed with "has not changed" while every other check passed. That agent made no edit to `loki-logs` and reported `needs-decision`. A fix could count changes to the files a package imports, or list only the folder that holds the shared file in `.github/bump/sources.toml`.
