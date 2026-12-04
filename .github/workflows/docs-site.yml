@@ -58,6 +58,9 @@ jobs:
           fetch-depth: 0
 
       - name: Build and check website
+        if: >-
+          github.event_name != 'pull_request'
+          || !(startsWith(github.base_ref, '0.') || startsWith(github.base_ref, '1.'))
         working-directory: kix/web
         run: |
           npm ci
@@ -66,9 +69,23 @@ jobs:
 
       - name: Build the docs site
         working-directory: kix
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
-          nix build ./docs#site-main \
-            --override-input kix-examples "git+file://${{ github.workspace }}/kix-examples" \
-            --no-link \
-            --print-build-logs \
-            --show-trace
+          if [[ "$BASE_REF" =~ ^[0-9]+\.[0-9]+$ ]]; then
+            git worktree add ../kix-main origin/main
+            ../kix-main/docs/scripts/prepare-release-docs.sh .
+            rev=$(nix run --inputs-from . nixpkgs#jq -- -r '.nodes["kix-examples"].locked.rev' docs/flake.lock)
+            git -C ../kix-examples checkout --detach "$rev"
+            nix build ./docs#site \
+              --override-input kix-examples "git+file://${{ github.workspace }}/kix-examples" \
+              --no-link \
+              --print-build-logs \
+              --show-trace
+          else
+            nix build ./docs#site-main \
+              --override-input kix-examples "git+file://${{ github.workspace }}/kix-examples" \
+              --no-link \
+              --print-build-logs \
+              --show-trace
+          fi
