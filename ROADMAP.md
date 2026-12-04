@@ -79,7 +79,6 @@
 - [ ] **One output system for every command** (2026-11-13). Some commands print only text, so a script cannot get JSON from every command, and each command decides for itself how it prints. A shared output layer could make every command give a typed response that renders as text, JSON, and YAML, and the Rust type system could refuse a command that does not. The starting point is the `FORMATS` table in `cli/kix-cli/src/dispatch.rs`, which lists the formats of each command, and the `CommandResponse` trait in `cli/kix-cli/src/output.rs`, which the commands that print data already implement.
 - [ ] **Stability levels, what docs 165 and 166 left open** (`discussions/archive/165_package_and_contract_levels.md`, `archive/166_contracts_as_first_class.md`, 2026-11-11).
   - Which experimental packages graduate as Lithus moves its clusters onto Kix packages. Graduation is a folder move, in any release.
-  - Remove the `[K0549]` refusals for the names that moved to experimental (`kix/packages/was-stable.nix`, the lists in `kix/contracts/default.nix` and `kix/modules/default.nix`, the marker checks in `kix/lib/eval/auto.nix`, `kix/lib/meta.nix`, and `kix/lib/modules.nix`) in 0.11.
   - Whether `scripts/change-kind.py` should build clusters that use experimental packages, and what it demands when one fails.
   - Narrowing what a reader receives to the fields of the contract it takes, so a stable package cannot read the extra fields an experimental provider publishes.
   - Whether experimental packages and each contract get docs pages.

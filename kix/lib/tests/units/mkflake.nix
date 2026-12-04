@@ -120,7 +120,7 @@ in
     (
       (chart (flakeOf null { })).system == "kix-helm"
       && !(builtins.tryEval (chart (projectFlake "nix-builder")).drvPath).success
-      && kixLib.packages ? cert-manager
+      && kixLib.packages ? grafana
     )
     || throw "kixLib does not follow the builder";
 
