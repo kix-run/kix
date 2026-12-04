@@ -19,6 +19,7 @@ in
       clusterLabels,
       clusterDomain,
       instanceLabels,
+      selectorLabels,
       validators,
       edgeAnalysis,
       workloadInterceptors,
@@ -731,13 +732,10 @@ in
           hostNetwork = templateSpec.hostNetwork or false;
 
           # CronJobs have no selector, so use pod-template labels to identify
-          # their pods during network-policy analysis.
-          selector =
-            templateMeta.labels or (fail {
-              instance = builtBy;
-              message = "mkCronJob: spec.jobTemplate.spec.template.metadata.labels is required.";
-              fix = "Use scope.selectorLabels.";
-            });
+          # their pods during network-policy analysis. Put the scope's
+          # selector labels under the template's own, as the other workload
+          # builders do.
+          selector = selectorLabels // (templateMeta.labels or { });
 
           finalSpec = rawSpec // {
             jobTemplate = (rawSpec.jobTemplate or { }) // {
@@ -765,7 +763,11 @@ in
             // {
               inherit apiVersion kind;
               spec = finalSpec;
-              labels = selector // (attrs.labels or { });
+              labels = {
+                "app.kubernetes.io/name" = instanceName;
+              }
+              // selector
+              // (attrs.labels or { });
             };
         in
         withChecks
@@ -846,7 +848,11 @@ in
             // {
               inherit apiVersion kind;
               spec = finalSpec;
-              labels = selector // (attrs.labels or { });
+              labels = {
+                "app.kubernetes.io/name" = instanceName;
+              }
+              // selector
+              // (attrs.labels or { });
               annotations = {
                 ${kixKeys.rerun} = kixAnnotations.values.rerunOnChange;
               }

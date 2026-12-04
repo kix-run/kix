@@ -16,13 +16,16 @@
 let
   # A ServiceAccount bound to a Role, and one workload of `kind` running as
   # that account.
-  workloadPackage = kind: {
+  workloadPackage = kind: workloadPackageWith kind (scope: scope.selectorLabels);
+
+  # As workloadPackage, with the pod template labels `labelsOf scope`.
+  workloadPackageWith = kind: labelsOf: {
     meta.version = "test";
     build =
       { self, scope, ... }:
       let
         podTemplate = {
-          metadata.labels = scope.selectorLabels;
+          metadata.labels = labelsOf scope;
           spec = {
             serviceAccountName = self.sa.out.name;
             restartPolicy = "Never";
@@ -89,8 +92,34 @@ let
     );
 
   apiserverPolicy = kind: byName "task-${lib.toLower kind}-task-apiserver-egress" (policiesOf kind);
+  # A CronJob whose pod template sets one label of its own.
+  ownLabelCronJob = byName "task" (
+    ofKind "CronJob" (
+      manifests (mkCluster [
+        baseInstances
+        {
+          instances.appns.task.package = workloadPackageWith "CronJob" (_: {
+            tier = "batch";
+          });
+        }
+      ])
+    )
+  );
 in
 {
+  # mkCronJob puts the selector labels under the template's own labels, as
+  # the other workload builders do, and names the CronJob after the instance.
+  cronjob-template-labels-keep-selector-labels =
+    let
+      podLabels = ownLabelCronJob.spec.jobTemplate.spec.template.metadata.labels;
+    in
+    (
+      podLabels.tier == "batch"
+      && podLabels."app.kubernetes.io/instance" == "task"
+      && ownLabelCronJob.metadata.labels."app.kubernetes.io/name" == "task"
+    )
+    || throw "cronjob labels: ${builtins.toJSON ownLabelCronJob.metadata} ${builtins.toJSON podLabels}";
+
   # A Job and a CronJob whose ServiceAccount is bound to a role both get a
   # policy that lets their pods reach the API server, selecting the pods by
   # their template labels.
