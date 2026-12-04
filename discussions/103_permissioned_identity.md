@@ -3,7 +3,7 @@
 **Status:** Brainstorm (2026-04-15).
 **Related:** `100_package_dsl_ergonomics_survey.md` (item B1, source),
 `35_crd_derived_rbac_webhooks.md`, `kix/lib/rbac.nix` (pipe DSL for rules),
-`kix/lib/netpol.nix` (`processInstance` — SA→workload edge walk).
+`kix/lib/plugins/netpol/derive.nix` (`processInstance` — SA→workload edge walk).
 
 ## Problem
 
@@ -34,7 +34,7 @@ Sources: `ingress-nginx:365-373,219-306`, `velero:239-304`,
 
 Separately, every workload that uses a non-default SA threads the SA name
 into `spec.template.spec.serviceAccountName` manually, and the netpol
-SA-walk (`netpol.nix:processInstance`) depends on an implicit edge
+SA-walk (`derive.nix:processInstance`) depends on an implicit edge
 between the SA resource and the consuming workload.
 
 ## Personas
@@ -219,7 +219,7 @@ descent pattern as ordinary resources.
    error if not — crossing namespaces requires the author to drop down
    to `mkBinding` with `sa` pointing across namespaces).
 3. Registers the SA → workload edge via Nix store context, so
-   `netpol.nix:processInstance`'s SA-walk resolves without relying on
+   `derive.nix:processInstance`'s SA-walk resolves without relying on
    string matching.
 
 ### Degenerate cases
