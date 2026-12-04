@@ -296,7 +296,7 @@ Fix all warnings before committing.
 | `scope.mkSecret`, `scope.mkSecretRef` | Secret primitives with enriched `out` API. **Read `SECRETS.md` for the full API, gotchas, and usage patterns.** |
 | `scope.forNamespace nsName` | Get a scope for a different namespace (cross-namespace resources) |
 | `scope.rbac` | RBAC DSL. **Read `docs/src/content/docs/reference/secrets-crds-and-rbac.mdx` (`#rbac-helpers`)** (`kix/lib/vocab/rbac.nix`) for the full API (`group`, `core`, intents like `watch`/`reconcile`/`own`/`full`, `grant`, `mkClusterRoleSet`/`mkRoleSet`). An operator whose upstream ships its RBAC vendors it instead (`kix/packages/stable/<pkg>/rbac/`, crd-vendoring skill) and passes each file's `rules` to `mkClusterRoleSet`/`mkRoleSet` (kubevirt, cdi). |
-| `scope.mkCRD`, `scope.mkCRDRef`, `scope.mkCR` | CRD resource builders. A package that wraps an upstream operator vendors the real CRDs under `<pkg>/crds/` from the URLs in `crds/sources.txt` and loads each with `scope.mkCRD { spec = (builtins.fromJSON (builtins.readFile ./crds/<name>.json)).spec; }`; use the `crd-vendoring` skill for that. `fromKind \|> clusterScoped \|> ...` (`kix/lib/vocab/crd.nix`) builds stubs for kinds Kix invents. |
+| `scope.mkCRD`, `scope.mkCRDRef`, `scope.mkCR` | CRD resource builders. A package that wraps an upstream operator vendors the real CRDs under `<pkg>/crds/` from the URLs in `crds/sources.txt` and loads each with `scope.mkCRD { spec = (builtins.fromJSON (builtins.readFile ./crds/<name>.json)).spec; holdsData = <bool>; }`; use the `crd-vendoring` skill for that. `fromKind \|> clusterScoped \|> ...` (`kix/lib/vocab/crd.nix`) builds stubs for kinds Kix invents. |
 | `scope.instanceName` | The instance name from the cluster definition |
 | `scope.namespaceName` | The namespace this instance lives in |
 | `scope.namespace` | The Namespace resource itself (for deps) |
@@ -501,7 +501,7 @@ edge but NO netpol hole. Consequences when authoring:
   when deleting a custom resource of the kind loses data that exists nowhere else (CNPG `Cluster`,
   `SGCluster`, mayastor's `DiskPool`, a CDI `DataVolume`), `false` for monitoring, certificate,
   policy, routing, and configuration kinds, and for a pointer to a backup store whose files stay
-  (a Velero `Backup`). Read what the operator's delete path removes; when unsure, `true`. Each custom
+  (a Velero `Backup`). Read what the operator's delete path removes; when unsure, `true`. When the spec decides it, `holdsData` is a function `cr: bool` (external-secrets: an `ExternalSecret` that reads a generator, a `PushSecret` with `deletionPolicy = "Delete"`). Each custom
   resource carries it as `kix.run/holds-data`. `kix plan`, `kix diff`, `kix deploy --prune`, and
   `kix gc` mark a delete of a `true` object `(holds data)`, and read it to tell a data
   migration from an object swap that moves none. A custom resource with no answer (chart output, or

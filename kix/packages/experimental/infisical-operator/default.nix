@@ -641,7 +641,9 @@ in
           # success.
           infisicalPushSecrets = scope.mkCRD {
             spec = vendored "infisicalpushsecrets";
-            holdsData = false;
+            # Deleting a push with `deletionPolicy = "Delete"` removes the
+            # secrets it pushed from Infisical.
+            holdsData = cr: (cr.spec.deletionPolicy or null) == "Delete";
             controller = self.deployment;
             readiness = condition "Reconcile" "False";
             usesAtLeast = _: { };
@@ -665,7 +667,9 @@ in
           # kind must exist before the operator's first reconcile.
           infisicalStaticSecretPushes = scope.mkCRD {
             spec = vendored "infisicalstaticsecretpushes";
-            holdsData = false;
+            # The CRD defaults `syncOptions.deletionPolicy` to `Delete`, which
+            # removes the pushed secrets from Infisical with the object.
+            holdsData = cr: (cr.spec.syncOptions.deletionPolicy or "Delete") == "Delete";
             controller = self.deployment;
             readiness = condition "LastReconcileStatus" "True";
             usesAtLeast = _: { };

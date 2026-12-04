@@ -99,7 +99,7 @@ rewrites the later ones.
   `scope.mkCRD` or `scope.mkCRDRef` call for the kinds those webhooks admit (C21). Every declaration sets `holdsData`, and one without it fails to build (`[K0951]`): `true` when deleting a custom
   resource of the kind loses data that exists nowhere else (a database, a storage pool, a volume),
   `false` otherwise (C24). Decide from what the operator's delete path removes, and choose `true` when
-  you cannot tell. A stateful package that renders a custom resource
+  you cannot tell. A kind whose spec decides it (a `deletionPolicy`) answers with a function `cr: bool`. A stateful package that renders a custom resource
   with `scope.mkResource` instead of `scope.mkCR` fails to build. When a workload reconciles the kind,
   set `controller` on the declaration to that workload, usually
   `self.operator` (C27). Kix then creates custom resources after the operator,

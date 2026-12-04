@@ -631,7 +631,9 @@ in
         # without the field.
         cdis = scope.mkCRD {
           spec = (readJSON ./crds/cdis.cdi.kubevirt.io.json).spec;
-          holdsData = false;
+          # Deleting the CDI resource uninstalls CDI, which deletes every
+          # DataVolume unless `uninstallStrategy` blocks it.
+          holdsData = true;
           ownership.cede = [ "spec.versions" ];
           controller = self.deployment;
           readiness = {

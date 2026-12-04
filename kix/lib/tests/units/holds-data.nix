@@ -265,7 +265,48 @@ in
     )
     || throw "a raw custom resource in a stateful package was not refused, or one in an ephemeral package was refused or marked";
 
-  # `holdsData` is a boolean.
+  # A kind may answer per object with a function of the custom resource. Each
+  # object carries its own answer, and a function that returns anything but
+  # a boolean fails the build.
+  holds-data-function-answers-per-object =
+    let
+      withGadgets =
+        holdsData:
+        build (gadgetsPackage {
+          gadget = { inherit holdsData; };
+          inherit (declared) widget;
+        });
+      perObject = build {
+        meta.version = "test";
+        build =
+          { self, scope, ... }:
+          {
+            crd = scope.mkCRDRef {
+              group = "example.com";
+              kind = "Widget";
+              plural = "widgets";
+              version = "v1";
+              holdsData = cr: (cr.spec.keep or false);
+            };
+            kept = scope.mkCR self.crd {
+              name = "kept";
+              spec.keep = true;
+            };
+            plain = scope.mkCR self.crd { name = "plain"; };
+            root = self.kept;
+          };
+      };
+      ms = manifests perObject;
+    in
+    (
+      markOf "kept" ms == "true"
+      && markOf "plain" ms == "false"
+      && evalFails (withGadgets (_: "yes"))
+      && builds (withGadgets (_: true))
+    )
+    || throw "a holdsData function did not answer per object, or a non-boolean answer built";
+
+  # `holdsData` is a boolean or a function.
   holds-data-rejects-non-boolean =
     (
       evalFails (build (gadgetsPackage (declared // { gadget.holdsData = "yes"; })))

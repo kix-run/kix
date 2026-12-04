@@ -311,7 +311,8 @@ rec {
       usesAtLeast ? null,
       # Set only by the typed CRD builders (`cr` and `mkCR`), not by packages:
       # `{ declaredBy; holdsData; controllers; }`, the declaration the kind
-      # comes from, its `holdsData` (a boolean or null), and the workloads
+      # comes from, its `holdsData` (a boolean, a function of the manifest, or
+      # null), and the workloads
       # that handle it. `holdsData` is written as `kix.run/holds-data` (see
       # `holdsDataOf`), and each controller as a `controller:` entry of
       # `kix.run/depends-on`.
@@ -323,14 +324,29 @@ rec {
       ownership ? { },
     }:
     let
-      holdsData = if _crd == null then null else _crd.holdsData;
+      kindHoldsData = if _crd == null then null else _crd.holdsData;
+      # A kind may answer per object, with a function of the manifest.
+      holdsData =
+        if !builtins.isFunction kindHoldsData then
+          kindHoldsData
+        else
+          let
+            answer = kindHoldsData rawManifest;
+          in
+          if builtins.isBool answer then
+            answer
+          else
+            fail {
+              message = "k8s-resource '${kind}/${name}': the holdsData function of ${_crd.declaredBy} returned ${builtins.toJSON answer} for this object.";
+              fix = "Return true or false from the function.";
+            };
       cede = ownership.cede or [ ];
       _ownershipCheck =
         if builtins.attrNames ownership != (if ownership == { } then [ ] else [ "cede" ]) then
           fail "k8s-resource '${kind}/${name}': ownership takes only `cede`, got ${builtins.toJSON (builtins.attrNames ownership)}"
         else if !(builtins.isList cede) || !(builtins.all builtins.isString cede) then
           fail "k8s-resource '${kind}/${name}': ownership.cede must be a list of field paths, e.g. [ \"spec.versions\" ]"
-        else if holdsData != null && !(facts.isForeignGroup apiVersion) then
+        else if kindHoldsData != null && !(facts.isForeignGroup apiVersion) then
           fail {
             message = "k8s-resource '${kind}/${name}': ${_crd.declaredBy} declares holdsData for ${apiVersion}, a group whose kinds Kix treats as built-in. Kix decides whether those hold data from their shape.";
             fix = "Remove holdsData from that declaration.";
@@ -1138,7 +1154,8 @@ rec {
       };
 
   # Return `holdsData` for the kind `group`/`kind`, and stop the build when
-  # it is not a boolean. A kind in a group Kix treats as built-in takes no
+  # it is neither a boolean nor a function from a custom resource's manifest
+  # to a boolean. A kind in a group Kix treats as built-in takes no
   # `holdsData`, because Kix decides from each object's shape. With
   # `required`, any other kind must set it. `scope.mkCRD` and `scope.mkCRDRef`
   # require it when the kind is declared, so a missing answer fails even when
@@ -1164,10 +1181,10 @@ rec {
         }
       else
         null
-    else if !builtins.isBool holdsData then
+    else if !builtins.isBool holdsData && !builtins.isFunction holdsData then
       fail {
         message = "${declaredBy}: holdsData for ${group}/${kind} is ${builtins.toJSON holdsData}.";
-        fix = "Set it to true when a ${kind} keeps data that deleting it loses, such as a database or a storage pool, and to false otherwise.";
+        fix = "Set it to true when a ${kind} keeps data that deleting it loses, such as a database or a storage pool, and to false otherwise. When the answer depends on the object, set it to a function from the custom resource to true or false.";
       }
     else if !isCustom then
       fail {
@@ -1256,8 +1273,10 @@ rec {
       usesAtLeast ? null,
       # Whether each CR of the kind holds data that removing it can lose:
       # true for a database or storage pool, false for monitoring, policy,
-      # or configuration. Written on each CR as `kix.run/holds-data`. A
-      # stateful package's custom resources must have it.
+      # or configuration. A function `cr: bool` answers per object, for a
+      # kind whose spec decides it. Written on each CR as
+      # `kix.run/holds-data`. A stateful package's custom resources must
+      # have it.
       holdsData ? null,
       # Readiness check stamped as `kix.run/readiness` on each CR (`{ path; equals; }`,
       # `{ path; notEquals; }`, or `{ condition = { type; status; }; }`) for
