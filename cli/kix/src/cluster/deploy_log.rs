@@ -221,6 +221,9 @@ pub enum Event {
     /// The counts the text summary line shows. The last line of the log.
     Summary {
         dry_run: bool,
+        /// Matches the exit status: true when the command exits 0. A deploy
+        /// with nothing to apply and a deploy whose prompt the user
+        /// declined are both true.
         succeeded: bool,
         created: usize,
         configured: usize,

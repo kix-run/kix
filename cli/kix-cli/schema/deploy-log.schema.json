@@ -1171,6 +1171,7 @@
           "type": "integer"
         },
         "succeeded": {
+          "description": "Matches the exit status: true when the command exits 0. A deploy\nwith nothing to apply and a deploy whose prompt the user\ndeclined are both true.",
           "type": "boolean"
         },
         "type": {
