@@ -75,6 +75,16 @@ Every step ends with the same three checks, called "the usual checks" below:
 
 **Docs and skills:** the pattern table in `package-authoring` (line citations for one native example and one chart example).
 
+**Agent instructions pass.** Agents write and update most packages, so the sweep ends with a read of every instruction an agent follows when it does: the `package-authoring`, `package-review`, and `kix-migration` skills, and `.github/bump/brief.md`. Step 2 adds the reference text. This pass uses what the sweep taught and checks that each file answers these questions where an agent meets them:
+
+- When does a package accept a finding, and when does it fix the cause instead?
+- What does a good reason say? It states an upstream fact and names the version.
+- Where does the `accept` entry go, and how does the agent find the rule's name?
+- What does the agent do when an update makes an acceptance unused, or brings a new finding?
+- What does a reviewer refuse? An acceptance with no upstream fact, or one that hides a finding the package could fix.
+
+Done when a fresh agent, given only the `package-authoring` skill and a chart that trips a rule, writes a correct `accept` entry or fixes the cause, and `kix check` reports no unused acceptance.
+
 **Housekeeping closed:** `bounded-resources-warns-on-deliberate-cpu-limit-gap`, `has-probes-cannot-accept-upstream-without-health-endpoint`, `vendored-charts-reuse-one-port-name`, `zfs-localpv-plugins-have-no-probes`, `zfs-localpv-node-plugin-writable-rootfs`, `mayastor-containers-have-no-probes`, `mayastor-node-agents-run-with-writable-rootfs`, `ingress-nginx-controller-root-filesystem-writable`.
 
 **Not closed by this plan.** These are rule fixes or new rules, from doc 176 and doc 147: `graceful-shutdown-rule-asks-for-the-default`, `selector-coherence-warns-forever-on-cycle-breaks`, `annotation-domains-match-exactly`, `lib-rules-carry-monitor-operator-semantics`, `host-access-without-pod-security-level`, `no-rule-flags-an-image-without-a-digest`.
