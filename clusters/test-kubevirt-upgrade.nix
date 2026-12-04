@@ -9,9 +9,7 @@
 # survives and stays Stopped. No virtual machine boots here. That needs
 # clusters/test-virtualization.nix and a host with /dev/kvm.
 #
-# Bring up: kind create cluster --name <name> --kubeconfig <file> --config <config>
-#           where the config sets networking.disableDefaultCNI = true
-# Deploy:   kix deploy kubevirt-upgrade --context kind-<name> -y
+# Kind:     scripts/kind-for-test.sh kubevirt-upgrade
 
 { kix, packages }:
 

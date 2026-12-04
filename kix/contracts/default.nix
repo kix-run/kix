@@ -13,8 +13,6 @@ let
   levels = import ../lib/core/levels.nix { inherit lib; };
   builder = import ../lib/vocab/contract.nix { inherit lib; };
   compose = import ../lib/vocab/compose.nix { inherit lib; };
-  moved = import ./moved.nix { inherit lib; };
-  errors = import ../lib/core/error.nix { inherit lib; };
 
   load =
     level:
@@ -27,8 +25,7 @@ let
           name = lib.removeSuffix ".nix" file;
         in
         lib.nameValuePair name (
-          moved name
-          // import path {
+          import path {
             inherit lib compose;
             inherit (builder) credentialsField;
             mkContract =
@@ -48,12 +45,4 @@ levels.merge {
   prefix = "kix.contracts";
   stable = load "stable";
   experimental = load "experimental";
-  # Contracts that were stable before Kix 0.10. Remove these names once the
-  # refusals have been in a minor release.
-  demoted = _: errors.fail;
-  demotedNames = [
-    "oidcProvider"
-    "otlpEndpoint"
-  ];
-  demotedId = "K0549";
 }

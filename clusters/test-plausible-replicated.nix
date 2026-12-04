@@ -8,15 +8,8 @@
 # plausible_events.events_v2 on each replica. All passwords are test values
 # only.
 #
-# Bring up (three workers, no default CNI; Cilium comes from this cluster):
-#   kind create cluster --name kix-plausible-ha --config - <<EOF
-#   kind: Cluster
-#   apiVersion: kind.x-k8s.io/v1alpha4
-#   networking: { disableDefaultCNI: true, podSubnet: "10.244.0.0/16" }
-#   nodes: [ { role: control-plane }, { role: worker }, { role: worker }, { role: worker } ]
-#   EOF
 # Build:   kix build plausible-replicated
-# Deploy:  kix deploy plausible-replicated --context kind-kix-plausible-ha -y --timeout 30m
+# Kind:    scripts/kind-for-test.sh plausible-replicated
 
 { kix, packages }:
 

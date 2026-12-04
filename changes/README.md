@@ -41,7 +41,7 @@ Each `kind` maps to a heading in `CHANGELOG.md`, in the order below:
 
 ## Common header fields
 
-Every record requires `kind` (and `kind = "error"` also requires [`id`](#error-ids)). All other fields are optional, and unknown fields fail validation. For `id`, `state`, `required-stop`, `touches-data`, `cve`, and `workaround`, see [Rare cases](#rare-cases).
+Every record requires `kind` (and `kind = "error"` also requires [`id`](#error-ids)). All other fields are optional, and unknown fields fail validation. For `id`, `state`, `required-stop`, `touches-data`, `cve`, `workaround`, `remove-in`, and `removed`, see [Rare cases](#rare-cases).
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -75,6 +75,17 @@ To add an error ID:
    - **Elsewhere in `kix/` or `cli/`:** set the refusal struct's `id` field, or start the error message with `[K0001]`.
 
 For unreleased `error` records, `scripts/change-records.py check` fails until a file under `kix/` or `cli/` includes the ID.
+
+### Scheduled code removals
+
+An error that rejects a removed or renamed form stays for at least one minor release (`.claude/rules/versioning.md`). Set `remove-in` to schedule the minor release that removes that error check or any temporary compatibility code.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `remove-in` | string | Minor release (`MAJOR.MINOR`, such as `"0.13"`) that should remove the error check or compatibility code this record added. |
+| `removed` | bool | `true` once that error check or compatibility code has been removed. Requires `remove-in`. Set this in the pull request that removes the code. |
+
+`scripts/change-records.py due <version>` lists every record (released or unreleased) with `remove-in` at or before `<version>`'s minor release and without `removed = true`. `check --release <version>` and `release <version>` fail while any record is due. Because `kix-<version>-changes.json` omits `remove-in` and `removed`, they are the only fields a pull request may edit in a released record.
 
 ### Experimental packages and contracts
 
@@ -118,6 +129,8 @@ A release with any non-experimental `error` or `silent` record raises the minor 
 
 ```bash
 scripts/change-records.py check                  # check every record
+scripts/change-records.py check --release 0.13.0 # and fail on removals due by 0.13
+scripts/change-records.py due 0.13               # removals due by 0.13
 scripts/change-records.py next-id                # an id no record uses
 scripts/change-records.py changelog              # preview the next release's section
 scripts/change-records.py bump                   # minor, patch, or none

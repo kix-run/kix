@@ -95,9 +95,10 @@
 # Workflows reach `world` on any port (`meta.network.intents`). Under an
 # enforcer's default deny, a workflow that calls a Service inside the
 # cluster is blocked until that Service admits n8n's pods: add a
-# CiliumNetworkPolicy pair through `partsOverlays`, or open the namespaces
-# with `namespaces.<ns>.networkPolicies.directions` plus an ingress intent
-# on the target.
+# CiliumNetworkPolicy pair through `partsOverlays`, or add NetworkPolicies
+# under `namespaces.<ns>.networkPolicies.<name>`: one in n8n's namespace that
+# allows its egress to the target, and one in the target's namespace that
+# allows ingress from n8n's pods.
 #
 # `out`: `out.name`, `out.fqdn`, `out.port` (the main instance's Service), and
 # `out.version`, the n8n version `image.tag` names.

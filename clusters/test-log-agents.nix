@@ -6,15 +6,7 @@
 # is tested here against both backends at once. Each package's health check
 # is on, so a deploy proves that every agent delivered to its backend.
 #
-# Bring up (one worker, no default CNI; Cilium comes from this cluster):
-#   kind create cluster --name kix-log-agents --config - <<EOF
-#   kind: Cluster
-#   apiVersion: kind.x-k8s.io/v1alpha4
-#   networking: { disableDefaultCNI: true, podSubnet: "10.244.0.0/16" }
-#   nodes: [ { role: control-plane }, { role: worker } ]
-#   EOF
-# Deploy:  SOPS_AGE_KEY_FILE=clusters/dev-secrets/age-key.txt \
-#          kix deploy log-agents --context kind-kix-log-agents -y
+# Kind:    scripts/kind-for-test.sh log-agents
 #
 { kix, packages }:
 

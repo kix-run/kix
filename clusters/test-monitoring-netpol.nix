@@ -10,9 +10,7 @@
 # `/api/v1/targets` should be up, Alertmanager should be discovered, and the
 # kube-state-metrics rules of the default rules should evaluate with no error.
 #
-# Bring up: kind create cluster --name kix-monitoring-netpol --config <config>
-#           where the config sets networking.disableDefaultCNI = true
-# Deploy:   kix deploy monitoring-netpol --context kind-kix-monitoring-netpol -y
+# Kind:     scripts/kind-for-test.sh monitoring-netpol
 
 { kix, packages }:
 
@@ -43,8 +41,8 @@ kix.buildCluster {
       instances.stackgres-system.stackgres-operator.package = packages.experimental.stackgres-operator;
       instances.data.pg = {
         package = packages.experimental.stackgres-cluster;
-        # kind has one node and the pods anti-affine, so a second instance
-        # never schedules.
+        # One instance. A kind cluster runs at availability `none`, where
+        # this is also the package's default.
         config.instances = 1;
       };
     }

@@ -124,49 +124,6 @@ rec {
         )
       );
 
-      # Map each key to the packages that `availablePackages = packages`
-      # offered before they moved to experimental. Their old names are
-      # markers there, which the catalog skips.
-      movedByKey = builtins.zipAttrsWith (_: names: names) (
-        lib.concatLists (
-          lib.mapAttrsToList (
-            name: marker:
-            map (key: { ${key} = marker.name; }) (
-              lib.unique (
-                [ name ]
-                ++ meta.peekPackageAliases {
-                  availEntry = {
-                    package = marker.experimentalPackage;
-                    aliases = [ ];
-                    namespace = null;
-                  };
-                  inherit kixlib;
-                  context = "availablePackages.${name}";
-                }
-              )
-            )
-          ) (lib.filterAttrs (_: v: (v._type or "") == "kix-moved") availablePackages)
-        )
-      );
-
-      # Refuse a demand that only a package which moved to experimental would
-      # answer, naming the package to add.
-      refuseMoved =
-        item:
-        let
-          names = lib.unique movedByKey.${item.depName};
-        in
-        fail {
-          id = "K0549";
-          message = "${item.requester} needs dependency '${item.depName}'. `availablePackages = packages` offered ${
-            lib.concatMapStringsSep " or " (n: "`${n}`") names
-          } for it, but that package is experimental now, and `packages` offers only stable packages.";
-          fix =
-            "Add it by name:"
-            + "\n  availablePackages = packages // { inherit (packages.experimental) ${builtins.head names}; };"
-            + "\nOr declare the instance under `instances` with `packages.experimental.${builtins.head names}`.";
-        };
-
       # Return the reasons an availablePackages entry matches `key`, for error
       # messages.
       claimSources =
@@ -464,9 +421,6 @@ rec {
               catalog = catalogInstance item;
             in
             demandsOf { inherit (catalog.avPkg) package; } catalog.ns catalog.canonicalName
-
-          else if movedByKey ? ${item.depName} then
-            refuseMoved item
 
           else
             [ ];
