@@ -26,6 +26,20 @@ let
     }).checkPrivileged
       podSpec;
 
+  # The error ids of the refusal of `podSpec`, or none.
+  refusalIds =
+    podSpec:
+    let
+      result =
+        ((helpers.loadCaughtFull ../../scope/validators.nix { inherit lib; }).mkValidators {
+          instanceName = "agent";
+          namespaceName = "agents";
+          capabilities.privilegedContainers = false;
+        }).checkPrivileged
+          podSpec;
+    in
+    if result ? thrown then map (e: e.id or null) (helpers.records result.thrown) else [ ];
+
   # Return true when the refusal of `podSpec` contains `text`.
   refusalSays =
     podSpec: text:
@@ -91,9 +105,17 @@ in
   flavor-gke-autopilot-refusal-names-host-ipc = refusalSays {
     hostIPC = true;
   } "set hostIPC = true. This cluster does not allow pods to share a host namespace";
-  flavor-gke-autopilot-refuses-host-ipc = evalFails (clusterWith {
-    hostIPC = true;
-  });
+  flavor-gke-autopilot-refuses-host-ipc =
+    evalFails (clusterWith {
+      hostIPC = true;
+    })
+    && refusalIds { hostIPC = true; } == [ "K2061" ]
+    && refusalIds { hostNetwork = true; } == [ null ]
+    || throw "host ipc ids: ${
+      builtins.toJSON (refusalIds {
+        hostIPC = true;
+      })
+    }";
   flavor-gke-autopilot-refusal-names-host-path = refusalSays {
     volumes = [
       {

@@ -1900,8 +1900,9 @@ let
       }
     ]);
 
-    # A cluster rule can key an attribute set by a manifest name, even when
-    # the package built the name from another resource's `out.name`.
+    # A cluster or namespace rule can key an attribute set by a manifest
+    # name, even when the package built the name from another resource's
+    # `out.name`.
     t27j-scorecard-cluster-rule-indexes-by-name =
       let
         cluster = mkCluster [
@@ -1940,12 +1941,29 @@ let
                   in
                   lib.optional (!(byName ? first-second)) { message = "first-second not found"; };
               };
+              rules.cat.byNameInNamespace = _validScorecardRule // {
+                level = "namespace";
+                check =
+                  { resources, ... }:
+                  let
+                    byName = builtins.listToAttrs (
+                      map (r: lib.nameValuePair r.metadata.name r) (
+                        builtins.filter (r: (r.kind or "") == "ConfigMap") resources
+                      )
+                    );
+                  in
+                  lib.optional (byName ? first && !(byName ? first-second)) {
+                    message = "first-second not found";
+                  };
+              };
             };
           }
         ];
       in
       (builtins.deepSeq (manifests cluster) true)
-      && builtins.all (f: f.rule != "cat.byName") cluster.scorecardReport.findings;
+      && builtins.all (
+        f: f.rule != "cat.byName" && f.rule != "cat.byNameInNamespace"
+      ) cluster.scorecardReport.findings;
 
     # The unsafe vocabulary is closed: a typo'd grant fails the cluster
     # even though the package never builds a PVC (mkCmPackage builds none).

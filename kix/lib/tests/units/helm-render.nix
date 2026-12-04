@@ -550,8 +550,41 @@ in
             };
           };
       };
+      # The same call through a helm.nix whose `fail` returns the error,
+      # with the error's ids written to a ConfigMap the test reads.
+      caughtHelm = (import ../caught.nix { inherit lib; }).loadCaughtFull ../../helm.nix {
+        inherit lib;
+        readRender = _: stubResources;
+      };
+      recorded = chartCrPackage // {
+        build =
+          { scope, ... }:
+          let
+            resources = caughtHelm.importChart {
+              inherit chart scope;
+              releaseName = "stub";
+            };
+            refusal = resources.crds.Widget.mkCR scope {
+              name = "chart-widget";
+              spec = { };
+            };
+          in
+          resources.mkParts {
+            root = resources.get "ConfigMap" "stub-config";
+            extraParts.ids = scope.mkResource {
+              apiVersion = "v1";
+              kind = "ConfigMap";
+              name = "refusal-ids";
+              data.ids = builtins.toJSON (
+                map (e: e.id or null) ((import ../caught.nix { inherit lib; }).records refusal.thrown)
+              );
+            };
+          };
+      };
+      ids = (byName "refusal-ids" (importedWith recorded)).data.ids;
     in
-    !(builtins.tryEval (builtins.deepSeq (importedWith oldForm) true)).success;
+    (!(builtins.tryEval (builtins.deepSeq (importedWith oldForm) true)).success && ids == ''["K5888"]'')
+    || throw "ids: ${ids}";
 
   # The strip options apply to pod template annotations as they do to the
   # object's own, and apart from the strategy option.
