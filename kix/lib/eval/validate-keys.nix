@@ -20,7 +20,7 @@ let
     r:
     builtins.any (
       p: lib.hasPrefix "data" p || lib.hasPrefix "binaryData" p || lib.hasPrefix "stringData" p
-    ) (util.splitOutsideBrackets (r.metadata.annotations.${kixKeys.cedeFields} or ""));
+    ) (map lib.trim (util.splitOutsideBrackets (r.metadata.annotations.${kixKeys.cedeFields} or "")));
 in
 {
   # Validate that env vars, volume `items`, and `subPath` mounts reference keys

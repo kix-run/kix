@@ -1355,6 +1355,27 @@ in
     ];
   };
 
+  # A space after the comma between ceded paths still cedes the data.
+  lib-reference-checks-key-ceded-data-after-space = expectClean {
+    ms = [
+      (mf "ConfigMap" "a" "cm" {
+        metadata.annotations.${kixKeys.cedeFields} = "spec.x, data";
+        data.x = "1";
+      })
+      (podDeployment "app" {
+        container.env = [
+          {
+            name = "Y";
+            valueFrom.configMapKeyRef = {
+              name = "cm";
+              key = "y";
+            };
+          }
+        ];
+      })
+    ];
+  };
+
   # The ingress-nginx admission shape: a Deployment mounts a Secret a Job
   # creates, named through kix.untrackedRef { by = self.job; }, whole and by
   # item. No Secret is in the build, and the build passes.
