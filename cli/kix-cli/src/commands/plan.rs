@@ -751,6 +751,7 @@ fn prune_entries(
     let mut entries = orphan_entries(
         checked.orphans(),
         checked.orphan_markers(),
+        &checked.orphans_holding_data(),
         checked.flags().prune,
         answers,
         left_behind,
@@ -768,10 +769,11 @@ fn prune_entries(
 /// Return the [`PruneEntry`] of each of `orphans` under prune policy
 /// `policy`, with the dry run's `answers` and the objects `left_behind` that
 /// each orphan's kind leaves on the cluster. `markers` are the orphans that
-/// are import markers.
+/// are import markers, and `holding_data` those that may hold data.
 fn orphan_entries(
     orphans: &[ResourceId],
     markers: &HashSet<ResourceId>,
+    holding_data: &HashSet<ResourceId>,
     policy: PrunePolicy,
     answers: &HashMap<ResourceId, PruneAnswer>,
     left_behind: Option<&HashMap<ResourceId, LeftBehind>>,
@@ -782,6 +784,7 @@ fn orphan_entries(
             let mut entry = prune_entry(rid, policy, answers.get(rid));
             entry.left_behind = left_behind.and_then(|l| l.get(rid)).cloned();
             entry.import_marker = markers.contains(rid);
+            entry.holds_data = holding_data.contains(rid);
             entry
         })
         .collect()
@@ -967,6 +970,7 @@ mod tests {
         let entries = orphan_entries(
             std::slice::from_ref(&crd),
             &HashSet::new(),
+            &HashSet::new(),
             PrunePolicy::Delete,
             &HashMap::new(),
             Some(&found),
@@ -1004,6 +1008,7 @@ mod tests {
         );
         let none = orphan_entries(
             std::slice::from_ref(&crd),
+            &HashSet::new(),
             &HashSet::new(),
             PrunePolicy::Delete,
             &HashMap::new(),

@@ -45,7 +45,7 @@
 //! Detection does not select a migration strategy, schedule migration steps,
 //! or remove resources from the Apply and Orphan action sets.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -206,6 +206,21 @@ fn marked_holds_data(manifest: &Value) -> Option<bool> {
 pub fn may_hold_data(manifest: &Value) -> bool {
     marked_holds_data(manifest)
         .unwrap_or_else(|| holds_data(manifest) || !types::is_known_api(manifest))
+}
+
+/// Return the objects of `rids` that may hold data ([`may_hold_data`]),
+/// judged by the first manifest in `manifests` with the same id. An object
+/// with no manifest there is left out.
+pub fn holding_data(rids: &[ResourceId], manifests: &[Value]) -> HashSet<ResourceId> {
+    let wanted: HashSet<&ResourceId> = rids.iter().collect();
+    let mut seen = HashSet::new();
+    manifests
+        .iter()
+        .filter_map(|m| {
+            let rid = ResourceId::from_value(m);
+            (wanted.contains(&rid) && seen.insert(rid.clone()) && may_hold_data(m)).then_some(rid)
+        })
+        .collect()
 }
 
 /// Derive a short "why did this change" reason by comparing source and target
@@ -839,6 +854,30 @@ mod tests {
     fn marked(mut manifest: Value, value: &str) -> Value {
         manifest["metadata"]["annotations"][keys::HOLDS_DATA] = json!(value);
         manifest
+    }
+
+    /// The first manifest of each object decides, and an object with no
+    /// manifest is left out.
+    #[test]
+    fn holding_data_judges_the_first_manifest_of_each_object() {
+        let pvc = json!({
+            "apiVersion": "v1", "kind": "PersistentVolumeClaim",
+            "metadata": {"name": "data", "namespace": "db"},
+        });
+        let config = json!({
+            "apiVersion": "v1", "kind": "ConfigMap",
+            "metadata": {"name": "settings", "namespace": "db"},
+        });
+        let rid = |m: &Value| ResourceId::from_value(m);
+        let missing = ResourceId::new("", "Secret", "db", "gone");
+        let rids = [rid(&pvc), rid(&config), missing];
+        let manifests = [
+            marked(pvc.clone(), "true"),
+            marked(pvc.clone(), "false"),
+            config,
+        ];
+        let held = holding_data(&rids, &manifests);
+        assert_eq!(held, HashSet::from([rid(&pvc)]));
     }
 
     #[test]

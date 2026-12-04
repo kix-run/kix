@@ -1368,6 +1368,10 @@
           },
           "type": "array"
         },
+        "holds_data": {
+          "description": "Whether the object may hold data, so deleting it may delete that\ndata: its holds-data annotation says so, or it has none and declares\nstorage or is a custom resource.",
+          "type": "boolean"
+        },
         "import_marker": {
           "description": "Whether the object is an import marker: a PackageInstance that an\nolder Kix applied for an object it does not own. Kix no longer\napplies markers, so `kix gc` deletes each one a deploy keeps.",
           "type": "boolean"

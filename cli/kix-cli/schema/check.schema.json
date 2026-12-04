@@ -8,16 +8,34 @@
           "type": "string"
         },
         "findings": {
-          "description": "The scorecard's findings on the scorecard row. On the eval row, the\nKix library's errors when the evaluation failed, which its details\nalready show as text, or its warnings when it passed. Errors and\nwarnings have the same fields, and a warning also has `severity`.\nEach has `message`, and may have `id`, `instance`, `package`,\n`object`, and `fix`. `object` is the Kubernetes object it is about,\nwith `kind`, `name`, and an optional `namespace`. It names what to\nchange in one of three fields: `option` is a path in the instance's\n`config`, `dependency` is the name of one of the instance's `deps`,\nand `clusterOption` is a path in the cluster definition.",
+          "description": "The scorecard's findings on the scorecard row, and the SOPS file\nchecks' findings on the sops row. On the eval row, the\nKix library's errors when the evaluation failed, which its details\nalready show as text, or its warnings when it passed. Errors and\nwarnings have the same fields, and a warning also has `severity`.\nEach has `message`, and may have `id`, `instance`, `package`,\n`object`, and `fix`. `object` is the Kubernetes object it is about,\nwith `kind`, `name`, and an optional `namespace`. It names what to\nchange in one of three fields: `option` is a path in the instance's\n`config`, `dependency` is the name of one of the instance's `deps`,\nand `clusterOption` is a path in the cluster definition.",
           "items": true,
           "type": "array"
+        },
+        "not_read": {
+          "description": "On the sops row, how many SOPS files the build names that are not on\nthis machine, so Kix did not check them. Absent on other rows.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "result": {
           "description": "`pass`, `fail`, or `skip`.",
           "type": "string"
         },
+        "skipped": {
+          "description": "On the sops row, how many SOPS files Kix found but did not examine:\na format other than YAML or JSON, a file it could not parse, or one\nwith no `sops` block. Absent on other rows.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "tool": {
-          "description": "What ran: `eval` or `scorecard`.",
+          "description": "What ran: `eval`, `scorecard`, or `sops`. The `sops` row checks each\nSecret's SOPS file without decrypting it, and is left out when the\nbuild has no SOPS file.",
           "type": "string"
         }
       },

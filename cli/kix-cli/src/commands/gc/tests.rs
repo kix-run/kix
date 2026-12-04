@@ -893,6 +893,7 @@ mod live_order_tests {
             package_namespace: None,
             reason: GarbageReason::NotInBuild,
             deleting: None,
+            holds_data: false,
         }
     }
 
@@ -1177,6 +1178,7 @@ mod revision_tests {
             package_namespace: None,
             reason: GarbageReason::NotInBuild,
             deleting: None,
+            holds_data: false,
         };
         let order = live_order(
             &live,
@@ -1604,6 +1606,24 @@ mod revision_tests {
         assert_eq!(
             names(&judge_hard(&without, &expected, &tenancy).garbage),
             ["platform-dns"]
+        );
+    }
+}
+
+mod delete_list_tests {
+    use super::*;
+
+    /// The default mode lists what it deletes sorted, and marks each object
+    /// that may hold data.
+    #[test]
+    fn the_delete_list_marks_objects_that_hold_data() {
+        let pvc = ResourceId::new("", "PersistentVolumeClaim", "db", "data");
+        let config = ResourceId::new("", "ConfigMap", "db", "settings");
+        let text = soft_delete_list(&[&pvc, &config], &HashSet::from([pvc.clone()]));
+        assert_eq!(
+            text,
+            format!("  - {config}\n  - {pvc}  (holds data)\n"),
+            "{text}"
         );
     }
 }

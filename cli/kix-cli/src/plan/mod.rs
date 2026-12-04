@@ -589,6 +589,7 @@ pub fn print_checked(checked: &CheckedPlan, fate: &str, verbose: bool) {
     output::progress_text(&render_plan_orphans(
         checked.orphans(),
         checked.orphan_markers(),
+        &checked.orphans_holding_data(),
         fate,
         checked.flags().prune,
         verbose,
@@ -638,9 +639,14 @@ pub fn kept_orphans_cleanup(cluster: &str) -> String {
 /// line of their own after the other orphans. They are listed one by one
 /// when `verbose` is set, or when the run deletes them (`prune` is
 /// [`PrunePolicy::Delete`]), so a delete always names what it deletes.
+///
+/// Each orphan in `holding_data` may hold data. Its line says so, and the
+/// count line says how many there are, so a reader sees which deletes may
+/// delete data.
 pub fn render_plan_orphans(
     orphans: &[ResourceId],
     markers: &HashSet<ResourceId>,
+    holding_data: &HashSet<ResourceId>,
     fate: &str,
     prune: PrunePolicy,
     verbose: bool,
@@ -651,13 +657,20 @@ pub fn render_plan_orphans(
     let (marked, objects): (Vec<ResourceId>, Vec<ResourceId>) =
         prunable.into_iter().partition(|rid| markers.contains(rid));
     if !objects.is_empty() {
+        let with_data = objects.iter().filter(|r| holding_data.contains(r)).count();
+        let held = match with_data {
+            0 => String::new(),
+            1 => format!(" ({})", output::yellow("1 holds data")),
+            n => format!(" ({})", output::yellow(&format!("{n} hold data"))),
+        };
         let _ = writeln!(
             out,
-            "  {} object(s) left the build, {fate}:",
+            "  {} object(s) left the build{held}, {fate}:",
             output::red(&objects.len().to_string())
         );
         for rid in &objects {
-            let _ = writeln!(out, "    {} {}", output::red("-"), rid.display_id());
+            let note = holds_data_note(holding_data.contains(rid));
+            let _ = writeln!(out, "    {} {}{note}", output::red("-"), rid.display_id());
         }
     }
     if !marked.is_empty() {
@@ -678,6 +691,17 @@ pub fn render_plan_orphans(
     }
     out.push_str(&render_never_pruned(&kept, KeptFrom::LeftTheBuild));
     out
+}
+
+/// Return the note that ends the line of an object a command deletes when
+/// the object may hold data, or an empty string. Every list of deletes
+/// marks such objects with it.
+pub fn holds_data_note(holds_data: bool) -> String {
+    if holds_data {
+        format!("  {}", output::yellow("(holds data)"))
+    } else {
+        String::new()
+    }
 }
 
 /// Print each orphan retained because another Kix cluster still deploys it.
@@ -1007,6 +1031,7 @@ mod render_tests {
         let text = render_plan_orphans(
             &orphans,
             &HashSet::new(),
+            &HashSet::new(),
             "to be deleted after the apply (`--prune`)",
             PrunePolicy::Delete,
             false,
@@ -1018,6 +1043,30 @@ mod render_tests {
         assert!(text.contains("- ConfigMap/old@app"), "{text}");
         assert!(!text.contains("- Namespace"), "{text}");
         assert!(text.contains("! Namespace/gone"), "{text}");
+    }
+
+    /// A prune marks each object that may hold data and counts them.
+    #[test]
+    fn plan_orphans_mark_the_objects_that_hold_data() {
+        let pvc = ResourceId::new("", "PersistentVolumeClaim", "db", "data");
+        let config = ResourceId::new("", "ConfigMap", "db", "settings");
+        let orphans = [config, pvc.clone()];
+        let text = render_plan_orphans(
+            &orphans,
+            &HashSet::new(),
+            &HashSet::from([pvc]),
+            "to be deleted after the apply (`--prune`)",
+            PrunePolicy::Delete,
+            false,
+        );
+        assert!(
+            text.contains(
+                "2 object(s) left the build (1 holds data), to be deleted after the apply (`--prune`):\n    \
+                 - ConfigMap/settings@db\n    \
+                 - PersistentVolumeClaim/data@db  (holds data)\n"
+            ),
+            "{text}"
+        );
     }
 
     /// Import markers an older Kix applied get one line after the other
@@ -1036,7 +1085,14 @@ mod render_tests {
         let orphans = [config, marker("crd-ref-a"), marker("secret-ref-b")];
         let markers: HashSet<ResourceId> = orphans[1..].iter().cloned().collect();
         let fate = kept_orphans_fate("c");
-        let text = render_plan_orphans(&orphans, &markers, &fate, PrunePolicy::WarnOnly, false);
+        let text = render_plan_orphans(
+            &orphans,
+            &markers,
+            &HashSet::new(),
+            &fate,
+            PrunePolicy::WarnOnly,
+            false,
+        );
         assert!(
             text.contains("1 object(s) left the build, still on the cluster (run `kix gc c` to delete them):\n    - ConfigMap/old@app\n"),
             "{text}"
@@ -1050,7 +1106,14 @@ mod render_tests {
             "{text}"
         );
         assert!(!text.contains("crd-ref-a"), "{text}");
-        let listed = render_plan_orphans(&orphans, &markers, &fate, PrunePolicy::WarnOnly, true);
+        let listed = render_plan_orphans(
+            &orphans,
+            &markers,
+            &HashSet::new(),
+            &fate,
+            PrunePolicy::WarnOnly,
+            true,
+        );
         assert!(
             listed.contains("no longer creates marker objects for them:\n"),
             "{listed}"
@@ -1072,6 +1135,7 @@ mod render_tests {
         let text = render_plan_orphans(
             std::slice::from_ref(&marker),
             &markers,
+            &HashSet::new(),
             "to be deleted after the apply (`--prune`)",
             PrunePolicy::Delete,
             false,

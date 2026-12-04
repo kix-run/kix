@@ -225,6 +225,7 @@ impl Refusal {
         let message = err.to_string();
         match err {
             SecretError::NotFlat { .. } => Refusal::SopsNotFlat { message },
+            SecretError::MultiDocument { .. } => Refusal::Other { message },
             _ => Refusal::Hydration { message },
         }
     }

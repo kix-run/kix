@@ -475,6 +475,13 @@ impl CheckedPlan {
         &self.orphan_markers
     }
 
+    /// Return the orphans that may hold data, judged by
+    /// [`crate::cluster::migrate::may_hold_data`] on their manifest in an
+    /// earlier build, or on their live object where no build has them.
+    pub fn orphans_holding_data(&self) -> HashSet<ResourceId> {
+        crate::cluster::migrate::holding_data(&self.orphans, &self.prior.manifests)
+    }
+
     /// Return the package-grouped comparison of the old side with the new build.
     pub fn pkg_diff(&self) -> &PackageDiff {
         &self.pkg_diff

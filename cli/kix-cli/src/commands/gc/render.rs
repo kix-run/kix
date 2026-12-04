@@ -146,11 +146,12 @@ pub(super) fn print_garbage_plan(garbage: &[GarbageEntry], compared: &str) {
                     .map(|h| format!(" (build {})", &h[..12.min(h.len())]))
                     .unwrap_or_default();
                 println!(
-                    "    {} {}/{}{}",
+                    "    {} {}/{}{}{}",
                     output::red("-"),
                     kind,
                     entry.id.name,
                     output::dim(&hash_short),
+                    crate::plan::holds_data_note(entry.holds_data),
                 );
 
                 let reason_line = format!("reason: {}", entry.reason.label(compared));
@@ -170,6 +171,25 @@ pub(super) fn print_garbage_plan(garbage: &[GarbageEntry], compared: &str) {
         }
     }
     println!();
+}
+
+/// Return the lines that list the objects the default mode of `kix gc`
+/// deletes, sorted, each marked when it is in `holding_data`.
+pub(super) fn soft_delete_list(
+    listed: &[&ResourceId],
+    holding_data: &std::collections::HashSet<ResourceId>,
+) -> String {
+    let mut listed = listed.to_vec();
+    listed.sort();
+    let mut out = String::new();
+    for rid in listed {
+        out.push_str(&format!(
+            "  {} {rid}{}\n",
+            output::red("-"),
+            crate::plan::holds_data_note(holding_data.contains(rid))
+        ));
+    }
+    out
 }
 
 /// Format `policy` as a human-readable summary clause.

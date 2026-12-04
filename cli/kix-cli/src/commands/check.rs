@@ -10,13 +10,16 @@ use kix::manifest::keys;
 /// One row of `kix check`.
 #[derive(serde::Serialize, schemars::JsonSchema)]
 pub(crate) struct CheckResult {
-    /// What ran: `eval` or `scorecard`.
+    /// What ran: `eval`, `scorecard`, or `sops`. The `sops` row checks each
+    /// Secret's SOPS file without decrypting it, and is left out when the
+    /// build has no SOPS file.
     tool: String,
     /// `pass`, `fail`, or `skip`.
     result: String,
     /// One line, or the evaluation error.
     details: String,
-    /// The scorecard's findings on the scorecard row. On the eval row, the
+    /// The scorecard's findings on the scorecard row, and the SOPS file
+    /// checks' findings on the sops row. On the eval row, the
     /// Kix library's errors when the evaluation failed, which its details
     /// already show as text, or its warnings when it passed. Errors and
     /// warnings have the same fields, and a warning also has `severity`.
@@ -28,6 +31,15 @@ pub(crate) struct CheckResult {
     /// and `clusterOption` is a path in the cluster definition.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     findings: Vec<serde_json::Value>,
+    /// On the sops row, how many SOPS files the build names that are not on
+    /// this machine, so Kix did not check them. Absent on other rows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    not_read: Option<usize>,
+    /// On the sops row, how many SOPS files Kix found but did not examine:
+    /// a format other than YAML or JSON, a file it could not parse, or one
+    /// with no `sops` block. Absent on other rows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    skipped: Option<usize>,
     /// The library's warnings on the eval row, for the text output.
     #[serde(skip)]
     #[schemars(skip)]
@@ -322,6 +334,8 @@ fn eval_passed(output: &kix::eval::ClusterOutput) -> CheckResult {
         details,
         findings: output.warnings.iter().map(warning_finding).collect(),
         warnings: output.warnings.clone(),
+        not_read: None,
+        skipped: None,
     }
 }
 
@@ -330,6 +344,55 @@ fn warning_finding(w: &kix::eval::library_record::LibraryRecord) -> serde_json::
     let mut finding = serde_json::to_value(w).unwrap_or_default();
     finding["severity"] = "warning".into();
     finding
+}
+
+/// The rule of the SOPS file checks in findings and SARIF.
+const SOPS_RULE: &str = "kix/sops-file";
+
+/// Return the row of the SOPS file checks, which read each file without
+/// decrypting it, or `None` when the build has no SOPS Secret.
+fn sops_row(check: &kix::cluster::SopsCheck) -> Option<CheckResult> {
+    if check.files == 0 && check.not_read == 0 && check.skipped == 0 {
+        return None;
+    }
+    let files = match check.files {
+        1 => "1 file".to_string(),
+        n => format!("{n} files"),
+    };
+    let not_here = match check.not_read {
+        0 => String::new(),
+        n => format!(", {n} not on this machine"),
+    };
+    let not_read = match check.skipped {
+        0 => String::new(),
+        n => format!(", {n} skipped"),
+    };
+    let errors = check.findings.iter().filter(|f| f.error).count();
+    let warnings = check.findings.len() - errors;
+    let findings = check
+        .findings
+        .iter()
+        .map(|f| {
+            serde_json::json!({
+                "rule": SOPS_RULE,
+                "severity": if f.error { "error" } else { "warning" },
+                "message": f.message,
+                "namespace": f.secret.namespace,
+                "resource": format!("Secret/{}", f.secret.name),
+            })
+        })
+        .collect();
+    Some(CheckResult {
+        tool: "sops".into(),
+        result: if errors > 0 { "fail" } else { "pass" }.into(),
+        details: format!(
+            "{files} checked{not_read}{not_here}, {errors} errors, {warnings} warnings"
+        ),
+        findings,
+        warnings: Vec::new(),
+        not_read: Some(check.not_read),
+        skipped: Some(check.skipped),
+    })
 }
 
 pub fn run(args: &CheckArgs, ctx: &mut CommandContext) -> Result<Exit> {
@@ -370,6 +433,8 @@ pub fn run(args: &CheckArgs, ctx: &mut CommandContext) -> Result<Exit> {
                 details: e.to_string(),
                 findings,
                 warnings: Vec::new(),
+                not_read: None,
+                skipped: None,
             });
             None
         }
@@ -398,6 +463,8 @@ pub fn run(args: &CheckArgs, ctx: &mut CommandContext) -> Result<Exit> {
                     details: format!("{} errors, {} warnings, {} info", errors, warnings, infos),
                     findings: findings.clone(),
                     warnings: Vec::new(),
+                    not_read: None,
+                    skipped: None,
                 });
             }
         } else {
@@ -407,8 +474,16 @@ pub fn run(args: &CheckArgs, ctx: &mut CommandContext) -> Result<Exit> {
                 details: "scorecard not enabled in cluster definition".into(),
                 findings: Vec::new(),
                 warnings: Vec::new(),
+                not_read: None,
+                skipped: None,
             });
         }
+    }
+
+    if let Some(output) = &cluster_output
+        && let Some(row) = sops_row(&kix::cluster::check_sops_files(&output.raw_manifests))
+    {
+        results.push(row);
     }
 
     let has_failure = results.iter().any(|r| r.result == "fail");
@@ -510,6 +585,97 @@ mod sarif_tests {
         assert_eq!(results[0]["ruleId"], LIBRARY_WARNING_RULE);
         assert_eq!(results[0]["level"], "warning");
         assert_eq!(results[0]["message"]["text"], "first");
+    }
+
+    /// The SOPS row fails on an error, lists each finding under its rule,
+    /// and is left out when the build has no SOPS file.
+    #[test]
+    fn sops_findings_get_a_row_of_their_own() {
+        assert!(sops_row(&kix::cluster::SopsCheck::default()).is_none());
+        let finding = |error: bool, message: &str| kix::cluster::SopsFinding {
+            secret: kix::manifest::types::ResourceId::new("", "Secret", "app", "db"),
+            error,
+            message: message.into(),
+        };
+        let check = kix::cluster::SopsCheck {
+            files: 2,
+            not_read: 0,
+            skipped: 0,
+            findings: vec![finding(true, "missing"), finding(false, "extra")],
+        };
+        let row = sops_row(&check).expect("row");
+        assert_eq!(row.result, "fail");
+        assert_eq!(row.details, "2 files checked, 1 errors, 1 warnings");
+        let response = CheckResponse {
+            results: vec![row],
+            verbose: false,
+        };
+        let text = response.text();
+        assert!(
+            text.contains("kix/sops-file (error), 1:\n  app/Secret/db: missing"),
+            "{text}"
+        );
+        let sarif = response.sarif();
+        assert_eq!(sarif["runs"][0]["results"][0]["ruleId"], SOPS_RULE);
+    }
+
+    /// The row counts the files Kix did not examine apart from those it
+    /// checked, with no warning, and shows them when it checked none.
+    #[test]
+    fn the_sops_row_counts_files_it_did_not_examine() {
+        let row = sops_row(&kix::cluster::SopsCheck {
+            files: 2,
+            not_read: 0,
+            skipped: 1,
+            findings: Vec::new(),
+        })
+        .expect("row");
+        assert_eq!(row.result, "pass");
+        assert_eq!(
+            row.details,
+            "2 files checked, 1 skipped, 0 errors, 0 warnings"
+        );
+        let json = serde_json::to_value(&row).unwrap();
+        assert_eq!(json["skipped"], 1);
+        let only = sops_row(&kix::cluster::SopsCheck {
+            files: 0,
+            not_read: 0,
+            skipped: 1,
+            findings: Vec::new(),
+        })
+        .expect("row");
+        assert_eq!(
+            only.details,
+            "0 files checked, 1 skipped, 0 errors, 0 warnings"
+        );
+    }
+
+    /// The row says how many files are not on this machine, and is shown
+    /// when none of them is.
+    #[test]
+    fn the_sops_row_counts_files_that_are_not_here() {
+        let row = |files, not_read| {
+            sops_row(&kix::cluster::SopsCheck {
+                files,
+                not_read,
+                skipped: 0,
+                findings: Vec::new(),
+            })
+            .expect("row")
+        };
+        let some = row(3, 2);
+        assert_eq!(some.result, "pass");
+        assert_eq!(
+            some.details,
+            "3 files checked, 2 not on this machine, 0 errors, 0 warnings"
+        );
+        let json = serde_json::to_value(&some).unwrap();
+        assert_eq!(json["not_read"], 2);
+        let none = row(0, 4);
+        assert_eq!(
+            none.details,
+            "0 files checked, 4 not on this machine, 0 errors, 0 warnings"
+        );
     }
 
     /// Verify that a successful evaluation with the scorecard disabled emits an
