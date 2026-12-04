@@ -109,10 +109,13 @@
 #
 # Upgrades: a patch release such as 1.30.2 upgrades directly from the
 # previous patch. The deploy restarts the operator, then the operator rolls
-# each PostgreSQL cluster to the new instance manager, and each rollout ends
-# with a switchover unless `primaryUpdateStrategy` is supervised. Going back
-# needs no data step: deploy the old package over the new one. Upstream
-# documents neither path. The operator from 1.30.1 to 1.30.2 and back was
+# each PostgreSQL cluster to the new instance manager, updating the primary
+# last. With the default `primaryUpdateMethod` (`restart`), the primary
+# restarts in place and the database is briefly unavailable. A cluster with
+# replicas can set `primaryUpdateMethod: switchover` to promote a replica
+# first. With `primaryUpdateStrategy: supervised`, the operator waits for
+# someone to update the primary by hand. Going back needs no data step:
+# deploy the old package over the new one. Upstream documents neither path. The operator from 1.30.1 to 1.30.2 and back was
 # tested on kind with a one-instance and a two-instance cluster.
 
 {

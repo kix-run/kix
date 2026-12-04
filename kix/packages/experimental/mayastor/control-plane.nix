@@ -49,12 +49,14 @@ let
   };
 in
 {
-  # agent-core is the single writer of Mayastor's records in etcd; a second
-  # pod waits on its etcd lease. agent-ha-cluster runs beside it and reaches
-  # it over the pod's loopback.
+  # agent-ha-cluster runs beside agent-core and reaches it over the pod's
+  # loopback.
   agentCore = scope.mkDeployment {
     name = "${name}-agent-core";
-    availability.max = "none";
+    availability = {
+      max = "none";
+      reason = "Only one agent-core pod can hold Mayastor's etcd lease and write cluster state at a time; a second pod blocks waiting on that lease.";
+    };
     spec = {
       replicas = 1;
       selector.matchLabels = c.componentLabels "agent-core";
@@ -148,7 +150,6 @@ in
         ];
       };
     };
-    requires = [ self.agentCoreClusterRoleBinding ];
   };
 
   agentCoreService =
@@ -244,10 +245,12 @@ in
     }
     |> scope.mkResource;
 
-  # One operator: it runs no leader election.
   operatorDiskpool = scope.mkDeployment {
     name = "${name}-operator-diskpool";
-    availability.max = "none";
+    availability = {
+      max = "none";
+      reason = "The DiskPool operator has no leader election, so multiple pods would reconcile the same DiskPool resources at the same time.";
+    };
     spec = {
       replicas = 1;
       selector.matchLabels = c.componentLabels "operator-diskpool";
@@ -291,18 +294,15 @@ in
         ];
       };
     };
-    requires = [
-      self.operatorDiskpoolClusterRoleBinding
-      self.operatorDiskpoolRoleBinding
-    ]
-    ++ lib.optional (self.operatorDiskpoolKeyRoleBinding != null) self.operatorDiskpoolKeyRoleBinding;
   };
 
-  # One controller: its sidecars run without leader election. Upstream runs
-  # it on the host network.
+  # Upstream runs the CSI controller on the host network.
   csiController = scope.mkDeployment {
     name = "${name}-csi-controller";
-    availability.max = "none";
+    availability = {
+      max = "none";
+      reason = "The CSI controller sidecars run without leader election, so multiple pods would act on the same volumes at the same time.";
+    };
     spec = {
       replicas = 1;
       selector.matchLabels = c.componentLabels "csi-controller";
@@ -375,7 +375,6 @@ in
     };
     requires = [
       self.csiDriver
-      self.csiControllerClusterRoleBinding
     ]
     ++ lib.optionals (snapshotController != null) (builtins.attrValues snapshotController.out.crds);
   };
