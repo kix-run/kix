@@ -12,6 +12,15 @@
           "items": true,
           "type": "array"
         },
+        "not_read": {
+          "description": "On the sops row, how many SOPS files the build names that are not on\nthis machine, so Kix did not check them. Absent on other rows.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "result": {
           "description": "`pass`, `fail`, or `skip`.",
           "type": "string"

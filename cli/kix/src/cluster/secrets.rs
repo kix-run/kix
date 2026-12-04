@@ -815,6 +815,9 @@ pub struct SopsFinding {
 pub struct SopsCheck {
     /// How many SOPS files Kix read.
     pub files: usize,
+    /// How many SOPS files the build names that are not on this machine, so
+    /// Kix did not check them.
+    pub not_read: usize,
     pub findings: Vec<SopsFinding>,
 }
 
@@ -825,14 +828,16 @@ pub struct SopsCheck {
 /// ([`cleartext`]). They compare the file's top-level keys with the keys the
 /// Secret declares (`kix.run/secret-keys`): a declared key that has no value
 /// in the manifest and is missing from the file is an error, and a key in the
-/// file that the Secret does not declare is a warning. A file Kix cannot
-/// find or read is skipped, as the deploy reports it.
+/// file that the Secret does not declare is a warning. A file that is not
+/// on this machine is counted in [`SopsCheck::not_read`] and not checked.
 pub fn check_sops_files(manifests: &[Value]) -> SopsCheck {
     let mut check = SopsCheck::default();
     let mut read: HashMap<PathBuf, Result<Option<Cleartext>, String>> = HashMap::new();
+    let mut absent = std::collections::HashSet::new();
     for manifest in manifests.iter().filter(|m| needs_hydration(m)) {
         let source = keys::get(manifest, keys::SOPS_SOURCE).unwrap_or_default();
         let Ok(path) = resolve_sops_path(source) else {
+            absent.insert(source);
             continue;
         };
         let file = sops_file_name(source).to_string();
@@ -858,6 +863,7 @@ pub fn check_sops_files(manifests: &[Value]) -> SopsCheck {
             check.findings.push(finding(error, message));
         }
     }
+    check.not_read = absent.len();
     check
 }
 
@@ -1756,6 +1762,21 @@ mod tests {
             "{:?}",
             check.findings
         );
+    }
+
+    /// A file that is not on this machine is counted once and not checked.
+    #[test]
+    fn check_counts_the_files_that_are_not_here() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = format!("username: ENC[AES256_GCM,data:a,type:str]\n{AGE_ONLY}");
+        let here = local_secret(dir.path(), "db.yaml", &text, "username,password");
+        let mut gone = here.clone();
+        gone["metadata"]["annotations"][keys::SOPS_SOURCE] = json!(SOURCE);
+        let mut gone_again = gone.clone();
+        gone_again["metadata"]["name"] = json!("db2");
+        let check = check_sops_files(&[here, gone, gone_again]);
+        assert_eq!((check.files, check.not_read), (1, 1));
+        assert_eq!(check.findings, Vec::new());
     }
 
     /// A file whose keys match the declared keys has no finding, and one
