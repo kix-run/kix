@@ -334,6 +334,16 @@ In `kix check -o json`, and in the `warnings` list of a plan, each record carrie
 
 A scorecard override that names a rule Kix does not know fails the build (`[K7580]`). The error gives the new name of a rule that an earlier release renamed or replaced, and otherwise the nearest known name.
 
+### How names are formed
+
+- A name is `<group>.<word>`. Both parts are lowerCamelCase, use letters and digits only, and are joined by one dot.
+- A name says what is checked or what was found. It never holds the level (`warn`, `error`), the message, or the fix.
+- A scorecard rule and a `validation.*` check state the requirement: `hasProbes`, `noHostNetwork`, `serviceAccountExists`, `singleAutoscaler`, `validLabelSelector`, `uniqueResources`.
+- A `library.*` warning names the condition Kix found: `noDnsInstance`, `availabilityCapped`. A name ends in `Unverified` when Kix could not check something, and in `Unset` when a setting is missing.
+- One name has one meaning. Two places in Kix share a name only when an admin would always set them together.
+- A name is public. Kix never reuses a name for another meaning. When a name changes, the error for an unknown name gives the new one.
+- A Kubernetes kind is spelt out: `persistentVolumeClaimExists`, never `pvcExists`.
+
 ### Library warnings
 
 Every library warning has the level `warning`. The build continues.

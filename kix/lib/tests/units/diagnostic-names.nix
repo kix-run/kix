@@ -228,6 +228,19 @@ in
     )
     || throw "rule in an error: ${shown} ${misspelt}";
 
+  # Every name is `<group>.<word>` in lowerCamelCase. An earlier name in
+  # `renamed` is no current name, and it maps to a current one.
+  diagnostic-names-form =
+    let
+      malformed = builtins.filter (
+        n: builtins.match "[a-z][A-Za-z0-9]*\\.[a-z][A-Za-z0-9]*" n == null
+      ) registry.names;
+      reused = builtins.filter (n: registry.entries ? ${n}) (builtins.attrNames registry.renamed);
+      dangling = builtins.filter (n: !(registry.entries ? ${n})) (builtins.attrValues registry.renamed);
+    in
+    (malformed == [ ] && reused == [ ] && dangling == [ ])
+    || throw "names in the wrong form: ${builtins.toJSON malformed}; renamed names still in use: ${builtins.toJSON reused}; renamed targets that are no name: ${builtins.toJSON dangling}";
+
   # `suggest` gives the new name of a renamed rule, the nearest name for a
   # misspelt one, and nothing for a name that resembles none. It does not
   # offer a new name that is not valid where the old one was written.
