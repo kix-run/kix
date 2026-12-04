@@ -662,13 +662,13 @@ in
         };
       in
       builtins.seq (bodyMaxMiB config.env) {
-        # The main instance owns triggers and schedules, and multi-main is an
-        # n8n Enterprise feature, so a second main pod, even during a
-        # rolling update, runs every trigger twice.
         deployment =
           {
             inherit name;
-            availability.max = "none";
+            availability = {
+              max = "none";
+              reason = "The n8n main instance owns triggers and schedules, and multi-main is an n8n Enterprise feature, so a second main pod, even during a rolling update, runs every trigger twice.";
+            };
             spec = {
               replicas = 1;
               strategy.type = "Recreate";

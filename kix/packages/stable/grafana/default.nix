@@ -463,7 +463,10 @@ in
 
         deployment = scope.mkDeployment {
           inherit name;
-          availability.max = "none";
+          availability = {
+            max = "none";
+            reason = "Grafana keeps its state in a SQLite database under /var/lib/grafana, and upstream runs several Grafana replicas only against a shared MySQL or PostgreSQL database.";
+          };
           spec = {
             replicas = 1;
             selector.matchLabels = scope.selectorLabels;

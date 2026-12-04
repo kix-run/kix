@@ -169,9 +169,11 @@ in
     version = release.version;
     description = "Immich server: self-hosted photo and video library, serving the API, web UI, and background jobs from one Deployment";
     inherit owner;
-    # The library is one ReadWriteOnce claim (`storage`), so the server runs
-    # one pod and rolls out with Recreate.
-    availability.max = "none";
+    # The server rolls out with Recreate for the same reason.
+    availability = {
+      max = "none";
+      reason = "The Immich library is one ReadWriteOnce claim (`storage`), so the server runs one pod.";
+    };
     # OAuth issuer discovery and token exchange, and the new-release check
     # (`newVersionCheck.enabled`, on by default).
     network.intents.external-https.egress = [

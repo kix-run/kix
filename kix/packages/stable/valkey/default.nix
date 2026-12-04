@@ -565,8 +565,12 @@ in
               ];
             };
           }
-          # Standalone Valkey never runs a second pod.
-          // lib.optionalAttrs (!sentinel) { availability.max = "none"; }
+          // lib.optionalAttrs (!sentinel) {
+            availability = {
+              max = "none";
+              reason = "Standalone Valkey runs one server. Set `sentinel.enabled = true` to run a primary with replicas.";
+            };
+          }
           |> kix.withMountsOn "valkey" [
             configMount
             # The runtime valkey.conf, which holds the password.

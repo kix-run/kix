@@ -647,9 +647,10 @@ in
 
         operatorDeployment = scope.mkDeployment {
           inherit name;
-          # Each operator pod installs the certificates, webhooks, and
-          # definitions when it starts; upstream runs one.
-          availability.max = "none";
+          availability = {
+            max = "none";
+            reason = "Each StackGres operator pod installs the certificates, webhooks, and definitions when it starts, and upstream runs one.";
+          };
           requires = [
             self.validatingWebhook
             self.mutatingWebhook

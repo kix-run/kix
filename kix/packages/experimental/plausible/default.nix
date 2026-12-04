@@ -220,7 +220,10 @@ in
     description = "Plausible Analytics Community Edition, web analytics on PostgreSQL and ClickHouse";
     owner = "app-team";
     # See Limits in the header.
-    availability.max = "none";
+    availability = {
+      max = "none";
+      reason = "Plausible Community Edition keeps each visitor's session in the memory of one pod and runs no Erlang cluster, so a second replica would split sessions between pods.";
+    };
   };
 
   deps = {

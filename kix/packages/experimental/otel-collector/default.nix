@@ -607,8 +607,10 @@ in
                   scope.mkDeployment (
                     w
                     // lib.optionalAttrs events {
-                      # One replica watches Events; see `replicas`.
-                      availability.max = "none";
+                      availability = {
+                        max = "none";
+                        reason = "With `events.enabled`, one replica watches Kubernetes Events, so each event is written once.";
+                      };
                     }
                   )
                 )

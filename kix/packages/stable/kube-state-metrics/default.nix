@@ -316,7 +316,10 @@ in
 
         deployment = scope.mkDeployment {
           inherit name;
-          availability.max = "none";
+          availability = {
+            max = "none";
+            reason = "kube-state-metrics runs unsharded, so a second replica duplicates every series.";
+          };
           spec = {
             replicas = 1;
             selector.matchLabels = scope.selectorLabels;

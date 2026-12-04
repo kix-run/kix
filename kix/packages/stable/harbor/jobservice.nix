@@ -332,9 +332,10 @@ in
       {
         name = "${name}-exporter";
         labels = componentSelector "exporter";
-        # Every exporter reports the same Harbor-wide gauges, so a
-        # second pod doubles every sum() over them.
-        availability.max = "none";
+        availability = {
+          max = "none";
+          reason = "Every Harbor exporter reports the same Harbor-wide gauges, so a second pod doubles every sum() over them.";
+        };
         spec = {
           replicas = 1;
           revisionHistoryLimit = 5;

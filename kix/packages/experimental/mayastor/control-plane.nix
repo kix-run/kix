@@ -49,12 +49,14 @@ let
   };
 in
 {
-  # agent-core is the single writer of Mayastor's records in etcd; a second
-  # pod waits on its etcd lease. agent-ha-cluster runs beside it and reaches
-  # it over the pod's loopback.
+  # agent-ha-cluster runs beside agent-core and reaches it over the pod's
+  # loopback.
   agentCore = scope.mkDeployment {
     name = "${name}-agent-core";
-    availability.max = "none";
+    availability = {
+      max = "none";
+      reason = "agent-core is the single writer of Mayastor's records in etcd, and a second pod waits on its etcd lease.";
+    };
     spec = {
       replicas = 1;
       selector.matchLabels = c.componentLabels "agent-core";
@@ -244,10 +246,12 @@ in
     }
     |> scope.mkResource;
 
-  # One operator: it runs no leader election.
   operatorDiskpool = scope.mkDeployment {
     name = "${name}-operator-diskpool";
-    availability.max = "none";
+    availability = {
+      max = "none";
+      reason = "The DiskPool operator runs no leader election.";
+    };
     spec = {
       replicas = 1;
       selector.matchLabels = c.componentLabels "operator-diskpool";
@@ -298,11 +302,13 @@ in
     ++ lib.optional (self.operatorDiskpoolKeyRoleBinding != null) self.operatorDiskpoolKeyRoleBinding;
   };
 
-  # One controller: its sidecars run without leader election. Upstream runs
-  # it on the host network.
+  # Upstream runs the CSI controller on the host network.
   csiController = scope.mkDeployment {
     name = "${name}-csi-controller";
-    availability.max = "none";
+    availability = {
+      max = "none";
+      reason = "The CSI controller's sidecars run without leader election.";
+    };
     spec = {
       replicas = 1;
       selector.matchLabels = c.componentLabels "csi-controller";

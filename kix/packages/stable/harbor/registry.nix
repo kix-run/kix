@@ -243,9 +243,10 @@ in
     {
       name = "${name}-registry";
       labels = componentSelector "registry";
-      # The filesystem driver keeps blobs and upload state on the one
-      # storage claim, which a second pod would have to share.
-      availability.max = "none";
+      availability = {
+        max = "none";
+        reason = "The registry's filesystem driver keeps blobs and upload state on one storage claim, which a second pod would have to share.";
+      };
       spec = {
         replicas = 1;
         revisionHistoryLimit = 5;

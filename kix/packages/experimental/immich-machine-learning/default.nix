@@ -223,7 +223,12 @@ in
             };
           };
         }
-        // lib.optionalAttrs cached { availability.max = "none"; }
+        // lib.optionalAttrs cached {
+          availability = {
+            max = "none";
+            reason = "The package treats the `modelCache` claim as ReadWriteOnce, so the worker runs one pod. Leave `modelCache` unset to run several pods.";
+          };
+        }
         |> kix.withMounts [
           self.cacheMount
           (kix.mount.emptyDir {

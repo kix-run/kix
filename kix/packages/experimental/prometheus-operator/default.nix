@@ -114,9 +114,10 @@ in
 {
   meta = {
     version = release;
-    # The operator has no leader election upstream, so a second replica
-    # reconciles everything twice.
-    availability.max = "none";
+    availability = {
+      max = "none";
+      reason = "Prometheus Operator has no leader election, so a second replica reconciles everything twice.";
+    };
     description = "Prometheus Operator: monitoring.coreos.com CRD controller";
     owner = "platform";
     defaultAliases = [

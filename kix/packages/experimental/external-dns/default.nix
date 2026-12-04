@@ -229,9 +229,10 @@ in
     version = release;
     description = "ExternalDNS, which publishes DNS records in an external provider for Services, Ingresses, and Gateway API routes";
     owner = "platform";
-    # external-dns has no leader election: a second replica writes the same
-    # records concurrently.
-    availability.max = "none";
+    availability = {
+      max = "none";
+      reason = "external-dns has no leader election, so a second replica writes the same records at the same time.";
+    };
     # Upstream's README ("Kubernetes version compatibility") supports
     # Kubernetes 1.21 and every later version for external-dns 0.18 and
     # later, and states no upper bound.
