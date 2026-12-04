@@ -165,6 +165,26 @@ let
       };
   };
 
+  # A chart's CRD handle works with scope.mkCR like a scope.mkCRD handle.
+  chartCrPackage = {
+    meta.version = "test";
+    build =
+      { self, scope, ... }:
+      let
+        resources = stubHelm.importChart {
+          inherit chart scope;
+          releaseName = "stub";
+        };
+      in
+      resources.mkParts {
+        root = resources.get "ConfigMap" "stub-config";
+        extraParts.widget = scope.mkCR resources.crds.Widget {
+          name = "chart-widget";
+          spec = { };
+        };
+      };
+  };
+
   importedWith =
     package:
     manifests (mkCluster [
@@ -351,6 +371,35 @@ in
     in
     (hasName "widgets.example.com" ms && !(hasName "stub-config" ms))
     || throw "imported: ${builtins.toJSON (map (m: m.metadata.name or null) ms)}";
+
+  helm-import-crd-handle-builds-a-cr =
+    let
+      widget = byName "chart-widget" (importedWith chartCrPackage);
+    in
+    (widget != null && widget.apiVersion == "example.com/v1" && widget.kind == "Widget")
+    || throw "widget: ${builtins.toJSON widget}";
+
+  helm-import-crd-handle-refuses-top-level-mkcr =
+    let
+      oldForm = chartCrPackage // {
+        build =
+          { scope, ... }:
+          let
+            resources = stubHelm.importChart {
+              inherit chart scope;
+              releaseName = "stub";
+            };
+          in
+          resources.mkParts {
+            root = resources.get "ConfigMap" "stub-config";
+            extraParts.widget = resources.crds.Widget.mkCR scope {
+              name = "chart-widget";
+              spec = { };
+            };
+          };
+      };
+    in
+    !(builtins.tryEval (builtins.deepSeq (importedWith oldForm) true)).success;
 
   # Lists expand, and empty documents and test hooks drop out.
   helm-import-reads-the-render =

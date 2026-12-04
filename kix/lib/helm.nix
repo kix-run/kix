@@ -774,9 +774,11 @@ rec {
 
           effectiveDepTargetIds = lib.unique (map (e: "${e.to.kind}/${e.to.name}") effectiveEdges);
 
-          # Build `{ cr, mkCR }` for every CRD the chart ships. Each builder
-          # adds the CRD and all chart workloads to `requires` so consumer CRs
-          # wait for the CRD and any admission or conversion webhook.
+          # Build a handle for every CRD the chart ships, shaped like the one
+          # `scope.mkCRD` returns: the CRD resource with `cr` and `mkCR` under
+          # `out`. Each builder adds the CRD and all chart workloads to
+          # `requires` so consumer CRs wait for the CRD and any admission or
+          # conversion webhook.
           chartCrds = builtins.filter (r: r.kind == "CustomResourceDefinition") effectiveResources;
 
           chartWorkloads = builtins.filter (r: builtins.elem r.kind helmDag.workloadKinds) effectiveResources;
@@ -803,13 +805,26 @@ rec {
             if group == null || crKind == null || version == null then
               null
             else
-              k8s.mkCRDBuilders {
-                crdOrRef = crdRes;
-                extraRequires = chartWorkloads;
-                kind = crKind;
-                servedVersions = map (v: v.name) (builtins.filter (v: v.served or true) versions);
-                declaredBy = "the chart's CustomResourceDefinition ${crdRes.name} in ${instanceLabel}";
-                inherit group version crdScope;
+              let
+                builders = k8s.mkCRDBuilders {
+                  crdOrRef = crdRes;
+                  extraRequires = chartWorkloads;
+                  kind = crKind;
+                  servedVersions = map (v: v.name) (builtins.filter (v: v.served or true) versions);
+                  declaredBy = "the chart's CustomResourceDefinition ${crdRes.name} in ${instanceLabel}";
+                  inherit group version crdScope;
+                };
+                movedUnderOut = name: {
+                  id = "K5888";
+                  message = "The handle for the chart's CustomResourceDefinition ${crdRes.name} in ${instanceLabel} has no `${name}` at the top. Chart CRD handles now match the ones from scope.mkCRD, with `${name}` under `out`.";
+                  fix = "Use `crds.${crKind}.out.${name}`, or pass the handle to scope.mkCR.";
+                };
+              in
+              crdRes
+              // {
+                out = crdRes.out // builders;
+                mkCR = _: _: fail (movedUnderOut "mkCR");
+                cr = _: fail (movedUnderOut "cr");
               };
 
           crdBuilders = builtins.foldl' (

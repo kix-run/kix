@@ -181,7 +181,7 @@ If a chart renders its own `NetworkPolicy` templates, Kix applies them alongside
 | --- | --- | --- |
 | `all` | list of resources | All wrapped Kix resources in the chart. |
 | `attrs` | attrset of resources | Map of `<partKey> = resource` (for example, `"deployment-cert-manager"`). |
-| `crds` | attrset of CRD handles | Map of `<Kind> = { cr; mkCR; }` CRD builder handles for all CRDs rendered by the chart. |
+| `crds` | attrset of CRD handles | Map of `<Kind>` to a handle for each CRD the chart renders. A handle is the CRD resource with `cr` and `mkCR` under `out`, as from `scope.mkCRD`, so `scope.mkCR chart.crds.<Kind> args` works. |
 | `get` | `kind -> name -> resource` | Looks up a single resource by `kind` and `metadata.name`. Throws an evaluation error listing available resources if not found. |
 | `find` | `kind -> name -> resource or null` | Same as `get`, but returns `null` if the resource is not present. |
 | `byKind` | `kind -> list of resources` | Returns the list of wrapped resources of the given `kind`. |
