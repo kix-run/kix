@@ -243,11 +243,15 @@ in
           let
             m = r.rawManifest;
           in
-          "${m.kind} '${m.metadata.name}' sets its own "
-          + "topologySpreadConstraints, so the compiler derives neither spread nor a "
-          + "PodDisruptionBudget for it, and no PodDisruptionBudget in this instance "
-          + "selects its pods: a drain can take every replica at once. Write one, or "
-          + "drop the constraints and let the availability level derive both."
+          {
+            rule = "library.spreadWithoutDisruptionBudget";
+            message =
+              "${m.kind} '${m.metadata.name}' sets its own "
+              + "topologySpreadConstraints, so the compiler derives neither spread nor a "
+              + "PodDisruptionBudget for it, and no PodDisruptionBudget in this instance "
+              + "selects its pods: a drain can take every replica at once. Write one, or "
+              + "drop the constraints and let the availability level derive both.";
+          }
         ) uncoveredPlaced;
 
         # At node and zone levels, require each root-reachable workload to run
@@ -264,14 +268,15 @@ in
           && avail.atLeast "node" (levelOf r)
           && ctx.forwardReachable r
         ) ctx.allPartResources;
-        shortfallWarnings = map (
-          r:
-          "${r.rawManifest.kind} '${r.rawManifest.metadata.name}' runs "
-          + "${toString r.rawManifest.spec.replicas} replica under availability \"${levelOf r}\": "
-          + "losing its node would cause downtime. Map the replica count with kix.availability.pick, "
-          + "or, if the workload cannot run more than one pod, set availability.max = \"none\" "
-          + "on its builder call."
-        ) shortfall;
+        shortfallWarnings = map (r: {
+          rule = "library.singleReplica";
+          message =
+            "${r.rawManifest.kind} '${r.rawManifest.metadata.name}' runs "
+            + "${toString r.rawManifest.spec.replicas} replica under availability \"${levelOf r}\": "
+            + "losing its node would cause downtime. Map the replica count with kix.availability.pick, "
+            + "or, if the workload cannot run more than one pod, set availability.max = \"none\" "
+            + "on its builder call.";
+        }) shortfall;
 
         # Return the availability ceiling and its source for a resource, falling
         # back to the package ceiling when the resource was not sealed by a
@@ -338,6 +343,7 @@ in
     hooks.clusterProcessors.availability = _ctx: {
       warnings =
         lib.optional (multiNode == null) {
+          rule = "library.capabilityUnset";
           clusterOption = "cluster.capabilities.multiNode";
           message =
             "cluster.capabilities.multiNode is not set. Kix assumes \"${substrate.level}\" availability "
@@ -345,6 +351,7 @@ in
           fix = "Set cluster.capabilities.multiNode to true or false in the cluster definition.";
         }
         ++ lib.optional (multiNode == true && zones == null) {
+          rule = "library.capabilityUnset";
           clusterOption = "cluster.capabilities.availabilityZones";
           message =
             "cluster.capabilities.availabilityZones is not set. Kix assumes \"node\" availability "

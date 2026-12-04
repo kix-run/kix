@@ -149,13 +149,15 @@ let
       {
         inherit (chosen) scheme;
         inherit (chosen.l) port;
-        warnings = lib.optional (chosen.v == "unverified") (
-          "HTTPRoute '${name}' uses ${gwLabel} listener '${chosen.l.name}', which restricts "
-          + "namespaces with a label selector (`allowedRoutes.namespaces.from = \"Selector\"`). "
-          + "Kix only checks selectors on the `kubernetes.io/metadata.name` label, so it assumes namespace '${routeNs}' matches "
-          + "when computing the route's URL. Make sure namespace '${routeNs}' matches the "
-          + "listener's selector, or set `allowedRoutes.namespaces.from = \"All\"` on the listener."
-        );
+        warnings = lib.optional (chosen.v == "unverified") {
+          rule = "library.listenerSelectorUnverified";
+          message =
+            "HTTPRoute '${name}' uses ${gwLabel} listener '${chosen.l.name}', which restricts "
+            + "namespaces with a label selector (`allowedRoutes.namespaces.from = \"Selector\"`). "
+            + "Kix only checks selectors on the `kubernetes.io/metadata.name` label, so it assumes namespace '${routeNs}' matches "
+            + "when computing the route's URL. Make sure namespace '${routeNs}' matches the "
+            + "listener's selector, or set `allowedRoutes.namespaces.from = \"All\"` on the listener.";
+        };
       };
 
   # Compute the public route record `{ via; host; rawHost; scheme; url; urlOrNull; }`
@@ -657,29 +659,33 @@ rec {
       controllerEdgeWarnings =
         if wantsControllerEdge && useIngress && controllerSelector == null then
           [
-            (
-              "Ingress '${name}': the ingress controller does not publish `out.podSelector` "
-              + "and `out.podNamespace`, so Kix did not create a network policy allowing traffic "
-              + "from the controller to the backend pods. Under default-deny ingress, requests "
-              + "through this Ingress will time out. Set `out.podSelector` and `out.podNamespace` "
-              + "on the ingress controller's `out` (in its package `root` or `kix.mkImport`), or "
-              + "create a network policy outside Kix."
-            )
+            {
+              rule = "library.routePolicyMissing";
+              message =
+                "Ingress '${name}': the ingress controller does not publish `out.podSelector` "
+                + "and `out.podNamespace`, so Kix did not create a network policy allowing traffic "
+                + "from the controller to the backend pods. Under default-deny ingress, requests "
+                + "through this Ingress will time out. Set `out.podSelector` and `out.podNamespace` "
+                + "on the ingress controller's `out` (in its package `root` or `kix.mkImport`), or "
+                + "create a network policy outside Kix.";
+            }
           ]
         else if wantsControllerEdge && useGateway && controllerSelector == null then
           let
             gw = gateway.out.gatewayRef;
           in
           [
-            (
-              "HTTPRoute ${scope.namespaceName}/${name}: Gateway ${gw.namespace}/${gw.name} does not "
-              + "publish `out.podSelector` and `out.podNamespace`, so Kix did not create a network "
-              + "policy allowing traffic from the gateway's proxy pods to the backend pods. Under "
-              + "default-deny ingress, requests through this HTTPRoute will time out. Set "
-              + "`out.podSelector` and `out.podNamespace` on the gateway's `out`, use a gateway "
-              + "package that publishes them (`traefik` or `envoy-gateway`), or create a network "
-              + "policy outside Kix."
-            )
+            {
+              rule = "library.routePolicyMissing";
+              message =
+                "HTTPRoute ${scope.namespaceName}/${name}: Gateway ${gw.namespace}/${gw.name} does not "
+                + "publish `out.podSelector` and `out.podNamespace`, so Kix did not create a network "
+                + "policy allowing traffic from the gateway's proxy pods to the backend pods. Under "
+                + "default-deny ingress, requests through this HTTPRoute will time out. Set "
+                + "`out.podSelector` and `out.podNamespace` on the gateway's `out`, use a gateway "
+                + "package that publishes them (`traefik` or `envoy-gateway`), or create a network "
+                + "policy outside Kix.";
+            }
           ]
         else
           [ ];
@@ -692,14 +698,16 @@ rec {
       selectorlessBackends = builtins.filter (b: selectorOf b == { }) backends;
       selectorlessWarnings =
         lib.optional (wantsControllerEdge && controllerSelector != null && selectorlessBackends != [ ])
-          (
-            "Route ${scope.namespaceName}/${name}: no pod selector (`spec.selector`) is set on Service "
-            + lib.concatMapStringsSep ", " (b: b.svc.name) selectorlessBackends
-            + ", so Kix did not create a network policy allowing traffic from the "
-            + (if useGateway then "gateway's proxy pods" else "ingress controller")
-            + " to its endpoints. If those endpoints are pods under default-deny ingress, "
-            + "requests will time out until you create a network policy outside Kix."
-          );
+          {
+            rule = "library.routePolicyMissing";
+            message =
+              "Route ${scope.namespaceName}/${name}: no pod selector (`spec.selector`) is set on Service "
+              + lib.concatMapStringsSep ", " (b: b.svc.name) selectorlessBackends
+              + ", so Kix did not create a network policy allowing traffic from the "
+              + (if useGateway then "gateway's proxy pods" else "ingress controller")
+              + " to its endpoints. If those endpoints are pods under default-deny ingress, "
+              + "requests will time out until you create a network policy outside Kix.";
+          };
 
       # cert-manager answers an HTTP-01 challenge from solver pods it starts
       # in the Ingress's namespace, and the ingress controller forwards the
@@ -711,16 +719,18 @@ rec {
       # kix.mkImport, does not say whether it solves HTTP-01.
       acmeUnknownWarnings =
         lib.optional (wantsControllerEdge && hasTls && !(clusterIssuer.out ? http01SolverSelector))
-          (
-            "Ingress ${scope.namespaceName}/${name}: the `clusterIssuer` dependency does not set "
-            + "`out.http01SolverSelector`, so Kix cannot tell whether it uses ACME HTTP-01 challenges "
-            + "and did not create a network policy for cert-manager's solver pods. Under default-deny "
-            + "ingress, HTTP-01 certificate challenges will fail unless TCP port 8089 is open from the "
-            + "ingress controller to pods with label `acme.cert-manager.io/http01-solver=true` in this "
-            + "namespace. On the `clusterIssuer` import or package, set `out.http01SolverSelector = "
-            + "{ \"acme.cert-manager.io/http01-solver\" = \"true\"; };` for an HTTP-01 issuer (so Kix "
-            + "creates that policy), or `out.http01SolverSelector = null;` otherwise."
-          );
+          {
+            rule = "library.acmeSolverPolicyUnknown";
+            message =
+              "Ingress ${scope.namespaceName}/${name}: the `clusterIssuer` dependency does not set "
+              + "`out.http01SolverSelector`, so Kix cannot tell whether it uses ACME HTTP-01 challenges "
+              + "and did not create a network policy for cert-manager's solver pods. Under default-deny "
+              + "ingress, HTTP-01 certificate challenges will fail unless TCP port 8089 is open from the "
+              + "ingress controller to pods with label `acme.cert-manager.io/http01-solver=true` in this "
+              + "namespace. On the `clusterIssuer` import or package, set `out.http01SolverSelector = "
+              + "{ \"acme.cert-manager.io/http01-solver\" = \"true\"; };` for an HTTP-01 issuer (so Kix "
+              + "creates that policy), or `out.http01SolverSelector = null;` otherwise.";
+          };
 
       # Attach the route's warnings to the route resource as `_warnings`,
       # which the instance collects into its warnings.

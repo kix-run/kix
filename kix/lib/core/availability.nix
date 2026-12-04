@@ -243,16 +243,20 @@ let
       ceilingReason = if packageCeiling == null then null else ceilingReason;
       substrate = sub;
       warnings =
-        lib.optional (overSubstrate && !sub.certain) (
-          "${requestedFrom} = \"${requested}\" needs ${needs}, which this cluster has not declared. "
-          + "Set the capability to match your environment, or lower the availability level. Kix cannot verify the requested availability without this information."
-        )
-        ++ lib.optional capped (
-          "availability \"${requested}\" was requested but the package declares "
-          + "meta.availability.max = \"${packageCeiling}\", so it runs at \"${packageCeiling}\". "
-          + lib.optionalString (ceilingReason != null) "${reasonSentence ceilingReason} "
-          + "This instance does not meet the requested availability level."
-        );
+        lib.optional (overSubstrate && !sub.certain) {
+          rule = "library.availabilityUnverified";
+          message =
+            "${requestedFrom} = \"${requested}\" needs ${needs}, which this cluster has not declared. "
+            + "Set the capability to match your environment, or lower the availability level. Kix cannot verify the requested availability without this information.";
+        }
+        ++ lib.optional capped {
+          rule = "library.availabilityCapped";
+          message =
+            "availability \"${requested}\" was requested but the package declares "
+            + "meta.availability.max = \"${packageCeiling}\", so it runs at \"${packageCeiling}\". "
+            + lib.optionalString (ceilingReason != null) "${reasonSentence ceilingReason} "
+            + "This instance does not meet the requested availability level.";
+        };
     };
 in
 {

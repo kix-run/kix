@@ -617,6 +617,7 @@ rec {
           && facts.factsOfKind "endpoint" manifestJson != [ ]
         then
           {
+            rule = "library.undeclaredFactBehavior";
             object = { inherit kind name; };
             message =
               "${kind}/${name} (${apiVersion}) references a Service address without declaring whether pods for this resource connect to that Service (`factBehavior`). "

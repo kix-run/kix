@@ -1,7 +1,7 @@
 { lib, k8s }:
 
 let
-  inherit (import ../core/error.nix { inherit lib; }) fail;
+  inherit (import ../core/error.nix { inherit lib; }) fail named;
   inherit (import ../core/util.nix { inherit lib; }) reasonSentence;
   kixAnnotations = import ../core/annotations.nix;
   kixKeys = kixAnnotations.keys;
@@ -460,6 +460,7 @@ in
             name = builtins.unsafeDiscardStringContext (workloadInput.name or "?");
           };
           ceilingWarnings = lib.optional capped {
+            rule = "library.availabilityCapped";
             object = workloadObject;
             message =
               "${workloadKind} '${workloadInput.name or "?"}' supports at most "
@@ -539,9 +540,10 @@ in
         // {
           _warnings =
             (workload._warnings or [ ])
-            ++ interceptorWarnings
+            ++ map (named "library.hookWarning") interceptorWarnings
             ++ ceilingWarnings
             ++ map (message: {
+              rule = "library.serviceReferenceWithoutAddress";
               object = workloadObject;
               inherit message;
             }) edgeReport.warnings;

@@ -191,13 +191,33 @@ let
     (service ns "web" podLabels { })
   ];
 
+  inherit ((import ../core/error.nix { inherit lib; })) registry;
+
+  # The names of the checks that fail on `ms`, one per failure.
+  rulesOf =
+    ms:
+    map (f: f.rule) (
+      validate.crossResourceFailures {
+        manifests = ms;
+        identityHashes = map idOf ms;
+        owners = map (_: null) ms;
+      }
+    );
+
+  # Every failure on `ms` carries the name of a reference check in the
+  # registry of findings.
+  failuresAreNamed =
+    ms:
+    builtins.all (r: lib.hasPrefix "references." r && registry.entries ? ${r}) (rulesOf ms)
+    || throw "a failure names no reference check: ${builtins.toJSON (rulesOf ms)}";
+
   # The one failure whose text contains `needle`, and nothing else.
   onlyFailure =
     needle: ms:
     let
       fs = failures ms;
     in
-    (builtins.length fs == 1 && lib.hasInfix needle (builtins.head fs))
+    (builtins.length fs == 1 && lib.hasInfix needle (builtins.head fs) && failuresAreNamed ms)
     || throw "expected exactly one failure containing '${needle}', got: ${builtins.toJSON fs}";
 
   # Exactly one failure per needle, each containing its needle.
@@ -209,6 +229,7 @@ let
     (
       builtins.length fs == builtins.length needles
       && builtins.all (n: builtins.any (lib.hasInfix n) fs) needles
+      && failuresAreNamed ms
     )
     || throw "expected failures containing ${builtins.toJSON needles}, got: ${builtins.toJSON fs}";
 
@@ -451,6 +472,26 @@ in
   v01-missing-serviceaccount = onlyFailure "sets serviceAccountName 'sa-typo'" (
     base "a" ++ [ (deployment "a" "api" { spec.template.spec.serviceAccountName = "sa-typo"; }) ]
   );
+
+  # A failure carries the name of the check that raised it.
+  v01b-failure-names-its-check =
+    let
+      missingServiceAccount = rulesOf (
+        base "a" ++ [ (deployment "a" "api" { spec.template.spec.serviceAccountName = "sa-typo"; }) ]
+      );
+      duplicate = rulesOf (
+        base "a"
+        ++ [
+          (res "ConfigMap" "a" "same" { data.k = "1"; })
+          (res "ConfigMap" "a" "same" { data.k = "2"; })
+        ]
+      );
+    in
+    (
+      missingServiceAccount == [ "references.serviceAccount" ]
+      && duplicate == [ "references.duplicateResource" ]
+    )
+    || throw "check names: ${builtins.toJSON missingServiceAccount} ${builtins.toJSON duplicate}";
 
   v02-rolebinding-to-missing-role = onlyFailure "references Role 'nope'" (
     base "a"

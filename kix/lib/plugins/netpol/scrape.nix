@@ -664,7 +664,8 @@ in
           who = "${sk.kind} ${promNs}/${promName}";
           # Return a warning about this scraper as a record whose `object` and
           # `instance` name the scraper and the instance that built it.
-          aboutScraper = message: {
+          aboutScraper = rule: message: {
+            inherit rule;
             object = {
               inherit (sk) kind;
               namespace = promNs;
@@ -687,11 +688,11 @@ in
           unreadWarnings =
             map (
               o:
-              aboutScraper "${who} selects ${o.kind} ${o.namespace}/${o.name}, whose targets Kix does not read, so no network policy opens them. Under an enforcer the scrape is dropped unless a policy outside the scrape join admits it, such as a networkPolicy.platformIntents entry."
+              aboutScraper "library.scrapeTargetsUnread" "${who} selects ${o.kind} ${o.namespace}/${o.name}, whose targets Kix does not read, so no network policy opens them. Under an enforcer the scrape is dropped unless a policy outside the scrape join admits it, such as a networkPolicy.platformIntents entry."
             ) unreadObjects
             ++ map (
               f:
-              aboutScraper "${who} sets spec.${f}, whose targets Kix does not read, so no network policy opens them. Under an enforcer that traffic is dropped unless a policy outside the scrape join admits it, such as a networkPolicy.platformIntents entry."
+              aboutScraper "library.scrapeTargetsUnread" "${who} sets spec.${f}, whose targets Kix does not read, so no network policy opens them. Under an enforcer that traffic is dropped unless a policy outside the scrape join admits it, such as a networkPolicy.platformIntents entry."
             ) unreadFields;
 
           # Two monitors on one Service are one target with the union of
@@ -820,7 +821,7 @@ in
           warnings = lib.optionals enforced.ingress (
             map (
               t:
-              aboutScraper "${who} scrapes target ${plain t.namespace}/${plain t.key}. Another ingress policy ${
+              aboutScraper "library.scrapeTargetPartlyIsolated" "${who} scrapes target ${plain t.namespace}/${plain t.key}. Another ingress policy ${
                 if t.podLabelSets == [ ] then
                   "may isolate only some of the target's pods, because that policy matches labels outside the target's selector and Kix does not know the full labels of pods it did not build"
                 else
@@ -849,7 +850,12 @@ in
       ingressPolicies = builtins.concatMap (r: r.ingressPolicies) results;
       warnings = lib.unique (
         builtins.concatMap (r: r.warnings ++ r.unreadWarnings) results
-        ++ lib.optionals (!defaultDeny) breakages
+        ++ lib.optionals (!defaultDeny) (
+          map (message: {
+            rule = "library.scrapeTargetUnreachable";
+            inherit message;
+          }) breakages
+        )
       );
       errors = lib.optionals defaultDeny breakages;
     };

@@ -15,27 +15,27 @@ let
     self = ../../../..;
   };
   # The ids of the failed assertions of a cluster with `ruleOverrides`.
-  failedIds =
+  failed =
     ruleOverrides:
-    map (a: a.id or null)
-      (evalCaught.buildCluster {
-        name = "test";
-        modules = [
-          baseInstances
-          {
-            scorecard = {
-              enable = true;
-              rules.cat.r = {
-                description = "a rule that reports nothing";
-                level = "manifest";
-                severity = "warning";
-                check = _: [ ];
-              };
-              inherit ruleOverrides;
+    (evalCaught.buildCluster {
+      name = "test";
+      modules = [
+        baseInstances
+        {
+          scorecard = {
+            enable = true;
+            rules.cat.r = {
+              description = "a rule that reports nothing";
+              level = "manifest";
+              severity = "warning";
+              check = _: [ ];
             };
-          }
-        ];
-      }).diagnostics.failedAssertions;
+            inherit ruleOverrides;
+          };
+        }
+      ];
+    }).diagnostics.failedAssertions;
+  failedIds = ruleOverrides: map (a: a.id or null) (failed ruleOverrides);
   refused = ruleOverrides: builtins.elem "K7580" (failedIds ruleOverrides);
 in
 {
@@ -58,4 +58,22 @@ in
     && refused { byNamespace.appns."reliability.noSuchRule".severity = "info"; }
     && refused { byOwner.team."nosuch.*".severity = "info"; }
     || throw "an unknown rule passed";
+
+  # The fix names the rule that replaced a removed one, and the nearest
+  # name to a misspelt one, among the cluster's own rules too.
+  scorecard-overrides-refusal-suggests-a-name =
+    let
+      fixOf = ruleOverrides: (builtins.head (failed ruleOverrides)).fix;
+      removed = fixOf { byRule."reliability.hasResourceLimits".enabled = false; };
+      misspelt = fixOf { byRule."reliability.hasProbe".enabled = false; };
+      own = fixOf { byRule."cat.rr".enabled = false; };
+      unlike = fixOf { byRule."nothing.likeAnyRule".enabled = false; };
+    in
+    (
+      lib.hasPrefix "`reliability.hasResourceLimits` is now `reliability.boundedResources`. " removed
+      && lib.hasPrefix "The nearest known name to `reliability.hasProbe` is `reliability.hasProbes`. " misspelt
+      && lib.hasPrefix "The nearest known name to `cat.rr` is `cat.r`. " own
+      && lib.hasPrefix "Fix any typo" unlike
+    )
+    || throw "K7580 fix text: ${removed} | ${misspelt} | ${own} | ${unlike}";
 }

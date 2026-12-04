@@ -13,7 +13,7 @@
 }:
 
 let
-  inherit (import ../core/error.nix { inherit lib; }) fail;
+  inherit (import ../core/error.nix { inherit lib; }) fail named;
   kixAnnotations = import ../core/annotations.nix;
   kixKeys = kixAnnotations.keys;
   inherit (k8s) mkPackageInstance;
@@ -428,9 +428,10 @@ in
         # (`_warnings`, `core/resource.nix` and `scope/builders.nix`): its
         # parts, the resources workload interceptors inject, and the
         # resources instance processors return. A resource that two parts
-        # name gives its warnings once.
+        # name gives its warnings once. A warning that a package attached
+        # without a `rule` takes the name every such warning shares.
         _resourceWarnings = lib.unique (
-          builtins.concatMap (r: r._warnings or [ ]) (
+          builtins.concatMap (r: map (named "library.packageWarning") (r._warnings or [ ])) (
             _partResourcesFromParts ++ _scopeInjectedResources ++ processorResources
           )
         );
@@ -864,7 +865,8 @@ in
         structuralWarnings =
           let
             res = r: "${r.kind}/${r.name}";
-            about = r: message: fix: {
+            about = rule: r: message: fix: {
+              inherit rule;
               object = { inherit (r) kind name; };
               inherit message fix;
             };
@@ -873,29 +875,29 @@ in
             resolutionWarnings
             (map (
               w:
-              about w.resource
+              about "library.redundantRequires" w.resource
                 "${res w.resource} lists '${res w.req}' in requires, and its manifest already references '${res w.req}'. Kix already orders '${res w.resource}' after '${res w.req}'."
                 "Remove '${res w.req}' from requires on ${res w.resource}."
             ) redundantRequiresWarnings)
             (map (
               w:
-              about w.resource
+              about "library.duplicateRequires" w.resource
                 "${res w.resource} lists '${res w.req}' more than once in requires. Kix ignores the duplicate entry."
                 "Remove the duplicate '${res w.req}' entry from requires on ${res w.resource}."
             ) duplicateRequiresWarnings)
             (map (
               r:
-              about r
+              about "library.unreferencedResource" r
                 "${res r} is not referenced by root or its dependencies. Kix still deploys ${res r}, and consumers of this instance do not wait for it."
                 "Reference ${res r} from root, add it to requires, or remove the unused definition."
             ) orphanedWarnings)
             (map (
               r:
-              about r
+              about "library.postHookUnordered" r
                 "Post-hook ${res r} does not depend on root or any resource that root requires, so Kix can apply ${res r} before the package's resources are ready."
                 "Reference root or one of its dependencies from ${res r}, or add one to requires on ${res r}."
             ) postHookWarnings)
-            processorWarnings
+            (map (named "library.hookWarning") processorWarnings)
             _resourceWarnings
             folderContentWarnings
           ];
@@ -910,6 +912,7 @@ in
           in
           if builtins.isAttrs contents && !(contents ? _type) then
             map (v: {
+              rule = "library.folderValueLeftOut";
               message = "The '${folderName}' set in `build` contains a value with _type '${v._type}', which is not a resource. Kix left this value out of the build because '${folderName}' only holds resources.";
               fix = "Create a resource with a `scope.mk*` builder (such as `scope.mkSecret` or `scope.mkCRD`), or move this value outside '${folderName}' in `build`.";
             }) (builtins.filter (v: !(builtins.elem v._type expected)) (collectTypedAttrs { } contents))
