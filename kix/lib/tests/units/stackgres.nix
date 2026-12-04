@@ -697,7 +697,7 @@ in
     in
     (
       pg16.minor == "16.16"
-      && pg16.images.patroni == "quay.io/ongres/patroni:v4.1.5-pg16.16-build-6.59"
+      && pg16.images.patroni == "quay.io/ongres/patroni:v4.1.5-pg16.16-build-6.60"
       && (resolve "17.6").images.postgresUtil == "quay.io/ongres/postgres-util:v17.6-build-6.44"
       && fails "latest"
       && fails "19"
@@ -718,9 +718,9 @@ in
         };
     in
     (
-      images "1.34" == [ "quay.io/ongres/kubectl:v1.33.13-build-6.59" ]
-      && images "v1.37.2-gke.100" == [ "quay.io/ongres/kubectl:v1.37.2-build-6.59" ]
-      && images "1.10" == [ "quay.io/ongres/kubectl:v1.37.2-build-6.59" ]
+      images "1.34" == [ "quay.io/ongres/kubectl:v1.33.13-build-6.60" ]
+      && images "v1.37.2-gke.100" == [ "quay.io/ongres/kubectl:v1.37.3-build-6.60" ]
+      && images "1.10" == [ "quay.io/ongres/kubectl:v1.37.3-build-6.60" ]
       && builtins.length (images null) == 8
     )
     || throw "kubectlImages: ${builtins.toJSON (images "1.34")}";
