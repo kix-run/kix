@@ -2,6 +2,7 @@
 
 let
   inherit (import ./core/error.nix { inherit lib; }) fail;
+  inherit (import ./core/util.nix { inherit lib; }) discardContextDeep;
   severityLevels = {
     "info" = 0;
     "warning" = 1;
@@ -348,6 +349,9 @@ rec {
     }:
     let
       nsRules = builtins.filter (r: (r.rule.level or "") == "namespace") (flattenRules rules);
+      # Without string context, a rule can key an attribute set by a
+      # manifest field. Namespace and cluster rules read no context.
+      plainResources = discardContextDeep resources;
     in
     builtins.concatMap (
       { name, rule }:
@@ -365,10 +369,10 @@ rec {
         ctx = {
           inherit
             instances
-            resources
             namespaceName
             networkPolicyKinds
             ;
+          resources = plainResources;
         };
         applies = checkAppliesTo rule ctx;
         findings = if severity != null && applies then rule.check ctx else [ ];
@@ -404,6 +408,8 @@ rec {
     }:
     let
       clusterRules = builtins.filter (r: (r.rule.level or "") == "cluster") (flattenRules rules);
+      plainAllResources = discardContextDeep allResources;
+      plainDerivedResources = discardContextDeep derivedResources;
     in
     builtins.concatMap (
       { name, rule }:
@@ -416,11 +422,11 @@ rec {
         ctx = {
           inherit
             allInstances
-            allResources
             clusterConfig
             externalNames
-            derivedResources
             ;
+          allResources = plainAllResources;
+          derivedResources = plainDerivedResources;
         };
         applies = checkAppliesTo rule ctx;
         findings = if severity != null && applies then rule.check ctx else [ ];

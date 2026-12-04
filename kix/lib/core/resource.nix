@@ -85,17 +85,7 @@ rec {
       ]
     );
 
-  # Return `value` with the string context of every string in it dropped.
-  discardContextDeep =
-    value:
-    if builtins.isString value then
-      builtins.unsafeDiscardStringContext value
-    else if builtins.isAttrs value then
-      lib.mapAttrs (_: discardContextDeep) value
-    else if builtins.isList value then
-      map discardContextDeep value
-    else
-      value;
+  inherit (util) discardContextDeep;
 
   attachCtxDeep =
     ctx: value:
