@@ -13,7 +13,6 @@ let
   levels = import ../lib/core/levels.nix { inherit lib; };
   builder = import ../lib/vocab/contract.nix { inherit lib; };
   compose = import ../lib/vocab/compose.nix { inherit lib; };
-  moved = import ./moved.nix { inherit lib; };
 
   load =
     level:
@@ -26,8 +25,7 @@ let
           name = lib.removeSuffix ".nix" file;
         in
         lib.nameValuePair name (
-          moved name
-          // import path {
+          import path {
             inherit lib compose;
             inherit (builder) credentialsField;
             mkContract =
