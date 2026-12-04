@@ -281,6 +281,26 @@ in
       }).kixHelmSpec
     ).success;
 
+  helm-render-refuses-kix-owned-extra-flags =
+    let
+      specWith =
+        extraFlags:
+        builtins.tryEval
+          (helm.helmTemplateDerivation {
+            inherit chart extraFlags;
+          }).kixHelmSpec;
+    in
+    !(specWith [ "--namespace=other" ]).success
+    && !(specWith [
+      "-f"
+      "more.yaml"
+    ]).success
+    && !(specWith [ "--no-hooks" ]).success
+    && (specWith [
+      "--api-versions"
+      "monitoring.coreos.com/v1"
+    ]).success;
+
   # A dependency's output changing must not re-render the chart.
   helm-render-values-carry-no-context =
     let

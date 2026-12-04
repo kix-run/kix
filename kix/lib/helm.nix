@@ -344,6 +344,35 @@ rec {
         kixHelmSpec = builtins.toJSON spec;
       };
 
+  # Each `helm template` flag that Kix passes itself, with the argument that
+  # sets it. A second copy in `extraFlags` would change the render.
+  kixOwnedHelmFlags = {
+    "--values" = "values";
+    "-f" = "values";
+    "--namespace" = "namespace";
+    "-n" = "namespace";
+    "--include-crds" = "includeCrds";
+    "--no-hooks" = "includeHooks";
+    "--kube-version" = "kubeVersion";
+  };
+
+  # Return `extraFlags`, or fail when it repeats a flag Kix passes itself.
+  checkExtraFlags =
+    extraFlags:
+    let
+      flagOf = arg: builtins.head (lib.splitString "=" arg);
+      owned = builtins.filter (arg: kixOwnedHelmFlags ? ${flagOf arg}) extraFlags;
+      first = flagOf (builtins.head owned);
+    in
+    if owned == [ ] then
+      extraFlags
+    else
+      fail {
+        id = "K5336";
+        message = "extraFlags passes ${first}, a helm template flag that Kix passes itself.";
+        fix = "Remove ${first} from extraFlags and set the chart's ${kixOwnedHelmFlags.${first}} argument instead.";
+      };
+
   # Return the spec of a chart render. The placeholder route hands it to
   # `kix` as JSON, and the nix route turns it into a `helm template` command
   # line with `helmTemplateArgs`, so the two routes pass the same flags.
@@ -372,8 +401,8 @@ rec {
         includeCrds
         includeHooks
         kubeVersion
-        extraFlags
         ;
+      extraFlags = checkExtraFlags extraFlags;
       # Without the string context of dependency outputs in `values`, a
       # dependency's manifest change does not re-render the chart. `deps`
       # and `networkDeps` record those dependencies instead.
