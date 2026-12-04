@@ -342,6 +342,7 @@ def load(root: pathlib.Path) -> tuple[list[Record], list[str]]:
                     f"[{record.id}]. Give the error that refuses the old form the id: "
                     f'`kix.fail {{ id = "{record.id}"; ... }}`, or start its message with [{record.id}]'
                 )
+    problems += early_removal_problems(root, records)
     seen: dict[str, pathlib.Path] = {}
     for record in records:
         if record.id is None:
@@ -355,6 +356,44 @@ def load(root: pathlib.Path) -> tuple[list[Record], list[str]]:
         else:
             seen[record.id] = record.path
     return records, problems
+
+
+def cargo_version(root: pathlib.Path) -> str | None:
+    """Return the workspace version in cli/Cargo.toml, or None when there is none."""
+    path = root / "cli" / "Cargo.toml"
+    if not path.is_file():
+        return None
+    version = (
+        tomllib.loads(path.read_text())
+        .get("workspace", {})
+        .get("package", {})
+        .get("version")
+    )
+    return version if isinstance(version, str) else None
+
+
+def early_removal_problems(root: pathlib.Path, records: list[Record]) -> list[str]:
+    """Return a problem for each unreleased record whose `remove-in` is the next minor release or earlier.
+
+    Such a record ships in that release at the earliest, so `release` would
+    find its removal due in the same release that adds it.
+    """
+    current = cargo_version(root)
+    if current is None:
+        return []
+    major, minor = minor_of(current)
+    next_minor = f"{major}.{minor + 1}"
+    return [
+        f'{r.path.relative_to(root)}: `remove-in = "{r.remove_in}"` must be later than '
+        f"{next_minor}, the next minor release after {current} in cli/Cargo.toml. "
+        "A refusal stays for at least one minor release after the one that adds it"
+        for r in records
+        if r.version is None
+        and r.remove_in
+        and not r.removed
+        and REMOVE_IN_RE.match(r.remove_in)
+        and minor_of(r.remove_in) <= (major, minor + 1)
+    ]
 
 
 def load_valid(root: pathlib.Path) -> list[Record]:
