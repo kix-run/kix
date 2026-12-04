@@ -5,19 +5,27 @@
 let
   inherit (lib) mkOption types;
   optional =
-    type:
+    description: type:
     mkOption {
       type = types.nullOr type;
       default = null;
+      inherit description;
     };
 in
 {
   # Fields left null are not rendered.
   type = types.submodule {
     options = {
-      name = mkOption { type = types.str; };
-      port = mkOption { type = types.port; };
+      name = mkOption {
+        type = types.str;
+        description = "Name of the listener, unique within the Gateway. Routes name it in `parentRefs[].sectionName`.";
+      };
+      port = mkOption {
+        type = types.port;
+        description = "Network port the listener accepts connections on.";
+      };
       protocol = mkOption {
+        description = "Protocol the listener accepts. It decides which route kinds can attach.";
         type = types.enum [
           "HTTP"
           "HTTPS"
@@ -26,40 +34,56 @@ in
           "UDP"
         ];
       };
-      hostname = optional types.str;
-      tls = optional (
+      hostname = optional "Host name the listener matches, such as `example.com` or `*.example.com`. Null matches every host name." types.str;
+      tls = optional "TLS settings for an HTTPS or TLS listener." (
         types.submodule {
           options = {
-            mode = optional (
-              types.enum [
-                "Terminate"
-                "Passthrough"
-              ]
+            mode =
+              optional
+                "`Terminate` ends TLS at the Gateway. `Passthrough` forwards the encrypted stream to the backend (TLS listeners only)."
+                (
+                  types.enum [
+                    "Terminate"
+                    "Passthrough"
+                  ]
+                );
+            certificateRefs = optional "References to the Secrets that hold the listener's certificate and key, such as `[ { name = \"example-tls\"; } ]`. An HTTPS listener without them is not rendered." (
+              types.listOf (types.attrsOf types.anything)
             );
-            certificateRefs = optional (types.listOf (types.attrsOf types.anything));
-            frontendValidation = optional (types.attrsOf types.anything);
-            options = optional (types.attrsOf types.str);
+            frontendValidation = optional "Client certificate validation for the listener, as the Gateway API `frontendValidation` field." (
+              types.attrsOf types.anything
+            );
+            options = optional "Implementation-specific TLS settings, as string keys and values." (
+              types.attrsOf types.str
+            );
           };
         }
       );
-      allowedRoutes = optional (
+      allowedRoutes = optional "Which routes may attach to the listener." (
         types.submodule {
           options = {
-            namespaces = optional (
+            namespaces = optional "Namespaces whose routes may attach to the listener." (
               types.submodule {
                 options = {
-                  from = optional (
-                    types.enum [
-                      "All"
-                      "Same"
-                      "Selector"
-                    ]
+                  from =
+                    optional
+                      "`All` admits routes from every namespace, `Same` from the Gateway's namespace, and `Selector` from namespaces that match `selector`."
+                      (
+                        types.enum [
+                          "All"
+                          "Same"
+                          "Selector"
+                        ]
+                      );
+                  selector = optional "Label selector for the namespaces whose routes may attach, used when `from` is `Selector`." (
+                    types.attrsOf types.anything
                   );
-                  selector = optional (types.attrsOf types.anything);
                 };
               }
             );
-            kinds = optional (types.listOf (types.attrsOf types.anything));
+            kinds = optional "Route kinds that may attach, such as `[ { kind = \"HTTPRoute\"; } ]`. Null admits every kind the protocol supports." (
+              types.listOf (types.attrsOf types.anything)
+            );
           };
         }
       );

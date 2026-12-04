@@ -116,6 +116,7 @@ in
     retentionPeriod = lib.mkOption {
       type = lib.types.str;
       default = "30d";
+      description = "How long vmstorage keeps samples before deleting them, as a VictoriaMetrics duration such as `30d` or `1y`.";
     };
     replicationFactor = lib.mkOption {
       type = lib.types.int;

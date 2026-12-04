@@ -218,14 +218,17 @@ in
     priorityClassName = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
+      description = "PriorityClass for the operator pod. Null sets none.";
     };
     imagePullSecrets = lib.mkOption {
       type = lib.types.listOf lib.types.anything;
       default = [ ];
+      description = "The operator pod's `imagePullSecrets`, such as `[ { name = \"registry-credentials\"; } ]`.";
     };
     serviceAccountAnnotations = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;
       default = { };
+      description = "Annotations on the operator's ServiceAccount.";
     };
     extraSpec = lib.mkOption {
       type = lib.types.attrsOf lib.types.anything;

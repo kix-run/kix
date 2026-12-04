@@ -135,6 +135,7 @@ in
     evaluationInterval = lib.mkOption {
       type = lib.types.str;
       default = "30s";
+      description = "How often vmalert evaluates each rule group, as a duration such as `30s` (the VMAlert CR's `evaluationInterval`).";
     };
     selectAllByDefault = lib.mkOption {
       type = lib.types.bool;
@@ -188,6 +189,7 @@ in
       retention = lib.mkOption {
         type = lib.types.str;
         default = "120h";
+        description = "How long Alertmanager keeps silences and the notification log, as a duration such as `120h` (the VMAlertmanager CR's `retention`).";
       };
       storage = lib.mkOption {
         type = lib.types.anything;
@@ -218,6 +220,7 @@ in
       configMaps = lib.mkOption {
         type = lib.types.listOf lib.types.str;
         default = [ ];
+        description = "Names of ConfigMaps in this namespace that the operator mounts into Alertmanager pods, such as notification templates (the VMAlertmanager CR's `configMaps`).";
       };
       # No CPU limit, as for vmalert above.
       resources = kix.options.resources {
