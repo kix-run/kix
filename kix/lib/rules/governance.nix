@@ -43,7 +43,7 @@ in
         [ ];
   };
 
-  labelStandards = {
+  hasStandardLabels = {
     description = "Resources should have standard Kubernetes labels";
     level = "manifest";
     severity = "info";

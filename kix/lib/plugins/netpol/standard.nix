@@ -12,7 +12,7 @@
 # - the same traffic the Cilium enforcer allows;
 # - more traffic, with the reason marked on the rule (`_widened`, ids from
 #   ./widening.nix), which `mkPolicy` writes on the policy as
-#   `kix.run/network-policy-widened` for the `networkPolicyWidened`
+#   `kix.run/network-policy-widened` for the `noWidenedNetworkPolicy`
 #   scorecard rule;
 # - an evaluation error that names the cluster option which would let Kix
 #   express the rule.

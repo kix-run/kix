@@ -45,7 +45,7 @@ So by count, about one error in ten has an id, and no warning has one. The only 
 | `scorecard.ruleOverrides.byNamespace.<pattern>.<rulePattern>` | Cluster admin | Namespaces, prefix patterns | Set `severity` | No |
 | `scorecard.maxSeverity` (default `warning`) | Cluster admin | Every rule | Caps every finding. At the default, no finding fails a build. | No |
 | `scorecard.enable = false` | Cluster admin | Every rule | Turns the scorecard off | No |
-| `meta.unsafe = [ "run-as-root" ]` (`unsafe.nix`) | Package author | Five security rules, whole package | The rule skips the package. The `architecture.unsafeGrants` rule lists every grant at `info`. | In the registry, per grant. The package gives none. |
+| `meta.unsafe = [ "run-as-root" ]` (`unsafe.nix`) | Package author | Five security rules, whole package | The rule skips the package. The `architecture.noUnsafeGrants` rule lists every grant at `info`. | In the registry, per grant. The package gives none. |
 | `kix.untrackedRef`, `kix.run/operand-of`, `scorecard.knownAnnotationDomains` | Either | One reference, one object, or one domain | Satisfies one check by stating a fact | No |
 | `--force-conflicts`, `--skip-orphan-check`, `KIX_ALLOW_DOWNGRADE`, `KIX_ALLOW_WITHDRAWN` | Person at the terminal | One deploy refusal each | Proceeds past the refusal | No |
 

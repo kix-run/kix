@@ -1,7 +1,7 @@
 # The ways a standard NetworkPolicy can admit traffic its rules did not ask
 # for. The standard renderer marks each rule with the ids that apply, writes
 # them on the policy as `kix.run/network-policy-widened`, and the
-# `networkPolicyWidened` scorecard rule reads them back. It prints `summary`
+# `noWidenedNetworkPolicy` scorecard rule reads them back. It prints `summary`
 # and `fix` once per id, and `detail` for each policy under `kix check -v`.
 #
 # `fixable` says whether a cluster setting removes the reason. Only a

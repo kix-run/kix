@@ -1,7 +1,7 @@
 # Tests for the kix.expose exposure record and Gateway listener matching,
 # build-entry part collisions, helm-dag pickRoot, the cluster domain in
 # subscopes, core/version.nix and the version checks in meta.nix, and the
-# architecture.clusterDomainLiteral rule.
+# architecture.noClusterDomainLiteral rule.
 
 {
   lib,
@@ -269,7 +269,7 @@ let
   domainRule =
     domain: resources:
     let
-      rule = rules.clusterDomainLiteral;
+      rule = rules.noClusterDomainLiteral;
       ctx = {
         allResources = resources;
         clusterConfig.clusterDomain = domain;
@@ -870,7 +870,7 @@ in
       && domainRule "east.cluster.local" [ (configMapWith "a.svc.east.cluster.local") ] == [ ]
       && domainRule "cluster.local" [ (configMapWith "a.b.svc.cluster.local") ] == [ ]
     )
-    || throw "clusterDomainLiteral";
+    || throw "noClusterDomainLiteral";
 
   # An ingressNginx dependency without out.ingressClassName fails through
   # kix.fail and names the missing key.

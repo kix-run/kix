@@ -239,7 +239,7 @@ in
             template.spec = {
               serviceAccount = self.serviceAccount;
               # The server holds no state; 30 is the Kubernetes default,
-              # written out for the reliability.gracefulShutdown rule.
+              # written out for the reliability.hasTerminationGracePeriod rule.
               terminationGracePeriodSeconds = 30;
               # HPAs stop scaling while metrics-server is preempted; upstream
               # components.yaml sets the same class.

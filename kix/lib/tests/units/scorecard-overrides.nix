@@ -5,6 +5,8 @@
   lib,
   k8s,
   baseInstances,
+  publicKix,
+  kixlib,
   ...
 }:
 
@@ -58,6 +60,72 @@ in
     && refused { byNamespace.appns."reliability.noSuchRule".severity = "info"; }
     && refused { byOwner.team."nosuch.*".severity = "info"; }
     || throw "an unknown rule passed";
+
+  # Each scorecard rule that an earlier release named after a topic is
+  # refused under its old name, in each of the three override sets, and the
+  # fix gives the new name. A pattern that matched only an old name is
+  # refused too, with no name to offer.
+  scorecard-overrides-renamed-rules-refused =
+    let
+      renames = {
+        "reliability.gracefulShutdown" = "reliability.hasTerminationGracePeriod";
+        "governance.labelStandards" = "governance.hasStandardLabels";
+        "security.secretSource" = "security.secretSourceAccepted";
+        "security.networkPolicyWidened" = "security.noWidenedNetworkPolicy";
+        "architecture.selectorCoherence" = "architecture.serviceSelectorFromWorkload";
+        "architecture.fqdnWithoutContext" = "architecture.noLiteralServiceFqdn";
+        "architecture.clusterDomainLiteral" = "architecture.noClusterDomainLiteral";
+        "architecture.annotationDomainOwnership" = "architecture.annotationOwnerIsDependency";
+        "architecture.unsafeGrants" = "architecture.noUnsafeGrants";
+        "architecture.untrackedReferences" = "architecture.noUntrackedReferences";
+        "architecture.externalMonitorTargets" = "architecture.noExternalMonitorTargets";
+      };
+      fixOf = ruleOverrides: (builtins.head (failed ruleOverrides)).fix;
+      wrong = lib.filterAttrs (
+        old: new:
+        let
+          says = lib.hasPrefix "`${old}` is now `${new}`. ";
+        in
+        !(
+          says (fixOf {
+            byRule.${old}.enabled = false;
+          })
+          && says (fixOf {
+            byNamespace.appns.${old}.severity = "info";
+          })
+          && says (fixOf {
+            byOwner.team.${old}.severity = "info";
+          })
+          && !(refused { byRule.${new}.severity = "info"; })
+        )
+      ) renames;
+      pattern = fixOf { byRule."architecture.unsafe*".enabled = false; };
+    in
+    (
+      wrong == { }
+      && refused { byRule."architecture.unsafe*".enabled = false; }
+      && !(refused { byRule."architecture.no*".severity = "info"; })
+    )
+    || throw "renamed rules: ${builtins.toJSON wrong}; pattern fix: ${pattern}";
+
+  # `kix.scorecard.effectiveSeverity` refuses the earlier name of a rule,
+  # and still answers for the current one.
+  scorecard-overrides-effective-severity-refuses-renamed =
+    let
+      severityOf =
+        rule:
+        kixlib.scorecard.effectiveSeverity {
+          inherit rule;
+          namespaceName = "appns";
+          clusterConfig.scorecard = {
+            enable = true;
+            rules = publicKix.rules;
+          };
+        };
+      old = builtins.tryEval (severityOf "reliability.gracefulShutdown");
+    in
+    (!old.success && severityOf "reliability.hasTerminationGracePeriod" == "info")
+    || throw "effectiveSeverity: ${builtins.toJSON old}";
 
   # The fix names the rule that replaced a removed one, and the nearest
   # name to a misspelt one, among the cluster's own rules too. For a rule

@@ -18,7 +18,7 @@
 # no finding, so an entry is removed once the package is fixed.
 #
 # Each cluster uses a clusterDomain other than cluster.local, so the
-# `architecture.clusterDomainLiteral` rule sees addresses a package spells
+# `architecture.noClusterDomainLiteral` rule sees addresses a package spells
 # out instead of deriving. Two static checks cover what never renders: the package's source
 # must not contain `cluster.local` outside comments, and `meta.version`
 # must parse as a version (kix/lib/core/version.nix).
@@ -668,7 +668,7 @@ let
   # Every `.nix` file of a package outside `crds/`, scanned line by line. A
   # line whose first non-space character is `#` is skipped. Two limits: a
   # trailing comment (`x = 1; # svc.cluster.local`) is a hit, and a `#` line
-  # inside a `''` string is skipped (the clusterDomainLiteral rule covers
+  # inside a `''` string is skipped (the noClusterDomainLiteral rule covers
   # strings that render).
   sourceDomainLiterals =
     name:

@@ -1162,7 +1162,7 @@ in
           # Refused. Kix computes the SOPS file's digest itself.
           hash ? null,
           # Keys whose value is in the manifest and is not a credential (a
-          # username, a host). The security.secretSource rule accepts them
+          # username, a host). The security.secretSourceAccepted rule accepts them
           # whatever `cluster.secrets.accept` lists.
           plainKeys ? [ ],
           meta ? { },
@@ -1207,7 +1207,7 @@ in
               };
 
           # Every key with a value must be declared, or the stamp and the
-          # security.secretSource rule would miss it.
+          # security.secretSourceAccepted rule would miss it.
           undeclared = builtins.filter (k: !(builtins.elem k declaredKeys)) valuedKeys;
           _declaredCheck =
             if undeclared == [ ] then
