@@ -479,6 +479,38 @@ rec {
           ]
       ) (builtins.filter (r: r.kind == "HorizontalPodAutoscaler") resources);
 
+      # --- 26. One autoscaler per workload ---
+      # A HorizontalPodAutoscaler and a KEDA ScaledObject (which makes its own
+      # HPA at runtime) on one target fight over spec.replicas. KEDA's webhook
+      # refuses the pair only while it answers.
+
+      autoscalers = builtins.filter (
+        r:
+        r.kind == "HorizontalPodAutoscaler"
+        || (r.kind == "ScaledObject" && lib.hasPrefix "keda.sh/" (r.apiVersion or ""))
+      ) resources;
+
+      autoscalerTarget =
+        r:
+        let
+          ref = r.spec.scaleTargetRef or { };
+        in
+        builtins.unsafeDiscardStringContext "${
+          r.metadata.namespace or "cluster-scoped"
+        }/${ref.kind or "Deployment"}/${ref.name or ""}";
+
+      autoscalerFailures = lib.mapAttrsToList (
+        target: rs:
+        let
+          names = map (r: "${r.kind} ${r.metadata.name}") rs;
+        in
+        {
+          id = "K9704";
+          message = "${builtins.concatStringsSep " and " names} scale ${target}. Two autoscalers on one workload fight over its replicas.";
+          fix = "Keep one autoscaler for ${target}. A KEDA ScaledObject makes its own HorizontalPodAutoscaler, so a cpu or memory trigger replaces a separate HorizontalPodAutoscaler.";
+        }
+      ) (lib.filterAttrs (_: rs: builtins.length rs > 1) (builtins.groupBy autoscalerTarget autoscalers));
+
       # Validate StatefulSet serviceName against a headless Service.
       # spec.serviceName must match a headless Service (clusterIP: None) in the
       # same namespace. A mismatch silently breaks per-pod DNS identity.
@@ -1098,6 +1130,7 @@ rec {
         ++ volumeRefFailures
         ++ serviceFailures
         ++ hpaFailures
+        ++ autoscalerFailures
         ++ serviceNameFailures
         ++ duplicateFailures
         ++ managedByFailures
