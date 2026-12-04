@@ -74,11 +74,11 @@ let
     else if field == "id" && builtins.match "K[0-9]{4}" text == null then
       "`id` \"${text}\" is not a change ID. Write `K` followed by four digits, such as `\"K0001\"`."
     else if field == "rule" && !(registry.entries ? ${text}) then
-      "`rule` \"${text}\" is not the name of a finding. ${
+      "`rule` \"${text}\" is not a known finding name. ${
         lib.optionalString (
           registry.suggest registry.names text != null
         ) "${registry.suggest registry.names text} "
-      }The scorecard reference in the Kix docs lists every name under \"Names of findings\"."
+      }Use a name from \"Names of findings\" in the scorecard reference, or omit `rule`."
     else if
       builtins.elem field [
         "option"
@@ -324,9 +324,10 @@ rec {
       w
     else
       fail {
-        message = "A warning of the Kix library sets no `rule`: ${
+        message = "Internal error: Kix library warning is missing `rule`: ${
           if builtins.isString w then w else w.message or "(no message)"
         }";
+        fix = "Set `rule` to a `library.*` name registered in `kix/lib/rules/registry.nix`.";
       }
   );
 
@@ -353,16 +354,16 @@ rec {
       fail (
         e
         // {
-          message = "A warning sets no `rule`, so Kix cannot name it: ${checked.record.message}";
-          fix = "Set `rule` on the warning to a `library.*` name.";
+          message = "Warning is missing `rule`: ${checked.record.message}";
+          fix = "Set `rule` on the warning to a `library.*` name from \"Names of findings\" in the scorecard reference.";
         }
       )
     else if checked.record ? rule && !(lib.hasPrefix "library." checked.record.rule) then
       fail (
         e
         // {
-          message = "A warning sets `rule` to \"${checked.record.rule}\", which does not name a warning. A warning takes a `library.*` name: ${checked.record.message}";
-          fix = "Leave `rule` out, or set it to a `library.*` name. The scorecard reference in the Kix docs lists every name under \"Names of findings\".";
+          message = "Warning sets `rule = \"${checked.record.rule}\"`, which is not a `library.*` warning name. Kix stopped evaluation. Warning message: ${checked.record.message}";
+          fix = "Omit `rule` (so Kix uses the default warning name), or set `rule` to a `library.*` name from \"Names of findings\" in the scorecard reference.";
         }
       )
     else if checked.problems == [ ] then

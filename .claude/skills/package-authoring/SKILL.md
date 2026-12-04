@@ -267,11 +267,6 @@ the defaults fails there.
 - A facade with no contract file (clickhouse-database) is held through
   `deps.<x>.assertions` on the `out` fields the consumer needs
   (clickhouse-logs:104-115, plausible:236-282).
-A warning is a string or a record with the same fields, returned from
-`warnings` or `deps.<arg>.warnings`. Kix reports a package's own warning
-under the name `library.packageWarning` and prints the name before the
-message, so the package sets no `rule`. A warning that a library helper
-returns, such as `scope.requireMetricsApi`, already has its own name.
 - Config the consumer injects (`deps.<x>.config`) is ignored by a
   `kix.mkImport` stand-in, so the consumer also asserts on the `out` field
   that reports the injected value (plausible checks `out.grants`).
@@ -436,6 +431,12 @@ a `who` prefix. Pass a list to report several problems at once
 stack trace (`docs/src/content/docs/reference/package-anatomy.mdx`,
 "Raising an error with `scope.fail`"). The database packages'
 `_passwordCheck` is the model (cnpg-database).
+
+Return warnings from `warnings` or `deps.<arg>.warnings` as a message string
+or a record with `message` and the same optional fields. Leave `rule` unset on
+a package's own warnings: Kix sets `rule` to `library.packageWarning` and
+prints that name before the message. Warnings returned by library helpers such
+as `scope.requireMetricsApi` already carry their own `rule`.
 
 ### Jobs
 

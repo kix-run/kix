@@ -223,8 +223,8 @@ in
     in
     (
       lib.hasPrefix "[K0001] validation.serviceAccountExists: shop/db: m\n" shown
-      && lib.hasInfix "is not the name of a finding" misspelt
-      && lib.hasInfix "The nearest known name to `validation.serviceAcountExists` is `validation.serviceAccountExists`." misspelt
+      && lib.hasInfix "is not a known finding name" misspelt
+      && lib.hasInfix "Did you mean `validation.serviceAccountExists` instead of `validation.serviceAcountExists`?" misspelt
     )
     || throw "rule in an error: ${shown} ${misspelt}";
 
@@ -249,11 +249,11 @@ in
     == "`reliability.hasResourceLimits` is now `reliability.boundedResources`."
     &&
       registry.suggest registry.names "reliability.hasProbe"
-      == "The nearest known name to `reliability.hasProbe` is `reliability.hasProbes`."
+      == "Did you mean `reliability.hasProbes` instead of `reliability.hasProbe`?"
     && registry.suggest registry.names "nothing-like-a-rule" == null
     &&
       registry.suggest [ "reliability.hasProbes" ] "dependencies.optionalInOtherNamespace"
-      == "`dependencies.optionalInOtherNamespace` is now the library warning `library.optionalDependencyInOtherNamespace`, which this setting cannot change.";
+      == "`dependencies.optionalInOtherNamespace` is now the library warning `library.optionalDependencyInOtherNamespace`, which cannot be overridden here; remove this override.";
 
   # A package's warning that sets no `rule`, whether a string, a record, or
   # a record with `rule = null`, takes `library.packageWarning`. One that

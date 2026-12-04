@@ -33,41 +33,41 @@ let
 
   libraryWarnings = [
     (warning "packageWarning" "A package returned a warning of its own")
-    (warning "hookWarning" "A hook that the cluster definition adds returned a warning")
-    (warning "versionCheckSkipped" "Kix skipped a version check because one side reports no usable version")
+    (warning "hookWarning" "A cluster hook returned a warning")
+    (warning "versionCheckSkipped" "Kix skipped a version check because a reported version is missing, invalid, or less precise than the constraint")
     (warning "k8sVersionOutsideSupported" "The cluster's Kubernetes version is outside the range the package's upstream project supports")
     (warning "k8sVersionOutsideWindow" "The cluster's Kubernetes version is outside the range this version of Kix supports")
-    (warning "packageDeprecated" "An instance runs a deprecated package")
-    (warning "noDnsInstance" "The cluster has no DNS instance for workloads to wait for")
+    (warning "packageDeprecated" "An instance uses a deprecated package")
+    (warning "noDnsInstance" "The cluster declares no DNS instance, so Kix does not wait for DNS to be ready before deploying workloads")
     (warning "optionalDependencyInOtherNamespace" "Kix skipped an optional dependency whose only match is in another namespace")
-    (warning "redundantRequires" "A resource lists in `requires` a resource its manifest already references")
-    (warning "duplicateRequires" "A resource lists one resource more than once in `requires`")
-    (warning "unreferencedResource" "Neither root nor its dependencies reference a resource of the package")
-    (warning "postHookUnordered" "A post-hook depends on nothing that root requires")
-    (warning "folderValueLeftOut" "A `secrets` or `crds` folder holds a value that is not a resource")
-    (warning "undeclaredFactBehavior" "A custom resource references a Service address and its kind declares no `factBehavior`")
-    (warning "serviceReferenceWithoutAddress" "A workload references a Service without using its address, so no network policy covers the connection")
-    (warning "availabilityUnverified" "An instance asks for an availability level that needs a capability the cluster has not declared")
-    (warning "availabilityCapped" "A package or a workload runs below the availability level the instance asks for")
-    (warning "capabilityUnset" "A cluster capability that availability reads is not set")
-    (warning "requiredCapabilityUnset" "An instance needs a cluster capability that is not set")
-    (warning "spreadWithoutDisruptionBudget" "A workload sets its own spread constraints and no PodDisruptionBudget selects its pods")
-    (warning "singleReplica" "A workload runs one replica under an availability level that survives the loss of a node")
-    (warning "spreadMayNotSchedule" "A workload's placement rule needs several nodes and the cluster has not declared them")
-    (warning "metricsApiUnverified" "A workload needs the Kubernetes Metrics API and the cluster does not say whether it is served")
-    (warning "loadBalancerUnverified" "A Service has type LoadBalancer and the cluster does not say whether it provides one")
-    (warning "hostNetworkUnfiltered" "A workload uses the host network, which network policy does not filter")
-    (warning "helmConnectionsUnverified" "Kix may not detect every connection between the workloads of a Helm chart")
-    (warning "scrapeTargetsUnread" "A monitoring server selects targets that Kix does not read")
-    (warning "scrapeTargetPartlyIsolated" "Another ingress policy isolates only some pods of a scrape target")
-    (warning "scrapeTargetUnreachable" "Kix cannot write the network policy rule for a scrape target")
-    (warning "listenerSelectorUnverified" "A route uses a gateway listener whose namespace selector Kix cannot check")
-    (warning "routePolicyMissing" "Kix created no network policy from the ingress controller or gateway to a route's backend pods")
-    (warning "acmeSolverPolicyUnknown" "A cluster issuer does not say whether it uses ACME HTTP-01 challenges")
+    (warning "redundantRequires" "A resource lists a dependency in `requires` that its manifest already references")
+    (warning "duplicateRequires" "A resource lists the same dependency more than once in `requires`")
+    (warning "unreferencedResource" "A resource in `build` is not reachable from `root.resource`, `root.requires`, or `root.postHooks`")
+    (warning "postHookUnordered" "A resource in `root.postHooks` does not depend on `root.resource` or `root.requires`")
+    (warning "folderValueLeftOut" "A non-resource value inside `secrets` or `crds` in `build` was omitted")
+    (warning "undeclaredFactBehavior" "A custom resource references a Service address without declaring `factBehavior`")
+    (warning "serviceReferenceWithoutAddress" "A workload references a Service without using its address, so no network policy was generated for it")
+    (warning "availabilityUnverified" "The requested availability level needs a `cluster.capabilities` setting the cluster has not declared")
+    (warning "availabilityCapped" "A package or workload ceiling caps availability below the requested level")
+    (warning "capabilityUnset" "An availability capability (`multiNode` or `availabilityZones`) is unset in `cluster.capabilities`")
+    (warning "requiredCapabilityUnset" "An instance requires a `cluster.capabilities` setting that is unset")
+    (warning "spreadWithoutDisruptionBudget" "A workload sets custom `topologySpreadConstraints` with no matching PodDisruptionBudget")
+    (warning "singleReplica" "A Deployment or StatefulSet runs fewer than 2 replicas at `node` or `zone` availability")
+    (warning "spreadMayNotSchedule" "A multi-replica workload uses required pod anti-affinity or a `DoNotSchedule` spread constraint while `cluster.capabilities.multiNode` is unset")
+    (warning "metricsApiUnverified" "A workload requires `metrics.k8s.io` while `cluster.roles.metricsApi.binding` is unset")
+    (warning "loadBalancerUnverified" "A Service sets `type = \"LoadBalancer\"` while `cluster.roles.loadBalancer.binding` is unset")
+    (warning "hostNetworkUnfiltered" "A workload uses `hostNetwork`, so network policies do not filter its traffic")
+    (warning "helmConnectionsUnverified" "Kix may not detect every connection between workloads in a Helm chart")
+    (warning "scrapeTargetsUnread" "A Prometheus or VictoriaMetrics scraper selects targets Kix does not read")
+    (warning "scrapeTargetPartlyIsolated" "Another ingress policy isolates only a subset of pods in a scrape target")
+    (warning "scrapeTargetUnreachable" "Kix writes no network policy rule that lets a monitoring server reach a scrape target")
+    (warning "listenerSelectorUnverified" "An HTTPRoute uses a Gateway listener whose namespace label selector Kix cannot verify")
+    (warning "routePolicyMissing" "Kix could not generate a network policy from the ingress controller or gateway to a route's backend")
+    (warning "acmeSolverPolicyUnknown" "A `clusterIssuer` omits `out.http01SolverSelector`, so Kix could not generate an HTTP-01 solver network policy")
   ];
 
   scorecardOwn = [
-    (entry "policy" "warning" "scorecard.unusedAcceptance" "An acceptance matches no finding")
+    (entry "policy" "warning" "scorecard.unusedAcceptance" "A scorecard acceptance matches no finding")
   ];
 
   check = name: entry "guard" "error" "validation.${name}";
@@ -76,9 +76,9 @@ let
   # checks.
   validationChecks = [
     (check "serviceAccountExists" "A workload's ServiceAccount exists in its namespace")
-    (check "roleRefExists" "A role binding's role exists")
-    (check "configMapVolumeExists" "A ConfigMap a workload mounts exists in its namespace")
-    (check "serviceSelectsPods" "A Service selector matches a pod template in its namespace")
+    (check "roleRefExists" "A RoleBinding or ClusterRoleBinding references an existing Role or ClusterRole")
+    (check "configMapVolumeExists" "Every ConfigMap volume references a ConfigMap in the workload's namespace")
+    (check "serviceSelectsPods" "Every Service selector matches at least one pod template in its namespace")
     (check "autoscalerTargetExists" "A HorizontalPodAutoscaler targets a workload in its namespace")
     (check "statefulSetServiceExists" "A StatefulSet's `serviceName` names a headless Service in its namespace")
     (check "uniqueResources" "No two resources share a kind, namespace, and name")
@@ -86,18 +86,18 @@ let
     (check "selectorMatchesTemplate" "A workload's selector matches its pod template labels")
     (check "ingressBackendExists" "An Ingress backend names a Service in its namespace")
     (check "namespaceExists" "Every namespace in use has a Namespace resource")
-    (check "networkPolicySelectsPods" "A NetworkPolicy's pod selector matches a pod template in its namespace")
+    (check "networkPolicySelectsPods" "Every NetworkPolicy `podSelector` matches at least one pod template in its namespace")
     (check "servicePortNameExists" "A named Service `targetPort` exists on a selected container")
-    (check "disruptionBudgetSelectsPods" "A PodDisruptionBudget's selector matches a pod template in its namespace")
+    (check "disruptionBudgetSelectsPods" "Every PodDisruptionBudget selector matches at least one pod template in its namespace")
     (check "noServiceSelectsJob" "No Service selects a Job's pods")
-    (check "validRerunAnnotation" "The `${kixKeys.rerun}` annotation is on a Job and has a known value")
+    (check "validRerunAnnotation" "The `${kixKeys.rerun}` annotation appears only on Jobs and is set to `\"on-change\"`")
     (check "priorityClassExists" "A workload's PriorityClass exists")
     (check "namespaceSet" "A resource of a namespaced kind sets its namespace")
-    (check "persistentVolumeClaimExists" "A PersistentVolumeClaim a workload mounts exists in its namespace")
-    (check "storageClassExists" "A claim's StorageClass exists")
-    (check "customResourceHasDefinition" "A custom resource depends on the definition of its kind")
-    (check "namedKeyExists" "A key that a container reads from a Secret or ConfigMap is declared on it")
-    (check "singleDefaultClass" "At most one PriorityClass, StorageClass, and IngressClass is the default")
+    (check "persistentVolumeClaimExists" "Every PersistentVolumeClaim volume references a PersistentVolumeClaim in the workload's namespace")
+    (check "storageClassExists" "Every `storageClassName` references an existing StorageClass or matching PersistentVolume")
+    (check "customResourceHasDefinition" "Every custom resource depends on a CRD, CRD reference, or APIService that serves its version")
+    (check "namedKeyExists" "Every Secret or ConfigMap key a container reads by name is declared on that object")
+    (check "singleDefaultClass" "At most one PriorityClass, StorageClass, and IngressClass is marked as the default")
     (check "noJobTtl" "A Job does not set `ttlSecondsAfterFinished`")
     (check "validLabelSelector" "A label selector is well-formed")
     (check "singleAutoscaler" "At most one autoscaler targets a workload")
@@ -105,7 +105,7 @@ let
 
   podSecurity = [
     (entry "guard" "error" "podSecurity.level"
-      "A workload meets the Pod Security level its namespace enforces"
+      "A workload meets its namespace's enforced Pod Security Standard"
     )
   ];
 in
@@ -155,9 +155,9 @@ rec {
     if target != null && builtins.elem target known then
       "`${name}` is now `${target}`."
     else if target != null && lib.hasPrefix "library." target then
-      "`${name}` is now the library warning `${target}`, which this setting cannot change."
+      "`${name}` is now the library warning `${target}`, which cannot be overridden here; remove this override."
     else if near != null then
-      "The nearest known name to `${name}` is `${near}`."
+      "Did you mean `${near}` instead of `${name}`?"
     else
       null;
 }

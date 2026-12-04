@@ -74,10 +74,10 @@ in
     in
     (
       lib.hasPrefix "`reliability.hasResourceLimits` is now `reliability.boundedResources`. " removed
-      && lib.hasPrefix "The nearest known name to `reliability.hasProbe` is `reliability.hasProbes`. " misspelt
-      && lib.hasPrefix "The nearest known name to `cat.rr` is `cat.r`. " own
+      && lib.hasPrefix "Did you mean `reliability.hasProbes` instead of `reliability.hasProbe`? " misspelt
+      && lib.hasPrefix "Did you mean `cat.r` instead of `cat.rr`? " own
       && lib.hasPrefix "Fix any typo" unlike
-      && lib.hasPrefix "`dependencies.optionalInOtherNamespace` is now the library warning `library.optionalDependencyInOtherNamespace`, which this setting cannot change. " nowWarning
+      && lib.hasPrefix "`dependencies.optionalInOtherNamespace` is now the library warning `library.optionalDependencyInOtherNamespace`, which cannot be overridden here; remove this override. " nowWarning
       # The fix offers no name that this setting would refuse.
       && !(lib.hasInfix "is now `library." nowWarning)
       && refused { byRule."library.optionalDependencyInOtherNamespace".enabled = false; }
