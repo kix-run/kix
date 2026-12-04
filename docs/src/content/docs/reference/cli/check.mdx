@@ -22,7 +22,7 @@ kix check <CLUSTER> [-o text|json|yaml|sarif] [--flake <FLAKE>]
 | Argument or flag | Default | Meaning |
 | --- | --- | --- |
 | `<CLUSTER>` | | Cluster name to evaluate. |
-| `-o`, `--output` | `text` | `text` prints a `TOOL`, `RESULT`, `DETAILS` table, then the scorecard findings. `json` and `yaml` print an array of `{ tool, result, details }`. The `scorecard` entry also has `findings`, and so does the `eval` entry when there are library warnings or errors. `sarif` prints SARIF 2.1.0 JSON, described below. |
+| `-o`, `--output` | `text` | `text` prints a `TOOL`, `RESULT`, `DETAILS` table, then the scorecard findings. `json` and `yaml` print an array of `{ tool, result, details }`. The `scorecard` and `sops` entries also have `findings`, and so does the `eval` entry when there are library warnings or errors. `sarif` prints SARIF 2.1.0 JSON, described below. |
 | `--flake <FLAKE>` | `.` | Flake to evaluate. |
 | `--override-input <INPUT> <URL>` | None | Override a flake input for the evaluation. Repeatable. |
 | `--no-cache` | Off | Evaluate from Nix instead of reading the [eval cache](/docs/reference/cli/eval-cache-behavior/). |
@@ -33,12 +33,32 @@ kix check <CLUSTER> [-o text|json|yaml|sarif] [--flake <FLAKE>]
 | --- | --- |
 | `eval` | `pass` with the number of manifests and of library warnings, or `fail` with the evaluation error. Evaluation runs the constructor validators, the cross-resource checks, and every error-severity scorecard rule, so a failure in any of them appears here. |
 | `scorecard` | The counts of error, warning, and info findings. `fail` when there is at least one error, `skip` when the cluster does not enable the scorecard. |
+| `sops` | How many SOPS files the build's Secrets read, and the counts of error and warning findings. `fail` when there is at least one error. The row is missing when no Secret has a SOPS file. See [SOPS files](#sops-files). |
 
 When `eval` fails, the `scorecard` step does not run, and the evaluation error
 is printed under the table.
 
 Text output lists the error and warning findings under the table, grouped by
 rule. Add `-v` to list the info findings too.
+
+## SOPS files
+
+`kix check` reads the SOPS file of each Secret made with `scope.mkSecret` and
+`source`. It does not decrypt the file and needs no key, because `sops` leaves
+the file's key names and its structure in clear text. It reads YAML and JSON
+files, picked by the file's extension as `sops` picks them, and skips other
+formats.
+
+| Finding | Severity | Meaning |
+| --- | --- | --- |
+| `[K6746]` | error | A top-level value is a map, a list, or `null`, so it cannot become a Secret key. `kix plan` and `kix deploy` refuse the same file. |
+| `[K3761]` | error | A YAML file holds more than one document. `sops` decrypts only the first, so `kix deploy` and `kix plan --bundle` refuse the file. |
+| `[K4586]` | error | A key listed in `keys` has no value in the manifest and is missing from the file, so the deployed Secret would lack it. |
+| Key not in `keys` | warning | The file has a top-level key that `keys` does not list. Kix writes it to the Secret anyway. |
+| Number | warning | A value was a number when the file was encrypted. `sops` stores the number and drops its spelling, so `007` reaches the Secret as `7`. Quote the value to keep it exact. |
+
+Each finding names the Secret as `namespace/Secret/name`, with rule
+`kix/sops-file`.
 
 ## Library warnings
 
@@ -80,7 +100,8 @@ OpenAPI schemas or check for deprecated API versions.
 With `-o sarif`, each scorecard finding becomes a SARIF result with its rule
 ID, level (`error`, `warning`, or `note`), message, and a logical location of
 the form `namespace/instance/resource`. Each library warning becomes a
-`warning` result with the rule ID `kix/library-warning`. A cluster with no
+`warning` result with the rule ID `kix/library-warning`, and each SOPS file
+finding becomes a result with the rule ID `kix/sops-file`. A cluster with no
 findings and no library warnings produces an empty run.
 
 An error-severity finding stops evaluation, so there is no report to convert.
