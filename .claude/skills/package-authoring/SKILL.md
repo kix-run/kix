@@ -214,11 +214,11 @@ is a finding from the upstream source, not a default.
    availability depends on the provider's says so in its header.
 
 Lib: levels and `pick` in `kix/lib/core/availability.nix:17, 59`; `resolve`
-caps at the package ceiling with a warning (`:187-256`); builder ceilings in
-`kix/lib/scope/builders.nix:390-471, 554-602` (`sealWorkload`, `workloadCeilingOf`); the plugin derives spread and
+caps at the package ceiling with a warning (`:187-260`); builder ceilings in
+`kix/lib/scope/builders.nix:390-472, 556-604` (`sealWorkload`, `workloadCeilingOf`); the plugin derives spread and
 PDB from `replicas > 1`, warns on a one-replica root workload at `node` and
 above, and throws on `replicas > 1` under an effective `none`
-(`kix/lib/plugins/availability/module.nix:253-274, 292-328`). `every-package-evaluates`
+(`kix/lib/plugins/availability/module.nix:257-279, 297-333`). `every-package-evaluates`
 runs each package's defaults at `none` and `zone`, so a level-dependent bug in
 the defaults fails there.
 
@@ -266,7 +266,7 @@ the defaults fails there.
   (keycloak's `KC_DB_URL_PROPERTIES`, plausible's `sslmode=require`).
 - A facade with no contract file (clickhouse-database) is held through
   `deps.<x>.assertions` on the `out` fields the consumer needs
-  (clickhouse-logs:104-115, plausible:236-282).
+  (clickhouse-logs:104-115, plausible:236-283).
 - Config the consumer injects (`deps.<x>.config`) is ignored by a
   `kix.mkImport` stand-in, so the consumer also asserts on the `out` field
   that reports the injected value (plausible checks `out.grants`).
@@ -432,6 +432,15 @@ stack trace (`docs/src/content/docs/reference/package-anatomy.mdx`,
 "Raising an error with `scope.fail`"). The database packages'
 `_passwordCheck` is the model (cnpg-database).
 
+A warning is a record with the same fields, returned from `warnings` or
+`deps.<arg>.warnings`, and it needs a name. Set `rule =
+"library.packageWarning";` on each one, and never return a bare string: the
+test `diagnostic-names-no-bare-string-warnings` fails a package that does
+(spegel:212-225). Kix prints the name before the message. A warning that a
+library helper returns, such as `scope.requireMetricsApi`, already has its
+own name. `kix/lib/rules/registry.nix` lists every name, and a `rule` it
+does not list stops the build.
+
 ### Jobs
 
 Kubernetes may run a Job's pod more than once on its own: it retries a
@@ -474,14 +483,14 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | `kix.contracts.secret.helpers.use`, read through the binding | metabase:178-183, 228, 283 |
 | `mergeEnv` defaults and owned groups | metabase:188-251 |
 | Discrete database variables through `keyRef`, owned `_FILE` twins | metabase:205-226 |
-| URL-shaped credential through `$(VAR)` | vaultwarden:183-187, 262-284 |
+| URL-shaped credential through `$(VAR)` | vaultwarden:188-192, 267-289 |
 | `mergeArgs`, owned flags stated once with their values | `cert-manager/controller.nix`:388-407 |
 | `mergeArgs`, refused flags from owned env groups | keycloak:404-429 |
 | `mergeArgs` with `defaults` that `extraArgs` can override | node-exporter:115-150; a default kept first, `victoria-metrics-operator/operator.nix`:303-317 |
 | `mergeArgs` with `parser = "go"`, `parser = "paerser"`, and `families` | loki:351; traefik:442, 506-509 |
 | `mergeArgs` with `parser = "component-base"` | descheduler:269-272 |
-| `mergeArgs` with a flag and its value as two words, written as a list item of `flags` | `clickhouse-logs/vector-agent.nix`:213-229; several values, spegel:304-306 |
-| `mergeArgs` on an attribute set of flags | victoria-metrics-agent:189-210 |
+| `mergeArgs` with a flag and its value as two words, written as a list item of `flags` | `clickhouse-logs/vector-agent.nix`:213-229; several values, spegel:306-308 |
+| `mergeArgs` on an attribute set of flags | victoria-metrics-agent:192-213 |
 | `argValues` to read what `extraArgs` gives a flag | external-dns:480; reloader:107-111 |
 | `mergeGuarded` on `settings` or `extraSpec` | tempo:494; cnpg-cluster:420, 567, 682 |
 | Migrations at start: Recreate, deadline from `startupSeconds`, probes | metabase:112-115, 271-275, 303-308 |
@@ -496,21 +505,21 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | `kix.monitor` with alerts | openbao:418-425; clickhouse:665-668 and `alerts.nix` |
 | `kix.alerts` over a PodMonitor | `cnpg-cluster/alerts.nix`:57 |
 | `kix.reconcileErrorsAlert` for an operator | cnpg-operator:936; victoria-metrics-operator:354 (`job` labels) |
-| `kix.healthCheck` with a script file | victoria-metrics-agent:363-380 |
+| `kix.healthCheck` with a script file | victoria-metrics-agent:366-383 |
 | Checksum annotations from `out.contentHash`, `enableServiceLinks = false` | metabase:277-290 |
 | Facade: consumer-namespace Secret, server-namespace Job | clickhouse-database:1-37; stackgres-database |
 | Facade resources in the server's namespace named with the consumer's namespace | clickhouse-database:351 (`serverSideName`) |
 | Job whose inputs can change: fixed name with no content hash, `scope.mkJob` (sets `kix.run/rerun` automatically), and `checksum/*` only for resources reached over the network or the Kubernetes API | stackgres-database:448-463; clickhouse-database:500-517, 571 |
-| Privileges injected into a facade, with the upstream file for each, and asserted on `out` | plausible:192-215, 236-282 |
-| Migrations in an init container sharing the server's env and mounts (`kix.withMountsOn [ "migrate" "plausible" ]`) | plausible:666-671, 739; optional init container sharing only a mount, vaultwarden:227, 356 |
+| Privileges injected into a facade, with the upstream file for each, and asserted on `out` | plausible:192-215, 236-283 |
+| Migrations in an init container sharing the server's env and mounts (`kix.withMountsOn [ "migrate" "plausible" ]`) | plausible:667-672, 740; optional init container sharing only a mount, vaultwarden:232, 361 |
 | One volume written by an init container and read by the main containers (two mount records, one `readOnly`) | n8n:532-543, 712-713 |
-| Literal credentials refused in `env` | plausible:357-380 |
+| Literal credentials refused in `env` | plausible:358-381 |
 | Config-derived egress (a port read from config) through `kix.operandPolicy` | cnpg-cluster:476-492, 761-778 |
-| A step after the migrations on one replica of a dependency: an init container running a sibling script from a ConfigMap, with a checksum annotation | plausible:562-615, 651-652, 743-752; `plausible/replicate.py` |
+| A step after the migrations on one replica of a dependency: an init container running a sibling script from a ConfigMap, with a checksum annotation | plausible:563-616, 652-653, 744-753; `plausible/replicate.py` |
 | One alias, two implementations, a contract file | `kix/contracts/experimental/clickhouse.nix`; clickhouse:115, clickhouse-cluster:98 |
 | Renamed dependency with `renamedFrom` | immich:209-212; `kix/contracts/stable/redis.nix` (`helpers.renamedFrom`) |
-| Credentials dependency accepting either a Secret or a cloud identity (`kix.cloudIdentity.use` and `credentials.bind`) | external-dns:176-183, 647-654; `providers.nix` (`cloud`) |
-| Cloud identity when one package owns the ServiceAccount and another chooses the cloud (`kix.cloudIdentity.useIdentity`, `ambientProblem`, `out.identityCloud`, `out.ambientCloud`) | `cert-manager/common.nix`:44-58, `cert-manager/controller.nix`:18, 256, cert-manager:405 (`useIdentity`, `out.identityCloud`); cluster-issuer:141-192, 362-383 (`ambientProblem` per solver without credential fields), 394-402 (`use` with `cloud = null` and `identityGoesTo`); `kix/lib/tests/units/cloud-identity.nix` (`holderPackage`, `callerPackage`, `storagePackage`, `databasePackage`); publishing `out.ambientCloud` from an upstream spec field: stackgres-object-storage:139-159, 347-369, 470; `useIdentity` and `annotationsFor` for an operator-created ServiceAccount, locked in `extraSpec`: stackgres-cluster:234-239, 321-353, 412-428 |
+| Credentials dependency accepting either a Secret or a cloud identity (`kix.cloudIdentity.use` and `credentials.bind`) | external-dns:176-183, 654-661; `providers.nix` (`cloud`) |
+| Cloud identity when one package owns the ServiceAccount and another chooses the cloud (`kix.cloudIdentity.useIdentity`, `ambientProblem`, `out.identityCloud`, `out.ambientCloud`) | `cert-manager/common.nix`:44-58, `cert-manager/controller.nix`:18, 256, cert-manager:405 (`useIdentity`, `out.identityCloud`); cluster-issuer:141-192, 362-383 (`ambientProblem` per solver without credential fields), 394-402 (`use` with `cloud = null` and `identityGoesTo`); `kix/lib/tests/units/cloud-identity.nix` (`holderPackage`, `callerPackage`, `storagePackage`, `databasePackage`); publishing `out.ambientCloud` from an upstream spec field: stackgres-object-storage:139-159, 347-369, 470; `useIdentity` and `annotationsFor` for an operator-created ServiceAccount, locked in `extraSpec`: stackgres-cluster:234-239, 323-355, 414-430 |
 | Cloud identity on a ServiceAccount created by an operator (`kix.cloudIdentity.annotationsFor`, written to the custom resource and locked against `extraSpec`) | cnpg-cluster:359-387, 637-644 |
 
 Always declare a cloud identity dependency on the package that owns the

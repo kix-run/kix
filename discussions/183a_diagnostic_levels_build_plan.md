@@ -1,6 +1,6 @@
 # 183a: Diagnostic levels, the build plan
 
-**Status:** Plan. Not started.
+**Status:** Plan. Step 1 is built (names and the registry). Steps 2 to 4 are not started.
 **Related:** `183_diagnostic_levels.md` (the design and its decisions).
 
 Four pull requests, in this order, all for 0.12. Each leaves `main` working and releasable. Steps 1 to 3 only add. **Step 4 is the one breaking change.**
@@ -74,16 +74,6 @@ Every step ends with the same three checks, called "the usual checks" below:
 **Tests:** the every-package check (`cargo test -p kix-cli --test commands_test -- --ignored flake_checks_evaluate_with_helm`) with the new unused-acceptance assertion.
 
 **Docs and skills:** the pattern table in `package-authoring` (line citations for one native example and one chart example).
-
-**Agent instructions pass.** Agents write and update most packages, so the sweep ends with a read of every instruction an agent follows when it does: the `package-authoring`, `package-review`, and `kix-migration` skills, and `.github/bump/brief.md`. Step 2 adds the reference text. This pass uses what the sweep taught and checks that each file answers these questions where an agent meets them:
-
-- When does a package accept a finding, and when does it fix the cause instead?
-- What does a good reason say? It states an upstream fact and names the version.
-- Where does the `accept` entry go, and how does the agent find the rule's name?
-- What does the agent do when an update makes an acceptance unused, or brings a new finding?
-- What does a reviewer refuse? An acceptance with no upstream fact, or one that hides a finding the package could fix.
-
-Done when a fresh agent, given only the `package-authoring` skill and a chart that trips a rule, writes a correct `accept` entry or fixes the cause, and `kix check` reports no unused acceptance.
 
 **Agent instructions pass.** Agents write and update most packages, so the sweep ends with a read of every instruction an agent follows when it does: the `package-authoring`, `package-review`, and `kix-migration` skills, and `.github/bump/brief.md`. Step 2 adds the reference text. This pass uses what the sweep taught and checks that each file answers these questions where an agent meets them:
 

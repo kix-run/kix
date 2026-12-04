@@ -711,6 +711,7 @@ A package can define top-level `warnings` and `assertions` functions. Both recei
 warnings =
   { config, deps, ... }:
   lib.optional (config.ingress.host != null && !(deps ? gateway) && !(deps ? ingressController)) {
+    rule = "library.packageWarning";
     message = "ingress.host is set, but neither gateway nor ingressController is present in the cluster.";
     option = "ingress.host";
   };
@@ -727,7 +728,7 @@ assertions =
   ];
 ```
 
-An assertion takes the same optional fields as `scope.fail` (below): `fix`, `id`, `object`, `option`, `dependency`, and `clusterOption`. A warning is a message, or an attribute set with `message` and the same optional fields. Kix adds the instance to each, so the message does not name it. Failed `assertions` stop evaluation, and Kix lists every failed assertion of the cluster at once. `warnings` do not stop evaluation. `kix check` lists them under its table, and every other command that evaluates a cluster or reads a bundle with `--bundle` prints them to stderr. Return warnings from `warnings` or `deps.<name>.warnings`; Kix hides `builtins.trace` and `lib.warn` output when evaluation succeeds. A field in the wrong form, such as an `id` that is not a change record id, stops evaluation in a warning as it does in an error.
+An assertion takes the same optional fields as `scope.fail` (below): `fix`, `id`, `object`, `option`, `dependency`, and `clusterOption`. A warning is a message, or an attribute set with `message` and the same optional fields. A warning also takes `rule`, the [name of the finding](/docs/reference/scorecard-and-rules/#names-of-findings), which Kix prints before the message. A warning that sets no `rule` takes `library.packageWarning`. The packages in the Kix repository always set it. Kix adds the instance to each, so the message does not name it. Failed `assertions` stop evaluation, and Kix lists every failed assertion of the cluster at once. `warnings` do not stop evaluation. `kix check` lists them under its table, and every other command that evaluates a cluster or reads a bundle with `--bundle` prints them to stderr. Return warnings from `warnings` or `deps.<name>.warnings`; Kix hides `builtins.trace` and `lib.warn` output when evaluation succeeds. A field in the wrong form, such as an `id` that is not a change record id or a `rule` that is not a known name, stops evaluation in a warning as it does in an error.
 
 ### Raising an error with `scope.fail`
 
@@ -751,6 +752,7 @@ _passwordCheck =
 | `message` | Yes | What is wrong. `scope.fail "text"` is short for `scope.fail { message = "text"; }`. |
 | `fix` | No | What to change. It may span several lines, such as a line to paste into the cluster definition. |
 | `id` | No | The change record id, such as `"K0001"`, when the error refuses something an upgrade removed. |
+| `rule` | No | The [name of the finding](/docs/reference/scorecard-and-rules/#names-of-findings), such as `"library.packageWarning"`. Kix prints it before the message. A package sets it on a warning and leaves it out of an error. |
 | `object` | No | The Kubernetes object at fault, as `{ kind = "Deployment"; name = "web"; }`, with an optional `namespace`. |
 | `option` | No | The option to change, as a path in the instance's `config`, such as `"tls.secretName"`. `kix pin set --option` takes the same form. |
 | `dependency` | No | The dependency to change, as its name in the instance's `deps`, such as `"database"`. |
@@ -774,10 +776,10 @@ Fix: Give the password as the dependency `password`.
 
 During package evaluation, Kix also gives structural warnings for common wiring mistakes, which `kix check` lists with the package's own warnings. Each names the resource in its `object` field:
 
-- **Orphaned resources**: A part defined in `build` is not reachable from `root.resource`, `root.requires`, or `root.postHooks`.
-- **Redundant `requires`**: A resource lists a dependency in `requires = [ ... ]` that is already tracked implicitly through `.out` string context in its manifest.
-- **Duplicate `requires`**: The same resource appears more than once in a `requires` list.
-- **Unordered `postHooks`**: A resource in `root.postHooks` does not depend (directly or through another resource) on `root.resource` or any entry in `root.requires`, so Kix can deploy it before the main resources are ready. Referencing a Secret or ConfigMap that `root.resource` also uses does not order the hook after `root.resource`. If a resource must finish before the instance is ready without waiting for `root.resource`, put it in `root.requires` instead.
+- **Orphaned resources** (`library.unreferencedResource`): A part defined in `build` is not reachable from `root.resource`, `root.requires`, or `root.postHooks`.
+- **Redundant `requires`** (`library.redundantRequires`): A resource lists a dependency in `requires = [ ... ]` that is already tracked implicitly through `.out` string context in its manifest.
+- **Duplicate `requires`** (`library.duplicateRequires`): The same resource appears more than once in a `requires` list.
+- **Unordered `postHooks`** (`library.postHookUnordered`): A resource in `root.postHooks` does not depend (directly or through another resource) on `root.resource` or any entry in `root.requires`, so Kix can deploy it before the main resources are ready. Referencing a Secret or ConfigMap that `root.resource` also uses does not order the hook after `root.resource`. If a resource must finish before the instance is ready without waiting for `root.resource`, put it in `root.requires` instead.
 
 ### `kix.checkPackageOptions` and `kix.packageOptionViolations`
 
