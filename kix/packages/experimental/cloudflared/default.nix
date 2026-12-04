@@ -39,14 +39,16 @@
 # derives no dependency or network policy from them. The metrics port
 # (2000) serves the probes; the package renders no ServiceMonitor.
 #
-# Upgrades: cloudflared keeps no state, so a pod on 2026.11.2 starts from
-# nothing that 2026.11.1 left, and each pod is replaced once. Both versions
-# take the same flags and the same token. Cloudflare publishes no rule on
-# which versions can upgrade to which. To go back, set `image.tag` and
-# `image.digest` to the older image, or deploy the previous version of this
-# package. Upstream publishes no range of supported Kubernetes versions, and
-# cloudflared does not call the Kubernetes API, so the package sets no
-# `meta.k8s`.
+# Upgrades: cloudflared keeps no state, so a pod on 2026.12.0 starts from
+# nothing that 2026.11.2 left, and each pod is replaced once. Both versions
+# take the same flags and the same token. From 2026.12.0, a connection the
+# edge rejects at the tunnel's connection limit stops instead of retrying,
+# and a connector whose connections have all stopped exits. Cloudflare
+# publishes no rule on which versions can upgrade to which. To go back, set
+# `image.tag` and `image.digest` to the older image, or deploy the previous
+# version of this package. Upstream publishes no range of supported
+# Kubernetes versions, and cloudflared does not call the Kubernetes API, so
+# the package sets no `meta.k8s`.
 
 {
   scope,
@@ -56,7 +58,7 @@
 }:
 
 let
-  release = "2026.11.2";
+  release = "2026.12.0";
   name = scope.instanceName;
 in
 {
@@ -72,7 +74,7 @@ in
     image = kix.options.image {
       repository = "docker.io/cloudflare/cloudflared";
       tag = release;
-      digest = "sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6";
+      digest = "sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254";
     };
     replicas = lib.mkOption {
       type = lib.types.int;
