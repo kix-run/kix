@@ -92,11 +92,11 @@ pub(crate) enum SecretError {
     /// A YAML SOPS file holds more than one document. `sops` encrypts each
     /// document on its own and decrypts only the first.
     #[error(
-        "[K3761] SOPS file {file} holds {count} YAML documents\n      \
-         Kix cannot build this Secret from the file; any existing Secret on the cluster is unchanged.\n\n      \
-         `sops` encrypts each YAML document separately and decrypts only the first one, so the Secret would lose the keys in the other documents. \
-         Put every key in one flat YAML map in a single document, encrypt the file again with `sops encrypt`, and run the command again \
-         (for a bundle, build a new one with `kix bundle <cluster>` first).",
+        "[K3761] SOPS file {file} contains {count} YAML documents\n      \
+         Kix cannot build this Secret from {file}; any existing Secret on the cluster is unchanged.\n\n      \
+         `sops` decrypts only the first YAML document, so keys in the remaining documents would be dropped. \
+         Combine all keys into one flat YAML map in a single document and re-encrypt {file} with `sops encrypt`, then run the command again \
+         (if deploying a bundle, build a new one with `kix bundle <cluster>` first).",
         file = sops_file_name(path)
     )]
     MultiDocument { path: String, count: usize },
@@ -928,9 +928,9 @@ fn compare_keys(manifest: &Value, file: &str, shape: &Cleartext) -> Vec<(bool, S
             found.push((
                 true,
                 format!(
-                    "[K4586] SOPS file {file} has no top-level {names}. The Secret lists {them} in `keys` on `scope.mkSecret` and gives no other value, \
-                     so the deployed Secret would lack {them}, and a pod that reads {them} would not start. \
-                     The file has {has}. Add the missing keys to the file with `sops edit`, or correct `keys`."
+                    "[K4586] SOPS file {file} is missing top-level {names} (declared in `keys` on `scope.mkSecret` with no inline value), \
+                     so the deployed Secret would lack {them}. \
+                     The file contains {has}. Add {them} to {file} with `sops edit`, or update `keys`."
                 ),
             ));
         }
@@ -945,8 +945,8 @@ fn compare_keys(manifest: &Value, file: &str, shape: &Cleartext) -> Vec<(bool, S
             found.push((
                 false,
                 format!(
-                    "SOPS file {file} has top-level {names}, which `keys` on `scope.mkSecret` does not list. \
-                     Kix writes {them} to the Secret anyway. Add {them} to `keys`, or remove {them} from the file with `sops edit`."
+                    "SOPS file {file} contains top-level {names} not listed in `keys` on `scope.mkSecret`. \
+                     Kix still writes {them} to the Secret on deploy. Add {them} to `keys`, or remove {them} from {file} with `sops edit`."
                 ),
             ));
         }
@@ -1717,7 +1717,7 @@ mod tests {
         assert!(missing.error);
         assert!(
             missing.message.starts_with(
-                "[K4586] SOPS file db.yaml has no top-level keys \"token\", \"mail\"."
+                "[K4586] SOPS file db.yaml is missing top-level keys \"token\", \"mail\""
             ),
             "{}",
             missing.message
@@ -1725,7 +1725,7 @@ mod tests {
         assert!(
             missing
                 .message
-                .contains("The file has keys \"extra\", \"password\", \"pasword\"."),
+                .contains("The file contains keys \"extra\", \"password\", \"pasword\"."),
             "{}",
             missing.message
         );
@@ -1733,7 +1733,7 @@ mod tests {
         assert!(
             extra
                 .message
-                .starts_with("SOPS file db.yaml has top-level keys \"extra\", \"pasword\", which"),
+                .starts_with("SOPS file db.yaml contains top-level keys \"extra\", \"pasword\""),
             "{}",
             extra.message
         );
@@ -1817,7 +1817,7 @@ mod tests {
         );
         assert!(
             two.message
-                .starts_with("[K3761] SOPS file multi.yaml holds 2 YAML documents"),
+                .starts_with("[K3761] SOPS file multi.yaml contains 2 YAML documents"),
             "{}",
             two.message
         );

@@ -349,6 +349,10 @@ fn sops_row(check: &kix::cluster::SopsCheck) -> Option<CheckResult> {
     if check.files == 0 && check.not_read == 0 {
         return None;
     }
+    let files = match check.files {
+        1 => "1 file".to_string(),
+        n => format!("{n} files"),
+    };
     let not_here = match check.not_read {
         0 => String::new(),
         n => format!(", {n} not on this machine"),
@@ -371,10 +375,7 @@ fn sops_row(check: &kix::cluster::SopsCheck) -> Option<CheckResult> {
     Some(CheckResult {
         tool: "sops".into(),
         result: if errors > 0 { "fail" } else { "pass" }.into(),
-        details: format!(
-            "{} file(s) checked without decrypting{not_here}, {errors} errors, {warnings} warnings",
-            check.files
-        ),
+        details: format!("{files} checked{not_here}, {errors} errors, {warnings} warnings"),
         findings,
         warnings: Vec::new(),
         not_read: Some(check.not_read),
@@ -587,10 +588,7 @@ mod sarif_tests {
         };
         let row = sops_row(&check).expect("row");
         assert_eq!(row.result, "fail");
-        assert_eq!(
-            row.details,
-            "2 file(s) checked without decrypting, 1 errors, 1 warnings"
-        );
+        assert_eq!(row.details, "2 files checked, 1 errors, 1 warnings");
         let response = CheckResponse {
             results: vec![row],
             verbose: false,
@@ -620,14 +618,14 @@ mod sarif_tests {
         assert_eq!(some.result, "pass");
         assert_eq!(
             some.details,
-            "3 file(s) checked without decrypting, 2 not on this machine, 0 errors, 0 warnings"
+            "3 files checked, 2 not on this machine, 0 errors, 0 warnings"
         );
         let json = serde_json::to_value(&some).unwrap();
         assert_eq!(json["not_read"], 2);
         let none = row(0, 4);
         assert_eq!(
             none.details,
-            "0 file(s) checked without decrypting, 4 not on this machine, 0 errors, 0 warnings"
+            "0 files checked, 4 not on this machine, 0 errors, 0 warnings"
         );
     }
 

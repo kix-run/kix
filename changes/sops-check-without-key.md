@@ -1,4 +1,4 @@
 +++
 kind = "added"
 +++
-`kix check` reads the SOPS file of each Secret without decrypting it, so it needs no key, and reports in a new `sops` row. The row also says how many SOPS files are not on this machine and were not checked (`not_read` in JSON). It fails on a file with a nested or empty value (`[K6746]`), which `kix plan` and `kix deploy` already refused. It warns about a top-level key in the file that `keys` on `scope.mkSecret` does not list. A local deploy now runs the shape check before `sops` asks for a key.
+`kix check` now checks each Secret's SOPS file without decrypting it and adds a `sops` row to its output. Because `sops` leaves key names and file structure in plain text, this check needs no decryption key. It fails on nested or empty values (`[K6746]`), multi-document YAML files (`[K3761]`), and declared keys missing from the file (`[K4586]`), and warns when the file has top-level keys not listed in `keys` on `scope.mkSecret`. Any SOPS files missing from the local machine are skipped and counted separately (`not_read` in JSON output). Local runs of `kix plan` and `kix deploy` also check file structure before `sops` asks for a decryption key.

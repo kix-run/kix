@@ -1,4 +1,4 @@
 +++
 kind = "changed"
 +++
-`kix plan`, `kix diff`, and the confirmation of `kix deploy --prune` mark each object that left the build and may hold data, such as a PersistentVolumeClaim or a database custom resource, with `(holds data)`, and the count line says how many there are. The JSON plan adds `holds_data` to each `prune` entry. Pruning still deletes these objects like any other.
+`kix plan`, `kix diff`, and `kix deploy --prune` now label removed objects that may hold data, such as PersistentVolumeClaims and database custom resources, with `(holds data)` and count them in the section header. JSON plan output sets `holds_data: true` on matching `prune` entries. `--prune` still deletes these objects like any other removed resource.

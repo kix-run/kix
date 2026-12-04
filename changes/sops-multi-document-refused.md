@@ -2,4 +2,4 @@
 kind = "error"
 id = "K3761"
 +++
-Kix refuses a YAML SOPS file that holds more than one document, in `kix check`, `kix plan`, `kix deploy`, and with a bundle. `sops` decrypts only the first document, so a local deploy used to write that document's keys and drop the rest without a warning, and a bundle refused the file with a wrong reason. Put every key in one flat YAML map in a single document and encrypt the file again.
+Combine multi-document YAML SOPS files into a single YAML document with one flat key-value map, then re-encrypt the file with `sops encrypt`. `kix check`, `kix plan`, `kix deploy`, and `--bundle` runs now reject YAML SOPS files that contain more than one document with `[K3761]`. Because `sops` decrypts only the first document, local deploys previously wrote only the first document's keys and dropped the rest without warning, while `--bundle` runs rejected the file as an unsupported format.
