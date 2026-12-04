@@ -161,6 +161,7 @@ let
   helpers = import ../caught.nix { inherit lib; };
   refusal =
     (helpers.caughtSentences ../../core/resource.nix { inherit lib; }).validateController
+      (helpers.caughtSentences ../../core/error.nix { inherit lib; }).fail
       "scope.mkCRD widgets"
       "example.test/Widget"
       {

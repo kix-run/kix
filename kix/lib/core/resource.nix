@@ -861,7 +861,7 @@ rec {
   # mkCRD/mkCRDRef force this at declaration time so malformed declarations
   # fail even when the package builds no custom resources of that kind.
   validateReadiness =
-    context: groupKind: readiness:
+    fail: context: groupKind: readiness:
     let
       extraKeys = [
         "failed"
@@ -1053,7 +1053,7 @@ rec {
   # `scope.mkCRD` and `scope.mkCRDRef` call it when the kind is declared, so
   # a wrong value fails even when no custom resource of the kind is built.
   validateCrRequires =
-    declaredBy: groupKind: crRequires:
+    fail: declaredBy: groupKind: crRequires:
     if builtins.isList crRequires then
       crRequires
     else
@@ -1144,7 +1144,7 @@ rec {
   # the kind is declared, so a wrong value fails even when no custom resource
   # of the kind is built.
   validateController =
-    declaredBy: groupKind: controller:
+    fail: declaredBy: groupKind: controller:
     let
       listed =
         if controller == null then
@@ -1230,7 +1230,7 @@ rec {
     let
       crKind = kind;
 
-      _validatedReadiness = validateReadiness "mkCRDBuilders" "${group}/${kind}" readiness;
+      _validatedReadiness = validateReadiness fail "mkCRDBuilders" "${group}/${kind}" readiness;
 
       _validatedHoldsData =
         if holdsData == null then
@@ -1248,7 +1248,7 @@ rec {
         else
           holdsData;
 
-      _validatedCrRequires = validateCrRequires declaredBy "${group}/${kind}" crRequires;
+      _validatedCrRequires = validateCrRequires fail declaredBy "${group}/${kind}" crRequires;
 
       # A CR can override the default version, normally the CRD's storage
       # version, with another served one. `consumer` is "ns/instance" when
@@ -1280,7 +1280,7 @@ rec {
         if args.readiness or null == null then
           _validatedReadiness
         else
-          validateReadiness (
+          validateReadiness fail (
             "${crKind} ${builtins.toJSON (args.name or null)}"
             + lib.optionalString (consumer != null) " in ${consumer}"
           ) "${group}/${kind}" args.readiness;
@@ -1452,10 +1452,10 @@ rec {
             message = "${who}: crdScope is ${builtins.toJSON crdScope}.";
             fix = "Use \"Namespaced\" or \"Cluster\", as the CustomResourceDefinition's spec.scope says.";
           };
-      _validatedReadiness = validateReadiness declaration "${group}/${kind}" readiness;
+      _validatedReadiness = validateReadiness failHere declaration "${group}/${kind}" readiness;
       _validatedBehavior =
         if factBehavior != null then
-          facts.validateBehavior declaration "${group}/${kind}" factBehavior
+          facts.validateBehavior failHere declaration "${group}/${kind}" factBehavior
         else
           null;
       crdName = "${plural}.${group}";
@@ -1472,8 +1472,8 @@ rec {
         else
           [ installedBy ];
 
-      _validatedCrRequires = validateCrRequires declaration "${group}/${kind}" crRequires;
-      _validatedControllers = validateController declaration "${group}/${kind}" controller;
+      _validatedCrRequires = validateCrRequires failHere declaration "${group}/${kind}" crRequires;
+      _validatedControllers = validateController failHere declaration "${group}/${kind}" controller;
       _validatedArguments = refuseUnknownCrdArguments {
         inherit site args;
         declares = "${group}/${kind}";

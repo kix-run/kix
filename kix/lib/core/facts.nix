@@ -64,7 +64,7 @@ rec {
   # the scrape objects the controller creates for the custom resource's own
   # pods, which the netpol scrape join reads.
   validateBehavior =
-    source: kindKey: entry:
+    fail: source: kindKey: entry:
     let
       endpoint =
         entry.endpoint

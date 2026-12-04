@@ -366,7 +366,7 @@ in
               null;
         in
         builtins.seq _shape (
-          builtins.seq (k8s.facts.validateBehavior "cluster.factBehavior" key
+          builtins.seq (k8s.facts.validateBehavior fail "cluster.factBehavior" key
             factBehaviorOverrides.${key}
           ) acc
         )

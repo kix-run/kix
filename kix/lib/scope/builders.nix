@@ -1064,17 +1064,22 @@ in
           crdScope = crdSpec.scope or "Namespaced";
           factBehavior =
             if attrs ? factBehavior && attrs.factBehavior != null then
-              k8s.facts.validateBehavior "mkCRD ${instanceName}" "${group}/${crKind}" attrs.factBehavior
+              k8s.facts.validateBehavior scopeObj.fail "mkCRD ${instanceName}" "${group}/${crKind}"
+                attrs.factBehavior
             else
               null;
           # Force validation below so malformed declarations fail while
           # evaluating the CRD-owning package, even if no CR is built.
-          readiness = k8s.validateReadiness "mkCRD ${instanceName}" "${group}/${crKind}" (
+          readiness = k8s.validateReadiness scopeObj.fail "mkCRD ${instanceName}" "${group}/${crKind}" (
             attrs.readiness or null
           );
           declaredBy = "scope.mkCRD ${plural}.${group} in ${namespaceName}/${instanceName}";
-          crRequires = k8s.validateCrRequires declaredBy "${group}/${crKind}" (attrs.crRequires or [ ]);
-          controllers = k8s.validateController declaredBy "${group}/${crKind}" (attrs.controller or null);
+          crRequires = k8s.validateCrRequires scopeObj.fail declaredBy "${group}/${crKind}" (
+            attrs.crRequires or [ ]
+          );
+          controllers = k8s.validateController scopeObj.fail declaredBy "${group}/${crKind}" (
+            attrs.controller or null
+          );
 
           unknownArguments = k8s.refuseUnknownCrdArguments {
             site = "scope.mkCRD";

@@ -1,5 +1,5 @@
 +++
 kind = "fixed"
-library = ["scope.mkCRDRef", "kix.mkImport"]
+library = ["scope.mkCRD", "scope.mkCRDRef", "kix.mkImport"]
 +++
-Validation errors on `scope.mkCRDRef` and `kix.mkImport` `crds` entries (such as a missing `version` or invalid `crdScope`) now set the error record's `instance` field instead of embedding `<namespace>/<instance>` inside the message string, so `kix check -o json` reports `instance` consistently with other build errors.
+Validation errors on `scope.mkCRD`, `scope.mkCRDRef`, and `kix.mkImport` `crds` entries now set the error record's `instance` field, so `kix check -o json` reports `instance` consistently with other build errors. This covers a missing `version`, an invalid `crdScope`, and malformed `readiness`, `crRequires`, `factBehavior`, or `controller` values.
