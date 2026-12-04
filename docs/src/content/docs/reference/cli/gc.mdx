@@ -59,8 +59,9 @@ kix gc <CLUSTER> [-y] [--dry-run] [--full-scan [--include unattributed,copies]] 
 | `--operator` | Activation records | Retired records; the operator deletes their resources |
 
 In the default mode and with `--full-scan`, `kix gc` marks each resource in
-the delete list that may hold data (such as a PersistentVolumeClaim or a
-database custom resource) with `(holds data)`.
+the delete list that holds data (such as a PersistentVolumeClaim or a
+database custom resource) with `(holds data)`. A custom resource whose kind
+does not say whether it holds data is marked `(may hold data: not declared)`.
 
 To load the active deployment's build, both the default mode and `--full-scan`
 first check this machine's cache from the last `kix deploy` or `kix rollback`.

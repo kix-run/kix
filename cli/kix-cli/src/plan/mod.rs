@@ -11,7 +11,7 @@ pub mod migrations;
 pub mod progress;
 pub mod render;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufReader, BufWriter};
 use std::path::Path;
 
@@ -19,6 +19,7 @@ use miette::miette;
 
 use kix::cluster::apply::{ChangeAction, RerunReason};
 use kix::cluster::inventory::SharedOrphan;
+use kix::cluster::migrate::DataHeld;
 use kix::cluster::scheduler::{DeployPlan, PrunePolicy};
 use kix::cluster::stream::NodeId;
 use kix::eval::store_graph::StoreGraph;
@@ -640,13 +641,13 @@ pub fn kept_orphans_cleanup(cluster: &str) -> String {
 /// when `verbose` is set, or when the run deletes them (`prune` is
 /// [`PrunePolicy::Delete`]), so a delete always names what it deletes.
 ///
-/// Each orphan in `holding_data` may hold data. Its line says so, and the
-/// count line says how many there are, so a reader sees which deletes may
-/// delete data.
+/// Each orphan in `holding_data` holds data or may hold data. Its line says
+/// which, and the count line says how many there are of each, so a reader
+/// sees which deletes may delete data.
 pub fn render_plan_orphans(
     orphans: &[ResourceId],
     markers: &HashSet<ResourceId>,
-    holding_data: &HashSet<ResourceId>,
+    holding_data: &HashMap<ResourceId, DataHeld>,
     fate: &str,
     prune: PrunePolicy,
     verbose: bool,
@@ -657,11 +658,26 @@ pub fn render_plan_orphans(
     let (marked, objects): (Vec<ResourceId>, Vec<ResourceId>) =
         prunable.into_iter().partition(|rid| markers.contains(rid));
     if !objects.is_empty() {
-        let with_data = objects.iter().filter(|r| holding_data.contains(r)).count();
-        let held = match with_data {
-            0 => String::new(),
-            1 => format!(" ({})", output::yellow("1 holds data")),
-            n => format!(" ({})", output::yellow(&format!("{n} hold data"))),
+        let data_of = |rid: &ResourceId| holding_data.get(rid).copied().unwrap_or(DataHeld::No);
+        let count = |held: DataHeld| objects.iter().filter(|r| data_of(r) == held).count();
+        let counts: Vec<String> = [
+            match count(DataHeld::Yes) {
+                0 => None,
+                1 => Some("1 holds data".to_string()),
+                n => Some(format!("{n} hold data")),
+            },
+            match count(DataHeld::NotDeclared) {
+                0 => None,
+                n => Some(format!("{n} may hold data")),
+            },
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let held = if counts.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", output::yellow(&counts.join(", ")))
         };
         let _ = writeln!(
             out,
@@ -669,7 +685,7 @@ pub fn render_plan_orphans(
             output::red(&objects.len().to_string())
         );
         for rid in &objects {
-            let note = holds_data_note(holding_data.contains(rid));
+            let note = holds_data_note(data_of(rid));
             let _ = writeln!(out, "    {} {}{note}", output::red("-"), rid.display_id());
         }
     }
@@ -694,13 +710,15 @@ pub fn render_plan_orphans(
 }
 
 /// Return the note that ends the line of an object a command deletes when
-/// the object may hold data, or an empty string. Every list of deletes
-/// marks such objects with it.
-pub fn holds_data_note(holds_data: bool) -> String {
-    if holds_data {
-        format!("  {}", output::yellow("(holds data)"))
-    } else {
-        String::new()
+/// the object holds data or may hold data, or an empty string. Every list
+/// of deletes marks such objects with it.
+pub fn holds_data_note(held: DataHeld) -> String {
+    match held {
+        DataHeld::No => String::new(),
+        DataHeld::Yes => format!("  {}", output::yellow("(holds data)")),
+        DataHeld::NotDeclared => {
+            format!("  {}", output::yellow("(may hold data: not declared)"))
+        }
     }
 }
 
@@ -1031,7 +1049,7 @@ mod render_tests {
         let text = render_plan_orphans(
             &orphans,
             &HashSet::new(),
-            &HashSet::new(),
+            &HashMap::new(),
             "to be deleted after the apply (`--prune`)",
             PrunePolicy::Delete,
             false,
@@ -1045,17 +1063,19 @@ mod render_tests {
         assert!(text.contains("! Namespace/gone"), "{text}");
     }
 
-    /// A prune marks each object that may hold data and counts them.
+    /// A prune marks each object that holds data, marks each custom resource
+    /// that does not say in other words, and counts both.
     #[test]
     fn plan_orphans_mark_the_objects_that_hold_data() {
         let pvc = ResourceId::new("", "PersistentVolumeClaim", "db", "data");
         let config = ResourceId::new("", "ConfigMap", "db", "settings");
-        let orphans = [config, pvc.clone()];
+        let rule = ResourceId::new("monitoring.coreos.com", "PrometheusRule", "db", "alerts");
+        let fate = "to be deleted after the apply (`--prune`)";
         let text = render_plan_orphans(
-            &orphans,
+            &[config.clone(), pvc.clone()],
             &HashSet::new(),
-            &HashSet::from([pvc]),
-            "to be deleted after the apply (`--prune`)",
+            &HashMap::from([(pvc.clone(), DataHeld::Yes)]),
+            fate,
             PrunePolicy::Delete,
             false,
         );
@@ -1064,6 +1084,23 @@ mod render_tests {
                 "2 object(s) left the build (1 holds data), to be deleted after the apply (`--prune`):\n    \
                  - ConfigMap/settings@db\n    \
                  - PersistentVolumeClaim/data@db  (holds data)\n"
+            ),
+            "{text}"
+        );
+        let text = render_plan_orphans(
+            &[config, pvc.clone(), rule.clone()],
+            &HashSet::new(),
+            &HashMap::from([(pvc, DataHeld::Yes), (rule, DataHeld::NotDeclared)]),
+            fate,
+            PrunePolicy::Delete,
+            false,
+        );
+        assert!(
+            text.contains(
+                "3 object(s) left the build (1 holds data, 1 may hold data), to be deleted after the apply (`--prune`):\n    \
+                 - ConfigMap/settings@db\n    \
+                 - PersistentVolumeClaim/data@db  (holds data)\n    \
+                 - PrometheusRule.monitoring.coreos.com/alerts@db  (may hold data: not declared)\n"
             ),
             "{text}"
         );
@@ -1088,7 +1125,7 @@ mod render_tests {
         let text = render_plan_orphans(
             &orphans,
             &markers,
-            &HashSet::new(),
+            &HashMap::new(),
             &fate,
             PrunePolicy::WarnOnly,
             false,
@@ -1109,7 +1146,7 @@ mod render_tests {
         let listed = render_plan_orphans(
             &orphans,
             &markers,
-            &HashSet::new(),
+            &HashMap::new(),
             &fate,
             PrunePolicy::WarnOnly,
             true,
@@ -1135,7 +1172,7 @@ mod render_tests {
         let text = render_plan_orphans(
             std::slice::from_ref(&marker),
             &markers,
-            &HashSet::new(),
+            &HashMap::new(),
             "to be deleted after the apply (`--prune`)",
             PrunePolicy::Delete,
             false,

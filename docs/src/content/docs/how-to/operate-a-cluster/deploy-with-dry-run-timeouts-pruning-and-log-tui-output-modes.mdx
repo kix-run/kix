@@ -109,10 +109,13 @@ PersistentVolumeClaims and database custom resources. Check the preview for
 `(holds data)` before confirming: in text output, `kix plan`, `kix diff`,
 `kix deploy`, and `kix rollback` mark each matching resource with
 `(holds data)` and show the count in the section header, and `kix gc` marks
-each matching resource in its delete list. JSON and YAML plan output sets
-`holds_data: true` on matching `prune` entries. Deploy progress lines, JSON
-deploy log events, and Markdown output (`-o markdown`) do not include the
-label.
+each matching resource in its delete list. A custom resource whose kind does
+not say whether it holds data, such as one a Helm chart renders, is marked
+`(may hold data: not declared)` and counted separately. JSON and YAML plan
+output sets `holds_data: true` on matching `prune` entries, and also
+`holds_data_not_declared: true` on the ones whose kind does not say. Deploy
+progress lines, JSON deploy log events, and Markdown output (`-o markdown`)
+do not include the label.
 
 Right before deleting an orphan, Kix reads it again to make sure no other Kix
 cluster deploys it. If something updates the object between that read and the
