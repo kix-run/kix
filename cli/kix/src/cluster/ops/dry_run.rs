@@ -222,7 +222,7 @@ impl ResourceIo for DryRun {
                 ..DeleteWait::default()
             }),
             Ok(Pruned::Gone | Pruned::NotServed) => PruneAnswer::Deleted(DeleteWait::default()),
-            Ok(Pruned::Kept(shared)) => PruneAnswer::KeptShared(shared.describe()),
+            Ok(Pruned::Kept(shared)) => PruneAnswer::KeptShared(shared.why()),
             Ok(Pruned::Changed(_)) => PruneAnswer::KeptChanged,
             // Skip recording an answer when the delete never reached the
             // apiserver. The engine reports the failed node with this error.
