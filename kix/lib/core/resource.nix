@@ -1,7 +1,7 @@
 { lib }:
 
 let
-  inherit (import ./error.nix { inherit lib; }) fail;
+  inherit (import ./error.nix { inherit lib; }) fail ownWarnings;
   kixAnnotations = import ./annotations.nix;
   kixKeys = kixAnnotations.keys;
 in
@@ -748,7 +748,7 @@ rec {
 
         # Warnings about this resource, which `eval/instance.nix` adds to the
         # instance's diagnostics. The scope's builders append their own.
-        _warnings = lib.optional (_undeclaredCrWarning != null) _undeclaredCrWarning;
+        _warnings = ownWarnings (lib.optional (_undeclaredCrWarning != null) _undeclaredCrWarning);
 
         out = mergedOut;
 

@@ -253,10 +253,8 @@ in
 
   warnings =
     { config, deps, ... }:
-    lib.optional (config.backups == null && deps ? sgObjectStorage) {
-      rule = "library.packageWarning";
-      message = "an sgObjectStorage instance resolved in ${ns} but backups is null, so this cluster takes no backups.";
-    };
+    lib.optional (config.backups == null && deps ? sgObjectStorage)
+      "an sgObjectStorage instance resolved in ${ns} but backups is null, so this cluster takes no backups.";
 
   deps.stackgresOperator.assertions = dep: [
     {

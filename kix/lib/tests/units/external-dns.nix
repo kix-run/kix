@@ -138,7 +138,7 @@ let
       config,
       enforcer ? null,
     }:
-    map (w: w.message) ((externalDns { inherit enforcer; }).warnings { config = ednsConfig config; });
+    (externalDns { inherit enforcer; }).warnings { config = ednsConfig config; };
 
   cloudflare =
     extra:

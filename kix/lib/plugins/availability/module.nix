@@ -13,7 +13,7 @@
 }:
 
 let
-  inherit (import ../../core/error.nix { inherit lib; }) fail;
+  inherit (import ../../core/error.nix { inherit lib; }) fail ownWarnings;
   inherit (import ../../core/util.nix { inherit lib; }) reasonSentence;
   avail = import ../../core/availability.nix { inherit lib; };
   labelSelector = import ../../core/label-selector.nix { inherit lib; };
@@ -336,12 +336,12 @@ in
         # The instance always forces `resources`, so the replica guard runs
         # in every build.
         resources = builtins.seq replicaGuard (map mkPdb (builtins.filter wantsPdb workloads));
-        warnings = ctx.availability.warnings ++ placedWarnings ++ shortfallWarnings;
+        warnings = ownWarnings (ctx.availability.warnings ++ placedWarnings ++ shortfallWarnings);
       };
 
     # Report uncertain substrate capabilities once per cluster.
     hooks.clusterProcessors.availability = _ctx: {
-      warnings =
+      warnings = ownWarnings (
         lib.optional (multiNode == null) {
           rule = "library.capabilityUnset";
           clusterOption = "cluster.capabilities.multiNode";
@@ -357,7 +357,8 @@ in
             "cluster.capabilities.availabilityZones is not set. Kix assumes \"node\" availability "
             + "and spreads pods across nodes (${hostKey}) without spreading across zones.";
           fix = "Set cluster.capabilities.availabilityZones to your zone names in the cluster definition, or to [ ] for a single zone.";
-        };
+        }
+      );
     };
   };
 }

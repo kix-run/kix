@@ -78,7 +78,7 @@ let
         lib.optionalString (
           registry.suggest registry.names text != null
         ) "${registry.suggest registry.names text} "
-      }Use a name that `kix/lib/rules/registry.nix` lists, such as `library.packageWarning` for a package's own warning."
+      }The scorecard reference in the Kix docs lists every name under \"Names of findings\"."
     else if
       builtins.elem field [
         "option"
@@ -230,7 +230,7 @@ rec {
   # package ? null; object ? null; option ? null; dependency ? null;
   # clusterOption ? null; }`, or a list of them to report several at once.
   # `id` is the change record id, such as "K0001". `rule` is the name of the
-  # finding, such as "references.serviceAccount". `object` is the Kubernetes
+  # finding, such as "validation.serviceAccountExists". `object` is the Kubernetes
   # object at fault, as `{ kind; name; namespace ? null; }`. The last three
   # name what to change.
   # `option` is a path in the instance's `config`, such as "tls.secretName".
@@ -307,20 +307,34 @@ rec {
   fromAssertion = instance: a: withInstance instance (removeAttrs a [ "assertion" ]);
 
   # Return warning `w` with `rule` set to `rule` unless it sets one. The
-  # code that takes warnings from a package or a hook calls this, so that a
-  # warning written without a name keeps working.
+  # code that takes warnings from a package or from a hook a cluster adds
+  # calls this, because their authors need not name a warning.
   named =
     rule: w:
-    {
-      inherit rule;
-    }
-    // (if builtins.isString w then { message = w; } else w);
+    let
+      r = if builtins.isString w then { message = w; } else w;
+    in
+    if builtins.isAttrs r && (r.rule or null) == null then r // { inherit rule; } else r;
+
+  # Return the library's own warnings `ws` unchanged. Each must set `rule`,
+  # so that no later default hides a warning the library forgot to name.
+  ownWarnings = map (
+    w:
+    if builtins.isAttrs w && (w.rule or null) != null then
+      w
+    else
+      fail {
+        message = "A warning of the Kix library sets no `rule`: ${
+          if builtins.isString w then w else w.message or "(no message)"
+        }";
+      }
+  );
 
   # Return warning `w` as a record. `w` takes the fields `kix.fail` takes,
-  # and must set `rule` to the name of the warning. `instance` is set unless
-  # `w` sets one, and may be null for a warning about the whole cluster. A
-  # field in the wrong form stops evaluation with the same error `kix.fail`
-  # gives for it.
+  # and must set `rule` to the name of the warning, in the `library` group.
+  # `instance` is set unless `w` sets one, and may be null for a warning
+  # about the whole cluster. A field in the wrong form stops evaluation with
+  # the same error `kix.fail` gives for it.
   warning = instance: warningFor { inherit instance; };
 
   # Return warning `w` as a record, with `instance` and `package` set unless
@@ -340,7 +354,15 @@ rec {
         e
         // {
           message = "A warning sets no `rule`, so Kix cannot name it: ${checked.record.message}";
-          fix = "Set `rule` on the warning to its name in `kix/lib/rules/registry.nix`.";
+          fix = "Set `rule` on the warning to a `library.*` name.";
+        }
+      )
+    else if checked.record ? rule && !(lib.hasPrefix "library." checked.record.rule) then
+      fail (
+        e
+        // {
+          message = "A warning sets `rule` to \"${checked.record.rule}\", which does not name a warning. A warning takes a `library.*` name: ${checked.record.message}";
+          fix = "Leave `rule` out, or set it to a `library.*` name. The scorecard reference in the Kix docs lists every name under \"Names of findings\".";
         }
       )
     else if checked.problems == [ ] then

@@ -276,7 +276,6 @@ in
           replicas = dep.out.replicas or null;
         in
         lib.optional (isReplicated replicas) {
-          rule = "library.packageWarning";
           message = "deps.clickhouseDatabase runs on ${replicas} ClickHouse replicas, which Plausible Community Edition does not officially support. Kix configured migrations to run on one replica and added the `replicate` init container to convert Plausible's tables into replicated tables (tested with Plausible v${release}).";
           fix = "Point deps.clickhouseDatabase at a single-replica ClickHouse server, or if you keep multiple replicas, test new Plausible versions before upgrading and upgrade only while all ClickHouse replicas are running.";
         };

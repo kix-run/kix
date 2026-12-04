@@ -276,7 +276,7 @@ A resource's `requires` and `root.requires` order different things. A resource's
 - **Duplicate requires:** same resource listed twice
 - **Orphaned resources:** defined in the package but unreachable from `root`
 
-A package's `warnings` function takes `{ config, self, deps, clusterConfig }` and returns a list of attribute sets with the fields of `scope.fail` (`message`, `fix`, `object`, `option`, `dependency`, `clusterOption`, `id`) and `rule`, the warning's name. Set `rule = "library.packageWarning";` on a package's own warning. Kix prints the name before the message, and gives that name to a warning written as a string or without `rule`. Return warnings from `warnings`; Kix hides `builtins.trace` and `lib.warn` output when the build succeeds.
+A package's `warnings` function takes `{ config, self, deps, clusterConfig }` and returns a list of strings or attribute sets with the fields of `scope.fail` (`message`, `fix`, `object`, `option`, `dependency`, `clusterOption`, `id`). Return warnings from `warnings`; Kix hides `builtins.trace` and `lib.warn` output when the build succeeds.
 
 Fix all warnings before committing.
 

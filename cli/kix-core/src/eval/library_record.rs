@@ -19,7 +19,7 @@ pub struct LibraryRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     /// The name of the finding, such as `library.noDnsInstance` or
-    /// `references.serviceAccount`. Every warning has one. An error has one
+    /// `validation.serviceAccountExists`. Every warning has one. An error has one
     /// when a named check raised it. Absent in a record from a Kix library
     /// older than 0.12.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -274,14 +274,14 @@ mod tests {
         );
         let error = warning(serde_json::json!({
             "id": "K1895",
-            "rule": "references.labelSelector",
+            "rule": "validation.validLabelSelector",
             "instance": "shop/db",
             "package": "postgres",
             "message": "m",
         }));
         assert_eq!(
             error.describe(""),
-            "[K1895] references.labelSelector: shop/db (postgres): m"
+            "[K1895] validation.validLabelSelector: shop/db (postgres): m"
         );
         let unnamed = warning(serde_json::json!({"instance": "shop/db", "message": "m"}));
         assert_eq!(unnamed.rule, None);

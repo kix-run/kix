@@ -14,20 +14,20 @@ Every step ends with the same three checks, called "the usual checks" below:
 ## Step 1. Names and the registry
 
 **Changes**
-- New `kix/lib/rules/registry.nix`: every name with its class (`policy` or `guard`) and built-in level. The 29 rules are read from `kix/lib/rules/*.nix`. The file adds the `library.*`, `references.*`, `podSecurity.*`, and `scorecard.unusedAcceptance` entries, and a table of old names.
+- New `kix/lib/rules/registry.nix`: every name with its class (`policy` or `guard`) and built-in level. The 29 rules are read from `kix/lib/rules/*.nix`. The file adds the `library.*`, `validation.*`, `podSecurity.*`, and `scorecard.unusedAcceptance` entries, and a table of old names.
 - `kix/lib/core/error.nix`: add `rule` to `fields`, with a `fieldProblem` case that refuses a name the registry lacks. `warningFor` requires `rule`.
-- Give a name to each warning: the sites in `kix/lib/meta.nix` (`constraintDiagnostics`), `kix/lib/eval/cluster.nix` (`windowWarnings`, `dnsWarnings`, hook warnings), `kix/lib/scope/`, `kix/lib/core/resource.nix`, and the 11 `warnings =` fields in packages. A package's own warning takes the name `library.packageWarning` unless it sets one.
-- `kix/lib/eval/validate.nix`: each of the 25 failures carries `rule = "references.<name>"`. `kix/lib/eval/pod-security.nix` the same with `podSecurity.level`.
+- Give a name to each warning: the sites in `kix/lib/meta.nix` (`constraintDiagnostics`), `kix/lib/eval/cluster.nix` (`windowWarnings`, `dnsWarnings`, hook warnings), `kix/lib/scope/`, `kix/lib/core/resource.nix`, and the library's hooks. A package writes no name: its own warning takes `library.packageWarning`, and a warning from a hook that a cluster adds takes `library.hookWarning`. A package may set another `library.*` name. The library's own code must set `rule`, and `ownWarnings` in `core/error.nix` fails a library warning that has none.
+- `kix/lib/eval/validate.nix`: each of the 26 failures carries `rule = "validation.<name>"`. `kix/lib/eval/pod-security.nix` the same with `podSecurity.level`.
 - `cli/kix-core/src/eval/library_record.rs`: `LibraryRecord` gains `rule`, and `describe` prints it before the message. Regenerate `cli/kix-cli/schema/`.
 - The `[K7580]` check in `kix/lib/eval/cluster.nix` (`scorecardOverrideAssertions`) stays as it is. Add the nearest known name to its `fix` text.
 
-**A user sees** a name before every warning and every reference-check failure. Nothing changes level.
+**A user sees** a name before every warning and every validation-check failure. Nothing changes level.
 
 **Change record:** `changed`, with `library` and `cli` fields. No id.
 
 **Tests**
-- New `kix/lib/tests/units/diagnostic-names.nix`: every registry name is unique; every rule in `kix.rules` is in the registry; a warning record without `rule` fails; each validation check's failure names a `references.*` entry (extend the cases in `kix/lib/tests/validate.nix`).
-- `kix/lib/tests/source-lines.nix` style scan: no `warnings = [` entry in `kix/packages` or `kix/lib` is a bare string.
+- New `kix/lib/tests/units/diagnostic-names.nix`: every registry name is unique; every rule in `kix.rules` is in the registry; a warning record without `rule` fails; each validation check's failure names a `validation.*` entry (extend the cases in `kix/lib/tests/validate.nix`).
+- A library warning without `rule` fails the build (`ownWarnings`), and tests raise the warnings whose name several sites share.
 - Rust: the `library_record.rs` tests read a record with and without `rule`.
 
 **Docs and skills:** `reference/validation-checks.mdx` (a name column beside the number), `reference/scorecard-and-rules.mdx` (the registry and the `library.*` list), `reference/package-anatomy.mdx` (a warning's `rule` field), `kix/lib/architecture.md`, and `package-authoring` and `package-review` (a warning needs a name).
@@ -114,7 +114,7 @@ Done when a fresh agent, given only the `package-authoring` skill and a chart th
 
 **Tests**
 - Replace the override cases in `kix/lib/tests/default.nix` (`t27*`) and `kix/lib/tests/units/netpol-standard.nix:855`, `immich.nix:378`.
-- New `kix/lib/tests/units/scorecard-levels.nix`: each row of the precedence order; a lower level without a reason fails; an explicit `error` fails the build under the default cap; two equal entries that disagree fail; an exception whose pattern matches no rule fails with `K7580`; a setting on a `references.*` name fails; `honorPackageAcceptances = false` returns an accepted finding to its level; a library warning set to `off` leaves `kix-warnings.json`; each old option fails with the new id.
+- New `kix/lib/tests/units/scorecard-levels.nix`: each row of the precedence order; a lower level without a reason fails; an explicit `error` fails the build under the default cap; two equal entries that disagree fail; an exception whose pattern matches no rule fails with `K7580`; a setting on a `validation.*` name fails; `honorPackageAcceptances = false` returns an accepted finding to its level; a library warning set to `off` leaves `kix-warnings.json`; each old option fails with the new id.
 
 **Docs and skills:** `reference/cluster-configuration.mdx`, `reference/scorecard-and-rules.mdx` (the override section), the how-to pages `override-scorecard-severity.mdx`, `disable-scorecard-rules.mdx`, and `fail-the-build-on-scorecard-findings.mdx`, the scorecard tutorial and the scorecard-levels concept page, `kix-migration` (line 850, the scorecard paragraph), `package-review`, `ROADMAP.md`. Then archive docs 183 and 183a as the skill says.
 

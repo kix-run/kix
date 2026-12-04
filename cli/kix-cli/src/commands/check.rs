@@ -23,8 +23,9 @@ pub(crate) struct CheckResult {
     /// Kix library's errors when the evaluation failed, which its details
     /// already show as text, or its warnings when it passed. Errors and
     /// warnings have the same fields, and a warning also has `severity`.
-    /// Each has `message`, and may have `id`, `instance`, `package`,
-    /// `object`, and `fix`. `object` is the Kubernetes object it is about,
+    /// Each has `message`, and may have `id`, `rule`, `instance`, `package`,
+    /// `object`, and `fix`. `rule` is the name of the finding, such as
+    /// `library.noDnsInstance`. `object` is the Kubernetes object it is about,
     /// with `kind`, `name`, and an optional `namespace`. It names what to
     /// change in one of three fields: `option` is a path in the instance's
     /// `config`, `dependency` is the name of one of the instance's `deps`,

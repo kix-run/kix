@@ -191,8 +191,6 @@ let
     (service ns "web" podLabels { })
   ];
 
-  inherit ((import ../core/error.nix { inherit lib; })) registry;
-
   # The names of the checks that fail on `ms`, one per failure.
   rulesOf =
     ms:
@@ -204,34 +202,33 @@ let
       }
     );
 
-  # Every failure on `ms` carries the name of a reference check in the
-  # registry of findings.
-  failuresAreNamed =
-    ms:
-    builtins.all (r: lib.hasPrefix "references." r && registry.entries ? ${r}) (rulesOf ms)
-    || throw "a failure names no reference check: ${builtins.toJSON (rulesOf ms)}";
-
-  # The one failure whose text contains `needle`, and nothing else.
+  # The one failure, which the check `name` raises and whose text contains
+  # `needle`, and nothing else.
   onlyFailure =
-    needle: ms:
+    name: needle: ms:
     let
       fs = failures ms;
     in
-    (builtins.length fs == 1 && lib.hasInfix needle (builtins.head fs) && failuresAreNamed ms)
-    || throw "expected exactly one failure containing '${needle}', got: ${builtins.toJSON fs}";
+    (
+      builtins.length fs == 1
+      && lib.hasInfix needle (builtins.head fs)
+      && rulesOf ms == [ "validation.${name}" ]
+    )
+    || throw "expected exactly one failure of ${name} containing '${needle}', got: ${builtins.toJSON (rulesOf ms)} ${builtins.toJSON fs}";
 
-  # Exactly one failure per needle, each containing its needle.
+  # Exactly one failure per needle, each containing its needle, raised by
+  # the checks `names`.
   failuresInclude =
-    needles: ms:
+    names: needles: ms:
     let
       fs = failures ms;
     in
     (
       builtins.length fs == builtins.length needles
       && builtins.all (n: builtins.any (lib.hasInfix n) fs) needles
-      && failuresAreNamed ms
+      && lib.sort (a: b: a < b) (rulesOf ms) == lib.sort (a: b: a < b) (map (n: "validation.${n}") names)
     )
-    || throw "expected failures containing ${builtins.toJSON needles}, got: ${builtins.toJSON fs}";
+    || throw "expected failures containing ${builtins.toJSON needles}, got: ${builtins.toJSON (rulesOf ms)} ${builtins.toJSON fs}";
 
   clean =
     ms:
@@ -469,31 +466,11 @@ in
 {
   v00-consistent-set-is-clean = clean (base "a");
 
-  v01-missing-serviceaccount = onlyFailure "sets serviceAccountName 'sa-typo'" (
-    base "a" ++ [ (deployment "a" "api" { spec.template.spec.serviceAccountName = "sa-typo"; }) ]
-  );
+  v01-missing-serviceaccount =
+    onlyFailure "serviceAccountExists" "sets serviceAccountName 'sa-typo'"
+      (base "a" ++ [ (deployment "a" "api" { spec.template.spec.serviceAccountName = "sa-typo"; }) ]);
 
-  # A failure carries the name of the check that raised it.
-  v01b-failure-names-its-check =
-    let
-      missingServiceAccount = rulesOf (
-        base "a" ++ [ (deployment "a" "api" { spec.template.spec.serviceAccountName = "sa-typo"; }) ]
-      );
-      duplicate = rulesOf (
-        base "a"
-        ++ [
-          (res "ConfigMap" "a" "same" { data.k = "1"; })
-          (res "ConfigMap" "a" "same" { data.k = "2"; })
-        ]
-      );
-    in
-    (
-      missingServiceAccount == [ "references.serviceAccount" ]
-      && duplicate == [ "references.duplicateResource" ]
-    )
-    || throw "check names: ${builtins.toJSON missingServiceAccount} ${builtins.toJSON duplicate}";
-
-  v02-rolebinding-to-missing-role = onlyFailure "references Role 'nope'" (
+  v02-rolebinding-to-missing-role = onlyFailure "roleRefExists" "references Role 'nope'" (
     base "a"
     ++ [
       (res "RoleBinding" "a" "rb" {
@@ -520,7 +497,7 @@ in
   );
 
   v03-configmap-volume-missing =
-    onlyFailure "mounts ConfigMap 'cfg-typo', which no resource in namespace"
+    onlyFailure "configMapVolumeExists" "mounts ConfigMap 'cfg-typo', which no resource in namespace"
       (
         base "a"
         ++ [
@@ -541,6 +518,7 @@ in
   # the checker must not guess. Check 18 also refuses the synthetic object.
   v03b-cluster-scoped-namesake-does-not-satisfy-namespaced-lookup =
     failuresInclude
+      [ "configMapVolumeExists" "namespaceSet" ]
       [
         "mounts ConfigMap 'shared', which no resource in namespace"
         "ConfigMap shared (v1) is a namespaced kind"
@@ -560,9 +538,9 @@ in
         ]
       );
 
-  v04-service-selector-matches-nothing = onlyFailure "matches no workload pod template" (
-    base "a" ++ [ (service "a" "lost" { app = "nope"; } { }) ]
-  );
+  v04-service-selector-matches-nothing =
+    onlyFailure "serviceSelectsPods" "matches no workload pod template"
+      (base "a" ++ [ (service "a" "lost" { app = "nope"; } { }) ]);
 
   # Regression: CronJob pods were invisible to checks 4, 12 and 13.
   v04b-service-may-select-cronjob-pods = clean (
@@ -594,7 +572,7 @@ in
 
   # The declaration is namespaced: the CR must be in the Service's namespace.
   v04d-operand-of-is-namespaced =
-    onlyFailure
+    onlyFailure "serviceSelectsPods"
       "sets ${kixKeys.operandOf}=monitoring.coreos.com/Prometheus/prom, but that resource is not in namespace"
       (
         base "a"
@@ -610,7 +588,7 @@ in
 
   # Keyed by group: a kind of the same name in another group does not count.
   v04e-operand-of-checks-the-group =
-    onlyFailure "sets ${kixKeys.operandOf}=other.example/Prometheus/prom"
+    onlyFailure "serviceSelectsPods" "sets ${kixKeys.operandOf}=other.example/Prometheus/prom"
       (
         base "a"
         ++ promCr "Prometheus" "prometheuses" "a" "prom"
@@ -623,31 +601,35 @@ in
       );
 
   # A declaration that is not group/Kind/name is reported as such.
-  v04g-operand-of-malformed = onlyFailure "which is not in the form <group>/<Kind>/<name>" (
-    base "a"
-    ++ [
-      (service "a" "prom-thanos" { operated = "yes"; } {
-        metadata.annotations.${kixKeys.operandOf} = "Prometheus/prom";
-        spec.ports = [ { port = 10901; } ];
-      })
-    ]
-  );
+  v04g-operand-of-malformed =
+    onlyFailure "serviceSelectsPods" "which is not in the form <group>/<Kind>/<name>"
+      (
+        base "a"
+        ++ [
+          (service "a" "prom-thanos" { operated = "yes"; } {
+            metadata.annotations.${kixKeys.operandOf} = "Prometheus/prom";
+            spec.ports = [ { port = 10901; } ];
+          })
+        ]
+      );
 
   # No declaration, no match: the plain message, and no kind is exempt by name.
-  v04f-no-kind-is-exempt-by-name = onlyFailure "matches no workload pod template" (
-    base "a"
-    ++ [
-      (res "VMCluster" "a" "vm" (
-        lib.recursiveUpdate { apiVersion = "operator.victoriametrics.com/v1beta1"; } (dependsOn [ vmCrd ])
-      ))
-      vmCrd
-      (service "a" "vm-select" { "app.kubernetes.io/name" = "vmselect"; } {
-        spec.ports = [ { port = 8481; } ];
-      })
-    ]
-  );
+  v04f-no-kind-is-exempt-by-name =
+    onlyFailure "serviceSelectsPods" "matches no workload pod template"
+      (
+        base "a"
+        ++ [
+          (res "VMCluster" "a" "vm" (
+            lib.recursiveUpdate { apiVersion = "operator.victoriametrics.com/v1beta1"; } (dependsOn [ vmCrd ])
+          ))
+          vmCrd
+          (service "a" "vm-select" { "app.kubernetes.io/name" = "vmselect"; } {
+            spec.ports = [ { port = 8481; } ];
+          })
+        ]
+      );
 
-  v05-hpa-target-missing = onlyFailure "targets Deployment 'ghost'" (
+  v05-hpa-target-missing = onlyFailure "autoscalerTargetExists" "targets Deployment 'ghost'" (
     base "a"
     ++ [
       (res "HorizontalPodAutoscaler" "a" "hpa" {
@@ -660,21 +642,43 @@ in
     ]
   );
 
-  v06-statefulset-needs-headless-service = onlyFailure "does not match any headless Service" (
+  v26-two-autoscalers-on-one-workload = onlyFailure "singleAutoscaler" "target the same workload" (
     base "a"
     ++ [
-      (res "StatefulSet" "a" "db" {
-        apiVersion = "apps/v1";
-        spec = {
-          serviceName = "web";
-          selector.matchLabels = podLabels;
-          template.metadata.labels = podLabels;
+      (res "HorizontalPodAutoscaler" "a" "one" {
+        apiVersion = "autoscaling/v2";
+        spec.scaleTargetRef = {
+          kind = "Deployment";
+          name = "web";
+        };
+      })
+      (res "HorizontalPodAutoscaler" "a" "two" {
+        apiVersion = "autoscaling/v2";
+        spec.scaleTargetRef = {
+          kind = "Deployment";
+          name = "web";
         };
       })
     ]
   );
 
-  v07-duplicate-identity = onlyFailure "Duplicate resource: ConfigMap/a/same." (
+  v06-statefulset-needs-headless-service =
+    onlyFailure "statefulSetServiceExists" "does not match any headless Service"
+      (
+        base "a"
+        ++ [
+          (res "StatefulSet" "a" "db" {
+            apiVersion = "apps/v1";
+            spec = {
+              serviceName = "web";
+              selector.matchLabels = podLabels;
+              template.metadata.labels = podLabels;
+            };
+          })
+        ]
+      );
+
+  v07-duplicate-identity = onlyFailure "uniqueResources" "Duplicate resource: ConfigMap/a/same." (
     base "a"
     ++ [
       (res "ConfigMap" "a" "same" { data.k = "1"; })
@@ -708,7 +712,7 @@ in
     )
     || throw "duplicate with owners: ${builtins.toJSON fs}";
 
-  v08-managed-by-label = onlyFailure "missing app.kubernetes.io/managed-by=kix" (
+  v08-managed-by-label = onlyFailure "hasManagedByLabel" "missing app.kubernetes.io/managed-by=kix" (
     base "a"
     ++ [
       {
@@ -722,11 +726,11 @@ in
     ]
   );
 
-  v09-selector-outside-template-labels = onlyFailure "does not match pod template labels" (
-    base "a" ++ [ (deployment "a" "api" { spec.selector.matchLabels.tier = "api"; }) ]
-  );
+  v09-selector-outside-template-labels =
+    onlyFailure "selectorMatchesTemplate" "does not match pod template labels"
+      (base "a" ++ [ (deployment "a" "api" { spec.selector.matchLabels.tier = "api"; }) ]);
 
-  v10-ingress-backend-missing = onlyFailure "routes to Service 'nowhere'" (
+  v10-ingress-backend-missing = onlyFailure "ingressBackendExists" "routes to Service 'nowhere'" (
     base "a"
     ++ [
       (res "Ingress" "a" "ing" {
@@ -745,7 +749,7 @@ in
     ]
   );
 
-  v11-namespace-missing = onlyFailure "Namespace 'b' is used by resources" (
+  v11-namespace-missing = onlyFailure "namespaceExists" "Namespace 'b' is used by resources" (
     base "a" ++ [ (res "ConfigMap" "b" "stray" { }) ]
   );
 
@@ -754,7 +758,7 @@ in
     base "a" ++ [ (res "ConfigMap" "_cluster" "probe" { }) ]
   );
 
-  v12-networkpolicy-selects-nothing = onlyFailure "podSelector" (
+  v12-networkpolicy-selects-nothing = onlyFailure "networkPolicySelectsPods" "podSelector" (
     base "a"
     ++ [
       (res "NetworkPolicy" "a" "np" {
@@ -782,19 +786,21 @@ in
 
   # A NetworkPolicy over operator-created pods names the custom resource
   # with `kix.run/operand-of`, as a PodDisruptionBudget does (check 14).
-  v12b-networkpolicy-operand-of-missing-cr = onlyFailure "is not in namespace 'a' in this build" (
-    base "a"
-    ++ [
-      (res "NetworkPolicy" "a" "am" {
-        apiVersion = "networking.k8s.io/v1";
-        metadata.annotations.${kixKeys.operandOf} = "monitoring.coreos.com/Alertmanager/am";
-        spec.podSelector.matchLabels."app.kubernetes.io/name" = "alertmanager";
-      })
-    ]
-  );
+  v12b-networkpolicy-operand-of-missing-cr =
+    onlyFailure "networkPolicySelectsPods" "is not in namespace 'a' in this build"
+      (
+        base "a"
+        ++ [
+          (res "NetworkPolicy" "a" "am" {
+            apiVersion = "networking.k8s.io/v1";
+            metadata.annotations.${kixKeys.operandOf} = "monitoring.coreos.com/Alertmanager/am";
+            spec.podSelector.matchLabels."app.kubernetes.io/name" = "alertmanager";
+          })
+        ]
+      );
 
   v12c-networkpolicy-operand-of-malformed =
-    onlyFailure "which is not in the form <group>/<Kind>/<name>"
+    onlyFailure "networkPolicySelectsPods" "which is not in the form <group>/<Kind>/<name>"
       (
         base "a"
         ++ [
@@ -837,7 +843,7 @@ in
   );
 
   v12e-networkpolicy-operand-of-missing-deployment =
-    onlyFailure
+    onlyFailure "networkPolicySelectsPods"
       "sets ${kixKeys.operandOf}=apps/Deployment/runner, but that resource is not in namespace 'a'"
       (
         base "a"
@@ -852,7 +858,7 @@ in
 
   # Without the annotation, the failure tells the author about it.
   v12f-networkpolicy-runtime-pods-hint =
-    onlyFailure
+    onlyFailure "networkPolicySelectsPods"
       "If an operator or controller creates these pods at runtime, set the ${kixKeys.operandOf} annotation"
       (
         base "a"
@@ -868,7 +874,7 @@ in
   # resource in the build, such as a ConfigMap, a Service, or the policy
   # itself, would let a selector with a typo pass.
   v12g-networkpolicy-operand-of-configmap =
-    onlyFailure
+    onlyFailure "networkPolicySelectsPods"
       "[K9077] NetworkPolicy a/jobs sets ${kixKeys.operandOf}=/ConfigMap/cfg, but ConfigMap in the core API group is not a custom resource or a built-in workload"
       (
         base "a"
@@ -883,7 +889,8 @@ in
       );
 
   v12h-networkpolicy-operand-of-service =
-    onlyFailure "sets ${kixKeys.operandOf}=/Service/web, but Service in the core API group"
+    onlyFailure "networkPolicySelectsPods"
+      "sets ${kixKeys.operandOf}=/Service/web, but Service in the core API group"
       (
         base "a"
         ++ [
@@ -896,7 +903,7 @@ in
       );
 
   v12i-networkpolicy-operand-of-itself =
-    onlyFailure
+    onlyFailure "networkPolicySelectsPods"
       "sets ${kixKeys.operandOf}=networking.k8s.io/NetworkPolicy/jobs, but NetworkPolicy in API group 'networking.k8s.io'"
       (
         base "a"
@@ -911,7 +918,8 @@ in
 
   # A workload kind counts only in its own API group.
   v12j-networkpolicy-operand-of-deployment-wrong-group =
-    onlyFailure "sets ${kixKeys.operandOf}=/Deployment/web, but Deployment in the core API group"
+    onlyFailure "networkPolicySelectsPods"
+      "sets ${kixKeys.operandOf}=/Deployment/web, but Deployment in the core API group"
       (
         base "a"
         ++ [
@@ -925,7 +933,8 @@ in
 
   # Checks 4 and 14 share the kind rule.
   v04h-service-operand-of-configmap =
-    onlyFailure "[K9077] Service a/jobs sets ${kixKeys.operandOf}=/ConfigMap/cfg, but ConfigMap"
+    onlyFailure "serviceSelectsPods"
+      "[K9077] Service a/jobs sets ${kixKeys.operandOf}=/ConfigMap/cfg, but ConfigMap"
       (
         base "a"
         ++ [
@@ -943,7 +952,7 @@ in
       );
 
   v14e-pdb-operand-of-configmap =
-    onlyFailure
+    onlyFailure "disruptionBudgetSelectsPods"
       "[K9077] PodDisruptionBudget a/jobs sets ${kixKeys.operandOf}=/ConfigMap/cfg, but ConfigMap"
       (
         base "a"
@@ -965,7 +974,7 @@ in
   );
 
   v14f-pdb-runtime-pods-hint =
-    onlyFailure
+    onlyFailure "disruptionBudgetSelectsPods"
       "If an operator or controller creates these pods at runtime, set the ${kixKeys.operandOf} annotation"
       (
         base "a"
@@ -974,7 +983,7 @@ in
         ]
       );
 
-  v13-named-targetport-missing = onlyFailure "targetPort 'grpc'" (
+  v13-named-targetport-missing = onlyFailure "servicePortNameExists" "targetPort 'grpc'" (
     base "a"
     ++ [
       (service "a" "web-grpc" podLabels {
@@ -990,7 +999,7 @@ in
 
   # A selector reaches pods in its own namespace only.
   v04h-service-cannot-select-pods-in-another-namespace =
-    onlyFailure "matches no workload pod template"
+    onlyFailure "serviceSelectsPods" "matches no workload pod template"
       (
         base "a"
         ++ [
@@ -999,21 +1008,23 @@ in
         ]
       );
 
-  v12b-networkpolicy-cannot-select-pods-in-another-namespace = onlyFailure "podSelector" (
-    base "a"
-    ++ [
-      (namespace "b")
-      (res "NetworkPolicy" "b" "np" {
-        apiVersion = "networking.k8s.io/v1";
-        spec.podSelector.matchLabels = podLabels;
-      })
-    ]
-  );
+  v12b-networkpolicy-cannot-select-pods-in-another-namespace =
+    onlyFailure "networkPolicySelectsPods" "podSelector"
+      (
+        base "a"
+        ++ [
+          (namespace "b")
+          (res "NetworkPolicy" "b" "np" {
+            apiVersion = "networking.k8s.io/v1";
+            spec.podSelector.matchLabels = podLabels;
+          })
+        ]
+      );
 
   # --- 14. PodDisruptionBudget selectors ---
 
   v14c-pdb-cannot-select-pods-in-another-namespace =
-    onlyFailure "PodDisruptionBudget b/pdb selector"
+    onlyFailure "disruptionBudgetSelectsPods" "PodDisruptionBudget b/pdb selector"
       (
         base "a"
         ++ [
@@ -1022,12 +1033,12 @@ in
         ]
       );
 
-  v14-pdb-selects-nothing = onlyFailure "PodDisruptionBudget a/lost selector" (
-    base "a" ++ [ (pdb "a" "lost" { app = "nope"; } { }) ]
-  );
+  v14-pdb-selects-nothing =
+    onlyFailure "disruptionBudgetSelectsPods" "PodDisruptionBudget a/lost selector"
+      (base "a" ++ [ (pdb "a" "lost" { app = "nope"; } { }) ]);
 
   v14b-pdb-operand-of-missing-cr =
-    onlyFailure
+    onlyFailure "disruptionBudgetSelectsPods"
       "sets ${kixKeys.operandOf}=monitoring.coreos.com/Alertmanager/am, but that resource is not in namespace 'a'"
       (
         base "a"
@@ -1058,25 +1069,27 @@ in
     ]
   );
 
-  v14d-pdb-matchexpressions-selects-nothing = onlyFailure "PodDisruptionBudget a/expr selector" (
-    base "a"
-    ++ [
-      (pdb "a" "expr" { } {
-        spec.selector = {
-          matchExpressions = [
-            {
-              key = "app";
-              operator = "NotIn";
-              values = [ "web" ];
-            }
-          ];
-        };
-      })
-    ]
-  );
+  v14d-pdb-matchexpressions-selects-nothing =
+    onlyFailure "disruptionBudgetSelectsPods" "PodDisruptionBudget a/expr selector"
+      (
+        base "a"
+        ++ [
+          (pdb "a" "expr" { } {
+            spec.selector = {
+              matchExpressions = [
+                {
+                  key = "app";
+                  operator = "NotIn";
+                  values = [ "web" ];
+                }
+              ];
+            };
+          })
+        ]
+      );
 
   v25-selector-operator-is-not-valid =
-    onlyFailure
+    onlyFailure "validLabelSelector"
       "PodDisruptionBudget a/bad has an invalid label selector in spec.selector, so Kix stopped the build: the matchExpressions entry for key 'app' sets operator 'Equals'"
       (
         base "a"
@@ -1093,23 +1106,25 @@ in
         ]
       );
 
-  v12c-networkpolicy-matchexpressions-selects-nothing = onlyFailure "NetworkPolicy a/np podSelector" (
-    base "a"
-    ++ [
-      (res "NetworkPolicy" "a" "np" {
-        apiVersion = "networking.k8s.io/v1";
-        spec.podSelector.matchExpressions = [
-          {
-            key = "app";
-            operator = "DoesNotExist";
-          }
-        ];
-      })
-    ]
-  );
+  v12c-networkpolicy-matchexpressions-selects-nothing =
+    onlyFailure "networkPolicySelectsPods" "NetworkPolicy a/np podSelector"
+      (
+        base "a"
+        ++ [
+          (res "NetworkPolicy" "a" "np" {
+            apiVersion = "networking.k8s.io/v1";
+            spec.podSelector.matchExpressions = [
+              {
+                key = "app";
+                operator = "DoesNotExist";
+              }
+            ];
+          })
+        ]
+      );
 
   v09b-selector-expression-outside-template-labels =
-    onlyFailure "does not match pod template labels"
+    onlyFailure "selectorMatchesTemplate" "does not match pod template labels"
       (
         base "a"
         ++ [
@@ -1249,7 +1264,7 @@ in
 
   # A cluster-scoped CR (no namespace) cannot be the operand source of a namespaced Service.
   p04d-cluster-scoped-cr-does-not-exempt =
-    onlyFailure
+    onlyFailure "serviceSelectsPods"
       "sets ${kixKeys.operandOf}=monitoring.coreos.com/Prometheus/prom, but that resource is not in namespace"
       (
         base "a"
@@ -1320,15 +1335,17 @@ in
     ]
   );
 
-  p10b-ingress-default-backend-missing = onlyFailure "routes to Service 'gone'" (
-    base "a"
-    ++ [
-      (res "Ingress" "a" "ing" {
-        apiVersion = "networking.k8s.io/v1";
-        spec.defaultBackend.service.name = "gone";
-      })
-    ]
-  );
+  p10b-ingress-default-backend-missing =
+    onlyFailure "ingressBackendExists" "routes to Service 'gone'"
+      (
+        base "a"
+        ++ [
+          (res "Ingress" "a" "ing" {
+            apiVersion = "networking.k8s.io/v1";
+            spec.defaultBackend.service.name = "gone";
+          })
+        ]
+      );
 
   p12-networkpolicy-selects-a-workload = clean (
     base "a"
@@ -1414,7 +1431,7 @@ in
     ]
   );
 
-  e03b-ref-pod-selector-is-namespaced = onlyFailure "Service b/pg-rw" (
+  e03b-ref-pod-selector-is-namespaced = onlyFailure "serviceSelectsPods" "Service b/pg-rw" (
     base "a"
     ++ base "b"
     ++ [
@@ -1452,7 +1469,7 @@ in
   );
 
   # The marker is namespaced: a ref in another namespace does not count.
-  e02b-import-marker-is-namespaced = onlyFailure "routes to Service 'db'" (
+  e02b-import-marker-is-namespaced = onlyFailure "ingressBackendExists" "routes to Service 'db'" (
     base "a"
     ++ base "b"
     ++ [
@@ -1473,9 +1490,9 @@ in
 
   # --- 15. Job pods are not Service endpoints ---
 
-  v15-job-pods-selected-by-service = onlyFailure "would route traffic to the Job pod" (
-    base "a" ++ [ (job "a" "hook" podLabels) ]
-  );
+  v15-job-pods-selected-by-service =
+    onlyFailure "noServiceSelectsJob" "would route traffic to the Job pod"
+      (base "a" ++ [ (job "a" "hook" podLabels) ]);
 
   # Distinct labels, or a Service in another namespace, are fine.
   v15b-job-pods-with-own-labels = clean (
@@ -1497,25 +1514,29 @@ in
 
   # --- 16. kix.run/rerun is for Jobs ---
 
-  v16-rerun-on-a-deployment-is-refused = onlyFailure "the rerun rule applies to Jobs only" (
-    base "a"
-    ++ [
-      (deployment "a" "worker" {
-        metadata.annotations.${kixKeys.rerun} = "on-change";
-        spec.selector.matchLabels.app = "worker";
-        spec.template.metadata.labels.app = "worker";
-      })
-    ]
-  );
+  v16-rerun-on-a-deployment-is-refused =
+    onlyFailure "validRerunAnnotation" "the rerun rule applies to Jobs only"
+      (
+        base "a"
+        ++ [
+          (deployment "a" "worker" {
+            metadata.annotations.${kixKeys.rerun} = "on-change";
+            spec.selector.matchLabels.app = "worker";
+            spec.template.metadata.labels.app = "worker";
+          })
+        ]
+      );
 
-  v16c-rerun-with-another-value-is-refused = onlyFailure "the supported value" (
-    base "a"
-    ++ [
-      (lib.recursiveUpdate (job "a" "probe" { app = "probe"; }) {
-        metadata.annotations.${kixKeys.rerun} = "always";
-      })
-    ]
-  );
+  v16c-rerun-with-another-value-is-refused =
+    onlyFailure "validRerunAnnotation" "the supported value"
+      (
+        base "a"
+        ++ [
+          (lib.recursiveUpdate (job "a" "probe" { app = "probe"; }) {
+            metadata.annotations.${kixKeys.rerun} = "always";
+          })
+        ]
+      );
 
   v16b-rerun-on-a-job-is-fine = clean (
     base "a"
@@ -1528,7 +1549,7 @@ in
 
   # --- 17. priorityClassName references ---
 
-  v17a-priority-class-missing = onlyFailure "sets priorityClassName 'nope'" (
+  v17a-priority-class-missing = onlyFailure "priorityClassExists" "sets priorityClassName 'nope'" (
     base "a"
     ++ [
       (deployment "a" "prio" { spec.template.spec.priorityClassName = "nope"; })
@@ -1554,7 +1575,8 @@ in
   );
 
   v18a-namespaced-builtin-without-namespace =
-    onlyFailure "ConfigMap shared (v1) is a namespaced kind but has no metadata.namespace"
+    onlyFailure "namespaceSet"
+      "ConfigMap shared (v1) is a namespaced kind but has no metadata.namespace"
       (base "a" ++ [ (res "ConfigMap" null "shared" { }) ]);
 
   # The group decides: a custom kind named like a built-in is not refused
@@ -1572,7 +1594,7 @@ in
   );
 
   v18c-namespaced-custom-kind-without-namespace =
-    onlyFailure "Widget w (example.com/v1) is a namespaced kind"
+    onlyFailure "namespaceSet" "Widget w (example.com/v1) is a namespaced kind"
       (
         base "a"
         ++ [
@@ -1717,7 +1739,7 @@ in
   # --- 24. Jobs do not delete themselves ---
 
   v24-job-with-ttl-is-refused =
-    onlyFailure
+    onlyFailure "noJobTtl"
       "Job a/once sets ttlSecondsAfterFinished, so Kubernetes would delete it after it finishes and Kix would run it again on the next deploy. Remove ttlSecondsAfterFinished. Kix deletes the Job when a later build no longer contains it."
       (
         base "a"

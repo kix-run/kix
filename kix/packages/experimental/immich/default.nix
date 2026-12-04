@@ -216,20 +216,13 @@ in
       let
         bytes = kix.parseQuantity "memory" (dep.out.size or "0");
       in
-      lib.optional (bytes != null && bytes < 50 * 1024 * 1024 * 1024) {
-        rule = "library.packageWarning";
-        message = "library storage is ${dep.out.size or "unknown"}; recommended minimum is 50Gi for photo libraries";
-      };
+      lib.optional (bytes != null && bytes < 50 * 1024 * 1024 * 1024)
+        "library storage is ${dep.out.size or "unknown"}; recommended minimum is 50Gi for photo libraries";
   };
 
   # Printed on the build that passes too, as the reminder to undo the
   # override afterwards.
-  warnings =
-    { config, ... }:
-    lib.optional config.initChownData {
-      rule = "library.packageWarning";
-      message = chownHint;
-    };
+  warnings = { config, ... }: lib.optional config.initChownData chownHint;
 
   options = {
     image = kix.options.image {

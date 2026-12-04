@@ -1125,37 +1125,37 @@ rec {
           f:
           (if builtins.isString f then { message = f; } else f)
           // {
-            rule = "references.${check}";
+            rule = "validation.${check}";
           }
         );
 
       allFailures =
-        named "serviceAccount" saFailures
-        ++ named "roleRef" roleRefFailures
-        ++ named "configMapVolume" volumeRefFailures
-        ++ named "serviceSelector" serviceFailures
-        ++ named "autoscalerTarget" hpaFailures
+        named "serviceAccountExists" saFailures
+        ++ named "roleRefExists" roleRefFailures
+        ++ named "configMapVolumeExists" volumeRefFailures
+        ++ named "serviceSelectsPods" serviceFailures
+        ++ named "autoscalerTargetExists" hpaFailures
         ++ named "singleAutoscaler" autoscalerFailures
-        ++ named "statefulSetService" serviceNameFailures
-        ++ named "duplicateResource" duplicateFailures
-        ++ named "managedByLabel" managedByFailures
+        ++ named "statefulSetServiceExists" serviceNameFailures
+        ++ named "uniqueResources" duplicateFailures
+        ++ named "hasManagedByLabel" managedByFailures
         ++ named "selectorMatchesTemplate" selectorConsistencyFailures
-        ++ named "ingressBackend" ingressFailures
-        ++ named "namespace" uniqueNamespaceFailures
-        ++ named "networkPolicySelector" networkPolicyFailures
-        ++ named "servicePortName" portNameFailures
-        ++ named "disruptionBudgetSelector" pdbFailures
-        ++ named "jobServiceEndpoint" jobEndpointFailures
-        ++ named "rerunAnnotation" rerunFailures
-        ++ named "priorityClass" priorityClassFailures
-        ++ named "namespacedKind" missingNamespaceFailures
-        ++ named "persistentVolumeClaim" claimFailures
-        ++ named "storageClass" storageClassFailures
-        ++ named "customResourceDefinition" customResourceFailures
-        ++ named "namedKey" keyFailures
-        ++ named "singleDefault" defaultFailures
-        ++ named "jobTtl" jobTtlFailures
-        ++ named "labelSelector" selectorProblemFailures;
+        ++ named "ingressBackendExists" ingressFailures
+        ++ named "namespaceExists" uniqueNamespaceFailures
+        ++ named "networkPolicySelectsPods" networkPolicyFailures
+        ++ named "servicePortNameExists" portNameFailures
+        ++ named "disruptionBudgetSelectsPods" pdbFailures
+        ++ named "noServiceSelectsJob" jobEndpointFailures
+        ++ named "validRerunAnnotation" rerunFailures
+        ++ named "priorityClassExists" priorityClassFailures
+        ++ named "namespaceSet" missingNamespaceFailures
+        ++ named "persistentVolumeClaimExists" claimFailures
+        ++ named "storageClassExists" storageClassFailures
+        ++ named "customResourceHasDefinition" customResourceFailures
+        ++ named "namedKeyExists" keyFailures
+        ++ named "singleDefaultClass" defaultFailures
+        ++ named "noJobTtl" jobTtlFailures
+        ++ named "validLabelSelector" selectorProblemFailures;
     in
     allFailures;
 }

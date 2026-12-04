@@ -314,13 +314,13 @@ Defined in `kix.rules.architecture` (`kix/lib/rules/architecture.nix`). These ru
 
 ## Names of findings
 
-Every finding Kix reports has a dotted name, and one registry lists them all (`kix/lib/rules/registry.nix`). Each name has a class and a built-in level. A `policy` finding is about an object that works. A `guard` finding is about an object that Kubernetes would reject or that would do nothing, so its level is always `error`.
+Every finding Kix reports has a dotted name, and the tables on this page and on the [validation checks](/docs/reference/validation-checks/) page list them all. Each name has a class and a built-in level. A `policy` finding is about an object that works. A `guard` finding is about an object that Kubernetes would reject or that would do nothing, so its level is always `error`.
 
 | Group | What it names | Class |
 | --- | --- | --- |
 | `security.*`, `reliability.*`, `governance.*`, `architecture.*` | The built-in scorecard rules above | `policy` |
 | `library.*` | The Kix library's warnings, listed below | `policy` |
-| `references.*` | The [validation checks](/docs/reference/validation-checks/) | `guard` |
+| `validation.*` | The [validation checks](/docs/reference/validation-checks/) | `guard` |
 | `podSecurity.level` | A workload that breaks the Pod Security level its namespace enforces | `guard` |
 
 Kix prints the name before the message of a warning or a failed check. For example:
@@ -340,8 +340,8 @@ Every library warning has the level `warning`. The build continues.
 
 | Name | Raised when |
 | --- | --- |
-| `library.packageWarning` | A package returned a warning that sets no name of its own. |
-| `library.hookWarning` | A hook returned a warning that sets no name of its own. |
+| `library.packageWarning` | A package returned a warning of its own. |
+| `library.hookWarning` | A hook that the cluster definition adds returned a warning. |
 | `library.versionCheckSkipped` | Kix skipped a version check because one side reports no usable version. |
 | `library.k8sVersionOutsideSupported` | The cluster's Kubernetes version is outside the range the package's upstream project supports. |
 | `library.k8sVersionOutsideWindow` | The cluster's Kubernetes version is outside the range this version of Kix supports. |

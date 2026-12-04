@@ -2,7 +2,7 @@
 { lib }:
 
 let
-  inherit (import ../core/error.nix { inherit lib; }) fail;
+  inherit (import ../core/error.nix { inherit lib; }) fail ownWarnings;
   kixAnnotations = import ../core/annotations.nix;
   kixKeys = kixAnnotations.keys;
   gatewayContract = (import ../../contracts { inherit lib; }).gateway;
@@ -740,11 +740,13 @@ rec {
         // {
           _warnings =
             (route._warnings or [ ])
-            ++ info.warnings
-            ++ extraHostWarnings
-            ++ controllerEdgeWarnings
-            ++ selectorlessWarnings
-            ++ acmeUnknownWarnings;
+            ++ ownWarnings (
+              info.warnings
+              ++ extraHostWarnings
+              ++ controllerEdgeWarnings
+              ++ selectorlessWarnings
+              ++ acmeUnknownWarnings
+            );
         };
 
       # Resolve the backend pod ports corresponding to the routed Service port.

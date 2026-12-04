@@ -60,7 +60,9 @@ in
     || throw "an unknown rule passed";
 
   # The fix names the rule that replaced a removed one, and the nearest
-  # name to a misspelt one, among the cluster's own rules too.
+  # name to a misspelt one, among the cluster's own rules too. For a rule
+  # that became a library warning, it says that this setting cannot change
+  # the warning.
   scorecard-overrides-refusal-suggests-a-name =
     let
       fixOf = ruleOverrides: (builtins.head (failed ruleOverrides)).fix;
@@ -68,12 +70,17 @@ in
       misspelt = fixOf { byRule."reliability.hasProbe".enabled = false; };
       own = fixOf { byRule."cat.rr".enabled = false; };
       unlike = fixOf { byRule."nothing.likeAnyRule".enabled = false; };
+      nowWarning = fixOf { byRule."dependencies.optionalInOtherNamespace".enabled = false; };
     in
     (
       lib.hasPrefix "`reliability.hasResourceLimits` is now `reliability.boundedResources`. " removed
       && lib.hasPrefix "The nearest known name to `reliability.hasProbe` is `reliability.hasProbes`. " misspelt
       && lib.hasPrefix "The nearest known name to `cat.rr` is `cat.r`. " own
       && lib.hasPrefix "Fix any typo" unlike
+      && lib.hasPrefix "`dependencies.optionalInOtherNamespace` is now the library warning `library.optionalDependencyInOtherNamespace`, which this setting cannot change. " nowWarning
+      # The fix offers no name that this setting would refuse.
+      && !(lib.hasInfix "is now `library." nowWarning)
+      && refused { byRule."library.optionalDependencyInOtherNamespace".enabled = false; }
     )
-    || throw "K7580 fix text: ${removed} | ${misspelt} | ${own} | ${unlike}";
+    || throw "K7580 fix text: ${removed} | ${misspelt} | ${own} | ${unlike} | ${nowWarning}";
 }

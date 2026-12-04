@@ -1,5 +1,5 @@
 # Tests for the names of findings (rules/registry.nix): every scorecard
-# rule, library warning, and reference check has one, and a warning record
+# rule, library warning, and validation check has one, and a warning record
 # without a name is refused (core/error.nix).
 
 {
@@ -44,7 +44,7 @@ let
 
   # The names `eval/validate.nix` gives its checks.
   checkNames =
-    lib.concatMap (part: if builtins.isList part then [ "references.${builtins.head part}" ] else [ ])
+    lib.concatMap (part: if builtins.isList part then [ "validation.${builtins.head part}" ] else [ ])
       (
         builtins.split "named \"([A-Za-z0-9]+)\" [A-Za-z]+Failures" (
           builtins.readFile ../../eval/validate.nix
@@ -52,60 +52,6 @@ let
       );
 
   inGroup = group: builtins.filter (lib.hasPrefix "${group}.") names;
-
-  # Return the lines of `file` that write a warning as a bare string: a
-  # string that is an item of a `warnings` list, or the value that
-  # `lib.optional` returns inside the definition of a `warnings` value. The
-  # string may start on the line after `lib.optional` and its condition.
-  bareStringWarnings =
-    file:
-    let
-      lines = lib.splitString "\n" (builtins.readFile file);
-      indentOf = line: builtins.stringLength (builtins.head (builtins.match "([[:space:]]*).*" line));
-      starts =
-        line: builtins.match "[[:space:]]*[A-Za-z_.]*[wW]arnings =.*" (sourceLines.code line) != null;
-      isBare =
-        line:
-        let
-          code = sourceLines.code line;
-        in
-        builtins.match ".*[wW]arnings = \\[[[:space:]]*\".*" code != null
-        || builtins.match ".*lib\\.optionals? (\\([^()]*\\)|[A-Za-z0-9_.']+) \\(?\".*" code != null;
-      # A definition that starts with `=` at the end of its line has its
-      # value on the lines below, one level in, and ends there. Any other
-      # ends on a line at the level it started.
-      step =
-        state: line:
-        let
-          n = state.n + 1;
-          code = lib.trim (sourceLines.code line);
-          opening = state.indent == null && starts line;
-          inside = state.indent != null || opening;
-          indent =
-            if opening then indentOf line + (if lib.hasSuffix "=" code then 2 else 0) else state.indent;
-          closes = inside && lib.hasSuffix ";" code && indentOf line <= indent;
-        in
-        {
-          inherit n;
-          indent = if closes then null else indent;
-          previous = if code == "(" || code == "" then state.previous else code;
-          found =
-            state.found
-            ++ lib.optional (
-              inside
-              && (
-                isBare line
-                || (lib.hasPrefix "\"" code && builtins.match ".*lib\\.optionals?( .*)?" state.previous != null)
-              )
-            ) "${toString file}:${toString n}";
-        };
-    in
-    (builtins.foldl' step {
-      n = 0;
-      previous = "";
-      indent = null;
-      found = [ ];
-    } lines).found;
 
   # The warnings of an instance of `package`, as records.
   warningsOf =
@@ -178,16 +124,18 @@ in
     (unknown == [ ] && unused == [ ])
     || throw "names the registry lacks: ${builtins.toJSON unknown}; names no code raises: ${builtins.toJSON unused}";
 
-  # The reference checks and the registry's `references.*` names are the
-  # same list, in the same order.
+  # The validation checks and the registry's `validation.*` names are the
+  # same set.
   diagnostic-names-reference-checks-match-registry =
     let
-      listed = inGroup "references";
+      listed = inGroup "validation";
     in
     (lib.sort (a: b: a < b) checkNames == lib.sort (a: b: a < b) listed && builtins.length listed == 26)
     || throw "validate.nix names ${builtins.toJSON checkNames}, the registry lists ${builtins.toJSON listed}";
 
-  # A warning record must set `rule` to a name in the registry.
+  # A warning record must set `rule` to a `library.*` name in the registry.
+  # The name of a scorecard rule or of a check that stops the build is
+  # refused.
   diagnostic-names-warning-needs-rule =
     errors.warning null {
       rule = "library.noDnsInstance";
@@ -200,9 +148,53 @@ in
     && fails (errors.warning null "m")
     && fails (
       errors.warning null {
-        rule = "library.noSuchWarning";
+        rule = null;
         message = "m";
       }
+    )
+    &&
+      builtins.all
+        (
+          rule:
+          fails (
+            errors.warning null {
+              inherit rule;
+              message = "m";
+            }
+          )
+        )
+        [
+          "library.noSuchWarning"
+          "validation.serviceAccountExists"
+          "security.noPrivileged"
+          "podSecurity.level"
+          "scorecard.unusedAcceptance"
+        ];
+
+  # The library's own warnings must each set `rule`. One that does not
+  # stops the build where the library raises it, so no default can give it
+  # the name of a package's warning.
+  diagnostic-names-library-warning-without-rule-fails =
+    errors.ownWarnings [
+      {
+        rule = "library.noDnsInstance";
+        message = "m";
+      }
+    ] == [
+      {
+        rule = "library.noDnsInstance";
+        message = "m";
+      }
+    ]
+    && fails (errors.ownWarnings [ "m" ])
+    && fails (errors.ownWarnings [ { message = "m"; } ])
+    && fails (
+      errors.ownWarnings [
+        {
+          rule = null;
+          message = "m";
+        }
+      ]
     );
 
   # An error keeps a known `rule` and shows it before the message. An
@@ -214,7 +206,7 @@ in
         errors = [
           {
             id = "K0001";
-            rule = "references.serviceAccount";
+            rule = "validation.serviceAccountExists";
             instance = "shop/db";
             message = "m";
           }
@@ -223,31 +215,36 @@ in
       misspelt = errors.text {
         errors = [
           {
-            rule = "references.serviceAcount";
+            rule = "validation.serviceAcountExists";
             message = "m";
           }
         ];
       };
     in
     (
-      lib.hasPrefix "[K0001] references.serviceAccount: shop/db: m\n" shown
+      lib.hasPrefix "[K0001] validation.serviceAccountExists: shop/db: m\n" shown
       && lib.hasInfix "is not the name of a finding" misspelt
-      && lib.hasInfix "The nearest known name to `references.serviceAcount` is `references.serviceAccount`." misspelt
+      && lib.hasInfix "The nearest known name to `validation.serviceAcountExists` is `validation.serviceAccountExists`." misspelt
     )
     || throw "rule in an error: ${shown} ${misspelt}";
 
   # `suggest` gives the new name of a renamed rule, the nearest name for a
-  # misspelt one, and nothing for a name that resembles none.
+  # misspelt one, and nothing for a name that resembles none. It does not
+  # offer a new name that is not valid where the old one was written.
   diagnostic-names-suggest =
     registry.suggest registry.names "reliability.hasResourceLimits"
     == "`reliability.hasResourceLimits` is now `reliability.boundedResources`."
     &&
       registry.suggest registry.names "reliability.hasProbe"
       == "The nearest known name to `reliability.hasProbe` is `reliability.hasProbes`."
-    && registry.suggest registry.names "nothing-like-a-rule" == null;
+    && registry.suggest registry.names "nothing-like-a-rule" == null
+    &&
+      registry.suggest [ "reliability.hasProbes" ] "dependencies.optionalInOtherNamespace"
+      == "`dependencies.optionalInOtherNamespace` is now the library warning `library.optionalDependencyInOtherNamespace`, which this setting cannot change.";
 
-  # A package's warning that sets no `rule`, whether a string or a record,
-  # takes `library.packageWarning`. One that sets a name keeps it.
+  # A package's warning that sets no `rule`, whether a string, a record, or
+  # a record with `rule = null`, takes `library.packageWarning`. One that
+  # sets a name keeps it.
   diagnostic-names-package-warning-default =
     let
       rules = map (w: w.rule) (
@@ -255,6 +252,10 @@ in
           packageWarning (_: [
             "a string"
             { message = "a record"; }
+            {
+              rule = null;
+              message = "a record with a null rule";
+            }
             {
               rule = "library.metricsApiUnverified";
               message = "a named record";
@@ -266,22 +267,33 @@ in
     rules == [
       "library.packageWarning"
       "library.packageWarning"
+      "library.packageWarning"
       "library.metricsApiUnverified"
     ]
     || throw "package warning names: ${builtins.toJSON rules}";
 
-  # A package's warning that names a rule the registry lacks stops the
-  # build.
-  diagnostic-names-package-warning-unknown-rule-fails = fails (
-    warningsOf (
-      packageWarning (_: [
-        {
-          rule = "library.noSuchWarning";
-          message = "m";
-        }
-      ])
-    )
-  );
+  # A package's warning that names a rule the registry lacks, or one
+  # outside the `library` group, stops the build.
+  diagnostic-names-package-warning-unknown-rule-fails =
+    builtins.all
+      (
+        rule:
+        fails (
+          warningsOf (
+            packageWarning (_: [
+              {
+                inherit rule;
+                message = "m";
+              }
+            ])
+          )
+        )
+      )
+      [
+        "library.noSuchWarning"
+        "validation.serviceAccountExists"
+        "security.noPrivileged"
+      ];
 
   # A warning of a cluster hook that sets no `rule` takes
   # `library.hookWarning`, and every warning of the cluster has a name.
@@ -299,40 +311,4 @@ in
       && builtins.all (w: registry.entries ? ${w.rule}) all
     )
     || throw "hook warning names: ${builtins.toJSON all}";
-
-  # This repository's own code gives every warning a name, so no warning in
-  # the library or its packages is a bare string.
-  diagnostic-names-no-bare-string-warnings =
-    let
-      offenders = lib.concatMap bareStringWarnings sourceFiles;
-    in
-    offenders == [ ]
-    || throw "write the warning as a record with `rule` at: ${builtins.concatStringsSep ", " offenders}";
-
-  # The scan above finds each form of a bare string it looks for.
-  diagnostic-names-scan-finds-bare-strings =
-    let
-      sample = builtins.toFile "sample.nix" ''
-        {
-          warnings = [ "one" ];
-          more.warnings =
-            { config, ... }:
-            lib.optional config.flag "two"
-            ++ lib.optional (config.size < 5) "three"
-            ++ lib.optional (config.size < 5 && config.other == "a long condition")
-              "four"
-            ++ lib.optional (config.size < 5 && config.other == "a long condition") (
-              "five" + " and more"
-            )
-            ++ lib.optional config.flag {
-              rule = "library.packageWarning";
-              message =
-                "named";
-            };
-          other = lib.optional config.flag "not a warning";
-        }
-      '';
-    in
-    builtins.length (bareStringWarnings sample) == 5
-    || throw "scan found: ${builtins.toJSON (bareStringWarnings sample)}";
 }

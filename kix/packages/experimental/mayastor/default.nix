@@ -253,7 +253,6 @@ in
           missing = lib.filterAttrs (k: v: (nodes.${pool.node}.labels.${k} or null) != v) ioEngineLabels;
         in
         lib.optional (nodes != null && nodes ? ${pool.node} && missing != { }) {
-          rule = "library.packageWarning";
           option = "diskPools.${poolName}.node";
           message = "diskPools.${poolName} uses node \"${pool.node}\", whose labels in cluster.nodes do not include ${
             lib.concatStringsSep ", " (lib.mapAttrsToList (k: v: "${k}=${v}") missing)
@@ -266,14 +265,11 @@ in
       lib.concatLists (
         lib.mapAttrsToList (
           cls: def:
-          lib.optional (lib.toInt def.parameters.repl > builtins.length poolNodes) {
-            rule = "library.packageWarning";
-            message = "storageClasses.${cls} asks for ${def.parameters.repl} replicas, but diskPools has pools on ${toString (builtins.length poolNodes)} node(s); each replica needs a pool on a different node, so its volumes cannot be created. This counts only pools this instance declares.";
-          }
-          ++ lib.optional ((def.parameters.encrypted or "false") == "true" && encryptedPools == [ ]) {
-            rule = "library.packageWarning";
-            message = "storageClasses.${cls} sets encrypted = \"true\", but no pool in diskPools is encrypted, so its volumes cannot be placed. This counts only pools this instance declares.";
-          }
+          lib.optional (lib.toInt def.parameters.repl > builtins.length poolNodes)
+            "storageClasses.${cls} asks for ${def.parameters.repl} replicas, but diskPools has pools on ${toString (builtins.length poolNodes)} node(s); each replica needs a pool on a different node, so its volumes cannot be created. This counts only pools this instance declares."
+          ++
+            lib.optional ((def.parameters.encrypted or "false") == "true" && encryptedPools == [ ])
+              "storageClasses.${cls} sets encrypted = \"true\", but no pool in diskPools is encrypted, so its volumes cannot be placed. This counts only pools this instance declares."
         ) config.storageClasses
       )
     );
