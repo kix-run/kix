@@ -117,5 +117,4 @@ when the second agent did not finish.
 - The first run of `review.md` sent the metabase update to a person because
   the record also gave an untested second way back. That was too strict. The
   rule now asks for one tested way back, and has not been run again.
-- The workflow step was tested with a stand-in for the agent only, and the
-  pull request's cost line does not count the review.
+- The workflow step ran only with a stand-in agent. The cost line omits the review.
