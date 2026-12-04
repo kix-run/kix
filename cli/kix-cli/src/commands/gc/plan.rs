@@ -49,6 +49,9 @@ pub(super) struct GarbageEntry {
     pub(super) reason: GarbageReason,
     /// What the object waits for when it is already being deleted.
     pub(super) deleting: Option<String>,
+    /// Whether the object may hold data
+    /// ([`kix::cluster::migrate::may_hold_data`]).
+    pub(super) holds_data: bool,
 }
 
 /// Planned Activation record retirement paired with the [`Records`] handle used
@@ -246,6 +249,7 @@ pub(super) fn judge_hard(
             package_namespace,
             reason: GarbageReason::NotInBuild,
             deleting: kix::cluster::readiness::deletion_reason(obj),
+            holds_data: kix::cluster::migrate::may_hold_data(&to_manifest_value(obj)),
         });
     }
     Judged {
@@ -431,6 +435,7 @@ pub(super) fn record_garbage(plan: &Retirement) -> Vec<GarbageEntry> {
             package_namespace: None,
             reason: GarbageReason::RetiredActivation,
             deleting: None,
+            holds_data: false,
         })
         .collect()
 }

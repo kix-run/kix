@@ -669,11 +669,7 @@ pub fn render_plan_orphans(
             output::red(&objects.len().to_string())
         );
         for rid in &objects {
-            let note = if holding_data.contains(rid) {
-                format!("  {}", output::yellow("(holds data)"))
-            } else {
-                String::new()
-            };
+            let note = holds_data_note(holding_data.contains(rid));
             let _ = writeln!(out, "    {} {}{note}", output::red("-"), rid.display_id());
         }
     }
@@ -695,6 +691,17 @@ pub fn render_plan_orphans(
     }
     out.push_str(&render_never_pruned(&kept, KeptFrom::LeftTheBuild));
     out
+}
+
+/// Return the note that ends the line of an object a command deletes when
+/// the object may hold data, or an empty string. Every list of deletes
+/// marks such objects with it.
+pub fn holds_data_note(holds_data: bool) -> String {
+    if holds_data {
+        format!("  {}", output::yellow("(holds data)"))
+    } else {
+        String::new()
+    }
 }
 
 /// Print each orphan retained because another Kix cluster still deploys it.

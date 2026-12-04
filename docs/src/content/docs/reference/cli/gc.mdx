@@ -58,6 +58,10 @@ kix gc <CLUSTER> [-y] [--dry-run] [--full-scan [--include unattributed,copies]] 
 | `--full-scan` | Every live Kix-managed resource for the named cluster | Resources whose kind, namespace, and name are absent from the resources deployed by the active deployment's build (or from the local files' build when the cluster has no `Active` Activation record). Any resource referenced by a revision of this cluster is deleted only if no revision other than the kept-orphans revision lists it. |
 | `--operator` | Activation records | Retired records; the operator deletes their resources |
 
+In the default mode and with `--full-scan`, the list of resources `kix gc`
+asks you to confirm marks each one that may hold data, such as a
+PersistentVolumeClaim or a database custom resource, with `(holds data)`.
+
 To load the active deployment's build, both the default mode and `--full-scan`
 first check this machine's cache from the last `kix deploy` or `kix rollback`.
 If the cached build does not match the `Active` record (for example, after

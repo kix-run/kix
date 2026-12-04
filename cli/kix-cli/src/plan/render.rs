@@ -915,10 +915,11 @@ fn write_prune_waits(out: &mut String, plan: &Plan) -> fmt::Result {
     for p in &waits {
         writeln!(
             out,
-            "  {} {} {}",
+            "  {} {} {}{}",
             output::red("-"),
             p.resource,
             output::dim(&prune_wait_detail(p)),
+            crate::plan::holds_data_note(p.holds_data),
         )?;
     }
     for p in &waits {
@@ -1559,6 +1560,7 @@ mod tests {
         }];
         let mut db = prune_entry("Database.kinda.rocks/app-db@apps", &["db.app-db"]);
         db.deleting_since = Some("2026-11-24T15:54:00Z".into());
+        db.holds_data = true;
         db.controllers = vec![PruneController {
             resource: "Deployment.apps/db-operator@db".into(),
             state: PruneControllerState::Ready,
@@ -1577,8 +1579,12 @@ mod tests {
         assert!(
             text.contains(
                 "Database.kinda.rocks/app-db@apps already being deleted since \
-                 2026-11-24T15:54:00Z, waiting for db.app-db"
+                 2026-11-24T15:54:00Z, waiting for db.app-db  (holds data)"
             ),
+            "{text}"
+        );
+        assert!(
+            !text.contains("waiting for finalizer.keda.sh  (holds data)"),
             "{text}"
         );
         assert!(!text.contains("ConfigMap/plain@app"), "{text}");
