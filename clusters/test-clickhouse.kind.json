@@ -20,5 +20,8 @@
         "role": "worker"
       }
     ]
+  },
+  "env": {
+    "SOPS_AGE_KEY_FILE": "clusters/dev-secrets/age-key.txt"
   }
 }
