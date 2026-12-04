@@ -572,7 +572,7 @@ in
     (
       builtins.length latest == 1
       && lib.hasPrefix "image.tag \"latest\" is not a v0.11 release" (builtins.head latest)
-      && lib.hasInfix "the CRDs and RBAC in kix/packages/experimental/infisical-operator are from v0.11.19" (
+      && lib.hasInfix "the CRDs and RBAC in kix/packages/experimental/infisical-operator are from v0.11.20" (
         builtins.head latest
       )
       && failed "v0.11.3" == [ ]
