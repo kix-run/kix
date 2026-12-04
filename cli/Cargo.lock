@@ -1948,6 +1948,7 @@ dependencies = [
  "fastrand",
  "flate2",
  "futures",
+ "granit-parser",
  "http",
  "http-body-util",
  "hyper-util",

@@ -38,6 +38,7 @@ pub mod snapshot;
 #[cfg(any(test, feature = "test-util"))]
 pub use ops::scripted;
 pub(crate) mod secrets;
+pub use secrets::{SopsCheck, SopsFinding, check_sops_files};
 #[cfg(test)]
 mod state_fixtures;
 pub mod stops;

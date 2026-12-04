@@ -868,6 +868,11 @@ pub struct PruneEntry {
     /// applies markers, so `kix gc` deletes each one a deploy keeps.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub import_marker: bool,
+    /// Whether the object may hold data, so deleting it may delete that
+    /// data: its holds-data annotation says so, or it has none and declares
+    /// storage or is a custom resource.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub holds_data: bool,
 }
 
 /// The objects of a kind that stay on the cluster after the definition of
@@ -911,6 +916,7 @@ impl PruneEntry {
             controllers: Vec::new(),
             left_behind: None,
             import_marker: false,
+            holds_data: false,
         }
     }
 }
