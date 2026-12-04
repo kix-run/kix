@@ -1,0 +1,3 @@
+# 2026-12-04 · `kix/lib/eval/auto.nix` · `availablePackages` drops an entry that is not a package without saying so.
+
+`normalizeAvailablePackages` keeps only the entries that are packages, which is what lets `availablePackages = packages` skip `packages.stable`, `packages.experimental`, and the markers for removed and experimental names. The same filter drops an entry a user named by mistake. `availablePackages = { inherit (packages) cert-manager; }` names an experimental package by its stable spelling, and `availablePackages = { typo = 3; }` is no package at all. Both evaluate, and Kix offers nothing under those names. The user learns of it only when a dependency finds no provider. An instance's `package` option refuses the same values with the right spelling.
