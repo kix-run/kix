@@ -21,13 +21,17 @@
 
 { lib, kix }:
 let
-  version = "0.62.0";
+  version = "0.63.0";
   metricsPort = 9598;
-  # Vector's 0.59 upgrade guide drops Kubernetes 1.31 and asks for 1.32 or
-  # later, and names no upper bound. Move it with `version`.
+  # Vector 0.59 moved `kubernetes_logs` to the Kubernetes 1.32 API bindings
+  # and dropped 1.31, and names no upper bound. Move it with `version`.
   k8s = {
     minVersion = "1.32";
     reason = "[K3359] Vector ${version} supports Kubernetes 1.32 and later. Move the cluster to Kubernetes 1.32 or later first, or deploy a Kix release with an older version of this package";
+    supported = {
+      minVersion = "1.32";
+      source = "Vector 0.59.0 release notes, \"Kubernetes 1.31 support removed\"";
+    };
   };
   # Each package mounts its ConfigMap at `configDir`, with the merged
   # settings under the key `configFile`.
@@ -69,7 +73,7 @@ in
     image = kix.options.image {
       repository = "docker.io/timberio/vector";
       tag = "${version}-distroless-libc";
-      digest = "sha256:22100806cedabab3768edd6ac919be1a3a026b1020c5b280174a54573572db9d";
+      digest = "sha256:5f46b23416108245581f8b87550ca1c1b23be78fb7dac9c4f51207ad03afc904";
     };
 
     resources = kix.options.resources {
