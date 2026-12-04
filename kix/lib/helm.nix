@@ -357,19 +357,28 @@ rec {
   };
 
   # Return `extraFlags`, or fail when it repeats a flag Kix passes itself.
+  # `failWith` is the caller's `fail`, which names the instance, and
+  # `releaseName` names the chart.
   checkExtraFlags =
+    {
+      failWith ? fail,
+      releaseName,
+    }:
     extraFlags:
     let
-      flagOf = arg: builtins.head (lib.splitString "=" arg);
+      # An argument may carry string context, such as a dependency's
+      # `out.fqdn`, or be a path. Only the lookup key drops them.
+      flagOf =
+        arg: builtins.head (lib.splitString "=" (builtins.unsafeDiscardStringContext (toString arg)));
       owned = builtins.filter (arg: kixOwnedHelmFlags ? ${flagOf arg}) extraFlags;
       first = flagOf (builtins.head owned);
     in
     if owned == [ ] then
       extraFlags
     else
-      fail {
+      failWith {
         id = "K5336";
-        message = "extraFlags includes ${first}, which Kix sets on helm template itself, so Kix stopped the build.";
+        message = "extraFlags of chart release ${releaseName} includes ${first}, which Kix sets on helm template itself, so Kix stopped the build.";
         fix = "Remove ${first} from extraFlags and configure ${kixOwnedHelmFlags.${first}} instead.";
       };
 
@@ -390,6 +399,8 @@ rec {
       extraFlags ? [ ],
       # The Helm major version to render with, as a string such as "3".
       helmVersion ? newestHelmMajor,
+      # The caller's `fail`, which names the instance.
+      failWith ? fail,
     }:
     {
       specVersion = 1;
@@ -402,7 +413,7 @@ rec {
         includeHooks
         kubeVersion
         ;
-      extraFlags = checkExtraFlags extraFlags;
+      extraFlags = checkExtraFlags { inherit failWith releaseName; } extraFlags;
       # Without the string context of dependency outputs in `values`, a
       # dependency's manifest change does not re-render the chart. `deps`
       # and `networkDeps` record those dependencies instead.
@@ -660,6 +671,7 @@ rec {
         );
 
       templateDrv = helmTemplateDerivation {
+        failWith = scope.fail or fail;
         inherit
           chart
           releaseName

@@ -346,6 +346,43 @@ in
       "monitoring.coreos.com/v1"
     ]).success;
 
+  # An argument with string context, or a path, is passed through as given.
+  helm-render-extra-flags-keep-context-and-paths =
+    let
+      drv = helm.helmTemplateDerivation {
+        inherit chart;
+        extraFlags = [
+          "--set"
+          "host=${contextValue}"
+          "--set-file"
+          ./helm-render.nix
+        ];
+      };
+      flags = (builtins.fromJSON (builtins.unsafeDiscardStringContext drv.kixHelmSpec)).extraFlags;
+    in
+    (
+      builtins.elemAt flags 1 == builtins.unsafeDiscardStringContext "host=${contextValue}"
+      && lib.hasSuffix "-helm-render.nix" (builtins.elemAt flags 3)
+      && builtins.getContext drv.kixHelmSpec != { }
+    )
+    || throw "flags: ${drv.kixHelmSpec}";
+
+  # The refusal goes through the caller's `fail` and names the release.
+  helm-render-extra-flags-refusal-names-release =
+    let
+      refusal =
+        (specOf (
+          helm.helmTemplateDerivation {
+            inherit chart;
+            releaseName = "web";
+            failWith = e: e;
+            extraFlags = [ "--kube-version=1.30.0" ];
+          }
+        )).extraFlags;
+    in
+    (refusal.id == "K5336" && lib.hasInfix "chart release web" refusal.message)
+    || throw "refusal: ${builtins.toJSON refusal}";
+
   # A dependency's output changing must not re-render the chart.
   helm-render-values-carry-no-context =
     let
