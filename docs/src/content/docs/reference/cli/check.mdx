@@ -55,7 +55,6 @@ formats.
 | `[K3761]` | error | A YAML file holds more than one document. `sops` decrypts only the first, so `kix deploy` and `kix plan --bundle` refuse the file. |
 | `[K4586]` | error | A key listed in `keys` has no value in the manifest and is missing from the file, so the deployed Secret would lack it. |
 | Key not in `keys` | warning | The file has a top-level key that `keys` does not list. Kix writes it to the Secret anyway. |
-| Number | warning | A value was a number when the file was encrypted. `sops` stores the number and drops its spelling, so `007` reaches the Secret as `7`. Quote the value to keep it exact. |
 
 Each finding names the Secret as `namespace/Secret/name`, with rule
 `kix/sops-file`.

@@ -764,8 +764,6 @@ fn refuse_multi_document(path: &Path, text: &str) -> Result<(), SecretError> {
 struct Cleartext {
     /// The top-level keys, which become the Secret's keys.
     keys: Vec<String>,
-    /// The keys whose value was a number when the file was encrypted.
-    numbers: Vec<String>,
 }
 
 /// Read the clear-text parts of the SOPS file at `path` without decrypting
@@ -798,22 +796,9 @@ fn cleartext(path: &Path) -> Result<Option<Cleartext>, SecretError> {
         return Ok(None);
     };
     let values = flat_values(path, obj.iter().filter(|(k, _)| *k != "sops"))?;
-    let numbers = values
-        .iter()
-        .filter(|(_, v)| encrypted_number(v))
-        .map(|(k, _)| k.clone())
-        .collect();
     Ok(Some(Cleartext {
         keys: values.into_keys().collect(),
-        numbers,
     }))
-}
-
-/// Return whether `value`, an encrypted SOPS value, was a number before
-/// `sops` encrypted it. `sops` records the type at the end of the value, as
-/// in `ENC[AES256_GCM,data:...,type:int]`.
-fn encrypted_number(value: &str) -> bool {
-    value.starts_with("ENC[") && (value.ends_with(",type:int]") || value.ends_with(",type:float]"))
 }
 
 /// What `kix check` found in a Secret's SOPS file without decrypting it.
@@ -840,10 +825,8 @@ pub struct SopsCheck {
 /// ([`cleartext`]). They compare the file's top-level keys with the keys the
 /// Secret declares (`kix.run/secret-keys`): a declared key that has no value
 /// in the manifest and is missing from the file is an error, and a key in the
-/// file that the Secret does not declare is a warning. A value that was a
-/// number when it was encrypted is a warning, because `sops` keeps the number
-/// and drops its spelling. A file Kix cannot find or read is skipped, as the
-/// deploy reports it.
+/// file that the Secret does not declare is a warning. A file Kix cannot
+/// find or read is skipped, as the deploy reports it.
 pub fn check_sops_files(manifests: &[Value]) -> SopsCheck {
     let mut check = SopsCheck::default();
     let mut read: HashMap<PathBuf, Result<Option<Cleartext>, String>> = HashMap::new();
@@ -942,17 +925,6 @@ fn compare_keys(manifest: &Value, file: &str, shape: &Cleartext) -> Vec<(bool, S
                 ),
             ));
         }
-    }
-    if !shape.numbers.is_empty() {
-        found.push((
-            false,
-            format!(
-                "SOPS file {file}: the value of {} was a number when the file was encrypted. \
-                 `sops` stored the number and dropped its spelling, so `007` reaches the Secret as `7` and `1.10` as `1.1`. \
-                 If the exact text matters, run `sops edit` on the file and write the value in quotes.",
-                list(&shape.numbers.iter().map(String::as_str).collect::<Vec<_>>()).0
-            ),
-        ));
     }
     found
 }
@@ -1756,28 +1728,6 @@ mod tests {
         assert_eq!(check.findings, Vec::new());
     }
 
-    /// A value that was a number when it was encrypted is a warning.
-    #[test]
-    fn check_warns_about_numbers_that_lose_their_spelling() {
-        let dir = tempfile::tempdir().unwrap();
-        let text = format!(
-            "pin: ENC[AES256_GCM,data:a,type:int]\nversion: ENC[AES256_GCM,data:b,type:float]\n{AGE_ONLY}"
-        );
-        let secret = local_secret(dir.path(), "db.yaml", &text, "pin,version,password");
-        let check = check_sops_files(&[secret]);
-        let [numbers] = &check.findings[..] else {
-            panic!("{:?}", check.findings);
-        };
-        assert!(!numbers.error);
-        assert!(
-            numbers.message.starts_with(
-                "SOPS file db.yaml: the value of keys \"pin\", \"version\" was a number"
-            ),
-            "{}",
-            numbers.message
-        );
-    }
-
     /// The shape check runs at `kix check`, and before a local deploy asks
     /// `sops` for a key.
     #[test]
@@ -1827,10 +1777,9 @@ mod tests {
         );
     }
 
-    /// `sops` writes one `sops` block per YAML document, and tags each
-    /// encrypted number with its type.
+    /// `sops` writes one `sops` block per YAML document.
     #[test]
-    fn real_sops_files_show_documents_and_numbers_in_clear_text() {
+    fn a_real_multi_document_sops_file_is_refused() {
         const RECIPIENT: &str = "age12uaczkdv3uvyrw6kmvc4s4srykpwtd9uqzejlqt9yzajd986qp8qvtfjmv";
         let dir = tempfile::tempdir().unwrap();
         let encrypt = |name: &str, text: &str| {
@@ -1855,15 +1804,6 @@ mod tests {
             cleartext(&multi),
             Err(SecretError::MultiDocument { count: 2, .. })
         ));
-        let numbers = encrypt(
-            "numbers.yaml",
-            "pin: 007\nversion: 1.10\nname: app\nquoted: \"007\"\n",
-        );
-        let shape = cleartext(&numbers).unwrap().unwrap();
-        assert_eq!(
-            shape.numbers,
-            vec!["pin".to_string(), "version".to_string()]
-        );
     }
 }
 
