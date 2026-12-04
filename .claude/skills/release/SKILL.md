@@ -71,16 +71,21 @@ Then read `version` under `[workspace.package]` in `cli/Cargo.toml`, and run
 Make no other choice: no skipped numbers. If the person names a version, use
 it only if it is higher than the current one.
 
-Then run `scripts/change-records.py due <version>`. It lists the records whose
-`remove-in` is this release or earlier and that do not set `removed`: refusals
-and compatibility code that this release should remove. For each one, either
-remove the code in this release (in its own pull request, merged first) and set
-`removed = true` on the record, or move its `remove-in` to a later minor
-release and give the reason in the release pull request. Ask the person which,
-unless the reason is plain. `scripts/change-records.py release <version>`
-refuses while the list is not empty. For a prerelease, run
-`scripts/change-records.py check --release <version>` instead, because step 4
-does not run.
+Then run `scripts/change-records.py due <version>`. It lists every record with
+`remove-in` at or before `<version>`'s minor version and without
+`removed = true`, meaning an error check or compatibility code is due for
+removal in this release. For each listed record, do one of the following:
+
+- Remove that code and set `removed = true` on the record in a separate pull
+  request, merged before the release.
+- Move `remove-in` to a later minor version and explain why in the release pull
+  request.
+
+Ask the person which option to take unless the reason is clear.
+`scripts/change-records.py release <version>` fails while any record is still
+due. Because a prerelease skips `release <version>`, also run
+`scripts/change-records.py check --release <version>` for a prerelease to
+verify that nothing remains due.
 
 ### Prereleases
 

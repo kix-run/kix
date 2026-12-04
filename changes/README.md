@@ -76,16 +76,16 @@ To add an error ID:
 
 For unreleased `error` records, `scripts/change-records.py check` fails until a file under `kix/` or `cli/` includes the ID.
 
-### When a refusal comes out
+### Scheduled code removals
 
-A refusal stays for at least one minor release (`.claude/rules/versioning.md`). Set `remove-in` to the minor release that removes it, so the release that reaches that version knows to.
+An error that rejects a removed or renamed form stays for at least one minor release (`.claude/rules/versioning.md`). Set `remove-in` to schedule the minor release that removes that error check or any temporary compatibility code.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `remove-in` | string | The minor release, `MAJOR.MINOR` such as `"0.13"`, that removes the refusal or compatibility code this record added. |
-| `removed` | bool | The refusal or code is gone. Needs `remove-in`. Set it in the pull request that removes the code. |
+| `remove-in` | string | Minor release (`MAJOR.MINOR`, such as `"0.13"`) that should remove the error check or compatibility code this record added. |
+| `removed` | bool | `true` once that error check or compatibility code has been removed. Requires `remove-in`. Set this in the pull request that removes the code. |
 
-`scripts/change-records.py due <version>` lists every record, released or not, whose `remove-in` is that version's minor release or earlier and that does not set `removed`. `check --release <version>` and `release <version>` fail while that list is not empty. These two fields stay out of `kix-<version>-changes.json`, so they are the only fields a pull request may change in a released record.
+`scripts/change-records.py due <version>` lists every record (released or unreleased) with `remove-in` at or before `<version>`'s minor release and without `removed = true`. `check --release <version>` and `release <version>` fail while any record is due. Because `kix-<version>-changes.json` omits `remove-in` and `removed`, they are the only fields a pull request may edit in a released record.
 
 ### Experimental packages and contracts
 
