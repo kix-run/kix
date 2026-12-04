@@ -503,9 +503,11 @@ let
   # cluster's mechanism as `meta.network.intents` rules
   # (`{ egress = [ ... ]; }`). Pass it to `translateIntentRules` for the
   # operand pods' `kix.operandPolicy`, because the netpol plugin does not
-  # see those pods. `provider` is the package's `cloudIdentity` dependency,
-  # the instance that holds the role. With `identity` null, return empty
-  # sets.
+  # see those pods. `requires` holds the provider's root: put it in the
+  # custom resource's `requires`, so the resource waits for a webhook that
+  # Kix deploys, as `bind` makes a ServiceAccount wait. `provider` is the
+  # package's `cloudIdentity` dependency, the instance that holds the role.
+  # With `identity` null, return empty sets.
   annotationsFor =
     {
       scope,
@@ -535,6 +537,7 @@ let
         serviceAccountAnnotations = { };
         podLabels = { };
         networkIntents.egress = [ ];
+        requires = [ ];
       }
     else if r.problem != null then
       fail r.problem
@@ -542,6 +545,7 @@ let
       {
         inherit (r) serviceAccountAnnotations podLabels;
         networkIntents.egress = r.egress;
+        requires = [ provider.root ];
       };
 in
 {
