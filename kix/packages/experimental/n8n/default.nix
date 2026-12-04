@@ -113,13 +113,17 @@
 # Upgrades: n8n migrates its database when a pod starts, and every pod
 # takes a lock in the database first, so only one pod migrates. The
 # Recreate strategy stops the old main pod before the new one starts.
-# Upstream documents no way back to an older version. n8n 2.49.9 adds 14
-# database migrations to 2.48.8, which add tables and columns for agents,
-# self-healing, and workflow history settings. n8n 2.48.8 started on a
-# database that 2.49.9 had migrated, read its workflows, credentials, and
-# executions, and ran the workflows again, so going back from 2.49.9 is
-# deploying the previous package. For a larger step back, restore a
-# database backup taken before the upgrade.
+# n8n 3 removes some nodes and settings and changes defaults. Before moving
+# from 2.x, fix what Settings > Migration Report lists on the 2.x instance.
+# n8n 3.4.4 adds 21 database migrations to 2.49.9 and turns on encryption
+# key rotation, which encrypts new credentials with a data key kept in the
+# database. Upstream's n8n Helm chart calls the move from 2.x one way and
+# says to go back by restoring a database backup taken before the upgrade,
+# together with the encryption key. Going back is: stop both Deployments,
+# restore the backup, and deploy the previous package. In our test, n8n
+# 2.49.9 also started on a database that 3.4.4 had migrated, ran its
+# workflows, and decrypted credentials that 3.4.4 had written, but upstream
+# does not support that path.
 
 {
   scope,
