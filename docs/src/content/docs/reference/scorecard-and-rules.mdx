@@ -344,6 +344,8 @@ A scorecard override that names a rule Kix does not know fails the build (`[K758
 - A name is public. Kix never reuses a name for another meaning. When a name changes, the error for an unknown name gives the new one.
 - A Kubernetes kind is spelt out: `persistentVolumeClaimExists`, never `pvcExists`.
 
+These rules apply to new names. Some older scorecard rules name a topic, such as `reliability.gracefulShutdown`, and keep their names.
+
 ### Library warnings
 
 Every library warning has the level `warning`. The build continues.
