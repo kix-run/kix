@@ -1,83 +1,186 @@
 ---
-import { Play, Star, X } from '@lucide/astro';
-import Section from '../Section.astro';
-import Heading from '../Heading.astro';
-import { GITHUB_URL } from '@/lib/links';
+import { ArrowUpRight, BookOpen, Play, RotateCcw } from '@lucide/astro';
+import Button from '../Button.astro';
+import { DEMO_CODE_URL, DOCS_URL, INSTALL_URL } from '@/lib/links';
 
+// The six-part homepage tour plays below the hero and auto-advances from clip 1 to clip 6.
 const VIDEO_TABS = [
   {
-    key: 'explainer',
-    slug: 'kix-explainer',
-    label: 'How Kix works',
-    shortLabel: 'Walkthrough',
-    duration: '1:42',
-    mp4: 'https://media.kix.run/videos/kix-explainer/v1/kix-explainer.mp4',
-    poster: 'https://media.kix.run/videos/kix-explainer/v1/poster.webp',
-    captions: 'https://media.kix.run/videos/kix-explainer/v1/captions.en.vtt',
-    desc: 'Compile from one definition, catch cross-resource bugs offline, preview live drift, and deploy in dependency order.',
+    key: 'defineDeploy',
+    slug: 'kix-home-check-deploy',
+    label: 'Define & deploy',
+    duration: '0:32',
+    mp4: 'https://media.kix.run/videos/kix-home-check-deploy/v4/kix-home-check-deploy.mp4',
+    poster: 'https://media.kix.run/videos/kix-home-check-deploy/v4/poster.webp',
+    captions: 'https://media.kix.run/videos/kix-home-check-deploy/v4/captions.en.vtt',
+    codeUrl: DEMO_CODE_URL,
   },
   {
-    key: 'fiveBugs',
-    slug: 'kix-five-bugs',
-    label: '5 bugs Kix catches',
-    shortLabel: '5 bugs',
-    duration: '2:06',
-    mp4: 'https://media.kix.run/videos/kix-five-bugs/v2/kix-five-bugs.mp4',
-    poster: 'https://media.kix.run/videos/kix-five-bugs/v2/poster.webp',
-    captions: 'https://media.kix.run/videos/kix-five-bugs/v2/captions.en.vtt',
-    desc: 'Five everyday bugs that pass kubectl apply, and the compiler mechanisms Kix uses to prevent or catch each one offline.',
+    key: 'offlineChecks',
+    slug: 'kix-home-offline-checks',
+    label: 'Checks & errors',
+    duration: '0:45',
+    mp4: 'https://media.kix.run/videos/kix-home-offline-checks/v4/kix-home-offline-checks.mp4',
+    poster: 'https://media.kix.run/videos/kix-home-offline-checks/v4/poster.webp',
+    captions: 'https://media.kix.run/videos/kix-home-offline-checks/v4/captions.en.vtt',
+    codeUrl: '',
   },
   {
-    key: 'escapeHatches',
-    slug: 'kix-escape-hatches',
-    label: 'Helm & escape hatches',
-    shortLabel: 'Escape hatches',
-    duration: '1:10',
-    mp4: 'https://media.kix.run/videos/kix-escape-hatches/v1/kix-escape-hatches.mp4',
-    poster: 'https://media.kix.run/videos/kix-escape-hatches/v1/poster.webp',
-    captions: 'https://media.kix.run/videos/kix-escape-hatches/v1/captions.en.vtt',
-    desc: 'Wrap third-party Helm charts, import cloud databases with kix.mkImport, override raw PodSpec fields, and export plain YAML for Flux or Argo CD.',
+    key: 'prPlans',
+    slug: 'kix-home-pr-plans',
+    label: 'Pull request plans',
+    duration: '0:26',
+    mp4: 'https://media.kix.run/videos/kix-home-pr-plans/v5/kix-home-pr-plans.mp4',
+    poster: 'https://media.kix.run/videos/kix-home-pr-plans/v5/poster.webp',
+    captions: 'https://media.kix.run/videos/kix-home-pr-plans/v5/captions.en.vtt',
+    codeUrl: '',
   },
   {
-    key: 'day2',
-    slug: 'kix-day2-workflow',
-    label: 'Drift & rollback',
-    shortLabel: 'Drift & rollback',
-    duration: '1:10',
-    mp4: 'https://media.kix.run/videos/kix-day2-workflow/v3/kix-day2-workflow.mp4',
-    poster: 'https://media.kix.run/videos/kix-day2-workflow/v3/poster.webp',
-    captions: 'https://media.kix.run/videos/kix-day2-workflow/v3/captions.en.vtt',
-    desc: 'Share workloads with HPA via Server-Side Apply field ownership, detect manual kubectl drift, record deploy receipts, and roll back from local store.',
+    key: 'flavors',
+    slug: 'kix-home-flavors',
+    label: 'Kubernetes flavors',
+    duration: '0:32',
+    mp4: 'https://media.kix.run/videos/kix-home-flavors/v3/kix-home-flavors.mp4',
+    poster: 'https://media.kix.run/videos/kix-home-flavors/v3/poster.webp',
+    captions: 'https://media.kix.run/videos/kix-home-flavors/v3/captions.en.vtt',
+    codeUrl: '',
   },
   {
-    key: 'agents',
-    slug: 'kix-coding-agents',
-    label: 'Coding agents',
-    shortLabel: 'Agents',
-    duration: '0:56',
-    mp4: 'https://media.kix.run/videos/kix-coding-agents/v2/kix-coding-agents.mp4',
-    poster: 'https://media.kix.run/videos/kix-coding-agents/v2/poster.webp',
-    captions: 'https://media.kix.run/videos/kix-coding-agents/v2/captions.en.vtt',
-    desc: 'Give AI coding agents a fast local compiler loop with zero cluster credentials, and review what changed by package on pull requests.',
+    key: 'networkPolicies',
+    slug: 'kix-home-network-policies',
+    label: 'Network policies',
+    duration: '0:39',
+    mp4: 'https://media.kix.run/videos/kix-home-network-policies/v4/kix-home-network-policies.mp4',
+    poster: 'https://media.kix.run/videos/kix-home-network-policies/v4/poster.webp',
+    captions: 'https://media.kix.run/videos/kix-home-network-policies/v4/captions.en.vtt',
+    codeUrl: '',
   },
-] as const;
+  {
+    key: 'smartPackages',
+    slug: 'kix-home-smart-packages',
+    label: 'Smart packages',
+    duration: '0:34',
+    mp4: 'https://media.kix.run/videos/kix-home-smart-packages/v3/kix-home-smart-packages.mp4',
+    poster: 'https://media.kix.run/videos/kix-home-smart-packages/v3/poster.webp',
+    captions: 'https://media.kix.run/videos/kix-home-smart-packages/v3/captions.en.vtt',
+    codeUrl: '',
+  },
+];
 
+const TAB_KEYS = VIDEO_TABS.map((t) => t.key);
 const VIDEOS = Object.fromEntries(VIDEO_TABS.map((t) => [t.key, t]));
 const DEFAULT_TAB = VIDEO_TABS[0];
 ---
 
-<Section id="walkthrough" tone="paper-2" rule class="md:hidden" labelledby="walkthrough-title">
-  <div class="mx-auto flex max-w-[680px] flex-col items-center gap-5 text-center">
-    <div class="flex flex-col items-center gap-2.5">
-      <Heading id="walkthrough-title">See how Kix works</Heading>
-      <p id="mobile-video-desc" class="max-w-[540px] text-[15.5px] leading-[1.55] text-ink-2">
-        {DEFAULT_TAB.desc}
-      </p>
+<div id="walkthrough" class="architectural-well scroll-mt-[68px] border-y border-line py-12 pb-14 md:py-14 md:pb-16">
+  <div class="mx-auto flex w-full max-w-[1080px] flex-col items-center gap-6 px-5 sm:px-8">
+    <div
+      class="video-player relative aspect-video w-full overflow-hidden rounded-xl border-[1.5px] border-line bg-paper shadow-[0_20px_44px_rgba(11,19,43,0.1),0_4px_12px_rgba(11,19,43,0.04)]"
+    >
+      <video
+        id="walkthrough-video"
+        class="h-full w-full bg-paper object-contain"
+        preload="none"
+        playsinline
+        crossorigin="anonymous"
+        width="1920"
+        height="1080"
+        poster={DEFAULT_TAB.poster}
+      >
+        <source id="walkthrough-source" src={DEFAULT_TAB.mp4} type="video/mp4" />
+        <track id="walkthrough-track" kind="captions" src={DEFAULT_TAB.captions} srclang="en" label="English" default />
+      </video>
+
+      <button
+        type="button"
+        id="walkthrough-play"
+        aria-label="Play video"
+        class="group absolute inset-0 flex cursor-pointer items-center justify-center bg-ink/10 transition-colors hover:bg-ink/15"
+      >
+        <span
+          class="inline-flex items-center gap-2.5 rounded-full bg-accent-button px-5 py-3 text-[14px] font-semibold text-white shadow-[0_12px_30px_rgba(29,101,236,0.45)] transition-transform group-hover:scale-105 sm:px-6 sm:py-3.5 sm:text-[15px]"
+        >
+          <Play size={17} aria-hidden="true" class="translate-x-[0.5px] fill-current" />
+          <span id="walkthrough-play-label">Play {DEFAULT_TAB.label.toLowerCase()} ({DEFAULT_TAB.duration})</span>
+        </span>
+      </button>
+
+      <div
+        id="walkthrough-upnext"
+        hidden
+        class="absolute right-3 bottom-3 z-30 flex w-[280px] flex-col gap-2.5 rounded-xl border border-night-line bg-night/95 p-3.5 text-left text-on-night shadow-[0_18px_40px_rgba(11,19,43,0.38)] backdrop-blur-[4px] sm:right-5 sm:bottom-5 sm:w-[310px] sm:p-4 [&[hidden]]:hidden"
+      >
+        <div class="flex items-center justify-between gap-2 text-[11.5px] font-semibold tracking-[0.02em] text-on-night-2">
+          <span>Up next</span>
+          <span id="walkthrough-upnext-duration" class="font-mono"></span>
+        </div>
+        <p id="walkthrough-upnext-title" class="text-[15.5px] leading-snug font-bold text-white sm:text-[16.5px]"></p>
+        <div class="mt-0.5 flex items-center gap-2">
+          <button
+            type="button"
+            id="walkthrough-upnext-cancel"
+            class="inline-flex flex-1 cursor-pointer items-center justify-center rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-[13px] font-semibold text-on-night transition-colors hover:bg-white/12 hover:text-white"
+          >
+            Wait
+          </button>
+          <button
+            type="button"
+            id="walkthrough-upnext-play"
+            class="relative inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 overflow-hidden rounded-lg bg-white/18 px-3 py-2 text-[13px] font-semibold text-white transition-colors hover:bg-accent-button"
+          >
+            <span id="walkthrough-upnext-fill" aria-hidden="true" class="upnext-fill pointer-events-none absolute inset-y-0 left-0 bg-accent-button"></span>
+            <Play size={13} aria-hidden="true" class="relative z-10 translate-x-[0.5px] fill-current" />
+            <span class="relative z-10">Play next</span>
+          </button>
+        </div>
+      </div>
+
+      <div
+        id="walkthrough-end"
+        hidden
+        class="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-night/90 px-4 text-center text-on-night backdrop-blur-[2px] sm:gap-6 [&[hidden]]:hidden"
+      >
+        <p class="hidden text-[26px] leading-tight font-bold tracking-[-0.02em] text-white sm:block lg:text-[34px]">
+          Compile your first cluster.
+        </p>
+        <div class="flex flex-wrap items-center justify-center gap-2 sm:gap-3">
+          <Button href={INSTALL_URL} data-event="Install Guide" data-event-place="video-end" class="max-sm:px-3.5 max-sm:py-2 max-sm:text-[13px]">
+            Install Kix
+          </Button>
+          <Button
+            href={DEMO_CODE_URL}
+            variant="outline-night"
+            data-walkthrough-code=""
+            data-event="Example Code"
+            data-event-place="video-end"
+            class="max-sm:px-3.5 max-sm:py-2 max-sm:text-[13px] [&[hidden]]:hidden"
+          >
+            View this cluster on GitHub <ArrowUpRight size={16} aria-hidden="true" />
+          </Button>
+          <Button
+            href={DOCS_URL}
+            variant="outline-night"
+            data-event="Read Docs"
+            data-event-place="video-end"
+            class="max-sm:px-3.5 max-sm:py-2 max-sm:text-[13px]"
+          >
+            <BookOpen size={16} aria-hidden="true" /> Read the docs
+          </Button>
+        </div>
+        <button
+          type="button"
+          id="walkthrough-replay"
+          class="inline-flex cursor-pointer items-center gap-2 rounded-lg px-3 py-1.5 text-[13.5px] font-semibold text-on-night-2 transition-colors hover:text-white"
+        >
+          <RotateCcw size={15} aria-hidden="true" />
+          <span>Watch from start</span>
+        </button>
+      </div>
     </div>
 
     <div
       role="tablist"
-      aria-label="Choose walkthrough video"
+      aria-label="Choose a video"
       class="flex max-w-full flex-wrap justify-center gap-1 rounded-lg border border-line bg-paper p-1"
     >
       {
@@ -87,153 +190,21 @@ const DEFAULT_TAB = VIDEO_TABS[0];
             role="tab"
             aria-selected={idx === 0 ? 'true' : 'false'}
             data-video-tab={tab.key}
-            data-video-scope="mobile"
             data-event="Video Tab"
             data-event-tab={tab.slug}
-            data-event-place="mobile"
             class:list={[
-              'video-pill inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[12.5px] font-semibold whitespace-nowrap transition-colors',
+              'video-pill inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-[12.5px] font-semibold whitespace-nowrap transition-colors',
               { 'is-active': idx === 0 },
             ]}
           >
-            <span>{tab.shortLabel}</span>
+            <span>{tab.label}</span>
             <span class="font-mono text-[11px] opacity-75">{tab.duration}</span>
           </button>
         ))
       }
     </div>
-
-    <div class="relative aspect-video w-full overflow-hidden rounded-xl border border-line bg-night shadow-[0_18px_40px_rgba(11,19,43,0.14)]">
-      <video
-        id="mobile-walkthrough-video"
-        class="h-full w-full bg-paper object-contain"
-        preload="none"
-        crossorigin="anonymous"
-        width="1920"
-        height="1080"
-        poster={DEFAULT_TAB.poster}
-      >
-        <source id="mobile-video-source" src={DEFAULT_TAB.mp4} type="video/mp4" />
-        <track
-          id="mobile-video-track"
-          kind="captions"
-          src={DEFAULT_TAB.captions}
-          srclang="en"
-          label="English"
-        />
-      </video>
-
-      <button
-        type="button"
-        id="mobile-video-overlay"
-        aria-label="Play Kix walkthrough video"
-        class="group absolute inset-0 flex cursor-pointer items-center justify-center bg-ink/10 transition-colors hover:bg-ink/15"
-      >
-        <span class="inline-flex items-center gap-2.5 rounded-full bg-accent-brand px-5 py-3 text-[14px] font-semibold text-white shadow-[0_12px_30px_rgba(29,101,236,0.45)] transition-transform group-hover:scale-105">
-          <Play size={16} aria-hidden="true" class="translate-x-[0.5px] fill-current" />
-          <span id="mobile-overlay-label">Play {DEFAULT_TAB.shortLabel.toLowerCase()} ({DEFAULT_TAB.duration})</span>
-        </span>
-      </button>
-    </div>
   </div>
-</Section>
-
-<dialog
-  id="walkthrough-modal"
-  aria-label="Kix video walkthrough"
-  class="m-auto w-[min(94vw,1080px)] overflow-hidden rounded-2xl border border-night-line bg-night p-0 text-on-night shadow-[0_32px_80px_rgba(0,0,0,0.68)] backdrop:bg-black/75 backdrop:backdrop-blur-[3px]"
->
-  <div id="walkthrough-modal-surface" class="flex flex-col">
-    <div class="flex items-center justify-between gap-3 border-b border-night-line bg-night-2 px-4 py-3 sm:px-5">
-      <div
-        role="tablist"
-        aria-label="Choose walkthrough video"
-        class="flex max-w-full overflow-x-auto rounded-lg border border-night-line bg-night p-1"
-      >
-        {
-          VIDEO_TABS.map((tab, idx) => (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={idx === 0 ? 'true' : 'false'}
-              data-video-tab={tab.key}
-              data-video-scope="modal"
-              data-event="Video Tab"
-              data-event-tab={tab.slug}
-              data-event-place="modal"
-              class:list={[
-                'modal-video-pill inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-[12.5px] font-semibold whitespace-nowrap transition-colors',
-                { 'is-active': idx === 0 },
-              ]}
-            >
-              <span>{tab.label}</span>
-              <span class="font-mono text-[11px] opacity-80">{tab.duration}</span>
-            </button>
-          ))
-        }
-      </div>
-
-      <button
-        type="button"
-        id="walkthrough-modal-close"
-        aria-label="Close video"
-        class="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-night-line bg-night px-2.5 py-1.5 text-[12.5px] font-medium text-on-night-2 transition-colors hover:border-t-blue hover:text-on-night"
-      >
-        <span class="hidden font-mono text-[11px] lg:inline">Esc</span>
-        <X size={16} aria-hidden="true" />
-      </button>
-    </div>
-
-    <div class="relative aspect-video w-full bg-paper">
-      <video
-        id="modal-walkthrough-video"
-        class="h-full w-full object-contain"
-        preload="none"
-        playsinline
-        crossorigin="anonymous"
-        width="1920"
-        height="1080"
-        poster={DEFAULT_TAB.poster}
-      >
-        <source id="modal-video-source" src={DEFAULT_TAB.mp4} type="video/mp4" />
-        <track
-          id="modal-video-track"
-          kind="captions"
-          src={DEFAULT_TAB.captions}
-          srclang="en"
-          label="English"
-        />
-      </video>
-
-      <button
-        type="button"
-        id="modal-video-overlay"
-        aria-label="Play Kix walkthrough video"
-        class="group absolute inset-0 hidden cursor-pointer items-center justify-center bg-ink/10 transition-colors hover:bg-ink/15"
-      >
-        <span class="inline-flex items-center gap-2.5 rounded-full bg-accent-brand px-6 py-3.5 text-[15px] font-semibold text-white shadow-[0_12px_30px_rgba(29,101,236,0.45)] transition-transform group-hover:scale-105">
-          <Play size={18} aria-hidden="true" class="translate-x-[0.5px] fill-current" />
-          <span id="modal-overlay-label">Play {DEFAULT_TAB.shortLabel.toLowerCase()} ({DEFAULT_TAB.duration})</span>
-        </span>
-      </button>
-    </div>
-
-    <div class="flex flex-wrap items-center justify-between gap-3 border-t border-night-line bg-night-2 px-5 py-3 text-[13.5px] text-on-night-2">
-      <p id="modal-video-desc" class="min-w-0 flex-1">{DEFAULT_TAB.desc}</p>
-      <a
-        href={GITHUB_URL}
-        target="_blank"
-        rel="noopener noreferrer"
-        data-event="GitHub"
-        data-event-place="video-modal"
-        class="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-night-line bg-night px-3 py-1.5 text-[12.5px] font-semibold text-on-night transition-colors hover:border-t-yellow hover:text-t-yellow"
-      >
-        <Star size={13} aria-hidden="true" class="text-t-yellow" />
-        <span>Star on GitHub</span>
-      </a>
-    </div>
-  </div>
-</dialog>
+</div>
 
 <style>
   .video-pill {
@@ -243,30 +214,36 @@ const DEFAULT_TAB = VIDEO_TABS[0];
     color: var(--ink);
   }
   .video-pill.is-active {
-    background: var(--accent-brand);
-    color: #ffffff;
-  }
-
-  .modal-video-pill {
-    color: var(--on-night-2);
-  }
-  .modal-video-pill:hover {
-    color: var(--on-night);
-  }
-  .modal-video-pill.is-active {
     background: var(--accent-button);
     color: #ffffff;
   }
 
+  .upnext-fill {
+    width: 0%;
+  }
+
+  .upnext-fill.is-counting {
+    animation: upnext-sweep 4s linear forwards;
+  }
+
+  @keyframes upnext-sweep {
+    from {
+      width: 0%;
+    }
+    to {
+      width: 100%;
+    }
+  }
+
   /* Keep vendor fullscreen rules separate so Firefox never drops the standard :fullscreen rule. */
-  #mobile-walkthrough-video:fullscreen {
+  #walkthrough-video:fullscreen {
     width: 100vw;
     height: 100vh;
     background-color: #0c1117;
     object-fit: contain;
   }
 
-  #mobile-walkthrough-video:-webkit-full-screen {
+  #walkthrough-video:-webkit-full-screen {
     width: 100vw;
     height: 100vh;
     background-color: #0c1117;
@@ -274,212 +251,200 @@ const DEFAULT_TAB = VIDEO_TABS[0];
   }
 </style>
 
-<script define:vars={{ VIDEOS }}>
-  const modal = document.getElementById('walkthrough-modal');
-  const modalClose = document.getElementById('walkthrough-modal-close');
-  const modalVideo = document.getElementById('modal-walkthrough-video');
-  const modalSource = document.getElementById('modal-video-source');
-  const modalTrack = document.getElementById('modal-video-track');
-  const modalOverlay = document.getElementById('modal-video-overlay');
-  const modalOverlayLabel = document.getElementById('modal-overlay-label');
-  const modalDesc = document.getElementById('modal-video-desc');
+<script define:vars={{ VIDEOS, TAB_KEYS, DEFAULT_KEY: DEFAULT_TAB.key }}>
+  const section = document.getElementById('walkthrough');
+  const video = document.getElementById('walkthrough-video');
+  const source = document.getElementById('walkthrough-source');
+  const track = document.getElementById('walkthrough-track');
+  const playOverlay = document.getElementById('walkthrough-play');
+  const playLabel = document.getElementById('walkthrough-play-label');
+  const upNext = document.getElementById('walkthrough-upnext');
+  const upNextTitle = document.getElementById('walkthrough-upnext-title');
+  const upNextDuration = document.getElementById('walkthrough-upnext-duration');
+  const upNextCancel = document.getElementById('walkthrough-upnext-cancel');
+  const upNextPlay = document.getElementById('walkthrough-upnext-play');
+  const upNextFill = document.getElementById('walkthrough-upnext-fill');
+  const endScreen = document.getElementById('walkthrough-end');
+  const codeLink = document.querySelector('[data-walkthrough-code]');
+  const replay = document.getElementById('walkthrough-replay');
 
-  const mobileSection = document.getElementById('walkthrough');
-  const mobileVideo = document.getElementById('mobile-walkthrough-video');
-  const mobileSource = document.getElementById('mobile-video-source');
-  const mobileTrack = document.getElementById('mobile-video-track');
-  const mobileOverlay = document.getElementById('mobile-video-overlay');
-  const mobileOverlayLabel = document.getElementById('mobile-overlay-label');
-  const mobileDesc = document.getElementById('mobile-video-desc');
+  const UPNEXT_DELAY_MS = 4000;
+  let activeKey = DEFAULT_KEY;
+  let pendingNextKey = null;
+  let upNextTimer = null;
+  let captionsWanted = true;
+  let loadingSource = false;
 
-  let activeModalKey = 'explainer';
-  let activeMobileKey = 'explainer';
-
-  function releaseMobileSectionHideOverride() {
-    if (mobileSection) mobileSection.classList.add('md:hidden');
-  }
-
-  function enterVideoFullscreen(video) {
-    if (!video || document.fullscreenElement) return;
-    // Remove md:hidden directly so expanding into desktop OS fullscreen never sets display:none on the parent.
-    if (mobileSection) mobileSection.classList.remove('md:hidden');
-    if (typeof video.requestFullscreen === 'function') {
-      video.requestFullscreen().catch(() => {
-        if (typeof video.webkitEnterFullscreen === 'function') {
-          try {
-            video.webkitEnterFullscreen();
-            return;
-          } catch {}
-        }
-        releaseMobileSectionHideOverride();
-      });
-    } else if (typeof video.webkitEnterFullscreen === 'function') {
-      try {
-        video.webkitEnterFullscreen();
-      } catch {
-        releaseMobileSectionHideOverride();
-      }
+  function applyCaptionsPreference() {
+    if (!video || !video.textTracks || video.textTracks.length === 0) return;
+    const desired = captionsWanted ? 'showing' : 'disabled';
+    if (video.textTracks[0].mode !== desired) {
+      video.textTracks[0].mode = desired;
     }
   }
 
+  function cancelUpNext() {
+    if (upNextTimer !== null) {
+      clearTimeout(upNextTimer);
+      upNextTimer = null;
+    }
+    pendingNextKey = null;
+    if (upNext) upNext.hidden = true;
+    if (upNextFill) upNextFill.classList.remove('is-counting');
+  }
+
+  function advanceToPending(place) {
+    const nextKey = pendingNextKey;
+    cancelUpNext();
+    if (!nextKey) return;
+    setVideoChoice(nextKey);
+    startPlayback(place);
+  }
+
+  function showUpNext(nextKey) {
+    const nextInfo = VIDEOS[nextKey];
+    if (!nextInfo || !upNext || !upNextTitle || !upNextDuration || !upNextFill) return;
+    cancelUpNext();
+    pendingNextKey = nextKey;
+    upNextTitle.textContent = nextInfo.label;
+    upNextDuration.textContent = nextInfo.duration;
+    upNext.hidden = false;
+    void upNextFill.offsetWidth;
+    upNextFill.classList.add('is-counting');
+    upNextTimer = setTimeout(() => {
+      advanceToPending('auto-advance');
+    }, UPNEXT_DELAY_MS);
+  }
+
   function trackEvent(name, props) {
-    if (typeof window !== 'undefined' && typeof window.plausible === 'function') {
+    if (typeof window.plausible === 'function') {
       window.plausible(name, { props });
     }
   }
 
-  function startPlayback(video, overlay, slug, place, fullscreen = false) {
-    if (!video) return;
+  function showPlayOverlay() {
+    video.controls = false;
+    playOverlay.hidden = false;
+    playOverlay.classList.add('flex');
+  }
+
+  function hidePlayOverlay() {
+    playOverlay.hidden = true;
+    playOverlay.classList.remove('flex');
+  }
+
+  function startPlayback(place) {
+    cancelUpNext();
+    endScreen.hidden = true;
+    hidePlayOverlay();
     video.controls = true;
-    if (overlay) overlay.classList.add('hidden');
-    if (fullscreen) {
-      enterVideoFullscreen(video);
-    }
-    const playPromise = video.play();
-    trackEvent('Video Play', { video: slug, place });
-    if (playPromise && typeof playPromise.catch === 'function') {
-      playPromise.catch(() => {
-        video.controls = false;
-        releaseMobileSectionHideOverride();
-        if (overlay) {
-          overlay.classList.remove('hidden');
-          overlay.classList.add('flex');
-        }
-      });
+    applyCaptionsPreference();
+    trackEvent('Video Play', { video: VIDEOS[activeKey].slug, place });
+    const playing = video.play();
+    if (playing && typeof playing.catch === 'function') {
+      playing.catch(showPlayOverlay);
     }
   }
 
-  function setVideoChoice(scope, key, autoplay) {
+  function setVideoChoice(key) {
+    cancelUpNext();
     const info = VIDEOS[key];
     if (!info) return;
+    activeKey = key;
 
-    const isModal = scope === 'modal';
-    const video = isModal ? modalVideo : mobileVideo;
-    const source = isModal ? modalSource : mobileSource;
-    const track = isModal ? modalTrack : mobileTrack;
-    const overlay = isModal ? modalOverlay : mobileOverlay;
-    const overlayLabel = isModal ? modalOverlayLabel : mobileOverlayLabel;
-    const desc = isModal ? modalDesc : mobileDesc;
-
-    if (isModal) {
-      activeModalKey = key;
-    } else {
-      activeMobileKey = key;
+    for (const tab of document.querySelectorAll('[data-video-tab]')) {
+      const selected = tab.getAttribute('data-video-tab') === key;
+      tab.classList.toggle('is-active', selected);
+      tab.setAttribute('aria-selected', String(selected));
     }
 
-    for (const btn of document.querySelectorAll(`[data-video-scope="${scope}"][data-video-tab]`)) {
-      const selected = btn.getAttribute('data-video-tab') === key;
-      btn.classList.toggle('is-active', selected);
-      btn.setAttribute('aria-selected', String(selected));
-    }
+    playLabel.textContent = `Play ${info.label.toLowerCase()} (${info.duration})`;
+    codeLink.hidden = !info.codeUrl;
+    if (info.codeUrl) codeLink.setAttribute('href', info.codeUrl);
 
-    if (desc) desc.textContent = info.desc;
-    if (overlayLabel) {
-      overlayLabel.textContent = `Play ${info.shortLabel.toLowerCase()} (${info.duration})`;
-    }
-
-    if (video && source && source.getAttribute('src') !== info.mp4) {
+    if (source.getAttribute('src') !== info.mp4) {
+      loadingSource = true;
       video.pause();
       video.poster = info.poster;
       source.setAttribute('src', info.mp4);
-      if (track) track.setAttribute('src', info.captions);
+      track.setAttribute('src', info.captions);
       video.load();
+      applyCaptionsPreference();
+      loadingSource = false;
+    }
+  }
+
+  // The end screen is page content over the video, so it only shows once the browser's own fullscreen has closed.
+  function leaveFullscreen() {
+    if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+      document.exitFullscreen().catch(() => {});
+    } else if (video.webkitDisplayingFullscreen && typeof video.webkitExitFullscreen === 'function') {
+      video.webkitExitFullscreen();
+    }
+  }
+
+  if (section && video && source && track && playOverlay && playLabel && endScreen && codeLink && replay) {
+    applyCaptionsPreference();
+    video.addEventListener('loadedmetadata', applyCaptionsPreference);
+    if (video.textTracks) {
+      video.textTracks.addEventListener('change', () => {
+        if (loadingSource || video.readyState < 1) return;
+        if (video.textTracks.length > 0) {
+          captionsWanted = video.textTracks[0].mode === 'showing';
+        }
+      });
     }
 
-    if (autoplay) {
-      startPlayback(video, overlay, info.slug, isModal ? 'modal' : 'mobile-section', !isModal);
-    } else if (video && overlay) {
+    playOverlay.addEventListener('click', () => startPlayback('player'));
+
+    replay.addEventListener('click', () => {
+      setVideoChoice(DEFAULT_KEY);
+      video.currentTime = 0;
+      startPlayback('replay');
+    });
+
+    for (const tab of document.querySelectorAll('[data-video-tab]')) {
+      tab.addEventListener('click', () => {
+        const key = tab.getAttribute('data-video-tab');
+        if (!key) return;
+        setVideoChoice(key);
+        startPlayback('tab');
+      });
+    }
+
+    if (upNextCancel) {
+      upNextCancel.addEventListener('click', () => {
+        cancelUpNext();
+        video.controls = true;
+      });
+    }
+
+    if (upNextPlay) {
+      upNextPlay.addEventListener('click', () => {
+        advanceToPending('upnext-click');
+      });
+    }
+
+    video.addEventListener('ended', () => {
+      trackEvent('Video Complete', { video: VIDEOS[activeKey].slug, place: 'player' });
+      const idx = TAB_KEYS.indexOf(activeKey);
+      if (idx >= 0 && idx < TAB_KEYS.length - 1) {
+        leaveFullscreen();
+        video.controls = false;
+        showUpNext(TAB_KEYS[idx + 1]);
+        return;
+      }
+      leaveFullscreen();
       video.controls = false;
-      overlay.classList.remove('hidden');
-      overlay.classList.add('flex');
-    }
-  }
-
-  for (const trigger of document.querySelectorAll('[data-open-walkthrough]')) {
-    trigger.addEventListener('click', () => {
-      const isDesktop = window.matchMedia('(min-width: 48rem)').matches;
-      if (isDesktop && modal && typeof modal.showModal === 'function') {
-        if (mobileVideo) mobileVideo.pause();
-        modal.showModal();
-        startPlayback(modalVideo, modalOverlay, VIDEOS[activeModalKey].slug, 'hero-modal');
-      } else if (mobileVideo) {
-        startPlayback(mobileVideo, mobileOverlay, VIDEOS[activeMobileKey].slug, 'hero-mobile', true);
-      }
+      endScreen.hidden = false;
     });
-  }
 
-  for (const tab of document.querySelectorAll('[data-video-tab]')) {
-    tab.addEventListener('click', () => {
-      const scope = tab.getAttribute('data-video-scope');
-      const key = tab.getAttribute('data-video-tab');
-      if (!scope || !key) return;
-      const shouldAutoplay = scope === 'modal';
-      setVideoChoice(scope, key, shouldAutoplay);
+    // Playback can restart from the keyboard or the browser's media controls while the end screen is up.
+    video.addEventListener('play', () => {
+      cancelUpNext();
+      endScreen.hidden = true;
+      hidePlayOverlay();
+      video.controls = true;
     });
-  }
-
-  if (mobileOverlay) {
-    mobileOverlay.addEventListener('click', () => {
-      startPlayback(mobileVideo, mobileOverlay, VIDEOS[activeMobileKey].slug, 'mobile-section', true);
-    });
-  }
-
-  // Pause and restore the play overlay on fullscreen exit so replaying also enters fullscreen.
-  function onMobileExitFullscreen() {
-    releaseMobileSectionHideOverride();
-    if (!mobileVideo || !mobileOverlay) return;
-    mobileVideo.pause();
-    mobileVideo.controls = false;
-    mobileOverlay.classList.remove('hidden');
-    mobileOverlay.classList.add('flex');
-  }
-  let wasMobileFullscreen = false;
-  document.addEventListener('fullscreenchange', () => {
-    if (document.fullscreenElement === mobileVideo) {
-      wasMobileFullscreen = true;
-    } else if (wasMobileFullscreen) {
-      wasMobileFullscreen = false;
-      onMobileExitFullscreen();
-    }
-  });
-  if (mobileVideo) {
-    mobileVideo.addEventListener('webkitendfullscreen', onMobileExitFullscreen);
-    mobileVideo.addEventListener('ended', () => {
-      trackEvent('Video Complete', { video: VIDEOS[activeMobileKey].slug, place: 'mobile-section' });
-    });
-  }
-
-  if (modalVideo) {
-    modalVideo.addEventListener('ended', () => {
-      trackEvent('Video Complete', { video: VIDEOS[activeModalKey].slug, place: 'modal' });
-    });
-  }
-
-  if (modalOverlay) {
-    modalOverlay.addEventListener('click', () => {
-      startPlayback(modalVideo, modalOverlay, VIDEOS[activeModalKey].slug, 'modal');
-    });
-  }
-
-  if (modalClose && modal) {
-    modalClose.addEventListener('click', () => modal.close());
-  }
-
-  if (modal) {
-    // Close the dialog when clicking the backdrop outside the card.
-    modal.addEventListener('click', (event) => {
-      if (event.target === modal) {
-        modal.close();
-      }
-    });
-    modal.addEventListener('close', () => {
-      if (modalVideo) modalVideo.pause();
-    });
-  }
-
-  // Open the modal ready to play when visiting /#walkthrough on desktop.
-  if (window.location.hash === '#walkthrough' && window.matchMedia('(min-width: 48rem)').matches && modal) {
-    setVideoChoice('modal', 'explainer', false);
-    modal.showModal();
   }
 </script>
