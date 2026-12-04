@@ -12,12 +12,9 @@
 # discovered. Used to test a version change of the operator over a running
 # Prometheus and Alertmanager.
 #
-# Bring up: kind create cluster --name <name> --config <config>
-#           where the config sets networking.disableDefaultCNI = true and
-#           lists a control-plane and a worker node. Availability `pod`
-#           needs `cluster.capabilities.multiNode`, which the second node
-#           makes true.
-# Deploy:   kix deploy prometheus-operator --context kind-<name> -y
+# Kind:     scripts/kind-for-test.sh prometheus-operator
+#           Availability `pod` needs `cluster.capabilities.multiNode`,
+#           which the kind cluster's second node makes true.
 
 { kix, packages }:
 

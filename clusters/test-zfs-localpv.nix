@@ -6,6 +6,7 @@
 # controller's ZFSVolume records, the registration, and the classes.
 #
 # Build:  kix build zfs-localpv
+# Kind:   scripts/kind-for-test.sh zfs-localpv
 
 { kix, packages }:
 

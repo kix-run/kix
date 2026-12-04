@@ -2,6 +2,7 @@
 #
 # Contains only resources that work out-of-the-box in a vanilla kind cluster.
 # Build:  kix build kind
+# Kind:   scripts/kind-for-test.sh kind
 
 { kix, packages }:
 

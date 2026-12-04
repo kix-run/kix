@@ -8,6 +8,7 @@
 # held to the same bar homelab-kind holds its packages to.
 #
 # Build:  kix build harbor
+# Kind:   scripts/kind-for-test.sh harbor
 
 { kix, packages }:
 

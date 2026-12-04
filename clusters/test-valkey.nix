@@ -13,8 +13,9 @@
 # cnpg-cluster.
 #
 # Build:  kix build valkey
-# Kind:   a cluster created with `networking.disableDefaultCNI: true`
-# Deploy: kix deploy valkey --context kind-<name> -y
+# Kind:   scripts/kind-for-test.sh valkey
+#         Each kind node offers all the host's CPUs to the scheduler, so the
+#         two workers give n8n's worker and the Sentinel pods room to run.
 # Check:  kubectl -n cache exec standalone-0 -c valkey -- valkey-cli INFO server
 #         kubectl -n automation exec deploy/n8n -- wget -qO- localhost:5678/healthz/readiness
 
