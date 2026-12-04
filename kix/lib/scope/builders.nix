@@ -62,6 +62,35 @@ in
       scopeMkResource =
         args: builtins.seq (checkNotRawWorkload args) (sealResource "scope.mkResource" args);
 
+      # Fail when `args` sets one of `names`, arguments that `builder` sets
+      # itself and would otherwise overwrite without a word. `fixes` maps a
+      # name to the way to get what the author wanted.
+      refuseOwnArguments =
+        builder: fixes: args:
+        let
+          given = builtins.filter (n: args ? ${n}) (builtins.attrNames fixes);
+          first = builtins.head given;
+        in
+        if given == [ ] then
+          null
+        else
+          fail {
+            id = "K5421";
+            instance = builtBy;
+            message = "${builder} for ${args.kind or "?"} '${args.name or "?"}' sets `${first}`, which ${builder} sets itself.";
+            fix = fixes.${first};
+          };
+
+      placementFixes = {
+        namespace = "Remove `namespace`. To build in another namespace, call the builder on `scope.forNamespace \"<namespace>\"`.";
+        clusterDomain = "Remove `clusterDomain`. Kix reads it from the cluster's top-level `clusterDomain` option.";
+      };
+
+      workloadKindFixes = builder: {
+        apiVersion = "Remove `apiVersion`. ${builder} sets it.";
+        kind = "Remove `kind`, and call the builder for the kind you want, such as scope.mkStatefulSet.";
+      };
+
       # `holdsData` is a fact about a kind, so it is declared once on the
       # kind's mkCRD or mkCRDRef and reaches each custom resource through mkCR.
       checkNoHoldsData =
@@ -126,49 +155,51 @@ in
               requires = (sealedArgs.requires or [ ]) ++ dnsRequires;
             };
         in
-        builtins.seq (checkNoHoldsData args) (
-          builtins.seq (validators.checkResourceName args) (
-            builtins.seq (validators.checkRawPvc args) (
-              builtins.seq loadBalancerWarnings (
-                builtins.seq metricsApiWarnings (
-                  (
-                    let
-                      res = k8s.mkResourceFor {
-                        inherit builder;
-                        instance = builtBy;
-                      } resourceArgs;
-                    in
-                    res
-                    // {
-                      packageLabels = labels;
-                      _builtBy = builtBy;
-                      # The pod labels, restart stamp, credential egress,
-                      # and the mechanism's facts about pods of a
-                      # ServiceAccount bound with
-                      # `kix.cloudIdentity.use`, or null. The workload
-                      # builders read it from the pod's ServiceAccount,
-                      # outside the manifest.
-                      _cloudIdentity =
-                        if identity == null then
-                          null
-                        else
-                          {
-                            # The dependency that holds the identity, or null.
-                            inherit (identity) dependency;
-                            inherit (rendered)
-                              podLabels
-                              stamp
-                              egress
-                              podCheck
-                              servesHostNetwork
-                              description
-                              ;
-                          };
-                      # Warnings raised while building the resource, outside the
-                      # manifest. `eval/instance.nix` collects them from the
-                      # instance's parts into its warnings.
-                      _warnings = res._warnings ++ loadBalancerWarnings ++ metricsApiWarnings;
-                    }
+        builtins.seq (refuseOwnArguments builder placementFixes args) (
+          builtins.seq (checkNoHoldsData args) (
+            builtins.seq (validators.checkResourceName args) (
+              builtins.seq (validators.checkRawPvc args) (
+                builtins.seq loadBalancerWarnings (
+                  builtins.seq metricsApiWarnings (
+                    (
+                      let
+                        res = k8s.mkResourceFor {
+                          inherit builder;
+                          instance = builtBy;
+                        } resourceArgs;
+                      in
+                      res
+                      // {
+                        packageLabels = labels;
+                        _builtBy = builtBy;
+                        # The pod labels, restart stamp, credential egress,
+                        # and the mechanism's facts about pods of a
+                        # ServiceAccount bound with
+                        # `kix.cloudIdentity.use`, or null. The workload
+                        # builders read it from the pod's ServiceAccount,
+                        # outside the manifest.
+                        _cloudIdentity =
+                          if identity == null then
+                            null
+                          else
+                            {
+                              # The dependency that holds the identity, or null.
+                              inherit (identity) dependency;
+                              inherit (rendered)
+                                podLabels
+                                stamp
+                                egress
+                                podCheck
+                                servesHostNetwork
+                                description
+                                ;
+                            };
+                        # Warnings raised while building the resource, outside the
+                        # manifest. `eval/instance.nix` collects them from the
+                        # instance's parts into its warnings.
+                        _warnings = res._warnings ++ loadBalancerWarnings ++ metricsApiWarnings;
+                      }
+                    )
                   )
                 )
               )
@@ -193,6 +224,7 @@ in
           ...
         }@args:
         let
+          builder = "scope.mkClusterResource";
           resourceArgs = removeAttrs args [ "labels" ] // {
             namespace = clusterScoped;
             inherit clusterDomain;
@@ -200,11 +232,13 @@ in
             factBehavior = resolveFactBehavior args;
           };
         in
-        builtins.seq (checkNoHoldsData args) (
-          k8s.mkResourceFor {
-            builder = "scope.mkClusterResource";
-            instance = builtBy;
-          } resourceArgs
+        builtins.seq (refuseOwnArguments builder placementFixes args) (
+          builtins.seq (checkNoHoldsData args) (
+            k8s.mkResourceFor {
+              inherit builder;
+              instance = builtBy;
+            } resourceArgs
+          )
         )
         // {
           packageLabels = labels;
@@ -648,6 +682,7 @@ in
         in
         withChecks
           [
+            (refuseOwnArguments builderFor.${kind} (workloadKindFixes builderFor.${kind}) attrs)
             workloadCeiling
             (validators.checkDaemonSet kind)
             (validators.checkSpreadFeasible {
@@ -732,6 +767,7 @@ in
         in
         withChecks
           [
+            (refuseOwnArguments builderFor.${kind} (workloadKindFixes builderFor.${kind}) attrs)
             workloadCeiling
             (validators.checkPrivileged templateSpec)
             (validators.checkCriticalPriority templateSpec)
@@ -816,6 +852,7 @@ in
         in
         withChecks
           [
+            (refuseOwnArguments builderFor.${kind} (workloadKindFixes builderFor.${kind}) attrs)
             workloadCeiling
             (validators.checkPrivileged templateSpec)
             (validators.checkCriticalPriority templateSpec)

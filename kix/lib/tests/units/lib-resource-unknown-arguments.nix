@@ -224,6 +224,35 @@ in
       })
     );
 
+  # A builder refuses an argument it sets itself, instead of overwriting it.
+  lib-resource-own-arguments-refused =
+    evalFails (
+      clusterOf (scope: {
+        main = scope.mkResource (role // { namespace = "other"; });
+      })
+    )
+    && evalFails (
+      clusterOf (scope: {
+        main = scope.mkClusterResource (
+          role
+          // {
+            kind = "ClusterRole";
+            clusterDomain = "example.test";
+          }
+        );
+      })
+    )
+    && evalFails (
+      clusterOf (scope: {
+        main = scope.mkDeployment (workload // { kind = "StatefulSet"; });
+      })
+    )
+    && evalFails (
+      clusterOf (scope: {
+        main = scope.mkJob (workload // { apiVersion = "batch/v2"; });
+      })
+    );
+
   # The same field under `extra` builds, on a workload builder too, as do
   # arguments `mkResource` takes and `availability`, which the workload
   # builders read themselves.
