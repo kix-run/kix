@@ -91,6 +91,10 @@ fn cluster_versions(dir: &std::path::Path, clusters: &[String]) -> Option<Vec<Cl
 #[derive(serde::Serialize, schemars::JsonSchema)]
 pub(crate) struct PackageRow {
     name: String,
+    /// With a cluster: the namespace of the instance. Absent for an
+    /// available package and without a cluster.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    namespace: Option<String>,
     /// The package's version, or `-`.
     version: String,
     /// The package's owner, or `-`.
@@ -204,6 +208,7 @@ fn run_packages(cluster: Option<&str>, ctx: &mut CommandContext) -> Result<()> {
                     (inst_name.clone(), ns.clone()),
                     PackageRow {
                         name: inst_name.clone(),
+                        namespace: Some(ns.clone()),
                         version: inst_info.version.as_deref().unwrap_or("-").to_string(),
                         owner: inst_info.owner.as_deref().unwrap_or("-").to_string(),
                         package: inst_info.package.clone(),
@@ -225,6 +230,7 @@ fn run_packages(cluster: Option<&str>, ctx: &mut CommandContext) -> Result<()> {
                 (name.clone(), String::new()),
                 PackageRow {
                     name: name.clone(),
+                    namespace: None,
                     version: avail_info.version.as_deref().unwrap_or("-").to_string(),
                     owner: avail_info.owner.as_deref().unwrap_or("-").to_string(),
                     package: avail_info.package.clone(),
@@ -241,6 +247,7 @@ fn run_packages(cluster: Option<&str>, ctx: &mut CommandContext) -> Result<()> {
                 (name.clone(), String::new()),
                 PackageRow {
                     name: name.clone(),
+                    namespace: None,
                     version: info.version.as_deref().unwrap_or("-").to_string(),
                     owner: info.owner.as_deref().unwrap_or("-").to_string(),
                     package: info.package.clone(),
@@ -260,4 +267,31 @@ fn run_packages(cluster: Option<&str>, ctx: &mut CommandContext) -> Result<()> {
 
     let response = PackagesResponse { packages };
     output::result(&response)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(namespace: Option<&str>) -> PackageRow {
+        PackageRow {
+            name: "valkey".into(),
+            namespace: namespace.map(str::to_string),
+            version: "-".into(),
+            owner: "-".into(),
+            package: None,
+            status: Some("available".into()),
+            is_import: Some(false),
+        }
+    }
+
+    /// An instance row names its namespace in JSON, and an available row
+    /// leaves the field out.
+    #[test]
+    fn an_instance_row_names_its_namespace() {
+        let instance = serde_json::to_value(row(Some("cache"))).unwrap();
+        assert_eq!(instance["namespace"], "cache");
+        let available = serde_json::to_value(row(None)).unwrap();
+        assert!(available.get("namespace").is_none());
+    }
 }
