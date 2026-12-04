@@ -466,7 +466,7 @@ in
           inherit name;
           availability = {
             max = "none";
-            reason = "This package stores Grafana's state in a local SQLite database under /var/lib/grafana; running multiple Grafana replicas requires a shared PostgreSQL or MySQL database.";
+            reason = "By default Grafana keeps its state in a SQLite database under /var/lib/grafana, which only one replica can use. A shared PostgreSQL or MySQL database set in `settings.database` lets Grafana run more replicas, but this package still runs one.";
           };
           spec = {
             replicas = 1;
