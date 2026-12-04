@@ -12,6 +12,7 @@
   kixlib,
   publicKix,
   kixKeys,
+  k8s,
   mkCluster,
   manifests,
   ofKind,
@@ -1048,29 +1049,31 @@ in
               kind = "ConfigMap";
               name = "operator-template";
               data = a.serviceAccountAnnotations // a.podLabels;
+              inherit (a) requires;
             };
             root = self.cm;
           };
       };
-      data =
-        (byName "operator-template" (
-          ofKind "ConfigMap" (
-            manifests (mkCluster [
-              (flavor "aks")
-              {
-                instances.work.op = {
-                  package = operatorPackage;
-                  deps.credentials = ci.azure { clientId = "00000000-0000-0000-0000-000000000001"; };
-                };
-              }
-            ])
-          )
-        )).data;
+      cluster = mkCluster [
+        (flavor "aks")
+        {
+          instances.work.op = {
+            package = operatorPackage;
+            deps.credentials = ci.azure { clientId = "00000000-0000-0000-0000-000000000001"; };
+          };
+        }
+      ];
+      cm = byName "operator-template" (ofKind "ConfigMap" (manifests cluster));
+      inherit (cm) data;
+      providerHash = builtins.unsafeDiscardStringContext (
+        k8s.extractStoreHash cluster.instances.kube-system.cloud-identity.root.outPath
+      );
     in
     (
       data."azure.workload.identity/client-id" == "00000000-0000-0000-0000-000000000001"
       && data."azure.workload.identity/use" == "true"
       && data ? ${kixKeys.cloudIdentity}
+      && lib.hasInfix providerHash (cm.metadata.annotations.${kixKeys.dependsOn} or "")
     )
     || throw "annotationsFor: ${builtins.toJSON data}";
 
@@ -1539,6 +1542,7 @@ in
         serviceAccountAnnotations = { };
         podLabels = { };
         networkIntents.egress = [ ];
+        requires = [ ];
       }
       && lib.hasInfix "not configured for cloud identities" refused.failed.message
     )

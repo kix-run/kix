@@ -1,0 +1,3 @@
+# 2026-12-04 · `kix/lib/helm.nix` · `kix.helmChart` cannot take `deps` or `networkDeps`, so an inline chart gets no network policy to another package.
+
+Its `build` function takes only `config` and `scope`, and Kix passes a dependency to a package only when `build` names it as an argument. A user who needs egress from chart pods to another package must rewrite the inline chart as a package that calls `scope.helm.importChart`. Giving `kix.helmChart` a way to name dependencies needs a design choice, such as a list of argument names. `docs/src/content/docs/reference/helm-and-imports.mdx` documents the limit.

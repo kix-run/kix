@@ -552,6 +552,7 @@ in
           cluster = scope.mkCR crds.SGCluster {
             inherit name spec;
             outputs.port = toString postgresPort;
+            inherit (identityMetadata) requires;
           };
 
           podMonitor =

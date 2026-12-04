@@ -19,6 +19,7 @@ in
       clusterLabels,
       clusterDomain,
       instanceLabels,
+      selectorLabels,
       validators,
       edgeAnalysis,
       workloadInterceptors,
@@ -60,7 +61,43 @@ in
           null;
 
       scopeMkResource =
-        args: builtins.seq (checkNotRawWorkload args) (sealResource "scope.mkResource" args);
+        args:
+        builtins.seq (checkNotRawWorkload args) (
+          sealResource (args._crd.builder or "scope.mkResource") args
+        );
+
+      # Fail when `args` sets an argument that `builder` sets itself and
+      # would otherwise overwrite without a word. `fixes` maps each such
+      # name to the way to get what the author wanted.
+      refuseOwnArguments =
+        builder: fixes: args:
+        let
+          given = builtins.filter (n: args ? ${n}) (builtins.attrNames fixes);
+          first = builtins.head given;
+        in
+        if given == [ ] then
+          null
+        else
+          fail {
+            id = "K5421";
+            instance = builtBy;
+            message = "${builder} for ${args.kind or "?"} '${args.name or "?"}' sets `${first}` automatically and does not accept it as an argument, so Kix rejected this resource.";
+            fix = fixes.${first};
+          };
+
+      placementFixes = {
+        namespace = "Remove `namespace`. To put this resource in another namespace, call the builder on `scope.forNamespace \"<namespace>\"`.";
+        clusterDomain = "Remove `clusterDomain`. Set top-level `clusterDomain` in the cluster definition instead.";
+      };
+
+      clusterPlacementFixes = placementFixes // {
+        namespace = "Remove `namespace`. Cluster-scoped resources have no namespace.";
+      };
+
+      workloadKindFixes = builder: {
+        apiVersion = "Remove `apiVersion`. ${builder} sets it automatically.";
+        kind = "Remove `kind`. To build another workload kind, call its builder, such as `scope.mkStatefulSet`.";
+      };
 
       # `holdsData` is a fact about a kind, so it is declared once on the
       # kind's mkCRD or mkCRDRef and reaches each custom resource through mkCR.
@@ -126,49 +163,51 @@ in
               requires = (sealedArgs.requires or [ ]) ++ dnsRequires;
             };
         in
-        builtins.seq (checkNoHoldsData args) (
-          builtins.seq (validators.checkResourceName args) (
-            builtins.seq (validators.checkRawPvc args) (
-              builtins.seq loadBalancerWarnings (
-                builtins.seq metricsApiWarnings (
-                  (
-                    let
-                      res = k8s.mkResourceFor {
-                        inherit builder;
-                        instance = builtBy;
-                      } resourceArgs;
-                    in
-                    res
-                    // {
-                      packageLabels = labels;
-                      _builtBy = builtBy;
-                      # The pod labels, restart stamp, credential egress,
-                      # and the mechanism's facts about pods of a
-                      # ServiceAccount bound with
-                      # `kix.cloudIdentity.use`, or null. The workload
-                      # builders read it from the pod's ServiceAccount,
-                      # outside the manifest.
-                      _cloudIdentity =
-                        if identity == null then
-                          null
-                        else
-                          {
-                            # The dependency that holds the identity, or null.
-                            inherit (identity) dependency;
-                            inherit (rendered)
-                              podLabels
-                              stamp
-                              egress
-                              podCheck
-                              servesHostNetwork
-                              description
-                              ;
-                          };
-                      # Warnings raised while building the resource, outside the
-                      # manifest. `eval/instance.nix` collects them from the
-                      # instance's parts into its warnings.
-                      _warnings = res._warnings ++ loadBalancerWarnings ++ metricsApiWarnings;
-                    }
+        builtins.seq (refuseOwnArguments builder placementFixes args) (
+          builtins.seq (checkNoHoldsData args) (
+            builtins.seq (validators.checkResourceName args) (
+              builtins.seq (validators.checkRawPvc args) (
+                builtins.seq loadBalancerWarnings (
+                  builtins.seq metricsApiWarnings (
+                    (
+                      let
+                        res = k8s.mkResourceFor {
+                          inherit builder;
+                          instance = builtBy;
+                        } resourceArgs;
+                      in
+                      res
+                      // {
+                        packageLabels = labels;
+                        _builtBy = builtBy;
+                        # The pod labels, restart stamp, credential egress,
+                        # and the mechanism's facts about pods of a
+                        # ServiceAccount bound with
+                        # `kix.cloudIdentity.use`, or null. The workload
+                        # builders read it from the pod's ServiceAccount,
+                        # outside the manifest.
+                        _cloudIdentity =
+                          if identity == null then
+                            null
+                          else
+                            {
+                              # The dependency that holds the identity, or null.
+                              inherit (identity) dependency;
+                              inherit (rendered)
+                                podLabels
+                                stamp
+                                egress
+                                podCheck
+                                servesHostNetwork
+                                description
+                                ;
+                            };
+                        # Warnings raised while building the resource, outside the
+                        # manifest. `eval/instance.nix` collects them from the
+                        # instance's parts into its warnings.
+                        _warnings = res._warnings ++ loadBalancerWarnings ++ metricsApiWarnings;
+                      }
+                    )
                   )
                 )
               )
@@ -193,6 +232,7 @@ in
           ...
         }@args:
         let
+          builder = args._crd.builder or "scope.mkClusterResource";
           resourceArgs = removeAttrs args [ "labels" ] // {
             namespace = clusterScoped;
             inherit clusterDomain;
@@ -200,11 +240,13 @@ in
             factBehavior = resolveFactBehavior args;
           };
         in
-        builtins.seq (checkNoHoldsData args) (
-          k8s.mkResourceFor {
-            builder = "scope.mkClusterResource";
-            instance = builtBy;
-          } resourceArgs
+        builtins.seq (refuseOwnArguments builder clusterPlacementFixes args) (
+          builtins.seq (checkNoHoldsData args) (
+            k8s.mkResourceFor {
+              inherit builder;
+              instance = builtBy;
+            } resourceArgs
+          )
         )
         // {
           packageLabels = labels;
@@ -648,6 +690,7 @@ in
         in
         withChecks
           [
+            (refuseOwnArguments builderFor.${kind} (workloadKindFixes builderFor.${kind}) attrs)
             workloadCeiling
             (validators.checkDaemonSet kind)
             (validators.checkSpreadFeasible {
@@ -693,13 +736,11 @@ in
           hostNetwork = templateSpec.hostNetwork or false;
 
           # CronJobs have no selector, so use pod-template labels to identify
-          # their pods during network-policy analysis.
-          selector =
-            templateMeta.labels or (fail {
-              instance = builtBy;
-              message = "mkCronJob: spec.jobTemplate.spec.template.metadata.labels is required.";
-              fix = "Use scope.selectorLabels.";
-            });
+          # their pods during network-policy analysis. A template without
+          # labels gets the scope's selector labels. A template with labels
+          # keeps exactly its own, so the instance's Services and
+          # PodDisruptionBudgets select its pods only when it says so.
+          selector = templateMeta.labels or selectorLabels;
 
           finalSpec = rawSpec // {
             jobTemplate = (rawSpec.jobTemplate or { }) // {
@@ -732,6 +773,7 @@ in
         in
         withChecks
           [
+            (refuseOwnArguments builderFor.${kind} (workloadKindFixes builderFor.${kind}) attrs)
             workloadCeiling
             (validators.checkPrivileged templateSpec)
             (validators.checkCriticalPriority templateSpec)
@@ -816,6 +858,7 @@ in
         in
         withChecks
           [
+            (refuseOwnArguments builderFor.${kind} (workloadKindFixes builderFor.${kind}) attrs)
             workloadCeiling
             (validators.checkPrivileged templateSpec)
             (validators.checkCriticalPriority templateSpec)
@@ -1025,17 +1068,22 @@ in
           crdScope = crdSpec.scope or "Namespaced";
           factBehavior =
             if attrs ? factBehavior && attrs.factBehavior != null then
-              k8s.facts.validateBehavior "mkCRD ${instanceName}" "${group}/${crKind}" attrs.factBehavior
+              k8s.facts.validateBehavior scopeObj.fail "mkCRD ${instanceName}" "${group}/${crKind}"
+                attrs.factBehavior
             else
               null;
           # Force validation below so malformed declarations fail while
           # evaluating the CRD-owning package, even if no CR is built.
-          readiness = k8s.validateReadiness "mkCRD ${instanceName}" "${group}/${crKind}" (
+          readiness = k8s.validateReadiness scopeObj.fail "mkCRD ${instanceName}" "${group}/${crKind}" (
             attrs.readiness or null
           );
           declaredBy = "scope.mkCRD ${plural}.${group} in ${namespaceName}/${instanceName}";
-          crRequires = k8s.validateCrRequires declaredBy "${group}/${crKind}" (attrs.crRequires or [ ]);
-          controllers = k8s.validateController declaredBy "${group}/${crKind}" (attrs.controller or null);
+          crRequires = k8s.validateCrRequires scopeObj.fail declaredBy "${group}/${crKind}" (
+            attrs.crRequires or [ ]
+          );
+          controllers = k8s.validateController scopeObj.fail declaredBy "${group}/${crKind}" (
+            attrs.controller or null
+          );
 
           unknownArguments = k8s.refuseUnknownCrdArguments {
             site = "scope.mkCRD";
@@ -1093,6 +1141,7 @@ in
       mkCRDRef = k8s.mkCRDRefHandle {
         mkResource = scopeMkResource;
         inherit instanceName namespaceName;
+        failHere = scopeObj.fail;
       };
 
       mkCR = crd: args: crd.out.mkCR scopeObj args;

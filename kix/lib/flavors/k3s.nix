@@ -1,13 +1,16 @@
 # k3s flavor.
 #
 # k3s bundles Flannel CNI, CoreDNS, the `local-path` StorageClass, ServiceLB,
-# and metrics-server. It also runs an embedded network policy controller that
-# enforces standard NetworkPolicy unless k3s starts with
-# `--disable-network-policy`. Kix generates only CiliumNetworkPolicy today, so
-# `networkPolicy.enable = true` needs Cilium. To replace Flannel with Cilium,
-# start k3s with `--flannel-backend=none --disable-network-policy` and set
-# `cluster.roles.cni.binding = "absent"`. If k3s is started with
-# `--disable local-storage`, override `cluster.roles.storageClasses.binding`.
+# and metrics-server. It also runs an embedded network policy controller
+# (kube-router) that enforces standard NetworkPolicy unless k3s starts with
+# `--disable-network-policy`. The flavor declares no `network-policy-enforcer`,
+# so `networkPolicy.enable = true` needs a Cilium instance. To replace Flannel
+# with Cilium, start k3s with `--flannel-backend=none --disable-network-policy`
+# and set `cluster.roles.cni.binding = "absent"`. k3s leaves the controller's
+# iptables rules on each node after `--disable-network-policy` is added, so
+# remove them as the k3s networking docs describe, or reboot the nodes. If k3s
+# is started with `--disable local-storage`, override
+# `cluster.roles.storageClasses.binding`.
 
 {
   config,

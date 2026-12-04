@@ -1900,6 +1900,71 @@ let
       }
     ]);
 
+    # A cluster or namespace rule can key an attribute set by a manifest
+    # name, even when the package built the name from another resource's
+    # `out.name`.
+    t27j-scorecard-cluster-rule-indexes-by-name =
+      let
+        cluster = mkCluster [
+          baseInstances
+          {
+            instances.appns.named.package = {
+              meta.version = "test";
+              build =
+                { self, scope, ... }:
+                {
+                  first = scope.mkResource {
+                    apiVersion = "v1";
+                    kind = "ConfigMap";
+                    name = "first";
+                  };
+                  second = scope.mkResource {
+                    apiVersion = "v1";
+                    kind = "ConfigMap";
+                    name = "${self.first.out.name}-second";
+                  };
+                  root = self.second;
+                };
+            };
+            scorecard = {
+              enable = true;
+              rules.cat.byName = _validScorecardRule // {
+                level = "cluster";
+                check =
+                  { allResources, ... }:
+                  let
+                    byName = builtins.listToAttrs (
+                      map (r: lib.nameValuePair r.metadata.name r) (
+                        builtins.filter (r: (r.kind or "") == "ConfigMap") allResources
+                      )
+                    );
+                  in
+                  lib.optional (!(byName ? first-second)) { message = "first-second not found"; };
+              };
+              rules.cat.byNameInNamespace = _validScorecardRule // {
+                level = "namespace";
+                check =
+                  { resources, ... }:
+                  let
+                    byName = builtins.listToAttrs (
+                      map (r: lib.nameValuePair r.metadata.name r) (
+                        builtins.filter (r: (r.kind or "") == "ConfigMap") resources
+                      )
+                    );
+                  in
+                  lib.optional (byName ? first && !(byName ? first-second)) {
+                    message = "first-second not found";
+                  };
+              };
+            };
+          }
+        ];
+      in
+      (builtins.deepSeq (manifests cluster) true)
+      && builtins.all (
+        f: f.rule != "cat.byName" && f.rule != "cat.byNameInNamespace"
+      ) cluster.scorecardReport.findings;
+
     # The unsafe vocabulary is closed: a typo'd grant fails the cluster
     # even though the package never builds a PVC (mkCmPackage builds none).
     t27-unknown-unsafe-grant-throws = evalFails (mkCluster [

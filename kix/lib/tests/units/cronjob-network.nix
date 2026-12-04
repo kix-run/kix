@@ -16,13 +16,16 @@
 let
   # A ServiceAccount bound to a Role, and one workload of `kind` running as
   # that account.
-  workloadPackage = kind: {
+  workloadPackage = kind: workloadPackageWith kind (scope: scope.selectorLabels);
+
+  # As workloadPackage, with the pod template labels `labelsOf scope`.
+  workloadPackageWith = kind: labelsOf: {
     meta.version = "test";
     build =
       { self, scope, ... }:
       let
         podTemplate = {
-          metadata.labels = scope.selectorLabels;
+          metadata = lib.optionalAttrs (labelsOf scope != null) { labels = labelsOf scope; };
           spec = {
             serviceAccountName = self.sa.out.name;
             restartPolicy = "Never";
@@ -89,8 +92,55 @@ let
     );
 
   apiserverPolicy = kind: byName "task-${lib.toLower kind}-task-apiserver-egress" (policiesOf kind);
+  # A CronJob whose pod template sets one label of its own.
+  # The `task` object of `kind` when the pod template labels are `labels`,
+  # or none when `labels` is null.
+  taskWith =
+    kind: labels:
+    byName "task" (
+      ofKind kind (
+        manifests (mkCluster [
+          baseInstances
+          { instances.appns.task.package = workloadPackageWith kind (_: labels); }
+        ])
+      )
+    );
+
+  cronPodLabels = c: c.spec.jobTemplate.spec.template.metadata.labels or null;
 in
 {
+  # A CronJob template without labels gets the selector labels. One with
+  # labels keeps exactly its own, on the template and on the CronJob.
+  cronjob-template-labels-default-only-when-unset =
+    let
+      unset = taskWith "CronJob" null;
+      own = taskWith "CronJob" { tier = "batch"; };
+    in
+    (
+      cronPodLabels unset == {
+        "app.kubernetes.io/name" = "task";
+        "app.kubernetes.io/instance" = "task";
+      }
+      && cronPodLabels own == { tier = "batch"; }
+      && !(own.metadata.labels ? "app.kubernetes.io/name")
+      && own.metadata.labels.tier == "batch"
+    )
+    || throw "cronjob labels: unset ${builtins.toJSON unset.metadata} ${builtins.toJSON (cronPodLabels unset)}, own ${builtins.toJSON own.metadata} ${builtins.toJSON (cronPodLabels own)}";
+
+  # mkJob labels the Job with its template labels and nothing of its own.
+  job-labels-follow-the-template =
+    let
+      job = taskWith "Job" { app = "task"; };
+    in
+    (
+      job.spec.template.metadata.labels == {
+        app = "task";
+      }
+      && job.metadata.labels.app == "task"
+      && !(job.metadata.labels ? "app.kubernetes.io/name")
+    )
+    || throw "job labels: ${builtins.toJSON job.metadata}";
+
   # A Job and a CronJob whose ServiceAccount is bound to a role both get a
   # policy that lets their pods reach the API server, selecting the pods by
   # their template labels.

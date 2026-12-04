@@ -215,7 +215,7 @@ is a finding from the upstream source, not a default.
 
 Lib: levels and `pick` in `kix/lib/core/availability.nix:17, 59`; `resolve`
 caps at the package ceiling with a warning (`:187-256`); builder ceilings in
-`kix/lib/scope/builders.nix:366-429, 512-560` (`sealWorkload`, `workloadCeilingOf`); the plugin derives spread and
+`kix/lib/scope/builders.nix:390-471, 554-602` (`sealWorkload`, `workloadCeilingOf`); the plugin derives spread and
 PDB from `replicas > 1`, warns on a one-replica root workload at `node` and
 above, and throws on `replicas > 1` under an effective `none`
 (`kix/lib/plugins/availability/module.nix:253-274, 292-328`). `every-package-evaluates`
@@ -540,8 +540,10 @@ ServiceAccount, because a ServiceAccount carries a single identity:
   resource instead, take `cloudIdentity ? null` in `build` and pass
   `credentials.identity` (from `use` or `useIdentity`) to
   `kix.cloudIdentity.annotationsFor { inherit scope; identity = credentials.identity; provider = cloudIdentity; }`
-  (returns empty `serviceAccountAnnotations` and `podLabels` when `identity` is
-  `null`).
+  (returns empty `serviceAccountAnnotations`, empty `podLabels`, and `requires = [ ]`
+  when `identity` is `null`). Add the returned `requires` list to the custom
+  resource's `requires` so Kix deploys any in-cluster cloud identity webhook
+  first.
 
 A package that chooses the cloud while another package owns the ServiceAccount
 never accepts a cloud identity. It keeps any static Secret and any upstream
