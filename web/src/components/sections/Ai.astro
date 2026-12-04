@@ -16,7 +16,7 @@ const beats = [
   },
   {
     title: 'You need something small enough to review.',
-    body: `You can review the results of ${code('kix check')} and the changes grouped by package from ${code('kix diff')} before approving a deployment.`,
+    body: `You can review the results of ${code('kix check')} and the changes grouped by package from ${code('kix plan')} before approving a deployment.`,
   },
 ];
 
@@ -31,7 +31,7 @@ const steps = [
     icon: Check,
     tone: 'text-t-yellow border-t-yellow',
   },
-  { who: 'kix', cmd: '$ kix diff', desc: 'The plan, grouped by package.', icon: GitCompare, tone: 'text-t-blue border-t-blue' },
+  { who: 'kix', cmd: '$ kix plan', desc: 'The plan, grouped by package.', icon: GitCompare, tone: 'text-t-blue border-t-blue' },
   {
     who: 'you',
     cmd: 'review the plan',
