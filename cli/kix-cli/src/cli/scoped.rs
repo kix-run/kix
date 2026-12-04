@@ -89,8 +89,8 @@ const SCOPED_GLOBALS: &[(&str, &[&str])] = &[
 /// `--help` output of subcommands that do not use them.
 ///
 /// Hidden flags are still accepted on every subcommand so wrapper scripts can
-/// pass `--flake` or `--context` unconditionally, and shell completions still
-/// include them.
+/// pass `--flake` or `--context` unconditionally. Shell completions leave
+/// them out.
 pub fn command() -> clap::Command {
     crate::removed::register(
         live_command(),
