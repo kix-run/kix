@@ -145,6 +145,23 @@ in
     }
   );
 
+  # scope.mkCR names itself, not the scope.mkResource it calls.
+  lib-resource-unknown-argument-mkcr =
+    let
+      widgets = scope.mkCRDRef {
+        group = "example.com";
+        kind = "Widget";
+        plural = "widgets";
+        version = "v1";
+      };
+    in
+    refusedFor "scope.mkCR" "Widget 'w'" "replicas" (
+      scope.mkCR widgets {
+        name = "w";
+        replicas = 1;
+      }
+    );
+
   # A misspelt `kix.service.fromWorkload` argument reaches `scope.mkResource`,
   # which names it. The fix offers `extra` only for a top-level manifest
   # field, so it also fits a misspelling such as `port` for `ports`.

@@ -1334,7 +1334,13 @@ rec {
               "${consumerScope.namespaceName}/${consumerScope.instanceName}"
             else
               null;
-          enriched = crFor consumer args;
+          crArgs = crFor consumer args;
+          # Name scope.mkCR, the builder the package called, in errors.
+          enriched = crArgs // {
+            _crd = crArgs._crd // {
+              builder = "scope.mkCR";
+            };
+          };
         in
         if crdScope == "Cluster" then
           consumerScope.mkClusterResource enriched

@@ -60,7 +60,10 @@ in
           null;
 
       scopeMkResource =
-        args: builtins.seq (checkNotRawWorkload args) (sealResource "scope.mkResource" args);
+        args:
+        builtins.seq (checkNotRawWorkload args) (
+          sealResource (args._crd.builder or "scope.mkResource") args
+        );
 
       # Fail when `args` sets one of `names`, arguments that `builder` sets
       # itself and would otherwise overwrite without a word. `fixes` maps a
@@ -224,7 +227,7 @@ in
           ...
         }@args:
         let
-          builder = "scope.mkClusterResource";
+          builder = args._crd.builder or "scope.mkClusterResource";
           resourceArgs = removeAttrs args [ "labels" ] // {
             namespace = clusterScoped;
             inherit clusterDomain;
