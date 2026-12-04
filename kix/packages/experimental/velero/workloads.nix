@@ -384,9 +384,10 @@ in
   deployment = scope.mkDeployment {
     name = "velero";
     inherit (config.server) annotations;
-    # One server: it has no leader election, and a second would race
-    # the first over the same backups.
-    availability.max = "none";
+    availability = {
+      max = "none";
+      reason = "The Velero server has no leader election, so multiple pods would reconcile the same backups and schedules at the same time.";
+    };
     spec = {
       replicas = 1;
       strategy.type = "Recreate";

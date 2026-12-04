@@ -607,8 +607,10 @@ in
                   scope.mkDeployment (
                     w
                     // lib.optionalAttrs events {
-                      # One replica watches Events; see `replicas`.
-                      availability.max = "none";
+                      availability = {
+                        max = "none";
+                        reason = "With `events.enabled = true`, every collector pod watches the same Kubernetes Events and would emit duplicates. Set `events.enabled = false` (or move `events.enabled = true` to a separate `otel-collector` instance) to run multiple gateway replicas.";
+                      };
                     }
                   )
                 )
