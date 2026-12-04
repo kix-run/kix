@@ -68,7 +68,7 @@ instances.apps.photos.package = packages.experimental.immich;
 
 - **`packages.<name>`**: A stable package. `packages.stable.<name>` is the same package.
 - **`packages.experimental.<name>`**: An experimental package. Write `packages.experimental.<name>` in full. `packages.<name>` and `packages.stable.<name>` refer only to stable packages. `kix list packages` shows it as `experimental.<name>`.
-- **An experimental package without `experimental`**: `packages.<name>` fails with the error "`packages.<name>` does not exist, because <name> is an experimental package. Write `packages.experimental.<name>`." `kix.contracts.<name>` and `kix.modules.<name>` fail the same way for an experimental contract or module.
+- **Leaving out `experimental`**: When a package is only experimental, `packages.<name>` and `packages.stable.<name>` fail and tell you to write `packages.experimental.<name>`. `kix.contracts.<name>` and `kix.modules.<name>` fail the same way, telling you to write `kix.contracts.experimental.<name>` or `kix.modules.experimental.<name>`.
 - **Reserved names**: No package can be named `stable` or `experimental`.
 - **A package that becomes stable**: `packages.experimental.<name>` then fails with the error "`packages.experimental.<name>` is stable now. Write `packages.<name>`."
 - **A removed package**: `packages.experimental.<name>` and `packages.<name>` fail with an error that gives the change record's id and what to do instead.

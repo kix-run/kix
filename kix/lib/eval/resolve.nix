@@ -136,7 +136,7 @@ rec {
         ) answering
     )
     + lib.optionalString (experimentalNames != [ ]) (
-      "\nOr let Kix add the instance from availablePackages. `availablePackages = packages` offers stable packages only, so name the experimental package:"
+      "\nOr let Kix create the instance automatically. `availablePackages = packages` includes only stable packages. To use an experimental package, add it to `availablePackages`:"
       + lib.concatMapStrings (
         packageName:
         "\n  availablePackages = packages // { inherit (packages.experimental) ${packageName}; };"

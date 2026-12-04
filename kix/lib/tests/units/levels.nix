@@ -270,7 +270,7 @@ in
         fix "certManager" == lib.concatStringsSep "\n" [
           "Declare an instance named 'certManager' in namespace 'demo':"
           "  instances.demo.certManager.package = packages.experimental.cert-manager;"
-          "Or let Kix add the instance from availablePackages. `availablePackages = packages` offers stable packages only, so name the experimental package:"
+          "Or let Kix create the instance automatically. `availablePackages = packages` includes only stable packages. To use an experimental package, add it to `availablePackages`:"
           "  availablePackages = packages // { inherit (packages.experimental) cert-manager; };"
         ]
       &&
