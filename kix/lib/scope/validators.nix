@@ -85,8 +85,7 @@ in
           message,
           fix ? null,
           clusterOption ? "cluster.capabilities.${cap}",
-          # The change record of the refusal when this case was not always
-          # refused, or null.
+          # The error id the refusal carries, or null for none.
           id ? null,
         }:
         let
@@ -116,9 +115,8 @@ in
 
       # Check that the cluster provides `metrics.k8s.io` for `subject`. Fail
       # when the metricsApi role is absent, and return a list holding a
-      # warning when it is unset.
-      # `id` is the change record of the refusal when `subject` was not
-      # always checked, or null.
+      # warning when it is unset. `id` is the error id the refusal carries, or
+      # null for none.
       metricsApiProblems =
         { subject, id }:
         let
@@ -149,7 +147,8 @@ in
         else
           [ ];
 
-      # A package returns the result from its top-level `warnings`.
+      # Return the result of `metricsApiProblems` for `subject`, with no error
+      # id on the refusal.
       metricsApiWarnings =
         subject:
         metricsApiProblems {
@@ -157,6 +156,7 @@ in
           id = null;
         };
 
+      # A package returns the result from its top-level `warnings`.
       requireMetricsApi = metricsApiWarnings;
 
       _checkDuplicateNames =
@@ -437,7 +437,7 @@ in
               message = "Pods in this workload ${broken.what}. This cluster does not allow ${broken.rule} (cluster.capabilities.privilegedContainers = false), so Kix stopped the build.";
               fix = "${broken.fix}, or deploy this workload to a cluster that allows host access and privileged containers. If your cluster does allow them, set cluster.capabilities.privilegedContainers = true in the cluster definition.";
             }
-            # A refusal for hostIPC alone names the change record that added it.
+            # A refusal caused by hostIPC alone carries its own error id.
             // lib.optionalAttrs (hostNamespaces == [ "hostIPC" ] && privileged == [ ] && hostPathVols == [ ]) {
               id = "K2061";
             }
