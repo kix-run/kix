@@ -66,8 +66,8 @@ in
           sealResource (args._crd.builder or "scope.mkResource") args
         );
 
-      # Fail when `args` sets one of `names`, arguments that `builder` sets
-      # itself and would otherwise overwrite without a word. `fixes` maps a
+      # Fail when `args` sets an argument that `builder` sets itself and
+      # would otherwise overwrite without a word. `fixes` maps each such
       # name to the way to get what the author wanted.
       refuseOwnArguments =
         builder: fixes: args:
@@ -88,6 +88,10 @@ in
       placementFixes = {
         namespace = "Remove `namespace` from the builder arguments. To place a resource in another namespace, call the builder on `scope.forNamespace \"<namespace>\"` instead.";
         clusterDomain = "Remove `clusterDomain` from the builder arguments. Set the top-level `clusterDomain` option in the cluster definition instead.";
+      };
+
+      clusterPlacementFixes = placementFixes // {
+        namespace = "Remove `namespace` from the builder arguments. A cluster-scoped resource has no namespace.";
       };
 
       workloadKindFixes = builder: {
@@ -236,7 +240,7 @@ in
             factBehavior = resolveFactBehavior args;
           };
         in
-        builtins.seq (refuseOwnArguments builder placementFixes args) (
+        builtins.seq (refuseOwnArguments builder clusterPlacementFixes args) (
           builtins.seq (checkNoHoldsData args) (
             k8s.mkResourceFor {
               inherit builder;

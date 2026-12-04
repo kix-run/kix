@@ -268,6 +268,16 @@ in
       clusterOf (scope: {
         main = scope.mkJob (workload // { apiVersion = "batch/v2"; });
       })
+    )
+    && evalFails (
+      clusterOf (scope: {
+        main = scope.mkDeployment (workload // { namespace = "other"; });
+      })
+    )
+    && evalFails (
+      clusterOf (scope: {
+        main = scope.mkDeployment (workload // { clusterDomain = "example.test"; });
+      })
     );
 
   # The same field under `extra` builds, on a workload builder too, as do
