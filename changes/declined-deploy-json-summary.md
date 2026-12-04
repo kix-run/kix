@@ -1,4 +1,4 @@
 +++
 kind = "added"
 +++
-When you decline the confirmation prompt, `kix deploy --log-format json` now writes a final `summary` line with `"declined": true`. Scripts reading stdout can distinguish a declined prompt from a run that exited before writing a summary.
+`kix deploy --log-format json` now writes a `summary` line with `"declined": true` when you decline the confirmation prompt. Scripts reading JSON output can now tell a declined deploy from a run that stopped before deploying.

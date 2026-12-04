@@ -1,4 +1,4 @@
 +++
 kind = "added"
 +++
-`kix list packages <cluster> -o json` now includes a `namespace` field on each installed or imported instance (omitted for `available` packages), so scripts can distinguish same-named instances across namespaces without parsing `status`.
+`kix list packages <cluster>` now includes a `namespace` field in `-o json` and `-o yaml` output for each installed or imported instance (`available` packages omit it). Scripts no longer need to parse `status` to tell apart instances with the same name in different namespaces.

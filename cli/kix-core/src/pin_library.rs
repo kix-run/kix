@@ -743,7 +743,7 @@ impl Plan {
 /// names a fork or mirror whose tags do not match Kix releases.
 fn older_library_message(input: &str, tag: &str, repo: &str) -> String {
     format!(
-        "Kix cannot upgrade flake input `{input}` to {tag}. Kix set input `{input}` in flake.nix to tag {tag} of {repo} and locked it. It then evaluated your project to read the Kix library version. The library at {tag} publishes no version. Every Kix library since 0.7 publishes its version, so the code at that tag is older than 0.7. Your installed Kix is already newer than 0.7, so upgrading Kix itself will not fix this. Most likely, `inputs.{input}.url` in flake.nix names a fork or mirror whose tags do not match Kix releases. Check that `inputs.{input}.url` in flake.nix names the Kix repository and that tag {tag} is a Kix release."
+        "Kix cannot upgrade input `{input}` to tag {tag} of {repo}. The Kix library at {tag} publishes no version, which means it is older than 0.7. Make sure `inputs.{input}.url` in flake.nix points to the Kix repository (or a mirror with matching tags) and that {tag} is a Kix release."
     )
 }
 
@@ -757,7 +757,7 @@ mod tests {
         assert!(text.contains("tag v0.12.0 of github:example/kix"), "{text}");
         assert!(text.contains("older than 0.7"), "{text}");
         assert!(
-            text.contains("`inputs.kix.url` in flake.nix names the Kix repository"),
+            text.contains("`inputs.kix.url` in flake.nix points to the Kix repository"),
             "{text}"
         );
         assert!(!text.contains("Upgrade to Kix"), "{text}");
