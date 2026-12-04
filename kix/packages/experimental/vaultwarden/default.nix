@@ -97,7 +97,12 @@ in
 
   # Printed on the build that passes too, as the reminder to undo the
   # override afterwards.
-  warnings = { config, ... }: lib.optional config.initChownData chownOverrideHint;
+  warnings =
+    { config, ... }:
+    lib.optional config.initChownData {
+      rule = "library.packageWarning";
+      message = chownOverrideHint;
+    };
 
   options = {
     image = kix.options.image {

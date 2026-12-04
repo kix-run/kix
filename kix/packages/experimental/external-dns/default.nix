@@ -483,11 +483,18 @@ in
       ) config.extraArgs;
       port = providerPorts.${config.provider} or null;
     in
-    lib.optional crdRegistry "extraArgs set --registry=crd, which keeps ownership records in resources of the dnsrecords.externaldns.k8s.io CRD. The package neither installs that CRD nor grants RBAC for dnsrecords and dnsrecords/status. Install the CRD, and add the rules to the ClusterRole with partsOverlays."
-    ++ lib.optional listenerSets "extraArgs make external-dns use listenersets, which the package grants no RBAC for. Add the rules to the ClusterRole with partsOverlays."
-    ++
-      lib.optional (port != null && scope.networkPolicyEnforcer != null)
-        "egress policy allows only TCP 443 to the world; provider ${config.provider} uses port ${toString port}. Add a NetworkPolicy under namespaces.${ns}.networkPolicies.<name>.";
+    lib.optional crdRegistry {
+      rule = "library.packageWarning";
+      message = "extraArgs set --registry=crd, which keeps ownership records in resources of the dnsrecords.externaldns.k8s.io CRD. The package neither installs that CRD nor grants RBAC for dnsrecords and dnsrecords/status. Install the CRD, and add the rules to the ClusterRole with partsOverlays.";
+    }
+    ++ lib.optional listenerSets {
+      rule = "library.packageWarning";
+      message = "extraArgs make external-dns use listenersets, which the package grants no RBAC for. Add the rules to the ClusterRole with partsOverlays.";
+    }
+    ++ lib.optional (port != null && scope.networkPolicyEnforcer != null) {
+      rule = "library.packageWarning";
+      message = "egress policy allows only TCP 443 to the world; provider ${config.provider} uses port ${toString port}. Add a NetworkPolicy under namespaces.${ns}.networkPolicies.<name>.";
+    };
 
   build = [
     (

@@ -849,6 +849,7 @@ in
           }
           // {
             _warnings = lib.optional (loadBalancerBinding == null && proxyServiceType == "LoadBalancer") {
+              rule = "library.packageWarning";
               clusterOption = "cluster.roles.loadBalancer.binding";
               message = "cluster.roles.loadBalancer.binding is not set, so Kix configured EnvoyProxy '${ns}/${name}' with a LoadBalancer Service for Gateway '${ns}/${name}'. If the cluster has no load balancer controller, that Service will never get an address, Gateway '${ns}/${name}' will never become Programmed, and `kix deploy` will time out.";
               fix = "Set `cluster.roles.loadBalancer.binding = \"shadowable\";` if the cluster provides a load balancer, or `\"absent\";` so Kix configures a NodePort Service instead.";

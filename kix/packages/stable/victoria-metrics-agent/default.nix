@@ -89,7 +89,10 @@ in
         && (deps ? vmCluster)
         && config.scrapeInterval != deps.vmCluster.out.scrapeInterval
       )
-      "scrapeInterval ${config.scrapeInterval} differs from the cluster's ${deps.vmCluster.out.scrapeInterval}; -dedup.minScrapeInterval on vmselect/vmstorage is calibrated to the cluster value, so samples may double-count. Change both together.";
+      {
+        rule = "library.packageWarning";
+        message = "scrapeInterval ${config.scrapeInterval} differs from the cluster's ${deps.vmCluster.out.scrapeInterval}; -dedup.minScrapeInterval on vmselect/vmstorage is calibrated to the cluster value, so samples may double-count. Change both together.";
+      };
 
   options = {
     image = kix.options.image {
