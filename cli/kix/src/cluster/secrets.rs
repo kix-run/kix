@@ -470,17 +470,19 @@ fn folds_to_sops(key: &str) -> bool {
 /// Why [`UniqueKeys`] refuses a map that names a key twice.
 const DUPLICATE_KEY: &str = "A mapping in this file defines the same key more than once, which could cause Kix and `sops` to read different values.";
 
-/// Maximum size of a carried SOPS document in bytes, counting one byte per
-/// value plus key and string lengths, with YAML aliases counted each time they
-/// are expanded.
+/// Maximum size of a SOPS file in bytes, counting one byte per value plus
+/// key and string lengths, with YAML aliases counted each time they are
+/// expanded. The documents of a YAML file share it.
 const MAX_SOPS_TEXT_BYTES: usize = 8 * 1024 * 1024;
 
-/// Return the YAML reader options for a carried SOPS file.
+/// Return the YAML reader options for a SOPS file.
 ///
-/// [`UniqueKeys`] counts every value an alias expands to and refuses past
-/// [`MAX_SOPS_TEXT_BYTES`] with a message that says so. The YAML reader's own
-/// cap on replayed alias events is raised above what that count admits, so the
-/// count refuses first. Each counted value is at most two events.
+/// [`yaml_data_document`] reads every document through [`UniqueKeys`] before
+/// it builds a value tree. [`UniqueKeys`] counts every value an alias expands
+/// to and refuses past [`MAX_SOPS_TEXT_BYTES`] with a message that says so.
+/// The YAML reader's own cap on replayed alias events is raised above what
+/// that count admits, so the count refuses first. Each counted value is at
+/// most two events.
 fn sops_read_options() -> serde_saphyr::Options {
     let mut options = crate::yaml::read_options();
     options.alias_limits.max_total_replayed_events = 2 * MAX_SOPS_TEXT_BYTES + 1024;
@@ -965,9 +967,10 @@ pub fn check_sops_files(manifests: &[Value]) -> SopsCheck {
 
 /// Return whether something other than Kix may fill `manifest`'s keys after
 /// it is applied, so a declared key need not be in the build or the SOPS
-/// file. Kubernetes fills a service-account-token Secret, and a Secret that
-/// cedes `data`, `binaryData`, or `stringData` to another manager gets its
-/// values from that manager. The library's key check skips the same two.
+/// file. That is a Secret of type `kubernetes.io/service-account-token`,
+/// which Kubernetes fills, or a Secret whose `kix.run/cede-fields` names any
+/// path under `data`, `binaryData`, or `stringData`. One such path exempts
+/// every declared key of the Secret from `[K4586]`.
 fn filled_elsewhere(manifest: &Value) -> bool {
     manifest.get("type").and_then(Value::as_str) == Some("kubernetes.io/service-account-token")
         || crate::cluster::apply::ceded_fields(manifest)
@@ -1024,9 +1027,10 @@ fn compare_keys(manifest: &Value, file: &str, shape: &Cleartext) -> Vec<(bool, S
             found.push((
                 true,
                 format!(
-                    "[K4586] SOPS file {file} is missing top-level {names} (declared in `keys` on `scope.mkSecret` with no inline value), \
+                    "[K4586] SOPS file {file} is missing top-level {names}, which the Secret declares with no value in the build, \
                      so the deployed Secret would lack {them}. \
-                     The file contains {has}. Add {them} to {file} with `sops edit`, or update `keys`."
+                     The file contains {has}. Add {them} to {file} with `sops edit`, or change the Secret's declared keys: \
+                     `keys` on `scope.mkSecret`, which a package may set from one of its options."
                 ),
             ));
         }
@@ -1041,8 +1045,9 @@ fn compare_keys(manifest: &Value, file: &str, shape: &Cleartext) -> Vec<(bool, S
             found.push((
                 false,
                 format!(
-                    "SOPS file {file} contains top-level {names} not listed in `keys` on `scope.mkSecret`. \
-                     Kix still writes {them} to the Secret on deploy. Add {them} to `keys`, or remove {them} from {file} with `sops edit`."
+                    "SOPS file {file} contains top-level {names} that the Secret does not declare. \
+                     Kix still writes {them} to the Secret on deploy. Declare {them} (`keys` on `scope.mkSecret`, which a package may set from one of its options), \
+                     or remove {them} from {file} with `sops edit`."
                 ),
             ));
         }
