@@ -10,7 +10,7 @@
   image = kix.options.image {
     repository = "docker.io/tailscale/k8s-operator";
     inherit tag;
-    digest = "sha256:51ba104ff02afcc39f93189415c8b2f44fb6037e8592d626bfa52c3c8afc02f6";
+    digest = "sha256:0851bb0029d3bdf9f94ce94f7f407ab12a5392630effb39a7158d1b63dfcf78a";
     description = "Image of the operator. Its major.minor must match the vendored CRDs and RBAC. Each operand image defaults to this repository with its own last path segment (`docker.io/tailscale/<name>`) and to this tag.";
   };
 
