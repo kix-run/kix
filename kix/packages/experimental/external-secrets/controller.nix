@@ -234,6 +234,10 @@ in
             labels = doc.metadata.labels or { };
             # Every custom resource waits for the webhook check.
             crRequires = [ self.webhookCheck ];
+            # The secret values live in the provider. A Secret the controller made
+            # from a generator such as Password is the one exception: deleting its
+            # ExternalSecret deletes the only copy.
+            holdsData = false;
             # Stores, secrets, and generators are reconciled by the
             # controller pods; none of them runs pods of its own.
             usesAtLeast = _: { };

@@ -631,6 +631,7 @@ in
         # without the field.
         cdis = scope.mkCRD {
           spec = (readJSON ./crds/cdis.cdi.kubevirt.io.json).spec;
+          holdsData = false;
           ownership.cede = [ "spec.versions" ];
           controller = self.deployment;
           readiness = {
@@ -645,6 +646,9 @@ in
           group = "cdi.kubevirt.io";
           kind = "DataVolume";
           plural = "datavolumes";
+          # Deleting a DataVolume deletes the PersistentVolumeClaim it made, which
+          # is the disk.
+          holdsData = true;
           version = "v1beta1";
           installedBy = self.cdiCR;
         };
