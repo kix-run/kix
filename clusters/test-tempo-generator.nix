@@ -13,6 +13,7 @@
 # Everything runs under Cilium default deny.
 #
 # Build:  kix build tempo-generator
+# Kind:   scripts/kind-for-test.sh tempo-generator
 
 { kix, packages }:
 

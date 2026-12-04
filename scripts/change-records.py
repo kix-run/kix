@@ -3,6 +3,8 @@
 
     scripts/change-records.py check                       # every record's format
     scripts/change-records.py check --base A --head B     # and the pull request rules
+    scripts/change-records.py check --release V           # and nothing due for removal by V
+    scripts/change-records.py due V                       # what is due for removal by V
     scripts/change-records.py next-id                     # the next free id, such as K0003
     scripts/change-records.py bump                        # minor, patch, or none
     scripts/change-records.py changelog [--version V --date D]
@@ -44,6 +46,16 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="skip the rule that a change to cli/ or kix/ adds a record (the no-changelog label)",
     )
+    check.add_argument(
+        "--release",
+        metavar="VERSION",
+        help="also fail on records whose remove-in is this release or earlier",
+    )
+    due = sub.add_parser(
+        "due",
+        help="list the records whose remove-in is this release or earlier and not removed",
+    )
+    due.add_argument("version")
     sub.add_parser("next-id", help="print the next free id")
     sub.add_parser(
         "bump", help="print minor, patch, or none for the unreleased records"
@@ -70,6 +82,11 @@ def main(argv: list[str] | None = None) -> int:
             problems += cr.pr_problems(
                 root, args.base, args.head, not args.no_record_required
             )
+        if args.release:
+            try:
+                problems += cr.due_problems(root, records, args.release)
+            except cr.RecordError as e:
+                problems.append(str(e))
         for problem in problems:
             print(problem, file=sys.stderr)
         if problems:
@@ -87,6 +104,10 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 0
         records = cr.load_valid(root)
+        if args.command == "due":
+            for record in cr.due(records, args.version):
+                print(cr.due_line(root, record))
+            return 0
     except cr.RecordError as e:
         print(e, file=sys.stderr)
         return 1

@@ -7,6 +7,7 @@
 # the new release over it.
 #
 # Build:  kix build infisical-operator
+# Kind:   scripts/kind-for-test.sh infisical-operator
 
 { kix, packages }:
 

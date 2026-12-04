@@ -6,6 +6,9 @@ description: "Check that what Kix deployed is still on the cluster, unchanged, a
 import Command from '/src/components/Command.astro';
 import describeDeployment from '/src/command-output/how-to/application-status/describe-deployment.json';
 import jobLogs from '/src/command-output/how-to/application-status/job-logs.json';
+import status from '/src/command-output/how-to/application-status/status.json';
+import statusVerbose from '/src/command-output/how-to/application-status/status-verbose.json';
+import scaledDeployment from '/src/command-output/how-to/application-drift/scaled-deployment.json';
 
 Use `kix status` to check a cluster after a deploy, or at any time later. For
 every object of the cluster's last deploy, it checks three things: the object
@@ -16,28 +19,11 @@ directory, even on a machine without the project repository. Inside the project,
 pass the cluster's name from `flake.nix` (or its deployed `name`, if the cluster
 definition sets a different one). Outside the project, pass the deployed `name`.
 
-{/* The output below is maintained by hand until the live captures in
-    docs/nix/captures.nix (how-to/application-status and
-    how-to/application-drift) are regenerated against `kix status`. */}
-
 ## Check the cluster
 
-Run the command with the cluster name:
+Run `kix status` with the cluster name:
 
-<Command commands={["kix status how-to-application"]} cwd="kix-examples/" />
-
-When everything is in order, the output looks like this:
-
-```text
-Cluster how-to-application on Kubernetes v1.35.0 (context kind-kix-demo)
-Last deploy: how-to-application-6rhi3wpk9iml  Active  2m ago
-
-  how-to-app/preview       4 resources  ok
-  how-to-app/production    6 resources  ok
-  (cluster-level)          2 resources  ok
-
-12 resources: 12 ok.
-```
+<Command {...status} />
 
 Kix reads the Kubernetes cluster of the current kubectl context. Pass
 `--context` to read another one:
@@ -61,7 +47,7 @@ A package line reads `ok` or counts its problems: `missing`, `changed`, or
 `not ready`. Below the package lines, Kix lists each object with a problem,
 grouped by package. Add `-v` to list every object:
 
-<Command commands={["kix status how-to-application -v"]} cwd="kix-examples/" />
+<Command expandable {...statusVerbose} />
 
 Add `-q` to print only the objects with a problem, or `--package production`
 to look at one package.
@@ -98,27 +84,11 @@ record without object names and no deploy on this version has converted it yet.
 
 An object is changed when a field Kix applied no longer holds the value Kix
 applied. Kix reads the object's field ownership data to say which field
-changed and which tool changed it. To run only this check:
+changed and which tool changed it. Pass `--check drift` to run the drift
+check on its own. In this example, someone scaled the production Deployment
+from two replicas to one with `kubectl scale`:
 
-<Command commands={["kix status how-to-application --check drift"]} cwd="kix-examples/" />
-
-In this example, someone scaled the production Deployment from two replicas
-to one with `kubectl scale`:
-
-```text
-Cluster how-to-application on Kubernetes v1.35.0 (context kind-kix-demo)
-Last deploy: how-to-application-6rhi3wpk9iml  Active  5m ago
-
-  how-to-app/preview       4 resources  ok
-  how-to-app/production    6 resources  1 changed
-  (cluster-level)          2 resources  ok
-
-how-to-app/production
-  Deployment.apps how-to-app/production  changed since deploy (spec.replicas by kubectl)
-
-12 resources: 11 ok, 1 changed.
-Next: run `kix deploy how-to-application` to restore what is missing or changed, or `kix plan how-to-application` to preview the changes first. The deploy takes back the fields that kubectl owns.
-```
+<Command {...scaledDeployment} />
 
 Only the fields Kix set count. A field that a controller adds, or one the
 package cedes to a controller, does not make the object changed.

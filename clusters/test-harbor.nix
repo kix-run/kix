@@ -8,6 +8,7 @@
 # held to the same bar homelab-kind holds its packages to.
 #
 # Build:  kix build harbor
+# Kind:   scripts/kind-for-test.sh harbor
 
 { kix, packages }:
 
@@ -163,8 +164,8 @@ kix.buildCluster {
           harbor-pg = {
             package = packages.experimental."stackgres-cluster";
             aliases = [ "postgres" ];
-            # kind has one node and the pods anti-affine, so a second
-            # instance never schedules.
+            # One instance. A kind cluster runs at availability `none`, where
+            # this is also the package's default.
             config.instances = 1;
           };
           harbor-db = {

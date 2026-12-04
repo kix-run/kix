@@ -13,6 +13,15 @@ let
   targetDirKey =
     "${builtins.baseNameOf config.devenv.root}-"
     + builtins.substring 0 12 (builtins.hashString "sha256" config.devenv.root);
+
+  # The nixpkgs that flake.lock pins. The lint job and the git hooks take ruff
+  # and nixfmt from it (`--inputs-from .`), and the shell takes them from here
+  # too. devenv.lock pins a different nixpkgs, so a formatter from `pkgs`
+  # could judge a file differently from CI.
+  flakeLock = builtins.fromJSON (builtins.readFile ./flake.lock);
+  flakePkgs = import (builtins.fetchTree
+    flakeLock.nodes.${flakeLock.nodes.root.inputs.nixpkgs}.locked
+  ) { system = pkgs.stdenv.hostPlatform.system; };
 in
 {
   packages = [
@@ -20,8 +29,8 @@ in
     pkgs.graphviz
     pkgs.lefthook
     pkgs.pkg-config
-    pkgs.nixfmt-rfc-style
-    pkgs.ruff
+    flakePkgs.nixfmt
+    flakePkgs.ruff
     pkgs.kind
     pkgs.kubectl
     pkgs.cilium-cli
@@ -134,10 +143,19 @@ in
   treefmt = {
     enable = true;
     config.programs = {
-      nixfmt.enable = true;
+      nixfmt = {
+        enable = true;
+        package = flakePkgs.nixfmt;
+      };
       rustfmt.enable = true;
-      ruff-check.enable = true;
-      ruff-format.enable = true;
+      ruff-check = {
+        enable = true;
+        package = flakePkgs.ruff;
+      };
+      ruff-format = {
+        enable = true;
+        package = flakePkgs.ruff;
+      };
     };
 
     # These files are excerpts, not standalone Nix expressions. Many begin in
@@ -146,6 +164,11 @@ in
     # snippet drift check remains valid.
     config.settings.global.excludes = [ "docs/src/snippets/**" ];
   };
+
+  # devenv runs treefmt over the whole tree before every shell entry, which
+  # rewrites tracked files when someone only wanted to run one command. Run
+  # `treefmt` by hand to format.
+  tasks."devenv:treefmt:run".before = lib.mkForce [ ];
 
   # Install lefthook git hooks on shell entry
   enterShell = ''

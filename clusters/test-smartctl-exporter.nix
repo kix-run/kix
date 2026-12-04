@@ -10,10 +10,7 @@
 # SATA or NVMe disk the exporter reports `smartctl_device` series for it.
 # Used to test a version change of the exporter.
 #
-# Bring up: kind create cluster --name <name> --config <config>
-#           where the config sets networking.disableDefaultCNI = true and
-#           lists one control-plane node.
-# Deploy:   kix deploy smartctl-exporter --context kind-<name> -y
+# Kind:     scripts/kind-for-test.sh smartctl-exporter
 
 { kix, packages }:
 

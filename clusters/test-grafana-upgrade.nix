@@ -7,9 +7,7 @@
 # through each one shows that Grafana still loads their plugins. The node
 # exporter and kube-state-metrics are off to keep the cluster small.
 #
-# Bring up: kind create cluster --name <name> --kubeconfig <file> --config <config>
-#           where the config sets networking.disableDefaultCNI = true
-# Deploy:   kix deploy grafana-upgrade --context kind-<name> -y
+# Kind:     scripts/kind-for-test.sh grafana-upgrade
 
 { kix, packages }:
 

@@ -11,19 +11,19 @@ type Run = [string, Tone];
 const pipeline = [
   { label: 'kix check', code: true },
   { label: 'Pull request', code: false },
-  { label: 'kix diff / plan', code: true },
+  { label: 'kix plan', code: true },
   { label: 'Merge', code: false },
   { label: 'kix deploy', code: true },
   { label: 'Receipt', code: false },
 ];
 
-// `kix diff shop`, in the layout of the real captures in
+// `kix plan shop --read-only`, in the layout of the real captures in
 // docs/src/command-output (tutorials/04-from-scratch/diff-after-edit.json):
 // a package summary, packages grouped by namespace (added before changed),
 // field-level changes, dependents marked "via dependency", and the
 // activation change. Names and values are sample data.
 const diff: Run[][] = [
-  [['$ ', 'dim'], ['kix diff shop', 'text']],
+  [['$ ', 'dim'], ['kix plan shop --read-only', 'text']],
   [['12 packages: 9 unchanged, 2 changed, 1 added, 0 removed', 'out']],
   [],
   [['  monitoring', 'text']],
@@ -58,7 +58,7 @@ const toneClass: Record<Tone, string> = {
 const comment = {
   author: 'ci-bot',
   action: 'commented on pull request #214',
-  heading: 'kix diff',
+  heading: 'kix plan --read-only',
   summary: [
     ['Plan:', '2 updated, 1 added, 0 removed, 9 unchanged'],
     ['Resources:', '2 with real content changes, 3 dep-affected (hash bump only)'],
@@ -121,10 +121,10 @@ const comment = {
             Review changes locally and on pull requests
           </h2>
           <p class="text-[16.5px] leading-[1.6] text-ink-2">
-            Before deploying, <code class="rounded bg-paper-2 px-1.5 py-0.5 font-mono text-[14px] text-ink">kix diff</code> compares your build against the cluster and groups every change by namespace and package, highlighting the exact fields that changed.
+            Before deploying, <code class="rounded bg-paper-2 px-1.5 py-0.5 font-mono text-[14px] text-ink">kix plan --read-only</code> compares your build against the cluster and groups every change by namespace and package, highlighting the exact fields that changed.
           </p>
           <p class="text-[16.5px] leading-[1.6] text-ink-2">
-            In CI, <code class="rounded bg-paper-2 px-1.5 py-0.5 font-mono text-[14px] text-ink">kix diff -o markdown</code> outputs the summary as Markdown so your pipeline can post it to the pull request. For example:
+            In CI, <code class="rounded bg-paper-2 px-1.5 py-0.5 font-mono text-[14px] text-ink">kix plan --read-only -o markdown</code> outputs the summary as Markdown so your pipeline can post it to the pull request. For example:
           </p>
         </div>
 

@@ -10,15 +10,8 @@
 # Keeper their scrape and their alert rules; test-clickhouse.rules-test.yaml
 # beside this file tests the rules.
 #
-# Bring up (three workers, no default CNI; Cilium comes from this cluster):
-#   kind create cluster --name kix-clickhouse --config - <<EOF
-#   kind: Cluster
-#   apiVersion: kind.x-k8s.io/v1alpha4
-#   networking: { disableDefaultCNI: true, podSubnet: "10.244.0.0/16" }
-#   nodes: [ { role: control-plane }, { role: worker }, { role: worker }, { role: worker } ]
-#   EOF
 # Build:   kix build clickhouse
-# Deploy:  kix deploy clickhouse --context kind-kix-clickhouse -y
+# Kind:    scripts/kind-for-test.sh clickhouse
 #
 { kix, packages }:
 

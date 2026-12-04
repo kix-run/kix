@@ -23,7 +23,7 @@
 #           kix pin set kix-pins/web-next --tag 1.29-alpine --pins-file clusters/pins.json
 # Verify:   kix pin check --pins-file clusters/pins.json
 # Build:    kix build pins
-# Deploy:   kix deploy pins --context kind-kix-pins -y
+# Kind:     scripts/kind-for-test.sh pins
 #
 # `pins` is the committed record of what each image reference resolved to,
 # already loaded. The path to it is declared once, in the repository's

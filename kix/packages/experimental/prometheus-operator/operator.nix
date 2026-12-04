@@ -39,7 +39,6 @@ let
   mergedArgs = kix.mergeArgs {
     inherit scope;
     parser = "go";
-    id = "K8006";
     args = [
       {
         flags = [ "--web.listen-address=:${toString httpPort}" ];
