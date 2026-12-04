@@ -141,6 +141,10 @@ in
     description = "ClickHouse, single node with embedded Keeper";
     lifecycle = "stateful";
     defaultAliases = [ "clickhouse" ];
+    availability = {
+      max = "none";
+      reason = "This package runs one ClickHouse server with embedded Keeper and no second copy of the data. Use clickhouse-cluster for replicas.";
+    };
     k8s.minVersion = "1.25";
   };
 
