@@ -89,17 +89,17 @@ pub(crate) enum SecretError {
         found: &'static str,
     },
 
-    /// A YAML SOPS file holds keys in more than one document. `sops`
-    /// encrypts each document on its own and decrypts only the first.
+    /// A YAML SOPS file holds keys outside its first document. `sops`
+    /// reads only the first.
     #[error(
-        "[K3761] SOPS file {file} has keys in {count} YAML documents\n      \
+        "[K3761] SOPS file {file} has keys outside its first YAML document, and `sops` reads only the first\n      \
          Kix cannot build this Secret from {file}; any existing Secret on the cluster is unchanged.\n\n      \
-         `sops` decrypts only the first YAML document, so keys in the remaining documents would be dropped. \
+         `sops` decrypts only the first YAML document, so keys in the later documents would be dropped. \
          Combine all keys into one flat YAML map in a single document and re-encrypt {file} with `sops encrypt`, then run the command again \
          (if deploying a bundle, build a new one with `kix bundle <cluster>` first).",
         file = sops_file_name(path)
     )]
-    MultiDocument { path: String, count: usize },
+    MultiDocument { path: String },
 
     /// A Secret names a SOPS source the build does not carry, or records no
     /// digest of it, when the build carries its SOPS files.
@@ -380,6 +380,7 @@ fn age_only_keys(path: &Path) -> Result<(Vec<String>, &'static str), SecretError
         Ok(_) => "json",
         Err(_) => "yaml",
     };
+    const NO_SOPS_BLOCK: &str = "It has no `sops` metadata block, so it is not encrypted with `sops` (encrypt it with `sops` before bundling).";
     const NOT_YAML_OR_JSON: &str = "Bundles only support YAML or JSON SOPS files. Re-encrypt this secret as a YAML or JSON SOPS file.";
     let doc: Value = match input_type {
         "json" => {
@@ -391,6 +392,7 @@ fn age_only_keys(path: &Path) -> Result<(Vec<String>, &'static str), SecretError
             let seed = UniqueKeys {
                 left: &left,
                 problem: &problem,
+                top: None,
             };
             let mut de = serde_json::Deserializer::from_str(&text);
             if seed.deserialize(&mut de).and_then(|()| de.end()).is_err() {
@@ -401,13 +403,13 @@ fn age_only_keys(path: &Path) -> Result<(Vec<String>, &'static str), SecretError
         _ => match yaml_data_document(&text) {
             Ok(doc) => doc,
             Err(YamlRead::Refused(why)) => return Err(refuse(why)),
-            Err(YamlRead::MultiDocument(count)) => {
+            Err(YamlRead::MultiDocument) => {
                 return Err(SecretError::MultiDocument {
                     path: path.display().to_string(),
-                    count,
                 });
             }
             Err(YamlRead::Unparsed) => return Err(refuse(NOT_YAML_OR_JSON)),
+            Err(YamlRead::NotAMap) => return Err(refuse(NO_SOPS_BLOCK)),
         },
     };
     // Go's `encoding/json` matches `"sops"` case-insensitively.
@@ -425,7 +427,7 @@ fn age_only_keys(path: &Path) -> Result<(Vec<String>, &'static str), SecretError
     let sops = doc
         .get("sops")
         .and_then(Value::as_object)
-        .ok_or_else(|| refuse("It has no `sops` metadata block, so it is not encrypted with `sops` (encrypt it with `sops` before bundling)."))?;
+        .ok_or_else(|| refuse(NO_SOPS_BLOCK))?;
     for (field, value) in sops {
         let empty = match value {
             Value::Null => true,
@@ -495,6 +497,9 @@ fn sops_read_options() -> serde_saphyr::Options {
 struct UniqueKeys<'a> {
     left: &'a Cell<usize>,
     problem: &'a Cell<Option<&'static str>>,
+    /// Where to record, when the value is a map, whether it holds a key other
+    /// than `sops`. Only the top level of a document sets it.
+    top: Option<&'a Cell<Option<bool>>>,
 }
 
 impl UniqueKeys<'_> {
@@ -514,6 +519,11 @@ impl UniqueKeys<'_> {
     fn refuse<E: serde::de::Error>(self, why: &'static str) -> Result<(), E> {
         self.problem.set(Some(why));
         Err(E::custom(why))
+    }
+
+    /// Return this seed for the values nested in the current one.
+    fn nested(self) -> Self {
+        UniqueKeys { top: None, ..self }
     }
 }
 
@@ -566,19 +576,24 @@ impl<'de> serde::de::Visitor<'de> for UniqueKeys<'_> {
 
     fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
         self.count(0)?;
-        while seq.next_element_seed(self)?.is_some() {}
+        while seq.next_element_seed(self.nested())?.is_some() {}
         Ok(())
     }
 
     fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
         self.count(0)?;
         let mut seen = std::collections::HashSet::new();
+        let mut holds_data = false;
         while let Some(key) = map.next_key::<String>()? {
             self.count(key.len())?;
+            holds_data |= key != "sops";
             if !seen.insert(key) {
                 return self.refuse(DUPLICATE_KEY);
             }
-            map.next_value_seed(self)?;
+            map.next_value_seed(self.nested())?;
+        }
+        if let Some(top) = self.top {
+            top.set(Some(holds_data));
         }
         Ok(())
     }
@@ -745,100 +760,101 @@ fn flat_values<'a>(
         .collect()
 }
 
-/// Why a YAML SOPS file could not be read as one document of data.
+/// Why a YAML SOPS file could not be read.
 #[derive(Debug, PartialEq)]
 enum YamlRead {
     /// [`UniqueKeys`] refused the file, for this reason.
     Refused(&'static str),
-    /// This many documents hold a key other than `sops`.
-    MultiDocument(usize),
+    /// A document after the first holds a key other than `sops`.
+    MultiDocument,
+    /// The first document is not a map, or the file has no document.
+    NotAMap,
     /// The text does not parse as YAML.
     Unparsed,
 }
 
-/// Return the document of YAML SOPS file `text` that holds its data, with
-/// the file's `sops` block.
+/// Return the first document of YAML SOPS file `text`, which is the file as
+/// `sops` reads it.
 ///
-/// `sops encrypt` turns a trailing `---` into a document of its own that
-/// holds only a `sops` block, and `sops --decrypt` returns the data
-/// document. A file with more than one document that holds a key other
-/// than `sops` is refused, because `sops` decrypts only the first. Every
-/// document passes [`UniqueKeys`] before Kix builds a value tree from it.
+/// `sops` takes its metadata and its output from the first document only,
+/// and writes a `sops` block into every document. So Kix never reads a
+/// `sops` block or keys from another document, and refuses a file whose
+/// later documents hold a key other than `sops`, as their keys would be
+/// lost. A later document that holds only a `sops` block is what `sops
+/// encrypt` writes for a trailing `---`, and is accepted. Every document
+/// passes [`UniqueKeys`] before Kix builds a value tree from it.
 fn yaml_data_document(text: &str) -> Result<Value, YamlRead> {
     SOPS_GUARD.with(|(left, problem)| {
         left.set(MAX_SOPS_TEXT_BYTES);
         problem.set(None);
     });
-    let docs = serde_saphyr::from_multiple_with_options::<GuardedDoc>(text, sops_read_options())
-        .map_err(|_| match SOPS_GUARD.with(|(_, problem)| problem.get()) {
-            Some(why) => YamlRead::Refused(why),
-            None => YamlRead::Unparsed,
-        })?;
-    let with_data = docs.iter().filter(|d| d.holds_data).count();
-    if with_data > 1 {
-        return Err(YamlRead::MultiDocument(with_data));
+    let docs = serde_saphyr::from_multiple_with_options::<GuardedDoc>(text, sops_read_options());
+    let problem = SOPS_GUARD.with(|(left, problem)| {
+        left.set(0);
+        problem.get()
+    });
+    let docs = docs.map_err(|_| match problem {
+        Some(why) => YamlRead::Refused(why),
+        None => YamlRead::Unparsed,
+    })?;
+    let Some((first, later)) = docs.split_first() else {
+        return Err(YamlRead::NotAMap);
+    };
+    if later.iter().any(|d| d.0 == Some(true)) {
+        return Err(YamlRead::MultiDocument);
     }
-    let mut values = serde_saphyr::from_multiple_with_options::<Value>(text, sops_read_options())
-        .map_err(|_| YamlRead::Unparsed)?;
-    let sops = values.iter().find_map(|v| v.get("sops")).cloned();
-    let at = docs.iter().position(|d| d.holds_data).unwrap_or(0);
-    if at >= values.len() {
-        return Err(YamlRead::Unparsed);
+    if first.0.is_none() || !first_root_is_map(text) {
+        return Err(YamlRead::NotAMap);
     }
-    let mut doc = values.swap_remove(at);
-    if let (Some(obj), Some(sops)) = (doc.as_object_mut(), sops) {
-        obj.entry("sops").or_insert(sops);
+    serde_saphyr::from_multiple_with_options::<Value>(text, sops_read_options())
+        .map_err(|_| YamlRead::Unparsed)?
+        .into_iter()
+        .next()
+        .ok_or(YamlRead::NotAMap)
+}
+
+/// Return whether the first YAML document of `text` is a map. The
+/// multi-document reader skips an empty first document, but `sops` does not.
+fn first_root_is_map(text: &str) -> bool {
+    use granit_parser::{Event, Parser};
+    let mut parser = Parser::new_from_str(text);
+    while let Some(Ok((event, _))) = parser.next_event() {
+        match event {
+            Event::StreamStart | Event::DocumentStart(..) | Event::Comment(..) => {}
+            Event::MappingStart(..) => return true,
+            _ => return false,
+        }
     }
-    Ok(doc)
+    false
 }
 
 thread_local! {
     /// The size left and the reason for a refusal of the YAML SOPS file
-    /// [`yaml_data_document`] is reading on this thread. Its documents share
-    /// them, because the YAML reader builds each document's [`GuardedDoc`]
-    /// with no state of its own.
+    /// [`yaml_data_document`] is reading on this thread, which its documents
+    /// share. Only that function deserializes a [`GuardedDoc`]: it resets
+    /// the size on entry and sets it to 0 on return, so a [`GuardedDoc`]
+    /// read anywhere else is refused.
     static SOPS_GUARD: (Cell<usize>, Cell<Option<&'static str>>) =
         const { (Cell::new(0), Cell::new(None)) };
 }
 
 /// One document of a YAML SOPS file, read through [`UniqueKeys`] without
-/// building a value tree.
-struct GuardedDoc {
-    /// Whether the document holds a top-level key other than `sops`.
-    holds_data: bool,
-}
+/// building a value tree. It holds `None` when the document is not a map,
+/// and otherwise whether the map holds a key other than `sops`.
+struct GuardedDoc(Option<bool>);
 
 impl<'de> serde::Deserialize<'de> for GuardedDoc {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        SOPS_GUARD.with(|(left, problem)| d.deserialize_any(TopLevel(UniqueKeys { left, problem })))
-    }
-}
-
-/// Visit the top level of a YAML SOPS document with [`UniqueKeys`], noting
-/// whether it holds a key other than `sops`.
-struct TopLevel<'a>(UniqueKeys<'a>);
-
-impl<'de> serde::de::Visitor<'de> for TopLevel<'_> {
-    type Value = GuardedDoc;
-
-    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str("a map")
-    }
-
-    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<GuardedDoc, A::Error> {
-        let seed = self.0;
-        seed.count(0)?;
-        let mut seen = std::collections::HashSet::new();
-        let mut holds_data = false;
-        while let Some(key) = map.next_key::<String>()? {
-            seed.count(key.len())?;
-            holds_data |= key != "sops";
-            if !seen.insert(key) {
-                seed.refuse(DUPLICATE_KEY)?;
+        let top = Cell::new(None);
+        SOPS_GUARD.with(|(left, problem)| {
+            UniqueKeys {
+                left,
+                problem,
+                top: Some(&top),
             }
-            map.next_value_seed(seed)?;
-        }
-        Ok(GuardedDoc { holds_data })
+            .deserialize(d)
+        })?;
+        Ok(GuardedDoc(top.get()))
     }
 }
 
@@ -868,13 +884,12 @@ fn cleartext(path: &Path) -> Result<Option<Cleartext>, SecretError> {
         },
         "yaml" | "yml" => match yaml_data_document(&text) {
             Ok(doc) => doc,
-            Err(YamlRead::MultiDocument(count)) => {
+            Err(YamlRead::MultiDocument) => {
                 return Err(SecretError::MultiDocument {
                     path: path.display().to_string(),
-                    count,
                 });
             }
-            Err(YamlRead::Refused(_) | YamlRead::Unparsed) => return Ok(None),
+            Err(YamlRead::Refused(_) | YamlRead::NotAMap | YamlRead::Unparsed) => return Ok(None),
         },
         _ => return Ok(None),
     };
@@ -1917,18 +1932,16 @@ mod tests {
             not_flat.message
         );
         assert!(
-            two.message
-                .starts_with("[K3761] SOPS file multi.yaml has keys in 2 YAML documents"),
+            two.message.starts_with(
+                "[K3761] SOPS file multi.yaml has keys outside its first YAML document"
+            ),
             "{}",
             two.message
         );
 
         let mut secret = local_secret(dir.path(), "multi.yaml", &multi, "password");
         let err = hydrate_single(&mut secret).unwrap_err();
-        assert!(
-            matches!(err, SecretError::MultiDocument { count: 2, .. }),
-            "{err}"
-        );
+        assert!(matches!(err, SecretError::MultiDocument { .. }), "{err}");
     }
 
     /// A bundle refuses a multi-document file for that reason.
@@ -1937,17 +1950,32 @@ mod tests {
         let text = format!("{AGE_ONLY}---\n{AGE_ONLY}");
         let mut manifests = [carried_secret(SOURCE, Some(&digest_of(&text)))];
         let err = hydrate_secrets_from(&mut manifests, &from_carried(&text, true)).unwrap_err();
-        assert!(
-            matches!(err, SecretError::MultiDocument { count: 2, .. }),
-            "{err}"
-        );
+        assert!(matches!(err, SecretError::MultiDocument { .. }), "{err}");
     }
 
-    /// `sops` writes one `sops` block per YAML document.
+    /// A file whose first YAML document is not a map has no `sops` block.
     #[test]
-    fn a_real_multi_document_sops_file_is_refused() {
-        const RECIPIENT: &str = "age12uaczkdv3uvyrw6kmvc4s4srykpwtd9uqzejlqt9yzajd986qp8qvtfjmv";
+    fn a_bundle_refuses_a_yaml_file_that_is_not_a_map_for_its_missing_sops_block() {
         let dir = tempfile::tempdir().unwrap();
+        for text in ["", "- a\n- b\n", "x\n", "---\n---\n"] {
+            let path = dir.path().join("s.yaml");
+            std::fs::write(&path, text).unwrap();
+            let err = age_only_keys(&path).unwrap_err().to_string();
+            assert!(err.contains("no `sops` metadata block"), "{text:?}: {err}");
+        }
+    }
+
+    /// `sops` reads its metadata and its output from the first YAML document
+    /// only, and writes a `sops` block into every document. Kix reads the
+    /// same document locally and from a bundle.
+    #[test]
+    fn a_yaml_sops_file_is_its_first_document() {
+        const RECIPIENT: &str = "age12uaczkdv3uvyrw6kmvc4s4srykpwtd9uqzejlqt9yzajd986qp8qvtfjmv";
+        const IDENTITY: &str =
+            "AGE-SECRET-KEY-17GL4UCEWMVTVSTEJKYL6PA4KMKC88MEV9E5CG8E8UQ7TSY4WA2HQ9XDQMR\n";
+        let dir = tempfile::tempdir().unwrap();
+        let key_file = dir.path().join("age-key.txt");
+        std::fs::write(&key_file, IDENTITY).unwrap();
         let encrypt = |name: &str, text: &str| {
             let path = dir.path().join(name);
             std::fs::write(&path, text).unwrap();
@@ -1965,39 +1993,85 @@ mod tests {
             );
             path
         };
+        let write = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        // Return the keys `sops` decrypts, or `None` when it fails.
+        let decrypt = |path: &Path| {
+            let out = decrypt_command(path, None)
+                .unwrap()
+                .env("SOPS_AGE_KEY_FILE", &key_file)
+                .output()
+                .unwrap();
+            out.status.success().then(|| {
+                parse_secret_data(path, &String::from_utf8(out.stdout).unwrap())
+                    .unwrap()
+                    .into_keys()
+                    .collect::<Vec<_>>()
+            })
+        };
+        let refused_for_later_keys = |path: &Path| {
+            assert!(
+                matches!(cleartext(path), Err(SecretError::MultiDocument { .. })),
+                "{path:?}"
+            );
+            assert!(
+                matches!(age_only_keys(path), Err(SecretError::MultiDocument { .. })),
+                "{path:?}"
+            );
+        };
+        let no_sops_block = |path: &Path| {
+            assert_eq!(cleartext(path).unwrap(), None, "{path:?}");
+            let err = age_only_keys(path).unwrap_err().to_string();
+            assert!(err.contains("no `sops` metadata block"), "{path:?}: {err}");
+        };
+
+        // Two documents of data. `sops` drops the second.
         let multi = encrypt("multi.yaml", "a: one\n---\nb: two\n");
-        assert!(matches!(
-            cleartext(&multi),
-            Err(SecretError::MultiDocument { count: 2, .. })
-        ));
+        assert_eq!(decrypt(&multi).unwrap(), ["a"]);
+        refused_for_later_keys(&multi);
+
+        // A leading empty document. `sops` decrypts it to no keys.
+        let leading = encrypt("leading.yaml", "---\n---\na: x\n");
+        assert_eq!(decrypt(&leading).unwrap(), Vec::<String>::new());
+        refused_for_later_keys(&leading);
+
+        // A first document with only a `sops` block that is not age-only,
+        // and an age-only file after it. `sops` would use the first block.
+        let age_only = encrypt("age-only.yaml", "a: x\n");
+        let vault = format!(
+            "sops:\n  hc_vault:\n    - vault_address: http://127.0.0.1:1\n      engine_path: transit\n      key_name: k\n      created_at: \"2020-01-01T00:00:00Z\"\n      enc: vault:v1:x\n  mac: x\n  version: 3.12.1\n---\n{}",
+            std::fs::read_to_string(&age_only).unwrap()
+        );
+        refused_for_later_keys(&write("vault-first.yaml", &vault));
+
+        // Data with no `sops` block, then a document with only the block.
+        // `sops` finds no metadata in the first document.
+        let trailing = encrypt("trailing-data.yaml", "a: x\n---\n");
+        let text = std::fs::read_to_string(&trailing).unwrap();
+        let (data, rest) = text.split_once("sops:").unwrap();
+        let (_, second) = rest.split_once("\n---\n").unwrap();
+        let borrowed = write("borrowed.yaml", &format!("{data}---\n{second}"));
+        assert_eq!(decrypt(&borrowed), None);
+        no_sops_block(&borrowed);
+
+        // An empty document before an encrypted file. The reader Kix uses
+        // skips it, but `sops` finds no metadata in it.
+        let text = std::fs::read_to_string(&age_only).unwrap();
+        let empty_first = write("empty-first.yaml", &format!("---\n---\n{text}"));
+        assert_eq!(decrypt(&empty_first), None);
+        no_sops_block(&empty_first);
 
         // A trailing `---` becomes a document that holds only a `sops`
-        // block, and the file decrypts to its data. Kix reads the keys
-        // `sops` decrypts, locally and from a bundle.
-        const IDENTITY: &str =
-            "AGE-SECRET-KEY-17GL4UCEWMVTVSTEJKYL6PA4KMKC88MEV9E5CG8E8UQ7TSY4WA2HQ9XDQMR\n";
-        let key_file = dir.path().join("age-key.txt");
-        std::fs::write(&key_file, IDENTITY).unwrap();
+        // block, and the file decrypts to its data.
         for (name, text) in [
             ("trailing.yaml", "a: x\nb: y\n---\n"),
             ("commented.yaml", "a: x\nb: y\n--- # note\n# comment\n"),
         ] {
             let path = encrypt(name, text);
-            let out = decrypt_command(&path, None)
-                .unwrap()
-                .env("SOPS_AGE_KEY_FILE", &key_file)
-                .output()
-                .unwrap();
-            assert!(
-                out.status.success(),
-                "{}",
-                String::from_utf8_lossy(&out.stderr)
-            );
-            let decrypted: Vec<String> =
-                parse_secret_data(&path, &String::from_utf8(out.stdout).unwrap())
-                    .unwrap()
-                    .into_keys()
-                    .collect();
+            let decrypted = decrypt(&path).expect(name);
             assert_eq!(decrypted, ["a", "b"], "{name}");
             let local = cleartext(&path).unwrap().expect(name);
             assert_eq!(local.keys, decrypted, "{name}");

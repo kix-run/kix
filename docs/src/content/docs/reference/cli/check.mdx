@@ -53,7 +53,7 @@ the row.
 | Finding | Severity | Meaning |
 | --- | --- | --- |
 | `[K6746]` | error | A top-level value is a map, list, or `null` instead of a string, number, or boolean. `kix plan` and `kix deploy` also reject this file. |
-| `[K3761]` | error | A YAML file has keys in more than one document. A document that holds only the `sops` block, which `sops encrypt` writes for a trailing `---`, does not count. `sops` decrypts only the first document, so `kix plan` and `kix deploy` (including `--bundle`) also reject this file. |
+| `[K3761]` | error | A YAML file has keys outside its first document. `sops` reads its metadata and its output from the first document only, so `kix plan` and `kix deploy` (including `--bundle`) also reject this file. A later document that holds only the `sops` block, which `sops encrypt` writes for a trailing `---`, is allowed. |
 | `[K4586]` | error | A key listed in `keys` has no inline value in the manifest and is missing from the SOPS file, so the deployed Secret would lack it. Skipped for `kubernetes.io/service-account-token` Secrets and Secrets whose `ownership.cede` delegates `data`, `binaryData`, or `stringData` to another manager. |
 | Key not in `keys` | warning | The SOPS file contains a top-level key not listed in `keys`. `kix deploy` still writes this key to the Secret. |
 
