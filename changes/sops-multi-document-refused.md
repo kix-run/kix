@@ -2,4 +2,4 @@
 kind = "error"
 id = "K3761"
 +++
-Combine multi-document YAML SOPS files into a single YAML document with one flat key-value map, then re-encrypt the file with `sops encrypt`. `kix check`, `kix plan`, `kix deploy`, and `--bundle` runs now reject YAML SOPS files that contain more than one document with `[K3761]`. Because `sops` decrypts only the first document, local deploys previously wrote only the first document's keys and dropped the rest without warning, while `--bundle` runs rejected the file as an unsupported format.
+Combine multi-document YAML SOPS files into a single YAML document with one flat key-value map, then re-encrypt the file with `sops encrypt`. `kix check`, `kix plan`, `kix deploy`, and `--bundle` runs now reject YAML SOPS files that have keys in more than one document with `[K3761]`. A trailing `---`, which `sops encrypt` turns into a document holding only the `sops` block, is still accepted. Because `sops` decrypts only the first document, local deploys previously wrote only the first document's keys and dropped the rest without warning, while `--bundle` runs rejected the file as an unsupported format.
