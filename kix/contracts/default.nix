@@ -43,6 +43,7 @@ let
 in
 levels.merge {
   prefix = "kix.contracts";
+  noun = "contract";
   stable = load "stable";
   experimental = load "experimental";
 }

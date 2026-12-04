@@ -722,10 +722,10 @@ const url = new URL(Astro.url.pathname, Astro.site);
             if (document.hidden) return;
             const target = event.target as Element | null;
             if (!target) return;
-            // Ignore clicks on the carousel window, tab stepper, buttons, links, or code blocks sitting above the dot background.
+            // Ignore clicks on the video player, buttons, links, or code blocks sitting above the dot background.
             if (
               target.closest(
-                '.workbench-window, .beat-stepper, .beat-tab, button, a, input, select, textarea, pre, code',
+                '.video-player, button, a, input, select, textarea, pre, code',
               )
             ) {
               return;
