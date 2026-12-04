@@ -430,6 +430,7 @@ fn diff_graphs(old: &StoreGraph, new: &StoreGraph, side: &OldSide, detail: Detai
             doc.drift_unchecked = live.drift_unchecked;
             // A deploy with no flags keeps every orphan, so none counts as a
             // change.
+            let holding_data = kix::cluster::migrate::holding_data(&live.orphans, &old_manifests);
             doc.prune = Checked::found(
                 live.orphans
                     .iter()
@@ -437,6 +438,7 @@ fn diff_graphs(old: &StoreGraph, new: &StoreGraph, side: &OldSide, detail: Detai
                         let mut entry = super::plan::prune_entry(rid, PrunePolicy::WarnOnly, None);
                         entry.left_behind = live.left_behind.get(rid).cloned();
                         entry.import_marker = live.markers.contains(rid);
+                        entry.holds_data = holding_data.contains(rid);
                         entry
                     })
                     .collect(),
@@ -886,9 +888,24 @@ fn text_output(result: &DiffResult) -> String {
     }
 
     if !result.orphans.is_empty() {
+        let holding_data: HashSet<ResourceId> = result
+            .orphans
+            .iter()
+            .filter(|rid| {
+                let id = rid.display_id();
+                result
+                    .doc
+                    .prune
+                    .items()
+                    .iter()
+                    .any(|p| p.holds_data && p.resource == id)
+            })
+            .cloned()
+            .collect();
         out.push_str(&plan::render_plan_orphans(
             &result.orphans,
             &result.markers,
+            &holding_data,
             &plan::kept_orphans_fate(&result.doc.cluster),
             PrunePolicy::WarnOnly,
             result.list_markers,

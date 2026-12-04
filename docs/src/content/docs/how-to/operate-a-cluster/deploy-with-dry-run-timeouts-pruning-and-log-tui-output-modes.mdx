@@ -104,6 +104,11 @@ Pruning never deletes a Namespace or CustomResourceDefinition. It also keeps
 an orphan that another Kix cluster in the same Kubernetes cluster still
 deploys. The plan lists both as kept.
 
+Pruning deletes an orphan that holds data, such as a PersistentVolumeClaim or
+a database custom resource, like any other orphan. The plan and the
+confirmation of `kix deploy --prune` mark each such object `(holds data)` and
+say how many there are, so check those lines before you confirm.
+
 Right before deleting an orphan, Kix reads it again to make sure no other Kix
 cluster deploys it. If something updates the object between that read and the
 delete request (for example, an operator updating `status`), Kubernetes
