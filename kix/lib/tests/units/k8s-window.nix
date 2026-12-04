@@ -164,12 +164,12 @@ let
     };
     "experimental/cdi" = {
       warns = [
-        "1.34"
-        "1.37"
+        "1.35"
+        "1.38"
       ];
       accepts = [
-        "1.35"
         "1.36"
+        "1.37"
       ];
     };
     "experimental/kubevirt" = {
