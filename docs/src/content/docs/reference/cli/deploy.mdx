@@ -723,7 +723,8 @@ When the plan has nothing to apply or prune, Kix writes only the
 all other counts set to `0`. If the build has no resources, Kix does not
 connect to the cluster and writes only that `summary` line, with
 `"unchanged": 0`. When you decline the confirmation prompt, Kix writes the
-`kubernetes` line and a `summary` line with `"declined": true`,
+`kubernetes` line (except with `--offline`, which has not connected yet) and a
+`summary` line with `"declined": true`,
 `"succeeded": true`, and all counts set to `0`, and exits `0`. Other `summary`
 lines leave out `declined`. Every
 line includes `schema_version` (currently `"2026-11-27"`), the date of the
