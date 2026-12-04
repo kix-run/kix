@@ -67,7 +67,10 @@
 # 0.65.7 adds the change_log table. It started on the database 0.65.6 left
 # and kept a saved question and a dashboard. Metabase 0.65.6 then started on
 # the database 0.65.7 migrated and ran the saved questions, so going back to
-# 0.65.6 needs no `migrate down`. Metabase 0.63.19 refuses a database that
+# 0.65.6 needs no `migrate down`. Metabase 0.65.8 adds no migrations to
+# 0.65.7. It started on the database 0.65.7 left and kept a saved question
+# and a dashboard. A plain deploy of 0.65.7 then went back to it and ran the
+# questions saved on both versions. Metabase 0.63.19 refuses a database that
 # 0.65 migrated ("Downgrade detected") and never becomes ready. To go back
 # to an older major version, scale the Deployment to zero, run the newer image once with the
 # single argument `migrate down` (run_metabase.sh passes only its first
