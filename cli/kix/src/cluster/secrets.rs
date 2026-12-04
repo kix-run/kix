@@ -80,7 +80,7 @@ pub(crate) enum SecretError {
          If the manifest uses `data` instead of `stringData`, base64-decode those values before encrypting.\n        \
          3. Confirm every value in <new-file> is `ENC[...]`, and delete any plain-text copies.\n      \
          Then run `kix deploy` again (for a bundle, build a new one with `kix bundle <cluster>` first). \
-         If `kix rollback` hit this error, editing {file} now will not change that older build: pick a newer deployment record, or check out the commit you want, convert {file}, and run `kix deploy`.",
+         If `kix rollback` hit this error, editing {file} now will not change that older build: try another deployment record, or check out the commit you want, convert {file}, and run `kix deploy`.",
         file = sops_file_name(path)
     )]
     NotFlat {
@@ -92,11 +92,11 @@ pub(crate) enum SecretError {
     /// A YAML SOPS file holds keys outside its first document. `sops`
     /// reads only the first.
     #[error(
-        "[K3761] SOPS file {file} has keys outside its first YAML document, and `sops` reads only the first\n      \
-         Kix cannot build this Secret from {file}; any existing Secret on the cluster is unchanged.\n\n      \
-         `sops` decrypts only the first YAML document, so keys in the later documents would be dropped. \
-         Combine all keys into one flat YAML map in a single document and re-encrypt {file} with `sops encrypt`, then run the command again \
-         (if deploying a bundle, build a new one with `kix bundle <cluster>` first).",
+        "[K3761] SOPS file {file} has keys outside its first YAML document\n      \
+         `sops` decrypts only the first YAML document, so keys in later documents would be lost. \
+         Kix did not use {file}; any existing Secret on the cluster is unchanged.\n\n      \
+         Put all keys into a single flat YAML map in one document and re-encrypt {file} with `sops encrypt`, then run the command again \
+         (for a bundle, build a new one with `kix bundle <cluster>` first; for `kix rollback`, try another deployment record, or fix {file} and run `kix deploy`).",
         file = sops_file_name(path)
     )]
     MultiDocument { path: String },
@@ -1042,10 +1042,10 @@ fn compare_keys(manifest: &Value, file: &str, shape: &Cleartext) -> Vec<(bool, S
             found.push((
                 true,
                 format!(
-                    "[K4586] SOPS file {file} is missing top-level {names}, which the Secret declares with no value in the build, \
-                     so the deployed Secret would lack {them}. \
-                     The file contains {has}. Add {them} to {file} with `sops edit`, or change the Secret's declared keys: \
-                     `keys` on `scope.mkSecret`, which a package may set from one of its options."
+                    "[K4586] SOPS file {file} is missing {names}. \
+                     The Secret declares {them} without a value in `stringData` or `data`, so `kix deploy` would leave {them} out of the Secret. \
+                     The file has {has}. Add {them} to {file} with `sops edit`, or update `keys` on `scope.mkSecret` \
+                     (or the package option that sets it)."
                 ),
             ));
         }
@@ -1060,8 +1060,8 @@ fn compare_keys(manifest: &Value, file: &str, shape: &Cleartext) -> Vec<(bool, S
             found.push((
                 false,
                 format!(
-                    "SOPS file {file} contains top-level {names} that the Secret does not declare. \
-                     Kix still writes {them} to the Secret on deploy. Declare {them} (`keys` on `scope.mkSecret`, which a package may set from one of its options), \
+                    "SOPS file {file} has {names} not listed in the Secret's `keys`. \
+                     `kix deploy` still writes {them} to the Secret. Add {them} to `keys` on `scope.mkSecret` (or the package option that sets it), \
                      or remove {them} from {file} with `sops edit`."
                 ),
             ));
@@ -1832,24 +1832,24 @@ mod tests {
         };
         assert!(missing.error);
         assert!(
-            missing.message.starts_with(
-                "[K4586] SOPS file db.yaml is missing top-level keys \"token\", \"mail\""
-            ),
+            missing
+                .message
+                .starts_with("[K4586] SOPS file db.yaml is missing keys \"token\", \"mail\"."),
             "{}",
             missing.message
         );
         assert!(
             missing
                 .message
-                .contains("The file contains keys \"extra\", \"password\", \"pasword\"."),
+                .contains("The file has keys \"extra\", \"password\", \"pasword\"."),
             "{}",
             missing.message
         );
         assert!(!extra.error);
         assert!(
-            extra
-                .message
-                .starts_with("SOPS file db.yaml contains top-level keys \"extra\", \"pasword\""),
+            extra.message.starts_with(
+                "SOPS file db.yaml has keys \"extra\", \"pasword\" not listed in the Secret's `keys`."
+            ),
             "{}",
             extra.message
         );

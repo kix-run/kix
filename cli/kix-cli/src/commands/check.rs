@@ -365,7 +365,7 @@ fn sops_row(check: &kix::cluster::SopsCheck) -> Option<CheckResult> {
     };
     let not_read = match check.skipped {
         0 => String::new(),
-        n => format!(", {n} in a format Kix does not read"),
+        n => format!(", {n} skipped"),
     };
     let errors = check.findings.iter().filter(|f| f.error).count();
     let warnings = check.findings.len() - errors;
@@ -633,7 +633,7 @@ mod sarif_tests {
         assert_eq!(row.result, "pass");
         assert_eq!(
             row.details,
-            "2 files checked, 1 in a format Kix does not read, 0 errors, 0 warnings"
+            "2 files checked, 1 skipped, 0 errors, 0 warnings"
         );
         let json = serde_json::to_value(&row).unwrap();
         assert_eq!(json["skipped"], 1);
@@ -646,7 +646,7 @@ mod sarif_tests {
         .expect("row");
         assert_eq!(
             only.details,
-            "0 files checked, 1 in a format Kix does not read, 0 errors, 0 warnings"
+            "0 files checked, 1 skipped, 0 errors, 0 warnings"
         );
     }
 
