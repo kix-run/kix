@@ -234,6 +234,58 @@ in
     )
     || throw "levels: the registry offers ${builtins.toJSON (offered packages)}";
 
+  # An experimental package named in `availablePackages` by its stable
+  # spelling is not offered. The error for the dependency it would have
+  # answered gives both ways to add it, and a dependency no package of
+  # Kix's own set answers keeps the placeholder.
+  levels-missing-dependency-names-experimental-package =
+    let
+      cluster = mkCluster [
+        {
+          availablePackages = packages // {
+            inherit (packages) cert-manager;
+          };
+          instances.demo.app.package = {
+            meta.version = "test";
+            build =
+              { scope, certManager, ... }:
+              scope.mkResource {
+                apiVersion = "v1";
+                kind = "ConfigMap";
+                metadata.name = "app";
+              };
+          };
+        }
+      ];
+      fix =
+        name:
+        (import ../../eval/resolve.nix { inherit lib kixlib; }).catalogFixFor {
+          inherit name;
+          namespace = "demo";
+        };
+    in
+    (
+      evalFails cluster
+      &&
+        fix "certManager" == lib.concatStringsSep "\n" [
+          "Declare an instance named 'certManager' in namespace 'demo':"
+          "  instances.demo.certManager.package = packages.experimental.cert-manager;"
+          "Or let Kix add the instance from availablePackages. `availablePackages = packages` offers stable packages only, so name the experimental package:"
+          "  availablePackages = packages // { inherit (packages.experimental) cert-manager; };"
+        ]
+      &&
+        fix "valkey" == lib.concatStringsSep "\n" [
+          "Declare an instance named 'valkey' in namespace 'demo':"
+          "  instances.demo.valkey.package = packages.valkey;"
+        ]
+      &&
+        fix "nothing" == lib.concatStringsSep "\n" [
+          "Declare an instance named 'nothing' in namespace 'demo':"
+          "  instances.demo.nothing.package = packages.<package>;"
+        ]
+    )
+    || throw "levels: the missing dependency fix is ${builtins.toJSON (fix "certManager")}";
+
   # A package at both levels is the stable one at the top.
   levels-top-prefers-stable =
     lib.all (name: packageLib.idOf packages.${name} == name) (builtins.attrNames packagesByLevel.stable)

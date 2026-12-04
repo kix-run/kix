@@ -85,6 +85,64 @@ rec {
       addedFor != [ ]
     ) " Kix pulled ${instanceLabel instance addedFor} from availablePackages.";
 
+  # Return the packages of Kix's own set for which `claims name meta` holds,
+  # stable packages first. The errors for a dependency nothing provides
+  # name them.
+  catalogPackages =
+    claims:
+    let
+      byLevel = import ../../packages/by-level.nix { inherit lib; };
+      accepted = lib.filterAttrs (
+        name: package:
+        claims name (
+          packageLib.metaOf {
+            inherit package;
+            kix = kixlib;
+          }
+        )
+      );
+    in
+    builtins.concatMap (level: builtins.attrValues (accepted byLevel.${level})) [
+      "stable"
+      "experimental"
+    ];
+
+  # Return the lines that tell a user how to provide the dependency `name`
+  # in `namespace` with a package of Kix's own set. A package answers a
+  # dependency by its name or by `meta.defaultAliases`. `availablePackages
+  # = packages` offers no experimental package, so each experimental one
+  # gets the line that adds it there.
+  catalogFixFor =
+    { name, namespace }:
+    let
+      answering = catalogPackages (
+        packageName: meta: packageName == name || builtins.elem name (meta.defaultAliases or [ ])
+      );
+      experimentalNames = builtins.concatMap (
+        package:
+        let
+          id = packageLib.idOf package;
+        in
+        lib.optional (lib.hasPrefix "experimental/" id) (lib.removePrefix "experimental/" id)
+      ) answering;
+    in
+    "Declare an instance named '${name}' in namespace '${namespace}':"
+    + (
+      if answering == [ ] then
+        "\n  instances.${namespace}.${name}.package = packages.<package>;"
+      else
+        lib.concatMapStrings (
+          package: "\n  instances.${namespace}.${name}.package = ${packageLib.spellingOf package};"
+        ) answering
+    )
+    + lib.optionalString (experimentalNames != [ ]) (
+      "\nOr let Kix add the instance from availablePackages. `availablePackages = packages` offers stable packages only, so name the experimental package:"
+      + lib.concatMapStrings (
+        packageName:
+        "\n  availablePackages = packages // { inherit (packages.experimental) ${packageName}; };"
+      ) experimentalNames
+    );
+
   # Return the error for a required dependency on a cluster role that no
   # instance provides. A provider of a role serves every namespace, so the
   # fix may declare it in any namespace. It lists the packages of Kix's own
@@ -92,22 +150,9 @@ rec {
   missingRole =
     role:
     let
-      byLevel = import ../../packages/by-level.nix { inherit lib; };
-      claims =
-        package:
-        builtins.elem role (
-          (packageLib.metaOf {
-            inherit package;
-            kix = kixlib;
-          }).roles or [ ]
-        );
-      claimants =
-        builtins.concatMap
-          (level: map packageLib.spellingOf (builtins.filter claims (builtins.attrValues byLevel.${level})))
-          [
-            "stable"
-            "experimental"
-          ];
+      claimants = map packageLib.spellingOf (
+        catalogPackages (_: meta: builtins.elem role (meta.roles or [ ]))
+      );
     in
     {
       message = "dependency '${role}' is a cluster role, and no instance in the cluster provides it.";
@@ -486,8 +531,10 @@ rec {
               " This dependency was named '${renamedFrom.name}' in earlier releases. An instance named '${renamedFrom.name}' no longer answers it, and neither does deps.${renamedFrom.name}."
             );
           fix =
-            "Declare an instance named '${argName}' in namespace '${requesterNamespace}':"
-            + "\n  instances.${requesterNamespace}.${argName}.package = packages.<package>;"
+            catalogFixFor {
+              name = argName;
+              namespace = requesterNamespace;
+            }
             + "\nIf another instance in '${requesterNamespace}' provides '${argName}', wire it in ${consumerPath}:"
             + "\n  deps.${argName} = ref.${requesterNamespace}.<instance>;"
             + lib.optionalString (renamedFrom != null) (
