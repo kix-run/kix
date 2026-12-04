@@ -861,6 +861,21 @@ pub fn check_sops_files(manifests: &[Value]) -> SopsCheck {
     check
 }
 
+/// Return whether something other than Kix may fill `manifest`'s keys after
+/// it is applied, so a declared key need not be in the build or the SOPS
+/// file. Kubernetes fills a service-account-token Secret, and a Secret that
+/// cedes `data`, `binaryData`, or `stringData` to another manager gets its
+/// values from that manager. The library's key check skips the same two.
+fn filled_elsewhere(manifest: &Value) -> bool {
+    manifest.get("type").and_then(Value::as_str) == Some("kubernetes.io/service-account-token")
+        || crate::cluster::apply::ceded_fields(manifest)
+            .iter()
+            .any(|path| {
+                matches!(path.first(), Some(crate::cluster::apply::Seg::Field(f))
+                if ["data", "binaryData", "stringData"].contains(&f.as_str()))
+            })
+}
+
 /// Compare the clear-text keys of SOPS file `file` with the keys `manifest`
 /// declares, and return each finding with whether it is an error.
 fn compare_keys(manifest: &Value, file: &str, shape: &Cleartext) -> Vec<(bool, String)> {
@@ -888,11 +903,15 @@ fn compare_keys(manifest: &Value, file: &str, shape: &Cleartext) -> Vec<(bool, S
                 .iter()
                 .any(|field| manifest.get(field).and_then(|d| d.get(k)).is_some())
         };
-        let missing: Vec<&str> = declared
-            .iter()
-            .copied()
-            .filter(|k| !valued(k) && !in_file(k))
-            .collect();
+        let missing: Vec<&str> = if filled_elsewhere(manifest) {
+            Vec::new()
+        } else {
+            declared
+                .iter()
+                .copied()
+                .filter(|k| !valued(k) && !in_file(k))
+                .collect()
+        };
         if !missing.is_empty() {
             let has = if shape.keys.is_empty() {
                 "no keys".to_string()
@@ -1711,6 +1730,31 @@ mod tests {
                 .starts_with("SOPS file db.yaml has top-level keys \"extra\", \"pasword\", which"),
             "{}",
             extra.message
+        );
+    }
+
+    /// A declared key that Kubernetes or another manager fills is not
+    /// missing, as the library's key check also judges.
+    #[test]
+    fn check_does_not_ask_the_file_for_keys_filled_elsewhere() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = format!("token: ENC[AES256_GCM,data:a,type:str]\n{AGE_ONLY}");
+        let mut token = local_secret(dir.path(), "token.yaml", &text, "token,password,ca.crt");
+        token["type"] = json!("kubernetes.io/service-account-token");
+        let mut ceded = local_secret(dir.path(), "ceded.yaml", &text, "token,password,other");
+        ceded["metadata"]["annotations"][keys::CEDE_FIELDS] = json!(".data");
+        let mut ceded_string = ceded.clone();
+        ceded_string["metadata"]["annotations"][keys::CEDE_FIELDS] = json!("stringData.other");
+        let check = check_sops_files(&[token, ceded, ceded_string]);
+        assert_eq!(check.findings, Vec::new());
+
+        let mut other = local_secret(dir.path(), "other.yaml", &text, "token,password,other");
+        other["metadata"]["annotations"][keys::CEDE_FIELDS] = json!("metadata.labels");
+        let check = check_sops_files(&[other]);
+        assert!(
+            check.findings[0].message.starts_with("[K4586] "),
+            "{:?}",
+            check.findings
         );
     }
 
