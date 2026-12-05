@@ -165,12 +165,14 @@ in
           "acme-*" = {
             podSecurity = "restricted";
             quota.pods = "10";
+            limitRange = [ ];
             max = null;
             secrets = [ ];
           };
           acme-app = {
             podSecurity = null;
             quota = { };
+            limitRange = [ ];
             max = null;
             secrets = [
               {
@@ -699,6 +701,35 @@ in
       && levelOf "acme-other" == "restricted"
     )
     || throw "unexpected settings: acme-app ${builtins.toJSON (hardOf "acme-app")}, acme-other ${builtins.toJSON (hardOf "acme-other")}";
+
+  # A LimitRange in the interface reaches the consumer's namespace, and its
+  # default counts for the quota check there.
+  lib-consumers-limit-range-from-interface =
+    let
+      cluster = consumerWith {
+        file = fixtureWith (
+          i:
+          i
+          // {
+            namespaces = i.namespaces // {
+              acme-app = i.namespaces.acme-app // {
+                quota."limits.cpu" = "4";
+                limitRange = [
+                  {
+                    type = "Container";
+                    default.cpu = "500m";
+                  }
+                ];
+              };
+            };
+          }
+        );
+      } [ ];
+      ms = manifests cluster;
+      ranges = named "LimitRange" "acme-app-limits" ms;
+    in
+    (builtins.length ranges == 1 && (builtins.head ranges).metadata.namespace == "acme-app")
+    || throw "the interface's LimitRange did not reach the consumer: ${builtins.toJSON ranges}";
 
   lib-consumers-secret-under-pattern-refused =
     refused (platformWith [

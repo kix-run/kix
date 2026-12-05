@@ -901,6 +901,7 @@ in
           in
           [ ns.resource ]
           ++ (if ns.quota != null then [ ns.quota ] else [ ])
+          ++ (if ns.limits != null then [ ns.limits ] else [ ])
           ++ builtins.attrValues ns.netpols
         ) realNsNames)
         ++ (if platformSide == null then [ ] else platformSide.resources)
@@ -1182,22 +1183,28 @@ in
         builtins.concatMap ofInstance allInstancesList;
 
       # Fail the build when the minimum usage in a namespace exceeds any
-      # of its unscoped ResourceQuotas (`vocab/quota-use.nix`). Checked quotas
+      # of its unscoped ResourceQuotas, or when a container leaves unset a
+      # CPU or memory value one of them limits (`vocab/quota-use.nix`). Checked quotas
       # include `namespaces.<ns>.resourceQuota` (or the quota from a consumer's
       # platform interface) and any ResourceQuota rendered by an instance in
       # the namespace without `scopes` or `scopeSelector`.
       quotaAssertions =
         let
           quotaCheck = import ../vocab/quota-use.nix { inherit lib; };
+          # Group every instance's resources by the namespace each object
+          # is in. An instance can build objects in another namespace with
+          # `scope.forNamespace`, and they count against that namespace.
+          sealedByNamespace = builtins.groupBy (r: plain (r.rawManifest.metadata.namespace or "")) (
+            builtins.filter (r: r ? rawManifest) (
+              dedupeByOutPath (builtins.concatMap collectResources allInstancesList)
+            )
+          );
           ofNamespace =
             nsName:
             let
-              sealed = builtins.concatMap collectResources (
-                builtins.attrValues (
-                  lib.filterAttrs (instName: _: isActive nsName instName) (clusterInstances.${nsName} or { })
-                )
-              );
-              resources = map (r: r.rawManifest or { }) sealed;
+              sealed = sealedByNamespace.${nsName} or [ ];
+              ownLimits = nsResources.${nsName}.limits or null;
+              resources = map (r: r.rawManifest) sealed ++ lib.optional (ownLimits != null) ownLimits.rawManifest;
               own = (namespaceConfig nsName).resourceQuota or null;
               quotas =
                 lib.optional (own != null) {
@@ -1220,7 +1227,21 @@ in
                     );
             in
             lib.optionals (quotas != [ ]) (
-              quotaCheck.refusals {
+              quotaCheck.unsetRefusals {
+                namespace = nsName;
+                inherit quotas resources;
+                filledRequests = cfg.cluster.capabilities.fillsContainerRequests;
+                inherit (cfg.cluster) defaultLimits;
+                # A consumer's namespace takes its LimitRange from the
+                # platform, or from its own option when the platform sets
+                # none, so the message names both.
+                limitRangeOption =
+                  if consumerSide == null then
+                    "`namespaces.${nsName}.limitRange`"
+                  else
+                    "`namespaces.${nsName}.limitRange` (if the platform does not set one) or `limitRange` in the platform's `consumers.<consumer>.namespaces` entry for \"${nsName}\"";
+              }
+              ++ quotaCheck.refusals {
                 namespace = nsName;
                 inherit quotas resources;
                 # Pass every custom resource, so the refusal can list the
@@ -1235,8 +1256,7 @@ in
                     (
                       builtins.filter (
                         r:
-                        r ? rawManifest
-                        && (
+                        (
                           (r.usesAtLeast or null) != null || k8s.facts.isForeignGroup (plain (r.rawManifest.apiVersion or ""))
                         )
                       ) sealed
