@@ -22,9 +22,10 @@
 # (/etc/falco/falco_rules.yaml) and then the files of `rules`. It writes each
 # alert to stdout as one JSON object per line (`json_output`), where a pod
 # log shipper such as clickhouse-logs or loki-logs collects it with the
-# other pod logs. Container and pod fields (`container.*`, `k8s.pod.*`,
-# `k8s.ns.name`) come from the container plugin, which reads the runtime
-# socket; the package does not load the k8smeta plugin and calls no API.
+# other pod logs. Each alert ends with the container and pod fields
+# (`container_id`, `container_name`, `k8s_pod_name`, `k8s_ns_name`), which
+# come from the container plugin, which reads the runtime socket. The
+# package does not load the k8smeta plugin and calls no API.
 #
 # Dependencies:
 #   prometheus (optional)   the scraper whose ServiceMonitor and
@@ -218,6 +219,7 @@ in
         falco.yaml settings, deep-merged over the package's; a list
         replaces the package's list. The package sets
         `json_output: true`, `stdout_output.enabled: true`,
+        `append_output: [ { suggested_output: true } ]`,
         `outputs_queue.capacity: 10000`,
         `time_format_iso_8601: true`, `log_stderr: true`, `log_syslog: false`,
         `syslog_output.enabled: false` (the image runs no syslog daemon),
@@ -342,6 +344,10 @@ in
           # at its memory limit. Bounded, Falco drops alerts and counts them
           # in falcosecurity_falco_outputs_queue_num_drops_total.
           outputs_queue.capacity = 10000;
+          # The default rules' outputs name no container or pod. The
+          # container plugin suggests those fields, and Falco appends them to
+          # each alert only with suggested_output.
+          append_output = [ { suggested_output = true; } ];
           time_format_iso_8601 = true;
           json_output = true;
           stdout_output.enabled = true;

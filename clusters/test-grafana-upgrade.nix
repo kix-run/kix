@@ -4,7 +4,11 @@
 # Grafana keeps its SQLite database on a claim, so a deploy of a new Grafana
 # version runs its database migrations over data the old version wrote.
 # Prometheus, Alertmanager, and Loki are wired as datasources, so a request
-# through each one shows that Grafana still loads their plugins. The node
+# through each one shows that Grafana still loads their plugins. Check
+# Prometheus and Loki with `/api/datasources/uid/<uid>/health`. The
+# Alertmanager datasource has no backend plugin, so its health endpoint
+# always answers 500 `plugin.unavailable`. Check it through the proxy
+# instead: `/api/datasources/proxy/uid/alertmanager/api/v2/status`. The node
 # exporter and kube-state-metrics are off to keep the cluster small.
 #
 # Kind:     scripts/kind-for-test.sh grafana-upgrade

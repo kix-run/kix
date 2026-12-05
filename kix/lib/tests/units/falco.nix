@@ -118,6 +118,9 @@ in
       && cfg.metrics.interval == "1h"
       # An unbounded outputs queue grows until the kernel kills Falco.
       && cfg.outputs_queue.capacity == 10000
+      # The default rules' outputs name no pod. Falco appends the
+      # container plugin's pod and container fields only with this.
+      && cfg.append_output == [ { suggested_output = true; } ]
       && cfg.log_stderr
       &&
         builtins.attrNames (builtins.head cfg.plugins).init_config.engines == [
