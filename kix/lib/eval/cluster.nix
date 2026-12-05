@@ -1205,6 +1205,7 @@ in
             map (r: r.name) (
               scorecard.flattenRules (scorecardConfig.rules or { })
               ++ scorecard.flattenRules (import ../rules { inherit lib; })
+              ++ scorecard.flattenRules scorecard.reservedRules
             )
           );
           matchesKnown = pattern: builtins.any (scorecard.matchPattern pattern) known;

@@ -726,6 +726,7 @@ in
               ruleDefaults = scorecardConfig.ruleDefaults or { };
               ruleOverrides = scorecardConfig.ruleOverrides or { };
               maxSeverity = scorecardConfig.maxSeverity or "error";
+              reportEveryUnused = scorecardConfig.reportEveryUnusedAcceptance or false;
             }
           else
             [ ];

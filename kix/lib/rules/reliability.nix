@@ -31,6 +31,7 @@ in
     description = "Every container should set CPU and memory requests and any limits not turned off by cluster.defaultLimits";
     level = "manifest";
     severity = "warning";
+    dependsOnClusterSettings = true;
     tags = [
       "reliability"
       "resources"

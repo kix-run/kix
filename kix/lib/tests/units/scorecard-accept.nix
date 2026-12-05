@@ -24,6 +24,7 @@ let
         "sidecar"
       ],
       securityContext ? { },
+      resources ? containerBase.resources,
       podSpec ? { },
       extraParts ? _: { },
       meta ? { },
@@ -46,7 +47,7 @@ let
                     name:
                     containerBase
                     // {
-                      inherit name securityContext;
+                      inherit name securityContext resources;
                       image = "example.test/web:1";
                     }
                   ) containers;
@@ -497,6 +498,15 @@ in
             reason = "";
           }
         ]
+    &&
+      refuses
+        [ "gives no reason" ]
+        [
+          {
+            rule = probes;
+            reason = " \n\t";
+          }
+        ]
     && builds [
       {
         rule = probes;
@@ -580,7 +590,7 @@ in
         ]
     &&
       refuses
-        [ "which cannot be accepted" ]
+        [ "a rule that no package can accept" ]
         [
           {
             rule = "scorecard.unusedAcceptance";
@@ -721,6 +731,239 @@ in
         }
       ];
     };
+
+  # Two entries for the same rule and container on one object are refused.
+  # Entries for two containers, or for one container and for all, are not.
+  scorecard-accept-refuses-a-repeated-entry =
+    let
+      entry =
+        container:
+        {
+          rule = probes;
+          inherit reason;
+        }
+        // lib.optionalAttrs (container != null) { inherit container; };
+    in
+    refuses
+      [ "`accept` has two entries for `reliability.hasProbes` and container 'web'." "Keep one of them." ]
+      [
+        (entry "web")
+        (entry "web")
+      ]
+    &&
+      refuses
+        [ "`accept` has two entries for `reliability.hasProbes` that name no container." ]
+        [
+          (entry null)
+          (entry null)
+        ]
+    && builds [
+      (entry "web")
+      (entry "sidecar")
+    ];
+
+  # A package cannot accept a rule that sets `acceptable = false`: the audit
+  # of its own grants, and the report of its own unused entries.
+  scorecard-accept-refuses-a-rule-that-is-not-acceptable =
+    refuses
+      [ "`accept` names `architecture.noUnsafeGrants`, a rule that no package can accept." ]
+      [
+        {
+          rule = "architecture.noUnsafeGrants";
+          inherit reason;
+        }
+      ]
+    &&
+      refuses
+        [ "`accept` names `scorecard.unusedAcceptance`, a rule that no package can accept." ]
+        [
+          {
+            rule = "scorecard.unusedAcceptance";
+            inherit reason;
+          }
+        ];
+
+  # A level that the cluster sets for the rule in one namespace or for one
+  # owner wins over the package's entry: the finding stays listed at that
+  # level, and the entry is not reported as unused. A rule-wide override
+  # does not win.
+  scorecard-accept-yields-to-a-namespace-or-owner-override =
+    let
+      package = web {
+        meta.owner = "app-team";
+        securityContext.runAsNonRoot = true;
+        accept = [
+          {
+            rule = probes;
+            inherit reason;
+          }
+        ];
+      };
+      builds' =
+        extra: (builtins.tryEval (builtins.deepSeq (manifests (clusterOf extra package)) true)).success;
+      override = severity: {
+        byNamespace.a.${probes} = { inherit severity; };
+        byOwner."app-team".${probes} = { inherit severity; };
+        byRule.${probes} = { inherit severity; };
+      };
+      scoped = scope: {
+        scorecard.maxSeverity = "error";
+        scorecard.ruleOverrides.${scope} = (override "error").${scope};
+      };
+      lowered =
+        (clusterOf { scorecard.ruleOverrides.byNamespace = (override "info").byNamespace; } package)
+        .scorecardReport;
+    in
+    (
+      builds' strict
+      && !(builds' (scoped "byNamespace"))
+      && !(builds' (scoped "byOwner"))
+      && builds' (scoped "byRule")
+      && builtins.length (ofRule probes lowered.findings) == 4
+      && builtins.all (f: f.severity == "info") (ofRule probes lowered.findings)
+      && lowered.accepted == [ ]
+      && ofRule "scorecard.unusedAcceptance" lowered.findings == [ ]
+    )
+    || throw "override: ${builtins.toJSON lowered}";
+
+  # `scorecard.unusedAcceptance` takes the cluster's overrides and its cap
+  # like any rule.
+  scorecard-unused-acceptance-takes-the-clusters-overrides =
+    let
+      package = web {
+        securityContext.runAsNonRoot = true;
+        accept = [
+          {
+            rule = "security.noLatestTag";
+            inherit reason;
+          }
+        ];
+      };
+      name = "scorecard.unusedAcceptance";
+      reportWith = extra: (clusterOf extra package).scorecardReport;
+      severities = extra: map (f: f.severity) (ofRule name (reportWith extra).findings);
+      off = reportWith { scorecard.ruleOverrides.byRule.${name}.enabled = false; };
+      raised = clusterOf {
+        scorecard.maxSeverity = "error";
+        scorecard.ruleOverrides.byRule.${name}.severity = "error";
+      } package;
+    in
+    (
+      severities { } == [ "warning" ]
+      && severities { scorecard.ruleOverrides.byRule.${name}.severity = "info"; } == [ "info" ]
+      && severities { scorecard.ruleOverrides.byNamespace.a.${name}.severity = "info"; } == [ "info" ]
+      && severities { scorecard.maxSeverity = "info"; } == [ "info" ]
+      && ofRule name off.findings == [ ]
+      &&
+        off.rulesOff == [
+          {
+            rule = name;
+            reason = null;
+          }
+        ]
+      && builtins.deepSeq (manifests (
+        clusterOf {
+          scorecard.ruleOverrides.byRule.${name}.enabled = false;
+        } package
+      )) true
+      && builtins.deepSeq (manifests (clusterOf strict package)) true
+      && !(builtins.tryEval (builtins.deepSeq (manifests raised) true)).success
+    )
+    || throw "unused overrides: ${builtins.toJSON off}";
+
+  # `reliability.boundedResources` sets `dependsOnClusterSettings`. A
+  # cluster that asks for no CPU limit gets no finding for a container
+  # without one, and the entry that accepts that finding elsewhere is not
+  # reported as unused there. The evaluation of every package still
+  # reports an entry that covers nothing.
+  scorecard-accept-is-quiet-where-a-cluster-setting-removes-the-finding =
+    let
+      bounded = "reliability.boundedResources";
+      package =
+        resources:
+        web {
+          inherit resources;
+          containers = [ "web" ];
+          accept = [
+            {
+              rule = bounded;
+              reason = "web v1 runs a just-in-time compiler that a CPU limit starves.";
+            }
+          ];
+        };
+      noCpuLimit = containerBase.resources // {
+        limits = removeAttrs containerBase.resources.limits [ "cpu" ];
+      };
+      noCpu.cluster.defaultLimits.cpu = "none";
+      everywhere.scorecard.reportEveryUnusedAcceptance = true;
+      reportWith = extra: resources: (clusterOf extra (package resources)).scorecardReport;
+      unused = report: ofRule "scorecard.unusedAcceptance" report.findings;
+      default = reportWith { } noCpuLimit;
+      relaxed = reportWith noCpu noCpuLimit;
+    in
+    (
+      builtins.length (ofRule bounded default.accepted) == 1
+      && unused default == [ ]
+      && ofRule bounded (relaxed.findings ++ relaxed.accepted) == [ ]
+      && unused relaxed == [ ]
+      && builtins.length (unused (reportWith (noCpu // everywhere) noCpuLimit)) == 1
+      # An entry that covers nothing under default settings is reported
+      # only where every package is evaluated.
+      && unused (reportWith { } containerBase.resources) == [ ]
+      && builtins.length (unused (reportWith everywhere containerBase.resources)) == 1
+    )
+    || throw "setting: ${builtins.toJSON default} ${builtins.toJSON relaxed}";
+
+  # An entry for a chart object that the package replaced is reported as
+  # unused, with the place to move it to.
+  scorecard-accept-reports-an-entry-for-a-replaced-chart-object =
+    let
+      package = {
+        meta.version = "test";
+        build =
+          { scope, ... }:
+          let
+            chart = stubHelm.importChart {
+              inherit scope;
+              chart = "/nix/store/00000000000000000000000000000000-chart";
+              releaseName = "stub";
+              accept."Deployment/chart-web" = [
+                {
+                  rule = probes;
+                  inherit reason;
+                }
+              ];
+            };
+            resources = chart.replaceResource "Deployment" "chart-web" (
+              scope.mkDeployment {
+                name = "chart-web";
+                spec = {
+                  selector.matchLabels.app = "chart-web";
+                  template.spec.containers = [
+                    (
+                      containerBase
+                      // {
+                        name = "app";
+                        image = "example.test/web:1";
+                      }
+                    )
+                  ];
+                };
+              }
+            );
+          in
+          resources.mkParts { root = resources.get "Deployment" "chart-web"; };
+      };
+      report = reportOf package;
+    in
+    (
+      map (f: f.message) (ofRule "scorecard.unusedAcceptance" report.findings) == [
+        "`accept` names Deployment 'chart-web' for reliability.hasProbes, and the package replaced that chart object with one it builds. Move the entry to the call that builds the replacement."
+      ]
+      && report.accepted == [ ]
+      && builtins.length (ofRule probes report.findings) == 2
+    )
+    || throw "replaced: ${builtins.toJSON report}";
 
   # Each grant's rule runs for a package that holds the grant, and the
   # finding is accepted by the grant and listed nowhere.

@@ -825,6 +825,9 @@ let
     cpu = "none";
     memory = "none";
   };
+  # A rule that reads the limits reports less here, so an `accept` entry
+  # for it can cover nothing.
+  withoutDefaultLimits.scorecard.reportEveryUnusedAcceptance = false;
 
   # Packages that refuse to build with no memory limit, each with the reason.
   # The pass without default limits requires each listed package to stop
@@ -880,6 +883,7 @@ let
         {
           clusterDomain = evalClusterDomain;
           scorecard.maxSeverity = "error";
+          scorecard.reportEveryUnusedAcceptance = lib.mkDefault true;
           # By rule rather than by namespace, because a cluster-level rule
           # such as `architecture.monitorSelectorMatchesService` is not
           # matched by a namespace override. The cluster holds only this

@@ -105,6 +105,7 @@ in
     description = "Secret values come only from the sources the cluster accepts";
     level = "manifest";
     severity = "error";
+    dependsOnClusterSettings = true;
     tags = [
       "security"
       "secrets"
@@ -431,6 +432,7 @@ in
     description = "Generated NetworkPolicy objects should allow only the intended traffic";
     level = "cluster";
     severity = "warning";
+    dependsOnClusterSettings = true;
     tags = [
       "security"
       "network"

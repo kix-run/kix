@@ -91,19 +91,17 @@ let
     else
       maxSeverity;
 
-  resolveEffectiveSeverity =
+  # Return the severities that `ruleOverrides.byNamespace` and
+  # `ruleOverrides.byOwner` give rule `ruleName` for one namespace and owner,
+  # as `{ namespace; owner; }`, each null when no override matches.
+  scopedSeverities =
     {
       ruleName,
-      rule,
-      ruleDefaults ? { },
       ruleOverrides ? { },
       namespaceName ? null,
       owner ? null,
-      maxSeverity ? "error",
     }:
     let
-      baseSeverity = rule.severity or ruleDefaults.severity or "warning";
-
       nsSeverity =
         if namespaceName == null then
           null
@@ -143,6 +141,36 @@ let
             );
           in
           if matchingRules == [ ] then null else (builtins.head matchingRules).severity or null;
+
+    in
+    {
+      namespace = nsSeverity;
+      owner = ownerSeverity;
+    };
+
+  resolveEffectiveSeverity =
+    {
+      ruleName,
+      rule,
+      ruleDefaults ? { },
+      ruleOverrides ? { },
+      namespaceName ? null,
+      owner ? null,
+      maxSeverity ? "error",
+    }:
+    let
+      baseSeverity = rule.severity or ruleDefaults.severity or "warning";
+
+      scoped = scopedSeverities {
+        inherit
+          ruleName
+          ruleOverrides
+          namespaceName
+          owner
+          ;
+      };
+      nsSeverity = scoped.namespace;
+      ownerSeverity = scoped.owner;
 
       byRuleMatch =
         let
@@ -233,6 +261,15 @@ let
     && f.rule == entry.rule
     && (entry.container == null || (f.container or null) == entry.container);
 
+  # Rules that Kix reports itself and that no rule set defines. They take
+  # the same overrides as a rule in `scorecard.rules`.
+  reservedRules.scorecard.unusedAcceptance = {
+    description = "Every `accept` entry of a package covers a finding";
+    level = "manifest";
+    severity = registry.entries."scorecard.unusedAcceptance".level;
+    acceptable = false;
+  };
+
   acceptFields = [
     "rule"
     "container"
@@ -241,7 +278,12 @@ let
 
 in
 rec {
-  inherit flattenRules resolveEffectiveSeverity matchPattern;
+  inherit
+    flattenRules
+    resolveEffectiveSeverity
+    matchPattern
+    reservedRules
+    ;
 
   evaluateManifestRules =
     {
@@ -531,7 +573,7 @@ rec {
         name:
         let
           entry = registry.entries.${name} or null;
-          builtIn = definitionIn builtInRules name;
+          builtIn = definitionIn (builtInRules // reservedRules) name;
           own = definitionIn clusterRules name;
           definition = if builtIn != null then builtIn else own;
           level =
@@ -564,10 +606,10 @@ rec {
             message = "${subject}: `accept` names `${name}`, a warning from the Kix library. An object can accept only a scorecard rule.";
             fix = "Remove the entry.";
           }
-        else if name == "scorecard.unusedAcceptance" then
+        else if !(definition.acceptable or true) then
           failWith {
-            message = "${subject}: `accept` names `${name}`, which cannot be accepted.";
-            fix = "Remove this entry, and remove the unused entry that `${name}` reports.";
+            message = "${subject}: `accept` names `${name}`, a rule that no package can accept.";
+            fix = "Remove the entry.";
           }
         else if level == "error" then
           failWith {
@@ -609,7 +651,7 @@ rec {
             message = "${subject}: an `accept` entry names no rule.";
             fix = "Add `rule = \"<name>\";` with the name `kix check` prints before the finding, such as `reliability.hasProbes`.";
           }
-        else if !builtins.isString reason || reason == "" then
+        else if !builtins.isString reason || builtins.match "[[:space:]]*" reason != null then
           builtins.seq (checkRule rule) (failWith {
             message = "${subject}: the `accept` entry for `${rule}` gives no reason.";
             fix = "Add `reason = \"...\";`. State the fact about the upstream software that makes the finding expected, and name the version.";
@@ -631,7 +673,31 @@ rec {
         fix = "Write `${example}`.";
       }
     else
-      map checkEntry accept;
+      let
+        entries = map checkEntry accept;
+        # Compare the entries as written, so that an entry the check above
+        # refuses is reported for its own fault first.
+        named = builtins.filter (
+          e: builtins.isAttrs e && builtins.isString (e.rule or null) && builtins.isString (e.container or "")
+        ) accept;
+        key = e: [
+          e.rule
+          (e.container or null)
+        ];
+        repeated = lib.findFirst (e: lib.count (other: key other == key e) named > 1) null named;
+      in
+      if repeated == null then
+        entries
+      else
+        builtins.deepSeq entries (failWith {
+          message = "${subject}: `accept` has two entries for `${repeated.rule}`${
+            if repeated.container or null != null then
+              " and container '${repeated.container}'"
+            else
+              " that name no container"
+          }.";
+          fix = "Keep one of them.";
+        });
 
   # Mark the findings of one instance that its objects' `accept` entries
   # cover, and add one `scorecard.unusedAcceptance` finding for each entry
@@ -646,6 +712,14 @@ rec {
   #
   # An entry for a rule that is off in this cluster covers nothing and is
   # not reported, because the package cannot know the cluster's settings.
+  # For the same reason an entry for a rule that sets
+  # `dependsOnClusterSettings` is reported as unused only when
+  # `reportEveryUnused` is set, as the evaluation of every package does.
+  #
+  # A level that `ruleOverrides.byNamespace` or `ruleOverrides.byOwner` sets
+  # for a rule is the cluster's decision for that namespace or owner. An
+  # entry does not cover a finding of that rule there, and is not reported
+  # as unused for it.
   applyAcceptances =
     {
       objects,
@@ -657,8 +731,36 @@ rec {
       ruleOverrides ? { },
       maxSeverity ? "error",
       owner ? null,
+      reportEveryUnused ? false,
     }:
     let
+      definitions = builtins.listToAttrs (map (r: lib.nameValuePair r.name r.rule) (flattenRules rules));
+
+      levelSetForScope =
+        name:
+        let
+          scoped = scopedSeverities {
+            ruleName = name;
+            inherit ruleOverrides namespaceName owner;
+          };
+        in
+        (ruleOverrides.byRule.${name}.severity or null) == null
+        && (scoped.namespace != null || scoped.owner != null);
+
+      reportsUnused = name: reportEveryUnused || !(definitions.${name}.dependsOnClusterSettings or false);
+
+      unusedSeverity = resolveEffectiveSeverity {
+        inherit
+          maxSeverity
+          ruleDefaults
+          ruleOverrides
+          namespaceName
+          owner
+          ;
+        ruleName = "scorecard.unusedAcceptance";
+        rule = reservedRules.scorecard.unusedAcceptance;
+      };
+
       ruleIsOn =
         let
           on = builtins.listToAttrs (
@@ -688,7 +790,7 @@ rec {
         let
           entry = lib.findFirst (e: covers e f) null accept;
         in
-        if entry == null then
+        if entry == null || levelSetForScope f.rule then
           f
         else
           f
@@ -704,7 +806,7 @@ rec {
         map
           (e: {
             rule = "scorecard.unusedAcceptance";
-            severity = registry.entries."scorecard.unusedAcceptance".level;
+            severity = unusedSeverity;
             level = "manifest";
             namespace = namespaceName;
             instance = instanceName;
@@ -712,7 +814,9 @@ rec {
             resource = o.name;
             inherit (e) container;
             message =
-              if o.absent or false then
+              if o.replaced or false then
+                "`accept` names ${o.kind} '${o.name}' for ${e.rule}, and the package replaced that chart object with one it builds. Move the entry to the call that builds the replacement."
+              else if o.absent or false then
                 "`accept` names ${o.kind} '${o.name}' for ${e.rule}, and the chart renders no such object. Remove the entry, or correct its key."
               else
                 "${o.kind} '${o.name}' accepts ${e.rule}${
@@ -721,9 +825,14 @@ rec {
             tags = [ ];
           })
           (
-            builtins.filter (
-              e: ruleIsOn e.rule && !(builtins.any (covers e) (o.findings ++ packageFindings))
-            ) o.accept
+            lib.optionals (unusedSeverity != null) (
+              builtins.filter (
+                e:
+                ruleIsOn e.rule
+                && reportsUnused e.rule
+                && !(builtins.any (covers e) (o.findings ++ packageFindings))
+              ) o.accept
+            )
           );
     in
     builtins.concatMap (o: map (mark o.accept) o.findings) objects
@@ -744,7 +853,7 @@ rec {
         rule = r.name;
         reason = null;
       }
-    ) (flattenRules rules);
+    ) (flattenRules rules ++ flattenRules reservedRules);
 
   # Build the report written to `kix-scorecard.json`. `findings` and the
   # counts in `summary` hold only the findings that are not accepted. The

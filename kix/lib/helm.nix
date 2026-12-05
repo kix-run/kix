@@ -852,8 +852,26 @@ rec {
           isReplacedKey = key: replacements ? ${key};
           isReplaced = r: isReplacedKey "${r.kind}/${r.name}";
 
-          effectiveResources =
-            (builtins.filter (r: !(isReplaced r)) wrappedResources) ++ (builtins.attrValues replacements);
+          # The `accept` entries of chart objects the package replaced. An
+          # entry does not pass to the replacement, so the scorecard reports
+          # each as an unused acceptance.
+          replacedAccept = builtins.concatMap (
+            r:
+            lib.optional (isReplaced r && (r._accept or [ ]) != [ ]) {
+              inherit (r) kind name;
+              accept = r._accept;
+              absent = true;
+              replaced = true;
+            }
+          ) wrappedResources;
+
+          effectiveResources = map (
+            r:
+            r
+            // lib.optionalAttrs (replacedAccept != [ ]) {
+              _acceptAbsent = (r._acceptAbsent or [ ]) ++ replacedAccept;
+            }
+          ) ((builtins.filter (r: !(isReplaced r)) wrappedResources) ++ (builtins.attrValues replacements));
 
           # Drop edges touching a replaced resource. The caller wires the
           # replacement's `requires` directly.
