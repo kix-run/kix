@@ -341,6 +341,10 @@ jobs:
             cat "$out/report.md"
             echo
             jq -r "$DOLLARS"'"Agent cost: \(.cost | dollars) (\(.turns // "unknown") turns)."' "$out/usage.json"
+            if [ -f "$RUNNER_TEMP/review-transcript.jsonl" ]; then
+              tail -n1 "$RUNNER_TEMP/review-transcript.jsonl" \
+                | jq -r "$DOLLARS"'"Second review cost: \(.total_cost_usd | dollars) (\(.num_turns // "unknown") turns)."' || true
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
           outcome=$(tr -d '[:space:]' < "$RUNNER_TEMP/outcome" 2>/dev/null || true)
           case "$outcome" in
