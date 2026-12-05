@@ -3,4 +3,4 @@ kind = "error"
 id = "K1277"
 packages = ["experimental/cloudflared"]
 +++
-`cloudflared` now refuses a `replicas` value below 1. Set `replicas` to 1 or more, or remove the instance to stop the tunnel. Before, 0 built a Deployment with no connector, and a negative number failed only at deploy.
+If a `cloudflared` instance sets `replicas` below `1`, set `replicas` to `1` or higher, or remove the instance to stop the tunnel. `cloudflared` now stops the build when `replicas` is less than `1`. Previously, `0` built a `Deployment` with zero connector pods, and negative values failed only at deploy time.
