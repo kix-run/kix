@@ -768,7 +768,7 @@ rec {
         else
           (scope.fail or fail) {
             message = "importChart (${releaseName}): `accept` must be an attribute set keyed by `<Kind>/<name>`, got ${builtins.typeOf accept}. Kix stopped evaluation.";
-            fix = "Key each list of accepted findings by resource, such as `accept.\"<Kind>/<name>\" = [ { rule = \"reliability.hasProbes\"; reason = \"...\"; } ];`.";
+            fix = "Key each list of accepted findings by resource, such as `accept.\"<Kind>/<name>\" = [ { rule = \"reliability.hasLivenessProbe\"; reason = \"...\"; } ];`.";
           };
 
       # The checked entries of `accept` for objects the chart did not

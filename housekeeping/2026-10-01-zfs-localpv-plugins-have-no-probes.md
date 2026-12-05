@@ -1,4 +1,4 @@
-# 2026-10-01 · `kix/packages/experimental/zfs-localpv` · The controller and node `zfs-plugin` containers have no probes, so `reliability.hasProbes` warns four times and `kix deploy` counts them Ready once their processes start.
+# 2026-10-01 · `kix/packages/experimental/zfs-localpv` · The controller and node `zfs-plugin` containers have no probes, so `reliability.hasLivenessProbe` and `reliability.hasReadinessProbe` each warn twice and `kix deploy` counts them Ready once their processes start.
 
 The controller sidecars serve `/healthz/leader-election`, and the node's
 `node-driver-registrar` serves `/healthz` on `--http-endpoint=:9809`; all are

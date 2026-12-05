@@ -110,7 +110,13 @@ compose
       path = lib.splitString "." rule;
       ruleDef = lib.attrByPath path null (sc.rules or { });
     in
-    if errors.registry.renamed ? ${rule} then
+    if errors.registry.isSplit rule then
+      errors.fail {
+        id = "K1272";
+        message = "`kix.scorecard.effectiveSeverity` received `rule = \"${rule}\"`. ${errors.registry.renamedSentence rule} Kix stopped the build.";
+        fix = "Call `kix.scorecard.effectiveSeverity` once for each new rule whose level you need.";
+      }
+    else if errors.registry.renamed ? ${rule} then
       errors.fail {
         id = "K7580";
         message = "`kix.scorecard.effectiveSeverity` received `rule = \"${rule}\"`, which is now `${

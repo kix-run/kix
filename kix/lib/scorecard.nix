@@ -701,7 +701,7 @@ rec {
       ruleDefaults ? { },
     }:
     let
-      example = "accept = [ { rule = \"reliability.hasProbes\"; reason = \"...\"; } ];";
+      example = "accept = [ { rule = \"reliability.hasLivenessProbe\"; reason = \"...\"; } ];";
       quoted = names: lib.concatMapStringsSep ", " (n: "`${n}`") names;
 
       definitionIn =
@@ -738,19 +738,24 @@ rec {
           scope = definition.level or null;
         in
         if entry == null && definition == null then
-          failWith {
-            message = "${subject}: `accept` names unknown scorecard rule `${name}`. Kix stopped evaluation.";
-            fix =
-              (
-                if renamedTo != null then
-                  "Replace `${name}` with `${renamedTo}`. "
-                else if near != null then
-                  "Did you mean `${near}`? "
-                else
-                  ""
-              )
-              + "Use a rule name from `kix check` or the \"Scorecard and rules\" reference page.";
-          }
+          failWith (
+            {
+              message = "${subject}: `accept` names unknown scorecard rule `${name}`. Kix stopped evaluation.";
+              fix =
+                (
+                  if registry.isSplit name then
+                    "${registry.renamedSentence name} Replace the entry with one entry for each of these rules that reports a finding you accept, with the same reason. "
+                  else if renamedTo != null then
+                    "Replace `${name}` with `${renamedTo}`. "
+                  else if near != null then
+                    "Did you mean `${near}`? "
+                  else
+                    ""
+                )
+                + "Use a rule name from `kix check` or the \"Scorecard and rules\" reference page.";
+            }
+            // lib.optionalAttrs (registry.isSplit name) { id = "K1272"; }
+          )
         else if entry != null && entry.class == "guard" then
           failWith {
             message = "${subject}: `accept` cannot suppress `${name}`. Validation and Pod Security checks report objects that would be rejected by Kubernetes, would do nothing, or break a rule Kix depends on, and no package or setting can waive one, so Kix stopped evaluation.";
@@ -804,7 +809,7 @@ rec {
         else if !builtins.isString rule then
           failWith {
             message = "${subject}: an `accept` entry is missing a string `rule` name. Kix stopped evaluation.";
-            fix = "Set `rule = \"<name>\";` to the scorecard rule name from `kix check`, such as `reliability.hasProbes`.";
+            fix = "Set `rule = \"<name>\";` to the scorecard rule name from `kix check`, such as `reliability.hasLivenessProbe`.";
           }
         else if !builtins.isString reason || builtins.match "[[:space:]]*" reason != null then
           builtins.seq (checkRule rule) (failWith {
@@ -1081,7 +1086,28 @@ rec {
       quoted = lib.concatMapStringsSep ", " (n: "`${n}`");
       nix = lib.strings.escapeNixString;
 
+      # A name that several rules replaced gets its own record, with the id
+      # of that change.
       unknown =
+        option: names:
+        let
+          split = builtins.filter registry.isSplit names;
+        in
+        unknownNames option (lib.subtractLists split names)
+        ++ lib.optional (split != [ ]) {
+          id = "K1272";
+          clusterOption = "scorecard.${option}";
+          message = "In scorecard.${option}, ${quoted split} ${
+            if builtins.length split == 1 then "names a rule that was" else "name rules that were"
+          } replaced by several rules, one for each thing ${
+            if builtins.length split == 1 then "it" else "each"
+          } reported. Kix stopped the build.";
+          fix =
+            lib.concatMapStrings (n: "${registry.renamedSentence n} ") split
+            + "Replace each old name with the new names, and give each new name the setting the old name had.";
+        };
+
+      unknownNames =
         option: names:
         lib.optional (names != [ ]) {
           id = "K7580";

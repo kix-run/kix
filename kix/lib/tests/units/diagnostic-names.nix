@@ -105,7 +105,7 @@ in
       && wrongLevel == [ ]
       && badEntries == [ ]
       && guardsAreErrors
-      && builtins.all (n: registry.entries ? ${registry.renamed.${n}}) (
+      && builtins.all (n: builtins.all (t: registry.entries ? ${t}) (registry.newNames n)) (
         builtins.attrNames registry.renamed
       )
       && builtins.all (n: !(registry.entries ? ${n})) (builtins.attrNames registry.renamed)
@@ -236,22 +236,29 @@ in
         n: builtins.match "[a-z][A-Za-z0-9]*\\.[a-z][A-Za-z0-9]*" n == null
       ) registry.names;
       reused = builtins.filter (n: registry.entries ? ${n}) (builtins.attrNames registry.renamed);
-      dangling = builtins.filter (n: !(registry.entries ? ${n})) (builtins.attrValues registry.renamed);
+      dangling = builtins.filter (n: !(registry.entries ? ${n})) (
+        lib.concatMap registry.newNames (builtins.attrNames registry.renamed)
+      );
     in
     (malformed == [ ] && reused == [ ] && dangling == [ ])
     || throw "names in the wrong form: ${builtins.toJSON malformed}; renamed names still in use: ${builtins.toJSON reused}; renamed targets that are no name: ${builtins.toJSON dangling}";
 
-  # `suggest` gives the new name of a renamed rule, the nearest name for a
+  # `suggest` gives the new names of a renamed rule, the nearest name for a
   # misspelt one, and nothing for a name that resembles none. It does not
-  # offer a new name that is not valid where the old one was written.
+  # offer new names that are not all valid where the old one was written.
   diagnostic-names-suggest =
     registry.suggest registry.names "reliability.hasResourceLimits"
-    == "`reliability.hasResourceLimits` is now `reliability.boundedResources`."
+    == "`reliability.hasResourceLimits` is now `reliability.hasCpuLimit` and `reliability.hasMemoryLimit`."
     &&
-      registry.suggest registry.names "reliability.hasProbe"
-      == "Did you mean `reliability.hasProbes` instead of `reliability.hasProbe`?"
+      registry.suggest registry.names "reliability.boundedResources"
+      == "`reliability.boundedResources` is now `reliability.hasCpuRequest`, `reliability.hasMemoryRequest`, `reliability.hasCpuLimit`, and `reliability.hasMemoryLimit`."
+    &&
+      registry.suggest registry.names "reliability.hasLivenesProbe"
+      == "Did you mean `reliability.hasLivenessProbe` instead of `reliability.hasLivenesProbe`?"
     && registry.suggest registry.names "nothing-like-a-rule" == null
-    && registry.suggest [ "reliability.hasProbes" ] "dependencies.optionalInOtherNamespace" == null
+    &&
+      registry.suggest [ "reliability.hasLivenessProbe" ] "dependencies.optionalInOtherNamespace" == null
+    && registry.suggest [ "reliability.hasLivenessProbe" ] "reliability.hasProbes" == null
     &&
       registry.suggest registry.names "dependencies.optionalInOtherNamespace"
       == "`dependencies.optionalInOtherNamespace` is now `library.optionalDependencyInOtherNamespace`.";

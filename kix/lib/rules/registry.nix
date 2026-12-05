@@ -119,10 +119,27 @@ rec {
   names = builtins.attrNames entries;
 
   # Map the name a rule or warning had in an earlier release to the name that
-  # reports the same thing now.
+  # reports the same thing now. A list maps a rule that reported several
+  # things about one container to the rules that each report one of them.
   renamed = {
-    "reliability.hasResourceLimits" = "reliability.boundedResources";
-    "reliability.hasResourceRequests" = "reliability.boundedResources";
+    "reliability.hasResourceLimits" = [
+      "reliability.hasCpuLimit"
+      "reliability.hasMemoryLimit"
+    ];
+    "reliability.hasResourceRequests" = [
+      "reliability.hasCpuRequest"
+      "reliability.hasMemoryRequest"
+    ];
+    "reliability.boundedResources" = [
+      "reliability.hasCpuRequest"
+      "reliability.hasMemoryRequest"
+      "reliability.hasCpuLimit"
+      "reliability.hasMemoryLimit"
+    ];
+    "reliability.hasProbes" = [
+      "reliability.hasLivenessProbe"
+      "reliability.hasReadinessProbe"
+    ];
     "dependencies.optionalInOtherNamespace" = "library.optionalDependencyInOtherNamespace";
     "reliability.gracefulShutdown" = "reliability.hasTerminationGracePeriod";
     "governance.labelStandards" = "governance.hasStandardLabels";
@@ -136,6 +153,27 @@ rec {
     "architecture.untrackedReferences" = "architecture.noUntrackedReferences";
     "architecture.externalMonitorTargets" = "architecture.noExternalMonitorTargets";
   };
+
+  # Return the names that replaced `name`, or [ ] for a name that was never
+  # renamed.
+  newNames = name: lib.toList (renamed.${name} or [ ]);
+
+  # Return whether several rules replaced the rule `name`.
+  isSplit = name: builtins.isList (renamed.${name} or null);
+
+  # Return a sentence that gives the names that replaced `name`.
+  renamedSentence =
+    name:
+    let
+      names = map (n: "`${n}`") (newNames name);
+      count = builtins.length names;
+      listed =
+        if count <= 2 then
+          builtins.concatStringsSep " and " names
+        else
+          builtins.concatStringsSep ", " (lib.init names) + ", and ${lib.last names}";
+    in
+    "`${name}` is now ${listed}.";
 
   # Return the name in `known` closest to `name`, or null when none is close
   # enough to be the same name misspelt.
@@ -155,16 +193,16 @@ rec {
 
   # Return a sentence that names the rule a person most likely meant by
   # `name`, or null. `known` lists the names that are valid where `name` was
-  # written. The new name of a renamed rule is offered only when it is valid
-  # there.
+  # written. The new names of a renamed rule are offered only when they are
+  # all valid there.
   suggest =
     known: name:
     let
       near = nearest known name;
-      target = renamed.${name} or null;
+      targets = newNames name;
     in
-    if target != null && builtins.elem target known then
-      "`${name}` is now `${target}`."
+    if targets != [ ] && builtins.all (t: builtins.elem t known) targets then
+      renamedSentence name
     else if near != null then
       "Did you mean `${near}` instead of `${name}`?"
     else

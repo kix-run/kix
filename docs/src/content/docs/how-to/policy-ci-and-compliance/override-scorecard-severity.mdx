@@ -22,17 +22,17 @@ only built-in levels when no explicit level applies. See
 Use the full rule name under `scorecard.levels`:
 
 ```nix title="cluster.nix"
-scorecard.levels."reliability.hasProbes" = "error";
+scorecard.levels."reliability.hasLivenessProbe" = "error";
 ```
 
-Every `reliability.hasProbes` finding is now an error, so `kix check`, builds,
-and deploys stop when a workload lacks the required probes.
+Every `reliability.hasLivenessProbe` finding is now an error, so `kix check`,
+builds, and deploys stop when a workload container has no liveness probe.
 
 Lowering a rule below its built-in level (or setting `"off"`) requires a
 `reason`:
 
 ```nix title="cluster.nix"
-scorecard.levels."reliability.hasProbes" = {
+scorecard.levels."reliability.hasLivenessProbe" = {
   level = "info";
   reason = "Probes are being added service by service during the migration.";
 };
@@ -46,13 +46,13 @@ part of the cluster. Each entry sets `rule` and at least one target:
 ```nix title="cluster.nix"
 scorecard.exceptions = [
   {
-    rule = "reliability.hasProbes";
+    rule = "reliability.hasLivenessProbe";
     namespace = "kube-system";
     level = "info";
     reason = "System components come from upstream charts.";
   }
   {
-    rule = "reliability.hasProbes";
+    rule = "reliability.hasLivenessProbe";
     owner = "platform";
     level = "error";
   }

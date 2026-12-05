@@ -174,7 +174,12 @@ in
       requires = builtins.attrValues self.crds;
       accept = [
         {
-          rule = "reliability.hasProbes";
+          rule = "reliability.hasLivenessProbe";
+          container = "cert-manager-cainjector";
+          reason = "cainjector v1.21.3 serves metrics only and has no health endpoint.";
+        }
+        {
+          rule = "reliability.hasReadinessProbe";
           container = "cert-manager-cainjector";
           reason = "cainjector v1.21.3 serves metrics only and has no health endpoint.";
         }

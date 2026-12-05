@@ -42,7 +42,7 @@ scorecard.rules.organization.requiresOwner = {
 | `appliesTo` | `ctx -> bool` | no | `_: true` | Optional filter predicate receiving the level context. When it returns `false`, `check` is skipped. |
 | `grant` | `str` | no | none | [`meta.unsafe` grant](/docs/reference/package-anatomy/) that covers this rule. When a package declares the grant, the rule still runs and marks its findings [accepted](#accepted-findings) with `by = "grant"`. |
 | `acceptable` | `bool` | no | `true` | When `false`, packages cannot [accept](#accepted-findings) findings from this rule. Used by `architecture.noUnsafeGrants` so grant audit findings remain visible. |
-| `dependsOnClusterSettings` | `bool` | no | `false` | When `true`, cluster builds skip [`scorecard.unusedAcceptance`](#unused-acceptances) for this rule, because cluster settings can suppress its findings. Built-in rules that set this: `reliability.boundedResources` (`cluster.defaultLimits`), `security.secretSourceAccepted` (`cluster.secrets.accept`), `security.noWidenedNetworkPolicy` (flavor network facts), `architecture.annotationOwnerIsDependency` (`scorecard.knownAnnotationDomains`), and `architecture.noClusterDomainLiteral` (`clusterDomain`). |
+| `dependsOnClusterSettings` | `bool` | no | `false` | When `true`, cluster builds skip [`scorecard.unusedAcceptance`](#unused-acceptances) for this rule, because cluster settings can suppress its findings. Built-in rules that set this: `reliability.hasCpuLimit` and `reliability.hasMemoryLimit` (`cluster.defaultLimits`), `security.secretSourceAccepted` (`cluster.secrets.accept`), `security.noWidenedNetworkPolicy` (flavor network facts), `architecture.annotationOwnerIsDependency` (`scorecard.knownAnnotationDomains`), and `architecture.noClusterDomainLiteral` (`clusterDomain`). |
 | `check` | `ctx -> listOf { message, container?, namespace?, resource?, detail? }` | yes | none | Evaluates the target and returns `[ ]` when it passes, or a list of finding attribute sets when it fails. For per-container `manifest` checks, set `container` to the container name so packages can scope `accept` entries to a single container. Setting `detail = true` forces that finding's severity to `"info"` (even when the rule or an override sets `"warning"` or `"error"`), which is useful for per-resource breakdowns or informational notes alongside a rule's actionable findings. `kix check` shows `"info"` findings only with `-v`. |
 
 ### Evaluation context by level
@@ -160,7 +160,7 @@ When `scorecard.enable = true` and no error-severity finding aborts evaluation, 
 {
   "findings": [
     {
-      "rule": "reliability.hasProbes",
+      "rule": "reliability.hasLivenessProbe",
       "severity": "warning",
       "level": "manifest",
       "namespace": "apps",
@@ -168,13 +168,13 @@ When `scorecard.enable = true` and no error-severity finding aborts evaluation, 
       "kind": "Deployment",
       "resource": "web",
       "container": "web",
-      "message": "container 'web' has no livenessProbe",
+      "message": "container 'web' has no livenessProbe. Set livenessProbe on the container.",
       "tags": ["reliability", "observability"]
     }
   ],
   "accepted": [
     {
-      "rule": "reliability.hasProbes",
+      "rule": "reliability.hasLivenessProbe",
       "severity": "warning",
       "level": "manifest",
       "namespace": "apps",
@@ -182,7 +182,7 @@ When `scorecard.enable = true` and no error-severity finding aborts evaluation, 
       "kind": "Deployment",
       "resource": "web",
       "container": "exporter",
-      "message": "container 'exporter' has no livenessProbe",
+      "message": "container 'exporter' has no livenessProbe. Set livenessProbe on the container.",
       "tags": ["reliability", "observability"],
       "accepted": {
         "by": "package",
@@ -198,7 +198,7 @@ When `scorecard.enable = true` and no error-severity finding aborts evaluation, 
     "info": 0,
     "accepted": 1,
     "byNamespace": { "apps": 1 },
-    "byRule": { "reliability.hasProbes": 1 }
+    "byRule": { "reliability.hasLivenessProbe": 1 }
   }
 }
 ```
@@ -242,7 +242,7 @@ Accepted findings move from `findings` to `accepted` in the scorecard report:
 
 ```text
 Accepted findings, 1:
-  reliability.hasProbes: apps/web/web: container 'exporter' has no livenessProbe
+  reliability.hasLivenessProbe: apps/web/web: container 'exporter' has no livenessProbe. Set livenessProbe on the container.
     accepted by the package: exporter 0.9 serves /metrics only and has no health endpoint.
 ```
 
@@ -252,7 +252,7 @@ Packages can accept `manifest`- and `package`-level scorecard rules whose built-
 
 - omits `reason`, or sets `reason` to an empty or whitespace-only string;
 - repeats the same `rule` and `container` on one resource;
-- names an unknown rule (the error suggests the closest match, or the new name of a renamed rule);
+- names an unknown rule (the error suggests the closest match, or the new names of a renamed rule; an old rule that several rules replaced fails with `[K1272]`);
 - names a rule whose built-in severity is `error` (when a `meta.unsafe` grant covers that rule, the error names the grant);
 - names a rule with `acceptable = false` (`architecture.noUnsafeGrants` or `scorecard.unusedAcceptance`);
 - names a `namespace`- or `cluster`-level rule, a `validation.*` or `podSecurity.*` check, or a `library.*` warning.
@@ -265,12 +265,12 @@ When an `accept` entry matches no finding, Kix reports `scorecard.unusedAcceptan
 
 ```text
 scorecard.unusedAcceptance (warning), 1:
-  apps/web/web: Deployment 'web' accepts reliability.hasProbes for container 'exporter', but that rule reported no matching finding. Remove the unused `accept` entry.
+  apps/web/web: Deployment 'web' accepts reliability.hasLivenessProbe for container 'exporter', but that rule reported no matching finding. Remove the unused `accept` entry.
 ```
 
 Kix skips `scorecard.unusedAcceptance` when the target rule is disabled in the cluster. If a finding depends on package `config`, guard the `accept` entry with the same condition.
 
-Some rules depend on cluster settings: for example, `reliability.boundedResources` reports no missing CPU limit when `cluster.defaultLimits.cpu = "none"`. Cluster builds skip `scorecard.unusedAcceptance` for rules that set `dependsOnClusterSettings = true`. (In the Kix repository, `every-package-evaluates` tests packages under default cluster settings with `scorecard.reportEveryUnusedAcceptance = true`, which records unused entries for those rules as `scorecard.unusedAcceptance` warnings; the test `flake_checks_evaluate_with_helm`, which the Package checks workflow runs, reads that check's findings and fails if any non-skipped package reports one at availability `none`.)
+Some rules depend on cluster settings: for example, `reliability.hasCpuLimit` reports no missing CPU limit when `cluster.defaultLimits.cpu = "none"`. Cluster builds skip `scorecard.unusedAcceptance` for rules that set `dependsOnClusterSettings = true`. (In the Kix repository, `every-package-evaluates` tests packages under default cluster settings with `scorecard.reportEveryUnusedAcceptance = true`, which records unused entries for those rules as `scorecard.unusedAcceptance` warnings; the test `flake_checks_evaluate_with_helm`, which the Package checks workflow runs, reads that check's findings and fails if any non-skipped package reports one at availability `none`.)
 
 `scorecard.unusedAcceptance` honors `scorecard.levels`, `scorecard.exceptions`, and `scorecard.maxDefaultLevel` like any other scorecard rule. Turn it off cluster-wide with `scorecard.levels."scorecard.unusedAcceptance" = { level = "off"; reason = "..."; };`, or change its level for part of the cluster in `scorecard.exceptions` (`accept = true` is not allowed for `scorecard.unusedAcceptance`).
 
@@ -295,7 +295,7 @@ Configure [`scorecard.levels`, `scorecard.exceptions`, and `scorecard.maxDefault
 ```nix
 scorecard = {
   levels = {
-    "reliability.hasProbes" = "error";
+    "reliability.hasLivenessProbe" = "error";
     "governance.hasOwner" = { level = "off"; reason = "One team runs this cluster."; };
     "security.readOnlyRootfs" = { level = "warning"; honorPackageAcceptances = false; };
     "library.noDnsInstance" = { level = "off"; reason = "The platform team runs DNS outside Kix."; };
@@ -359,7 +359,7 @@ Kix resolves each finding's outcome in the following order (first match wins):
 3. **Cluster-wide `scorecard.levels."<rule>"`.**
 4. **Built-in level capped at `scorecard.maxDefaultLevel`** (default `"warning"`). The built-in level comes from the rule's `severity`, falling back to `scorecard.ruleDefaults.severity`, then `"warning"`.
 
-Explicit levels in `scorecard.levels` and `scorecard.exceptions` apply directly without being capped by `scorecard.maxDefaultLevel`, so `scorecard.levels."reliability.hasProbes" = "error";` fails the build even under the default `"warning"` cap.
+Explicit levels in `scorecard.levels` and `scorecard.exceptions` apply directly without being capped by `scorecard.maxDefaultLevel`, so `scorecard.levels."reliability.hasLivenessProbe" = "error";` fails the build even under the default `"warning"` cap.
 
 Accepted findings record the `severity` they would have without the acceptance (resolved from the narrowest matching `level` exception, then steps 3 and 4).
 
@@ -368,6 +368,7 @@ Accepted findings record the `severity` they would have without the acceptance (
 | Invalid setting | Build error |
 | --- | --- |
 | Unknown name or unmatched pattern in `scorecard.levels` or `scorecard.exceptions` | `[K7580]` suggesting the new name of a renamed rule or the closest match |
+| Name of a rule that several rules replaced in `scorecard.levels` or `scorecard.exceptions` | `[K1272]` listing the new names |
 | `validation.*` or `podSecurity.*` check name | Rejects the entry because guard checks cannot be modified |
 | Missing or blank `reason` when setting `"off"`, lowering a level, or setting `accept = true` | Prints the setting with `reason = "..."` |
 | `level = "off"` in `scorecard.exceptions` | Prints the entry rewritten with `accept = true` |
@@ -407,7 +408,7 @@ kix.scorecard.effectiveSeverity {
 }
 ```
 
-`effectiveSeverity` returns `"info"`, `"warning"`, `"error"`, or `null`. It returns `null` when the scorecard is disabled, the rule is `"off"`, or a `scorecard.exceptions` entry accepts the finding. Pass the optional `owner`, `instanceName`, `object` (`<Kind>/<name>`), and `container` fields so scoped `scorecard.exceptions` entries at those targets are included. Package `accept` entries and `meta.unsafe` grants are excluded from the return value. Passing a renamed or replaced rule name fails the build with `[K7580]` and gives the new name.
+`effectiveSeverity` returns `"info"`, `"warning"`, `"error"`, or `null`. It returns `null` when the scorecard is disabled, the rule is `"off"`, or a `scorecard.exceptions` entry accepts the finding. Pass the optional `owner`, `instanceName`, `object` (`<Kind>/<name>`), and `container` fields so scoped `scorecard.exceptions` entries at those targets are included. Package `accept` entries and `meta.unsafe` grants are excluded from the return value. Passing a renamed rule name fails the build with `[K7580]` and gives the new name. Passing the name of a rule that several rules replaced fails with `[K1272]` and gives the new names.
 
 :::tip[Use it in a task]
 See [Override scorecard severity](/docs/how-to/policy-ci-and-compliance/override-scorecard-severity/), [Disable scorecard rules](/docs/how-to/policy-ci-and-compliance/disable-scorecard-rules/), and [Fail the build on scorecard findings](/docs/how-to/policy-ci-and-compliance/fail-the-build-on-scorecard-findings/).
@@ -438,8 +439,12 @@ Defined in `kix.rules.reliability` (`kix/lib/rules/reliability.nix`). All rules 
 
 | Rule | Level | Declared severity | What it checks |
 | --- | --- | --- | --- |
-| `reliability.boundedResources` | `manifest` | `warning` | Every regular and init container sets both `cpu` and `memory` under `resources.requests` and `resources.limits`. Skips `limits.cpu` when [`cluster.defaultLimits.cpu`](/docs/reference/cluster-configuration/#default-resource-limits) is `"none"`, and `limits.memory` when `cluster.defaultLimits.memory` is `"none"`. |
-| `reliability.hasProbes` | `manifest` | `warning` | Every regular container (excluding init containers) defines both `livenessProbe` and `readinessProbe`. |
+| `reliability.hasCpuRequest` | `manifest` | `warning` | Every regular and init container sets `resources.requests.cpu`. |
+| `reliability.hasMemoryRequest` | `manifest` | `warning` | Every regular and init container sets `resources.requests.memory`. |
+| `reliability.hasCpuLimit` | `manifest` | `warning` | Every regular and init container sets `resources.limits.cpu`. Reports nothing when [`cluster.defaultLimits.cpu`](/docs/reference/cluster-configuration/#default-resource-limits) is `"none"`. |
+| `reliability.hasMemoryLimit` | `manifest` | `warning` | Every regular and init container sets `resources.limits.memory`. Reports nothing when `cluster.defaultLimits.memory` is `"none"`. |
+| `reliability.hasLivenessProbe` | `manifest` | `warning` | Every regular container (excluding init containers) defines `livenessProbe`. |
+| `reliability.hasReadinessProbe` | `manifest` | `warning` | Every regular container (excluding init containers) defines `readinessProbe`. |
 | `reliability.hasTerminationGracePeriod` | `manifest` | `info` | The pod spec sets `terminationGracePeriodSeconds` to a positive integer. |
 | `reliability.volumeHasSource` | `manifest` | `error` | Every entry in `spec.template.spec.volumes` retains a volume source after manifest normalization (catches constructors where all optional fields were `null` and collapsed without [`kix.keep`](/docs/reference/composition-helpers/)). |
 
@@ -495,15 +500,16 @@ Warnings from the Kix library, 1:
 
 In `kix check -o json` and in `warnings` in `kix plan -o json`, each record includes the name in its `rule` field.
 
-If `scorecard.levels` or `scorecard.exceptions` names an unknown rule, evaluation fails with `[K7580]`. When an earlier release renamed or replaced the rule, the error gives its new name; for a typo, it suggests the closest known rule name.
+If `scorecard.levels` or `scorecard.exceptions` names an unknown rule, evaluation fails with `[K7580]`. When an earlier release renamed the rule, the error gives its new name; for a typo, it suggests the closest known rule name. When several rules replaced the rule, evaluation fails with `[K1272]` and the error gives the new names.
 
 ### How names are formed
 
 - Format each name as `<group>.<name>`, using `lowerCamelCase` letters and digits joined by a single dot.
 - Describe what was checked or found, leaving out the severity (`warn`, `error`), message, or fix.
-- Scorecard rules and `validation.*` checks state the requirement: `hasProbes`, `noHostNetwork`, `serviceAccountExists`, `singleAutoscaler`, `validLabelSelector`, `uniqueResources`.
+- Scorecard rules and `validation.*` checks state the requirement: `hasLivenessProbe`, `noHostNetwork`, `serviceAccountExists`, `singleAutoscaler`, `validLabelSelector`, `uniqueResources`.
 - `library.*` warnings state the condition Kix found: `noDnsInstance`, `availabilityCapped`. Names end in `Unverified` when Kix could not verify a cluster requirement, and in `Unset` when a cluster option is unset.
 - Give each distinct condition its own name. Two checks share a name only when you would always configure them together.
+- A scorecard rule reports one thing about a container or object, so one `accept` entry or exception covers one problem.
 - Treat names as stable public identifiers. Kix never reuses a name for a different meaning, and when a name changes, unknown-rule errors point to the replacement.
 - Spell out full Kubernetes resource kinds (for example, `persistentVolumeClaimExists` rather than `pvcExists`).
 

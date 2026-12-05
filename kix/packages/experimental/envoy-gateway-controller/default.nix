@@ -648,7 +648,7 @@ in
             labels = controllerLabels;
             accept = [
               {
-                rule = "reliability.boundedResources";
+                rule = "reliability.hasCpuLimit";
                 container = "envoy-gateway";
                 reason = "Envoy Gateway v1.10.0's gateway-helm chart sets a memory limit and no CPU limit on the controller.";
               }

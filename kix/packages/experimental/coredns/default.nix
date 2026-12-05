@@ -469,7 +469,7 @@ in
             name = scope.instanceName;
             accept = [
               {
-                rule = "reliability.boundedResources";
+                rule = "reliability.hasCpuLimit";
                 container = "coredns";
                 reason = "This CoreDNS 1.15.0 package matches the resource requests and limits of kubeadm 1.36's CoreDNS manifest, which sets a memory limit and no CPU limit.";
               }
