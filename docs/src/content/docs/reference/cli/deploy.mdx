@@ -74,7 +74,11 @@ Set `KIX_TUI_HEIGHT` to a number of rows to cap the live view of
    Resources that the unfinished deploy never reached are neither reported as
    orphans nor deleted. Fields written by an unfinished deploy
    appear under `earlier_deploys` attributed to that deployment record instead
-   of appearing as drift.
+   of appearing as drift. When the unfinished deploy applied every object, the
+   plan has nothing to write, but the deploy still runs if the cluster has no
+   current deployment record for this build. That run writes no object and
+   records this build as the current deployment, so the next deploy compares
+   against it.
 4. Sends every write and prune delete of the plan as a server-side dry run,
    the way [`kix plan`](/docs/reference/cli/plan/) does, and prints the
    result: the changed resources (with field changes under `-v`), the
