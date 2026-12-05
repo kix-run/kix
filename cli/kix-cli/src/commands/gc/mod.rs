@@ -50,7 +50,6 @@ use miette::{Result, miette};
 use serde_json::Value;
 
 use crate::cli::{GcArgs, Include};
-use crate::client;
 use crate::exit::{Exit, Stopped};
 use crate::output;
 use crate::plan::{KeptFrom, print_never_pruned, print_shared, progress};
@@ -66,6 +65,7 @@ use kix::cluster::readiness::{self, DeletePath};
 use kix::cluster::revision::{
     Revision, RevisionImport, RevisionObject, RevisionSpec, Revisions, Slot, keep,
 };
+use kix::cluster::session::LazySession;
 use kix::cluster::tenancy::{self, Kept, Source, Tenancy};
 use kix::eval::store;
 use kix::eval::store_graph::{StoreGraph, store_hash};
@@ -99,9 +99,9 @@ fn run_soft(args: &GcArgs, ctx: &mut CommandContext) -> Result<()> {
     // Plan Activation record retirement before building so an unreachable
     // cluster fails fast.
     let policy = retention_policy(args)?;
-    let global = ctx.global.clone();
+    let session = ctx.session();
     let mut retirement = ctx.runtime()?.block_on(plan_record_retirement(
-        &global,
+        &session,
         &cluster,
         &policy,
         !args.dry_run,
@@ -185,14 +185,15 @@ fn run_soft(args: &GcArgs, ctx: &mut CommandContext) -> Result<()> {
     let holding_data = kix::cluster::migrate::holding_data(&garbage_ids, &garbage);
     let mut order = soft_order(built, &garbage, &tenancy);
     let (ordered_rids, kept) = split_never_pruned(order.ids().to_vec());
-    let client = ctx
+    let session = ctx
         .runtime()?
-        .block_on(client::make_client(global.context.as_deref()))
+        .block_on(session.get())
         .map_err(|e| miette!("failed to connect to cluster: {e}"))?;
+    let client = session.client().clone();
     ctx.runtime()?
         .block_on(binding::check(
             &client,
-            &binding::Connection::of_context(global.context.as_deref()),
+            session.connection(),
             binding::Action::GarbageCollect,
             &cluster,
             graph.kubernetes_uid.as_deref(),
@@ -755,9 +756,9 @@ async fn clean_revisions(cluster: &str, retirement: &RecordRetirement) {
 
 fn run_hard(args: &GcArgs, ctx: &mut CommandContext) -> Result<()> {
     let cluster = ctx.cluster_identity(&args.cluster, super::Lookup::Mutating)?;
-    let global = ctx.global.clone();
+    let session = ctx.session();
     let (active, stopped) = ctx.runtime()?.block_on(async {
-        match open_records(&global, &cluster, !args.dry_run).await? {
+        match open_records(&session, &cluster, !args.dry_run).await? {
             Some(records) => {
                 let active = records.active(&cluster).await.map_err(|e| miette!("{e}"))?;
                 let stopped = records
@@ -795,7 +796,7 @@ fn run_hard(args: &GcArgs, ctx: &mut CommandContext) -> Result<()> {
     let in_build = ids_of(&graph);
     ctx.runtime()?.block_on(run_hard_async(
         args,
-        &global,
+        &session,
         &graph,
         &expected_ids,
         &in_build,
@@ -809,7 +810,7 @@ fn run_hard(args: &GcArgs, ctx: &mut CommandContext) -> Result<()> {
 #[allow(clippy::too_many_arguments)]
 async fn run_hard_async(
     args: &GcArgs,
-    global: &crate::cli::GlobalArgs,
+    session: &LazySession,
     graph: &StoreGraph,
     expected_ids: &HashSet<String>,
     in_build: &HashSet<ResourceId>,
@@ -819,10 +820,11 @@ async fn run_hard_async(
     compared: &str,
 ) -> Result<()> {
     // `run_hard` already named the target when it read the Active record.
-    let connection = binding::Connection::of_context(global.context.as_deref());
-    let client = client::make_client(global.context.as_deref())
+    let opened = session
+        .get()
         .await
         .map_err(|e| miette!("failed to connect to cluster: {e}"))?;
+    let (client, connection) = (opened.client().clone(), opened.connection().clone());
     crate::say!("Fetching live cluster state...");
     binding::check(
         &client,
@@ -868,7 +870,7 @@ async fn run_hard_async(
     if tenancy.only_kept_unreadable() {
         return rebuild_kept_list(
             args,
-            global,
+            session,
             graph,
             &client,
             &records,
@@ -1052,7 +1054,7 @@ async fn run_hard_async(
 #[allow(clippy::too_many_arguments)]
 async fn rebuild_kept_list(
     args: &GcArgs,
-    global: &crate::cli::GlobalArgs,
+    session: &LazySession,
     graph: &StoreGraph,
     client: &kube::Client,
     records: &OpenedRecords,
@@ -1094,7 +1096,7 @@ async fn rebuild_kept_list(
     crate::say!("Saved rebuilt kept-orphans revision {name} on deployment record {record}.");
     Box::pin(run_hard_async(
         args,
-        global,
+        session,
         graph,
         expected_ids,
         in_build,
@@ -1143,8 +1145,7 @@ async fn write_rebuilt(
 }
 
 async fn run_operator(args: &GcArgs, cluster: &str, ctx: &CommandContext) -> Result<()> {
-    let (_, records, _) =
-        super::operator::connect_and_verify(ctx.global.context.as_deref()).await?;
+    let (_, records, _) = super::operator::connect_and_verify(&ctx.session()).await?;
 
     let policy = retention_policy(args)?;
     let retirement = plan_records_with(Some(records.clone()), cluster, &policy).await?;

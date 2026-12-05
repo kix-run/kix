@@ -33,6 +33,7 @@ pub mod readiness;
 pub mod recorded;
 pub mod revision;
 pub mod scheduler;
+pub mod session;
 pub mod snapshot;
 /// Scripted test fakes for the deploy engine's external interfaces.
 #[cfg(any(test, feature = "test-util"))]

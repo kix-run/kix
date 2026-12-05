@@ -2,4 +2,21 @@
 # and only a binary's `main` decides how its process exits.
 disallowed-methods = [
     { path = "std::process::exit", reason = "return an error or a result and let the binary decide how to exit" },
+
+    # Only `kix/src/cluster/session.rs` reads a kubeconfig or builds a
+    # Kubernetes client, so each command and the operator connect once, with
+    # one transport policy. Code that needs the cluster takes a session.
+    { path = "kube_client::client::Client::new", reason = "open a kix::cluster::session::Session instead" },
+    { path = "kube_client::client::Client::try_default", reason = "open a kix::cluster::session::Session instead" },
+    { path = "kube_client::client::builder::ClientBuilder::new", reason = "open a kix::cluster::session::Session instead" },
+    { path = "kube_client::config::Config::new", reason = "open a kix::cluster::session::Session instead" },
+    { path = "kube_client::config::Config::infer", reason = "open a kix::cluster::session::Session instead" },
+    { path = "kube_client::config::Config::from_kubeconfig", reason = "open a kix::cluster::session::Session instead" },
+    { path = "kube_client::config::Config::from_custom_kubeconfig", reason = "open a kix::cluster::session::Session instead" },
+    { path = "kube_client::config::Config::incluster", reason = "open a kix::cluster::session::Session instead" },
+    { path = "kube_client::config::Config::incluster_env", reason = "open a kix::cluster::session::Session instead" },
+    { path = "kube_client::config::Config::incluster_dns", reason = "open a kix::cluster::session::Session instead" },
+    { path = "kube_client::config::file_config::Kubeconfig::read", reason = "open a kix::cluster::session::Session instead" },
+    { path = "kube_client::config::file_config::Kubeconfig::read_from", reason = "open a kix::cluster::session::Session instead" },
+    { path = "kube_client::config::file_config::Kubeconfig::from_env", reason = "open a kix::cluster::session::Session instead" },
 ]

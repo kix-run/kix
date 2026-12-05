@@ -29,7 +29,7 @@ pub fn run(args: &ComplianceAttestArgs, ctx: &mut CommandContext) -> Result<()> 
         let cluster = ctx.cluster_identity(&args.cluster, crate::commands::Lookup::ReadOnly)?;
         let record = ctx
             .runtime()?
-            .block_on(fetch_receipt(&cluster, ctx.global.context.as_deref()))?;
+            .block_on(fetch_receipt(&cluster, &ctx.session()))?;
         receipt::attestation_from_receipt(
             &record,
             args.builder_id.as_deref(),
@@ -70,13 +70,17 @@ pub fn build_attestation(
 }
 
 /// Read the receipt from the cluster's active Activation.
-async fn fetch_receipt(cluster: &str, context: Option<&str>) -> Result<Value> {
-    use crate::client;
+async fn fetch_receipt(
+    cluster: &str,
+    session: &kix::cluster::session::LazySession,
+) -> Result<Value> {
     use kix::cluster::{activation::Records, discovery};
 
-    let client = client::make_client(context)
+    let session = session
+        .get()
         .await
         .map_err(|e| miette!("failed to connect to cluster: {e}"))?;
+    let client = session.client().clone();
     let discovery = discovery::discover_resources(&client)
         .await
         .map_err(|e| miette!("{e}"))?;

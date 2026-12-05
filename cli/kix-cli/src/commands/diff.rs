@@ -5,7 +5,6 @@ use std::path::Path;
 use miette::{IntoDiagnostic, Result, miette};
 use serde_json::Value;
 
-use crate::client;
 use kix::build_source;
 use kix::cluster::activation::{self, Records};
 use kix::cluster::apply::ApplyError;
@@ -16,6 +15,7 @@ use kix::cluster::migrate::{DataHeld, Instances, MigrationPair, detect_migration
 use kix::cluster::owned_view::{self, Observed};
 use kix::cluster::revision::AppliedHashes;
 use kix::cluster::scheduler::PrunePolicy;
+use kix::cluster::session::Session;
 use kix::cluster::snapshot::Snapshot;
 use kix::cluster::tenancy::Tenancy;
 use kix::cluster::{discovery, inventory};
@@ -216,13 +216,15 @@ pub(super) fn compare(args: &Comparison, ctx: &mut CommandContext) -> Result<Exi
             loaded
         }
         Baseline::Live => {
-            let global = ctx.global.clone();
-            let connection = Connection::of_context(global.context.as_deref());
-            crate::esay!("{}", connection.connecting());
-            let spinner = output::spinner("Fetching live cluster state...");
-            let read = ctx
+            let session = ctx
                 .runtime()?
-                .block_on(read_live(&global, connection, &new_graph))?;
+                .block_on(
+                    ctx.session()
+                        .get_announced(|connection| crate::esay!("{}", connection.connecting())),
+                )
+                .map_err(|e| miette!("failed to connect to cluster: {e}"))?;
+            let spinner = output::spinner("Fetching live cluster state...");
+            let read = ctx.runtime()?.block_on(read_live(&session, &new_graph))?;
             let mut live = live_side(read, &new_graph);
             clear_spinner(&spinner);
             let current = live.current.as_ref().map(activation::Record::of);
@@ -235,7 +237,7 @@ pub(super) fn compare(args: &Comparison, ctx: &mut CommandContext) -> Result<Exi
                 "Checking for custom resources `--prune` would leave on the cluster...",
             );
             live.left_behind = ctx.runtime()?.block_on(left_behind_of(
-                &global,
+                session.client(),
                 &before_set_aside,
                 &live.orphans,
                 &new_graph,
@@ -634,7 +636,7 @@ impl LiveSide {
 /// declares, the objects of that kind a `kix deploy --prune` would leave on
 /// the cluster ([`super::plan::left_behind`]). The listing only reads.
 async fn left_behind_of(
-    global: &crate::cli::GlobalArgs,
+    client: &kube::Client,
     old_manifests: &[Value],
     orphans: &[ResourceId],
     new_graph: &StoreGraph,
@@ -644,21 +646,13 @@ async fn left_behind_of(
     if leaving.is_empty() {
         return HashMap::new();
     }
-    let Ok(client) = client::make_client(global.context.as_deref()).await else {
-        return HashMap::new();
-    };
     let deleting: HashSet<ResourceId> = orphans.iter().cloned().collect();
-    super::plan::left_behind(&client, &leaving, &deleting).await
+    super::plan::left_behind(client, &leaving, &deleting).await
 }
 
-async fn read_live(
-    global: &crate::cli::GlobalArgs,
-    connection: Connection,
-    new_graph: &StoreGraph,
-) -> Result<LiveRead> {
-    let client = client::make_client(global.context.as_deref())
-        .await
-        .map_err(|e| miette!("failed to connect to cluster: {e}"))?;
+async fn read_live(session: &Session, new_graph: &StoreGraph) -> Result<LiveRead> {
+    let client = session.client().clone();
+    let connection = session.connection().clone();
 
     crate::esay!("Discovering API resources...");
 

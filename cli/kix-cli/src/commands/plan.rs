@@ -157,10 +157,7 @@ fn old_side(args: &PlanArgs, ctx: &CommandContext) -> OldSide {
     if args.offline {
         OldSide::LocalCache
     } else {
-        OldSide::Cluster {
-            context: ctx.global.context.clone(),
-            policy: crate::client::policy(),
-        }
+        OldSide::Cluster(ctx.session())
     }
 }
 

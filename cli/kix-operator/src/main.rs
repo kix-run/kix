@@ -139,12 +139,11 @@ async fn main() -> anyhow::Result<()> {
 
     tracing::info!("Starting kix-operator");
 
-    let client = kix::cluster::client::build_client(
-        kube::Config::infer().await?,
+    let session = kix::cluster::session::Session::for_operator(
         kix::cluster::client::ResiliencePolicy::from_env(),
-        "kix-operator",
     )
     .await?;
+    let client = session.client().clone();
     tracing::info!("Connected to Kubernetes API server");
 
     // Verify the domain gate before watching records. If both the retired and

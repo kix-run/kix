@@ -57,6 +57,7 @@ pub struct CommandContext {
     pub receipts: &'static dyn ReceiptMaker,
     evaluator: Option<kix::eval::KixEvaluator>,
     runtime: std::sync::OnceLock<tokio::runtime::Runtime>,
+    session: kix::cluster::session::LazySession,
 }
 
 impl CommandContext {
@@ -66,7 +67,18 @@ impl CommandContext {
             receipts,
             evaluator: None,
             runtime: std::sync::OnceLock::new(),
+            session: kix::cluster::session::LazySession::new(
+                global.context.clone(),
+                kix::cluster::client::ResiliencePolicy::from_env(),
+            ),
         }
+    }
+
+    /// Return the command's connection to the Kubernetes cluster, which
+    /// opens the first time a caller asks for its session. Every caller in
+    /// one command shares it.
+    pub fn session(&self) -> kix::cluster::session::LazySession {
+        self.session.clone()
     }
 
     /// Return the evaluator for `--flake`, making it on first use.
@@ -131,10 +143,10 @@ impl CommandContext {
         if !self.global.flake.contains(':') && !flake_path.join("flake.nix").exists() {
             return Ok(arg.to_string());
         }
-        let context = self.global.context.clone();
+        let session = self.session();
         let has_records = self.runtime()?.block_on(async {
-            let client = crate::client::make_client(context.as_deref()).await.ok()?;
-            kix::cluster::activation::records_exist(&client, arg)
+            let session = session.get().await.ok()?;
+            kix::cluster::activation::records_exist(session.client(), arg)
                 .await
                 .ok()
         });

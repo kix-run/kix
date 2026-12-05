@@ -3,7 +3,6 @@ use std::path::Path;
 use miette::{IntoDiagnostic, Result, miette};
 use serde_json::Value;
 
-use crate::client;
 use kix::cluster::activation::{self, Records};
 use kix::cluster::field_manager::FieldManager;
 use kix::cluster::owned_view::{self, Observed};
@@ -68,11 +67,13 @@ pub fn run(args: &SnapshotArgs, ctx: &mut CommandContext) -> Result<()> {
     // carry its name, which differs when the definition sets one.
     let cluster = ctx.cluster_identity(&args.cluster, super::Lookup::ReadOnly)?;
 
+    let session = ctx.session();
     ctx.runtime()?.block_on(async {
-        let context = global.context.as_deref();
-        let client = client::make_client(context)
+        let session = session
+            .get()
             .await
             .map_err(|e| miette!("failed to connect to cluster: {e}"))?;
+        let client = session.client().clone();
 
         let sweep = sweep_cluster(&client, &cluster).await?;
 

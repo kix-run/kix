@@ -27,7 +27,6 @@ use http_body_util::BodyExt;
 use kube::{
     Client, Config,
     client::{Body, ClientBuilder},
-    config::{KubeConfigOptions, Kubeconfig},
 };
 use tokio::time::Instant;
 use tower::{BoxError, Layer, Service, ServiceExt, buffer::Buffer};
@@ -55,9 +54,12 @@ pub struct ResiliencePolicy {
     pub request_timeout: Option<Duration>,
     /// TCP connect timeout, applied on kube's connector.
     pub connect_timeout: Duration,
-    /// Whether [`make_client`] proves the endpoint answers before handing
-    /// the client over.
+    /// Whether opening a CLI session proves the endpoint answers before
+    /// handing the client over.
     pub preflight: bool,
+    /// Whether the client asks the API server for gzip answers. A kubeconfig
+    /// cluster with `disable-compression: true` turns it off as well.
+    pub compression: bool,
 }
 
 impl Default for ResiliencePolicy {
@@ -71,6 +73,7 @@ impl Default for ResiliencePolicy {
             request_timeout: Some(Duration::from_secs(120)),
             connect_timeout: Duration::from_secs(15),
             preflight: true,
+            compression: true,
         }
     }
 }
@@ -81,8 +84,10 @@ pub(crate) const RETRY_ATTEMPTS_ENV: &str = "KIX_RETRY_ATTEMPTS";
 pub(crate) const REQUEST_TIMEOUT_ENV: &str = "KIX_REQUEST_TIMEOUT";
 /// Env var: TCP connect timeout in whole seconds.
 pub(crate) const CONNECT_TIMEOUT_ENV: &str = "KIX_CONNECT_TIMEOUT";
-/// Env var: set to `0` to skip the first-contact probe in [`make_client`].
+/// Env var: set to `0` to skip the first-contact probe of a CLI session.
 pub(crate) const PREFLIGHT_ENV: &str = "KIX_PREFLIGHT";
+/// Env var: set to `0` to ask the API server for answers without gzip.
+pub(crate) const COMPRESSION_ENV: &str = "KIX_API_COMPRESSION";
 
 impl ResiliencePolicy {
     /// Return the default policy with environment overrides applied.
@@ -104,6 +109,9 @@ impl ResiliencePolicy {
         }
         if let Some(n) = env_number(PREFLIGHT_ENV) {
             policy.preflight = n > 0;
+        }
+        if let Some(n) = env_number(COMPRESSION_ENV) {
+            policy.compression = n > 0;
         }
         policy
     }
@@ -136,13 +144,12 @@ pub fn env_number(name: &str) -> Option<u64> {
 
 /// Build a kube `Client` from a `Config` with the resilience layer applied.
 ///
-/// This is the one place a client is constructed for the CLI and the
-/// operator. Prefer it over `Client::try_from(config)`. The client asks for
-/// gzip answers. `ClientBuilder::try_from` adds the layer that decodes them,
-/// beneath the resilience layer added here. A kubeconfig cluster that sets
-/// `disable-compression: true` turns compression off. `program` names the
-/// caller in the User-Agent, such as `kix` or `kix-operator`.
-pub async fn build_client(
+/// Only [`super::session`] calls this. The client asks for gzip answers
+/// unless `policy.compression` is off or the kubeconfig cluster sets
+/// `disable-compression: true`. `ClientBuilder::try_from` adds the layer
+/// that decodes them, beneath the resilience layer added here. `program`
+/// names the caller in the User-Agent, such as `kix` or `kix-operator`.
+pub(super) async fn build_client(
     mut config: Config,
     policy: ResiliencePolicy,
     program: &str,
@@ -156,6 +163,9 @@ pub async fn build_client(
     // attempt up to 15 times, so the attempt cap and budget here would no
     // longer bound a request.
     config.default_retry = false;
+    if !policy.compression {
+        config.disable_compression = true;
+    }
     set_user_agent(&mut config, program);
     let builder = ClientBuilder::try_from(config)?;
     Ok(builder.with_layer(&ResilienceLayer::new(policy)).build())
@@ -566,54 +576,13 @@ where
     }
 }
 
-/// Create a kube client with `policy` applied, optionally targeting a specific
-/// context.
-///
-/// Every command builds its client here using [`ResiliencePolicy::from_env`].
-/// When `policy.preflight` is enabled, this probes the API server before
-/// returning so callers only receive a client whose endpoint responds.
-pub async fn make_client(
-    context: Option<&str>,
-    policy: ResiliencePolicy,
-) -> Result<Client, FetchError> {
-    let config = match context {
-        Some(ctx) => {
-            let kubeconfig =
-                Kubeconfig::read().map_err(|e| FetchError::ClientError(Box::new(e)))?;
-            let options = KubeConfigOptions {
-                context: Some(ctx.to_string()),
-                ..Default::default()
-            };
-            Config::from_custom_kubeconfig(kubeconfig, &options)
-                .await
-                .map_err(|e| FetchError::ClientError(Box::new(e)))?
-        }
-        None => Config::infer().await.map_err(|e| FetchError::NoCluster {
-            detail: e.to_string(),
-        })?,
-    };
-
-    let endpoint = config.cluster_url.to_string();
-    let deadline = policy.connect_timeout + PROBE_GRACE;
-    let preflight = policy.preflight;
-
-    let client = build_client(config, policy, "kix")
-        .await
-        .map_err(|e| FetchError::ClientError(Box::new(e)))?;
-
-    if preflight {
-        probe_apiserver(&client, &endpoint, deadline).await?;
-    }
-    Ok(client)
-}
-
 /// Extra time given to the preflight probe beyond `connect_timeout`.
 ///
 /// The transport's `connect_timeout` bounds TCP and TLS connection setup and
 /// reports the specific connection error. The probe's own deadline is slightly
 /// longer so it only fires when a connection succeeds and the endpoint then
 /// stops responding.
-const PROBE_GRACE: Duration = Duration::from_secs(5);
+pub(super) const PROBE_GRACE: Duration = Duration::from_secs(5);
 
 /// Verify that the API server responds within `deadline`.
 ///
@@ -629,7 +598,7 @@ const PROBE_GRACE: Duration = Duration::from_secs(5);
 /// Only transport failures count as unreachable. Any HTTP response, including
 /// 401, 403, or 404, proves the endpoint is reachable and lets the subsequent
 /// API call report the status error.
-async fn probe_apiserver(
+pub(super) async fn probe_apiserver(
     client: &Client,
     endpoint: &str,
     deadline: Duration,
@@ -689,9 +658,12 @@ mod tests {
             request_timeout: Some(Duration::from_millis(500)),
             connect_timeout: Duration::from_secs(1),
             preflight: true,
+            compression: true,
         }
     }
 
+    // Tests build a config for a local address without a kubeconfig.
+    #[allow(clippy::disallowed_methods)]
     #[test]
     fn user_agent_names_the_program_and_its_version() {
         let mut config = Config::new("https://127.0.0.1:6443".parse().unwrap());
@@ -1279,21 +1251,25 @@ mod tests {
             std::env::set_var(REQUEST_TIMEOUT_ENV, "0");
             std::env::set_var(CONNECT_TIMEOUT_ENV, "7");
             std::env::set_var(PREFLIGHT_ENV, "0");
+            std::env::set_var(COMPRESSION_ENV, "0");
         }
         let p = ResiliencePolicy::from_env();
         assert_eq!(p.max_attempts, 1);
         assert_eq!(p.request_timeout, None);
         assert_eq!(p.connect_timeout, Duration::from_secs(7));
         assert!(!p.preflight);
+        assert!(!p.compression);
         unsafe {
             std::env::set_var(RETRY_ATTEMPTS_ENV, "many");
             std::env::remove_var(REQUEST_TIMEOUT_ENV);
             std::env::remove_var(CONNECT_TIMEOUT_ENV);
             std::env::remove_var(PREFLIGHT_ENV);
+            std::env::remove_var(COMPRESSION_ENV);
         }
         let p = ResiliencePolicy::from_env();
         assert_eq!(p.max_attempts, ResiliencePolicy::default().max_attempts);
         assert!(p.preflight);
+        assert!(p.compression);
         unsafe {
             std::env::remove_var(RETRY_ATTEMPTS_ENV);
         }
@@ -1334,6 +1310,7 @@ mod tests {
     }
 
     /// Build a client for `endpoint` using the default resilience policy.
+    #[allow(clippy::disallowed_methods)]
     async fn client_for(endpoint: &str) -> Client {
         let config = Config::new(endpoint.parse().unwrap());
         build_client(config, ResiliencePolicy::default(), "kix")
@@ -1463,6 +1440,55 @@ mod tests {
             "the request must ask for gzip:\n{head}"
         );
         assert_eq!(text.as_bytes(), body);
+    }
+
+    /// With compression off, the client does not ask for gzip.
+    #[allow(clippy::disallowed_methods)]
+    #[tokio::test]
+    async fn the_client_without_compression_does_not_ask_for_gzip() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut head = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = sock.read(&mut buf).await.unwrap();
+                assert!(n > 0, "the client closed before sending a request");
+                head.extend_from_slice(&buf[..n]);
+            }
+            let body = br#"{"kind":"ConfigMapList","items":[]}"#;
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            );
+            sock.write_all(reply.as_bytes()).await.unwrap();
+            sock.write_all(body).await.unwrap();
+            sock.flush().await.unwrap();
+            String::from_utf8(head).unwrap().to_ascii_lowercase()
+        });
+
+        let policy = ResiliencePolicy {
+            compression: false,
+            ..ResiliencePolicy::default()
+        };
+        let client = build_client(Config::new(endpoint.parse().unwrap()), policy, "kix")
+            .await
+            .unwrap();
+        let request = http::Request::get("/api/v1/configmaps")
+            .body(Vec::new())
+            .unwrap();
+        client.request_text(request).await.unwrap();
+        let head = server.await.unwrap();
+
+        assert!(
+            !head
+                .lines()
+                .any(|l| l.starts_with("accept-encoding:") && l.contains("gzip")),
+            "the request must not ask for gzip:\n{head}"
+        );
     }
 
     #[test]

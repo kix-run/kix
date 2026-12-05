@@ -12,6 +12,7 @@ use kix::cluster::activation::{Record, Records, RetentionPolicy, Retirement, ret
 use kix::cluster::discovery;
 use kix::cluster::inventory;
 use kix::cluster::migrate::DataHeld;
+use kix::cluster::session::LazySession;
 use kix::cluster::tenancy::Tenancy;
 use kix::manifest::keys;
 use kix::manifest::lifecycle;
@@ -343,13 +344,13 @@ pub(super) fn parse_retention_duration(s: &str) -> Result<Option<chrono::Duratio
 
 /// Connect to the cluster and plan Activation record retirement for `cluster`.
 pub(super) async fn plan_record_retirement(
-    global: &crate::cli::GlobalArgs,
+    session: &LazySession,
     cluster: &str,
     policy: &RetentionPolicy,
     settle: bool,
 ) -> Result<RecordRetirement> {
     plan_records_with(
-        open_records(global, cluster, settle).await?,
+        open_records(session, cluster, settle).await?,
         cluster,
         policy,
     )
@@ -363,13 +364,14 @@ pub(super) async fn plan_record_retirement(
 /// another run holds on it, so what gc reads is what a dead run's takeover
 /// left.
 pub(super) async fn open_records(
-    global: &crate::cli::GlobalArgs,
+    session: &LazySession,
     cluster: &str,
     settle: bool,
 ) -> Result<Option<Records>> {
-    let (client, _) = client::connect(global.context.as_deref())
+    let session = client::connect(session)
         .await
         .map_err(|e| miette!("failed to connect to cluster: {e}"))?;
+    let client = session.client().clone();
     if settle {
         super::super::operator::refuse_older_operator(&client, cluster).await?;
         super::super::lock::settle(&client, cluster, "kix gc", kix::cluster::head::Purpose::Gc)

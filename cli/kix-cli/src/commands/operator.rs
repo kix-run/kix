@@ -18,15 +18,17 @@ use serde_json::Value;
 use crate::client;
 use kix::cluster::binding::Connection;
 use kix::cluster::discovery;
+use kix::cluster::session::LazySession;
 
 use crate::output;
 
-/// Connect to the cluster, run the domain gate, and verify that Activation
-/// records are readable.
-pub async fn connect_and_verify(context: Option<&str>) -> Result<(Client, Records, Connection)> {
-    let (client, connection) = client::connect(context)
+/// Connect to the cluster through `session`, run the domain gate, and
+/// verify that Activation records are readable.
+pub async fn connect_and_verify(session: &LazySession) -> Result<(Client, Records, Connection)> {
+    let session = client::connect(session)
         .await
         .map_err(|e| miette!("failed to connect to cluster: {e}"))?;
+    let (client, connection) = (session.client().clone(), session.connection().clone());
     let records = open_records(&client).await?;
 
     crate::say!("  {} Activation CRD found", output::green("✓"));
