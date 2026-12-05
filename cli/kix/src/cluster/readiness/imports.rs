@@ -332,7 +332,7 @@ pub(crate) async fn wait_for_import_target(
 /// is missing.
 fn timeout_message(target: &ImportTarget, last_status: &str) -> String {
     format!(
-        "import target {}/{} (apiVersion {}) was not ready before the timeout expired. Last status: {last_status}.",
+        "imported {}/{} (apiVersion {}) was not ready before the timeout. Last status: {last_status}.",
         target.kind, target.name, target.api_version
     )
 }
@@ -553,7 +553,7 @@ mod tests {
         let message = timeout_message(&target, "Service exists, waiting for ready endpoints");
         assert_eq!(
             message,
-            "import target Service/rabbitmq (apiVersion v1) was not ready before the timeout expired. Last status: Service exists, waiting for ready endpoints."
+            "imported Service/rabbitmq (apiVersion v1) was not ready before the timeout. Last status: Service exists, waiting for ready endpoints."
         );
         assert!(!message.contains("not found"));
     }

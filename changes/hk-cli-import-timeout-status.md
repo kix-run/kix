@@ -1,4 +1,4 @@
 +++
 kind = "fixed"
 +++
-When a deploy times out waiting for an imported object, the error now gives the last status Kix saw, such as "Service exists, waiting for ready endpoints". It no longer says the object was not found when it exists but is not ready.
+When a deploy times out waiting for an imported resource, the error now includes the last status Kix saw, such as `Service exists, waiting for ready endpoints`. Previously, every import timeout reported that the resource was not found, even when it existed on the cluster and was not ready.
