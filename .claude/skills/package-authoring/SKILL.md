@@ -215,7 +215,7 @@ is a finding from the upstream source, not a default.
 
 Lib: levels and `pick` in `kix/lib/core/availability.nix:17, 59`; `resolve`
 caps at the package ceiling with a warning (`:187-260`); builder ceilings in
-`kix/lib/scope/builders.nix:390-472, 558-606` (`sealWorkload`, `workloadCeilingOf`); the plugin derives spread and
+`kix/lib/scope/builders.nix:421-503, 589-637` (`sealWorkload`, `workloadCeilingOf`); the plugin derives spread and
 PDB from `replicas > 1`, warns on a one-replica root workload at `node` and
 above, and throws on `replicas > 1` under an effective `none`
 (`kix/lib/plugins/availability/module.nix:257-279, 297-333`). `every-package-evaluates`
@@ -438,6 +438,51 @@ a package's own warnings: Kix sets `rule` to `library.packageWarning` and
 prints that name before the message. Warnings returned by library helpers such
 as `scope.requireMetricsApi` already carry their own `rule`.
 
+### Accepting a scorecard finding
+
+`kix check` prints the scorecard's findings for the package's objects. Fix
+the cause when the package can: set the probe, the limit, the security
+context, or the image tag. Accept a finding only when the cause is a fact of
+the upstream software that the package cannot change, such as a program that
+serves no health endpoint or writes to its root filesystem.
+
+Write the acceptance on the call that builds the object, with the rule's
+name as `kix check` prints it:
+
+```nix
+accept = [
+  {
+    rule = "reliability.hasProbes";
+    container = "exporter";
+    reason = "exporter 0.9 serves /metrics only, and no health endpoint.";
+  }
+];
+```
+
+For a chart object, put it on `importChart`, keyed by `"<Kind>/<name>"`
+(`docs/src/content/docs/reference/helm-and-imports.mdx`, "`accept`"). The
+fields and the refusals are in
+`docs/src/content/docs/reference/resources-and-out.mdx`, "`accept`".
+
+- **The reason states an upstream fact and names the version.** A reviewer
+  and the next upgrade both read it. "exporter 0.9 serves /metrics only" can
+  be checked against upstream at the next bump. "not needed" and "upstream
+  default" cannot.
+- **Name the container** when the rule judges containers, so that a
+  container added later is still checked.
+- **Write the entry under the same condition as its cause.** When an option
+  removes the cause, wrap the entry in `lib.optionals` on that option. An
+  entry that covers nothing is reported as `scorecard.unusedAcceptance`.
+- **Only advice can be accepted**: a scorecard rule whose built-in level is
+  `warning` or `info`. An `error` rule needs its `meta.unsafe` grant or a
+  fix, and a `validation.*` or `podSecurity.*` check needs a fix.
+- `accept` changes no object, so adding one needs no deploy.
+
+To see which packages a rule reports on, read the findings of
+`every-package-evaluates` as data: `findings level name` and
+`findingsOfRule rule` in `kix/package-eval.nix`, which the flake check
+carries as attributes of the same names.
+
 ### Jobs
 
 Kubernetes may run a Job's pod more than once on its own: it retries a
@@ -656,7 +701,7 @@ nix run .#kix -- check homelab-kind                                       # 7. s
 ```
 
 `<cluster>` is the key under `clusters` in `flake.nix`. When `every-package-evaluates`
-fails, `evaluate level name` (`kix/package-eval.nix:950`) evaluates one
+fails, `evaluate level name` (`kix/package-eval.nix:963`) evaluates one
 package at one availability level, and `evaluateWithoutDefaultLimits name`
 evaluates it with both `cluster.defaultLimits` fields set to `"none"`. From
 the worktree root, with `$PWD` absolute:

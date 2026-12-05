@@ -51,6 +51,7 @@ configMap = scope.mkResource {
 | `extra` | attrset | `{ }` | Top-level manifest fields for kinds that place configuration outside `spec` (such as `rules`, `roleRef`, `subjects`, `webhooks`, or `provisioner`). |
 | `ownership.cede` | list of strings | `[ ]` | Field paths ceded to in-cluster controllers during Server-Side Apply. Paths are dot-separated and can select list items with `[*]`, `[<index>]`, or `[<key>=<value>, ...]` (see [`kix.run/cede-fields`](/docs/reference/annotations-crds-and-receipts/#kixruncede-fields)). |
 | `factBehavior` | `{ endpoint?: "conduct" \| "terminate" }` | `{ }` | Overrides how the network-policy engine treats endpoints on custom resources (`"conduct"` forwards traffic to backing pods; `"terminate"` stops at the resource). |
+| `accept` | list of `{ rule; container?; reason; }` | `[ ]` | Scorecard findings on this object that are expected, each with its reason (see [`accept`](#accept)). Kix keeps the list out of the manifest. |
 
 ### Rules on `extra`
 
@@ -71,7 +72,7 @@ role = scope.mkResource {
 };
 ```
 
-Use `extra` in the same way for `roleRef` and `subjects` on a `RoleBinding` or `ClusterRoleBinding`, `webhooks` on a webhook configuration, `automountServiceAccountToken` on a `ServiceAccount`, and `value` on a `PriorityClass`. Workload builders accept `extra` too. Passing an unknown argument fails the build with an error that shows the `extra.<field>` form.
+Use `extra` in the same way for `roleRef` and `subjects` on a `RoleBinding` or `ClusterRoleBinding`, `webhooks` on a webhook configuration, `automountServiceAccountToken` on a `ServiceAccount`, and `value` on a `PriorityClass`. Workload builders accept `extra` and `accept` too. Passing an unknown argument fails the build with an error that shows the `extra.<field>` form.
 
 Resource and workload builders reject arguments they set themselves (`[K5421]`):
 - `namespace` on `scope.mkResource` and the workload builders (call the builder on `scope.forNamespace "<namespace>"` instead), and on `scope.mkClusterResource` (cluster-scoped resources have no namespace).
@@ -82,6 +83,36 @@ Resource and workload builders reject arguments they set themselves (`[K5421]`):
 - `extra` cannot set `apiVersion` or `kind`.
 - `extra.metadata` cannot set `name` or `namespace` (`labels` and `annotations` inside `extra.metadata` merge additively with the top-level `labels` and `annotations` arguments).
 - `extra` cannot set `spec`, `data`, or `stringData` when the corresponding top-level argument is also non-empty.
+
+### `accept`
+
+`accept` marks scorecard findings on one object as expected. Use it when the package cannot remove the cause, for example when the upstream software serves no health endpoint. `scope.mkResource`, `scope.mkClusterResource`, `scope.mkCR`, and every workload builder take it.
+
+```nix
+controller = scope.mkDeployment {
+  name = "controller";
+  accept = [
+    {
+      rule = "reliability.hasProbes";
+      container = "exporter";
+      reason = "exporter 0.9 serves /metrics only, and no health endpoint.";
+    }
+  ];
+  spec = { /* ... */ };
+};
+```
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `rule` | string | yes | The name `kix check` prints for the finding, such as `reliability.hasProbes`. |
+| `container` | string | no | The name of one container. Without it, the entry covers every container of the object. |
+| `reason` | string | yes | Why the finding is expected. State the fact about the upstream software and name its version. |
+
+- A covered finding raises no warning. `kix check` counts it and lists it with `-v` (see [Accepted findings](/docs/reference/scorecard-and-rules/#accepted-findings)).
+- `accept` changes no object: it is not written to the manifest and does not change the object's identity hash.
+- The build fails on an entry with no `reason`, with an unknown rule, or with a rule that a package may not accept (see [What a package may accept](/docs/reference/scorecard-and-rules/#what-a-package-may-accept)).
+- An entry that covers no finding is reported as `scorecard.unusedAcceptance`. When the finding depends on config, write the entry under the same condition, for example with `lib.optionals`.
+- An entry for a rule that judges the whole package, such as `architecture.consistentPortNames`, goes on any one object of the package and covers the rule's findings for the instance.
 
 ### `ownership.cede`, `factBehavior`, and custom resource `readiness`
 

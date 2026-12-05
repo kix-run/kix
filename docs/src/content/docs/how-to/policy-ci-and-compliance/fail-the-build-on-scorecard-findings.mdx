@@ -40,6 +40,19 @@ outputs = inputs: inputs.kix.lib.mkFlake {
 A cluster that needs the default back sets `scorecard.maxSeverity =
 lib.mkForce "warning"` in its own modules.
 
+## Fail a CI job on warnings
+
+The cap decides what stops a build. To make one CI job stricter without
+changing the cluster definition, pass `--fail-on` to `kix check`:
+
+<Command commands={["kix check production --fail-on warning"]} cwd="infrastructure/" />
+
+The command exits 1 when any scorecard finding, library warning, or SOPS file
+finding is a warning or an error. `--fail-on info` also counts `info`
+findings. The build itself is unchanged, and a finding that a package
+[accepts with a reason](/docs/reference/scorecard-and-rules/#accepted-findings)
+never counts.
+
 ## Check the result
 
 Run the cluster checks:

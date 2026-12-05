@@ -1,6 +1,6 @@
 # 183a: Diagnostic levels, the build plan
 
-**Status:** Plan. Step 1 is built (names and the registry). Steps 2 to 4 are not started.
+**Status:** Plan. Step 1 is built (names and the registry). Step 2 is built (acceptance and the `kix check` output). Steps 3 and 4 are not started.
 **Related:** `183_diagnostic_levels.md` (the design and its decisions).
 
 Four pull requests, in this order, all for 0.12. Each leaves `main` working and releasable. Steps 1 to 3 only add. **Step 4 is the one breaking change.**
@@ -42,7 +42,7 @@ Every step ends with the same three checks, called "the usual checks" below:
 - `kix/lib/rules/*.nix`: each per-container finding sets `container`. `kix/lib/scorecard.nix` `mkFinding` copies `container` and adds `kind` from the resource.
 - `kix/lib/scope/builders.nix` (`mkWorkload` and the other `mk*` builders) and `kix/lib/core/resource.nix`: an `accept` argument, validated when the object is built (known rule, policy class, built-in level below `error`, `reason` set). It is kept beside the object and never written into the manifest. `kix/lib/helm.nix` `importChart`: `accept."<Kind>/<name>"`.
 - `kix/lib/scorecard.nix`: a new `applyAcceptances` that marks a matching finding `accepted = { by; reason; }` and returns one `scorecard.unusedAcceptance` finding for each entry that matched nothing. `evaluateManifestRules` and `evaluatePackageRules` call it. `buildScorecardReport` adds `summary.accepted` and `rulesOff`. `scorecardToWarnings` leaves accepted findings out.
-- Grants: the five rules in `kix/lib/rules/security.nix` and `architecture.nix` that read `holdsGrant` in `appliesTo` now run for a package that holds the grant, and their findings are marked `accepted.by = "grant"` with the description from `kix/lib/unsafe.nix`. `meta.unsafe` keeps its syntax, its registry, and its validation. `architecture.unsafeGrants` stays.
+- Grants: the four rules in `kix/lib/rules/security.nix` that read `holdsGrant` (the fifth grant, `raw-pvc`, belongs to a build check and has no rule) in `appliesTo` now run for a package that holds the grant, and their findings are marked `accepted.by = "grant"` with the description from `kix/lib/unsafe.nix`. `meta.unsafe` keeps its syntax, its registry, and its validation. `architecture.unsafeGrants` stays.
 - `kix/package-eval.nix`: expose each package's findings as data, so that a test can read them.
 - `cli/kix-cli/src/commands/check.rs`: `list_findings` prints the summary line and the `-v` list; `to_sarif` writes `suppressions`; the JSON response carries the new fields. New flag `--fail-on <info|warning|error>` in `cli/kix-cli/src/cli.rs`. Regenerate `check.schema.json` and `cli_surface.snap`.
 

@@ -50,6 +50,7 @@ kix.helmChart {
 | `kubeVersion` | string or `null` | `null` | Kubernetes version passed to `helm template --kube-version` to set `.Capabilities.KubeVersion`. |
 | `extraFlags` | list of strings | `[ ]` | Extra CLI arguments appended to `helm template`, one element per argument. Passing `--values` (`-f`), `--namespace` (`-n`), `--include-crds`, `--no-hooks`, or `--kube-version` fails the build (`[K5336]`) because Kix sets those flags itself. |
 | `extraEdges` | `list of { from = { kind; name; }; to = { kind; name; }; }` | `[ ]` | Extra dependency edges between chart resources (`from` depends on `to`), merged with Kix's inferred chart dependencies. |
+| `accept` | attrset of lists | `{ }` | Scorecard findings that are expected on the chart's objects, keyed by `"<Kind>/<name>"` (see [`accept`](#accept)). |
 | `preserveAnnotationPrefixes` | list of strings | `[ ]` | Annotation prefixes to keep on resources and pod templates when `strip.helmAnnotations` is `true`. |
 | `strip` | `{ helmAnnotations ? true; helmLabels ? true; defaultStrategy ? true; }` | `{ }` | Controls normalization of Helm metadata annotations (`helmAnnotations`), `app.kubernetes.io/managed-by` and `helm.sh/chart` labels (`helmLabels`), and default `RollingUpdate` strategy blocks (`defaultStrategy`). |
 | `patchResources` | `list -> list` | `lib.id` | Function transforming the list of parsed chart resource attribute sets before Kix reconstructs the DAG and wraps them. |
@@ -133,6 +134,7 @@ in
 | `extraEdges` | `list of { from = { kind; name; }; to = { kind; name; }; }` | `[ ]` | Additional intra-chart dependency edges (`from` depends on `to`) merged with Kix's automatic DAG reconstruction (for example, `[ { from = { kind = "Deployment"; name = "my-app"; }; to = { kind = "Job"; name = "my-migration"; }; } ]`). |
 | `networkDeps` | list of strings | `[ ]` | Additional context-carrying strings (such as nested `dep.out.byKind` outputs) attached to chart workloads for network-policy edge discovery. |
 | `deps` | list of dependency views | `[ ]` | Upstream Kix dependency views whose top-level context-carrying `out.*` strings are attached to chart workloads for network-policy edge discovery. |
+| `accept` | attrset of lists | `{ }` | Scorecard findings that are expected on the chart's objects, keyed by `"<Kind>/<name>"` (see [`accept`](#accept)). |
 
 ### Automatic intra-chart DAG reconstruction
 
@@ -144,6 +146,26 @@ Raw Helm YAML files have no deployment ordering between objects. When `scope.hel
 - `Ingress`, `HTTPRoute`, `ServiceMonitor`, and webhook configurations depend on their target `Service`.
 
 Use `extraEdges` when a chart has a runtime dependency that is not visible in standard Kubernetes reference fields (for example, an application `Deployment` that expects a chart `Job` to initialize an external schema).
+
+### `accept`
+
+A chart's objects are built by `importChart`, so the findings a package accepts on them are listed there. Each key names one rendered object as `"<Kind>/<name>"`, and each value is the list a builder's [`accept` argument](/docs/reference/resources-and-out/#accept) takes:
+
+```nix
+resources = scope.helm.importChart {
+  inherit chart scope;
+  releaseName = "agent";
+  accept."DaemonSet/agent" = [
+    {
+      rule = "security.readOnlyRootfs";
+      container = "agent";
+      reason = "agent 2.4 writes its socket under /run on the root filesystem.";
+    }
+  ];
+};
+```
+
+`kix.helmChart` takes the same argument. A key for an object the chart does not render is reported as `scorecard.unusedAcceptance`. An object the package swaps with `replaceResource` takes `accept` on the call that builds the replacement.
 
 ### Cross-package wiring and network policy
 
