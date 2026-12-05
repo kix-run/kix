@@ -53,6 +53,18 @@ in
   # loopback.
   agentCore = scope.mkDeployment {
     name = "${name}-agent-core";
+    accept = [
+      {
+        rule = "reliability.hasProbes";
+        container = "agent-core";
+        reason = "agent-core 2.12.2 serves gRPC only and does not implement the gRPC health service.";
+      }
+      {
+        rule = "reliability.hasProbes";
+        container = "agent-ha-cluster";
+        reason = "agent-ha-cluster 2.12.2 serves gRPC only and does not implement the gRPC health service.";
+      }
+    ];
     availability = {
       max = "none";
       reason = "Only one agent-core pod can hold Mayastor's etcd lease and write cluster state at a time; a second pod blocks waiting on that lease.";
@@ -247,6 +259,13 @@ in
 
   operatorDiskpool = scope.mkDeployment {
     name = "${name}-operator-diskpool";
+    accept = [
+      {
+        rule = "reliability.hasProbes";
+        container = "operator-diskpool";
+        reason = "operator-diskpool 2.12.2 listens on no port, so it has no health endpoint.";
+      }
+    ];
     availability = {
       max = "none";
       reason = "The DiskPool operator has no leader election, so multiple pods would reconcile the same DiskPool resources at the same time.";
@@ -299,6 +318,13 @@ in
   # Upstream runs the CSI controller on the host network.
   csiController = scope.mkDeployment {
     name = "${name}-csi-controller";
+    accept = [
+      {
+        rule = "reliability.hasProbes";
+        container = "csi-controller";
+        reason = "The Mayastor 2.12.2 csi-controller serves only its CSI socket, and upstream ships no livenessprobe sidecar to check it.";
+      }
+    ];
     availability = {
       max = "none";
       reason = "The CSI controller sidecars run without leader election, so multiple pods would act on the same volumes at the same time.";

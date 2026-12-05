@@ -427,6 +427,17 @@ in
         inherit chart scope values;
         releaseName = "cilium";
         includeCrds = true;
+        # The rule compares the port names of the whole instance, so one
+        # entry on the agent covers it. Without the operator no name is used
+        # twice, and the entry would match nothing.
+        accept = lib.optionalAttrs (values.operator.enabled or true) {
+          "DaemonSet/cilium" = [
+            {
+              rule = "architecture.consistentPortNames";
+              reason = "The Cilium 1.20.5 chart names both the agent's health port and the operator's port 9234 \"health\", and no chart value renames either.";
+            }
+          ];
+        };
       };
 
       # The chart installs Cilium's CRDs at runtime (the agent's

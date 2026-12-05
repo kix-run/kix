@@ -269,7 +269,7 @@ scorecard.unusedAcceptance (warning), 1:
 
 Kix skips `scorecard.unusedAcceptance` when the target rule is disabled in the cluster. If a finding depends on package `config`, guard the `accept` entry with the same condition.
 
-Some rules depend on cluster settings: for example, `reliability.boundedResources` reports no missing CPU limit when `cluster.defaultLimits.cpu = "none"`. Cluster builds skip `scorecard.unusedAcceptance` for rules that set `dependsOnClusterSettings = true`. (In the Kix repository, `every-package-evaluates` tests packages under default cluster settings with `scorecard.reportEveryUnusedAcceptance = true`, which does not fail on unused entries on those rules but still reports them as `scorecard.unusedAcceptance` warning findings in the package's findings, where a test can read them.)
+Some rules depend on cluster settings: for example, `reliability.boundedResources` reports no missing CPU limit when `cluster.defaultLimits.cpu = "none"`. Cluster builds skip `scorecard.unusedAcceptance` for rules that set `dependsOnClusterSettings = true`. (In the Kix repository, `every-package-evaluates` tests packages under default cluster settings with `scorecard.reportEveryUnusedAcceptance = true`, which reports unused entries on those rules as `scorecard.unusedAcceptance` warning findings in the package's findings. The repository's test of that check fails on any such finding.)
 
 `scorecard.unusedAcceptance` honors `scorecard.ruleOverrides` and `scorecard.maxSeverity` like any other scorecard rule, and can be disabled with `scorecard.ruleOverrides.byRule."scorecard.unusedAcceptance".enabled = false`.
 

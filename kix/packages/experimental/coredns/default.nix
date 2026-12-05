@@ -467,6 +467,13 @@ in
         deployment =
           {
             name = scope.instanceName;
+            accept = [
+              {
+                rule = "reliability.boundedResources";
+                container = "coredns";
+                reason = "kubeadm 1.36 deploys CoreDNS with a memory limit and no CPU limit.";
+              }
+            ];
             spec = {
               replicas = config.replicas;
               selector.matchLabels = scope.selectorLabels;
