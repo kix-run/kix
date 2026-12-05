@@ -1,3 +1,5 @@
 # 2026-10-03 · `kix/packages/openbao` · A failed self-initialization leaves pod 0's volume sealed for good.
 
 OpenBao initializes the barrier and revokes the root token before it runs the `initialize` requests, so a failing request (the red team reproduced one with no ServiceAccount token mounted) leaves a volume that logs `self-initialization failed: refusing to unseal` on every later start. No root token or recovery key exists, and the only way back is to delete the claim `data-<instance>-0` and the pod. Nothing in the deploy says so: the pod crash-loops and the StatefulSet never becomes ready. A readiness or log check that names the recovery would save the search.
+
+Confirmed on kind, 2026-12-05, on `test-openbao`: with `automountServiceAccountToken: false` patched onto the `openbao` StatefulSet and an empty claim, pod 0 crash-looped with `self-initialization failed: refusing to unseal`. After the patch was removed and the pod deleted, the token was mounted again and the pod still crash-looped with the same error.
