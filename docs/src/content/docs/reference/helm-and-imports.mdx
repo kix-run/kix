@@ -136,7 +136,7 @@ in
 | `deps` | list of dependency views | `[ ]` | Upstream Kix dependency views whose top-level context-carrying `out.*` strings are attached to chart workloads for network-policy edge discovery. |
 | `accept` | attrset of lists | `{ }` | Scorecard findings to accept on rendered chart resources, keyed by `"<Kind>/<name>"` (see [`accept`](#accept)). |
 
-Kix keeps the metadata a chart renders on each object, such as `finalizers`, apart from `ownerReferences` and the fields the Kubernetes API server sets (`uid`, `resourceVersion`, `generation`, `creationTimestamp`, and `managedFields`). Kix renders the chart without a cluster, so the chart cannot know an owner's `uid`.
+Beyond `name`, `namespace`, `labels`, and `annotations`, `kix.helmChart`, `scope.helm.importChart`, and `importChartCrds` keep any other non-null `metadata` fields a chart renders, such as `finalizers`. Kix drops fields set by the Kubernetes API server (`uid`, `resourceVersion`, `generation`, `creationTimestamp`, `deletionTimestamp`, `deletionGracePeriodSeconds`, `managedFields`, and `selfLink`). Kix also drops `ownerReferences`: charts render offline without a cluster, so they cannot include a live owner's `uid`.
 
 ### Automatic intra-chart DAG reconstruction
 
@@ -224,9 +224,9 @@ If a chart renders its own `NetworkPolicy` templates, Kix applies them alongside
 | `replaceResource` | `kind -> name -> newResource -> collection` | Replaces a wrapped chart resource with a custom Kix resource and re-evaluates all downstream chart resources so they depend on `newResource`. |
 | `mkParts` | `{ root, extraParts ? { }, extraRequires ? [ ], out ? { } } -> parts` | Produces the `build` return set (`attrs // extraParts // { root = { resource = root; requires = ...; out = ...; }; }`), wiring all other chart resources into `root.requires` and populating `root.out.byKind.<Kind>.<name>` (plus `root.out.crds` when the chart renders CRDs). `root` is required. When `root` is a workload (`Deployment`, `StatefulSet`, `DaemonSet`, `Job`, or `CronJob`) selected by **exactly one** `Service` in the chart, that Service's `name`, `fqdn`, `selector`, `ports`, and `url` are also promoted onto `root.out`. |
 
-### Extracting CRDs only with `scope.helm.importChartCrds`
+### Extracting CRDs only with `importChartCrds`
 
-When you write a native Kix package for an operator but want to load its CRD definitions from the upstream Helm chart tarball, use `scope.helm.importChartCrds`:
+When you write a native Kix package for an operator but want to load its CRD definitions from the upstream Helm chart tarball, use `importChartCrds`:
 
 ```nix
 crdList = scope.helm.importChartCrds {
@@ -234,11 +234,11 @@ crdList = scope.helm.importChartCrds {
 };
 ```
 
-`scope.helm.importChartCrds` accepts `{ chart, scope, releaseName ? "release", values ? { }, helmVersion ? "4" }` and returns a **list** of wrapped `CustomResourceDefinition` resources. Pass `helmVersion = "3";` to render the chart's CRDs with Helm 3.
+`importChartCrds` accepts `{ chart, scope, releaseName ? "release", values ? { }, helmVersion ? "4" }` and returns a **list** of wrapped `CustomResourceDefinition` resources. Pass `helmVersion = "3";` to render the chart's CRDs with Helm 3.
 
 ### Helm versions
 
-`kix.helmChart`, `scope.helm.importChart`, and `scope.helm.importChartCrds` render charts with **Helm 4** (`4.3.1`) by default. If an upstream chart relies on template behavior that changed in Helm 4, set `helmVersion = "3";` to render that chart with **Helm 3** (`3.19.1`). Upstream Helm 3 receives security fixes until 10 February 2027. Passing any other major version fails evaluation and lists the shipped versions.
+`kix.helmChart`, `scope.helm.importChart`, and `importChartCrds` render charts with **Helm 4** (`4.3.1`) by default. If an upstream chart relies on template behavior that changed in Helm 4, set `helmVersion = "3";` to render that chart with **Helm 3** (`3.19.1`). Upstream Helm 3 receives security fixes until 10 February 2027. Passing any other major version fails evaluation and lists the shipped versions.
 
 The exact Helm release for each major version is pinned in `kix/lib/helm-versions.json` and shipped with Kix. A new version of Kix can change a Helm version in the Kix runtime (for example, a Helm security or patch update). Because `helm template` output feeds into resource identity hashes (`kix.run/identity-hash`), the Kix library and Kix must name the same Helm version. Each cluster pinned to a version of Kix builds with the matching version of the Kix library, and Kix stops when they differ (see [When the Kix library does not match Kix](/docs/how-to/start-and-inspect/install-and-run-the-kix-cli/#when-the-kix-library-does-not-match-kix)). [`kix upgrade`](/docs/reference/cli/upgrade/) updates the Kix library tag in `flake.nix` and `flake.lock` when upgrading to a new version of Kix.
 
@@ -257,7 +257,7 @@ Kix passes `--include-crds` when `includeCrds = true` (the default), `--no-hooks
 | Hooks | Kix renders hooks by default (`includeHooks = true`), drops test hooks (`helm.sh/hook` containing `test`), and strips `helm.sh/*` annotations (`strip.helmAnnotations = true`). Remaining hook objects are applied as ordinary resources: Kix ignores hook phases (`pre-install`, `post-upgrade`, and so on), weights, and delete policies, and chart workloads do not wait for hook Jobs automatically. Kix also strips `ttlSecondsAfterFinished` from Jobs and skips unchanged resources on later deploys, so finished hook Jobs stay on the cluster and do not rerun. | On `scope.helm.importChart` or `kix.helmChart`, pass `extraEdges = [ { from = { kind = "Deployment"; name = "my-app"; }; to = { kind = "Job"; name = "my-app-migrate"; }; } ];` to make a workload wait for a migration Job, or set `includeHooks = false` to omit hooks. |
 | `lookup` | Always returns an empty map (`{}`) in both Helm `3.19.1` and `4.3.1`. Templates that branch on `lookup` (for example, to reuse an existing generated password) take the empty branch on every build. | Not configurable; Kix cannot query cluster resources from `lookup` today. |
 | `.Release.IsInstall` / `.Release.IsUpgrade` | `.Release.IsInstall` is always `true`, and `.Release.IsUpgrade` is always `false`. | Not configurable. |
-| `.Capabilities.KubeVersion` | Uses Helm's compiled-in default (`v1.37.0` in Helm `4.3.1`, `v1.34.0` in Helm `3.19.1`) unless overridden, and does not track the cluster's Kubernetes version. `scope.helm.importChartCrds` always passes `--kube-version 1.32.0`. | Set `kubeVersion` on `scope.helm.importChart` or `kix.helmChart`. |
+| `.Capabilities.KubeVersion` | Uses Helm's compiled-in default (`v1.37.0` in Helm `4.3.1`, `v1.34.0` in Helm `3.19.1`) unless overridden, and does not track the cluster's Kubernetes version. `importChartCrds` always passes `--kube-version 1.32.0`. | Set `kubeVersion` on `scope.helm.importChart` or `kix.helmChart`. |
 | `.Capabilities.APIVersions` | Contains only built-in Kubernetes API groups (such as `apps/v1`). Custom resource groups (such as `monitoring.coreos.com/v1`) are absent, so `.Capabilities.APIVersions.Has` checks for CRDs evaluate to `false`. | Pass `extraFlags = [ "--api-versions" "monitoring.coreos.com/v1" ];` on `scope.helm.importChart`. When the CRD belongs to another Kix package, build the custom resource in Kix instead (for example, with `kix.monitor`), because a chart-rendered custom resource lacks a dependency link to the other package's CRD and fails [validation check 21](/docs/reference/validation-checks/#check-21-custom-resources-and-their-crd-declarations). |
 | CRDs in `crds/` | Helm never templates files in `crds/`. By default (`includeCrds = true`), Kix passes `--include-crds` and manages those CRDs like any other resource: creating them on first deploy and updating them via server-side apply when they change (unlike [upstream `helm install`](https://helm.sh/docs/chart_best_practices/custom_resource_definitions/), which skips existing CRDs and never upgrades or deletes them). Kix never deletes CRDs automatically during prune or `kix gc`. Templated CRDs under `templates/` are always included. | Set `includeCrds = false` to omit files in `crds/`. |
 
