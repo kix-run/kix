@@ -475,6 +475,7 @@ in
               };
             };
             crd = scope.mkCRDRef {
+              holdsData = false;
               group = "example.com";
               kind = "Widget";
               plural = "widgets";

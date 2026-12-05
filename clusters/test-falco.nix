@@ -8,6 +8,7 @@
 # modern eBPF driver.
 #
 # Build:  kix build falco
+# Kind:   scripts/kind-for-test.sh falco
 
 { kix, packages }:
 

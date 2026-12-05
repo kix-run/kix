@@ -6,8 +6,7 @@
 # derived a CiliumNetworkPolicy for the probe pod. Set `refOnly = true` on
 # the web instance and the same probe must time out.
 #
-# Bring up:  kind create cluster --name kix-probe --config <disableDefaultCNI>
-# Deploy:    kix deploy kind-probe --context kind-kix-probe -y
+# Kind:      scripts/kind-for-test.sh kind-probe
 #
 { kix, packages }:
 

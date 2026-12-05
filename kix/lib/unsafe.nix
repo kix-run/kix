@@ -2,7 +2,7 @@
 # structural or security rules.
 #
 # Grants are validated when a package's scope is constructed and reported by
-# the `architecture.unsafeGrants` scorecard rule.
+# the `architecture.noUnsafeGrants` scorecard rule.
 
 { lib }:
 

@@ -121,6 +121,7 @@ rec {
           clusterLabels
           clusterDomain
           instanceLabels
+          selectorLabels
           validators
           edgeAnalysis
           workloadInterceptors
@@ -184,6 +185,10 @@ rec {
         # Hook emission facade passed to hooks as `ctx.emit`. Not part of the
         # package-authoring API.
         _emit = emit;
+
+        # Check an `accept` list for `importChart`, which holds entries for
+        # objects it does not build. Not part of the package-authoring API.
+        _checkAccept = builders.checkAccept;
 
         # Attach the ordering and endpoint-fact string context of `passengers`
         # (implicit resource dependencies) to `value`.

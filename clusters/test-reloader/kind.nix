@@ -1,15 +1,11 @@
-# Reloader on a four-node kind cluster (scripts/kind-spread-config.yaml):
+# Reloader on a kind cluster with three workers in three zones:
 # two reloader replicas with one leader in `reloader`, and two Deployments in
 # `demo` that each read one Secret created outside Kix and opt in to restarts
 # with `out.withReloadOn`. `web` reads `demo-token` and `web2` reads
 # `demo-other`, so a change to one Secret must restart only its Deployment.
 #
-# Bring up: kind create cluster --name kix-reloader --config scripts/kind-spread-config.yaml
-# Secrets:  kubectl create namespace demo
-#           kubectl -n demo create secret generic demo-token --from-literal=token=a
-#           kubectl -n demo create secret generic demo-other --from-literal=token=a
-#           (the deploy waits for both)
-# Deploy:   kix deploy reloader --context kind-kix-reloader -y
+# Kind:     scripts/kind-for-test.sh reloader
+#           creates both Secrets before the deploy, which waits for them.
 # Rotate:   kubectl -n demo patch secret demo-token -p '{"stringData":{"token":"b"}}'
 #           restarts web, not web2.
 { kix, packages }:

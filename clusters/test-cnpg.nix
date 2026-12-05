@@ -24,8 +24,9 @@
 #     psql -At -d app -c 'select count(*) from import_check'
 #
 # Build:  kix build cnpg
-# Deploy: kix deploy cnpg --context <kind context>
-#         on a kind cluster created with `disableDefaultCNI: true`.
+# Kind:   scripts/kind-for-test.sh cnpg
+#         The kind data pins a Kubernetes 1.36 node image. kind's default
+#         image is newer than the range in cnpg-operator's meta.k8s.supported.
 
 { kix, packages }:
 

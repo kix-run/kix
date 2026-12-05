@@ -77,6 +77,18 @@ in
   # volume rebuilds finish.
   ioEngine = scope.mkDaemonSet {
     name = "${name}-io-engine";
+    accept = [
+      {
+        rule = "reliability.hasProbes";
+        container = "io-engine";
+        reason = "io-engine 2.12.2 does not implement the gRPC health service and exposes no other health endpoint.";
+      }
+      {
+        rule = "reliability.hasProbes";
+        container = "metrics-exporter-io-engine";
+        reason = "The Mayastor 2.12.2 io-engine metrics exporter serves /metrics only and has no health endpoint.";
+      }
+    ];
     spec = {
       selector.matchLabels = c.componentLabels "io-engine";
       updateStrategy.type = "OnDelete";
@@ -256,11 +268,17 @@ in
         ];
       };
     };
-    requires = lib.optional (self.ioEngineKeyRoleBinding != null) self.ioEngineKeyRoleBinding;
   };
 
   csiNode = scope.mkDaemonSet {
     name = "${name}-csi-node";
+    accept = [
+      {
+        rule = "reliability.hasProbes";
+        container = "csi-node";
+        reason = "Mayastor 2.12.2 csi-node exposes only its CSI socket and gRPC without the gRPC health service, and upstream's Helm chart includes no livenessprobe sidecar.";
+      }
+    ];
     spec = {
       selector.matchLabels = c.componentLabels "csi-node";
       updateStrategy = {
@@ -407,11 +425,17 @@ in
           ];
         };
     };
-    requires = [ self.csiNodeClusterRoleBinding ];
   };
 
   agentHaNode = scope.mkDaemonSet {
     name = "${name}-agent-ha-node";
+    accept = [
+      {
+        rule = "reliability.hasProbes";
+        container = "agent-ha-node";
+        reason = "agent-ha-node 2.12.2 serves gRPC only and does not implement the gRPC health service.";
+      }
+    ];
     spec = {
       selector.matchLabels = c.componentLabels "agent-ha-node";
       updateStrategy = {

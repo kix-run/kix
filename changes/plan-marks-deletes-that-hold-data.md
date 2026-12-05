@@ -1,0 +1,4 @@
++++
+kind = "changed"
++++
+No configuration changes are needed, and Kix still deletes removed resources that hold data when you prune or run `kix gc`. To make those deletes easier to spot before confirming, Kix now marks removed resources that may hold data (such as PersistentVolumeClaims and database custom resources) with `(holds data)`. In text output, `kix plan`, `kix plan --read-only`, `kix diff`, `kix deploy`, and `kix rollback` add `(holds data)` to each matching resource and show the count in the section header; `kix gc` and the plan's list of prune deletes waiting on finalizers or ongoing deletion also add `(holds data)` to each matching resource. JSON and YAML plan output sets `holds_data: true` on matching `prune` entries. Deploy progress lines, JSON deploy log events, and Markdown output (`-o markdown`) are unchanged.

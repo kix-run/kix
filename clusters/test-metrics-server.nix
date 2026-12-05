@@ -8,6 +8,7 @@
 # the package's intents (API server ingress, kubelet egress) are rendered.
 #
 # Build:  kix build metrics-server
+# Kind:   scripts/kind-for-test.sh metrics-server
 
 { kix, packages }:
 

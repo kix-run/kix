@@ -358,7 +358,7 @@ in
     || throw "immich ml in another namespace: env ${builtins.toJSON env}";
 
   # initChownData fails the build while security.nonRoot is an error, and
-  # passes with the namespace override its message names.
+  # passes with the entry of scorecard.exceptions its message names.
   immich-chown-guard =
     let
       withSeverity =
@@ -369,13 +369,21 @@ in
             {
               scorecard = {
                 enable = true;
-                maxSeverity = "error";
+                maxDefaultLevel = "error";
                 rules.security = { inherit (rules.security) nonRoot; };
               };
             }
           ]
           ++ lib.optional (severity != null) {
-            scorecard.ruleOverrides.byNamespace.photos."security.nonRoot".severity = severity;
+            scorecard.exceptions = [
+              {
+                rule = "security.nonRoot";
+                instance = "photos/immich";
+                container = "init-chown-data";
+                level = severity;
+                reason = "One deploy to chown the data volume.";
+              }
+            ];
           };
         };
     in

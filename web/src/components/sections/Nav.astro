@@ -14,13 +14,13 @@ const DEVOPSCON_SESSION_URL = 'https://devopscon.io/kubernetes-ecosystem/kix-kub
 <aside
   id="kix-devopscon-banner"
   aria-label="DevOpsCon Munich announcement"
-  class="kix-announce border-t-[3px] border-t-[#38bdf8] border-b border-b-[#212d3b] text-[#f1f5f9] [&[hidden]]:hidden"
+  class="kix-announce border-t-[3px] border-t-[#38bdf8] border-b border-b-[#212d3b] text-[#f1f5f9] max-lg:hidden [&[hidden]]:hidden"
 >
   <Container>
     <a
       href={DEVOPSCON_SESSION_URL}
       data-event="DevOpsCon Banner"
-      class="group flex flex-col items-start justify-between gap-5 py-6 sm:py-7 lg:flex-row lg:items-center lg:gap-8 lg:py-8"
+      class="group flex flex-col items-start justify-between gap-5 py-4 lg:flex-row lg:items-center lg:gap-8"
     >
       <div class="flex min-w-0 flex-col items-start gap-3.5 lg:flex-row lg:items-center lg:gap-7">
         <div class="flex shrink-0 flex-col gap-0.5 lg:border-r lg:border-[#38bdf8]/25 lg:pr-7">
@@ -39,7 +39,7 @@ const DEVOPSCON_SESSION_URL = 'https://devopscon.io/kubernetes-ecosystem/kix-kub
           >
             We are launching and presenting Kix next week.
           </strong>
-          <span id="kix-banner-sub" class="max-w-[68ch] text-[14.5px] leading-[1.45] text-[#94a3b8] sm:text-[15px]">
+          <span id="kix-banner-sub" class="max-w-[68ch] empty:hidden text-[14.5px] leading-[1.45] text-[#94a3b8] sm:text-[15px]">
             Join our session on compiling Kubernetes for engineers and coding agents, and meet us outside Forum 3
             afterwards.
           </span>
@@ -243,7 +243,7 @@ const DEVOPSCON_SESSION_URL = 'https://devopscon.io/kubernetes-ecosystem/kix-kub
         where: 'DevOpsCon Munich',
         tag: 'Open-source launch · Adam Charnock & Luca Dombetzki',
         title: 'We launched and presented Kix at DevOpsCon Munich.',
-        sub: 'See our session overview on compiling whole Kubernetes clusters with fast, local feedback for engineers and coding agents.',
+        sub: '',
       };
     }
     if (preview === 'today' || (!preview && rawDays === 0)) {

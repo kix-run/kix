@@ -413,7 +413,10 @@ jobs:
           nix shell --inputs-from . nixpkgs#crane nixpkgs#python3 nixpkgs#git -c \
             python3 .github/bump/readiness.py --base "$BASE" \
               --sources "$RUNNER_TEMP/sources.json" "${dirs[@]}"
-          echo "sources=$(jq -c . "$RUNNER_TEMP/sources.json")" >> "$GITHUB_OUTPUT"
+          # A failed command inside the echo would not stop the step, and an
+          # empty output would read as "no image moved".
+          sources=$(jq -c . "$RUNNER_TEMP/sources.json")
+          echo "sources=$sources" >> "$GITHUB_OUTPUT"
 
   publish:
     needs: [agent, verify]
@@ -424,8 +427,8 @@ jobs:
       OUTCOME: ${{ needs.agent.outputs.outcome }}
       MODEL: ${{ needs.agent.outputs.model }}
       # The images that come from a new place, as a JSON list of Markdown
-      # lines. It is empty for an outcome other than "upgraded".
-      SOURCES: ${{ needs.verify.outputs.sources || '[]' }}
+      # lines. The verify job sets it only for the outcome "upgraded".
+      SOURCES: ${{ needs.verify.outputs.sources }}
     steps:
       - name: Get a token for the bump app
         id: app
@@ -484,6 +487,14 @@ jobs:
           # GitHub.
           quiet() { sed 's/@/@\xe2\x80\x8b/g'; }
           report=$(quiet < "$RUNNER_TEMP/in/report.md" | head -c 50000)
+          # An upgrade with no list of image sources must not open as an
+          # update that nobody has to check.
+          if [ "$OUTCOME" != upgraded ]; then
+            SOURCES='[]'
+          elif ! jq -e 'type == "array"' <<<"$SOURCES" > /dev/null; then
+            echo "::error::the verify job gave no list of image sources"
+            exit 1
+          fi
           sources=$(jq -r '.[] | "- \(.)"' <<<"$SOURCES" | quiet)
           made="An agent ($MODEL) ran in [this workflow run]($RUN_URL)."
           hold=true
@@ -563,7 +574,13 @@ jobs:
           fi
           echo "Opened $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/issues/$number"
           if [ "$hold" = true ]; then
-            jq -n --arg label "$LABEL" '{labels: [$label]}' | api POST "issues/$number/labels" > /dev/null
+            # The label is all that keeps a held bump out of the combined
+            # pull request, so a bump that cannot be labelled is closed.
+            if ! jq -n --arg label "$LABEL" '{labels: [$label]}' | api POST "issues/$number/labels" > /dev/null; then
+              echo '{"state": "closed"}' | api PATCH "issues/$number" > /dev/null || true
+              echo "::error::could not label #$number with $LABEL, so it was closed"
+              exit 1
+            fi
           fi
 
   escalate:

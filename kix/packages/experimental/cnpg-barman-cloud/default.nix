@@ -75,8 +75,10 @@
 #   out.extraImages the sidecar image.
 #   out.version     the plugin version `image.tag` names.
 #
-# Limits: the plugin's metrics endpoint stays off and the package ships no
-# alerts. The vendored ClusterRole lets the plugin read and write Secrets
+# Limits: the plugin Deployment's own metrics endpoint stays off and the
+# package ships no alerts. The sidecar in each PostgreSQL instance pod
+# publishes the backup metrics (`barman_cloud_cloudnative_pg_io_*`) on the
+# instance manager's port 9187, which cnpg-cluster scrapes and alerts on. The vendored ClusterRole lets the plugin read and write Secrets
 # in every namespace, as upstream ships it.
 #
 # root = the plugin Deployment.
@@ -474,7 +476,7 @@ in
             metadata.labels = scope.selectorLabels;
             spec = {
               serviceAccount = self.serviceAccount;
-              # The Kubernetes default, stated as reliability.gracefulShutdown
+              # The Kubernetes default, stated as reliability.hasTerminationGracePeriod
               # asks.
               terminationGracePeriodSeconds = 30;
               securityContext = {

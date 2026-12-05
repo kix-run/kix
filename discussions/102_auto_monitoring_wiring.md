@@ -164,7 +164,7 @@ Package authors who need the current explicit shape keep it:
 
 ### 5.1 The netpol pattern
 
-`kix/lib/netpol.nix:402` (`processInstance`) receives a `networkPolicyEnforcer` handle and calls `enforcerApi.mkPolicy` / `enforcerApi.translateIntentRules` on it. The enforcer is discovered in `kix/lib/eval/cluster.nix` — if a package provides one (e.g. cilium), it's resolved to `enforcerOut`; if absent, `networkPolicyEnforcer = null` and the whole policy-generation step short-circuits. Packages never name cilium directly.
+`kix/lib/plugins/netpol/derive.nix` (`processInstance`) receives a `networkPolicyEnforcer` handle and calls `enforcerApi.mkPolicy` / `enforcerApi.translateIntentRules` on it. The enforcer is discovered in `kix/lib/eval/cluster.nix` — if a package provides one (e.g. cilium), it's resolved to `enforcerOut`; if absent, `networkPolicyEnforcer = null` and the whole policy-generation step short-circuits. Packages never name cilium directly.
 
 This is exactly the shape monitoring wants.
 
@@ -377,7 +377,7 @@ The `kix.scrape` composer stamps `kix.dev/scrape-path = "/stats/prometheus"` ont
 - `kix/lib/modules/monitoring.nix`: wire `out.monitor.*` on the prometheus-operator instance so it's picked up as `monitoringProvider`.
 - New `kix/packages/annotation-scrape-provider/` (later): a pure-shim package that registers as the monitoring provider for clusters using pod-annotation scrape.
 
-Not changed: `kix/lib/netpol.nix` (parallel mechanism, not shared code). `kix/lib/rules/` (no new scorecard rule needed for this — the signal-by-port-name makes mis-wiring structurally unlikely).
+Not changed: `kix/lib/plugins/netpol/derive.nix` (parallel mechanism, not shared code). `kix/lib/rules/` (no new scorecard rule needed for this — the signal-by-port-name makes mis-wiring structurally unlikely).
 
 ---
 

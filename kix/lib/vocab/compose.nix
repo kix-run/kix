@@ -19,13 +19,31 @@ let
   monitorModule = import ./monitor.nix { inherit lib; };
   exposeModule = import ./expose.nix { inherit lib; };
 
-  argParsers = [
-    "gnu"
-    "component-base"
-    "go"
-    "go-arg"
-    "paerser"
-  ];
+  # Each parser is a base style ("gnu" or "go") with one change: the dashes
+  # a "go" style word may start with, or how a name is normalized before
+  # two names compare.
+  parserStyles = {
+    gnu = {
+      gnu = true;
+    };
+    component-base = {
+      gnu = true;
+      normalize = builtins.replaceStrings [ "_" ] [ "-" ];
+    };
+    go = {
+      gnu = false;
+    };
+    go-arg = {
+      gnu = false;
+      dashes = "-+";
+    };
+    paerser = {
+      gnu = false;
+      normalize = lib.toLower;
+    };
+  };
+
+  argParsers = builtins.attrNames parserStyles;
   parserList = lib.concatMapStringsSep ", " (p: "\"${p}\"") argParsers;
 
   overlayHint = "To modify the built resource after the package's checks, use partsOverlays on the instance.";
@@ -37,14 +55,16 @@ let
   flagMatcher =
     { parser, isAttrs }:
     let
-      dashes = if parser == "go-arg" then "-+" else "--?";
+      style = parserStyles.${parser};
+      dashes = style.dashes or "--?";
+      normalize = style.normalize or lib.id;
       dashedName =
         word:
         let
           m = builtins.match "${dashes}([^-=][^=]*)(=.*)?" word;
         in
         if m == null then null else builtins.head m;
-      gnuStyle = parser == "gnu" || parser == "component-base";
+      gnuStyle = style.gnu;
       isShortName = name: !isAttrs && gnuStyle && builtins.match "-[^-]" name != null;
     in
     rec {
@@ -61,14 +81,7 @@ let
             else
               dashedName word;
         in
-        if n == null then
-          null
-        else if parser == "paerser" then
-          lib.toLower n
-        else if parser == "component-base" then
-          builtins.replaceStrings [ "_" ] [ "-" ] n
-        else
-          n;
+        if n == null then null else normalize n;
 
       # Return the name of the flag that a word the package passes sets, or
       # null when it is a value. Under "gnu" and "component-base", a word
@@ -728,18 +741,6 @@ rec {
         takesNext = false;
         values = [ ];
       } args).values;
-
-  # Refuse a call to the function `kix.mergeArgs` replaced.
-  guardArgs =
-    {
-      scope ? null,
-      ...
-    }:
-    (if scope == null then fail else scope.fail) {
-      id = "K5396";
-      message = "kix.guardArgs was removed. kix.mergeArgs replaces it and builds the full argument list (or flag attribute set) in one call.";
-      fix = "Assign `kix.mergeArgs { inherit scope; parser = \"...\"; args = [ ... ]; } config.extraArgs` directly instead of concatenating base flags, and declare reserved flags as `{ flags = [ ... ]; reason = \"...\"; }` (or `from = \"...\";`) entries in `args`.";
-    };
 
   # Validate that a secret dependency `dep` declares all required `keys` (and
   # at least one key group in `anyOf` when set) in `dep.out.keys`, then return

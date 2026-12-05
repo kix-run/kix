@@ -1,14 +1,17 @@
 ---
 title: "Fail the build on scorecard findings"
-description: "Raise the scorecard severity cap so an error-severity finding stops kix check, builds, and deploys."
+description: "Raise scorecard.maxDefaultLevel so built-in error rules fail kix check, builds, and deploys."
 ---
 
 import Command from '/src/components/Command.astro';
 
-The scorecard runs on every cluster by default, and every finding is capped at
-`scorecard.maxSeverity`. The default cap is `warning`: `kix check` prints what
-the rules found, and the cluster still builds. Raise the cap to `error` when a
-finding from an error-severity rule should stop the build.
+The scorecard runs on every cluster by default, and each rule's built-in level
+is capped at `scorecard.maxDefaultLevel` (`warning` by default): `kix check`
+prints findings without stopping the build. Set `scorecard.maxDefaultLevel = "error"`
+so findings from every built-in `error` rule fail the build. To fail the build
+on a single rule instead, set that rule to `"error"` in `scorecard.levels`
+without changing the cap (see
+[Override scorecard severity](/docs/how-to/policy-ci-and-compliance/override-scorecard-severity/)).
 
 This guide assumes the cluster is defined with `kix.buildCluster`.
 
@@ -17,11 +20,12 @@ This guide assumes the cluster is defined with `kix.buildCluster`.
 Set the option in the cluster definition:
 
 ```nix title="cluster.nix"
-scorecard.maxSeverity = "error";
+scorecard.maxDefaultLevel = "error";
 ```
 
-Rules that declare `severity = "error"`, and rules raised to it through
-`ruleOverrides`, now produce failed assertions. Kix collects the failed
+Rules with `severity = "error"` now produce failed assertions, as do any rules
+set to `"error"` in `scorecard.levels` or `scorecard.exceptions` (regardless of
+the cap). Kix collects the failed
 assertions and stops the cluster evaluation. Warnings and informational
 findings are unaffected.
 
@@ -33,12 +37,28 @@ Put the setting in `clusterModules` so each cluster starts from it:
 outputs = inputs: inputs.kix.lib.mkFlake {
   inherit inputs;
   clusters.production = ./clusters/production.nix;
-  clusterModules = [ { scorecard.maxSeverity = "error"; } ];
+  clusterModules = [ { scorecard.maxDefaultLevel = "error"; } ];
 };
 ```
 
-A cluster that needs the default back sets `scorecard.maxSeverity =
+A cluster that needs the default back sets `scorecard.maxDefaultLevel =
 lib.mkForce "warning"` in its own modules.
+
+## Fail a CI job on warnings
+
+`scorecard.maxDefaultLevel` caps built-in rule levels, and any finding that
+resolves to `error` fails evaluation, which stops every command that evaluates the
+cluster, including `kix check`, `kix plan`, `kix build`, and `kix deploy`. To
+fail a `kix check` run in CI on warnings without changing the cluster
+definition, pass `--fail-on`:
+
+<Command commands={["kix check production --fail-on warning"]} cwd="infrastructure/" />
+
+`kix check` exits 1 if any scorecard finding, library warning, or SOPS file
+finding has severity `warning` or `error` (or `info` and above with
+`--fail-on info`). Cluster evaluation is unchanged, and
+[accepted findings](/docs/reference/scorecard-and-rules/#accepted-findings) do
+not trigger `--fail-on`.
 
 ## Check the result
 
@@ -48,9 +68,10 @@ Run the cluster checks:
 
 With the cap raised, an error-severity finding ends the run with a failed
 assertion that names the rule and the resource. Fix the resource, lower the
-rule's `.severity` (to `"warning"` or `"info"`) with a `byOwner`,
-`byNamespace`, or `byRule` override, or disable the rule cluster-wide with
-`scorecard.ruleOverrides.byRule.<rule>.enabled = false`.
+rule's level (to `"warning"` or `"info"`) in `scorecard.levels` or
+`scorecard.exceptions`, accept the finding in `scorecard.exceptions`, or turn
+the rule off cluster-wide with
+`scorecard.levels."<rule>" = { level = "off"; reason = "..."; };`.
 
 :::note[Reference]
 See [`scorecard`](/docs/reference/cluster-configuration/#scorecard) for the cap and

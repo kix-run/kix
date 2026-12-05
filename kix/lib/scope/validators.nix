@@ -85,6 +85,8 @@ in
           message,
           fix ? null,
           clusterOption ? "cluster.capabilities.${cap}",
+          # The error id the refusal carries, or null for none.
+          id ? null,
         }:
         let
           value = capabilities.${cap} or null;
@@ -92,10 +94,18 @@ in
         if capabilities == { } then
           [ ]
         else if value == false then
-          failHere { inherit message fix clusterOption; }
+          failHere {
+            inherit
+              message
+              fix
+              clusterOption
+              id
+              ;
+          }
         else if value == null then
           [
             {
+              rule = "library.requiredCapabilityUnset";
               inherit clusterOption;
               message = "This instance requires cluster.capabilities.${cap} = true, which is not set in the cluster definition. Kix built the instance without checking whether the cluster supports this capability.";
               fix = "Set `cluster.capabilities.${cap} = true;` in the cluster definition if the cluster supports it, or `false;` if it does not.";
@@ -106,9 +116,10 @@ in
 
       # Check that the cluster provides `metrics.k8s.io` for `subject`. Fail
       # when the metricsApi role is absent, and return a list holding a
-      # warning when it is unset.
-      metricsApiWarnings =
-        subject:
+      # warning when it is unset. `id` is the error id the refusal carries, or
+      # null for none.
+      metricsApiProblems =
+        { subject, id }:
         let
           status = roleStatus "metricsApi";
           desc = "instance '${instanceName}': ${subject} requires the Kubernetes Metrics API (metrics.k8s.io), and";
@@ -117,6 +128,7 @@ in
           [ ]
         else if status == "absent" then
           fail {
+            inherit id;
             message =
               desc
               + " nothing in this cluster provides it (cluster.roles.metricsApi.binding = \"absent\" and no metrics-server instance is declared).";
@@ -128,6 +140,7 @@ in
         else if status == "unknown" then
           [
             {
+              rule = "library.metricsApiUnverified";
               clusterOption = "cluster.roles.metricsApi.binding";
               message = "${subject} requires the Kubernetes Metrics API (metrics.k8s.io), and cluster.roles.metricsApi.binding is not set. Kix built the instance without checking whether anything in the cluster serves metrics.k8s.io.";
               fix = "Add a `metrics-server` instance to the cluster definition, or set `cluster.roles.metricsApi.binding = \"exclusive\";` if the cluster already runs `metrics-server` outside Kix (or `\"absent\";` if it does not).";
@@ -135,6 +148,15 @@ in
           ]
         else
           [ ];
+
+      # Return the result of `metricsApiProblems` for `subject`, with no error
+      # id on the refusal.
+      metricsApiWarnings =
+        subject:
+        metricsApiProblems {
+          inherit subject;
+          id = null;
+        };
 
       # A package returns the result from its top-level `warnings`.
       requireMetricsApi = metricsApiWarnings;
@@ -317,6 +339,7 @@ in
                   kind = "Service";
                   name = builtins.unsafeDiscardStringContext (args.name or "unknown");
                 };
+                rule = "library.loadBalancerUnverified";
                 clusterOption = "cluster.roles.loadBalancer.binding";
                 message = "Service '${args.name or "unknown"}' sets type = \"LoadBalancer\", and cluster.roles.loadBalancer.binding is not set. Kix built the Service without checking whether the cluster provides a load balancer.";
                 fix = "Set `cluster.roles.loadBalancer.binding = \"shadowable\";` in the cluster definition if the cluster provides a load balancer (such as a cloud controller or MetalLB), or `\"absent\";` if it does not.";
@@ -328,12 +351,24 @@ in
           [ ];
 
       # Check that `metrics.k8s.io` is available when a HorizontalPodAutoscaler
-      # uses CPU defaults or `Resource`/`ContainerResource` metrics.
+      # uses CPU defaults or `Resource`/`ContainerResource` metrics, or when a
+      # KEDA ScaledObject has a `cpu` or `memory` trigger. KEDA turns those
+      # triggers into resource metrics of the HPA it creates.
       checkHorizontalPodAutoscaler =
         args:
         let
           spec = args.spec or (args.extra.spec or { });
           metrics = spec.metrics or [ ];
+          triggers = spec.triggers or [ ];
+          isScaledObject =
+            (args.kind or "") == "ScaledObject" && lib.hasPrefix "keda.sh/" (args.apiVersion or "");
+          readsResourceTriggers = builtins.any (
+            t:
+            builtins.elem (t.type or "") [
+              "cpu"
+              "memory"
+            ]
+          ) (if triggers == null then [ ] else triggers);
           readsResourceMetrics =
             (args.apiVersion or "") == "autoscaling/v1"
             || metrics == [ ]
@@ -348,6 +383,11 @@ in
         in
         if (args.kind or "") == "HorizontalPodAutoscaler" && readsResourceMetrics then
           metricsApiWarnings "HorizontalPodAutoscaler '${args.name or "unknown"}'"
+        else if isScaledObject && readsResourceTriggers then
+          metricsApiProblems {
+            subject = "ScaledObject '${args.name or "unknown"}' with a cpu or memory trigger";
+            id = "K4238";
+          }
         else
           [ ];
 
@@ -364,6 +404,7 @@ in
           hostNamespaces = builtins.filter (f: templateSpec.${f} or false) [
             "hostNetwork"
             "hostPID"
+            "hostIPC"
           ];
           volumes = lst (templateSpec.volumes or [ ]);
           hostPathVols = builtins.filter (v: v ? hostPath) volumes;
@@ -393,11 +434,17 @@ in
               };
         in
         if privileged != [ ] || hostNamespaces != [ ] || hostPathVols != [ ] then
-          checkCapability {
-            cap = "privilegedContainers";
-            message = "Pods in this workload ${broken.what}. This cluster does not allow ${broken.rule} (cluster.capabilities.privilegedContainers = false), so Kix stopped the build.";
-            fix = "${broken.fix}, or deploy this workload to a cluster that allows host access and privileged containers. If your cluster does allow them, set cluster.capabilities.privilegedContainers = true in the cluster definition.";
-          }
+          checkCapability (
+            {
+              cap = "privilegedContainers";
+              message = "Pods in this workload ${broken.what}. This cluster does not allow ${broken.rule} (cluster.capabilities.privilegedContainers = false), so Kix stopped the build.";
+              fix = "${broken.fix}, or deploy this workload to a cluster that allows host access and privileged containers. If your cluster does allow them, set cluster.capabilities.privilegedContainers = true in the cluster definition.";
+            }
+            # A refusal caused by hostIPC alone carries its own error id.
+            // lib.optionalAttrs (hostNamespaces == [ "hostIPC" ] && privileged == [ ] && hostPathVols == [ ]) {
+              id = "K2061";
+            }
+          )
         else
           [ ];
 
@@ -495,6 +542,7 @@ in
         else if multiNode == null then
           [
             {
+              rule = "library.spreadMayNotSchedule";
               inherit message fix;
               object = {
                 inherit kind;

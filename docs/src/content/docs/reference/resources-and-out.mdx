@@ -51,6 +51,7 @@ configMap = scope.mkResource {
 | `extra` | attrset | `{ }` | Top-level manifest fields for kinds that place configuration outside `spec` (such as `rules`, `roleRef`, `subjects`, `webhooks`, or `provisioner`). |
 | `ownership.cede` | list of strings | `[ ]` | Field paths ceded to in-cluster controllers during Server-Side Apply. Paths are dot-separated and can select list items with `[*]`, `[<index>]`, or `[<key>=<value>, ...]` (see [`kix.run/cede-fields`](/docs/reference/annotations-crds-and-receipts/#kixruncede-fields)). |
 | `factBehavior` | `{ endpoint?: "conduct" \| "terminate" }` | `{ }` | Overrides how the network-policy engine treats endpoints on custom resources (`"conduct"` forwards traffic to backing pods; `"terminate"` stops at the resource). |
+| `accept` | list of `{ rule; container?; reason; }` | `[ ]` | Scorecard findings to accept on this resource, each with a `reason` (see [`accept`](#accept)). Omitted from the rendered manifest. |
 
 ### Rules on `extra`
 
@@ -71,12 +72,49 @@ role = scope.mkResource {
 };
 ```
 
-Use `extra` in the same way for `roleRef` and `subjects` on a `RoleBinding` or `ClusterRoleBinding`, `webhooks` on a webhook configuration, `automountServiceAccountToken` on a `ServiceAccount`, and `value` on a `PriorityClass`. Workload builders accept `extra` too. Passing an unknown argument fails the build with an error that shows the `extra.<field>` form.
+Use `extra` in the same way for `roleRef` and `subjects` on a `RoleBinding` or `ClusterRoleBinding`, `webhooks` on a webhook configuration, `automountServiceAccountToken` on a `ServiceAccount`, and `value` on a `PriorityClass`. Workload builders accept `extra` and `accept` too. Passing an unknown argument fails the build with an error that shows the `extra.<field>` form.
+
+Resource and workload builders reject arguments they set themselves (`[K5421]`):
+- `namespace` on `scope.mkResource` and the workload builders (call the builder on `scope.forNamespace "<namespace>"` instead), and on `scope.mkClusterResource` (cluster-scoped resources have no namespace).
+- `clusterDomain` on any builder (set top-level `clusterDomain` in the cluster definition instead).
+- `apiVersion` and `kind` on `scope.mkDeployment`, `scope.mkStatefulSet`, `scope.mkDaemonSet`, `scope.mkJob`, and `scope.mkCronJob` (call the builder for the target kind instead, such as `scope.mkStatefulSet`).
 
 `extra` merges top-level fields onto the manifest, subject to strict shadowing checks:
 - `extra` cannot set `apiVersion` or `kind`.
 - `extra.metadata` cannot set `name` or `namespace` (`labels` and `annotations` inside `extra.metadata` merge additively with the top-level `labels` and `annotations` arguments).
 - `extra` cannot set `spec`, `data`, or `stringData` when the corresponding top-level argument is also non-empty.
+
+### `accept`
+
+`accept` marks scorecard findings on a resource as expected. Use it when the package cannot fix the underlying cause, such as when the upstream software serves no health endpoint. `scope.mkResource`, `scope.mkClusterResource`, `scope.mkCR`, and all workload builders accept this argument.
+
+```nix
+controller = scope.mkDeployment {
+  name = "controller";
+  accept = [
+    {
+      rule = "reliability.hasProbes";
+      container = "exporter";
+      reason = "exporter 0.9 serves /metrics only and has no health endpoint.";
+    }
+  ];
+  spec = { /* ... */ };
+};
+```
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `rule` | string | yes | Scorecard rule name printed by `kix check`, such as `reliability.hasProbes`. |
+| `container` | string | no | Container name to match. When omitted, the entry covers all containers in the resource, including containers added in later versions. |
+| `reason` | string | yes | Non-empty explanation of why the finding cannot be fixed. For an upstream package, state the upstream behavior and version. |
+
+- Accepted findings produce no warnings. `kix check` summarizes their count by default and lists each finding with `-v` (see [Accepted findings](/docs/reference/scorecard-and-rules/#accepted-findings)).
+- `accept` is omitted from the rendered manifest and does not change the resource's identity hash.
+- Evaluation fails if an entry omits `reason` (or sets a whitespace-only `reason`), repeats the same `rule` and `container` on one resource, or names an unknown or disallowed rule (see [Rules a package can accept](/docs/reference/scorecard-and-rules/#rules-a-package-can-accept)).
+- If an entry matches no finding, Kix reports `scorecard.unusedAcceptance`. When a finding depends on package `config`, guard the `accept` entry with the same condition (for example, `lib.optionals`).
+- For rules whose findings depend on cluster settings (such as `reliability.boundedResources` when `cluster.defaultLimits.cpu = "none"`), write `accept` for the default cluster settings. Kix skips `scorecard.unusedAcceptance` when cluster settings remove those findings (see [Unused acceptances](/docs/reference/scorecard-and-rules/#unused-acceptances)).
+- For a `package`-level rule (such as `architecture.consistentPortNames`), place the `accept` entry on any resource in the package to cover all findings from that rule in the instance.
+- A `scorecard.exceptions` entry that sets `level` overrides `accept`, and a cluster can ignore `accept` for a rule across the cluster with `scorecard.levels."<rule>".honorPackageAcceptances = false` (see [Cluster settings on accepted findings](/docs/reference/scorecard-and-rules/#cluster-settings-on-accepted-findings)).
 
 ### `ownership.cede`, `factBehavior`, and custom resource `readiness`
 
@@ -104,6 +142,8 @@ Kix provides five workload builders on `scope`:
 | `scope.mkCronJob` | `batch/v1` `CronJob` | Yes (`"none"`, `"pod"`, `"node"`) |
 
 Builders that support `availability.max` also accept `availability.reason` to explain why the workload cannot run at a higher level. Kix includes `reason` when it caps the workload's availability or rejects multiple replicas under `max = "none"` (see [`meta.availability`](/docs/reference/package-anatomy/#metaavailability)).
+
+If `spec.jobTemplate.spec.template.metadata.labels` is unset, `scope.mkCronJob` defaults it to `scope.selectorLabels`. If you set pod template labels, Kix keeps them as written without merging `scope.selectorLabels`, so the instance's Services and PodDisruptionBudgets match the CronJob's pods only when your labels match their selectors. Kix also merges those pod template labels onto the `CronJob`'s own `metadata.labels`.
 
 Use `scope.mkOptional cond resource` (or `if cond then ... else null`) when a workload or resource is enabled conditionally.
 
@@ -158,7 +198,7 @@ When you call a workload builder, Kix performs the following steps before sealin
 | `checkContainerResources` | All five | When a container sets both `requests` and `limits` for `cpu` or `memory`, both quantities must fit in a 64-bit integer and `limits` must be `>= requests`. |
 | `checkDuplicateNames` | All five | Container names (across `containers` and `initContainers`), volume names, named ports within a container, and environment variable names within a container must not contain duplicates. |
 | `checkFieldRefs` | All five | Downward API `env[].valueFrom.fieldRef.fieldPath` values must be in the supported Kubernetes pod field path set (`metadata.name`, `metadata.namespace`, `metadata.uid`, `metadata.labels`, `metadata.annotations`, `metadata.labels['<key>']`, `metadata.annotations['<key>']`, `spec.nodeName`, `spec.serviceAccountName`, `status.hostIP`, `status.hostIPs`, `status.podIP`, `status.podIPs`). |
-| `checkPrivileged` | All five | Pods using `hostNetwork = true`, `hostPID = true`, a `hostPath` volume, or `securityContext.privileged = true` are checked against `cluster.capabilities.privilegedContainers` (rejected when `false`, warned when `null`). |
+| `checkPrivileged` | All five | Pods using `hostNetwork = true`, `hostPID = true`, `hostIPC = true`, a `hostPath` volume, or `securityContext.privileged = true` are checked against `cluster.capabilities.privilegedContainers` (rejected when `false`, warned when `null`). |
 | `checkDaemonSet` | `mkDaemonSet` | Checks `cluster.capabilities.daemonSets` (rejected when `false`, warned when `null`). |
 | `checkSpreadFeasible` | `mkDeployment`, `mkStatefulSet`, `mkDaemonSet` | Multi-replica workloads (`spec.replicas > 1`) with required pod anti-affinity or a `DoNotSchedule` topology spread constraint are checked against `cluster.capabilities.multiNode` (rejected when `false`, warned when `null`). |
 
@@ -263,7 +303,7 @@ Every package receives a `scope` configured for its target `instances.<name>.nam
 | `scope.namespaces` | attrset of resources | Map of all `v1/Namespace` resources in the cluster (keyed by namespace name). |
 | `scope.forNamespace` | `string -> scope` | Returns a child `scope` targeting the given namespace name. Resources built with the child scope automatically depend on its `v1/Namespace` resource. |
 | `scope.forService` | `dep -> scope` | Returns a child `scope` targeting the namespace of an upstream dependency `dep` (reads `dep._meta.namespaceName`, throwing an error if missing). Used when creating resources like `RoleBinding` or `Certificate` that must live in a provider's namespace. |
-| `scope.requireMetricsApi` | `string -> [ warning ]` | Checks that the cluster serves the Kubernetes Metrics API (`metrics.k8s.io`) for `subject` (the feature or option named in the message). Include the returned list in the package's `warnings` function, for example `warnings = { config, ... }: lib.optionals config.autoscaling.enabled (scope.requireMetricsApi "autoscaling.enabled");`. Returns `[ ]` when a package or `cluster.roles.metricsApi.binding` provides `metricsApi`, returns a warning when `cluster.roles.metricsApi.binding` is unset and no package provides `metricsApi`, and stops evaluation when `binding` is `"absent"`. `scope.mkResource` runs this check automatically for `HorizontalPodAutoscaler` resources. |
+| `scope.requireMetricsApi` | `string -> [ warning ]` | Checks that the cluster serves the Kubernetes Metrics API (`metrics.k8s.io`) for `subject` (the feature or option named in the message). Include the returned list in the package's `warnings` function, for example `warnings = { config, ... }: lib.optionals config.autoscaling.enabled (scope.requireMetricsApi "autoscaling.enabled");`. Returns `[ ]` when a package or `cluster.roles.metricsApi.binding` provides `metricsApi`, returns a warning when `cluster.roles.metricsApi.binding` is unset and no package provides `metricsApi`, and stops evaluation when `binding` is `"absent"`. `scope.mkResource` and `scope.mkCR` run this check automatically for `HorizontalPodAutoscaler` resources and for KEDA `ScaledObject` resources with a `cpu` or `memory` trigger. |
 | `scope.augmentEdge` | `[ resources ] -> string -> string` | Attaches the ordering and endpoint-fact string context of the `passengers` resource list to the given string value. |
 | `scope.augmentAllEdges` | `[ resources ] -> attrset -> attrset` | Applies `scope.augmentEdge passengers` to every string attribute in `outAttrs` (leaving non-string attributes unchanged). |
 | `scope.forwardEdges` | `dep -> [ resources ] -> attrset` | Re-exports `dep.out` with `passengers`' string context attached to every string value, and merges in any `ServiceRef` markers from `dep.raw`. |

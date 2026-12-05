@@ -401,6 +401,9 @@ fn immutable_field_messages_detected() {
         "Service \"x\" is invalid: spec.clusterIP: Invalid value: \"10.0.0.1\": field is immutable"
     ));
     assert!(is_immutable_field_message(
+        "Service \"x\" is invalid: spec.clusterIP: Invalid value: \"None\": may not change once set"
+    ));
+    assert!(is_immutable_field_message(
         "StatefulSet.apps \"x\" is invalid: spec: Forbidden: updates to statefulset spec for fields other than 'replicas', 'ordinals'"
     ));
     assert!(!is_immutable_field_message(

@@ -213,6 +213,12 @@ impl JsonObserver {
         );
     }
 
+    /// Print the summary line of a deploy whose prompt the user declined.
+    pub fn declined(&self) {
+        let elapsed_ms = self.started_at.elapsed().as_millis() as u64;
+        println!("{}", json_line(&Line::declined(elapsed_ms)));
+    }
+
     /// Print the final summary line for the deploy run, with the objects
     /// of kinds that left the build that the prune left on the cluster.
     /// `only` is the instances a deploy with `--only` applied.
@@ -752,6 +758,22 @@ mod tests {
         ));
         let ran: serde_json::Value = serde_json::from_str(&ran).unwrap();
         assert_eq!(ran["nothing_to_apply"], false);
+    }
+
+    /// A declined deploy ends its log with a summary line that says so, and
+    /// other summary lines leave the field out.
+    #[test]
+    fn a_declined_deploy_ends_with_a_summary() {
+        let value: serde_json::Value =
+            serde_json::from_str(&json_line(&Line::declined(3))).unwrap();
+        assert_eq!(value["type"], "summary");
+        assert_eq!(value["declined"], true);
+        assert_eq!(value["succeeded"], true);
+        assert_eq!(value["nothing_to_apply"], false);
+        assert_eq!(value["created"], 0);
+        let other: serde_json::Value =
+            serde_json::from_str(&json_line(&Line::nothing_to_apply(1, 3))).unwrap();
+        assert!(other.get("declined").is_none());
     }
 
     /// The summary names the objects a prune left behind, and leaves the

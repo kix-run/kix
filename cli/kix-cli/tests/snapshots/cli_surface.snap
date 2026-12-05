@@ -56,6 +56,7 @@ kix plan --flake <value>
 kix plan --override-input <value>
 kix check
 kix check <cluster> required
+kix check --fail-on <value> [info|warning|error]
 kix check --output -o <value> [text|json|yaml|sarif]
 kix check --verbose -v
 kix check --quiet -q

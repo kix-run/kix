@@ -1132,11 +1132,12 @@ pub(super) fn is_stored_version_message(msg: &str) -> bool {
 /// immutable spec fields. Kept as a substring match because the error bodies
 /// are free-form and vary per kind (Job uses "field is immutable", StatefulSet
 /// "updates to statefulset spec for fields other than", Service "field is
-/// immutable", etc).
+/// immutable" or "may not change once set" for `spec.clusterIP`, etc).
 pub(super) fn is_immutable_field_message(msg: &str) -> bool {
     msg.contains("field is immutable")
         || msg.contains("may not be changed")
         || msg.contains("cannot be changed")
+        || msg.contains("may not change once set")
         || msg.contains("updates to statefulset spec for fields other than")
         || msg.contains("updates to daemonset spec for fields other than")
 }

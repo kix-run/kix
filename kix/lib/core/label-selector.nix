@@ -58,10 +58,6 @@ let
       !has;
 in
 {
-  # The change record for the checks that started to read `matchExpressions`.
-  # Their refusals print it.
-  recordId = "K1895";
-
   # Return true when `labels` satisfies `selector`. An empty selector matches
   # every label set, as in Kubernetes. Callers that treat an empty selector as
   # selecting nothing check `isEmpty` first.

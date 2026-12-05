@@ -12,7 +12,7 @@ use kix::cluster::apply::ApplyError;
 use kix::cluster::binding::Connection;
 use kix::cluster::drift::{self, DriftReport, DriftVerdict};
 use kix::cluster::field_manager::FieldManager;
-use kix::cluster::migrate::{Instances, MigrationPair, detect_migration_pairs};
+use kix::cluster::migrate::{DataHeld, Instances, MigrationPair, detect_migration_pairs};
 use kix::cluster::owned_view::{self, Observed};
 use kix::cluster::revision::AppliedHashes;
 use kix::cluster::scheduler::PrunePolicy;
@@ -437,6 +437,9 @@ fn diff_graphs(old: &StoreGraph, new: &StoreGraph, side: &OldSide, detail: Detai
                         let mut entry = super::plan::prune_entry(rid, PrunePolicy::WarnOnly, None);
                         entry.left_behind = live.left_behind.get(rid).cloned();
                         entry.import_marker = live.markers.contains(rid);
+                        entry.set_data_held(
+                            live.holding_data.get(rid).copied().unwrap_or(DataHeld::No),
+                        );
                         entry
                     })
                     .collect(),
@@ -555,6 +558,10 @@ struct LiveSide {
     /// the objects of that kind a `kix deploy --prune` would leave on the
     /// cluster.
     left_behind: HashMap<ResourceId, kix::plan::document::LeftBehind>,
+    /// The orphans that hold data or may hold data, judged by their live
+    /// objects before [`LiveSide::set_aside_left_earlier`] takes some of
+    /// them out of `manifests`.
+    holding_data: HashMap<ResourceId, DataHeld>,
 }
 
 impl LiveSide {
@@ -562,7 +569,7 @@ impl LiveSide {
     /// in the deployed build either. An earlier deploy left those on the
     /// cluster, so the build does not remove them, and `kix plan` lists
     /// them only as orphans. Without the deployed record's package index,
-    /// every orphan stays in `manifests`.
+    /// every orphan except the import markers stays in `manifests`.
     fn set_aside_left_earlier(&mut self, new: &StoreGraph, deployed: Option<&RecordPackageIndex>) {
         // A build does not make its import markers, so a marker an older Kix
         // applied left the build, as a deploy finds.
@@ -578,7 +585,13 @@ impl LiveSide {
             .collect();
         self.orphans.sort();
         self.markers = kix::plan::import_markers(&[&self.manifests], &self.orphans);
+        self.holding_data = kix::cluster::migrate::holding_data(&self.orphans, &self.manifests);
         let Some(deployed) = deployed else {
+            // No build makes an import marker, so a marker on the cluster is
+            // an orphan that belongs to no package. The orphan list names it.
+            let markers = &self.markers;
+            self.manifests
+                .retain(|m| !markers.contains(&ResourceId::from_value(m)));
             return;
         };
         let named: HashSet<ResourceId> = deployed
@@ -801,6 +814,7 @@ fn live_side(read: LiveRead, new_graph: &StoreGraph) -> LiveSide {
         markers: HashSet::new(),
         connection,
         left_behind: HashMap::new(),
+        holding_data: HashMap::new(),
     }
 }
 
@@ -886,9 +900,19 @@ fn text_output(result: &DiffResult) -> String {
     }
 
     if !result.orphans.is_empty() {
+        let holding_data: HashMap<ResourceId, DataHeld> = result
+            .orphans
+            .iter()
+            .filter_map(|rid| {
+                let id = rid.display_id();
+                let entry = result.doc.prune.items().iter().find(|p| p.resource == id)?;
+                entry.holds_data.then(|| (rid.clone(), entry.data_held()))
+            })
+            .collect();
         out.push_str(&plan::render_plan_orphans(
             &result.orphans,
             &result.markers,
+            &holding_data,
             &plan::kept_orphans_fate(&result.doc.cluster),
             PrunePolicy::WarnOnly,
             result.list_markers,
@@ -1074,6 +1098,7 @@ mod tests {
             markers: HashSet::new(),
             connection: Some(Connection::InCluster),
             left_behind: HashMap::new(),
+            holding_data: HashMap::new(),
         }));
         let result = diff_graphs(&old, &new, &side, Detail::Plain);
 
@@ -1150,6 +1175,7 @@ mod tests {
             markers: HashSet::new(),
             connection: Some(Connection::InCluster),
             left_behind: HashMap::new(),
+            holding_data: HashMap::new(),
         };
         live.set_aside_left_earlier(&new, Some(&deployed));
         let names = |ids: &[ResourceId]| ids.iter().map(|r| r.name.clone()).collect::<Vec<_>>();
@@ -1164,6 +1190,60 @@ mod tests {
         assert!(!result.has_diff(), "{}", result.doc.to_json());
         let prune: Vec<_> = result.doc.prune.items().iter().map(|p| p.fate).collect();
         assert_eq!(prune, [PruneFate::KeptWarnOnly, PruneFate::KeptWarnOnly]);
+    }
+
+    /// A PVC the deployed build has and one an earlier deploy left both
+    /// hold data, and both are marked, in text and in JSON.
+    #[test]
+    fn a_live_diff_marks_every_orphan_that_holds_data() {
+        use kix::eval::package_index::FORMAT;
+        let pvc = |name: &str, hash: &str| {
+            json!({
+                "apiVersion": "v1", "kind": "PersistentVolumeClaim",
+                "metadata": {"name": name, "namespace": "app",
+                             "annotations": {keys::IDENTITY_HASH: hash,
+                                             keys::HOLDS_DATA: "true"}},
+                "spec": {"resources": {"requests": {"storage": "1Gi"}}},
+            })
+        };
+        let new = StoreGraph::empty("c");
+        let deployed = RecordPackageIndex {
+            format: FORMAT,
+            packages: Default::default(),
+            cluster_level: vec!["r".repeat(32)],
+            names: Default::default(),
+            groups: None,
+            imports: Default::default(),
+        };
+        let mut live = live_of(vec![
+            pvc("removed", &"r".repeat(32)),
+            pvc("left-earlier", &"l".repeat(32)),
+        ]);
+        live.set_aside_left_earlier(&new, Some(&deployed));
+        let compared: Vec<_> = live.manifests.iter().map(ResourceId::from_value).collect();
+        assert_eq!(compared.len(), 1, "{compared:?}");
+        let old = StoreGraph::synthesize(&live.manifests, &new);
+        let result = diff_graphs(&old, &new, &OldSide::Live(Box::new(live)), Detail::Plain);
+        let marked: Vec<_> = result
+            .doc
+            .prune
+            .items()
+            .iter()
+            .map(|p| (p.resource.as_str(), p.holds_data))
+            .collect();
+        assert_eq!(
+            marked,
+            [
+                ("PersistentVolumeClaim/left-earlier@app", true),
+                ("PersistentVolumeClaim/removed@app", true)
+            ]
+        );
+        let text = text_output(&result);
+        assert!(text.contains("(2 hold data)"), "{text}");
+        assert!(
+            text.contains("PersistentVolumeClaim/left-earlier@app  (holds data)"),
+            "{text}"
+        );
     }
 
     /// An import marker an older Kix applied is an orphan. The plan
@@ -1198,6 +1278,7 @@ mod tests {
             markers: HashSet::new(),
             connection: Some(Connection::InCluster),
             left_behind: HashMap::new(),
+            holding_data: HashMap::new(),
         };
         live.set_aside_left_earlier(&new, None);
         let old = StoreGraph::synthesize(&live.manifests, &new);
@@ -1224,6 +1305,7 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("PackageInstance"), "{text}");
+        assert!(!text.contains("secret-ref-db"), "{text}");
     }
 
     /// Return a build of cluster `c` with a Namespace at cluster level and a
@@ -1798,6 +1880,7 @@ mod tests {
             markers: HashSet::new(),
             connection: Some(Connection::InCluster),
             left_behind: HashMap::new(),
+            holding_data: HashMap::new(),
         }
     }
 

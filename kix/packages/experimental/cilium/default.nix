@@ -137,7 +137,7 @@ in
     # network with a privileged mount. Declared here rather than
     # downgraded per namespace in every cluster that installs cilium:
     # the grant is scoped to this package and listed by
-    # `architecture.unsafeGrants` in every build. `meta` is static, so the
+    # `architecture.noUnsafeGrants` in every build. `meta` is static, so the
     # grant is listed in every delivery, although only the chart delivery
     # renders pods.
     unsafe = [
@@ -423,10 +423,41 @@ in
         else
           null;
 
+      # Return whether the agent and the operator, which both name a port
+      # "health", are the only chart workloads that share a port name. The
+      # chart also names a port "prometheus" on the agent, the operator, and
+      # Hubble Relay, "grpc" on Hubble Relay and Hubble UI, and "http" and
+      # "grpc" on the SPIRE agent and server. The `or` values are the chart's
+      # defaults.
+      onlyHealthPortClashes =
+        let
+          hubble = values.hubble or { };
+          prometheusPorts = [
+            (values.prometheus.enabled or false)
+            (values.operator.prometheus.enabled or true)
+            ((hubble.relay.enabled or false) && (hubble.relay.prometheus.enabled or false))
+          ];
+        in
+        (values.operator.enabled or true)
+        && lib.count lib.id prometheusPorts < 2
+        && !((hubble.relay.enabled or false) && (hubble.ui.enabled or false))
+        && !(values.authentication.mutual.spire.enabled or false);
+
       resources = scope.helm.importChart {
         inherit chart scope values;
         releaseName = "cilium";
         includeCrds = true;
+        # The rule compares the port names of the whole instance, so one
+        # entry on the agent covers every clash in it. The entry applies only
+        # while "health" is the one name the chart uses twice.
+        accept = lib.optionalAttrs onlyHealthPortClashes {
+          "DaemonSet/cilium" = [
+            {
+              rule = "architecture.consistentPortNames";
+              reason = "The Cilium 1.20.5 Helm chart names both the agent's health port and the operator's port 9234 \"health\", with no chart value to rename either.";
+            }
+          ];
+        };
       };
 
       # The chart installs Cilium's CRDs at runtime (the agent's

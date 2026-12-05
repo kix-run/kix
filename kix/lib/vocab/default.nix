@@ -62,16 +62,7 @@ compose
   contracts = import ../../contracts { inherit lib; };
   # Stop evaluation with an error for a person to fix (`core/error.nix`).
   inherit (errors) fail;
-  options = compose.options // {
-    oidc = errors.fail {
-      id = "K0106";
-      message = "kix.options.oidc moved to kix.contracts.oidc.options.";
-    };
-    mail = errors.fail {
-      id = "K0106";
-      message = "kix.options.mail moved to kix.contracts.smtp.options.";
-    };
-  };
+  inherit (compose) options;
   # The version of this Kix library, such as "0.10.0-rc.8", or null. A
   # package shared by clusters on different Kix versions branches on it.
   version = import ../library-version.nix;
@@ -95,32 +86,56 @@ compose
       spreadConstraints
       ;
   };
-  # Resolve the effective severity of a scorecard rule for this cluster and
-  # namespace, or return null when the scorecard or rule is disabled. Packages
-  # use this to replace generic scorecard findings with option-specific advice.
+  # Return the level at which this cluster reports a finding of a scorecard
+  # rule, or null when it reports none: the scorecard or the rule is off, or
+  # an entry of `scorecard.exceptions` accepts the finding. Packages use this
+  # to replace generic scorecard findings with option-specific advice.
+  # `instanceName`, `object` ("<Kind>/<name>"), and `container` say where the
+  # finding would be, so that an entry of `scorecard.exceptions` for that
+  # place counts.
+  # A name that an earlier release used for a rule stops evaluation, because
+  # null for it would read as a disabled rule.
   scorecard.effectiveSeverity =
     {
       clusterConfig,
       rule,
       namespaceName,
       owner ? null,
+      instanceName ? null,
+      object ? null,
+      container ? null,
     }:
     let
       sc = clusterConfig.scorecard or { };
       path = lib.splitString "." rule;
       ruleDef = lib.attrByPath path null (sc.rules or { });
     in
-    if !(sc.enable or false) || ruleDef == null then
+    if errors.registry.renamed ? ${rule} then
+      errors.fail {
+        id = "K7580";
+        message = "`kix.scorecard.effectiveSeverity` received `rule = \"${rule}\"`, which is now `${
+          errors.registry.renamed.${rule}
+        }`. Kix stopped the build.";
+        fix = "Set `rule = \"${
+          errors.registry.renamed.${rule}
+        }\";` in the `kix.scorecard.effectiveSeverity` call.";
+      }
+    else if !(sc.enable or false) || ruleDef == null then
       null
     else
-      scorecard.resolveEffectiveSeverity {
-        ruleName = rule;
-        rule = ruleDef;
-        ruleDefaults = sc.ruleDefaults or { };
-        ruleOverrides = sc.ruleOverrides or { };
-        maxSeverity = sc.maxSeverity or "error";
-        inherit namespaceName owner;
-      };
+      let
+        resolved = scorecard.resolve {
+          settings = sc;
+          ruleName = rule;
+          rule = ruleDef;
+          target = {
+            namespace = namespaceName;
+            inherit owner object container;
+            instance = if instanceName == null then null else "${namespaceName}/${instanceName}";
+          };
+        };
+      in
+      if resolved.accepted != null then null else resolved.severity;
   # Build the usage a CRD's `usesAtLeast` returns: one pod's usage from its
   # containers, a usage times a count, and the sum of several usages
   # (`vocab/quota-use.nix`).

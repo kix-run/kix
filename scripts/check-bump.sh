@@ -140,10 +140,14 @@ system=$("${nix[@]}" eval --impure --raw --expr builtins.currentSystem)
 run "library tests" "${nix[@]}" build ".#checks.$system.kix-lib-tests" --no-link
 
 # List the places that still name the old version. Each needs a decision,
-# so the list does not fail the check. Lock files and vendored CRDs name
-# versions of other software, and the CLI's snapshots hold no package.
-left=$(git grep -nF "$old" HEAD -- . "${history[@]}" \
-  ':!*.lock' ':!*/crds/*' ':!*.snap' | sed 's/^HEAD://' | cut -c1-160)
+# so the list does not fail the check. A digit or dot before the version, or
+# a digit after it, means a longer version, so 0.8.1 finds v0.8.1 and :0.8.1
+# but not 10.8.1 or 0.8.10. Lock files and vendored CRDs name versions of
+# other software. The CLI's sources and snapshots, and the CLAUDE*.md guides,
+# name versions of Kix and sample versions, never a package's pin.
+old_re=$(printf '%s' "$old" | sed 's/[][\\.*^$+?(){}|/]/\\&/g')
+left=$(git grep -nP "(?<![0-9.])${old_re}(?![0-9])" HEAD -- . "${history[@]}" \
+  ':!*.lock' ':!*/crds/*' ':!*.snap' ':!cli' ':!CLAUDE*.md' | sed 's/^HEAD://' | cut -c1-160)
 if [ -n "$left" ]; then
   say review "'$old' still appears in $(wc -l <<<"$left") place(s). Update each one, or say why it stays:"
   head -25 <<<"$left" | sed 's/^/         /'

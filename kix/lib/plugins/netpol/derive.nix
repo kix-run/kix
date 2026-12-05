@@ -461,13 +461,15 @@ in
 
       warnings =
         map (w: {
+          rule = "library.hostNetworkUnfiltered";
           object = { inherit (w) kind name; };
           message = "${w.kind}/${w.name} uses hostNetwork, so network policy does not filter its traffic.";
           fix = "Restrict access to its ports on the node's host network.";
         }) hostNetworkWorkloads
-        ++
-          lib.optional (packageMeta.isHelm or false)
-            "Kix may not detect every connection between workloads in this Helm chart. Review the generated network policies and add any missing rules";
+        ++ lib.optional (packageMeta.isHelm or false) {
+          rule = "library.helmConnectionsUnverified";
+          message = "Kix may not detect every connection between workloads in this Helm chart. Review the generated network policies and add any missing rules";
+        };
 
     in
     {

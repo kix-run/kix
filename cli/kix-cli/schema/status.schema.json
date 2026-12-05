@@ -353,7 +353,7 @@
       "oneOf": [
         {
           "const": "index",
-          "description": "The deploy record's package index.",
+          "description": "The deploy record's revisions, or the package index that an older\nKix stored on the record.",
           "type": "string"
         },
         {

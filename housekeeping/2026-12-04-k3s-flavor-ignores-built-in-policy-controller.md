@@ -1,0 +1,3 @@
+# 2026-12-04 · `kix/lib/flavors/k3s.nix` · The k3s flavor does not use the policy controller that stock k3s runs, so `networkPolicy.enable = true` needs Cilium.
+
+Stock k3s enforces standard NetworkPolicy with its embedded kube-router controller, and Kix can write standard NetworkPolicy, as the `gke` flavor does through `platform-network-policy.nix`. The `k3s` flavor declares no `network-policy-enforcer`, so a stock k3s cluster with `networkPolicy.enable = true` fails until a Cilium instance claims the role. Declaring kube-router as a shadowable enforcer needs a check of what it enforces (egress, `ipBlock`, named ports) against what the standard plugin writes.

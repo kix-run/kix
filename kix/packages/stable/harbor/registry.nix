@@ -243,9 +243,10 @@ in
     {
       name = "${name}-registry";
       labels = componentSelector "registry";
-      # The filesystem driver keeps blobs and upload state on the one
-      # storage claim, which a second pod would have to share.
-      availability.max = "none";
+      availability = {
+        max = "none";
+        reason = "This package stores Harbor registry blobs and upload state on a single PersistentVolumeClaim (`storage`) using the filesystem driver, so pods across nodes cannot share storage.";
+      };
       spec = {
         replicas = 1;
         revisionHistoryLimit = 5;

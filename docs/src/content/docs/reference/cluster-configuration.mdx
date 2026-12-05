@@ -30,7 +30,7 @@ kix.buildCluster {
       availablePackages = packages;
       autoNamespace = "platform";
       networkPolicy.enable = true;
-      scorecard.maxSeverity = "error";
+      scorecard.maxDefaultLevel = "error";
     }
   ];
 }
@@ -54,7 +54,7 @@ kix.buildCluster {
 | [`cluster.network`](#cluster-network) | submodule | `{ }` | Pod CIDR, Service CIDR, and upstream DNS resolvers. |
 | [`cluster.containerd`](#cluster-capabilities-and-nodes) | submodule | standard containerd paths | Node containerd socket, registry config path, content store path, and layer retention setting. |
 | [`cluster.maintenance`](#cluster-capabilities-and-nodes) | submodule | `{ enable = false; ... }` | Maintenance window marker exposed on `cluster.out.maintenance`. |
-| [`cluster.secrets.accept`](#cluster-capabilities-and-nodes) | `nullOr (listOf enum)` | `null` | Secret value sources permitted by the `security.secretSource` scorecard rule. |
+| [`cluster.secrets.accept`](#cluster-capabilities-and-nodes) | `nullOr (listOf enum)` | `null` | Secret value sources permitted by the `security.secretSourceAccepted` scorecard rule. |
 | [`cluster.roles`](#cluster-roles) | `attrsOf submodule` | `{ }` (or flavor default) | How the environment claims infrastructure roles such as `cni`, `dns`, and `storageClasses`. |
 | [`cluster.factBehavior`](#cluster-factbehavior) | `attrsOf anything` | `{ }` | Per-kind override for whether custom resources conduct or terminate Service endpoint facts. |
 | [`namespaces`](#namespaces) | `attrsOf submodule` | `{ }` | Per-namespace labels, annotations, ResourceQuotas, NetworkPolicies, and Pod Security levels. |
@@ -230,7 +230,7 @@ A `_cluster` instance and an instance in the record namespace cannot share a nam
 | `cluster.maintenance.enable` | `bool` | `false` | Marks the cluster as being in a maintenance window via `cluster.out.maintenance`. |
 | `cluster.maintenance.reason` | `nullOr str` | `null` | Human-readable explanation for the maintenance window. |
 | `cluster.maintenance.until` | `nullOr str` | `null` | Informational ISO 8601 timestamp when the maintenance window ends. |
-| `cluster.secrets.accept` | `nullOr (listOf ("inline" \| "sops" \| "external" \| "controller" \| "configuration"))` | `null` | Restricts which Secret value sources are allowed in the cluster. When non-null, [`security.secretSource`](/docs/reference/scorecard-and-rules/#built-in-security-rules) reports any Secret key whose source is not in this list. |
+| `cluster.secrets.accept` | `nullOr (listOf ("inline" \| "sops" \| "external" \| "controller" \| "configuration"))` | `null` | Restricts which Secret value sources are allowed in the cluster. When non-null, [`security.secretSourceAccepted`](/docs/reference/scorecard-and-rules/#built-in-security-rules) reports any Secret key whose source is not in this list. |
 
 ## Cluster network
 
@@ -284,7 +284,7 @@ Role names come from the closed registry in `kix/lib/eval/roles.nix`. Every role
 | `dns` | `fqdn` | `coredns` | Workloads with cross-instance Service dependencies are ordered after the active DNS provider. |
 | `storageClasses` | `storageClassName` | `storage-classes` | Default StorageClass provider for PVCs and StatefulSets. |
 | `loadBalancer` | none | none (environment role) | Checked by `scope.mkResource` on `Service` objects with `type: LoadBalancer` (unless `loadBalancerClass` comes from `kix.providedLoadBalancerClass`). |
-| `metricsApi` | none | `metrics-server` | Checked on `HorizontalPodAutoscaler` resources reading `metrics.k8s.io` and packages calling `scope.requireMetricsApi`. |
+| `metricsApi` | none | `metrics-server` | Checked on `HorizontalPodAutoscaler` resources reading `metrics.k8s.io`, KEDA `ScaledObject` resources with a `cpu` or `memory` trigger, and packages calling `scope.requireMetricsApi`. |
 | `registryMirror` | none | `spegel` | Prevents running a second node-local OCI mirror when `embedded-registry` is enabled on k3s or RKE2 (`exclusive`). |
 | `gatewayApi` | `crds` (`GatewayClass`, `Gateway`, `HTTPRoute`, and the other standard Gateway API kinds) | `gateway-api` | Provides Gateway API CRD handles to packages such as `envoy-gateway-controller`, `envoy-gateway`, and `traefik`. |
 | `snapshotController` | `crds` (`VolumeSnapshot`, `VolumeSnapshotClass`, `VolumeSnapshotContent`) | `snapshot-controller` | Provides volume snapshot CRD handles to storage drivers and backup packages. |
@@ -479,7 +479,7 @@ Standard `NetworkPolicy` has no built-in selectors for cluster nodes, the Kubern
 | `all-pods` intent | `namespaceSelector: {}` and `podSelector: {}` | Exact: matches pods in all namespaces (Cilium maps `all-pods` to its `cluster` entity, which also includes nodes and the API server) | Exact: matches pods in all namespaces |
 | Every egress policy | `policyTypes` includes `Egress` | Exact | Wider (`pod-start-egress-open`): in VPC CNI standard mode, new pods can send outbound traffic for about one second before egress rules take effect |
 
-When a generated `NetworkPolicy` allows broader traffic than intended, Kix lists the reason codes in its `kix.run/network-policy-widened` annotation. During `kix check`, the `security.networkPolicyWidened` scorecard rule reports reasons fixable in `cluster.network` (such as an unset `cluster.network.serviceCidr` on EKS or `cluster.network.nodeCidrs` on GKE) as warnings, and reports platform limits as `info` findings (`kix check -v`). Raising `security.networkPolicyWidened` to `"error"` (with `scorecard.maxSeverity = "error"`) fails the build only on reasons fixable in `cluster.network`.
+When a generated `NetworkPolicy` allows broader traffic than intended, Kix lists the reason codes in its `kix.run/network-policy-widened` annotation. During `kix check`, the `security.noWidenedNetworkPolicy` scorecard rule reports reasons fixable in `cluster.network` (such as an unset `cluster.network.serviceCidr` on EKS or `cluster.network.nodeCidrs` on GKE) as warnings, and reports platform limits as `info` findings (`kix check -v`). Raising `security.noWidenedNetworkPolicy` to `"error"` in `scorecard.levels` fails the build only on reasons fixable in `cluster.network`.
 
 Kix does not verify `cluster.network.apiServer.cidrs` against the live cluster during `kix build`, `kix check`, `kix plan`, or `kix deploy`, so a stale IP deploys without error and blocks API server calls once pods restart. Update `cluster.network.apiServer.cidrs` whenever you rotate a control plane IP.
 
@@ -510,11 +510,16 @@ See [Network policy](/docs/concepts/network-policy/) for how Kix discovers traff
 ```nix
 scorecard = {
   enable = true;
-  maxSeverity = "error";
-  ruleOverrides = {
-    byRule."reliability.hasProbes".severity = "error";
-    byNamespace."sandbox-*"."security.*".severity = "warning";
-  };
+  maxDefaultLevel = "error";
+  levels."reliability.hasProbes" = "error";
+  exceptions = [
+    {
+      rule = "security.*";
+      namespace = "sandbox-*";
+      level = "warning";
+      reason = "Sandbox namespaces run unreviewed images.";
+    }
+  ];
   knownAnnotationDomains = [ "prometheus.io" ];
 };
 ```
@@ -523,11 +528,12 @@ scorecard = {
 | --- | --- | --- | --- |
 | `scorecard.enable` | `bool` | `true` | Run the scorecard during cluster evaluation. |
 | `scorecard.rules` | `attrsOf anything` | `kix.rules` | Nested attribute set of active rules (`{ <category>.<ruleName> = rule; }`). Assigning this replaces the default rule set unless you merge `kix.rules`. |
-| `scorecard.maxSeverity` | `"info" \| "warning" \| "error"` | `"warning"` | Caps the effective severity of every finding. Under the default `"warning"` cap, `"error"` rules are reported as warnings and do not fail the build; set `"error"` to fail evaluation on error-severity findings. |
+| `scorecard.maxDefaultLevel` | `"info" \| "warning" \| "error"` | `"warning"` | Caps the built-in level of every scorecard rule and library warning. Under the default `"warning"` cap, built-in `"error"` rules are reported as warnings without failing the build; set `"error"` to fail evaluation on them. Levels set in `levels` or `exceptions` apply directly and are not capped. Setting `"info"` also lowers library warnings to `info`, hiding them from `kix build`, `kix plan`, `kix diff`, and `kix deploy` while listing them in `kix check -v`. |
 | `scorecard.ruleDefaults` | `attrsOf anything` | `{ }` | Fallback rule settings (`{ severity = "warning" \| "error" \| "info"; }`) for rules that omit `severity`. |
-| `scorecard.ruleOverrides` | `attrsOf anything` | `{ }` | Scoped overrides under `byRule`, `byOwner`, and `byNamespace`. |
-| `scorecard.knownAnnotationDomains` | `listOf str` | `[ ]` | External annotation domains exempted from the `architecture.annotationDomainOwnership` rule. The `eks`, `gke`, `gke-autopilot`, and `aks` flavors already declare their cloud identity domains (`eks.amazonaws.com`, `iam.gke.io`, and `azure.workload.identity`), so you do not need to list them here. |
+| `scorecard.levels` | `attrsOf (level or set)` | `{ }` | Cluster-wide levels for scorecard rules and library warnings, keyed by exact name (no `*` wildcards): `"off"`, `"info"`, `"warning"`, `"error"`, or a set with `level`, `reason`, and `honorPackageAcceptances`. See [Levels and exceptions](/docs/reference/scorecard-and-rules/#levels-and-exceptions). |
+| `scorecard.exceptions` | `listOf set` | `[ ]` | Scoped level overrides and acceptances. Each entry sets `rule`, at least one target (`owner`, `namespace`, `instance`, `object`, or `container`), and either `level` (`"info"`, `"warning"`, or `"error"`) or `accept = true`. |
+| `scorecard.knownAnnotationDomains` | `listOf str` | `[ ]` | External annotation domains exempted from the `architecture.annotationOwnerIsDependency` rule. The `eks`, `gke`, `gke-autopilot`, and `aks` flavors already declare their cloud identity domains (`eks.amazonaws.com`, `iam.gke.io`, and `azure.workload.identity`), so you do not need to list them here. |
 
 :::note[Reference]
-See [Scorecard and rules](/docs/reference/scorecard-and-rules/) for the complete rule schema, override precedence, and catalog of built-in rules.
+See [Scorecard and rules](/docs/reference/scorecard-and-rules/) for the complete rule schema, precedence rules, and built-in rule catalog.
 :::

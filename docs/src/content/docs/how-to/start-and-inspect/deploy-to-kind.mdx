@@ -9,6 +9,7 @@ import getWorkloads from '/src/command-output/how-to/application-kubectl/get-wor
 import check from '/src/command-output/how-to/application-basics/check.json';
 import clusterInfo from '/src/command-output/tutorials/02-hello-world/kubectl-cluster-info.json';
 import deployApplication from '/src/command-output/how-to/application-health-check/deploy.json';
+import status from '/src/command-output/how-to/application-status/status.json';
 
 Use kind to run a Kubernetes cluster in Docker for local Kix development. The
 `kix-examples` repository includes a single-node kind configuration and clusters
@@ -69,21 +70,7 @@ Check the namespaces and workloads with kubectl:
 Use Kix to check that every object of the deploy is on the cluster, unchanged,
 and ready:
 
-{/* Maintained by hand until the live capture how-to/application-status/status
-    in docs/nix/captures.nix is regenerated against `kix status`. */}
-
-<Command commands={["kix status how-to-application"]} cwd="kix-examples/" />
-
-```text
-Cluster how-to-application on Kubernetes v1.35.0 (context kind-kix-demo)
-Last deploy: how-to-application-6rhi3wpk9iml  Active  2m ago
-
-  how-to-app/preview       4 resources  ok
-  how-to-app/production    6 resources  ok
-  (cluster-level)          2 resources  ok
-
-12 resources: 12 ok.
-```
+<Command {...status} />
 
 ## Remove the local cluster
 

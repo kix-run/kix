@@ -6,22 +6,45 @@ description: "Exclude a scorecard rule while leaving the rest of its rule set en
 import Command from '/src/components/Command.astro';
 import check from '/src/command-output/how-to/scorecard-rules/check.json';
 
-Disable an individual rule through `scorecard.ruleOverrides.byRule`. This
-keeps the rest of its built-in or custom category active.
+Turn an individual rule off in `scorecard.levels` while keeping the rest of its
+built-in or custom category active.
 
 This guide assumes the rule is in the active set. The built-in rules are,
 by default; a custom rule must be present under `scorecard.rules`.
 
-## Add the override
+## Set the level to `off`
 
-Use the rule's full `<category>.<rule>` name and set `enabled = false`:
+Use the rule's full `<category>.<rule>` name, set `level = "off"`, and include
+a `reason`:
 
 ```nix title="cluster.nix"
-scorecard.ruleOverrides.byRule."reliability.hasProbes".enabled = false;
+scorecard.levels."reliability.hasProbes" = {
+  level = "off";
+  reason = "Probes are checked by the admission controller.";
+};
 ```
 
-Kix excludes the rule before evaluating it, so it produces no findings. Other
-reliability rules continue to run.
+Kix skips the rule, so it produces no findings, while other `reliability` rules
+continue to run. Omitting `reason` fails evaluation and prints the required
+syntax.
+
+`level = "off"` applies across the whole cluster. To suppress a rule's findings
+in only part of the cluster, accept them in `scorecard.exceptions`:
+
+```nix title="cluster.nix"
+scorecard.exceptions = [
+  {
+    rule = "reliability.hasProbes";
+    namespace = "kube-system";
+    accept = true;
+    reason = "System components come from upstream charts.";
+  }
+];
+```
+
+`kix check` counts those findings as accepted by this cluster, lists them under
+`-v`, and warns with `scorecard.unusedAcceptance` if the entry matches no
+findings.
 
 ## Check the result
 
@@ -29,17 +52,17 @@ Run the cluster checks:
 
 <Command {...check} />
 
-Confirm that the disabled rule no longer appears in the findings. If it still
-appears, check that the override includes the category and matches the rule
-name exactly.
+Confirm that the rule no longer appears in the findings. `kix check` prints a
+summary count of turned-off rules below the findings, and `kix check -v` lists
+each rule with its reason. If the rule still reports findings, check whether a
+`scorecard.exceptions` entry sets a `level` for it. An unknown rule name fails
+the build with `[K7580]` and suggests the closest match.
 
-To restore the rule, remove the override. Prefer removing it over setting
-`enabled = true`, so the cluster inherits future changes to the surrounding
-configuration without an unnecessary exception.
+To restore the rule, remove its entry from `scorecard.levels`.
 
 :::note[Reference]
-See [Severity override schema](/docs/reference/scorecard-and-rules/#severity-override-schema)
-for the complete override structure and
+See [Levels and exceptions](/docs/reference/scorecard-and-rules/#levels-and-exceptions)
+for all fields and precedence rules, and
 [built-in reliability rules](/docs/reference/scorecard-and-rules/#built-in-reliability-rules)
 for the rule names in this example.
 :::

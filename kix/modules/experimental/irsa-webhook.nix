@@ -32,7 +32,7 @@ in
       Annotation domain matching the `--annotation-prefix` flag passed to
       `amazon-eks-pod-identity-webhook`. Kix writes IAM role ARNs to
       `<annotationPrefix>/role-arn` on ServiceAccounts and allows annotations
-      under `<annotationPrefix>` in `architecture.annotationDomainOwnership`.
+      under `<annotationPrefix>` in `architecture.annotationOwnerIsDependency`.
     '';
   };
 

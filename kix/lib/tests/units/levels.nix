@@ -1,7 +1,6 @@
 # Tests for the stable and experimental levels (kix/lib/core/levels.nix):
 # the merged set a cluster or a package reads, the error for a name that
-# has only a stable entry, the error for the old name of an entry that
-# moved to experimental, the one shape every contract in kix/contracts
+# has only a stable entry, the one shape every contract in kix/contracts
 # has, and the id each package of Kix's own set carries.
 
 {
@@ -22,7 +21,6 @@ let
   packages = import ../../../packages { inherit lib; };
   packagesByLevel = import ../../../packages/by-level.nix { inherit lib; };
   contracts = kixlib.contracts;
-  modules = import ../../../modules { inherit lib; };
   # Removed experimental packages keep a name that fails (removed.toml).
   removedNames = map (lib.removePrefix "experimental/") (
     builtins.attrNames (builtins.fromTOML (builtins.readFile ../../../packages/removed.toml))
@@ -34,6 +32,7 @@ let
 
   merged = levels.merge {
     prefix = "things";
+    noun = "thing";
     stable = {
       a = 1;
       b = 2;
@@ -56,10 +55,6 @@ let
     "require"
     "requireAs"
   ];
-  # The names refused since 0.10 (kix/contracts/moved.nix) sit beside a
-  # contract's parts until they are removed.
-  moved = import ../../../contracts/moved.nix { inherit lib; };
-  partsOf = name: contract: removeAttrs contract (builtins.attrNames (moved name));
 in
 {
   # Stable entries are read at the top and under `stable`, and an
@@ -76,7 +71,6 @@ in
         }
       && merged.experimental.b == 20
       && merged.experimental.c == 30
-      && !(merged ? c)
     )
     || throw "levels merge: ${builtins.toJSON (builtins.attrNames merged)}";
 
@@ -84,11 +78,54 @@ in
   levels-graduated-name-is-refused =
     fails merged.experimental.a || throw "levels: experimental.a evaluated";
 
+  # A name with only an experimental entry is refused at the top, and a name
+  # at both levels reads the stable entry there.
+  levels-experimental-name-is-refused =
+    let
+      values = levels.merge {
+        prefix = "things";
+        noun = "thing";
+        stable.b = 2;
+        experimental = {
+          b = 20;
+          c = 30;
+        };
+        refuse = error: error;
+      };
+    in
+    (
+      fails merged.c
+      && merged.b == 2
+      && !(merged.stable ? c)
+      &&
+        values.c == {
+          message = "`things.c` does not exist, because c is an experimental thing.";
+          fix = "Write `things.experimental.c`.";
+        }
+      && values.b == 2
+    )
+    || throw "levels: things.c was read, or things.b is not the stable entry";
+
+  # `kix.contracts.<name>` and `kix.modules.<name>` fail for an entry that is
+  # only experimental. Every other name at the top is the stable entry.
+  levels-experimental-contract-and-module-are-refused =
+    let
+      onlyExperimental = set: removeAttrs set.experimental (builtins.attrNames set.stable);
+      holds =
+        set:
+        onlyExperimental set != { }
+        && lib.all (name: fails set.${name}) (builtins.attrNames (onlyExperimental set))
+        && removeAttrs set (builtins.attrNames (onlyExperimental set) ++ levels.names) == set.stable;
+    in
+    (holds contracts && holds (import ../../../modules { inherit lib; }))
+    || throw "levels: an experimental contract or module was read by its stable spelling";
+
   # `stable` and `experimental` cannot be entries.
   levels-reserved-names =
     fails (
       levels.merge {
         prefix = "things";
+        noun = "thing";
         stable.experimental = 1;
         experimental = { };
       }
@@ -117,13 +154,13 @@ in
   # Every contract file returns the parts `mkContract` builds and no others.
   levels-contract-shape =
     let
-      wrong = lib.filterAttrs (
-        name: contract: builtins.attrNames (partsOf name contract) != contractKeys
-      ) (contracts.stable // entries contracts.experimental);
+      wrong = lib.filterAttrs (_: contract: builtins.attrNames contract != contractKeys) (
+        contracts.stable // entries contracts.experimental
+      );
     in
     wrong == { }
     || throw "contracts with other parts than ${builtins.toJSON contractKeys}: ${
-      builtins.toJSON (lib.mapAttrs (name: c: builtins.attrNames (partsOf name c)) wrong)
+      builtins.toJSON (lib.mapAttrs (_: builtins.attrNames) wrong)
     }";
 
   # A stable package breaks only in a minor release, so it reads no
@@ -155,120 +192,104 @@ in
     readers == { }
     || throw "stable packages that read kix.contracts.experimental or an experimental package's files: ${builtins.toJSON (builtins.attrNames readers)}. Move the package to kix/packages/experimental, or move what it reads to the stable level.";
 
-  # A helper's old name is refused, and its new name works.
-  levels-moved-helper-is-refused =
-    (fails contracts.redis.usesSentinel && builtins.isFunction contracts.redis.helpers.usesSentinel)
-    || throw "contracts: redis.usesSentinel evaluated";
+  # `packages.stable.<name>` and `packages.<name>` for an experimental
+  # package fail when an instance uses them.
+  levels-misplaced-package-is-refused =
+    (
+      evalFails (mkCluster [ { instances.demo.app.package = packages.stable.dns-exporter; } ])
+      && lib.hasPrefix "`packages.stable.dns-exporter` does not exist" packages.stable.dns-exporter.error.message
+      && evalFails (mkCluster [ { instances.demo.app.package = packages.dns-exporter; } ])
+      &&
+        packages.dns-exporter.error == {
+          message = "`packages.dns-exporter` does not exist, because dns-exporter is an experimental package.";
+          fix = "Write `packages.experimental.dns-exporter`.";
+        }
+    )
+    || throw "levels: packages.stable.dns-exporter or packages.dns-exporter was accepted";
 
-  # The old name of a package that moved to experimental fails when an
-  # instance uses it, and `availablePackages = packages` skips it.
-  levels-demoted-package-is-refused =
+  # `availablePackages = packages` offers the stable packages and nothing
+  # else, and an experimental package a cluster adds by name is offered.
+  levels-registry-offers-stable-packages =
     let
-      withPackage =
-        package:
+      cluster =
+        available:
         mkCluster [
           {
-            instances.demo.app.package = package;
+            availablePackages = available;
+            instances.demo.app.package = packages.echo-server;
           }
         ];
-      catalog = mkCluster [
+      offered = available: builtins.attrNames (cluster available).info.availablePackages;
+      added = packages // {
+        inherit (packages.experimental) dns-exporter;
+      };
+    in
+    (
+      offered packages == builtins.attrNames packagesByLevel.stable
+      &&
+        offered added
+        == builtins.sort builtins.lessThan (builtins.attrNames packagesByLevel.stable ++ [ "dns-exporter" ])
+      && packageLib.idOf added.dns-exporter == "experimental/dns-exporter"
+      && manifests (cluster packages) != [ ]
+    )
+    || throw "levels: the registry offers ${builtins.toJSON (offered packages)}";
+
+  # An experimental package named in `availablePackages` by its stable
+  # spelling is not offered. The error for the dependency it would have
+  # answered gives both ways to add it, and a dependency no package of
+  # Kix's own set answers keeps the placeholder.
+  levels-missing-dependency-names-experimental-package =
+    let
+      cluster = mkCluster [
         {
-          availablePackages = packages;
-          instances.demo.app.package = packages.echo-server;
+          availablePackages = packages // {
+            inherit (packages) cert-manager;
+          };
+          instances.demo.app.package = {
+            meta.version = "test";
+            build =
+              { scope, certManager, ... }:
+              scope.mkResource {
+                apiVersion = "v1";
+                kind = "ConfigMap";
+                metadata.name = "app";
+              };
+          };
         }
       ];
-    in
-    (
-      evalFails (withPackage packages.dns-exporter)
-      && !(evalFails (withPackage packages.experimental.dns-exporter))
-      && packages.dns-exporter.error.id == "K0549"
-      && lib.hasPrefix "`packages.dns-exporter` is experimental now" packages.dns-exporter.error.message
-      && manifests catalog != [ ]
-    )
-    || throw "levels: the old name of an experimental package was accepted, or the registry read it";
-
-  # A list of moved names must name experimental entries only.
-  levels-demoted-names-are-checked =
-    fails (
-      levels.merge {
-        prefix = "things";
-        stable.a = 1;
-        experimental = { };
-        demoted = _: throw;
-        demotedNames = [ "a" ];
-        demotedId = "K0000";
-      }
-    )
-    || throw "levels: a stable name was accepted as moved to experimental";
-
-  # The old names of the contracts and the module that moved to experimental
-  # fail, and the new names work.
-  levels-demoted-contracts-and-modules =
-    (
-      fails contracts.oidcProvider
-      && fails contracts.otlpEndpoint
-      && builtins.isFunction contracts.experimental.otlpEndpoint.check
-      && fails modules.monitoring
-      && builtins.isPath modules.experimental.monitoring
-      && modules.stable == { }
-    )
-    || throw "levels: an old contract or module name evaluated";
-
-  # A dependency that only a package which moved to experimental would answer
-  # from `availablePackages = packages` fails, and naming the package fixes
-  # it.
-  levels-moved-package-leaves-the-registry =
-    let
-      provider = mkCmPackage {
-        name = "provider";
-        metaExtra.defaultAliases = [ "thing" ];
-        out.ok = true;
-      };
-      consumer = {
-        meta.version = "test";
-        build =
-          {
-            self,
-            scope,
-            thing,
-            ...
-          }:
-          {
-            cm = scope.mkResource {
-              apiVersion = "v1";
-              kind = "ConfigMap";
-              name = "consumer";
-              extra.data.ok = builtins.toJSON thing.out.ok;
-            };
-            root = self.cm;
-          };
-      };
-      catalog = levels.merge {
-        prefix = "packages";
-        stable = { };
-        experimental.provider = provider;
-        demoted = name: error: {
-          _type = "kix-moved";
-          inherit name error;
-          experimentalPackage = provider;
+      fix =
+        name:
+        (import ../../eval/resolve.nix { inherit lib kixlib; }).catalogFixFor {
+          inherit name;
+          namespace = "demo";
         };
-        demotedNames = [ "provider" ];
-        demotedId = "K0549";
-      };
-      withCatalog =
-        availablePackages:
-        mkCluster [
-          {
-            inherit availablePackages;
-            instances.a.consumer.package = consumer;
-          }
-        ];
     in
     (
-      evalFails (withCatalog catalog)
-      && manifests (withCatalog (catalog // { inherit (catalog.experimental) provider; })) != [ ]
+      evalFails cluster
+      &&
+        fix "certManager" == lib.concatStringsSep "\n" [
+          "Declare an instance named 'certManager' in namespace 'demo':"
+          "  instances.demo.certManager.package = packages.experimental.cert-manager;"
+          "Or let Kix create the instance automatically. `availablePackages = packages` includes only stable packages. To use an experimental package, add it to `availablePackages`:"
+          "  availablePackages = packages // { inherit (packages.experimental) cert-manager; };"
+        ]
+      &&
+        fix "valkey" == lib.concatStringsSep "\n" [
+          "Declare an instance named 'valkey' in namespace 'demo':"
+          "  instances.demo.valkey.package = packages.valkey;"
+        ]
+      &&
+        fix "nothing" == lib.concatStringsSep "\n" [
+          "Declare an instance named 'nothing' in namespace 'demo':"
+          "  instances.demo.nothing.package = packages.<package>;"
+        ]
     )
-    || throw "levels: a moved package was still offered, or naming it did not help";
+    || throw "levels: the missing dependency fix is ${builtins.toJSON (fix "certManager")}";
+
+  # A package at both levels is the stable one at the top.
+  levels-top-prefers-stable =
+    lib.all (name: packageLib.idOf packages.${name} == name) (builtins.attrNames packagesByLevel.stable)
+    || throw "levels: a top-level name is not the stable package";
 
   # Every package of Kix's own set carries the id change records use for
   # it, and names the arguments its function names.
@@ -286,15 +307,6 @@ in
       ) (builtins.attrNames packagesByLevel.${level})
     ) levels.names
     || throw "levels: a package has the wrong id, or does not name its function's arguments";
-
-  # The old name of a moved package leads to the experimental package, so
-  # it has the experimental id.
-  levels-moved-package-id =
-    (
-      packageLib.idOf packages.dns-exporter.experimentalPackage == "experimental/dns-exporter"
-      && packageLib.idOf packages.stable.dns-exporter.experimentalPackage == "experimental/dns-exporter"
-    )
-    || throw "levels: the old name of a moved package does not lead to the experimental id";
 
   # An instance records the id of its package on its PackageInstance and in
   # the build's instance info. Only a package of Kix's own set has one.

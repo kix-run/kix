@@ -2,6 +2,8 @@
 kind = "error"
 library = ["kix.contracts.redis", "kix.contracts.smtp", "kix.contracts.oidc", "kix.contracts.gateway"]
 id = "K6218"
+remove-in = "0.11"
+removed = true
 +++
 For packages that read a contract: the functions a contract gives its readers
 moved under `helpers`. For example, `kix.contracts.redis.usesSentinel` is now
