@@ -10,7 +10,10 @@
 # iptables rules on each node after `--disable-network-policy` is added, so
 # remove them as the k3s networking docs describe, or reboot the nodes. If k3s
 # is started with `--disable local-storage`, override
-# `cluster.roles.storageClasses.binding`.
+# `cluster.roles.storageClasses.binding`. If k3s is started with
+# `--disable servicelb`, set `cluster.roles.loadBalancer.binding` to match
+# what replaces ServiceLB, or set
+# `cluster.network.loadBalancerForwardsFromPods = false`.
 
 {
   config,
@@ -31,9 +34,8 @@ in
   cluster.network.podCidr = lib.mkDefault "10.42.0.0/16";
 
   # ServiceLB's svclb pods rewrite traffic from a host port to the
-  # Service's cluster IP with iptables in their own network namespace. A
-  # cluster started with `--disable servicelb` binds `loadBalancer`
-  # elsewhere, and then nothing forwards this way.
+  # Service's cluster IP with iptables in their own network namespace. The
+  # fact holds while the flavour's ServiceLB owns the `loadBalancer` role.
   cluster.network.loadBalancerForwardsFromPods = lib.mkDefault (
     config.cluster.roles.loadBalancer.binding == "exclusive"
   );
