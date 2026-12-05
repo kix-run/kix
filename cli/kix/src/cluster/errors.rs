@@ -194,21 +194,10 @@ pub enum FetchError {
     #[error("could not discover the resource types supported by the Kubernetes API: {}", describe(.0))]
     DiscoveryError(#[source] kube::Error),
 
-    /// `/apis` kept listing group versions that answered 404 for
-    /// `discovery::DISCOVERY_SETTLE`. `missing` holds their paths.
-    #[error(
-        "could not discover the resource types supported by the Kubernetes API: \
-         the API server lists {} but answered 404 for {} for {}s. \
-         `kubectl get --raw {}` shows what it answers now.",
-        missing.join(", "),
-        if missing.len() == 1 { "it" } else { "them" },
-        waited.as_secs(),
-        missing.first().map_or("/apis", String::as_str)
-    )]
-    DiscoveryUnsettled {
-        missing: Vec<String>,
-        waited: Duration,
-    },
+    /// The API server is older than Kix supports, or does not serve the
+    /// aggregated discovery document.
+    #[error(transparent)]
+    Unsupported(#[from] super::kubernetes_version::Unsupported),
 
     /// The API server lists these group versions but could not serve
     /// them, so Kix does not know which kinds they hold or which objects

@@ -31,7 +31,7 @@
 //! group version that [`FakeApi::fail_next`] fails with a 5xx status is
 //! `Stale` and lists no kinds, and one it fails with 404 is left out.
 //! [`FakeApi::legacy_discovery`] answers with the plain documents instead,
-//! as an older server does.
+//! as an older server does, which Kix refuses.
 //!
 //! [`FakeApi::after_get`] changes an object right after the next GET of it
 //! is answered, which models a concurrent writer between a read and a delete.
@@ -406,7 +406,7 @@ impl FakeApi {
 
     /// Answer `/api` and `/apis` with the plain documents even when the
     /// request asks for aggregated discovery, as a server before Kubernetes
-    /// 1.30 may do. Discovery then reads each group version on its own.
+    /// 1.30 may do.
     pub fn legacy_discovery(&self) {
         self.state.lock().unwrap().legacy_discovery = true;
     }

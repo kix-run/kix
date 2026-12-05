@@ -882,7 +882,7 @@ pub(crate) const DEFAULT_SWEEP_CONCURRENCY: usize = 8;
 /// Env var for [`DEFAULT_SWEEP_CONCURRENCY`].
 pub(crate) const SWEEP_CONCURRENCY_ENV: &str = "KIX_SWEEP_CONCURRENCY";
 
-pub(crate) fn sweep_concurrency() -> usize {
+fn sweep_concurrency() -> usize {
     super::client::env_number(SWEEP_CONCURRENCY_ENV)
         .map(|n| n.max(1) as usize)
         .unwrap_or(DEFAULT_SWEEP_CONCURRENCY)

@@ -11,6 +11,9 @@
 //! same session. The session lasts as long as the command. The operator
 //! opens one session with [`Session::for_operator`] and keeps it for the life
 //! of the process.
+//!
+//! Opening a session reads `/version` once and refuses a server older than
+//! [`kubernetes_version::MINIMUM`], for the CLI and the operator alike.
 
 use std::sync::Arc;
 
@@ -22,6 +25,7 @@ use kube::{
 use super::binding::Connection;
 use super::client::{PROBE_GRACE, ResiliencePolicy, build_client, probe_apiserver};
 use super::errors::FetchError;
+use super::kubernetes_version::{self, LiveVersion, VersionInfo};
 
 /// A client and the cluster it connects to.
 ///
@@ -35,7 +39,8 @@ pub struct Session {
 impl Session {
     /// Read the kubeconfig once, describe the cluster that `context` (`None`
     /// for the current one) names, call `announce` with that description,
-    /// then build the client and probe the API server.
+    /// then build the client, probe the API server, and refuse it when it is
+    /// older than Kix supports.
     ///
     /// With no `context` and no kubeconfig that loads, connect with the
     /// in-cluster service account, as `kubectl` does in a Pod.
@@ -52,16 +57,20 @@ impl Session {
         let client = build_client(config, policy, "kix")
             .await
             .map_err(|e| FetchError::ClientError(Box::new(e)))?;
-        if preflight {
-            probe_apiserver(&client, &endpoint, deadline).await?;
-        }
+        let info = if preflight {
+            probe_apiserver(&client, &endpoint, deadline).await?
+        } else {
+            read_version(&client).await
+        };
+        require_supported(info)?;
         Ok(Session { client, connection })
     }
 
     /// Open the operator's session: the kubeconfig when one loads, which is
     /// how the operator runs outside a Pod, or else the in-cluster service
     /// account. The operator does not probe the API server, because its
-    /// first request fails and is retried like any other.
+    /// first request fails and is retried like any other. It refuses an API
+    /// server older than Kix supports, as the CLI does.
     #[allow(clippy::disallowed_methods)]
     pub async fn for_operator(policy: ResiliencePolicy) -> Result<Session, FetchError> {
         let config = Config::infer().await.map_err(|e| FetchError::NoCluster {
@@ -70,6 +79,7 @@ impl Session {
         let client = build_client(config, policy, "kix-operator")
             .await
             .map_err(|e| FetchError::ClientError(Box::new(e)))?;
+        require_supported(read_version(&client).await)?;
         Ok(Session {
             client,
             connection: Connection::InCluster,
@@ -89,6 +99,35 @@ impl Session {
     /// Return where the client connects, for messages and the binding check.
     pub fn connection(&self) -> &Connection {
         &self.connection
+    }
+}
+
+/// Return what `/version` answers, or `None` when it cannot be read.
+async fn read_version(client: &Client) -> Option<VersionInfo> {
+    let request = http::Request::get("/version").body(Vec::new()).ok()?;
+    match client.request::<VersionInfo>(request).await {
+        Ok(info) => Some(info),
+        Err(e) => {
+            tracing::debug!(error = %e, "could not read /version");
+            None
+        }
+    }
+}
+
+/// Refuse a server whose `/version` reports a version older than
+/// [`kubernetes_version::MINIMUM`]. A server whose version Kix cannot read
+/// goes on, and discovery still refuses one that does not serve the
+/// aggregated discovery document.
+fn require_supported(info: Option<VersionInfo>) -> Result<(), FetchError> {
+    let Some(info) = info else {
+        return Ok(());
+    };
+    match LiveVersion::of(info) {
+        Ok(live) => Ok(kubernetes_version::require_supported(&live)?),
+        Err(e) => {
+            tracing::debug!(error = %e, "could not read the Kubernetes version");
+            Ok(())
+        }
     }
 }
 
@@ -229,6 +268,33 @@ impl std::fmt::Debug for LazySession {
 mod tests {
     use super::*;
     use crate::cluster::fake_api::FakeApi;
+
+    /// A server older than Kubernetes 1.30 is refused with the version it
+    /// reports. 1.30 and newer pass, and so does a server whose version
+    /// cannot be read.
+    #[tokio::test]
+    async fn a_server_older_than_the_minimum_is_refused() {
+        let check = |git_version: Option<&str>| {
+            let api = FakeApi::new([]);
+            if let Some(v) = git_version {
+                api.serve_version(v, "1", "");
+            }
+            async move { require_supported(read_version(&api.client()).await) }
+        };
+        let err = check(Some("v1.29.4+k3s1")).await.unwrap_err();
+        let text = err.to_string();
+        assert!(text.starts_with("[K7858]"), "{text}");
+        assert!(text.contains("v1.29.4+k3s1"), "{text}");
+        assert!(text.contains("1.30"), "{text}");
+        for passes in [
+            Some("v1.30.0"),
+            Some("v1.37.1-gke.100"),
+            Some("v2.0.0"),
+            None,
+        ] {
+            assert!(check(passes).await.is_ok(), "{passes:?}");
+        }
+    }
 
     /// Write a kubeconfig with one cluster, context, and user named `name`
     /// whose server is `server`.

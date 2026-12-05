@@ -29,7 +29,7 @@ warning and the default applies.
 | `KIX_CONNECT_TIMEOUT` | `15` | TCP connect timeout in seconds. `0` keeps the default. |
 | `KIX_PREFLIGHT` | on | `0` skips the reachability check before the first request. |
 | `KIX_API_COMPRESSION` | on | `0` stops requesting gzip-compressed responses from the API server. |
-| `KIX_SWEEP_CONCURRENCY` | `8` | Maximum parallel requests when listing all Kix-managed resources or discovering API groups without aggregated discovery (such as Kubernetes 1.29 and earlier). Minimum `1`. |
+| `KIX_SWEEP_CONCURRENCY` | `8` | Maximum parallel LIST requests when Kix lists every Kix-managed resource. Minimum `1`. |
 | `KIX_STALL_TIMEOUT` | `600` | Seconds without progress after which `deploy`, `rollback`, or the operator cancels the run. `0` never cancels. |
 
 ## Retries
@@ -57,6 +57,15 @@ so an account that cannot read `/version` is not refused here. A server that
 does not answer fails with an error naming the endpoint, instead of stalling
 on the first real request.
 
+## Supported Kubernetes versions
+
+Kix runs against Kubernetes 1.30 and newer. When a command connects, and when
+the Kix operator starts, Kix reads the version from `/version` and refuses an
+older server with error `[K7858]`, which names the version it found. With
+`KIX_PREFLIGHT=0`, the command still reads `/version`. When `/version` cannot
+be read, Kix goes on, and discovery refuses a server that does not serve the
+aggregated discovery document with the same error.
+
 ## Compression
 
 Kix asks the API server for gzip-compressed responses on every request except
@@ -81,16 +90,15 @@ the operator, set `KIX_API_COMPRESSION=0` in its container's environment.
 ## Discovering resource types
 
 Before reading or writing cluster objects, Kix queries `/api` and `/apis` to
-discover which resource types the API server serves. On Kubernetes 1.30 and
-later, the API server returns the aggregated discovery document, which covers
-every resource type in two requests. Older servers return a list of API groups
-instead, and Kix fetches each group version in parallel (up to
-`KIX_SWEEP_CONCURRENCY` requests at a time).
+discover which resource types the API server serves. The API server returns
+the aggregated discovery document, which covers every resource type in two
+requests. A server that returns the older list of API groups instead is
+refused with error `[K7858]`.
 
-Right after a new CustomResourceDefinition is accepted, its group version can
-briefly return `404` on servers without aggregated discovery. Kix retries only
-the `404` group versions with backoff for up to 30 seconds. If a group version
-still returns `404` after 30 seconds, the command fails and names that path.
+Right after a new CustomResourceDefinition is accepted, the document may not
+list its kind yet. During a deploy, Kix waits for the kind under the
+CustomResourceDefinition's readiness timeout before it applies objects of
+that kind.
 
 Aggregated APIs such as `metrics.k8s.io` are served behind `APIService`
 objects. When an `APIService` backend is down, the API server still lists its

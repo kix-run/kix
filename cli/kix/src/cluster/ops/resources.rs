@@ -385,11 +385,8 @@ impl KubeResources {
 
     /// Look up `rid`'s group and kind in the cache, refreshing discovery on a
     /// miss up to `REFRESH_ATTEMPTS` times with backoff (under 4 s of waiting
-    /// between requests). Each refresh fetches the group alone, so an
-    /// unrelated group version answering 404 does not add
-    /// [`discovery::DISCOVERY_SETTLE`] to each attempt. It falls back to a
-    /// single-pass full walk ([`discovery::discover_resources_once`]) only
-    /// when the group fetch fails. Refreshes merge into the cache.
+    /// between requests). Each refresh reads the group alone
+    /// ([`discovery::discover_groups`]) and merges into the cache.
     async fn refresh_until_found(&self, rid: &ResourceId) -> Option<(ApiResource, Scope)> {
         const REFRESH_ATTEMPTS: u32 = 5;
         const BACKOFF_START: Duration = Duration::from_millis(250);
@@ -405,11 +402,7 @@ impl KubeResources {
                 attempt,
                 "kind missing from discovery cache, refreshing"
             );
-            let fresh = match discovery::discover_group(&self.client, &rid.group).await {
-                Ok(new) => Some(new),
-                Err(_) => discovery::discover_resources_once(&self.client).await.ok(),
-            };
-            if let Some(new) = fresh {
+            if let Ok(new) = discovery::discover_groups(&self.client, &[rid.group.as_str()]).await {
                 let mut d = self.discovery.write().await;
                 *d = discovery::merge_discovery(&d, new);
             }
@@ -825,11 +818,11 @@ impl ResourceIo for KubeResources {
     /// Read discovery once and merge it into the cache. The CRDs behind the
     /// barrier already waited, under their readiness deadline, until the
     /// API server served their kinds ([`readiness::crd_kind_served`]), so a
-    /// group version that answers 404 or does not answer here belongs to
-    /// something else. Its kinds stay as the cache has them, and the run
-    /// does not wait for it.
+    /// group version missing or unavailable here belongs to something else.
+    /// Its kinds stay as the cache has them, and the run does not wait for
+    /// it.
     async fn rediscover(&self) -> Result<(), FetchError> {
-        let new = discovery::discover_resources_once(&self.client).await?;
+        let new = discovery::discover_available(&self.client).await?;
         let mut d = self.discovery.write().await;
         *d = discovery::merge_discovery(&d, new);
         Ok(())
@@ -1213,16 +1206,13 @@ mod discovery_tests {
     }
 
     /// The CRD barrier's refresh reads discovery once and does not wait for
-    /// a group version that answers 404 or whose API does not answer. The
+    /// a group version that is missing or whose API does not answer. The
     /// CRDs behind the barrier already waited for their own kinds. A kind
     /// the cache holds stays, and every kind that answered is added.
     #[tokio::test(start_paused = true)]
     async fn rediscover_reads_once_and_keeps_what_did_not_answer() {
-        for (legacy, status) in [(true, 404), (false, 503), (true, 503)] {
+        for status in [404, 503] {
             let api = FakeApi::new([]);
-            if legacy {
-                api.legacy_discovery();
-            }
             let cluster_role: Vec<(ApiResource, Scope)> =
                 discovery::discover_resources(&api.client())
                     .await
@@ -1239,11 +1229,7 @@ mod discovery_tests {
             assert_eq!(start.elapsed(), std::time::Duration::ZERO, "{status}");
             assert!(cached(&ops, "rbac.authorization.k8s.io", "ClusterRole").await);
             assert!(cached(&ops, "", "ConfigMap").await);
-            let rbac_reads = api.requests()[before..]
-                .iter()
-                .filter(|r| r.ends_with(RBAC_V1))
-                .count();
-            assert_eq!(rbac_reads, usize::from(legacy), "{status}");
+            assert_eq!(api.requests().len() - before, 2, "{status}");
         }
     }
 

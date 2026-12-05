@@ -20,6 +20,11 @@
 //!
 //! [`StoreGraph::kubernetes_version`]: crate::eval::store_graph::StoreGraph::kubernetes_version
 //! [`binding::check`]: super::binding::check
+//!
+//! The module also owns the oldest Kubernetes Kix runs against
+//! ([`MINIMUM`]). [`require_supported`] refuses an older server when the
+//! session connects, and discovery refuses a server that does not serve
+//! the aggregated discovery document. Both refuse with [`Unsupported`].
 
 use std::fmt;
 
@@ -29,6 +34,39 @@ use thiserror::Error;
 
 use super::binding::Connection;
 use super::errors::api_error;
+
+/// The oldest Kubernetes version Kix runs against, as `(major, minor)`. Kix
+/// reads the resource types a cluster serves from the aggregated discovery
+/// document only, which every Kubernetes from 1.30 serves.
+pub const MINIMUM: (u64, u64) = (1, 30);
+
+/// Why Kix does not run against the API server a command connected to.
+#[derive(Error, Debug, Clone, PartialEq, Eq)]
+pub enum Unsupported {
+    /// `/version` reports a version older than [`MINIMUM`].
+    #[error(
+        "[K7858] Kix requires Kubernetes {}.{} or newer, but the API server reports {}. Upgrade the cluster to Kubernetes {}.{} or newer, or use Kix 0.11 or older with this cluster",
+        MINIMUM.0, MINIMUM.1, .0.git_version, MINIMUM.0, MINIMUM.1
+    )]
+    Older(LiveVersion),
+    /// `/api` or `/apis` answered with the plain document instead of the
+    /// aggregated one.
+    #[error(
+        "[K7858] Kix requires an API server that serves aggregated discovery, as Kubernetes {}.{} and newer do, but `{path}` answered with the older `{kind}` document. The API server may be older than {}.{}, or a proxy in front of it may drop the `Accept` header",
+        MINIMUM.0, MINIMUM.1, MINIMUM.0, MINIMUM.1
+    )]
+    NoAggregatedDiscovery { path: String, kind: String },
+}
+
+/// Refuse a server whose `/version` reports a version older than
+/// [`MINIMUM`].
+pub fn require_supported(live: &LiveVersion) -> Result<(), Unsupported> {
+    let part = |i: usize| live.version.0.get(i).copied().unwrap_or(0);
+    if (part(0), part(1)) < MINIMUM {
+        return Err(Unsupported::Older(live.clone()));
+    }
+    Ok(())
+}
 
 /// The numbers of a Kubernetes version: `[1, 31, 4]` for `v1.31.4+k3s1`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,11 +132,11 @@ pub struct LiveVersion {
 
 /// The fields of `/version` the check reads. The server sends more, and a
 /// field it leaves out reads as empty.
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct VersionInfo {
+pub(super) struct VersionInfo {
     #[serde(default)]
-    git_version: String,
+    pub(super) git_version: String,
     #[serde(default)]
     major: String,
     #[serde(default)]
@@ -130,20 +168,27 @@ pub async fn live_version(client: &Client) -> Result<LiveVersion, ReadError> {
         .body(Vec::new())
         .map_err(|e| ReadError::Api(kube::Error::HttpError(e)))?;
     let info: VersionInfo = client.request(request).await.map_err(ReadError::Api)?;
-    let version = Version::parse(&info.git_version).or_else(|| {
-        let minor = info.minor.trim_end_matches('+');
-        Version::parse(&format!("{}.{minor}", info.major))
-    });
-    match version {
-        Some(version) => Ok(LiveVersion {
-            git_version: info.git_version,
-            version,
-        }),
-        None => Err(ReadError::Unparsed {
-            git_version: info.git_version,
-            major: info.major,
-            minor: info.minor,
-        }),
+    LiveVersion::of(info)
+}
+
+impl LiveVersion {
+    /// Read the version from what `/version` answered.
+    pub(super) fn of(info: VersionInfo) -> Result<LiveVersion, ReadError> {
+        let version = Version::parse(&info.git_version).or_else(|| {
+            let minor = info.minor.trim_end_matches('+');
+            Version::parse(&format!("{}.{minor}", info.major))
+        });
+        match version {
+            Some(version) => Ok(LiveVersion {
+                git_version: info.git_version,
+                version,
+            }),
+            None => Err(ReadError::Unparsed {
+                git_version: info.git_version,
+                major: info.major,
+                minor: info.minor,
+            }),
+        }
     }
 }
 
