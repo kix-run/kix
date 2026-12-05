@@ -476,7 +476,7 @@ async fn start_locked(
             match checked.work(last_runs) {
                 Work::JobsOnly => say_failed_jobs(last_runs),
                 Work::RecordOnly => crate::say!(
-                    "{} No objects change, but the cluster has no current deployment record for this build. The deploy records this build as the current deployment.",
+                    "{} No objects need to change, but this build is not yet the active deployment. This run records it as the active deployment.",
                     output::dim("="),
                 ),
                 Work::Nothing | Work::Changes => {}
