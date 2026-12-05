@@ -152,6 +152,13 @@ let
         "1.37"
       ];
     };
+    "experimental/tailscale" = {
+      refuses = [ "1.24" ];
+      accepts = [
+        "1.25"
+        "1.37"
+      ];
+    };
     "experimental/traefik" = {
       warns = [
         "1.34"
