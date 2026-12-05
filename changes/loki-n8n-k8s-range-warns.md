@@ -2,4 +2,4 @@
 kind = "changed"
 packages = ["experimental/loki", "experimental/n8n"]
 +++
-`loki` and `n8n` no longer refuse a cluster that declares a Kubernetes version older than 1.25 (`[K0459]` and `[K1269]`). They now warn instead, because upstream's support statement is the only reason for the minimum, and neither package uses an API that Kubernetes 1.24 does not serve.
+No configuration changes are needed. When a cluster sets `k8sVersion` below 1.25, Kix now emits a warning and continues the build instead of failing with `[K0459]` (`loki`) or `[K1269]` (`n8n`). Loki's Helm install page and n8n's Helm chart specify Kubernetes 1.25 or later, but Kubernetes 1.24 serves every API both packages use.
