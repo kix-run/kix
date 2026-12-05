@@ -57,8 +57,8 @@ let
                       pullMethod = "pod";
                     };
                     storage = {
-                      # CDI has no StorageProfile defaults for kind's
-                      # rancher.io/local-path provisioner.
+                      # Set here so the claim does not depend on the
+                      # StorageProfile CDI fills for kind's provisioner.
                       accessModes = [ "ReadWriteOnce" ];
                       resources.requests.storage = "1Gi";
                     };

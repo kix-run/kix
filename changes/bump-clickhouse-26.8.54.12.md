@@ -1,0 +1,6 @@
++++
+kind = "security"
+packages = ["experimental/clickhouse", "experimental/clickhouse-cluster", "experimental/clickhouse-keeper", "experimental/clickhouse-database"]
+cve = ["CVE-2026-129939"]
++++
+ClickHouse 26.8.54.12 fixes security issues in 26.8.51.4. A client that logs in with a password can no longer use a forged `TCP_INTERSERVER` interface to forward roles it has not been granted. Values that ClickHouse sends to a MySQL server whose `sql_mode` includes `NO_BACKSLASH_ESCAPES` can no longer inject SQL, through `MySQL` tables, the `mysql` table function, or MySQL dictionaries. `RESTORE` now checks that the user who restores a materialized view may read its source tables, and checks restored users, roles, and settings profiles against that user's settings constraints. A table of a `Filesystem` database must now be a file inside the database's folder. ClickHouse hides the connection string in ODBC and JDBC bridge requests, and its `mongo-c-driver` update stops errors from showing parts of a rejected MongoDB connection string (CVE-2026-129939). The release also updates `lz4` and `zlib-ng`, and fixes crashes on malformed `Native` input and corrupt data parts, and rows lost by `MOVE PART TO SHARD`. The first deploy after you upgrade restarts every ClickHouse and Keeper pod once.

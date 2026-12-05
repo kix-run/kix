@@ -1,6 +1,7 @@
-# RBAC rules of the Tailscale operator and its proxies, from
-# cmd/k8s-operator/deploy/chart/templates/operator-rbac.yaml and
-# proxy-rbac.yaml at the release in default.nix, with upstream's verbs.
+# RBAC rules of the Tailscale operator, from
+# cmd/k8s-operator/deploy/chart/templates/operator-rbac.yaml at the release
+# in default.nix, with upstream's verbs. proxy-rbac.yaml there holds only
+# the `proxies` ServiceAccount, which default.nix renders.
 #
 # Left out: `serviceaccounts/token` create on the operator's own
 # ServiceAccount. The operator mints that token only for a Tailnet that
@@ -8,6 +9,8 @@
 # not support.
 #
 # Returns `grant` lists for `scope.rbac.mkClusterRoleSet` and `mkRoleSet`.
+# The operator writes a Role for each proxy itself. It may grant only
+# what it holds, so those Roles stay within the rules below.
 
 { rbac }:
 
@@ -100,6 +103,18 @@ in
     (networking.ingressclasses |> watch)
     (discovery.endpointslices |> watch)
     (tailscaleKinds |> reconcile)
+    # Kubernetes asks for these when a cluster enforces owner reference
+    # permissions, because the operator sets blockOwnerDeletion on what it
+    # creates for these owners.
+    (
+      [
+        (tailscale "dnsconfigs/finalizers")
+        (tailscale "proxygroups/finalizers")
+        (tailscale "recorders/finalizers")
+        (core "services/finalizers")
+      ]
+      |> allow [ "update" ]
+    )
     # The operator watches this one CRD to notice when ServiceMonitor
     # becomes available.
     (
@@ -177,20 +192,6 @@ in
         "update"
         "create"
         "delete"
-      ]
-    )
-  ];
-
-  # Role of the `proxies` ServiceAccount, which the per-Service proxies run
-  # as. They keep their tailnet state in Secrets and record events.
-  proxies = grant [
-    (core.secrets |> manage)
-    (
-      core.events
-      |> allow [
-        "create"
-        "patch"
-        "get"
       ]
     )
   ];

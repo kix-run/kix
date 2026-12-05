@@ -44,16 +44,23 @@
 #     `kube-apiserver` ProxyGroups).
 #   - Not usable as the `ingress` dependency of `kix.expose`; use
 #     `out.mkIngress`.
-#   - The `proxies` ServiceAccount has full Secret access in this namespace;
-#     keep unrelated Secrets in other namespaces.
 #
 # Upgrades: the operator keeps its tailnet device in the Secret
 # `<instance>-state` and reads its settings from the tailscale.com
 # resources, so a new release starts from what the old one left. It then
 # moves every proxy it manages to its own proxy image, which restarts each
-# proxy pod once. Going back to an older package works the same way. The
-# older CRDs do not know fields that the newer release added, such as
-# PeerRelay `service.port` and `staticEndpoints` from 1.104. While they are
+# proxy pod once. From 1.106 the operator gives each Service, Ingress,
+# Connector, and PeerRelay proxy a ServiceAccount and Role of its own, and
+# recreates each ProxyGroup StatefulSet once (its pods keep running).
+#
+# Going back to an older package needs one step for ProxyGroups. An
+# operator older than 1.106 cannot update the StatefulSets 1.106 created,
+# because their podManagementPolicy differs and Kubernetes does not let it
+# change. After deploying the older package, run
+# `kubectl -n <namespace> delete statefulset <proxygroup> --cascade=orphan`
+# for each ProxyGroup, and the older operator recreates it and adopts the
+# running pods. The older CRDs do not know fields that the newer release
+# added, such as the ProxyClass probes from 1.106. While they are
 # installed, the API server leaves those fields out when it serves a
 # resource, and drops them when it writes one.
 #
@@ -80,7 +87,7 @@
 }:
 let
   # Shared across meta.version, image.tag, crds/sources.txt, and rbac.nix.
-  release = "1.104.7";
+  release = "1.106.4";
   tag = "v${release}";
 
   name = scope.instanceName;
@@ -89,10 +96,10 @@ let
   metricsPort = 8080;
 
   operandDigests = {
-    tailscale = "sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4";
-    k8s-proxy = "sha256:bb86ef8c98ea071612926f766c6f461f3ac22788a3d862397012f423a581bcb8";
-    k8s-nameserver = "sha256:9b0685a4dd89742043084affa56fbda04f56b348d6cd9a8a23105a24ed3ebb39";
-    tsrecorder = "sha256:2d141b9088627d111bcae66c500d4e1afea46715f3dd40c007d1d8353a4afcc3";
+    tailscale = "sha256:f35eb2bb8142b452a8f3bd04b163406200c3a28cb11437b539efdec9bad23a9c";
+    k8s-proxy = "sha256:0065f3d3fcd7ed09b03a780cff2e66379159f86d062b68890eca42d254208f50";
+    k8s-nameserver = "sha256:59c03000e275959119e5e5b115bee9cc7e3519b0af8d3d987e9612fd8a3cd01d";
+    tsrecorder = "sha256:0654f03133e7baba2d1cc8f0e0ea1c9c1c2708f990fa91ec24b2a35067f75975";
   };
   operatorPulled = [
     "tailscale"
@@ -169,13 +176,15 @@ in
         ];
       }
     ];
-    # Tailscale's compatibility page states Kubernetes 1.23.0 and later for
-    # the operator, with no upper bound. The floor is 1.25 because five of
-    # the vendored CRDs carry x-kubernetes-validations rules, which
-    # Kubernetes runs from 1.25.
+    # The floor is 1.25 because five of the vendored CRDs carry
+    # x-kubernetes-validations rules, which Kubernetes runs from 1.25.
     k8s = {
       minVersion = "1.25";
       reason = "The Tailscale operator ${release} supports Kubernetes 1.23 and later, and its CRDs validate fields with rules that need Kubernetes 1.25";
+      supported = {
+        minVersion = "1.23";
+        source = "the Kubernetes versions section of Tailscale's Compatibility for the Tailscale Kubernetes Operator page";
+      };
     };
   };
 
@@ -351,10 +360,6 @@ in
           subjects = subjectsOf self.serviceAccount;
           roles.${name} = rules.operator;
         };
-        proxiesRbac = scope.rbac.mkRoleSet scope {
-          subjects = subjectsOf self.proxiesServiceAccount;
-          roles."${name}-proxies" = rules.proxies;
-        };
 
         operandPolicy =
           suffix: labels: intents:
@@ -393,6 +398,8 @@ in
           kind = "ServiceAccount";
           inherit name;
         };
+        # The operator gives each proxy a ServiceAccount and Role of its own,
+        # and copies image pull secrets from this one onto them.
         proxiesServiceAccount = scope.mkResource {
           apiVersion = "v1";
           kind = "ServiceAccount";
@@ -403,8 +410,6 @@ in
         clusterRoleBinding = clusterRbac."${name}-binding";
         operatorRole = operatorRbac.${name};
         operatorRoleBinding = operatorRbac."${name}-binding";
-        proxiesRole = proxiesRbac."${name}-proxies";
-        proxiesRoleBinding = proxiesRbac."${name}-proxies-binding";
 
         crds = {
           connectors = scope.mkCRD {
@@ -651,7 +656,7 @@ in
         root = {
           resource = self.deployment;
           requires = [
-            self.proxiesRoleBinding
+            self.proxiesServiceAccount
           ]
           ++ lib.optional hasMetrics self.metricsService
           ++ builtins.attrValues self.proxyClasses

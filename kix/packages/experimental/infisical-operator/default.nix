@@ -122,11 +122,15 @@
 # custom resource. Without either, the deploy waits on the connection's
 # IsReady until it times out.
 #
-# Upgrades: 0.11.19 changes no CRD or RBAC rule from 0.11.18 and reads the
-# objects 0.11.18 left behind. Upstream states no upgrade path. Tested on
-# kind from 0.11.18: the InfisicalAuth and InfisicalStaticSecret written on
-# 0.11.18 were read by 0.11.19 unchanged. Going back to 0.11.18 is a deploy
-# of the older package and deletes nothing.
+# Upgrades: 0.11.20 adds `spec.gcpIdToken.workloadIdentity` to the
+# InfisicalAuth CRD, changes no RBAC rule, and reads the objects 0.11.19 left
+# behind. Upstream states no upgrade path. Tested on kind from 0.11.19: the
+# InfisicalAuth and InfisicalStaticSecret written on 0.11.19 were reconciled
+# by 0.11.20 unchanged. Going back to 0.11.19 is a deploy of the older
+# package and deletes nothing. The older CRD drops `workloadIdentity` from
+# every InfisicalAuth the next time the object is written, and the older
+# operator then signs in as its own service account. Before you go back,
+# delete or change each InfisicalAuth that sets `workloadIdentity`.
 # From 0.11.17, upstream starts the InfisicalStaticSecretPush controller with
 # the manager and needs a patch verb on apps. Going back to 0.11.10 or older
 # keeps the InfisicalStaticSecretPush CRD, which the old operator ignores.
@@ -143,7 +147,7 @@
 let
   # The upstream release: meta.version, the default image.tag, the CRD tag
   # in crds/sources.txt (checked below), and the RBAC rules in the build.
-  release = "v0.11.19";
+  release = "v0.11.20";
   sourceUrls = builtins.filter (l: l != "" && !lib.hasPrefix "#" l) (
     lib.splitString "\n" (builtins.readFile ./crds/sources.txt)
   );
@@ -262,7 +266,7 @@ in
     image = kix.options.image {
       repository = "docker.io/infisical/kubernetes-operator";
       tag = release;
-      digest = "sha256:19a8362fe05c7696ff25e01f5e31f3b9406371c5a87f94ef9f0be26d9565807a";
+      digest = "sha256:9c5c9476ca82a7adfc8262d39dbdb2a82a7dbc222e33caa8ca9424a1fa11e0bc";
     };
 
     address = lib.mkOption {

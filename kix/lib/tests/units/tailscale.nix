@@ -27,7 +27,7 @@ let
   secretPackage = import ../../../packages/stable/secret;
   inherit (import ../../vocab { inherit lib; }) untrackedRef providedLoadBalancerClass;
 
-  nameserverDigest = "sha256:9b0685a4dd89742043084affa56fbda04f56b348d6cd9a8a23105a24ed3ebb39";
+  nameserverDigest = "sha256:59c03000e275959119e5e5b115bee9cc7e3519b0af8d3d987e9612fd8a3cd01d";
 
   # A backend Deployment with two Services on the tailnet: one behind
   # out.mkIngress and one LoadBalancer with out.loadBalancerClass. Also a
@@ -340,7 +340,7 @@ in
           };
         };
         loginServer443 = clusterWith { config.env.OPERATOR_LOGIN_SERVER = "https://hs.example"; };
-        samePatch = clusterWith { config.image.tag = "v1.104.6"; };
+        samePatch = clusterWith { config.image.tag = "v1.106.3"; };
       };
       notFailing = builtins.attrNames (lib.filterAttrs (_: c: !(evalFails c)) cases);
       notPassing = builtins.attrNames (lib.filterAttrs (_: c: evalFails c) passing);
@@ -529,7 +529,7 @@ in
         ]
       &&
         env.PROXY_IMAGE
-        == "docker.io/tailscale/tailscale:v1.104.7@sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4"
+        == "docker.io/tailscale/tailscale:v1.106.4@sha256:f35eb2bb8142b452a8f3bd04b163406200c3a28cb11437b539efdec9bad23a9c"
       && env.OPERATOR_INGRESS_CLASS_NAME == "tailscale"
       && !(env ? PROXY_DEFAULT_CLASS)
       && find "IngressClass" "tailscale" != null
@@ -579,17 +579,17 @@ in
   tailscale-dnsconfig =
     let
       imageOf = c: (byName "ts-dns" (ofKind "DNSConfig" (manifests c))).spec.nameserver.image;
-      moved = clusterWith { config.operandImages.k8s-nameserver.tag = "v1.104.6"; };
+      moved = clusterWith { config.operandImages.k8s-nameserver.tag = "v1.106.3"; };
     in
     (
       imageOf cluster == {
         repo = "docker.io/tailscale/k8s-nameserver";
-        tag = "v1.104.7@${nameserverDigest}";
+        tag = "v1.106.4@${nameserverDigest}";
       }
       &&
         imageOf moved == {
           repo = "docker.io/tailscale/k8s-nameserver";
-          tag = "v1.104.6";
+          tag = "v1.106.3";
         }
     )
     || throw "tailscale dnsconfig: ${builtins.toJSON (imageOf cluster)}, moved ${builtins.toJSON (imageOf moved)}";
@@ -788,7 +788,7 @@ in
     in
     (
       untracked.spec.statefulSet.pod.container == {
-        image = "docker.io/tailscale/tsrecorder:v1.104.7@sha256:2d141b9088627d111bcae66c500d4e1afea46715f3dd40c007d1d8353a4afcc3";
+        image = "docker.io/tailscale/tsrecorder:v1.106.4@sha256:0654f03133e7baba2d1cc8f0e0ea1c9c1c2708f990fa91ec24b2a35067f75975";
         imagePullPolicy = "IfNotPresent";
       }
       && untracked.spec.storage.s3.credentials.secret.name == "s3"
