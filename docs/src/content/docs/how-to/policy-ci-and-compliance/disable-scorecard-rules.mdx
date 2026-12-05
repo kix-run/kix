@@ -27,8 +27,22 @@ scorecard.levels."reliability.hasProbes" = {
 Kix does not run the rule, so it produces no findings. Other reliability rules
 continue to run. A build without `reason` fails and shows where to write it.
 
-To turn a rule off for part of the cluster only, add an entry to
-`scorecard.exceptions` with `level = "off"` and a target such as `namespace`.
+`off` applies to the whole cluster. To stop listing a rule's findings in part
+of the cluster, accept them with an entry of `scorecard.exceptions`:
+
+```nix title="cluster.nix"
+scorecard.exceptions = [
+  {
+    rule = "reliability.hasProbes";
+    namespace = "kube-system";
+    accept = true;
+    reason = "System components come from upstream charts.";
+  }
+];
+```
+
+`kix check` counts those findings as accepted by this cluster, lists them with
+`-v`, and reports `scorecard.unusedAcceptance` when the entry matches none.
 
 ## Check the result
 

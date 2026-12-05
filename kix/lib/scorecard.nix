@@ -6,11 +6,16 @@ let
   registry = import ./rules/registry.nix { inherit lib; };
   unsafe = import ./unsafe.nix { inherit lib; };
   builtInRules = import ./rules { inherit lib; };
-  severityLevels = {
-    "info" = 0;
-    "warning" = 1;
-    "error" = 2;
+  # The levels a cluster may write, lowest first. `off` means that the
+  # finding is not reported at all. A rule's own `severity` is one of the
+  # other three.
+  levelRank = {
+    off = -1;
+    info = 0;
+    warning = 1;
+    error = 2;
   };
+  severities = lib.remove "off" (builtins.attrNames levelRank);
 
   matchPattern =
     pattern: value:
@@ -28,7 +33,7 @@ let
     "cluster"
   ];
 
-  isValidSeverity = s: builtins.hasAttr s severityLevels;
+  isValidSeverity = s: builtins.elem s severities;
   isValidLevel = l: builtins.elem l validLevels;
 
   # Validate both vocabularies before running any rule. An unknown level would
@@ -54,7 +59,7 @@ let
     if severity == null || isValidSeverity severity then
       null
     else
-      fail "scorecard rule '${ruleName}' has severity '${toString severity}'${source}, which is not one of: ${lib.concatStringsSep ", " (builtins.attrNames severityLevels)}.";
+      fail "scorecard rule '${ruleName}' has severity '${toString severity}'${source}, which is not one of: ${lib.concatStringsSep ", " severities}.";
 
   flattenRules =
     rules:
@@ -78,15 +83,6 @@ let
       ) rules
     );
 
-  # The levels a cluster may write, lowest first. `off` means that the
-  # finding is not reported at all.
-  levelRank = {
-    off = -1;
-    info = 0;
-    warning = 1;
-    error = 2;
-  };
-
   # The targets an entry of `scorecard.exceptions` may name, narrowest first.
   # An entry reaches as far as the narrowest target it names.
   reachOrder = [
@@ -98,6 +94,41 @@ let
   ];
 
   reachOf = e: lib.lists.findFirstIndex (t: (e.${t} or null) != null) null reachOrder;
+
+  # The targets that take a prefix pattern such as `preview-*`. The others
+  # take an exact name.
+  patternTargets = [
+    "namespace"
+    "owner"
+  ];
+  matchTarget = t: if builtins.elem t patternTargets then matchPattern else (a: b: a == b);
+
+  isPattern = lib.hasSuffix "*";
+
+  # Return every rule definition by name: the built-in rules, the rules Kix
+  # reports itself, and `clusterRules`, which is the cluster's
+  # `scorecard.rules`.
+  definitionsOf =
+    clusterRules:
+    builtins.listToAttrs (
+      map (r: lib.nameValuePair r.name r.rule) (
+        flattenRules builtInRules ++ flattenRules reservedRules ++ flattenRules clusterRules
+      )
+    );
+
+  libraryNames = builtins.filter (lib.hasPrefix "library.") registry.names;
+
+  # Write an entry of `scorecard.exceptions` as the Nix text a message
+  # shows. `e` holds `rule`, one target, and `level` or `accept`.
+  exceptionText =
+    e: needsReason:
+    "{ ${
+      lib.concatMapStrings (t: "${t} = ${lib.strings.escapeNixString e.${t}}; ") (
+        builtins.filter (t: (e.${t} or null) != null) ([ "rule" ] ++ lib.reverseList reachOrder)
+      )
+    }${
+      if e.accept or false then "accept = true; " else "level = ${lib.strings.escapeNixString e.level}; "
+    }${lib.optionalString needsReason "reason = \"...\"; "}}";
 
   # Return the value of `scorecard.levels.<rule>` as `{ level; reason;
   # honorPackageAcceptances; }`. A bare level is the short form of a set that
@@ -121,13 +152,22 @@ let
   # position in the list counted from 1.
   exceptionsOf = settings: lib.imap1 (index: e: e // { inherit index; }) (settings.exceptions or [ ]);
 
-  # Return true when entry `e` sets a level or accepts. Any other entry is
-  # malformed and matches nothing. `settingProblems` reports it.
-  wellFormed = e: ((e.level or null) != null) != (e.accept or false) && reachOf e != null;
+  # Return true when entry `e` names a target and either sets a level other
+  # than `off` or accepts. Any other entry is malformed and matches nothing.
+  # `settingProblems` reports it.
+  wellFormed =
+    e:
+    ((e.level or null) != null) != (e.accept or false)
+    && (e.level or null) != "off"
+    && reachOf e != null;
+
+  # Return false for a rule that no entry of `scorecard.exceptions` may
+  # accept. A rule's `acceptable = false` binds packages only.
+  clusterMayAccept = rule: rule.acceptableByCluster or true;
 
   # Return true when exception `e` applies to rule `ruleName` at `target`.
   # Every target the entry names must match. An accepting entry does not
-  # apply to a rule that cannot be accepted.
+  # apply to a rule that the cluster cannot accept.
   exceptionMatches =
     {
       ruleName,
@@ -138,9 +178,9 @@ let
     wellFormed e
     && matchPattern e.rule ruleName
     && builtins.all (
-      t: (e.${t} or null) == null || ((target.${t} or null) != null && matchPattern e.${t} target.${t})
+      t: (e.${t} or null) == null || ((target.${t} or null) != null && matchTarget t e.${t} target.${t})
     ) reachOrder
-    && !((e.accept or false) && !(rule.acceptable or true));
+    && !((e.accept or false) && !(clusterMayAccept rule));
 
   describeException =
     e:
@@ -150,14 +190,20 @@ let
       )
     })";
 
-  # Return the entry of `matching` with the narrowest reach, or null. Two
-  # entries of that reach that set different results stop evaluation.
+  # Return the entry of `matching` that wins for rule `ruleName`, or null.
+  # The narrowest reach wins. Among entries of that reach, one that names
+  # the rule exactly wins over one that names it by pattern. Entries that
+  # are still equal and set different results stop evaluation. When they
+  # set the same result, the first in the list wins, so its `reason` is the
+  # one a report shows.
   narrowest =
     ruleName: matching:
     let
       ranked = map (e: e // { reach = reachOf e; }) matching;
       best = builtins.foldl' (a: e: if a == null || e.reach < a then e.reach else a) null ranked;
-      candidates = builtins.filter (e: e.reach == best) ranked;
+      atBest = builtins.filter (e: e.reach == best) ranked;
+      exact = builtins.filter (e: e.rule == ruleName) atBest;
+      candidates = if exact != [ ] then exact else atBest;
       resultOf = e: if e.accept or false then "accept" else e.level;
       first = builtins.head candidates;
       other = lib.findFirst (e: resultOf e != resultOf first) null candidates;
@@ -168,7 +214,7 @@ let
       fail {
         clusterOption = "scorecard.exceptions";
         message = "Two entries of scorecard.exceptions apply to the same finding of `${ruleName}`, reach equally far, and disagree: ${describeException first} gives `${resultOf first}`, and ${describeException other} gives `${resultOf other}`. Kix stopped the build.";
-        fix = "Remove one of the two entries, give them the same result, or add a narrower target to one of them. Targets rank from narrowest to widest: ${lib.concatStringsSep ", " reachOrder}.";
+        fix = "Remove one of the two entries, give them the same result, or add a narrower target to one of them. Targets rank from narrowest to widest: ${lib.concatStringsSep ", " reachOrder}. At equal reach, an entry that names the rule exactly wins over one that names it by a pattern.";
       }
     else
       first;
@@ -185,8 +231,8 @@ let
   # Decide what a cluster reports for one finding of rule `ruleName`. This
   # function owns the order of precedence of every setting:
   #
-  # 1. The entry of `scorecard.exceptions` with the narrowest reach that
-  #    matches `target`.
+  # 1. The entry of `scorecard.exceptions` that matches `target` and that
+  #    `narrowest` picks.
   # 2. `acceptance`, which is the package's `accept` entry or `meta.unsafe`
   #    grant for the finding, unless `scorecard.levels.<rule>` sets
   #    `honorPackageAcceptances = false`.
@@ -200,10 +246,11 @@ let
   # names none. `instance` is "<namespace>/<name>" and `object` is
   # "<Kind>/<name>".
   #
-  # Return `{ severity; defaultSeverity; accepted; exception; }`. `severity`
-  # is the level without any acceptance, or null when the finding is off.
-  # `accepted` is `{ by; reason; }` or null. `exception` is the index of the
-  # accepting entry of `scorecard.exceptions`, or null.
+  # Return `{ severity; defaultSeverity; accepted; exceptions; }`.
+  # `severity` is the level without any acceptance, or null when the finding
+  # is off. `accepted` is `{ by; reason; }` or null. `exceptions` lists the
+  # index of every accepting entry of `scorecard.exceptions` that matches,
+  # whichever entry won.
   resolve =
     {
       settings ? { },
@@ -250,7 +297,7 @@ let
           acceptance
         else
           null;
-      exception = if accepts then winner.index else null;
+      exceptions = map (e: e.index) (builtins.filter (e: e.accept or false) matching);
     };
 
   # Return false when no finding of rule `ruleName` can be reported, so its
@@ -318,7 +365,7 @@ let
     }
     // lib.optionalAttrs (finding ? id) { inherit (finding) id; }
     // lib.optionalAttrs (resolved.accepted != null) { inherit (resolved) accepted; }
-    // lib.optionalAttrs (resolved.exception != null) { inherit (resolved) exception; };
+    // lib.optionalAttrs (resolved.exceptions != [ ]) { inherit (resolved) exceptions; };
 
   isOff = f: f.severity == null;
 
@@ -362,12 +409,13 @@ let
       null;
 
   # Rules that Kix reports itself and that no rule set defines. They take
-  # the same overrides as a rule in `scorecard.rules`.
+  # the same cluster settings as a rule in `scorecard.rules`.
   reservedRules.scorecard.unusedAcceptance = {
     description = "Every `accept` entry in a package matches a finding";
     level = "manifest";
     severity = registry.entries."scorecard.unusedAcceptance".level;
     acceptable = false;
+    acceptableByCluster = false;
   };
 
   acceptFields = [
@@ -684,8 +732,7 @@ rec {
           builtIn = definitionIn (builtInRules // reservedRules) name;
           own = definitionIn clusterRules name;
           definition = if builtIn != null then builtIn else own;
-          level =
-            if entry != null then entry.level else definition.severity or ruleDefaults.severity or "warning";
+          level = builtInLevel { inherit ruleDefaults; } name definition;
           renamedTo = registry.renamed.${name} or null;
           near = registry.nearest scorecardNames name;
           scope = definition.level or null;
@@ -897,12 +944,18 @@ rec {
     ++ builtins.concatMap unusedFor objects;
 
   # Return one `scorecard.unusedAcceptance` finding for each accepting entry
-  # of `scorecard.exceptions` that accepted none of `findings`, which are
-  # every finding of the cluster.
+  # of `scorecard.exceptions` that matches nothing the cluster reported.
+  # `findings` are every finding of the cluster, and `usedByWarnings` is
+  # what `resolveWarnings` returned under that name. An entry is used when
+  # it matches a finding or a warning, whichever entry won for it.
   unusedExceptions =
-    { settings, findings }:
+    {
+      settings,
+      findings,
+      usedByWarnings ? [ ],
+    }:
     let
-      used = map (f: f.exception) (builtins.filter (f: f ? exception) findings);
+      used = builtins.concatMap (f: f.exceptions or [ ]) findings ++ usedByWarnings;
       resolved = resolve {
         inherit settings;
         ruleName = "scorecard.unusedAcceptance";
@@ -935,11 +988,13 @@ rec {
   # returns the `meta.owner` of the package of an instance named
   # "<namespace>/<name>", or null.
   #
-  # Return `{ warnings; errors; findings; }`. `warnings` holds the records
-  # at `warning`. `errors` holds the records raised to `error`, which fail
-  # the build. `findings` holds the ones at `info` and the accepted ones, in
-  # the form of a scorecard finding, for the scorecard report. A warning
-  # that is off is in none of them.
+  # Return `{ warnings; errors; findings; usedExceptions; }`. `warnings`
+  # holds the records at `warning`. `errors` holds the records raised to
+  # `error`, which fail the build. `findings` holds the ones at `info` and
+  # the accepted ones, in the form of a scorecard finding, for the scorecard
+  # report. A warning that is off is in none of them. `usedExceptions` lists
+  # the index of every accepting entry of `scorecard.exceptions` that
+  # matches a warning that is not off.
   resolveWarnings =
     {
       settings,
@@ -979,8 +1034,7 @@ rec {
             container = null;
             tags = [ ];
           }
-          // lib.optionalAttrs (resolved.accepted != null) { inherit (resolved) accepted; }
-          // lib.optionalAttrs (resolved.exception != null) { inherit (resolved) exception; };
+          // lib.optionalAttrs (resolved.accepted != null) { inherit (resolved) accepted; };
         };
       settled = builtins.filter (s: s.resolved.severity != null) (map settle warnings);
       listed = builtins.filter (s: s.resolved.accepted == null) settled;
@@ -992,6 +1046,7 @@ rec {
       findings = map (s: s.finding) (
         builtins.filter (s: s.resolved.accepted != null) settled ++ at "info"
       );
+      usedExceptions = builtins.concatMap (s: s.resolved.exceptions) settled;
     };
 
   # Return the rules and library warnings that `scorecard.levels` turns
@@ -1016,12 +1071,7 @@ rec {
   settingProblems =
     settings:
     let
-      definitions = builtins.listToAttrs (
-        map (r: lib.nameValuePair r.name r.rule) (
-          flattenRules builtInRules ++ flattenRules reservedRules ++ flattenRules (settings.rules or { })
-        )
-      );
-      libraryNames = builtins.filter (lib.hasPrefix "library.") registry.names;
+      definitions = definitionsOf (settings.rules or { });
       guardNames = builtins.filter (n: registry.entries.${n}.class == "guard") registry.names;
       known = builtins.attrNames definitions ++ libraryNames;
       definitionOf = name: definitions.${name} or { severity = registry.entries.${name}.level; };
@@ -1029,6 +1079,7 @@ rec {
         level: name: levelRank.${level} < levelRank.${builtInLevel settings name (definitionOf name)};
       blank = reason: !builtins.isString reason || builtins.match "[[:space:]]*" reason != null;
       quoted = lib.concatMapStringsSep ", " (n: "`${n}`");
+      nix = lib.strings.escapeNixString;
 
       unknown =
         option: names:
@@ -1055,17 +1106,28 @@ rec {
 
       levels = lib.mapAttrs (_: levelSetting) (settings.levels or { });
       levelNames = builtins.attrNames levels;
-      isGuard = n: builtins.elem n guardNames;
+      isGuard =
+        n: builtins.elem n guardNames || (isPattern n && builtins.any (matchPattern n) guardNames);
       isKnown = n: builtins.elem n known;
+      # A pattern in `levels` that would match a rule. One that matches
+      # nothing is reported as an unknown name.
+      isLevelPattern = n: isPattern n && builtins.any (matchPattern n) known;
 
       levelProblems =
-        unknown "levels" (builtins.filter (n: !(isKnown n) && !(isGuard n)) levelNames)
+        unknown "levels" (
+          builtins.filter (n: !(isKnown n) && !(isGuard n) && !(isLevelPattern n)) levelNames
+        )
         ++ guarded "levels" (builtins.filter isGuard levelNames)
+        ++ map (name: {
+          clusterOption = "scorecard.levels";
+          message = "scorecard.levels names `${name}`, which is a pattern. scorecard.levels takes the exact name of one rule or library warning. Kix stopped the build.";
+          fix = "Write one line of scorecard.levels for each rule. To set a level by pattern for part of the cluster, add an entry to scorecard.exceptions, which takes `rule = ${nix name};` with a target such as `namespace`.";
+        }) (builtins.filter (n: !(isKnown n) && !(isGuard n) && isLevelPattern n) levelNames)
         ++ builtins.concatMap (
           name:
           let
             s = levels.${name};
-            form = "scorecard.levels.\"${name}\" = { level = \"${s.level}\"; reason = \"...\"; };";
+            form = "scorecard.levels.${nix name} = { level = ${nix s.level}; reason = \"...\"; };";
           in
           lib.optional
             (isKnown name && s.level != null && blank s.reason && (s.level == "off" || lowers s.level name))
@@ -1095,6 +1157,9 @@ rec {
           accept = e.accept or false;
           matched = builtins.filter (matchPattern e.rule) known;
           malformed = t: (e.${t} or null) != null && !(lib.hasInfix "/" e.${t});
+          patterned = builtins.filter (t: (e.${t} or null) != null && isPattern e.${t}) (
+            lib.subtractLists patternTargets reachOrder
+          );
         in
         if reachOf e == null then
           [
@@ -1117,6 +1182,20 @@ rec {
             guarded "exceptions" [ e.rule ]
           else
             unknown "exceptions" [ e.rule ]
+        else if level == "off" then
+          [
+            (problem "sets `level = \"off\"`. An entry of scorecard.exceptions cannot turn findings off, because nothing would then record what the cluster hides." "To stop listing the matching findings, accept them. Kix counts accepted findings, lists them with `kix check -v`, and warns when the entry accepts nothing. Write the entry as `${
+              exceptionText (
+                removeAttrs e [
+                  "level"
+                  "index"
+                ]
+                // {
+                  accept = true;
+                }
+              ) true
+            }`. To turn a rule off for the whole cluster, use scorecard.levels.")
+          ]
         else
           lib.optional (malformed "instance") (
             problem "sets `instance = \"${e.instance}\"`, which is not in the form `<namespace>/<name>`." "Write the instance as `<namespace>/<name>`, such as `ingress/ingress-nginx`. To match a whole namespace, use `namespace`."
@@ -1124,22 +1203,20 @@ rec {
           ++ lib.optional (malformed "object") (
             problem "sets `object = \"${e.object}\"`, which is not in the form `<Kind>/<name>`." "Write the object as `<Kind>/<name>`, such as `Deployment/web`."
           )
-          ++ lib.optional (accept && builtins.all (n: !((definitionOf n).acceptable or true)) matched) (
+          ++ lib.optional (patterned != [ ]) (
+            problem "ends ${quoted patterned} with `*`. Only `rule`, `namespace`, and `owner` take a pattern." "Write the exact name in ${quoted patterned}, or use `namespace` or `owner` to match more than one."
+          )
+          ++ lib.optional (accept && builtins.all (n: !(clusterMayAccept (definitionOf n))) matched) (
             problem "accepts `${e.rule}`, which cannot be accepted." "Remove the entry. To change the level of `${e.rule}`, set `level` in place of `accept`."
           )
-          ++
-            lib.optional
-              (blank (e.reason or null) && (accept || level == "off" || builtins.any (lowers level) matched))
-              (
-                problem (
-                  if accept then
-                    "accepts findings and gives no reason."
-                  else if level == "off" then
-                    "turns findings off and gives no reason."
-                  else
-                    "sets `${level}`, which is lower than the built-in level of ${quoted (builtins.filter (lowers level) matched)}, and gives no reason."
-                ) "Add `reason = \"...\";` to the entry and say why this cluster reports less than the default."
-              )
+          ++ lib.optional (blank (e.reason or null) && (accept || builtins.any (lowers level) matched)) (
+            problem (
+              if accept then
+                "accepts findings and gives no reason."
+              else
+                "sets `${level}`, which is lower than the built-in level of ${quoted (builtins.filter (lowers level) matched)}, and gives no reason."
+            ) "Add `reason = \"...\";` to the entry and say why this cluster reports less than the default."
+          )
       ) (exceptionsOf settings);
     in
     levelProblems ++ exceptionProblems;
@@ -1147,27 +1224,40 @@ rec {
   # Return one error record for each removed option that `settings`, the
   # cluster's `scorecard` option set, still sets: `ruleOverrides` and
   # `maxSeverity`. The fix shows the cluster's own settings in the form of
-  # the options that replaced them.
+  # the options that replaced them, and says where the new form gives
+  # another result than the old one did.
   removedOptionProblems =
     settings:
     let
       id = "K1113";
       overrides = settings.ruleOverrides or null;
       oldCap = settings.maxSeverity or null;
-      definitions = builtins.listToAttrs (
-        map (r: lib.nameValuePair r.name r.rule) (
-          flattenRules builtInRules ++ flattenRules reservedRules ++ flattenRules (settings.rules or { })
-        )
-      );
+      definitions = definitionsOf (settings.rules or { });
       known = builtins.attrNames definitions;
       builtIn = name: builtInLevel settings name definitions.${name};
       validLevel = s: builtins.isString s && isValidSeverity s;
       lowers = level: name: levelRank.${level} < levelRank.${builtIn name};
-      reasonIf = needed: lib.optionalString needed " reason = \"...\";";
       section = name: if builtins.isAttrs (overrides.${name} or null) then overrides.${name} else { };
+      nix = lib.strings.escapeNixString;
+      quoted = lib.concatMapStringsSep ", " (n: "`${n}`");
+      present = builtins.filter (e: e != null);
+      capBefore = if validLevel oldCap then oldCap else "warning";
+      aboveCap = level: levelRank.${level} > levelRank.${capBefore};
 
-      # Each `byRule` entry as `{ line; raised; reason; }`, or null for an
-      # entry that sets nothing.
+      # Say how to keep the result of a level that the old cap lowered, for
+      # the rules `names` that the setting matches. The capped default
+      # already is that result for a rule built in at the cap or above.
+      keepUnderCap =
+        names:
+        if names != [ ] && builtins.all (n: levelRank.${builtIn n} >= levelRank.${capBefore}) names then
+          "remove"
+        else if builtins.any (lowers capBefore) names then
+          "reason"
+        else
+          "write";
+
+      # Each `byRule` entry as `{ name; result; line; reason; }`, or null
+      # for an entry that sets nothing. `result` is a level or `off`.
       ofRule =
         name: o:
         let
@@ -1177,66 +1267,143 @@ rec {
         in
         if off then
           {
-            line = "scorecard.levels.\"${name}\" = { level = \"off\"; reason = \"...\"; };";
+            inherit name;
+            result = "off";
+            what = name;
+            matched = [ ];
+            line = "scorecard.levels.${nix name} = { level = \"off\"; reason = \"...\"; };";
             reason = true;
-            raised = null;
           }
         else if validLevel severity then
           {
+            inherit name;
+            result = severity;
+            what = name;
+            matched = lib.optional (builtins.elem name known) name;
             line =
               if needsReason then
-                "scorecard.levels.\"${name}\" = { level = \"${severity}\"; reason = \"...\"; };"
+                "scorecard.levels.${nix name} = { level = ${nix severity}; reason = \"...\"; };"
               else
-                "scorecard.levels.\"${name}\" = \"${severity}\";";
+                "scorecard.levels.${nix name} = ${nix severity};";
             reason = needsReason;
-            raised = if levelRank.${severity} > levelRank.${capBefore} then name else null;
           }
         else
           null;
 
-      # Each `byNamespace` or `byOwner` entry, in the same form.
+      # Each `byNamespace` or `byOwner` entry as `{ target; pattern; rule;
+      # result; line; reason; }`.
       ofTarget =
         target: pattern: rules:
         lib.mapAttrsToList (
-          rulePattern: o:
+          rule: o:
           let
             severity = o.severity or null;
-            needsReason = builtins.any (lowers severity) (builtins.filter (matchPattern rulePattern) known);
+            matched = builtins.filter (matchPattern rule) known;
+            needsReason = builtins.any (lowers severity) matched;
           in
           if validLevel severity then
             {
-              line = "  { rule = \"${rulePattern}\"; ${target} = \"${pattern}\"; level = \"${severity}\";${reasonIf needsReason} }";
+              inherit
+                target
+                pattern
+                rule
+                matched
+                ;
+              result = severity;
+              what = "${rule} (${target} ${pattern})";
+              line = "  ${exceptionText {
+                  inherit rule;
+                  ${target} = pattern;
+                  level = severity;
+                } needsReason}";
               reason = needsReason;
-              raised =
-                if levelRank.${severity} > levelRank.${capBefore} then
-                  "${rulePattern} (${target} ${pattern})"
-                else
-                  null;
             }
           else
             null
         ) (if builtins.isAttrs rules then rules else { });
 
-      capBefore = if validLevel oldCap then oldCap else "warning";
-      present = builtins.filter (e: e != null);
       levelEntries = present (lib.mapAttrsToList ofRule (section "byRule"));
-      exceptionEntries = present (
-        lib.concatLists (lib.mapAttrsToList (ofTarget "namespace") (section "byNamespace"))
-        ++ lib.concatLists (lib.mapAttrsToList (ofTarget "owner") (section "byOwner"))
-      );
+      ofSection =
+        target: name: present (lib.concatLists (lib.mapAttrsToList (ofTarget target) (section name)));
+      namespaceEntries = ofSection "namespace" "byNamespace";
+      ownerEntries = ofSection "owner" "byOwner";
+      exceptionEntries = namespaceEntries ++ ownerEntries;
       entries = levelEntries ++ exceptionEntries;
-      raised = present (map (e: e.raised) entries);
-      sections = builtins.filter (n: section n != { }) [
-        "byRule"
-        "byOwner"
-        "byNamespace"
-      ];
       rewritten = lib.concatMapStringsSep "\n" (line: "  ${line}") (
         map (e: e.line) levelEntries
         ++ lib.optionals (exceptionEntries != [ ]) (
           [ "scorecard.exceptions = [" ] ++ map (e: e.line) exceptionEntries ++ [ "];" ]
         )
       );
+
+      # The settings whose level the old cap lowered, by what keeps the
+      # earlier result.
+      raised = builtins.filter (e: e.result != "off" && aboveCap e.result) entries;
+      raisedBy = kind: map (e: e.what) (builtins.filter (e: keepUnderCap e.matched == kind) raised);
+      keepAdvice = lib.concatStringsSep ", and " (
+        lib.optional (
+          raisedBy "remove" != [ ]
+        ) "remove the setting for ${lib.concatStringsSep ", " (raisedBy "remove")}"
+        ++ lib.optional (
+          raisedBy "write" != [ ]
+        ) "write \"${capBefore}\" for ${lib.concatStringsSep ", " (raisedBy "write")}"
+        ++ lib.optional (
+          raisedBy "reason" != [ ]
+        ) "write \"${capBefore}\" with a reason for ${lib.concatStringsSep ", " (raisedBy "reason")}"
+      );
+
+      # A byNamespace or byOwner entry left a finding that a `meta.unsafe`
+      # grant covers accepted. The entry of `scorecard.exceptions` does not.
+      grantRules = lib.unique (
+        builtins.concatMap (
+          e: builtins.filter (n: (definitions.${n}.grant or null) != null) e.matched
+        ) exceptionEntries
+      );
+
+      # A pattern such as `*` matched no library warning under
+      # `ruleOverrides`, and matches them all now. A warning is built in at
+      # `warning`, so only another level changes what is reported.
+      reachesLibrary = builtins.filter (
+        e: e.result != "warning" && builtins.any (matchPattern e.rule) libraryNames
+      ) exceptionEntries;
+      groupsOf = e: lib.unique (map (n: "${builtins.head (lib.splitString "." n)}.*") e.matched);
+
+      # Two target patterns overlap when some name matches both.
+      overlap = a: b: matchPattern a b || matchPattern b a;
+      shareRule = a: b: builtins.any (n: builtins.elem n b.matched) a.matched;
+      pairs =
+        list: lib.concatLists (lib.imap0 (i: a: map (b: { inherit a b; }) (lib.drop (i + 1) list)) list);
+
+      # A byRule setting used to win over a byNamespace or byOwner entry.
+      underByRule = builtins.concatMap (
+        e:
+        let
+          hidden = builtins.filter (l: matchPattern e.rule l.name && e.result != l.result) levelEntries;
+        in
+        lib.optional (hidden != [ ]) "${e.what} for ${lib.concatMapStringsSep ", " (l: l.name) hidden}"
+      ) exceptionEntries;
+
+      # A byOwner entry used to win over a byNamespace entry.
+      ownerOverNamespace = builtins.concatMap (
+        o:
+        map (n: "${n.what} over ${o.what}") (
+          builtins.filter (n: shareRule n o && n.result != o.result) namespaceEntries
+        )
+      ) ownerEntries;
+
+      # Of two keys of one section that matched, the first in attribute
+      # order used to win. The entries are in that order.
+      clashes = builtins.filter (
+        p: overlap p.a.pattern p.b.pattern && p.a.result != p.b.result && shareRule p.a p.b
+      ) (pairs namespaceEntries ++ pairs ownerEntries);
+      exactWins = p: isPattern p.a.rule != isPattern p.b.rule;
+      # The pattern is first in attribute order wherever both keys are under
+      # one namespace or owner, so there the exact name is the second.
+      exactNowWins = map (p: "${p.b.what} over ${p.a.what}") (
+        builtins.filter (p: exactWins p && isPattern p.a.rule) clashes
+      );
+      nowConflict = map (p: "${p.a.what} and ${p.b.what}") (builtins.filter (p: !(exactWins p)) clashes);
+
       notes =
         lib.optional (builtins.any (e: e.reason) entries)
           "Replace each \"...\" with the reason. A reason is required where a setting turns a rule off or lowers its level."
@@ -1244,10 +1411,39 @@ rec {
           lib.optional (raised != [ ])
             "Until now scorecard.maxSeverity (\"${capBefore}\"${
               lib.optionalString (!(validLevel oldCap)) ", the default"
-            }) lowered ${lib.concatStringsSep ", " raised} to `${capBefore}`. A level written in scorecard.levels or scorecard.exceptions is now used as written, so `error` fails the build when the rule reports. Write \"${capBefore}\" there to keep the earlier result."
+            }) lowered ${
+              lib.concatStringsSep ", " (map (e: e.what) raised)
+            } to `${capBefore}`. A level written in scorecard.levels or scorecard.exceptions is now used as written${
+              lib.optionalString (builtins.any (
+                e: e.result == "error"
+              ) raised) ", so `error` fails the build when the rule reports"
+            }. To keep the earlier result, ${keepAdvice}."
         ++
-          lib.optional (builtins.length sections > 1)
-            "The order of precedence changed. byRule used to win over byOwner, and byOwner over byNamespace. Now an entry of scorecard.exceptions wins over scorecard.levels, a namespace entry wins over an owner entry, and two entries of equal reach that disagree stop the build."
+          lib.optional (grantRules != [ ])
+            "Until now byNamespace and byOwner left a finding accepted when a package's `meta.unsafe` grant covers it. An entry of scorecard.exceptions that sets a level applies to that finding too, so it is reported at the entry's level, and at `error` it fails the build. The entries above match ${quoted grantRules}, which a grant can cover. To keep such a finding accepted, add a narrower entry with `accept = true`, such as `{ rule = ${nix (builtins.head grantRules)}; instance = \"<namespace>/<name>\"; accept = true; reason = \"...\"; }`."
+        ++ map (
+          e:
+          "Until now `${e.rule}` in ${
+            if e.target == "namespace" then "byNamespace" else "byOwner"
+          } matched no warning of the Kix library. `rule = ${nix e.rule};` matches every `library.*` warning for ${e.target} ${e.pattern}, so ${
+            if e.result == "error" then
+              "one of them fails the build"
+            else
+              "`kix build`, `kix plan`, and `kix deploy` stop printing them, and `kix check -v` lists them"
+          }. To leave those warnings as they were, write one entry for each of ${quoted (groupsOf e)} in place of `${e.rule}`."
+        ) reachesLibrary
+        ++
+          lib.optional (underByRule != [ ])
+            "Until now a byRule setting won over byNamespace and byOwner. Now an entry of scorecard.exceptions wins over scorecard.levels, so these entries take effect where byRule hid them: ${lib.concatStringsSep "; " underByRule}."
+        ++
+          lib.optional (ownerOverNamespace != [ ])
+            "Until now byOwner won over byNamespace. Now a namespace entry wins over an owner entry where both match: ${lib.concatStringsSep ", " ownerOverNamespace}."
+        ++
+          lib.optional (exactNowWins != [ ])
+            "Until now the first matching key in attribute order won, so a pattern won over an exact rule name. Now the exact name wins: ${lib.concatStringsSep ", " exactNowWins}."
+        ++
+          lib.optional (nowConflict != [ ])
+            "Until now the first matching key in attribute order won. Now two entries of equal reach that give different levels stop the build when both match one finding. Remove one entry of each pair, or give one a narrower target: ${lib.concatStringsSep ", " nowConflict}."
         ++ [ "The entry for [${id}] in CHANGELOG.md lists every form." ];
     in
     lib.optional (overrides != null && overrides != { }) {
@@ -1269,8 +1465,11 @@ rec {
       clusterOption = "scorecard.maxSeverity";
       message = "scorecard.maxSeverity was replaced by scorecard.maxDefaultLevel. Kix stopped the build.";
       fix = "Remove scorecard.maxSeverity and write:\n  scorecard.maxDefaultLevel = ${
-        if builtins.isString oldCap then "\"${oldCap}\"" else "\"<level>\""
-      };\nThe new option caps only the built-in level of each rule and library warning. A level written in scorecard.levels or scorecard.exceptions is used as written.\nThe entry for [${id}] in CHANGELOG.md lists every form.";
+        if builtins.isString oldCap then nix oldCap else "\"<level>\""
+      };\nThe new option caps only the built-in level of each rule and library warning. A level written in scorecard.levels or scorecard.exceptions is used as written.${
+        lib.optionalString (oldCap == "info")
+          "\nUntil now the cap did not apply to the Kix library's warnings. At `info` it now lowers them too, so `kix build`, `kix plan`, and `kix deploy` stop printing them, and `kix check -v` lists them. To keep one printed, give it a level, such as `scorecard.levels.\"library.noDnsInstance\" = \"warning\";`."
+      }\nThe entry for [${id}] in CHANGELOG.md lists every form.";
     };
 
   # Build the report written to `kix-scorecard.json`. `findings` and the
@@ -1288,6 +1487,8 @@ rec {
       errors = builtins.filter (f: f.severity == "error") listed;
       warnings = builtins.filter (f: f.severity == "warning") listed;
       infos = builtins.filter (f: f.severity == "info") listed;
+      # `exceptions` is for `unusedExceptions` only.
+      public = f: removeAttrs f [ "exceptions" ];
 
       countByField =
         field: items:
@@ -1304,8 +1505,8 @@ rec {
     in
     {
       inherit rulesOff;
-      findings = listed;
-      accepted = map (f: removeAttrs f [ "exception" ]) (builtins.filter isAccepted findings);
+      findings = map public listed;
+      accepted = map public (builtins.filter isAccepted findings);
       summary = {
         total = builtins.length listed;
         errors = builtins.length errors;

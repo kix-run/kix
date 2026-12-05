@@ -62,7 +62,12 @@ scorecard.exceptions = [
 The targets are `owner` (the package's `meta.owner`), `namespace`, `instance`
 (`<namespace>/<name>`), `object` (`<Kind>/<name>`), and `container`. An
 `owner` or a `namespace`, and the `rule`, may end with `*` to match a prefix.
-Keep exact names when you only need one exception.
+Keep exact names when you only need one exception. An entry sets `info`,
+`warning`, or `error`, and cannot set `off`.
+
+An entry that sets a level also applies to a finding that a package accepted
+or that a `meta.unsafe` grant covers, so that finding is reported again.
+`rule = "*"` also matches the Kix library's warnings.
 
 ## Accept one finding
 
@@ -103,9 +108,10 @@ Run the cluster checks and confirm that the finding has the intended severity:
 
 If several entries of `scorecard.exceptions` match one finding, the entry with
 the narrowest target wins: `container`, then `object`, `instance`,
-`namespace`, and `owner`. Two matching entries with the same narrowest target
-and different results stop the build. An entry of `scorecard.exceptions` wins
-over `scorecard.levels`.
+`namespace`, and `owner`. Among entries with the same narrowest target, one
+that names the rule exactly wins over one that names it by a pattern. Two
+that are still equal and give different results stop the build. An entry of
+`scorecard.exceptions` wins over `scorecard.levels`.
 
 :::note[Reference]
 See [Levels and exceptions](/docs/reference/scorecard-and-rules/#levels-and-exceptions)

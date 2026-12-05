@@ -76,7 +76,7 @@ let
   # init-chown-data runs as root. When security.nonRoot would fail the
   # build, fail it here instead with the override that lets the migration
   # deploy through.
-  chownOverrideHint = "initChownData adds the root init container init-chown-data, which fails the security.nonRoot scorecard rule. For the migration deploy, add this entry to scorecard.exceptions in the cluster definition: { rule = \"security.nonRoot\"; instance = \"${scope.namespaceName}/${scope.instanceName}\"; container = \"init-chown-data\"; level = \"warning\"; reason = \"One deploy to chown the data volume.\"; }. Once the pod has started, remove that entry and set initChownData = false.";
+  chownOverrideHint = "initChownData adds the root init container init-chown-data, which fails the security.nonRoot scorecard rule. For the migration deploy, add this entry to scorecard.exceptions in the cluster definition: { rule = \"security.nonRoot\"; instance = \"${scope.namespaceName}/${scope.instanceName}\"; container = \"init-chown-data\"; level = \"warning\"; reason = \"One deploy to chown the data volume.\"; }. The same entry with accept = true in place of level works too. Once the pod has started, remove that entry and set initChownData = false.";
   nonRootFailsBuild =
     clusterConfig:
     kix.scorecard.effectiveSeverity {
@@ -148,8 +148,9 @@ in
         this for the first deploy after such an upgrade. The init container
         fails the `security.nonRoot` scorecard rule, so that deploy also
         needs an entry in `scorecard.exceptions` that sets
-        `security.nonRoot` to `warning` for this instance. The build error
-        gives the entry. Remove both once the pod has started.
+        `security.nonRoot` to `warning` for this instance, or accepts it.
+        The build error gives the entry. Remove both once the pod has
+        started.
       '';
     };
   };

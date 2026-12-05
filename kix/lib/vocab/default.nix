@@ -86,11 +86,13 @@ compose
       spreadConstraints
       ;
   };
-  # Return the level this cluster gives a finding of a scorecard rule, or
-  # null when the scorecard or the rule is off. Packages use this to replace
-  # generic scorecard findings with option-specific advice. `instanceName`,
-  # `object` ("<Kind>/<name>"), and `container` say where the finding would
-  # be, so that an entry of `scorecard.exceptions` for that place counts.
+  # Return the level at which this cluster reports a finding of a scorecard
+  # rule, or null when it reports none: the scorecard or the rule is off, or
+  # an entry of `scorecard.exceptions` accepts the finding. Packages use this
+  # to replace generic scorecard findings with option-specific advice.
+  # `instanceName`, `object` ("<Kind>/<name>"), and `container` say where the
+  # finding would be, so that an entry of `scorecard.exceptions` for that
+  # place counts.
   # A name that an earlier release used for a rule stops evaluation, because
   # null for it would read as a disabled rule.
   scorecard.effectiveSeverity =
@@ -121,16 +123,19 @@ compose
     else if !(sc.enable or false) || ruleDef == null then
       null
     else
-      (scorecard.resolve {
-        settings = sc;
-        ruleName = rule;
-        rule = ruleDef;
-        target = {
-          namespace = namespaceName;
-          inherit owner object container;
-          instance = if instanceName == null then null else "${namespaceName}/${instanceName}";
+      let
+        resolved = scorecard.resolve {
+          settings = sc;
+          ruleName = rule;
+          rule = ruleDef;
+          target = {
+            namespace = namespaceName;
+            inherit owner object container;
+            instance = if instanceName == null then null else "${namespaceName}/${instanceName}";
+          };
         };
-      }).severity;
+      in
+      if resolved.accepted != null then null else resolved.severity;
   # Build the usage a CRD's `usesAtLeast` returns: one pod's usage from its
   # containers, a usage times a count, and the sum of several usages
   # (`vocab/quota-use.nix`).

@@ -782,6 +782,7 @@ in
               ++ namespaceScorecardFindings
               ++ clusterScorecardFindings
               ++ resolvedWarnings.findings;
+            usedByWarnings = resolvedWarnings.usedExceptions;
           }
         else
           [ ];
@@ -1027,6 +1028,7 @@ in
             warnings = raisedWarnings;
             errors = [ ];
             findings = [ ];
+            usedExceptions = [ ];
           };
 
       # Report a `k8sVersion` outside the versions this Kix release supports.
@@ -1233,11 +1235,11 @@ in
 
       # Fail the build on a `scorecard.levels` or `scorecard.exceptions`
       # entry that cannot apply, such as one that names a rule a release
-      # removed or that lowers a level without a reason. A cluster that still
-      # sets a removed scorecard option fails with the scorecard on or off.
+      # removed or that lowers a level without a reason, and on a removed
+      # scorecard option. Both hold with the scorecard on or off, so that a
+      # cluster that turns it on later has settings that work.
       scorecardSettingAssertions = map (problem: { assertion = false; } // problem) (
-        scorecard.removedOptionProblems scorecardConfig
-        ++ lib.optionals scorecardEnabled (scorecard.settingProblems scorecardConfig)
+        scorecard.removedOptionProblems scorecardConfig ++ scorecard.settingProblems scorecardConfig
       );
 
       # A library warning that the cluster raised to `error` fails the

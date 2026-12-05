@@ -489,7 +489,8 @@ or `kix.helmChart` (`docs/src/content/docs/reference/helm-and-imports.mdx`,
   reasons. For a `package`-level rule, one `accept` entry on any resource in
   the package covers the whole instance.
 - **A cluster's exception wins.** An entry of the cluster's
-  `scorecard.exceptions` that sets a level takes precedence over `accept`,
+  `scorecard.exceptions` that sets a level takes precedence over `accept`
+  and over a `meta.unsafe` grant,
   and a cluster can ignore `accept` for one rule with
   `scorecard.levels.<rule>.honorPackageAcceptances = false`.
 - **Accept only `warning` and `info` scorecard rules.** Evaluation rejects

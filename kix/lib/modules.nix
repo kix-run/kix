@@ -804,7 +804,9 @@ in
               rule fails the build unless the cluster asks for it. A level
               written in `levels` or `exceptions` is used as written. A
               repository that wants every built-in `error` rule to fail the
-              build sets `error`.
+              build sets `error`. At `info`, the library's warnings are
+              `info` too, so `kix build`, `kix plan`, and `kix deploy` stop
+              printing them and `kix check -v` lists them.
             '';
           };
           ruleDefaults = lib.mkOption {
@@ -855,7 +857,7 @@ in
               The level of a rule or a library warning for the whole cluster,
               by its exact name: `off`, `info`, `warning`, or `error`. The
               value is a level, or a set with `level`, `reason`, and
-              `honorPackageAcceptances`.
+              `honorPackageAcceptances`. A name does not take a pattern.
             '';
           };
           exceptions = lib.mkOption {
@@ -876,15 +878,15 @@ in
                       type = lib.types.str;
                       description = "The name of a rule or library warning, or a prefix pattern such as `reliability.*` that matches at least one.";
                     };
-                    owner = target "The `meta.owner` of the package, or a prefix pattern.";
+                    owner = target "The `meta.owner` of the package, or a prefix pattern such as `platform-*`.";
                     namespace = target "The namespace, or a prefix pattern such as `preview-*`.";
-                    instance = target "The instance, as `<namespace>/<name>`.";
-                    object = target "The object, as `<Kind>/<name>`.";
-                    container = target "The container's name.";
+                    instance = target "The instance, as `<namespace>/<name>`. It takes no pattern.";
+                    object = target "The object, as `<Kind>/<name>`. It takes no pattern.";
+                    container = target "The container's name. It takes no pattern.";
                     level = lib.mkOption {
                       type = lib.types.nullOr scorecardLevel;
                       default = null;
-                      description = "The level of the matching findings.";
+                      description = "The level of the matching findings: `info`, `warning`, or `error`. An entry cannot set `off`. Use `accept` to stop listing the findings.";
                     };
                     accept = lib.mkOption {
                       type = lib.types.bool;
@@ -894,7 +896,7 @@ in
                     reason = lib.mkOption {
                       type = lib.types.nullOr lib.types.str;
                       default = null;
-                      description = "Why the cluster makes this exception. Required with `accept`, and when `level` is `off` or lower than the built-in level.";
+                      description = "Why the cluster makes this exception. Required with `accept`, and when `level` is lower than the built-in level.";
                     };
                   };
               }
@@ -915,8 +917,10 @@ in
               names a rule and at least one of `owner`, `namespace`,
               `instance`, `object`, and `container`. The matching entry with
               the narrowest target wins, in that order from widest to
-              narrowest, and it wins over `levels` and over a package's
-              `accept`.
+              narrowest. Among entries of that reach, one that names the rule
+              exactly wins over one that names it by a pattern. The winning
+              entry also wins over `levels`, over a package's `accept`, and
+              over a `meta.unsafe` grant.
             '';
           };
           # The two options that `levels`, `exceptions`, and
