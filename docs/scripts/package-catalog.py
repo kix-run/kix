@@ -268,15 +268,21 @@ def package_page(package: dict, guides: list[tuple[str, str]]) -> str:
 
     if package["dependencies"]:
         body += ["", f"## {TEXT['deps_heading']}", "", TEXT["deps_intro"], ""]
-        body.append(
-            f"| {TEXT['col_dependency']} | {TEXT['col_required']} |\n| --- | --- |"
-        )
+        described = any(d.get("description") for d in package["dependencies"])
+        header = [TEXT["col_dependency"], TEXT["col_required"]]
+        if described:
+            header.append(TEXT["col_description"])
+        body.append("| " + " | ".join(header) + " |\n|" + " --- |" * len(header))
         for dep in sorted(
             package["dependencies"], key=lambda d: (d["optional"], d["name"])
         ):
-            body.append(
-                f"| {code(dep['name'])} | {TEXT['optional' if dep['optional'] else 'required']} |"
-            )
+            cells = [
+                code(dep["name"]),
+                TEXT["optional" if dep["optional"] else "required"],
+            ]
+            if described:
+                cells.append(table_cell(escape_markdown(dep.get("description") or "")))
+            body.append("| " + " | ".join(cells) + " |")
 
     body += ["", f"## {TEXT['options_heading']}", ""]
     if package["options"]:

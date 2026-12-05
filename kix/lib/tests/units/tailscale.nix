@@ -156,6 +156,43 @@ let
         // extraParts { inherit self scope tailscale; };
     };
 
+  # A package that publishes its Service as out.service, so a consumer in
+  # another namespace can pass it to out.mkBackendPolicy.
+  backendElsewhere = {
+    meta.version = "test";
+    build =
+      { self, scope, ... }:
+      {
+        deployment = scope.mkDeployment {
+          name = "backend";
+          spec = {
+            replicas = 1;
+            selector.matchLabels = scope.selectorLabels;
+            template.spec.containers = [
+              {
+                name = "backend";
+                image = "backend:1";
+                ports = [ { containerPort = 80; } ];
+              }
+            ];
+          };
+        };
+        service = scope.mkResource {
+          apiVersion = "v1";
+          kind = "Service";
+          name = "backend";
+          spec = {
+            selector = scope.selectorLabels;
+            ports = [ { port = 80; } ];
+          };
+        };
+        root = {
+          resource = self.service;
+          out.service = self.service;
+        };
+      };
+  };
+
   oauthCredentials = stringData: {
     package = secretPackage;
     aliases = [ "oauthCredentials" ];
@@ -352,8 +389,8 @@ in
   # Recorder Secret named by an instance outside the operator's namespace
   # (built there or from kix.untrackedRef), a
   # kube-apiserver ProxyGroup in auth mode, Ingress fields the package
-  # sets, a port the Service lacks (checked without an enforcer), and a
-  # Service without a selector.
+  # sets, a port the Service lacks (checked without an enforcer), a
+  # Service without a selector, and a Service in another namespace.
   tailscale-builder-refusals =
     let
       withParts = extraParts: clusterWith { consumer = mkConsumer { inherit extraParts; }; };
@@ -463,6 +500,37 @@ in
             extra = tailscale.out.mkBackendPolicy scope { service = self.bare; };
           }
         );
+        serviceElsewhere = clusterWith {
+          modules = [
+            (
+              { ref, ... }:
+              {
+                instances.other.backend.package = backendElsewhere;
+                instances.demo.consumer.deps.backend = ref.other.backend;
+              }
+            )
+          ];
+          consumer = {
+            meta.version = "test";
+            build =
+              {
+                self,
+                scope,
+                tailscale,
+                backend,
+                ...
+              }:
+              {
+                policy = tailscale.out.mkBackendPolicy scope { service = backend.out.service; };
+                cm = scope.mkResource {
+                  apiVersion = "v1";
+                  kind = "ConfigMap";
+                  name = "consumer";
+                };
+                root = self.cm;
+              };
+          };
+        };
         untrackedConnector = withParts (
           { scope, tailscale, ... }:
           {
