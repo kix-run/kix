@@ -5,6 +5,7 @@ Before a replace deletes, Kix sends the new object as a dry-run create under a t
 - a PriorityClass with `globalDefault: true` whose `value` changes ("Only one default can exist")
 - a Service with an explicit `nodePort` that the live Service uses
 - a namespace at a ResourceQuota limit, for an object count or for `requests.storage` of a claim
+- a Job under `kix.run/rerun` that runs again in a namespace at its `count/jobs.batch` quota, because a rerun goes through the same check
 
 Kubernetes answers the quota and PriorityClass cases with status 403 `Forbidden` and no `details.causes`, the same shape as a pod-security or webhook denial. It answers the port case with 422 `Invalid` and a `FieldValueInvalid` cause, the same shape as a truly invalid field. So the answer cannot tell these from a real refusal.
 

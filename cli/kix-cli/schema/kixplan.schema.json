@@ -1189,6 +1189,10 @@
           ],
           "description": "Why the deploy writes an object whose build file did not change, or\nthat a deploy with failures left behind. Left out for a change the\nnew build makes, and for a plan that compared builds."
         },
+        "replaced": {
+          "description": "Whether the deploy deletes the live object and creates it again,\nbecause the build changes a field Kubernetes does not let change on\na live object. A Job that runs again is not counted here. Left out\nwhen false.",
+          "type": "boolean"
+        },
         "store_hash": {
           "description": "The hash part of the store path of the build file the object is made\nfrom, which is also its identity hash annotation.",
           "type": "string"

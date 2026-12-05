@@ -870,6 +870,18 @@ async fn run_deploy_async(
                 None => None,
             };
             if let Some(replanned) = replanned {
+                if !migrations_pass(
+                    &replanned.migration_pairs,
+                    &replanned.checked,
+                    cluster_name,
+                    command,
+                    Runner::Cli,
+                ) {
+                    return Ok(RunEnd {
+                        succeeded: false,
+                        current: false,
+                    });
+                }
                 checked = replanned.checked;
                 expect = replanned.connected.head.as_ref().map(|h| h.generation);
                 if !output::quiet() {
@@ -878,7 +890,7 @@ async fn run_deploy_async(
                     plan::print_replaces(&checked.pkg_diff().replaces, true);
                 }
                 crate::say!(
-                    "{} Checked against the live cluster: the live plan writes and deletes the same objects you confirmed.",
+                    "{} Checked against the live cluster: the live plan writes, replaces, and deletes the same objects you confirmed.",
                     output::dim("="),
                 );
                 let c = replanned.connected;
@@ -1196,25 +1208,45 @@ pub(crate) fn accepted_migrations(p: &kix::plan::Planned) -> bool {
 /// why, when `command` must stop because `--accept-migrations` is not set.
 /// `kix deploy` and `kix rollback` stop the same way.
 pub(crate) fn migration_gate(p: &kix::plan::Planned, command: Command, runner: Runner) -> bool {
-    if p.migration_pairs.is_empty() {
-        return true;
-    }
-    let pairs = plan::migrations::of_pairs(&p.migration_pairs);
-    let prune = p.checked.flags().prune == PrunePolicy::Delete;
-    let accepted = p.checked.flags().accept_migrations;
-    if !kix::cluster::migrate::refused(&p.migration_pairs, accepted).is_empty() {
-        let fate = match runner {
-            Runner::Operator => plan::migrations::SourceFate::OperatorPrunes,
-            Runner::Cli if prune => plan::migrations::SourceFate::Pruned,
-            Runner::Cli => plan::migrations::SourceFate::Kept,
-        };
-        let cluster = &p.build.graph().cluster_name;
-        eprintln!();
-        eprint!("{}", plan::migrations::stop(cluster, &pairs, fate, command));
+    let cluster = &p.build.graph().cluster_name;
+    if !migrations_pass(&p.migration_pairs, &p.checked, cluster, command, runner) {
         return false;
     }
-    output::progress_text(&format!("\n{}", plan::migrations::accepted(&pairs, prune)));
+    if !p.migration_pairs.is_empty() {
+        let pairs = plan::migrations::of_pairs(&p.migration_pairs);
+        let prune = p.checked.flags().prune == PrunePolicy::Delete;
+        output::progress_text(&format!("\n{}", plan::migrations::accepted(&pairs, prune)));
+    }
     true
+}
+
+/// Return false, after saying why, when `migration_pairs`, the stateful
+/// migrations of `checked`, include one that `--accept-migrations` must
+/// accept and the flag is not set. Every plan a run carries out passes
+/// here, including the plan a deploy made offline makes again once it
+/// connects.
+fn migrations_pass(
+    migration_pairs: &[kix::cluster::migrate::MigrationPair],
+    checked: &CheckedPlan,
+    cluster: &str,
+    command: Command,
+    runner: Runner,
+) -> bool {
+    let accepted = checked.flags().accept_migrations;
+    if kix::cluster::migrate::refused(migration_pairs, accepted).is_empty() {
+        return true;
+    }
+    let pairs = plan::migrations::of_pairs(migration_pairs);
+    let fate = match runner {
+        Runner::Operator => plan::migrations::SourceFate::OperatorPrunes,
+        Runner::Cli if checked.flags().prune == PrunePolicy::Delete => {
+            plan::migrations::SourceFate::Pruned
+        }
+        Runner::Cli => plan::migrations::SourceFate::Kept,
+    };
+    eprintln!();
+    eprint!("{}", plan::migrations::stop(cluster, &pairs, fate, command));
+    false
 }
 
 /// Say what to do about the writes the dry run says the cluster would refuse,

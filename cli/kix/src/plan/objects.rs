@@ -45,8 +45,9 @@
 //! `kix.run/activations` stamp the engine puts on unchanged objects, the
 //! `--record-annotation` values, the `kix.run/*` stamps on every write, the
 //! values a deploy decrypts into a Secret from the SOPS file the Secret's
-//! store path names, and the delete before the create of a write whose
-//! immutable field changed.
+//! store path names. A write whose immutable field changed is marked
+//! `replaced`, and the digest covers that mark, because the delete before
+//! its create is part of what a person reviews.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -147,6 +148,10 @@ pub(crate) fn of<'a>(
             package,
             change,
             reason: None,
+            replaced: node
+                .action
+                .replace_reason()
+                .is_some_and(|r| r.fixed().is_some()),
         });
     }
 
@@ -189,9 +194,11 @@ pub(crate) fn of<'a>(
 pub fn digest(objects: &Objects) -> String {
     use sha2::{Digest, Sha256};
 
+    // A replace adds a sixth element, so the digest of a plan without
+    // replaces is the one an older Kix computed.
     #[derive(serde::Serialize)]
     struct Canonical<'a> {
-        writes: Vec<[&'a str; 5]>,
+        writes: Vec<Vec<&'a str>>,
         deletes: Vec<[&'a str; 4]>,
     }
     let mut canonical = Canonical {
@@ -199,13 +206,17 @@ pub fn digest(objects: &Objects) -> String {
             .writes
             .iter()
             .map(|w| {
-                [
+                let mut write = vec![
                     w.kind.as_str(),
                     &w.namespace,
                     &w.name,
                     &w.store_hash,
                     &w.package,
-                ]
+                ];
+                if w.replaced {
+                    write.push("replace");
+                }
+                write
             })
             .collect(),
         deletes: objects
@@ -305,6 +316,7 @@ mod tests {
                 change: WriteChange::Reapplied,
                 group: String::new(),
                 reason: None,
+                replaced: false,
             }],
             deletes: vec![ObjectDelete {
                 kind: "Secret".into(),

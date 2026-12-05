@@ -292,12 +292,8 @@ pub fn render_package_diff_markdown(diff: &PackageDiff) -> String {
     out
 }
 
-/// Print a package-grouped plan showing only changed packages.
-pub fn print_package_plan(diff: &PackageDiff, verbose: bool) {
-    output::progress_text(&render_package_plan(diff, verbose));
-}
-
-/// Render the package-grouped text plan printed by [`print_package_plan`].
+/// Render the package-grouped text plan that [`print_checked`] prints,
+/// showing only changed packages.
 pub fn render_package_plan(diff: &PackageDiff, verbose: bool) -> String {
     use std::fmt::Write;
     let mut out = String::new();
@@ -581,28 +577,54 @@ pub fn kix_build() -> kix::plan::document::KixBuild {
 /// Print the plan every command that deploys shows for `checked`: the
 /// package plan and its summary, the Jobs that run again, and the orphans,
 /// with what happens to them (`fate`).
+///
+/// The whole plan goes through [`output::progress_text`], which `-q` does
+/// not silence, because a command that asks to go on prints its plan even
+/// under `-q` ([`output::shows_prompt_subject`]).
 pub fn print_checked(checked: &CheckedPlan, fate: &str, verbose: bool) {
-    print_package_plan(checked.pkg_diff(), verbose);
     let reapplied = checked
         .objects()
         .writes
         .iter()
         .filter(|w| w.change == kix::plan::document::WriteChange::Reapplied)
         .count();
-    print_plan_summary(checked.pkg_diff(), reapplied);
-    print_reruns(
+    let reruns = render_reruns(
         checked.plan(),
         &[RerunReason::Changed, RerunReason::LastRunFailed],
     );
-    print_replaces(&checked.pkg_diff().replaces, true);
-    output::progress_text(&render_plan_orphans(
+    let orphans = render_plan_orphans(
         checked.orphans(),
         checked.orphan_markers(),
         &checked.orphans_holding_data(),
         fate,
         checked.flags().prune,
         verbose,
+    );
+    output::progress_text(&render_checked(
+        checked.pkg_diff(),
+        reapplied,
+        &reruns,
+        &orphans,
+        verbose,
     ));
+}
+
+/// Join the parts [`print_checked`] prints: the package plan of `diff`, its
+/// summary, the Jobs that run again (`reruns`), the replaces, and the
+/// orphans.
+fn render_checked(
+    diff: &PackageDiff,
+    reapplied: usize,
+    reruns: &str,
+    orphans: &str,
+    verbose: bool,
+) -> String {
+    format!(
+        "{}{}\n{reruns}{}{orphans}",
+        render_package_plan(diff, verbose),
+        render_plan_summary(diff, reapplied),
+        render_replaces(&diff.replaces, true),
+    )
 }
 
 /// Return what a run of a plan made with `flags` does with the orphans of
@@ -748,10 +770,7 @@ pub fn print_shared(shared: &[SharedOrphan]) {
 /// what the replace does to the pods and claims it owns and to its data.
 /// `checked` says that a dry run checked the new objects.
 pub fn print_replaces(replaces: &[Replaced], checked: bool) {
-    let text = render_replaces(replaces, checked);
-    if !text.is_empty() {
-        crate::say!("{}", text.trim_end());
-    }
+    output::progress_text(&render_replaces(replaces, checked));
 }
 
 /// Render the lines [`print_replaces`] prints, or nothing when no object is
@@ -811,6 +830,12 @@ pub fn replaced_note(fields: &[String], claims_unchanged: bool) -> String {
 /// Print the Jobs under `kix.run/rerun` that `plan` deletes and recreates so
 /// they run again for one of `reasons`, grouped by the reason.
 pub fn print_reruns(plan: &DeployPlan, reasons: &[RerunReason]) {
+    output::progress_text(&render_reruns(plan, reasons));
+}
+
+/// Render the lines [`print_reruns`] prints.
+fn render_reruns(plan: &DeployPlan, reasons: &[RerunReason]) -> String {
+    let mut out = String::new();
     for (reason, why) in [
         (RerunReason::Changed, "changed their own content"),
         (RerunReason::LastRunFailed, "failed on their last run"),
@@ -831,7 +856,7 @@ pub fn print_reruns(plan: &DeployPlan, reasons: &[RerunReason]) {
             })
             .collect();
         if !jobs.is_empty() {
-            output::progress_text(&format!(
+            out.push_str(&format!(
                 "  {} {} Job(s) with {} {why} and will be deleted and recreated so they run again: {}\n",
                 output::yellow("↻"),
                 jobs.len(),
@@ -840,19 +865,15 @@ pub fn print_reruns(plan: &DeployPlan, reasons: &[RerunReason]) {
             ));
         }
     }
+    out
 }
 
 /// Print plan summary line.
-/// Print the one-line summary of a plan. `diff` compares the new build with
+/// Render the one-line summary of a plan. `diff` compares the new build with
 /// the deployed one. `reapplied` counts the unchanged objects the deploy
 /// writes again: what a stopped deploy left, objects the cluster lost, and
 /// everything under `--reconcile`. The diff shows none of them, so the
 /// summary counts them itself and agrees with the plan's `Objects:` line.
-pub fn print_plan_summary(diff: &PackageDiff, reapplied: usize) {
-    output::progress_text(&format!("{}\n", render_plan_summary(diff, reapplied)));
-}
-
-/// Render the lines [`print_plan_summary`] prints.
 pub fn render_plan_summary(diff: &PackageDiff, reapplied: usize) -> String {
     let updated = diff.changed.len();
     let added = diff.added.len();
@@ -1380,6 +1401,24 @@ mod never_pruned_tests {
             ..replaced(Owned::Deleted)
         };
         assert!(replace_line(&loses).ends_with(" Replacing it deletes its stored data."));
+    }
+
+    /// The plan a deploy prints before it asks to go on lists each replace
+    /// in the text that `-q` does not silence.
+    #[test]
+    fn the_plan_before_the_prompt_lists_each_replace() {
+        use kix::manifest::fixed::Owned;
+        let mut with = diff(0, false);
+        with.replaces = vec![replaced(Owned::Deleted)];
+        let text = render_checked(&with, 0, "", "", false);
+        assert!(
+            text.contains(&render_replaces(&with.replaces, true)),
+            "{text}"
+        );
+        assert!(
+            text.contains("↻ StatefulSet/db@app will be deleted"),
+            "{text}"
+        );
     }
 
     /// A plan lists each replace, and a plan that a dry run checked says

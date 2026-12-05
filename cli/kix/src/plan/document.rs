@@ -618,6 +618,12 @@ pub struct ObjectWrite {
     /// new build makes, and for a plan that compared builds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<WriteReason>,
+    /// Whether the deploy deletes the live object and creates it again,
+    /// because the build changes a field Kubernetes does not let change on
+    /// a live object. A Job that runs again is not counted here. Left out
+    /// when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replaced: bool,
 }
 
 /// An object the deploy deletes, waits to be gone, and creates again,

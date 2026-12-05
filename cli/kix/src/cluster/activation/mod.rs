@@ -795,7 +795,7 @@ impl Records {
     /// `migrations_accepted` says that the person who submits the record
     /// accepted the stateful replacements of its plan. It is written as
     /// [`keys::MIGRATIONS_ACCEPTED`], and a submit without it removes the
-    /// annotation an earlier submit of the same record set.
+    /// annotation, whoever wrote it.
     #[allow(clippy::too_many_arguments)]
     pub async fn submit(
         &self,
@@ -865,6 +865,21 @@ impl Records {
             )
             .await
             .map_err(RecordsError::on("apply", name))?;
+        // The apply leaves alone a mark another field manager wrote, such
+        // as one added with kubectl, so a submit without acceptance removes
+        // the mark by name.
+        if !migrations_accepted {
+            let remove = json!({
+                "metadata": { "annotations": { (keys::MIGRATIONS_ACCEPTED): null } },
+            });
+            self.api()
+                .patch(name, &PatchParams::default(), &Patch::Merge(&remove))
+                .await
+                .map_err(RecordsError::on(
+                    "remove the migrations-accepted annotation from",
+                    name,
+                ))?;
+        }
         Ok(())
     }
 

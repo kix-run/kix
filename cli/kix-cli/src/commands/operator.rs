@@ -748,5 +748,14 @@ mod tests {
         assert!(migrations_accepted(&read()));
         submit(false).await;
         assert!(!migrations_accepted(&read()));
+
+        // A mark someone added by hand goes too.
+        api.track_owners();
+        api.update_as("kubectl-edit", None, RECORD_KIND, "rec", |o| {
+            o["metadata"]["annotations"][keys::MIGRATIONS_ACCEPTED] = json!("true");
+        });
+        assert!(migrations_accepted(&read()));
+        submit(false).await;
+        assert!(!migrations_accepted(&read()));
     }
 }

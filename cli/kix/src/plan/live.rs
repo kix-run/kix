@@ -111,10 +111,9 @@ impl std::fmt::Display for DataLoss {
             .collect();
         write!(
             f,
-            "the Kix operator stopped because replacing {} object(s) would delete stored data: {}. The operator never deletes stored data during drift repair, and requires `--accept-migrations` (`{}: \"true\"` on the Activation) during a deploy or rollback. Back up or migrate your data first, then run `kix deploy --operator --accept-migrations` or `kix rollback --operator --accept-migrations`. Nothing was applied or deleted",
+            "the Kix operator stopped because replacing {} object(s) would delete stored data: {}. The operator deletes stored data only during a deploy or rollback submitted with `--accept-migrations`, never during drift repair. Back up or migrate your data first, then run `kix deploy --operator --accept-migrations` or `kix rollback --operator --accept-migrations`. Nothing was applied or deleted",
             list.len(),
             list.join(", "),
-            crate::manifest::keys::MIGRATIONS_ACCEPTED,
         )
     }
 }
