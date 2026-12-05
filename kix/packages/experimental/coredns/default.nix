@@ -471,7 +471,7 @@ in
               {
                 rule = "reliability.boundedResources";
                 container = "coredns";
-                reason = "CoreDNS 1.15.0 runs with the resources of kubeadm 1.36's CoreDNS manifest, which sets a memory limit and no CPU limit.";
+                reason = "This CoreDNS 1.15.0 package matches the resource requests and limits of kubeadm 1.36's CoreDNS manifest, which sets a memory limit and no CPU limit.";
               }
             ];
             spec = {

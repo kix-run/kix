@@ -683,7 +683,7 @@ in
             {
               rule = "security.readOnlyRootfs";
               container = "controller";
-              reason = "The ingress-nginx v1.15.1 controller rewrites /etc/nginx/nginx.conf on its root filesystem at each configuration change, and chart 4.15.1 sets readOnlyRootFilesystem to false.";
+              reason = "The ingress-nginx v1.15.1 controller rewrites /etc/nginx/nginx.conf on its root filesystem whenever configuration changes, and upstream Helm chart 4.15.1 sets readOnlyRootFilesystem to false.";
             }
           ];
           # The controller's caches never sync without its RBAC. The

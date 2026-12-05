@@ -454,7 +454,7 @@ in
           "DaemonSet/cilium" = [
             {
               rule = "architecture.consistentPortNames";
-              reason = "The Cilium 1.20.5 chart names both the agent's health port and the operator's port 9234 \"health\", and no chart value renames either.";
+              reason = "The Cilium 1.20.5 Helm chart names both the agent's health port and the operator's port 9234 \"health\", with no chart value to rename either.";
             }
           ];
         };

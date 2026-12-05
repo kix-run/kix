@@ -81,7 +81,7 @@ in
       {
         rule = "reliability.hasProbes";
         container = "io-engine";
-        reason = "io-engine 2.12.2 serves gRPC without the gRPC health service, and has no other health endpoint.";
+        reason = "io-engine 2.12.2 does not implement the gRPC health service and exposes no other health endpoint.";
       }
       {
         rule = "reliability.hasProbes";
@@ -276,7 +276,7 @@ in
       {
         rule = "reliability.hasProbes";
         container = "csi-node";
-        reason = "The Mayastor 2.12.2 csi-node serves CSI on a socket and gRPC without the health service, and upstream ships no livenessprobe sidecar to check it.";
+        reason = "Mayastor 2.12.2 csi-node exposes only its CSI socket and gRPC without the gRPC health service, and upstream's Helm chart includes no livenessprobe sidecar.";
       }
     ];
     spec = {

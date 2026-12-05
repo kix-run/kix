@@ -263,7 +263,7 @@ in
       {
         rule = "reliability.hasProbes";
         container = "operator-diskpool";
-        reason = "operator-diskpool 2.12.2 listens on no port, so it has no health endpoint.";
+        reason = "operator-diskpool 2.12.2 does not listen on any port, so it has no health endpoint.";
       }
     ];
     availability = {
@@ -322,7 +322,7 @@ in
       {
         rule = "reliability.hasProbes";
         container = "csi-controller";
-        reason = "The Mayastor 2.12.2 csi-controller serves only its CSI socket, and upstream ships no livenessprobe sidecar to check it.";
+        reason = "Mayastor 2.12.2 csi-controller listens only on its CSI socket, and upstream's Helm chart includes no livenessprobe sidecar.";
       }
     ];
     availability = {
