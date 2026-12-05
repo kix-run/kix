@@ -731,9 +731,15 @@ pub fn holds_data_note(held: DataHeld) -> String {
 }
 
 /// Print each orphan retained because another Kix cluster still deploys it.
+/// The plan printers here print even under `-q`, so the caller decides
+/// whether the plan shows.
 pub fn print_shared(shared: &[SharedOrphan]) {
     for s in shared {
-        crate::say!("  {} prune: {}", output::yellow("="), s.describe());
+        output::progress_text(&format!(
+            "  {} prune: {}\n",
+            output::yellow("="),
+            s.describe()
+        ));
     }
 }
 
@@ -825,13 +831,13 @@ pub fn print_reruns(plan: &DeployPlan, reasons: &[RerunReason]) {
             })
             .collect();
         if !jobs.is_empty() {
-            crate::say!(
-                "  {} {} Job(s) with {} {why} and will be deleted and recreated so they run again: {}",
+            output::progress_text(&format!(
+                "  {} {} Job(s) with {} {why} and will be deleted and recreated so they run again: {}\n",
                 output::yellow("↻"),
                 jobs.len(),
                 kix::manifest::keys::RERUN,
                 jobs.join(", "),
-            );
+            ));
         }
     }
 }
@@ -843,7 +849,7 @@ pub fn print_reruns(plan: &DeployPlan, reasons: &[RerunReason]) {
 /// everything under `--reconcile`. The diff shows none of them, so the
 /// summary counts them itself and agrees with the plan's `Objects:` line.
 pub fn print_plan_summary(diff: &PackageDiff, reapplied: usize) {
-    crate::say!("{}", render_plan_summary(diff, reapplied));
+    output::progress_text(&format!("{}\n", render_plan_summary(diff, reapplied)));
 }
 
 /// Render the lines [`print_plan_summary`] prints.

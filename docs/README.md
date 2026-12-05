@@ -43,6 +43,8 @@ nix run ./docs#dev
 This builds the snippet + reference pipelines, syncs their output into
 `docs/src/`, installs npm deps if missing, and starts the Astro dev
 server with HMR. Open the URL it prints (usually <http://localhost:4321>).
+Pass arguments to `astro dev` after `--`. For example,
+`nix run ./docs#dev -- --host 0.0.0.0` serves the docs to other machines.
 Startup also checks every static `/src/...` import in the MDX tree after the
 generated files are synchronized, so missing snippets and command captures
 fail before the server starts.
@@ -79,21 +81,32 @@ cd docs && npm install && npm run dev
   - `tutorials/`: learning-oriented walkthroughs
   - `how-to/`: task-oriented recipes
   - `reference/`: information-oriented API/option docs
+  - `packages/`: generated package catalog (ignored by git)
 - `astro.config.mjs`: site config, sidebar, and plugins
 - `src/content.config.ts`: Starlight content collection schema
 
-Pages under `reference/package-catalog/` are generated at build time and
+Pages under `packages/` (the Packages tab) are generated at build time and
 ignored by git. Do not edit them directly; edit the package in `kix/packages/`
 or `docs/how-to-coverage.json` instead. `docs/nix/reference.nix` reads the
 `meta`, `options`, and `build` dependencies of every package in
 `kix/packages/stable/` and `kix/packages/experimental/`, and
-`docs/scripts/package-catalog.py` writes the catalog index and one MDX page
-per package. To link a how-to guide on a package page, add the package ID
+`docs/scripts/package-catalog.py` writes the catalog index (`index.mdx`),
+`catalog.json`, and one MDX page per package.
+
+`src/components/PackageCatalog.astro` renders `catalog.json` on the index page
+with search and filter controls. To search or filter by another package field,
+add it to `reference.nix` and `package-catalog.py`, then read it in
+`PackageCatalog.astro`. The Packages sidebar lists only the catalog index;
+`src/lib/sidebar-ancestor.ts` keeps that link active when a package page is
+open. `astro.config.mjs` reads `catalog.json` to redirect old
+`reference/package-catalog/` URLs to `packages/`.
+
+To link a how-to guide on a package page, add the package ID
 (such as `valkey` or `experimental/cilium`) to that guide's `packages` list in
 `docs/how-to-coverage.json`.
 
 `nix build ./docs#site` and `nix run ./docs#dev` build the catalog and copy it
-into `src/content/docs/reference/package-catalog/`. To build only the catalog,
+into `src/content/docs/packages/`. To build only the catalog,
 run `nix build ./docs#reference`.
 
 ## Snippets

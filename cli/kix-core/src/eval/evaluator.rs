@@ -88,8 +88,18 @@ pub struct InstanceInfo {
     pub package: Option<String>,
     #[serde(default)]
     pub auto: bool,
+    /// Whether the instance is active. An optional instance that no active
+    /// instance requires or names in `deps` is not, and deploys nothing. A
+    /// development library from before the field existed leaves it out,
+    /// and then every instance counts as active.
+    #[serde(default = "active_by_default")]
+    pub active: bool,
     #[serde(default, rename = "isImport")]
     pub is_import: bool,
+}
+
+fn active_by_default() -> bool {
+    true
 }
 
 /// Per-cluster package metadata (instances + available packages).
@@ -278,6 +288,19 @@ mod tests {
     use super::*;
     use crate::eval::mock::MockBuilder;
     use serde_json::json;
+
+    /// Instance info from a library that does not write `active` reads as
+    /// active.
+    #[test]
+    fn instance_info_without_active_is_active() {
+        let info: InstanceInfo =
+            serde_json::from_value(json!({ "version": null, "owner": null })).unwrap();
+        assert!(info.active);
+        let inactive: InstanceInfo =
+            serde_json::from_value(json!({ "version": null, "owner": null, "active": false }))
+                .unwrap();
+        assert!(!inactive.active);
+    }
 
     #[test]
     fn cluster_name_is_the_record_label_not_the_attribute() {

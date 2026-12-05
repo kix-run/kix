@@ -1,7 +1,8 @@
 # Compute the minimum resource usage of a namespace's workloads and compare it
 # against the namespace's ResourceQuotas. `buildCluster` fails the build when
-# the minimum usage exceeds a quota, because Kubernetes admission will reject
-# some of those objects at deploy time.
+# the minimum usage exceeds a quota, or when a container leaves unset a CPU or
+# memory value a quota limits, because Kubernetes admission will reject some
+# of those objects at deploy time.
 #
 # Usage is an attrset keyed by the same names a ResourceQuota's `spec.hard`
 # uses: `pods`, `requests.cpu`, `limits.memory`, `requests.storage`,
@@ -28,6 +29,7 @@ let
 
   inherit (import ../core/util.nix { inherit lib; }) listOr plain;
   workloadKinds = import ../core/workload-kinds.nix { inherit lib; };
+  podSpec = import ../core/pod-spec.nix { inherit lib; };
 
   isCpu = name: name == "cpu" || lib.hasSuffix ".cpu" name;
 
@@ -261,6 +263,163 @@ rec {
     else
       "usage is only known at deploy time";
 
+  # Return one error message per CPU or memory value a quota in `quotas`
+  # (`{ name; hard; }`) limits and a container in `resources` leaves unset.
+  # Kubernetes' quota admission refuses a pod unless each of its containers
+  # and init containers sets every one of `requests.cpu`, `requests.memory`,
+  # `limits.cpu`, and `limits.memory` the quota limits (`cpu` and `memory`
+  # stand for the requests). These count as setting a value:
+  #   - the container's limit, for its request, because Kubernetes copies the
+  #     limit into a missing request;
+  #   - any pod-level `spec.resources` at all: Kubernetes then checks no
+  #     container of the pod, whatever values the pod level sets;
+  #   - a LimitRange in `resources` whose `Container` item gives a default:
+  #     `default` or `max` for a limit, and those or `defaultRequest` or
+  #     `min` for a request;
+  #   - `filledRequests`, when the platform fills in missing requests itself,
+  #     as GKE Autopilot does.
+  # A workload that runs no pods is left out. `limitRangeOption` names the
+  # option that gives the namespace a LimitRange, and `defaultLimits` is
+  # `cluster.defaultLimits`; both only shape the message.
+  unsetRefusals =
+    {
+      namespace,
+      quotas,
+      resources,
+      filledRequests ? false,
+      limitRangeOption ? null,
+      defaultLimits ? { },
+    }:
+    let
+      checkedKeys = [
+        "requests.cpu"
+        "requests.memory"
+        "limits.cpu"
+        "limits.memory"
+      ];
+
+      # Each checked key a quota limits, with the quota and the key as the
+      # quota spells it.
+      limited = builtins.concatMap (
+        quota:
+        map (spelled: {
+          key = chargedKey spelled;
+          inherit spelled;
+          quota = quota.name;
+        }) (builtins.filter (k: builtins.elem (chargedKey k) checkedKeys) (builtins.attrNames quota.hard))
+      ) quotas;
+
+      containerItems = builtins.concatMap (
+        m: builtins.filter (item: (item.type or null) == "Container") (listOr (m.spec.limits or [ ]))
+      ) (builtins.filter (m: (m.kind or "") == "LimitRange") resources);
+
+      # Split `key` into whether it is a limit and the resource it names.
+      partsOf =
+        key:
+        let
+          parts = lib.splitString "." key;
+        in
+        {
+          isLimit = builtins.head parts == "limits";
+          resource = builtins.elemAt parts 1;
+        };
+
+      defaulted =
+        key:
+        let
+          p = partsOf key;
+          fields = [
+            "default"
+            "max"
+          ]
+          ++ lib.optionals (!p.isLimit) [
+            "defaultRequest"
+            "min"
+          ];
+        in
+        (!p.isLimit && filledRequests)
+        || builtins.any (
+          item: builtins.any (field: (item.${field} or { }) ? ${p.resource}) fields
+        ) containerItems;
+
+      # Return whether a `resources` block (of a container or a pod) sets
+      # the value for `key`.
+      sets =
+        key: values:
+        let
+          p = partsOf key;
+        in
+        (values.limits or { }) ? ${p.resource} || (!p.isLimit && (values.requests or { }) ? ${p.resource});
+
+      runsPods =
+        m:
+        let
+          use = useOf { manifest = m; };
+        in
+        use == null || (use.pods or 0) > 0;
+
+      workloads = builtins.filter (m: builtins.elem (m.kind or "") podKinds && runsPods m) resources;
+
+      # Return "Kind/name container c" for each container of `m` that
+      # leaves `key` unset.
+      unsetIn =
+        key: m:
+        let
+          spec = podSpec.podSpecOf m;
+          containers = listOr (spec.containers or [ ]) ++ listOr (spec.initContainers or [ ]);
+        in
+        if
+          ((spec.resources or { }).requests or { }) != { } || ((spec.resources or { }).limits or { }) != { }
+        then
+          [ ]
+        else
+          map (c: "${plain m.kind}/${plain m.metadata.name} container ${plain (c.name or "?")}") (
+            builtins.filter (c: !(sets key (c.resources or { }))) containers
+          );
+
+      messageFor =
+        key: entries:
+        let
+          unset = builtins.concatMap (unsetIn key) workloads;
+          p = partsOf key;
+          what = if p.isLimit then "limit" else "request";
+          spelled = lib.unique (map (e: e.spelled) entries);
+          quotaNames = lib.concatMapStringsSep " and " (n: "\"${n}\"") (
+            lib.unique (map (e: e.quota) entries)
+          );
+          noDefaultLimit = p.isLimit && (defaultLimits.${p.resource} or "package") == "none";
+          defaultField = if p.isLimit then "default" else "defaultRequest";
+        in
+        lib.optional (unset != [ ]) (
+          builtins.concatStringsSep "\n" (
+            [
+              "[K9285] ResourceQuota ${quotaNames} in namespace \"${namespace}\" caps ${lib.concatStringsSep " and " spelled}, but these containers have no ${p.resource} ${what}:"
+            ]
+            ++ map (u: "    ${u}") unset
+            ++ [
+              ""
+              "  Kubernetes rejects pods in this namespace unless every container sets a ${p.resource} ${what}, so Kix stopped the build."
+            ]
+            ++ lib.optional noDefaultLimit "  Note: `cluster.defaultLimits.${p.resource} = \"none\"` removes default ${p.resource} limits from packages."
+            ++ [
+              ""
+              (
+                "  To fix this, set a ${p.resource} ${what} on each listed container"
+                +
+                  lib.optionalString (limitRangeOption != null)
+                    ", set a default with ${limitRangeOption} (using `type = \"Container\"` and `${defaultField}.${p.resource}`)"
+                + ", or remove ${lib.concatStringsSep " and " spelled} from the quota."
+              )
+            ]
+          )
+        );
+    in
+    builtins.concatLists (
+      lib.mapAttrsToList (key: entries: lib.optionals (!defaulted key) (messageFor key entries)) (
+        builtins.groupBy (e: e.key) limited
+      )
+    );
+
   # Return one error message per quota key in `quotas` (`{ name; hard; }`)
   # that the minimum usage of `resources` and `customResources`
   # (`{ manifest; usesAtLeast; }`) exceeds. Each message lists the objects
@@ -361,7 +520,7 @@ rec {
         in
         builtins.concatStringsSep "\n" (
           [
-            "namespace \"${namespace}\" exceeds ResourceQuota \"${quota.name}\" for ${key} (uses at least ${format key used}, limit is ${plain hard})"
+            "[K9285] namespace \"${namespace}\" exceeds ResourceQuota \"${quota.name}\" for ${key} (uses at least ${format key used}, limit is ${plain hard})"
             "  Kubernetes will reject ${rejectedBy key} over this limit at deploy time."
             ""
             "  Counted (${amount key used}):"

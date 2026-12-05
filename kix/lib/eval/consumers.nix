@@ -314,7 +314,12 @@ in
           networkPolicy = cfg.networkPolicy.enable or false;
         };
         namespaces = lib.mapAttrs (_: n: {
-          inherit (n) podSecurity quota max;
+          inherit (n)
+            podSecurity
+            quota
+            limitRange
+            max
+            ;
           secrets = map (s: { inherit (s) name keys type; }) n.secrets;
         }) c.namespaces;
         inherit platformNamespaces;
@@ -470,6 +475,7 @@ in
               {
                 podSecurity = null;
                 quota = { };
+                limitRange = [ ];
               }
             else
               grant.${pattern};
@@ -478,6 +484,7 @@ in
         {
           podSecurity = if (own.podSecurity or null) != null then own.podSecurity else base.podSecurity;
           quota = base.quota // (own.quota or { });
+          limitRange = if (own.limitRange or [ ]) != [ ] then own.limitRange else base.limitRange or [ ];
         };
 
       # Return an error message if manifest `m` falls outside the platform's
@@ -536,7 +543,7 @@ in
     else
       {
         # Stamp namespace `ns` with the consumer label and any Pod Security
-        # level or quota from the platform interface.
+        # level, quota, or LimitRange from the platform interface.
         stamp =
           ns: own:
           let
@@ -549,7 +556,8 @@ in
             };
           }
           // lib.optionalAttrs (settings.podSecurity != null) { inherit (settings) podSecurity; }
-          // lib.optionalAttrs (settings.quota != { }) { resourceQuota = settings.quota; };
+          // lib.optionalAttrs (settings.quota != { }) { resourceQuota = settings.quota; }
+          // lib.optionalAttrs (settings.limitRange != [ ]) { inherit (settings) limitRange; };
 
         # Describe the interface source of `ns`'s Pod Security level for error
         # messages, or return null when the interface does not set one.

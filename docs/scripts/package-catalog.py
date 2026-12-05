@@ -7,10 +7,15 @@ Input:
     --ledger   docs/how-to-coverage.json. A page entry's `packages` lists the
                ids of the packages the guide is about.
     --guides   docs/src/content/docs/how-to, to read each guide's title.
-    --out      Directory to write. It receives `index.mdx`, `<name>.mdx` for
-               each stable package, and `experimental/<name>.mdx` for each
-               experimental package, so a rework that shares a stable
-               package's name gets its own page.
+    --out      Directory to write. It receives `index.mdx`, `catalog.json`,
+               `<name>.mdx` for each stable package, and
+               `experimental/<name>.mdx` for each experimental package, so a
+               rework that shares a stable package's name gets its own page.
+
+`index.mdx` renders `catalog.json` through
+docs/src/components/PackageCatalog.astro, which adds search and filters. The
+sentence and the Markdown table in `index.mdx` are not rendered. They are the
+same list for the page's Markdown twin.
 
 The pages are MDX, so text taken from packages has `{`, `}`, and `<` escaped
 outside code.
@@ -29,8 +34,7 @@ import sys
 TEXT = {
     "index_title": "Package catalog",
     "index_description": "Built-in packages included with Kix, with their stability levels, dependencies, and configuration options.",
-    "index_intro": "Use this catalog to see whether Kix includes a built-in package or to look up its options. The table below lists every built-in package, its stability level, and the `package` value to write in a cluster definition. Each package page covers its configuration options, along with its default software version, aliases, roles, dependencies, and how-to guides when present. Every page is generated from the Kix library, so the catalog always matches the Kix version documented here.",
-    "index_background": ":::note[Helpful background]\n- [Stable and experimental packages](/docs/reference/instances-and-composition/#stable-and-experimental-packages): see when stable and experimental packages can change and how to reference each in a cluster.\n- [Packages and clusters](/docs/concepts/packages-and-clusters/): see how reusable packages differ from the package instances deployed in a cluster.\n- [Package anatomy](/docs/reference/package-anatomy/): look up how package `meta` fields, dependencies, and `options` work.\n- [List clusters and packages](/docs/how-to/start-and-inspect/list-clusters-and-packages/): inspect packages and cluster instances from the command line with `kix list packages`.\n:::",
+    "index_intro": "The table below lists every built-in Kix package, its stability level, and the `package` value to write in a cluster definition. Open a package page for its options, dependencies, and how-to guides.",
     "col_package": "Package",
     "col_stability": "Stability",
     "col_spelling": "`package` value",
@@ -156,7 +160,7 @@ def page_path(package: dict) -> str:
 
 
 def page_url(package: dict) -> str:
-    return f"/docs/reference/package-catalog/{page_path(package)}/"
+    return f"/docs/packages/{page_path(package)}/"
 
 
 def guide_title(guides_root: pathlib.Path, page: str) -> str:
@@ -212,12 +216,6 @@ def package_page(package: dict, guides: list[tuple[str, str]]) -> str:
         "description": meta["description"],
         "tableOfContents": ["maxHeadingLevel: 2"],
     }
-    if level == "experimental":
-        fields["sidebar"] = [
-            "badge:",
-            f"  text: {TEXT['experimental']}",
-            "  variant: caution",
-        ]
 
     facts = [
         (TEXT["field_stability"], TEXT[level]),
@@ -288,6 +286,41 @@ def package_page(package: dict, guides: list[tuple[str, str]]) -> str:
     return "\n".join(body) + "\n"
 
 
+def doc_path(url: str) -> str:
+    """Return a `/docs/...` URL as a path under the docs root.
+
+    The catalog component joins the path to the base the site is built
+    under, which is not always `/docs`.
+    """
+    return url.removeprefix("/docs/")
+
+
+def catalog_data(packages: list[dict], guides: dict) -> str:
+    """Return the JSON the catalog component reads, one object per package."""
+    entries = []
+    for p in sorted(packages, key=lambda p: (p["name"], p["level"])):
+        meta = p["meta"]
+        entries.append(
+            {
+                "id": p["id"],
+                "name": p["name"],
+                "level": p["level"],
+                "path": doc_path(page_url(p)),
+                "description": meta["description"],
+                "version": meta["version"],
+                "roles": meta["roles"],
+                "aliases": meta["defaultAliases"],
+                "stateful": meta["lifecycle"] == "stateful",
+                "dependencies": sorted(d["name"] for d in p["dependencies"]),
+                "guides": [
+                    {"title": title, "path": doc_path(url)}
+                    for title, url in guides.get(p["id"], [])
+                ],
+            }
+        )
+    return json.dumps(entries, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
+
+
 def index_page(packages: list[dict]) -> str:
     rows = [
         f"| {TEXT['col_package']} | {TEXT['col_stability']} | {TEXT['col_spelling']} | {TEXT['col_description']} |",
@@ -308,11 +341,16 @@ def index_page(packages: list[dict]) -> str:
                     }
                 ),
                 "",
+                "import PackageCatalog from '/src/components/PackageCatalog.astro';",
+                "import catalog from '/src/content/docs/packages/catalog.json';",
+                "",
+                "<PackageCatalog packages={catalog}>",
+                "",
                 TEXT["index_intro"],
                 "",
-                TEXT["index_background"],
-                "",
                 *rows,
+                "",
+                "</PackageCatalog>",
             ]
         )
         + "\n"
@@ -341,6 +379,7 @@ def main() -> None:
 
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "index.mdx").write_text(index_page(packages))
+    (args.out / "catalog.json").write_text(catalog_data(packages, guides))
     for p in packages:
         path = args.out / f"{page_path(p)}.mdx"
         path.parent.mkdir(parents=True, exist_ok=True)

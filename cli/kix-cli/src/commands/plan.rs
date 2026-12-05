@@ -850,7 +850,8 @@ fn print_migrations(doc: &Plan, accepted: bool) {
     print!("{}", plan::migrations::plan(&pairs, accepted));
 }
 
-/// Print the human-readable plan summary and details.
+/// Print the human-readable plan summary and details, even under `-q`. The
+/// caller decides whether the plan shows.
 ///
 /// When `verbose` is `true`, lists each changed resource and field.
 pub(crate) fn print_text(p: &Planned, doc: &Plan, verbose: bool) {
@@ -863,11 +864,11 @@ pub(crate) fn print_text(p: &Planned, doc: &Plan, verbose: bool) {
     // Another run holding the lock means this plan may be out of date by
     // the time it is confirmed, and the deploy waits or refuses.
     if let Some(lock) = doc.head.as_ref().and_then(|h| h.lock.as_ref()) {
-        crate::say!(
-            "  {} {}",
+        output::progress_text(&format!(
+            "  {} {}\n",
             output::yellow("!"),
             crate::plan::render::lock_holder_line(lock)
-        );
+        ));
     }
 
     // Say where the extra work in this plan came from before the changes and
@@ -896,11 +897,11 @@ pub(crate) fn print_text(p: &Planned, doc: &Plan, verbose: bool) {
                 count(p, "1 `--only` deploy", "`--only` deploys"),
             ),
         };
-        crate::say!(
-            "  {} reconciling changes from {what} ({})",
+        output::progress_text(&format!(
+            "  {} reconciling changes from {what} ({})\n",
             output::yellow("!"),
             failed.consumed.join(", "),
-        );
+        ));
     }
 
     // Shared orphans are listed with the prune section of `render::render_text`.

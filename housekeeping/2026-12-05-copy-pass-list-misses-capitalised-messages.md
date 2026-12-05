@@ -1,0 +1,3 @@
+# 2026-12-05 · `scripts/copy-pass` · `--list` misses a Rust message that has no run of four plain lowercase words.
+
+`copy_files` picks a Rust file only when an added string holds four words in a row that are lowercase letters and apostrophes. A short message made of names, hyphenated words, or capitalised words has no such run, so a branch that adds it gets no copy pass. An existing example is the export summary `"  {} {} kix-internal CRs (Activation, PackageInstance)"` in `cli/kix-cli/src/commands/export.rs`: `kix-internal`, `CRs`, and the kind names each break the run. The Copy pass workflow uses the same list, so it would not ask for a pass either. The `sentence` pattern in `copy_files` is the place to look.

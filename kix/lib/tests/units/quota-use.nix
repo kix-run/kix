@@ -220,7 +220,7 @@ in
     in
     (
       builtins.length over == 2
-      && lib.hasInfix "namespace \"app\" exceeds ResourceQuota \"app-quota\" for pods (uses at least 3, limit is 2)" message
+      && lib.hasInfix "[K9285] namespace \"app\" exceeds ResourceQuota \"app-quota\" for pods (uses at least 3, limit is 2)" message
       && lib.hasInfix "for requests.memory (uses at least 192Mi, limit is 100Mi)" message
       && lib.hasInfix "  Counted (3 pods):\n    Deployment/w: 3 pods" message
       && lib.hasInfix "  Counted (192Mi requests.memory):\n    Deployment/w: 192Mi requests.memory" message
@@ -393,7 +393,7 @@ in
         ];
       };
       expected = ''
-        namespace "app" exceeds ResourceQuota "app-quota" for pods (uses at least 2, limit is 1)
+        [K9285] namespace "app" exceeds ResourceQuota "app-quota" for pods (uses at least 2, limit is 1)
           Kubernetes will reject pods over this limit at deploy time.
 
           Counted (2 pods):
@@ -1058,4 +1058,265 @@ in
         }
     )
     || throw "unexpected CloudNativePG use";
+
+  # A quota on a CPU or memory value refuses each container that leaves the
+  # value unset, init containers included. A limit counts as the request.
+  quota-use-unset-values =
+    let
+      unsetFor =
+        hard: resources:
+        q.unsetRefusals {
+          namespace = "app";
+          quotas = [
+            {
+              name = "app-quota";
+              inherit hard;
+            }
+          ];
+          inherit resources;
+        };
+      limitOnly = container { limits.cpu = "1"; };
+      withInit = workload "Deployment" {
+        replicas = 1;
+        template.spec = podSpec // {
+          initContainers = [ ((container { limits.cpu = "1"; }) // { name = "init"; }) ];
+        };
+      };
+      refused = unsetFor { "limits.cpu" = "4"; } [ (deployment 1) ];
+      message = builtins.head refused;
+      named = q.unsetRefusals {
+        namespace = "app";
+        quotas = [
+          {
+            name = "app-quota";
+            hard.cpu = "4";
+          }
+        ];
+        resources = [
+          (workload "Deployment" {
+            replicas = 1;
+            template.spec.containers = [ (container { }) ];
+          })
+        ];
+        limitRangeOption = "`namespaces.app.limitRange`";
+        defaultLimits.cpu = "none";
+      };
+      withInitRefused = unsetFor { "limits.memory" = "1Gi"; } [ withInit ];
+    in
+    (
+      builtins.length refused == 1
+      && lib.hasPrefix "[K9285] ResourceQuota \"app-quota\" in namespace \"app\" caps limits.cpu, but these containers have no cpu limit:\n    Deployment/w container c\n" message
+      && !(lib.hasInfix "cluster.defaultLimits" message)
+      && !(lib.hasInfix "LimitRange" message)
+      # The quota's own spelling is named, a request message does not
+      # mention default limits, and the LimitRange option is named.
+      && builtins.length named == 1
+      && lib.hasInfix "in namespace \"app\" caps cpu, but these containers have no cpu request:" (
+        builtins.head named
+      )
+      && !(lib.hasInfix "cluster.defaultLimits" (builtins.head named))
+      && lib.hasInfix "`namespaces.app.limitRange` (using `type = \"Container\"` and `defaultRequest.cpu`)" (
+        builtins.head named
+      )
+      # Any pod-level resources stop Kubernetes checking the containers,
+      # even a memory value under a CPU limit quota.
+      &&
+        unsetFor { "limits.cpu" = "4"; } [
+          (workload "Deployment" {
+            replicas = 1;
+            template.spec = podSpec // {
+              resources.requests.memory = "64Mi";
+            };
+          })
+        ] == [ ]
+      && unsetFor { "requests.cpu" = "4"; } [ (deployment 1) ] == [ ]
+      && unsetFor { "limits.memory" = "1Gi"; } [ (deployment 1) ] == [ ]
+      &&
+        unsetFor { cpu = "4"; } [
+          (workload "Deployment" {
+            replicas = 1;
+            template.spec.containers = [ limitOnly ];
+          })
+        ] == [ ]
+      && builtins.length withInitRefused == 1
+      && lib.hasInfix "    Deployment/w container init\n" (builtins.head withInitRefused)
+      && !(lib.hasInfix "container c\n" (builtins.head withInitRefused))
+      # A workload that runs no pods is left out, and a DaemonSet is checked.
+      && unsetFor { "limits.cpu" = "4"; } [ (deployment 0) ] == [ ]
+      &&
+        builtins.length (
+          unsetFor { "limits.cpu" = "4"; } [
+            (workload "DaemonSet" { template.spec = podSpec; })
+          ]
+        ) == 1
+    )
+    || throw "unexpected refusals for unset values: ${builtins.toJSON (refused ++ named)}";
+
+  # A LimitRange default for containers, or a platform that fills in
+  # requests, lets a container leave the value unset.
+  quota-use-unset-values-defaults =
+    let
+      limitRange = limits: {
+        apiVersion = "v1";
+        kind = "LimitRange";
+        metadata.name = "defaults";
+        spec = { inherit limits; };
+      };
+      noValues = workload "Deployment" {
+        replicas = 1;
+        template.spec.containers = [ (container { }) ];
+      };
+      unsetFor =
+        filledRequests: hard: resources:
+        q.unsetRefusals {
+          namespace = "app";
+          quotas = [
+            {
+              name = "app-quota";
+              inherit hard;
+            }
+          ];
+          inherit resources filledRequests;
+        };
+      all = {
+        "limits.cpu" = "4";
+        "requests.memory" = "1Gi";
+      };
+    in
+    (
+      unsetFor false all [
+        noValues
+        (limitRange [
+          {
+            type = "Container";
+            default.cpu = "500m";
+            min.memory = "16Mi";
+          }
+        ])
+      ] == [ ]
+      # `min` gives a request but no limit, and a Pod item gives no default.
+      &&
+        builtins.length (
+          unsetFor false all [
+            noValues
+            (limitRange [
+              {
+                type = "Container";
+                min.cpu = "100m";
+                min.memory = "16Mi";
+              }
+              {
+                type = "Pod";
+                max.cpu = "2";
+              }
+            ])
+          ]
+        ) == 1
+      && builtins.length (unsetFor true all [ noValues ]) == 1
+      && unsetFor true { "requests.cpu" = "4"; } [ noValues ] == [ ]
+    )
+    || throw "a default for an unset value was not taken into account";
+
+  # The build fails when a container leaves a value unset that the
+  # namespace quota limits, and passes when each container sets it.
+  quota-use-cluster-refuses-unset-values =
+    let
+      withQuota =
+        modules:
+        mkCluster (
+          [
+            { instances.app.web.package = appPackage 1; }
+          ]
+          ++ modules
+        );
+      builds = cluster: builtins.deepSeq (manifests cluster) true;
+      withLimits = withQuota [
+        {
+          namespaces.app = {
+            resourceQuota."limits.cpu" = "4";
+            limitRange = [
+              {
+                type = "Container";
+                default.cpu = "500m";
+              }
+            ];
+          };
+        }
+      ];
+      limitRanges = builtins.filter (m: m.kind == "LimitRange") (manifests withLimits);
+      emptyLimits = withQuota [
+        {
+          namespaces.app = {
+            resourceQuota."requests.cpu" = "4";
+            limitRange = [ ];
+          };
+        }
+      ];
+    in
+    (
+      evalFails (withQuota [ { namespaces.app.resourceQuota."limits.cpu" = "4"; } ])
+      && builds (withQuota [ { namespaces.app.resourceQuota."requests.cpu" = "4"; } ])
+      # `namespaces.<name>.limitRange` gives the default and creates the
+      # LimitRange that gives it.
+      && builds withLimits
+      && map (m: m.metadata.name) limitRanges == [ "app-limits" ]
+      # An empty list creates no LimitRange.
+      && builtins.filter (m: m.kind == "LimitRange") (manifests emptyLimits) == [ ]
+      &&
+        (builtins.head limitRanges).spec.limits == [
+          {
+            type = "Container";
+            default.cpu = "500m";
+          }
+        ]
+    )
+    || throw "a container without a value the quota limits was not refused, or the LimitRange was wrong";
+
+  # An instance's objects count in the namespace they are in, which
+  # `scope.forNamespace` can make another namespace than the instance's.
+  quota-use-cluster-groups-by-object-namespace =
+    let
+      noLimit = scope: {
+        main = scope.mkDeployment {
+          name = "w";
+          spec = {
+            replicas = 1;
+            selector.matchLabels = scope.selectorLabels;
+            template = {
+              metadata.labels = scope.selectorLabels;
+              spec.containers = [
+                {
+                  name = "c";
+                  image = "example/c:1";
+                  resources.requests.cpu = "10m";
+                }
+              ];
+            };
+          };
+        };
+      };
+      clusterOf =
+        home: target:
+        mkCluster [
+          {
+            namespaces.a.resourceQuota."limits.cpu" = "4";
+            namespaces.b = { };
+            instances.${home}.app.package = {
+              meta.version = "test";
+              build =
+                { scope, ... }:
+                let
+                  built = noLimit (if target == home then scope else scope.forNamespace target);
+                in
+                built // { root = built.main; };
+            };
+          }
+        ];
+    in
+    (
+      builtins.deepSeq (manifests (clusterOf "a" "b")) true
+      && evalFails (clusterOf "b" "a")
+      && evalFails (clusterOf "a" "a")
+    )
+    || throw "the quota check did not group objects by their own namespace";
 }

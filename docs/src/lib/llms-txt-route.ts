@@ -108,13 +108,13 @@ export const GET: APIRoute = async (context) => {
     });
   const tutorials = entries.filter((e) => normalizeId(e.id).startsWith('tutorials/')).sort(sortById);
   const howToEntries = entries.filter((e) => normalizeId(e.id).startsWith('how-to/')).sort(sortById);
+  const referenceEntries = entries
+    .filter((e) => normalizeId(e.id).startsWith('reference/'))
+    .sort(sortById);
   // The package catalog has a page for every package, which would push
   // llms.txt past its size limit. Its index page lists them all, so only the
   // index is linked here.
-  const referenceEntries = entries
-    .filter((e) => normalizeId(e.id).startsWith('reference/'))
-    .filter((e) => !normalizeId(e.id).startsWith('reference/package-catalog/'))
-    .sort(sortById);
+  const packageEntries = entries.filter((e) => normalizeId(e.id) === 'packages');
 
   const renderGroupedSection = (
     sectionPrefix: string,
@@ -205,6 +205,10 @@ export const GET: APIRoute = async (context) => {
     '## Reference',
     '',
     renderGroupedSection('reference', referenceEntries, REFERENCE_GROUPS).join('\n\n'),
+    '',
+    '## Packages',
+    '',
+    packageEntries.map((e) => formatEntryLine(e, true)).join('\n'),
     '',
   ];
 

@@ -46,8 +46,8 @@ test('accepts valid internal routes, anchors, and /docs/main package catalog lin
     writeFileSync(
       join(root, 'dist', 'packages', 'index.html'),
       '<main id="main"><section id="catalog">' +
-        '<a href="/docs/main/reference/package-catalog/grafana/">grafana</a>' +
-        '<a href="/docs/main/reference/package-catalog/experimental/clickhouse/">clickhouse</a>' +
+        '<a href="/docs/main/packages/grafana/">grafana</a>' +
+        '<a href="/docs/main/packages/experimental/clickhouse/">clickhouse</a>' +
         '<a href="https://github.com/kix-run">GitHub</a>' +
         '</section></main>',
     );
@@ -74,9 +74,9 @@ test('rejects broken package links, wrong stability paths, and unversioned catal
     writeFileSync(
       join(root, 'dist', 'packages', 'index.html'),
       '<main id="main"><section id="catalog">' +
-        '<a href="/docs/reference/package-catalog/grafana/">unversioned</a>' +
-        '<a href="/docs/main/reference/package-catalog/clickhouse/">wrong stability</a>' +
-        '<a href="/docs/main/reference/package-catalog/experimental/nonexistent/">missing pkg</a>' +
+        '<a href="/docs/packages/grafana/">unversioned</a>' +
+        '<a href="/docs/main/packages/clickhouse/">wrong stability</a>' +
+        '<a href="/docs/main/packages/experimental/nonexistent/">missing pkg</a>' +
         '</section></main>',
     );
 
@@ -88,7 +88,7 @@ test('rejects broken package links, wrong stability paths, and unversioned catal
     assert.equal(errors.length, 5);
     assert.match(errors[0], /broken internal link "\/missing-page"/);
     assert.match(errors[1], /missing id="missing-anchor"/);
-    assert.match(errors[2], /must use \/docs\/main\/reference\/package-catalog/);
+    assert.match(errors[2], /must use \/docs\/main\/packages/);
     assert.match(errors[3], /package "clickhouse" is experimental/);
     assert.match(errors[4], /missing experimental package/);
   });
@@ -98,18 +98,18 @@ test('verifies links directly against staged _site directory when --site-root is
   makeFixture((root) => {
     const siteRoot = join(root, '_site');
     mkdirSync(join(siteRoot, 'packages'), { recursive: true });
-    mkdirSync(join(siteRoot, 'docs', 'main', 'reference', 'package-catalog', 'grafana'), { recursive: true });
+    mkdirSync(join(siteRoot, 'docs', 'main', 'packages', 'grafana'), { recursive: true });
     writeFileSync(join(siteRoot, 'packages', 'index.html'), '<section id="catalog"></section>');
     writeFileSync(
-      join(siteRoot, 'docs', 'main', 'reference', 'package-catalog', 'grafana', 'index.html'),
+      join(siteRoot, 'docs', 'main', 'packages', 'grafana', 'index.html'),
       '<h1>grafana</h1>',
     );
 
     writeFileSync(
       join(root, 'dist', 'about', 'index.html'),
       '<a href="/packages#catalog">ok</a>' +
-        '<a href="/docs/main/reference/package-catalog/grafana/">ok</a>' +
-        '<a href="/docs/main/reference/package-catalog/experimental/clickhouse/">missing in staged site</a>',
+        '<a href="/docs/main/packages/grafana/">ok</a>' +
+        '<a href="/docs/main/packages/experimental/clickhouse/">missing in staged site</a>',
     );
 
     const { errors } = checkLinks({

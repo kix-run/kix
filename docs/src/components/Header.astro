@@ -1,7 +1,8 @@
 ---
 // Two-row docs header. The top bar holds the logo, search, version picker,
 // GitHub link, theme control and the install link; the second row holds the
-// Diátaxis topic tabs from the vendored starlight-sidebar-topics plugin.
+// Diátaxis topic tabs from the vendored starlight-sidebar-topics plugin. A
+// tab whose topic holds a page with a video carries the video indicator.
 //
 // Under 50rem the header is a single row (logo and search). The version
 // picker and theme control move to Starlight's mobile menu footer
@@ -11,10 +12,12 @@ import Search from 'virtual:starlight/components/Search';
 import SiteTitle from 'virtual:starlight/components/SiteTitle';
 import VersionSelect from './VersionSelect.astro';
 import ThemeToggle from './ThemeToggle.astro';
+import { getVideoPagePaths, topicHasVideo } from '../lib/sidebar-videos';
 
 const topics = Astro.locals.starlightSidebarTopics?.topics ?? [];
 const base = import.meta.env.BASE_URL.replace(/\/+$/, '');
 const pathname = Astro.url.pathname.replace(/\/+$/, '') || '/';
+const videoPaths = await getVideoPagePaths(import.meta.env.BASE_URL);
 const installHref = `${base}/tutorials/02-local-setup-and-first-run/`;
 ---
 
@@ -47,6 +50,7 @@ const installHref = `${base}/tutorials/02-local-setup-and-first-run/`;
                 ? 'true'
                 : undefined
             }
+            data-has-video={topicHasVideo(topic.link, videoPaths, import.meta.env.BASE_URL) ? '' : undefined}
           >
             {topic.label}
           </a>
@@ -146,6 +150,7 @@ const installHref = `${base}/tutorials/02-local-setup-and-first-run/`;
   .topic-tabs a {
     display: flex;
     align-items: center;
+    gap: 0.375rem;
     border-bottom: 2px solid transparent;
     padding-top: 0.125rem;
     color: var(--kix-ink-2);

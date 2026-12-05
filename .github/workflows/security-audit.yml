@@ -43,16 +43,17 @@ concurrency:
 
 jobs:
   audit:
-    runs-on: [self-hosted, spindle-2c-4g]
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      # `extra-` keeps the features the image enabled; same form as
-      # cli-tests.yml.
       NIX_CONFIG: |
         extra-experimental-features = nix-command flakes pipe-operators
         accept-flake-config = true
         access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}
     steps:
+      # GitHub's hosted image has no Nix.
+      - name: Install Nix
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

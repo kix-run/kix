@@ -272,6 +272,24 @@ in
               type = lib.types.nullOr lib.types.anything;
               default = null;
             };
+            limitRange = lib.mkOption {
+              type = lib.types.nullOr (lib.types.listOf lib.types.anything);
+              default = null;
+              example = [
+                {
+                  type = "Container";
+                  default.cpu = "500m";
+                  defaultRequest.cpu = "100m";
+                }
+              ];
+              description = ''
+                `spec.limits` entries for a `LimitRange` in this namespace.
+                When set to a non-empty list, Kix creates
+                `LimitRange/<namespace>-limits`. Any `type = "Container"`
+                defaults satisfy unset container requests and limits during
+                build-time `ResourceQuota` checks.
+              '';
+            };
             networkPolicies = lib.mkOption {
               type = lib.types.attrsOf lib.types.anything;
               default = { };
@@ -539,6 +557,19 @@ in
           because GKE admits each class only in a namespace with a
           ResourceQuota whose scope names that class. `null` means no known
           restriction.
+        '';
+      };
+
+      fillsContainerRequests = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Whether the platform fills in missing container CPU and memory
+          requests before Kubernetes checks `ResourceQuota`. When `true`,
+          containers can omit CPU and memory requests even when a namespace
+          quota caps `requests.cpu`, `requests.memory`, `cpu`, or `memory`.
+          Limits are still required when a quota caps `limits.cpu` or
+          `limits.memory`. The `gke-autopilot` flavor sets this to `true`.
         '';
       };
     };
@@ -996,6 +1027,19 @@ in
                         The ResourceQuota `hard` limits of each namespace this
                         entry grants, with Kubernetes' key names. Each
                         namespace gets its own quota of these limits.
+                      '';
+                    };
+                    limitRange = lib.mkOption {
+                      type = lib.types.listOf lib.types.anything;
+                      default = [ ];
+                      description = ''
+                        `spec.limits` entries for a `LimitRange` in each
+                        namespace this entry grants, such as default container
+                        CPU and memory requests or limits. When non-empty, the
+                        consumer cluster creates `LimitRange/<namespace>-limits`.
+                        Any `type = "Container"` defaults satisfy unset
+                        container requests and limits during build-time
+                        `ResourceQuota` checks.
                       '';
                     };
                     max = lib.mkOption {

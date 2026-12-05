@@ -104,7 +104,7 @@ pub fn run(args: &DeployArgs, ctx: &mut CommandContext) -> Result<Exit> {
         return Ok(Exit::Failure);
     }
 
-    let doc = preview(&mut p, ctx)?;
+    let doc = preview(&mut p, ctx, args.yes)?;
 
     // Refuse to apply when a saved plan no longer matches the current plan.
     if let Some(s) = &saved {
@@ -281,7 +281,9 @@ impl RunOptions {
 /// Check the plan's writes with the apiserver as a dry run when Kix is
 /// connected and the plan writes or prunes, then build the plan document and
 /// print it. The dry run decrypts the build's SOPS Secrets, as the run does.
-pub(crate) fn preview(p: &mut Planned, ctx: &CommandContext) -> Result<Plan> {
+/// `skips_prompt` says the command will not ask to go on, which lets `-q`
+/// hide the plan.
+pub(crate) fn preview(p: &mut Planned, ctx: &CommandContext, skips_prompt: bool) -> Result<Plan> {
     let writes = p
         .checked
         .plan()
@@ -296,7 +298,7 @@ pub(crate) fn preview(p: &mut Planned, ctx: &CommandContext) -> Result<Plan> {
         _ => None,
     };
     let doc = document(p, report.as_ref(), false);
-    if !output::quiet() {
+    if output::shows_prompt_subject(skips_prompt) {
         print_text(p, &doc, ctx.global.verbose > 0);
     }
     Ok(doc)
@@ -870,9 +872,11 @@ async fn run_deploy_async(
             if let Some(replanned) = replanned {
                 checked = replanned.checked;
                 expect = replanned.connected.head.as_ref().map(|h| h.generation);
-                plan::print_shared(checked.shared_orphans());
-                plan::print_reruns(checked.plan(), &[RerunReason::LastRunFailed]);
-                plan::print_replaces(&checked.pkg_diff().replaces, true);
+                if !output::quiet() {
+                    plan::print_shared(checked.shared_orphans());
+                    plan::print_reruns(checked.plan(), &[RerunReason::LastRunFailed]);
+                    plan::print_replaces(&checked.pkg_diff().replaces, true);
+                }
                 crate::say!(
                     "{} Checked against the live cluster: the live plan writes and deletes the same objects you confirmed.",
                     output::dim("="),
@@ -886,14 +890,18 @@ async fn run_deploy_async(
                         .await
                         .map_err(|e| miette!("{e}"))?;
                 checked.keep_shared(&shared);
-                plan::print_shared(&shared);
+                if !output::quiet() {
+                    plan::print_shared(&shared);
+                }
                 // The plan read the cache, so it learns the last runs of its
                 // Jobs only now.
                 let last_runs = checked
                     .read_last_runs(&client)
                     .await
                     .map_err(|e| miette!("{e}"))?;
-                plan::print_reruns(checked.plan(), &[RerunReason::LastRunFailed]);
+                if !output::quiet() {
+                    plan::print_reruns(checked.plan(), &[RerunReason::LastRunFailed]);
+                }
                 (client, connection, Some(last_runs))
             }
         }
@@ -1370,7 +1378,7 @@ fn run_operator(args: &DeployArgs, ctx: &mut CommandContext) -> Result<Exit> {
         .activation_name()
         .map(str::to_string)
         .ok_or_else(|| miette!("no Activation resource found in cluster manifests"))?;
-    if !output::quiet() {
+    if output::shows_prompt_subject(args.yes) {
         plan::print_checked(
             checked,
             "to be deleted after the apply (the operator always prunes)",
