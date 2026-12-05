@@ -443,14 +443,35 @@ as `scope.requireMetricsApi` already carry their own `rule`.
 
 ### Accepting a scorecard finding
 
-`kix check` prints scorecard findings for a package's resources. Fix the
-underlying issue whenever the package can: configure probes, resource limits,
-`securityContext`, or explicit image tags. Use `accept` only when upstream
-software behavior prevents a fix, such as a binary that serves no health
-endpoint or writes to its root filesystem.
+`kix check <test-cluster> -v` prints the scorecard findings for a package's
+resources, grouped by rule name. Fix the underlying issue whenever the package
+can: configure probes, resource limits, `securityContext`, or explicit image
+tags. If the binary exposes a health endpoint behind a flag, pass the flag and
+probe it (`zfs-localpv:176-207` does this for its CSI sidecars). Likewise, if
+the package can add a health-check sidecar such as the CSI `livenessprobe`
+sidecar, add it instead of accepting the finding.
+
+Use `accept` only in two cases:
+
+1. **Upstream software behavior prevents a fix**, such as a binary that serves
+   no health endpoint or writes to its root filesystem. An upstream manifest
+   omitting a probe does not prove the binary lacks an endpoint: verify the
+   endpoint or file path in upstream's source or documentation at the pinned
+   version.
+2. **The package matches upstream's own manifest or Helm chart on that field**,
+   and `reason` names that manifest or chart and its version (for example,
+   `coredns:470-476` matches kubeadm's manifest by setting a memory limit and
+   no CPU limit). Check every manifest and chart upstream publishes; if one sets
+   the field and another omits it, there is no precedent, so do not accept the
+   finding; the warning stays.
+
+Do not use `accept` for a package's own choice without an upstream manifest or
+chart behind it (`external-dns` and `plausible` omit a CPU limit on their own
+and have no `accept` entry). When neither case applies, omit `accept`, leave
+the warning in place, and record what you checked in `housekeeping/`.
 
 Pass `accept` on the builder call that creates the resource, using the rule
-name from `kix check`:
+name from `kix check -v`:
 
 ```nix
 accept = [
@@ -467,10 +488,15 @@ or `kix.helmChart` (`docs/src/content/docs/reference/helm-and-imports.mdx`,
 "`accept`"). See `docs/src/content/docs/reference/resources-and-out.mdx`
 ("`accept`") for all fields and validation rules.
 
-- **State the upstream fact and version in `reason`.** Reviewers and future
-  version upgrades verify this claim against upstream. `"exporter 0.9 serves
-  /metrics only"` is verifiable on upgrade; `"not needed"` and `"upstream
-  default"` are not.
+- **State the upstream fact and version in `reason`.** Cluster administrators
+  see `reason` in `kix check -v`, and reviewers and future version upgrades
+  verify it against upstream. `"exporter 0.9 serves /metrics only"` is
+  verifiable on upgrade; `"not needed"` and `"upstream default"` are not.
+  Always write the package's pinned version as a literal string in `reason`,
+  even when citing another project's manifest, so `scripts/check-bump.sh` flags
+  the old version on the next upgrade. Never interpolate `release`: bumping
+  `release` would update the version in `reason` without anyone re-checking
+  upstream.
 - **Set `container` on per-container rules.** Omitting `container` accepts the
   rule across every container in the resource, including new containers added
   in later upstream versions.
@@ -481,9 +507,11 @@ or `kix.helmChart` (`docs/src/content/docs/reference/helm-and-imports.mdx`,
   `cluster.defaultLimits.cpu = "none"` can suppress findings from
   `reliability.boundedResources`. Leave `accept` unconditional for those rules:
   cluster builds skip `scorecard.unusedAcceptance` when a rule sets
-  `dependsOnClusterSettings = true`, while `every-package-evaluates` still
-  catches unused entries under default settings (inspect
-  `findingsOfRule "scorecard.unusedAcceptance"`).
+  `dependsOnClusterSettings = true`. Verification step 3 evaluates every
+  package under default settings and fails on any unused entry, naming the
+  package. That check inspects availability `none` only and omits packages in
+  `skip` (`kix/package-eval.nix`), so it does not catch entries that are unused
+  only at other availability levels.
 - **Do not duplicate entries.** Evaluation fails on duplicate `(rule,
   container)` entries on the same resource or on empty/whitespace-only
   reasons. For a `package`-level rule, one `accept` entry on any resource in
@@ -499,6 +527,14 @@ or `kix.helmChart` (`docs/src/content/docs/reference/helm-and-imports.mdx`,
   `podSecurity.*` checks, and `library.*` warnings.
 - `accept` is omitted from rendered manifests and does not change resource
   identity hashes.
+- **Do not let an entry hide extra findings.** One `accept` entry for
+  `reliability.boundedResources` covers every missing resource setting on that
+  container, so accept a missing CPU limit only when the package sets a memory
+  limit by default. Likewise, one entry for `reliability.hasProbes` covers both
+  probes on that container. An entry for a `package`-level rule covers every
+  finding from that rule in the instance, so guard it with a condition that
+  holds only when no other finding from that rule is present
+  (`cilium:426-444`).
 
 To inspect findings across packages, query `findings level name` or
 `findingsOfRule rule` (`kix/package-eval.nix`), exposed as attributes of the
@@ -547,7 +583,7 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | `mergeEnv` defaults and owned groups | metabase:188-251 |
 | Discrete database variables through `keyRef`, owned `_FILE` twins | metabase:205-226 |
 | URL-shaped credential through `$(VAR)` | vaultwarden:183-187, 262-284 |
-| `mergeArgs`, owned flags stated once with their values | `cert-manager/controller.nix`:388-407 |
+| `mergeArgs`, owned flags stated once with their values | `cert-manager/controller.nix`:397-416 |
 | `mergeArgs`, refused flags from owned env groups | keycloak:404-429 |
 | `mergeArgs` with `defaults` that `extraArgs` can override | node-exporter:115-150; a default kept first, `victoria-metrics-operator/operator.nix`:303-317 |
 | `mergeArgs` with `parser = "go"`, `parser = "paerser"`, and `families` | loki:351; traefik:442, 506-509 |
@@ -562,6 +598,9 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | `pick` as an option default with `defaultText` | `cnpg-cluster/options.nix`:12-18 |
 | `pick` inline, header names the instance override (O19) | keycloak:269, header 80-81 |
 | `atLeast` | valkey:124 |
+| `accept` on a builder call, per container, with pinned version in `reason` | `cert-manager/cainjector.nix`:175-181; multiple containers, `mayastor/node.nix`:80-91 |
+| `accept` on `importChart` (`"<Kind>/<name>"`), guarded so it covers only the expected finding | cilium:426-444, 450-460 |
+| `accept` matching an upstream manifest, naming both the pinned version and that manifest | coredns:470-476 |
 | Ceilings: package-wide, per builder | tempo:318; valkey:569, `harbor/registry.nix`:248, `harbor/jobservice.nix`:337 |
 | `kix.expose`, `exposure.urlOrNull` | metabase:195, 386 |
 | Metrics toggle that does not restart the workload | metabase:172-176, 239-248; keycloak header 30-35 |
@@ -714,7 +753,7 @@ F=--extra-experimental-features; P=pipe-operators
 git add -A kix/packages/experimental/<pkg> clusters kix/lib/tests                     # 0. the fetcher sees nothing untracked
 nix build .#cluster-<cluster> $F $P                                      # 1. the test cluster, every toggle on (use ./scripts/kix-manifests.sh . <cluster> ./result if it uses Helm); read its traces
 nix build .#checks.x86_64-linux.kix-lib-tests $F $P                      # 2. unit tests, negative tests with controls
-nix develop -c bash -c 'cd cli && cargo test -p kix-cli --test commands_test -- --ignored flake_checks_evaluate_with_helm'  # 3. every-package-evaluates (defaults at none and zone, default limits off, option contract, settings entry) and each cluster's PackageInstance wiring, with Helm charts rendered. Builds Kix and evaluates every cluster (about 10 minutes on 8 cores)
+nix develop -c bash -c 'cd cli && cargo test -p kix-cli --test commands_test -- --ignored flake_checks_evaluate_with_helm'  # 3. every-package-evaluates (defaults at none and zone, default limits off, option contract, settings entry, no unused `accept` entry at availability none) and each cluster's PackageInstance wiring, with Helm charts rendered. Builds Kix and evaluates every cluster (about 10 minutes on 8 cores)
 nix build .#checks.x86_64-linux.rules-cluster-<cluster> $F $P            # 4. promtool check and the .rules-test.yaml (alerts only; use ./scripts/cluster-checks.sh if the cluster uses Helm)
 nix build .#checks.x86_64-linux.{clickhouse,postgres,gateway}-swap $F $P # 5. the contract's swap check (contract changes only)
 nix shell nixpkgs#uv -c uv run --frozen scripts/vendor-crds.py --check   # 6. CRDs only
@@ -913,6 +952,16 @@ prints `check-bump: PASS` and the upgrade deploy below has run.
   it must return the digest the package already pins for the old tag.
 - Re-vendor CRDs and roles with `scripts/vendor-crds.py` (crd-vendoring
   skill).
+- Re-check every `accept` entry in the package (`grep -rn -A4 'accept' <pkg>`)
+  against upstream at the target version. If the reason still holds, update the
+  version string in `reason` to the target version. If upstream fixed the gap
+  (for example, by adding a health endpoint or setting the missing field),
+  remove the entry and configure the probe or field. `scripts/check-bump.sh`
+  flags any `reason` that still names the old version, and verification step 3
+  fails on any entry that no longer matches a finding. Run
+  `kix check <test-cluster>` and compare its warnings against the old version:
+  for each new warning, fix the cause or accept it (see "Accepting a scorecard
+  finding"), and list it in the pull request.
 - Add or update the header's `Upgrades:` paragraph. It says whether the new
   version works with what the old one left behind, whether going back
   works, and what an operator does to go back.

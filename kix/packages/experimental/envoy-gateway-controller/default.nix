@@ -646,6 +646,13 @@ in
           {
             name = controllerName';
             labels = controllerLabels;
+            accept = [
+              {
+                rule = "reliability.boundedResources";
+                container = "envoy-gateway";
+                reason = "Envoy Gateway v1.10.0's gateway-helm chart sets a memory limit and no CPU limit on the controller.";
+              }
+            ];
             # The controller checks at start which optional kinds have CRDs
             # (internal/provider/kubernetes/controller.go), so every CRD comes
             # first.

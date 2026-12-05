@@ -274,7 +274,8 @@ fn every_test_cluster_bundles() {
 
 /// Verify that the repository flake's evaluation-only checks pass when Kix
 /// renders their Helm charts: the `pi-wiring-cluster-<name>` check of each
-/// cluster and `every-package-evaluates`. Plain `nix flake check` stops at
+/// cluster and `every-package-evaluates`. Verify too that no package holds an
+/// `accept` entry that matches no finding. Plain `nix flake check` stops at
 /// the first chart, because only `kix` renders charts. Evaluates every
 /// cluster, so it runs only when asked: `cargo test -p kix-cli --test
 /// commands_test -- --ignored flake_checks_evaluate_with_helm`.
@@ -320,6 +321,26 @@ fn flake_checks_evaluate_with_helm() {
     }
     assert!(evaluated > 0);
     assert!(failed.is_empty(), "{}", failed.join("\n"));
+
+    // A cluster build skips an unused `accept` entry on a rule that depends
+    // on cluster settings, so this check is the one place every stale entry
+    // of a package in this repository fails.
+    let unused = kix::eval::nix::eval_with_helm(
+        repo,
+        &[
+            &format!("{checks}.every-package-evaluates.findingsOfRule"),
+            "--apply",
+            r#"f: builtins.concatStringsSep "\n" (builtins.concatLists (builtins.attrValues (builtins.mapAttrs (package: map (finding: "${package}: ${finding.message}")) (f "scorecard.unusedAcceptance"))))"#,
+        ],
+        &[],
+        &kix::version::policy::LibraryVersion::Unknown,
+        &|_| {},
+    )
+    .unwrap();
+    assert!(
+        unused.trim().is_empty(),
+        "a package accepts a finding that its rule does not report:\n{unused}"
+    );
 }
 
 /// Verify that an instance naming one resource under two parts still produces
