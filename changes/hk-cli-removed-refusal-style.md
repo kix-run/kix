@@ -1,4 +1,4 @@
 +++
 kind = "changed"
 +++
-A removed command, flag, or environment variable is now refused in the same style as other errors: the first line names what was removed and the change record's id, and a `help:` line says what to use instead.
+Errors for a removed command, flag, argument, or environment variable now match the format of other Kix errors. The error line shows the error code (such as `[K6054]`) and what was removed, and a `help:` line shows what to use or do instead. Previously, Kix printed the whole message on one `error:` line.
