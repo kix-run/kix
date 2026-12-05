@@ -205,9 +205,10 @@ impl FormatMode {
     pub fn hint(self) -> Option<String> {
         match self {
             FormatMode::DeployDryRun => Some(format!(
-                "For JSON output, run `kix plan -o json`. To save the plan to a file, run \
-                 `kix plan --out FILE.{}`, and check it against the cluster with \
-                 `kix deploy --plan FILE --dry-run -o json`.",
+                "For JSON or YAML output, run `kix plan -o json` or `kix plan -o yaml`. \
+                 To save a plan file, run `kix plan --out FILE.{}`. To check a saved plan \
+                 against the cluster, run `kix deploy --plan FILE --dry-run -o json` or \
+                 `-o yaml`.",
                 kix::plan::file::EXTENSION
             )),
             FormatMode::Deploy => {

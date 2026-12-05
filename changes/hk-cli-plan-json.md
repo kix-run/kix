@@ -1,4 +1,4 @@
 +++
 kind = "added"
 +++
-`kix plan` now prints the plan document with `-o json` and `-o yaml` without `--read-only`, so a script can read the plan that the server-side dry run checked. `--detail` now works without `--read-only` too.
+`kix plan` now accepts `-o json`, `-o yaml`, and `--detail` (`plain`, `fields`, or `manifests`) without `--read-only`. Scripts can read server-side dry-run and `--offline` plans as JSON or YAML, using the same schema as `kix plan --read-only` and `kix diff`.

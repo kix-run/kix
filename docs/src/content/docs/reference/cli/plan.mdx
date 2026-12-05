@@ -53,8 +53,8 @@ kix plan <CLUSTER> --read-only [--bundle <FILE>]
 | `--read-only` | Read the live cluster instead of sending a dry run. See [Read-only plans](#read-only-plans). |
 | `--bundle <FILE>` | Read the build from a bundle written by `kix bundle` instead of building from the flake. Not with `--offline`. |
 | `--deployed-bundle <FILE>` | With `--bundle`, a bundle of a previously deployed build to use when that build is not in Kix's local store. Matched by the Activation record's identity hash. Repeatable. Not with `--read-only`. |
-| `-o`, `--output` | `text` (default), `markdown`, `json`, or `yaml` (the JSON document as YAML). With any format but `text`, progress lines go to stderr so stdout holds the document alone. |
-| `--detail <LEVEL>` | How much `json` and `yaml` say about each change: `plain` (default), `fields`, or `manifests`. See [`kix diff`](/docs/reference/cli/diff/#json-and-yaml). |
+| `-o`, `--output` | `text` (default), `markdown`, `json`, or `yaml`. For `markdown`, `json`, and `yaml`, Kix writes progress lines to stderr so stdout contains only the formatted output. |
+| `--detail <LEVEL>` | Detail level for `-o json` and `-o yaml`: `plain` (default) lists changed resources and field counts, `fields` adds each field change, and `manifests` adds the old and new manifests for added, changed, and removed resources. Does not affect `text`, `markdown`, or `--out`. See [`kix diff`](/docs/reference/cli/diff/#json-and-yaml). |
 | `--out <FILE>` | Also write the plan to `FILE` as a [plan file](#plan-file), which [`kix deploy --plan`](/docs/reference/cli/deploy/#deploy-a-reviewed-plan) reads. The file is written beside `FILE`, read back, and only then renamed, so a file that would be refused never appears at `FILE`. The text or Markdown output is printed as well. |
 | `--flake`, `--context`, `--override-input` | See [Global flags](/docs/reference/cli/global-flags/). |
 
@@ -215,7 +215,7 @@ of more than a million JSON values, more than 100,000 files, and a file over
 
 ### The `Plan` document
 
-`kix plan -o json`, `kix plan --read-only -o json`, and `kix diff -o json` print the same
+With `-o json` or `-o yaml`, `kix plan`, `kix plan --read-only`, and `kix diff` print the same
 document, so a consumer can read any of them.
 Its JSON Schema is `cli/kix-cli/schema/plan.schema.json`.
 
