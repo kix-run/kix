@@ -268,7 +268,7 @@ pub(crate) fn build_flake(
     status: &dyn Fn(&str),
     build_failed: &str,
 ) -> miette::Result<Build> {
-    let flake_path = resolve_flake_path(&global.flake)?;
+    let flake_path = project_to_evaluate(&global.flake)?;
     let build =
         Build::of_flake(&flake_path, cluster, &global.input_overrides(), status).map_err(|e| {
             match e {
@@ -318,6 +318,22 @@ pub(crate) fn resolve_flake_path(flake: &str) -> miette::Result<PathBuf> {
             Ok(cwd.join(path))
         }
     }
+}
+
+/// Return the path of the project `flake` names, for Kix to evaluate. A
+/// local folder with no `flake.nix` in it or in any folder above it holds no
+/// project, so Kix says so instead of passing Nix's own error on.
+pub(crate) fn project_to_evaluate(flake: &str) -> miette::Result<PathBuf> {
+    let path = resolve_flake_path(flake)?;
+    if flake.contains(':') || path.ancestors().any(|dir| dir.join("flake.nix").is_file()) {
+        return Ok(path);
+    }
+    Err(miette::miette!(
+        "Kix found no project in {}: it has no flake.nix, and neither has any folder above it. \
+         Run Kix in the folder that holds your project's flake.nix, or pass `--flake <DIR>` \
+         (or set KIX_FLAKE) to name that folder.",
+        std::path::absolute(&path).unwrap_or(path).display()
+    ))
 }
 
 /// Return the error for a command that needs `cluster`'s current deployment
@@ -373,7 +389,7 @@ fn create_evaluator(
     input_overrides: Vec<(String, String)>,
 ) -> miette::Result<kix::eval::KixEvaluator> {
     let backend = kix::eval::LocalBuilder::with_overrides(input_overrides);
-    let flake_path = resolve_flake_path(flake)?;
+    let flake_path = project_to_evaluate(flake)?;
 
     if no_cache {
         kix::eval::KixEvaluator::new_uncached(backend, &flake_path).into_diagnostic()
@@ -387,6 +403,29 @@ fn create_evaluator(
 mod tests {
     use super::*;
     use clap::Parser;
+
+    /// A local folder with no `flake.nix` in it or above it is refused with
+    /// a message that names `--flake`. A folder inside a project, and a
+    /// flake reference, pass.
+    #[test]
+    fn a_folder_with_no_flake_above_it_holds_no_project() {
+        let root = tempfile::tempdir().unwrap();
+        let empty = root.path().join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        let err = project_to_evaluate(empty.to_str().unwrap()).unwrap_err();
+        assert!(err.to_string().contains("Kix found no project"), "{err}");
+        assert!(err.to_string().contains("--flake <DIR>"), "{err}");
+
+        let project = root.path().join("project");
+        let inside = project.join("clusters");
+        std::fs::create_dir_all(&inside).unwrap();
+        std::fs::write(project.join("flake.nix"), "{ outputs = _: { }; }\n").unwrap();
+        assert_eq!(
+            project_to_evaluate(inside.to_str().unwrap()).unwrap(),
+            inside
+        );
+        assert!(project_to_evaluate("github:example/project").is_ok());
+    }
 
     fn context(flake: &str) -> CommandContext {
         let cli = crate::cli::Cli::try_parse_from(["kix", "--flake", flake, "health", "x"])
