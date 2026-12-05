@@ -857,6 +857,30 @@ impl Records {
                 REQUEST_FIELD: request,
             },
         });
+        // The apply leaves alone a mark another field manager wrote, such
+        // as one added with kubectl, so a submit without acceptance removes
+        // the mark by name. It goes before the apply, because the apply's new
+        // request wakes the operator, which must not read an old mark. A
+        // record that does not exist yet has no mark to remove.
+        if !migrations_accepted {
+            let remove = json!({
+                "metadata": { "annotations": { (keys::MIGRATIONS_ACCEPTED): null } },
+            });
+            match self
+                .api()
+                .patch(name, &PatchParams::default(), &Patch::Merge(&remove))
+                .await
+            {
+                Ok(_) => {}
+                Err(kube::Error::Api(e)) if e.code == 404 => {}
+                Err(e) => {
+                    return Err(RecordsError::on(
+                        "remove the migrations-accepted annotation from",
+                        name,
+                    )(e));
+                }
+            }
+        }
         self.api()
             .patch(
                 name,
@@ -865,21 +889,6 @@ impl Records {
             )
             .await
             .map_err(RecordsError::on("apply", name))?;
-        // The apply leaves alone a mark another field manager wrote, such
-        // as one added with kubectl, so a submit without acceptance removes
-        // the mark by name.
-        if !migrations_accepted {
-            let remove = json!({
-                "metadata": { "annotations": { (keys::MIGRATIONS_ACCEPTED): null } },
-            });
-            self.api()
-                .patch(name, &PatchParams::default(), &Patch::Merge(&remove))
-                .await
-                .map_err(RecordsError::on(
-                    "remove the migrations-accepted annotation from",
-                    name,
-                ))?;
-        }
         Ok(())
     }
 
