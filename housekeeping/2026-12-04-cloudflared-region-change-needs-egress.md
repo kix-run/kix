@@ -1,0 +1,3 @@
+# 2026-12-04 · `kix/packages/experimental/cloudflared` · A region change needs egress to api.cftunnel.com, which the package does not declare.
+
+When an account's region changes, cloudflared 2026.12.0 fetches bootstrap metadata from `https://api.cftunnel.com/v1/tunnel/bootstrap` (or `api.fed.cftunnel.com` for FedRAMP) before it reconnects (`bootstrap/client.go`, `supervisor/supervisor.go` `handleRegionChange`). The package's header says it declares no egress to Cloudflare, and its test cluster allows all egress, so a cluster with a default-deny egress policy would not reconnect after a region change. Look at the package header and whether `packages.experimental.cloudflared` should add a `networkPolicy` egress intent for these two hosts.
