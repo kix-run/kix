@@ -682,9 +682,9 @@ in
                 owner
                 ;
               meta = packageMeta;
-              ruleDefaults = scorecardConfig.ruleDefaults or { };
-              ruleOverrides = scorecardConfig.ruleOverrides or { };
-              maxSeverity = scorecardConfig.maxSeverity or "error";
+              settings = scorecardConfig;
+              accept = r._accept or [ ];
+              keepOff = true;
               acceptedSecretSources = clusterConfig.cluster.secrets.accept or null;
               inherit defaultLimits;
             };
@@ -711,21 +711,19 @@ in
           meta = packageMeta;
           resolvedDepTargets = transitiveDepTargets;
           knownAnnotationDomains = scorecardConfig.knownAnnotationDomains or [ ];
-          ruleDefaults = scorecardConfig.ruleDefaults or { };
-          ruleOverrides = scorecardConfig.ruleOverrides or { };
-          maxSeverity = scorecardConfig.maxSeverity or "error";
+          settings = scorecardConfig;
+          accept = builtins.concatMap (o: o.accept) scorecardObjects;
+          keepOff = true;
         };
 
         scorecardFindings =
           if scorecardEnabled then
-            scorecard.applyAcceptances {
+            scorecard.reportUnusedAcceptances {
               objects = scorecardObjects ++ scorecardAbsentObjects;
               packageFindings = scorecardPackageFindings;
               rules = scorecardConfig.rules;
               inherit instanceName namespaceName owner;
-              ruleDefaults = scorecardConfig.ruleDefaults or { };
-              ruleOverrides = scorecardConfig.ruleOverrides or { };
-              maxSeverity = scorecardConfig.maxSeverity or "error";
+              settings = scorecardConfig;
               reportEveryUnused = scorecardConfig.reportEveryUnusedAcceptance or false;
             }
           else

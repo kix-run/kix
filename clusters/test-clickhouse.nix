@@ -44,7 +44,14 @@ kix.buildCluster {
           rules = kix.rules;
           # The CNI is privileged, host-networked and root by nature. The
           # rules stay errors everywhere the packages under test run.
-          ruleOverrides.byNamespace.kube-system."*".severity = "info";
+          exceptions = [
+            {
+              rule = "*";
+              namespace = "kube-system";
+              level = "info";
+              reason = "The CNI is privileged, host-networked and root by nature.";
+            }
+          ];
         };
 
         instances.analytics = {

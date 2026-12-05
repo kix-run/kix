@@ -155,8 +155,8 @@ rec {
 
   # Return a sentence that names the rule a person most likely meant by
   # `name`, or null. `known` lists the names that are valid where `name` was
-  # written. A renamed rule whose new name is not valid there is a library
-  # warning now, and the sentence says so.
+  # written. The new name of a renamed rule is offered only when it is valid
+  # there.
   suggest =
     known: name:
     let
@@ -165,8 +165,6 @@ rec {
     in
     if target != null && builtins.elem target known then
       "`${name}` is now `${target}`."
-    else if target != null && lib.hasPrefix "library." target then
-      "`${name}` is now the library warning `${target}`, which cannot be overridden here; remove this override."
     else if near != null then
       "Did you mean `${near}` instead of `${name}`?"
     else

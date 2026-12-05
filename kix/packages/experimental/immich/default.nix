@@ -155,13 +155,15 @@ let
   # init-chown-data runs as root. When security.nonRoot would fail the
   # build, the build fails here instead, naming the override that lets the
   # chown deploy through.
-  chownHint = "initChownData adds the root init container init-chown-data, which fails the security.nonRoot scorecard rule. For the deploy that runs the chown, set scorecard.ruleOverrides.byNamespace.${scope.namespaceName}.\"security.nonRoot\".severity = \"warning\" in the cluster definition. Once the pod has started, remove that override and set initChownData = false.";
+  chownHint = "initChownData adds the root init container init-chown-data, which fails the security.nonRoot scorecard rule. For the deploy that runs the chown, add this entry to scorecard.exceptions in the cluster definition: { rule = \"security.nonRoot\"; instance = \"${scope.namespaceName}/${scope.instanceName}\"; container = \"init-chown-data\"; level = \"warning\"; reason = \"One deploy to chown the data volume.\"; }. Once the pod has started, remove that entry and set initChownData = false.";
   nonRootFailsBuild =
     clusterConfig:
     kix.scorecard.effectiveSeverity {
       inherit clusterConfig owner;
       rule = "security.nonRoot";
       namespaceName = scope.namespaceName;
+      instanceName = scope.instanceName;
+      container = "init-chown-data";
     } == "error";
 in
 {
@@ -302,8 +304,9 @@ in
         compose file or chart) stays unwritable. The chown walks the whole
         library, so a large one takes a while. The init container fails the
         `security.nonRoot` scorecard rule, so that deploy also needs
-        `scorecard.ruleOverrides.byNamespace.<namespace>."security.nonRoot".severity = "warning"`.
-        Remove both once the pod has started.
+        an entry in `scorecard.exceptions` that sets `security.nonRoot` to
+        `warning` for this instance. The build error gives the entry. Remove
+        both once the pod has started.
       '';
     };
   };

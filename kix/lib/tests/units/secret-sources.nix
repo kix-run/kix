@@ -233,7 +233,7 @@ in
         {
           scorecard = {
             enable = true;
-            maxSeverity = "error";
+            maxDefaultLevel = "error";
             rules.security = rules.security;
           };
           cluster.secrets.accept = accept;

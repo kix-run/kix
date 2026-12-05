@@ -230,7 +230,7 @@ let
   };
 
   strict = {
-    scorecard.maxSeverity = "error";
+    scorecard.maxDefaultLevel = "error";
   };
 
   # True when the package that breaks the rule of `grant` fails the build
@@ -396,14 +396,22 @@ in
   scorecard-accept-is-quiet-when-the-rule-is-off =
     let
       report =
-        (clusterOf { scorecard.ruleOverrides.byRule.${probes}.enabled = false; } (web {
-          accept = [
-            {
-              rule = probes;
-              inherit reason;
-            }
-          ];
-        })).scorecardReport;
+        (clusterOf
+          {
+            scorecard.levels.${probes} = {
+              level = "off";
+              reason = "Probes are checked elsewhere.";
+            };
+          }
+          (web {
+            accept = [
+              {
+                rule = probes;
+                inherit reason;
+              }
+            ];
+          })
+        ).scorecardReport;
     in
     (
       ofRule "scorecard.unusedAcceptance" report.findings == [ ]
@@ -411,7 +419,7 @@ in
         report.rulesOff == [
           {
             rule = probes;
-            reason = null;
+            reason = "Probes are checked elsewhere.";
           }
         ]
       && (reportOf (web { })).rulesOff == [ ]
@@ -795,11 +803,12 @@ in
           }
         ];
 
-  # A level that the cluster sets for the rule in one namespace or for one
-  # owner wins over the package's entry: the finding stays listed at that
-  # level, and the entry is not reported as unused. A rule-wide override
-  # does not win.
-  scorecard-accept-yields-to-a-namespace-or-owner-override =
+  # A level that an entry of `scorecard.exceptions` sets for the rule in one
+  # namespace or for one owner wins over the package's entry: the finding
+  # stays listed at that level, and the entry is not reported as unused. A
+  # level in `scorecard.levels` does not win, unless it sets
+  # `honorPackageAcceptances = false`.
+  scorecard-accept-yields-to-a-cluster-exception =
     let
       package = web {
         meta.owner = "app-team";
@@ -813,34 +822,41 @@ in
       };
       builds' =
         extra: (builtins.tryEval (builtins.deepSeq (manifests (clusterOf extra package)) true)).success;
-      override = severity: {
-        byNamespace.a.${probes} = { inherit severity; };
-        byOwner."app-team".${probes} = { inherit severity; };
-        byRule.${probes} = { inherit severity; };
+      exception = target: level: {
+        scorecard.exceptions = [
+          (
+            target
+            // {
+              rule = probes;
+              inherit level;
+              reason = "A test.";
+            }
+          )
+        ];
       };
-      scoped = scope: {
-        scorecard.maxSeverity = "error";
-        scorecard.ruleOverrides.${scope} = (override "error").${scope};
-      };
-      lowered =
-        (clusterOf { scorecard.ruleOverrides.byNamespace = (override "info").byNamespace; } package)
-        .scorecardReport;
+      lowered = (clusterOf (exception { namespace = "a"; } "info") package).scorecardReport;
     in
     (
       builds' strict
-      && !(builds' (scoped "byNamespace"))
-      && !(builds' (scoped "byOwner"))
-      && builds' (scoped "byRule")
+      && !(builds' (exception { namespace = "a"; } "error"))
+      && !(builds' (exception { owner = "app-team"; } "error"))
+      && builds' { scorecard.levels.${probes} = "error"; }
+      && !(builds' {
+        scorecard.levels.${probes} = {
+          level = "error";
+          honorPackageAcceptances = false;
+        };
+      })
       && builtins.length (ofRule probes lowered.findings) == 4
       && builtins.all (f: f.severity == "info") (ofRule probes lowered.findings)
       && lowered.accepted == [ ]
       && ofRule "scorecard.unusedAcceptance" lowered.findings == [ ]
     )
-    || throw "override: ${builtins.toJSON lowered}";
+    || throw "exception: ${builtins.toJSON lowered}";
 
-  # `scorecard.unusedAcceptance` takes the cluster's overrides and its cap
-  # like any rule.
-  scorecard-unused-acceptance-takes-the-clusters-overrides =
+  # `scorecard.unusedAcceptance` takes the cluster's levels, exceptions,
+  # and cap like any rule.
+  scorecard-unused-acceptance-takes-the-clusters-settings =
     let
       package = web {
         securityContext.runAsNonRoot = true;
@@ -854,34 +870,43 @@ in
       name = "scorecard.unusedAcceptance";
       reportWith = extra: (clusterOf extra package).scorecardReport;
       severities = extra: map (f: f.severity) (ofRule name (reportWith extra).findings);
-      off = reportWith { scorecard.ruleOverrides.byRule.${name}.enabled = false; };
-      raised = clusterOf {
-        scorecard.maxSeverity = "error";
-        scorecard.ruleOverrides.byRule.${name}.severity = "error";
-      } package;
+      level = level: {
+        scorecard.levels.${name} = {
+          inherit level;
+          reason = "A test.";
+        };
+      };
+      off = reportWith (level "off");
     in
     (
       severities { } == [ "warning" ]
-      && severities { scorecard.ruleOverrides.byRule.${name}.severity = "info"; } == [ "info" ]
-      && severities { scorecard.ruleOverrides.byNamespace.a.${name}.severity = "info"; } == [ "info" ]
-      && severities { scorecard.maxSeverity = "info"; } == [ "info" ]
+      && severities (level "info") == [ "info" ]
+      &&
+        severities {
+          scorecard.exceptions = [
+            {
+              rule = name;
+              namespace = "a";
+              level = "info";
+              reason = "A test.";
+            }
+          ];
+        } == [ "info" ]
+      && severities { scorecard.maxDefaultLevel = "info"; } == [ "info" ]
       && ofRule name off.findings == [ ]
       &&
         off.rulesOff == [
           {
             rule = name;
-            reason = null;
+            reason = "A test.";
           }
         ]
-      && builtins.deepSeq (manifests (
-        clusterOf {
-          scorecard.ruleOverrides.byRule.${name}.enabled = false;
-        } package
-      )) true
+      && builtins.deepSeq (manifests (clusterOf (level "off") package)) true
       && builtins.deepSeq (manifests (clusterOf strict package)) true
-      && !(builtins.tryEval (builtins.deepSeq (manifests raised) true)).success
+      && !(builtins.tryEval (builtins.deepSeq (manifests (clusterOf (level "error") package)) true))
+      .success
     )
-    || throw "unused overrides: ${builtins.toJSON off}";
+    || throw "unused settings: ${builtins.toJSON off}";
 
   # `reliability.boundedResources` sets `dependsOnClusterSettings`. A
   # cluster that asks for no CPU limit gets no finding for a container
