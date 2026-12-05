@@ -376,17 +376,22 @@ in
           levels."package.shop.diskToSmall" = "error";
         }
       )
-    && refuses [ "In scorecard.exceptions, `package.other.*`" ] (
-      modulesOf shop {
-        exceptions = [
-          {
-            rule = "package.other.*";
-            namespace = "a";
-            level = "error";
+    &&
+      refuses
+        [
+          "In scorecard.exceptions entry 1 (rule = \"package.other.*\"; namespace = \"a\"), `package.other.*`"
+        ]
+        (
+          modulesOf shop {
+            exceptions = [
+              {
+                rule = "package.other.*";
+                namespace = "a";
+                level = "error";
+              }
+            ];
           }
-        ];
-      }
-    )
+        )
     && refuses [ "In scorecard.levels, `${full}` matches no rule" ] (
       modulesOf (package { meta = { }; }) { levels.${full} = "error"; }
     )
