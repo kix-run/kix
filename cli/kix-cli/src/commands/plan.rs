@@ -30,23 +30,27 @@ use kix::eval::store_graph::StoreGraph;
 use kix::manifest::lifecycle;
 use kix::manifest::types::ResourceId;
 use kix::plan::document::{
-    AdmissionRefusal, Build, Checked, Conflict, ConflictOwner, DeployedBuild, Detail, LeftBehind,
-    MadeBy, NotCheckedReason, ObjectWrite, Plan, PlanFlags, PruneController, PruneControllerState,
-    PruneEntry, PruneFate, RefusalReason, UncheckedObject, UncheckedReason,
+    AdmissionRefusal, Build, Checked, Conflict, ConflictOwner, DeployedBuild, Detail as DocDetail,
+    LeftBehind, MadeBy, NotCheckedReason, ObjectWrite, Plan, PlanFlags, PruneController,
+    PruneControllerState, PruneEntry, PruneFate, RefusalReason, UncheckedObject, UncheckedReason,
 };
 use kix::plan::server::comparable;
 use kix::plan::{CheckedPlan, ManifestIndex, OldSide, PlanEvent, Planned, Planner, Target};
 
-use crate::cli::{OutputFormat, PlanArgs, PlanCommandArgs};
+use crate::cli::{Detail, OutputFormat, PlanArgs, PlanCommandArgs};
 use crate::output;
 use crate::plan::{self, render};
 
 use super::CommandContext;
 use crate::exit::Exit;
 
-pub fn run(args: &PlanArgs, save: Option<&Path>, ctx: &mut CommandContext) -> Result<Exit> {
+pub fn run(
+    args: &PlanArgs,
+    save: Option<&Path>,
+    detail: Detail,
+    ctx: &mut CommandContext,
+) -> Result<Exit> {
     refuse_saving_operator_removed(args, save)?;
-    // `Command::formats` allows only text and Markdown.
     let format = output::format();
     let Some(mut p) = prepare(args, flags_of(args), None, ctx)? else {
         // A plan file needs a plan, and a caller that asked for one must
@@ -67,14 +71,23 @@ pub fn run(args: &PlanArgs, save: Option<&Path>, ctx: &mut CommandContext) -> Re
         Some(client) => Some(dry_run(&mut p, true, client, ctx)?),
         None => None,
     };
-    let doc = document(&mut p, report.as_ref(), save.is_some());
+    // Plan files always store full manifests, so `--out` builds the document
+    // at `Detail::Manifests` and trims it to `--detail` for printing.
+    let built = if save.is_some() {
+        Detail::Manifests
+    } else {
+        detail
+    };
+    let mut doc = document(&mut p, report.as_ref(), built);
     if let Some(path) = save {
         let sha256 = plan::save(doc.clone(), p.build.graph(), path)?;
         crate::esay!("Saved the plan to {} (sha256:{sha256})", path.display());
     }
+    trim(&mut doc, built, detail);
 
     match format {
         OutputFormat::Markdown => print!("{}", markdown(&p, &doc)),
+        OutputFormat::Json | OutputFormat::Yaml => output::result(&doc)?,
         _ => {
             if !output::quiet() {
                 print_migrations(&doc, p.checked.flags().accept_migrations);
@@ -109,6 +122,24 @@ pub fn run_read_only(args: &PlanCommandArgs, ctx: &mut CommandContext) -> Result
         },
         ctx,
     )
+}
+
+/// `kix plan -o json` and `-o yaml` print the plan document. Its text is
+/// the plan without the build's details, which [`run`] prints instead.
+impl output::CommandResponse for Plan {
+    fn text(&self) -> String {
+        render::render_text(self)
+    }
+}
+
+/// Drop from `doc`, built at `built`, what `wanted` leaves out.
+pub(crate) fn trim(doc: &mut Plan, built: Detail, wanted: Detail) {
+    if built == Detail::Manifests && wanted != Detail::Manifests {
+        drop(doc.packages.take_manifests());
+    }
+    if wanted == Detail::Plain {
+        doc.packages.drop_field_changes();
+    }
 }
 
 /// Extract [`PlanFlags`] from CLI arguments.
@@ -507,9 +538,9 @@ impl DeployObserver for DryRunObserver {
 /// Build the [`Plan`] document and overlay the apiserver's dry-run answers onto
 /// the package diff ([`Planned::overlay`]).
 ///
-/// When `manifests` is `true`, includes full manifest diffs (`Detail::Manifests`)
-/// as required when saving a plan file; otherwise uses `Detail::Plain`.
-pub(crate) fn document(p: &mut Planned, report: Option<&DryRunReport>, manifests: bool) -> Plan {
+/// `level` is the `--detail` the document is built at. A saved plan file
+/// needs `Detail::Manifests`.
+pub(crate) fn document(p: &mut Planned, report: Option<&DryRunReport>, level: Detail) -> Plan {
     let connected = p.client().is_some();
     let made_by = if connected {
         MadeBy::DryRun
@@ -522,7 +553,7 @@ pub(crate) fn document(p: &mut Planned, report: Option<&DryRunReport>, manifests
     // Built only for `--detail manifests`. Without the deployed build the
     // old side is rebuilt from the old manifests, as the package diff is.
     let rebuilt;
-    let index = if manifests {
+    let index = if level == Detail::Manifests {
         let old = match p.baseline.active_graph() {
             Some(old) => old,
             None => {
@@ -534,9 +565,10 @@ pub(crate) fn document(p: &mut Planned, report: Option<&DryRunReport>, manifests
     } else {
         None
     };
-    let detail = match &index {
-        Some(index) => Detail::Manifests(index),
-        None => Detail::Plain,
+    let detail = match (&index, level) {
+        (Some(index), _) => DocDetail::Manifests(index),
+        (None, Detail::Fields) => DocDetail::Fields,
+        (None, _) => DocDetail::Plain,
     };
 
     let mut doc = Plan::new(
@@ -988,7 +1020,7 @@ mod tests {
             "c",
             Build::of(&graph),
             &kix::plan::diff_graphs(&graph, &graph),
-            Detail::Plain,
+            DocDetail::Plain,
             &[],
             NotCheckedReason::ReadOnly,
         );

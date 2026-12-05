@@ -112,16 +112,33 @@ fn plan_save_writes_the_plan_file() {
     assert!(manifest["kind"].is_string());
 }
 
-/// `kix plan` prints no JSON or YAML: a plan kept as data is a plan file.
+/// `kix plan -o json` prints the plan document, the same document that
+/// `kix plan --read-only -o json` prints, and `--detail fields` adds the
+/// field changes of each modified object.
 #[test]
-fn plan_refuses_json_and_points_at_save() {
-    for format in ["json", "yaml"] {
-        kix()
-            .args(["plan", "cli-fixture", "--offline", "-o", format])
-            .assert()
-            .code(1)
-            .stderr(predicate::str::contains("--out"));
-    }
+fn plan_prints_the_plan_document_as_json_and_yaml() {
+    let cache = common::tempdir();
+    let out = kix()
+        .env("XDG_CACHE_HOME", cache.path())
+        .args(["plan", "cli-fixture", "--offline", "-o", "json"])
+        .assert()
+        .code(2)
+        .get_output()
+        .stdout
+        .clone();
+    let doc: serde_json::Value = serde_json::from_slice(&out).expect("stdout is JSON");
+    assert_eq!(doc["cluster"], "test-cli-fixture", "{doc}");
+    assert!(doc["packages"].is_object(), "{doc}");
+    let yaml = kix()
+        .env("XDG_CACHE_HOME", cache.path())
+        .args(["plan", "cli-fixture", "--offline", "-o", "yaml"])
+        .assert()
+        .code(2)
+        .get_output()
+        .stdout
+        .clone();
+    let yaml = String::from_utf8(yaml).unwrap();
+    assert!(yaml.contains("cluster: test-cli-fixture"), "{yaml}");
 }
 
 /// `kix deploy --plan` reads only plan files: a JSON plan is refused before

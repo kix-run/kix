@@ -397,9 +397,11 @@ mod tests {
             !deploy.contains("[possible values: text, markdown"),
             "{deploy}"
         );
-        let plan = long_help(&["plan"]);
-        assert!(plan.contains("- markdown\n"), "{plan}");
-        assert!(plan.contains("- json (with --read-only)"), "{plan}");
+        let plan = short(&["plan"]);
+        assert!(
+            plan.contains("[possible values: text, markdown, json, yaml]"),
+            "{plan}"
+        );
         // A command whose formats need no flags keeps clap's own list.
         let status = short(&["status"]);
         assert!(

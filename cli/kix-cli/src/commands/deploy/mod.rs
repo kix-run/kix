@@ -60,7 +60,7 @@ pub fn run(args: &DeployArgs, ctx: &mut CommandContext) -> Result<Exit> {
         withdrawn::warn();
         return match &saved {
             Some(s) => check_saved_plan(s, &args.plan, ctx),
-            None => super::plan::run(&args.plan, None, ctx),
+            None => super::plan::run(&args.plan, None, crate::cli::Detail::Plain, ctx),
         };
     }
     if args.operator {
@@ -297,7 +297,7 @@ pub(crate) fn preview(p: &mut Planned, ctx: &CommandContext, skips_prompt: bool)
         }
         _ => None,
     };
-    let doc = document(p, report.as_ref(), false);
+    let doc = document(p, report.as_ref(), crate::cli::Detail::Plain);
     if output::shows_prompt_subject(skips_prompt) {
         print_text(p, &doc, ctx.global.verbose > 0);
     }

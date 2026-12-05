@@ -269,14 +269,7 @@ pub(super) fn compare(args: &Comparison, ctx: &mut CommandContext) -> Result<Exi
             "Saved the comparison to {} (sha256:{sha256})",
             path.display()
         );
-        match args.detail {
-            DetailArg::Manifests => {}
-            DetailArg::Fields => drop(result.doc.packages.take_manifests()),
-            DetailArg::Plain => {
-                drop(result.doc.packages.take_manifests());
-                result.doc.packages.drop_field_changes();
-            }
-        }
+        super::plan::trim(&mut result.doc, DetailArg::Manifests, args.detail);
     }
 
     output::result(&result)?;

@@ -106,7 +106,7 @@ pub(super) fn check_saved_plan(
         Some(client) => Some(dry_run(&mut p, false, client, ctx)?),
         None => None,
     };
-    let doc = document(&mut p, report.as_ref(), false);
+    let doc = document(&mut p, report.as_ref(), crate::cli::Detail::Plain);
     let mut comparison = kix::plan::saved::compare(&saved.reviewed, &doc);
     comparison.plan_sha256 = Some(saved.sha256.clone());
     let matches = comparison.matches;

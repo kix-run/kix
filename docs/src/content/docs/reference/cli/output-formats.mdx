@@ -8,7 +8,7 @@ The global `-o`/`--output` flag takes `text`, `json`, `yaml`, `markdown`,
 its own default. A format the command does not print is an error: Kix stops
 before the command runs, exits `1`, and lists the formats the command prints.
 The `--help` of a command lists the same formats, and names the flags a format
-needs, such as `--read-only` for `kix plan -o json`.
+needs, such as `--dry-run` for `kix deploy -o markdown`.
 
 ```text
 Error:   × [K2184] `kix list clusters` cannot print sarif output.
@@ -27,8 +27,8 @@ The first format listed is the default.
 | `build` | `yaml` (one document per manifest), `json` (one array) |
 | `check` | `text`, `json`, `yaml`, `sarif` (SARIF 2.1.0, for code scanning) |
 | `graph` | `tree`, `dot` (Graphviz), `json`, `yaml` |
-| `diff`, `plan --read-only` | `text`, `json`, `yaml` (the `Plan` document), `markdown` (for pull request comments) |
-| `plan`, `deploy --dry-run` | `text`, `markdown`. A plan kept as data is a [plan file](/docs/reference/cli/plan/#plan-file) (`--out`). |
+| `diff`, `plan` | `text`, `json`, `yaml` (the `Plan` document), `markdown` (for pull request comments) |
+| `deploy --dry-run` | `text`, `markdown`. For JSON, run `kix plan -o json`. |
 | `deploy --plan FILE --dry-run` | `text`, `json`, `yaml` (the comparison with the saved plan) |
 | `list clusters`, `list packages`, `list resources`, `list images` | `text`, `json`, `yaml` |
 | `status` | `text`, `json`, `yaml` |
@@ -49,7 +49,7 @@ A plugin (`kix NAME`) gets the format as its first two arguments,
 The JSON and YAML output of most commands has a JSON Schema in
 `cli/kix-cli/schema/` in the Kix repository, one file per command, such as
 `check.schema.json` and `list-packages.schema.json`. `kix diff` and
-`kix plan --read-only` print the document `plan.schema.json` describes. A new release may add fields, so a
+`kix plan` print the document `plan.schema.json` describes. A new release may add fields, so a
 program that reads the output must skip fields it does not know.
 `compliance sbom` prints CycloneDX and `compliance attest` prints an in-toto
 statement, which their own specifications describe.
@@ -64,7 +64,7 @@ therefore preserve those sequences.
 
 :::note[Reference]
 See [`kix plan`](/docs/reference/cli/plan/#the-plan-document) for the `Plan`
-document that `kix diff` and `kix plan --read-only` print as JSON and YAML
+document that `kix diff` and `kix plan` print as JSON and YAML
 and a plan file holds, and
 [`kix diff`](/docs/reference/cli/diff/#output-formats) for the values a
 read-only comparison fills in.

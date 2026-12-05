@@ -42,7 +42,7 @@ pub struct DiffArgs {
 }
 
 /// Detail level for changed resources in JSON and YAML output of `kix diff`
-/// and `kix plan --read-only`.
+/// and `kix plan`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Detail {
     /// Resource names and changed field counts only.
@@ -82,9 +82,9 @@ pub struct PlanCommandArgs {
     )]
     pub read_only: bool,
 
-    /// Detail level for `--output json` and `--output yaml` of a read-only
-    /// plan (text and Markdown output are unaffected)
-    #[arg(long, value_enum, default_value_t = Detail::Plain, requires = "read_only")]
+    /// Detail level for `--output json` and `--output yaml` (text and
+    /// Markdown output are unaffected)
+    #[arg(long, value_enum, default_value_t = Detail::Plain)]
     pub detail: Detail,
 
     /// Write the plan to a `.kixplan` file for `kix deploy --plan` or Kix

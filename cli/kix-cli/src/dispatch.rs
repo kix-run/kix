@@ -101,8 +101,6 @@ format_modes! {
     Graph,
     Diff,
     Plan,
-    /// `kix plan --read-only`.
-    PlanReadOnly,
     Deploy,
     /// `kix deploy --dry-run`.
     DeployDryRun,
@@ -138,9 +136,7 @@ impl FormatMode {
             M::Check => &[Text, Json, Yaml, Sarif],
             M::Graph => &[Tree, Dot, Json, Yaml],
             M::Diff => &[Text, Json, Yaml, Markdown],
-            // A plan is data only as a saved plan file (`--out`).
-            M::Plan => &[Text, Markdown],
-            M::PlanReadOnly => &[Text, Json, Yaml, Markdown],
+            M::Plan => &[Text, Markdown, Json, Yaml],
             M::Deploy => TEXT,
             M::DeployDryRun => &[Text, Markdown],
             M::DeploySavedPlanDryRun => DATA,
@@ -171,7 +167,7 @@ impl FormatMode {
             M::Check => "check",
             M::Graph => "graph",
             M::Diff => "diff",
-            M::Plan | M::PlanReadOnly => "plan",
+            M::Plan => "plan",
             M::Deploy | M::DeployDryRun | M::DeploySavedPlanDryRun => "deploy",
             M::Rollback => "rollback",
             M::History => "history",
@@ -199,7 +195,6 @@ impl FormatMode {
     /// `--dry-run`, or `None` when the command needs none.
     pub fn flags(self) -> Option<&'static str> {
         match self {
-            FormatMode::PlanReadOnly => Some("--read-only"),
             FormatMode::DeployDryRun => Some("--dry-run"),
             FormatMode::DeploySavedPlanDryRun => Some("--plan FILE --dry-run"),
             _ => None,
@@ -208,17 +203,13 @@ impl FormatMode {
 
     /// Return advice to add when the mode refuses a format.
     pub fn hint(self) -> Option<String> {
-        let plan = || {
-            format!(
-                "To save the plan to a file, run `kix plan --out FILE.{}`. \
-                 For JSON output, run `kix plan --read-only -o json` for a read-only plan, \
-                 or `kix deploy --plan FILE --dry-run -o json` to check a saved plan \
-                 against the cluster.",
-                kix::plan::file::EXTENSION
-            )
-        };
         match self {
-            FormatMode::Plan | FormatMode::PlanReadOnly | FormatMode::DeployDryRun => Some(plan()),
+            FormatMode::DeployDryRun => Some(format!(
+                "For JSON output, run `kix plan -o json`. To save the plan to a file, run \
+                 `kix plan --out FILE.{}`, and check it against the cluster with \
+                 `kix deploy --plan FILE --dry-run -o json`.",
+                kix::plan::file::EXTENSION
+            )),
             FormatMode::Deploy => {
                 Some("Pass `--log-format json` to print one JSON event per line.".to_string())
             }
@@ -276,7 +267,6 @@ impl Command {
             Command::Check(_) => M::Check,
             Command::Graph(_) => M::Graph,
             Command::Diff(_) => M::Diff,
-            Command::Plan(args) if args.read_only => M::PlanReadOnly,
             Command::Plan(_) => M::Plan,
             Command::Deploy(args) if args.dry_run && args.saved_plan.is_some() => {
                 M::DeploySavedPlanDryRun
@@ -371,7 +361,9 @@ pub fn run(cli: &Cli) -> Result<Exit> {
         Command::Build(args) => commands::build::run(args, ctx).map(Exit::from),
         Command::Diff(args) => commands::diff::run(args, ctx),
         Command::Plan(args) if args.read_only => commands::plan::run_read_only(args, ctx),
-        Command::Plan(args) => commands::plan::run(&args.plan, args.out.as_deref(), ctx),
+        Command::Plan(args) => {
+            commands::plan::run(&args.plan, args.out.as_deref(), args.detail, ctx)
+        }
         Command::Check(args) => commands::check::run(args, ctx),
         Command::Deploy(args) => commands::deploy::run(args, ctx),
         Command::Status(args) => commands::status::run(args, ctx),
@@ -523,11 +515,9 @@ mod tests {
         assert_eq!(formats(&["kix", "list", "clusters"]), Some(DATA));
         assert_eq!(formats(&["kix", "gc", "c"]), Some(TEXT));
         assert_eq!(formats(&["kix", "history", "c"]), Some(DATA));
-        assert_eq!(formats(&["kix", "plan", "c"]), Some(&[Text, Markdown][..]));
-        assert!(
-            formats(&["kix", "plan", "c", "--read-only"])
-                .unwrap()
-                .contains(&Json)
+        assert_eq!(
+            formats(&["kix", "plan", "c"]),
+            Some(&[Text, Markdown, Json, Yaml][..])
         );
         assert_eq!(formats(&["kix", "deploy", "c"]), Some(TEXT));
         assert_eq!(
@@ -567,15 +557,9 @@ mod tests {
                 (Yaml, saved)
             ]
         );
-        let read_only = Some("--read-only");
         assert_eq!(
             help("plan").0,
-            [
-                (Text, None),
-                (Markdown, None),
-                (Json, read_only),
-                (Yaml, read_only)
-            ]
+            [(Text, None), (Markdown, None), (Json, None), (Yaml, None)]
         );
         assert_eq!(
             help("list clusters").0,
