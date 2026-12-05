@@ -72,6 +72,7 @@ let
       selector = selectorOf site service;
       ports = servicePorts site service refs;
       enforcer = consumerScope.networkPolicyEnforcer;
+      operandOf = service.rawManifest.metadata.annotations.${kix.keys.operandOf} or null;
     in
     builtins.seq selector (
       builtins.deepSeq ports (
@@ -91,8 +92,13 @@ let
             extraArgs = {
               name = "${policyName}-from-tailscale";
               labels = {
-                ${kix.keys.derived} = "true";
                 ${kix.keys.policyType} = "ingress-controller";
+              };
+              # A Service over pods an operator creates names their resource,
+              # and the policy selects the same pods. The copy has no string
+              # context, so the policy does not wait for that resource.
+              annotations = lib.optionalAttrs (operandOf != null) {
+                ${kix.keys.operandOf} = builtins.unsafeDiscardStringContext operandOf;
               };
               extraDeps = [ service ];
             };

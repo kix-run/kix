@@ -732,6 +732,7 @@ in
             kix.operandPolicy {
               inherit scope;
               name = "${name}-proxy-ingress";
+              operandOf = "gateway.networking.k8s.io/Gateway/${name}";
               selector = proxySelector;
               ingress =
                 (netpol.translateIntentRules {
@@ -763,6 +764,7 @@ in
         proxyEgress = kix.operandPolicy {
           inherit scope;
           name = "${name}-proxy-egress";
+          operandOf = "gateway.networking.k8s.io/Gateway/${name}";
           selector = proxySelector;
           egress = [
             netpol.dnsEgressRule

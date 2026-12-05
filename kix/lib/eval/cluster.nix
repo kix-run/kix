@@ -1134,12 +1134,34 @@ in
               manifests = rawManifestList;
               identityHashes = map (r: if r ? outPath then k8s.extractStoreHash r.outPath else null) allResources;
               owners = map (r: resourceOwners.${outPathKey r} or null) allResources;
+              hookBuilt = map (r: hookBuiltPaths ? ${outPathKey r}) allResources;
+              inherit networkPolicyKinds;
               externalNames = externalRefNames;
             }
           );
 
       outPathKey =
         r: if r ? outPath then builtins.unsafeDiscardStringContext (toString r.outPath) else "";
+
+      # The store paths of the resources that hooks built and that no package
+      # holds as a part: what workload interceptors and instance processors
+      # added to an instance, and what cluster processors returned. Check 12
+      # reads this to tell a policy Kix derived from one a package built.
+      hookBuiltPaths =
+        let
+          pathSet =
+            rs:
+            builtins.listToAttrs (
+              map (r: {
+                name = outPathKey r;
+                value = true;
+              }) rs
+            );
+          partPaths = pathSet (builtins.concatMap helpers.instancePartResources allInstancesList);
+        in
+        removeAttrs (pathSet (
+          builtins.concatMap (inst: inst._hookResources or [ ]) allInstancesList ++ clusterHookResources
+        )) (builtins.attrNames partPaths);
 
       # Reject workloads that violate their namespace's Pod Security level so
       # evaluation fails with field-level fixes before Kubernetes admission

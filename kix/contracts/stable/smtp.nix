@@ -132,6 +132,9 @@ let
         else
           compose.operandPolicy {
             inherit scope name selector;
+            # The pods are the caller's own workload, which has a pod
+            # template in the build.
+            operandOf = null;
             egress =
               (scope.networkPolicyEnforcer.netpol.translateIntentRules {
                 intents.mail.egress = [

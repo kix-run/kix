@@ -337,6 +337,7 @@ in
       poolerEgress = kix.operandPolicy {
         inherit scope;
         name = "${name}-pooler-egress";
+        operandOf = self.pooler;
         selector = poolerSelector;
         egress = [
           netpol.dnsEgressRule
@@ -352,6 +353,7 @@ in
       instanceIngress = kix.operandPolicy {
         inherit scope;
         name = "${name}-pooler-to-instances";
+        operandOf = "postgresql.cnpg.io/Cluster/${cluster.clusterName}";
         selector = cluster.selector;
         ingress = [
           (netpol.mkCallerIngressRule {

@@ -518,6 +518,7 @@ in
                 {
                   inherit scope;
                   name = "${name}-${component}";
+                  operandOf = self.vmCluster;
                   selector = componentSelector component;
                 }
                 // rules

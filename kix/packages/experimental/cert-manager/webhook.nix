@@ -148,6 +148,7 @@ in
   webhookIngressPolicy = kix.operandPolicy {
     inherit scope;
     name = "${name}-webhook-apiserver-ingress";
+    operandOf = null;
     selector = self.webhookDeployment.out.selector;
     ingress =
       (scope.networkPolicyEnforcer.netpol.translateIntentRules {

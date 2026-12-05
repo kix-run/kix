@@ -811,6 +811,7 @@ in
         controllerIngress = kix.operandPolicy {
           inherit scope;
           name = "${name}-controller-from-proxies";
+          operandOf = null;
           selector = controllerLabels;
           ingress = [
             # A Gateway's proxies run in the Gateway's namespace.

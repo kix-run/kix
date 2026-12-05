@@ -297,6 +297,7 @@ in
               scope = scope.forService dbOperator;
               # The DbInstance's name is unique in the cluster.
               name = "${name}-db-operator-egress";
+              operandOf = null;
               selector = dbOperator.out.podSelector;
               egress =
                 (netpol.translateIntentRules {

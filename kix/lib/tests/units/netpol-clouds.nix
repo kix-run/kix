@@ -12,6 +12,7 @@
   byName,
   evalFails,
   containerBase,
+  operatorDeployment,
   eval,
   mkCmPackage,
   mkAppPackage,
@@ -57,8 +58,9 @@ let
     (builtins.head result.checks).thrown or null;
 
   # A package whose `peers` part is `kix.operandPolicy` called with `args`
-  # (scope and name added), next to a ConfigMap standing in for the custom
-  # resource an operator would read.
+  # (scope and name added; `args scope` may be a function of `self`), next to a ConfigMap standing in for the custom
+  # resource an operator would read, and the operator's Deployment, which
+  # the policy names as the creator of the pods.
   operandPackage =
     args:
     { kix, ... }:
@@ -72,12 +74,18 @@ let
             kind = "ConfigMap";
             name = "operand-cr";
           };
+          operator = operatorDeployment scope;
           peers = kix.operandPolicy (
             {
               inherit scope;
               name = "operand-peers";
             }
-            // args scope
+            // (
+              let
+                given = args scope;
+              in
+              if builtins.isFunction given then given self else given
+            )
           );
           root = {
             resource = self.cr;
@@ -89,6 +97,7 @@ let
   # Rules read from the enforcer, so the arguments stay lazy when the scope
   # has none.
   peerRules = scope: {
+    operandOf = "apps/Deployment/operator";
     selector.app = "operand";
     ingress = (scope.networkPolicyEnforcer.netpol.mkSelfRules { selector.app = "operand"; }).ingress;
     egress = [ scope.networkPolicyEnforcer.netpol.dnsEgressRule ];
@@ -289,6 +298,127 @@ in
     in
     (evalFails both && evalFails neither && !(evalFails fine))
     || throw "kix.operandPolicy refusals: both ${toString (evalFails both)}, neither ${toString (evalFails neither)}, fine ${toString (evalFails fine)}";
+
+  # `kix.keys.derived` was removed, and reading it fails. The other keys
+  # still evaluate.
+  netpol-clouds-derived-key-refused =
+    let
+      inherit (import ../../vocab/compose.nix { inherit lib; }) keys;
+    in
+    (!(builtins.tryEval keys.derived).success && (builtins.tryEval keys.policyType).success)
+    || throw "kix.keys.derived should fail and kix.keys.policyType should not";
+
+  # A call without `operandOf` is refused with the id of its change record,
+  # with or without an enforcer.
+  netpol-clouds-operand-policy-needs-operand-of =
+    let
+      compose = import ../../vocab/compose.nix { inherit lib; };
+      refusal = compose.operandPolicy {
+        scope = {
+          fail = record: record;
+          networkPolicyEnforcer = null;
+          networkPolicyEnforced = {
+            ingress = true;
+            egress = true;
+          };
+        };
+        name = "operand-peers";
+        selector.app = "operand";
+      };
+      noArgument = modules: operandCluster modules (scope: removeAttrs (peerRules scope) [ "operandOf" ]);
+    in
+    (
+      refusal.id or null == "K3334"
+      && lib.hasInfix "is missing `operandOf`" refusal.message
+      && evalFails (noArgument [ ])
+      && evalFails (noArgument [ netpolOn ])
+      && !(evalFails (operandCluster [ ] peerRules))
+    )
+    || throw "kix.operandPolicy without operandOf: ${builtins.toJSON refusal}";
+
+  # A resource in another namespace is written in the four-part form, and
+  # one in the policy's namespace in the three-part form. A refusal names
+  # `caller`, the function the package called.
+  netpol-clouds-operand-policy-namespace-form =
+    let
+      compose = import ../../vocab/compose.nix { inherit lib; };
+      scope = {
+        fail = record: record;
+        namespaceName = "app";
+        networkPolicyEnforced = {
+          ingress = true;
+          egress = true;
+        };
+        networkPolicyEnforcer.netpol.mkPolicy = { extraArgs, ... }: extraArgs;
+        mkResource = null;
+      };
+      volume = namespace: {
+        rawManifest = {
+          apiVersion = "cdi.kubevirt.io/v1beta1";
+          kind = "DataVolume";
+          metadata = {
+            name = "disk";
+            inherit namespace;
+          };
+        };
+      };
+      annotationFor =
+        namespace:
+        (compose.operandPolicy {
+          inherit scope;
+          name = "p";
+          operandOf = volume namespace;
+          selector.app = "x";
+          ingress = [ { } ];
+        }).annotations.${kixKeys.operandOf};
+      refusal = compose.operandPolicy {
+        inherit scope;
+        name = "p";
+        caller = "out.mkClonerPolicy";
+        selector.app = "x";
+      };
+    in
+    (
+      annotationFor "other" == "cdi.kubevirt.io/DataVolume/other/disk"
+      && annotationFor "app" == "cdi.kubevirt.io/DataVolume/disk"
+      && lib.hasPrefix "out.mkClonerPolicy \"p\" is missing `operandOf`" refusal.message
+    )
+    || throw "operandPolicy namespace form: ${annotationFor "other"}, ${annotationFor "app"}, ${builtins.toJSON refusal}";
+
+  # The policy carries the resource's name as `kix.run/operand-of`, written
+  # from the resource or from its text form, and no label that marks it as
+  # derived. Check 12 refuses a name that is not in the build, and refuses
+  # `operandOf = null` when no pod template matches the selector.
+  netpol-clouds-operand-policy-names-resource =
+    let
+      withOperand =
+        operandOf: operandCluster [ netpolOn ] (scope: peerRules scope // { inherit operandOf; });
+      fromResource = operandPolicyIn (
+        operandCluster [ netpolOn ] (scope: self: peerRules scope // { operandOf = self.operator; })
+      );
+      fromText = operandPolicyIn (withOperand "apps/Deployment/operator");
+      absent = withOperand "apps/Deployment/missing";
+      unnamed = withOperand null;
+      matched = operandCluster [ netpolOn ] (
+        scope:
+        peerRules scope
+        // {
+          operandOf = null;
+          selector = scope.selectorLabels;
+        }
+      );
+      annotation = p: p.metadata.annotations.${kixKeys.operandOf} or null;
+    in
+    (
+      annotation fromResource == "apps/Deployment/operator"
+      && annotation fromText == "apps/Deployment/operator"
+      && fromResource.metadata.labels.${kixKeys.policyType} == "operator-managed-workload"
+      && evalFails absent
+      && evalFails unnamed
+      && !(evalFails matched)
+      && !((operandPolicyIn matched).metadata.annotations or { } ? ${kixKeys.operandOf})
+    )
+    || throw "kix.operandPolicy operandOf: ${builtins.toJSON fromResource}; absent fails ${toString (evalFails absent)}; null fails ${toString (evalFails unnamed)}; matched fails ${toString (evalFails matched)}";
 
   # An intent rule may name only the entities Kix knows, and so may
   # `externalIngressEntities`.

@@ -762,7 +762,6 @@ in
               name = "${stem}-scrape-egress";
               namespace = nsResources.${promNs};
               labels = {
-                ${kixKeys.derived} = "true";
                 ${kixKeys.policyType} = "scrape";
                 "app.kubernetes.io/managed-by" = "kix";
               };
@@ -808,7 +807,6 @@ in
                 name = ingressPolicyName t;
                 namespace = nsResources.${plain t.namespace};
                 labels = {
-                  ${kixKeys.derived} = "true";
                   ${kixKeys.policyType} = "scrape";
                   "app.kubernetes.io/managed-by" = "kix";
                 };

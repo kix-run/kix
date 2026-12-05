@@ -58,6 +58,7 @@ let
 
           # The importer pulls the image from quay.io and its CDN.
           importer = cdi.out.mkImporterPolicy scope {
+            operandOf = self.cirros;
             egress = [
               {
                 to = "world";

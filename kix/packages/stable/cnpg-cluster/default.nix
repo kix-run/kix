@@ -764,6 +764,7 @@ in
             kix.operandPolicy {
               inherit scope;
               name = "${name}-backup-egress";
+              operandOf = self.cluster;
               selector = instanceSelector;
               egress =
                 (netpol.translateIntentRules {
@@ -804,6 +805,7 @@ in
         identityEgress = kix.operandPolicy {
           inherit scope;
           name = "${name}-cloud-identity-egress";
+          operandOf = self.cluster;
           selector = instanceSelector;
           egress =
             (netpol.translateIntentRules { intents.identity = identityMetadata.networkIntents; }).egressRules;
@@ -811,6 +813,7 @@ in
         operandEgress = kix.operandPolicy {
           inherit scope;
           name = "${name}-operand-egress";
+          operandOf = self.cluster;
           selector = operandSelector;
           egress = [
             netpol.dnsEgressRule
@@ -821,6 +824,7 @@ in
         operandIngress = kix.operandPolicy {
           inherit scope;
           name = "${name}-operand-ingress";
+          operandOf = self.cluster;
           selector = operandSelector;
           ingress = self'.ingress ++ [
             (netpol.mkCallerIngressRule {
@@ -833,6 +837,7 @@ in
         operatorEgress = kix.operandPolicy {
           scope = scope.forService cnpgOperator;
           name = "${ns}-${name}-operator-egress";
+          operandOf = null;
           selector = operator.podSelector;
           egress = [
             (netpol.mkServiceEgressRule {

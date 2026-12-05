@@ -604,7 +604,7 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | `mergeGuarded` on `settings` or `extraSpec` | tempo:494; cnpg-cluster:420, 567, 682 |
 | Migrations at start: Recreate, deadline from `startupSeconds`, probes | metabase:112-115, 271-275, 303-308 |
 | Config injection into a dependency | metabase:128-132; stackgres-database:126-131; cnpg-database:117-141 |
-| Contracts: consumer `assertions`, provider `check` | metabase:131; stackgres-database:561; keycloak:213; tempo:791 |
+| Contracts: consumer `assertions`, provider `check` | metabase:131; stackgres-database:561; keycloak:213; tempo:792 |
 | `pick` as an option default with `defaultText` | `cnpg-cluster/options.nix`:12-18 |
 | `pick` inline, header names the instance override (O19) | keycloak:269, header 80-81 |
 | `atLeast` | valkey:124 |
@@ -617,7 +617,7 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | `kix.monitor` with alerts | openbao:418-425; clickhouse:665-668 and `alerts.nix` |
 | `kix.alerts` over a PodMonitor | `cnpg-cluster/alerts.nix`:57 |
 | `kix.reconcileErrorsAlert` for an operator | cnpg-operator:936; victoria-metrics-operator:354 (`job` labels) |
-| `kix.healthCheck` with a script file | victoria-metrics-agent:363-380 |
+| `kix.healthCheck` with a script file | victoria-metrics-agent:364-381 |
 | Checksum annotations from `out.contentHash`, `enableServiceLinks = false` | metabase:277-290 |
 | Facade: consumer-namespace Secret, server-namespace Job | clickhouse-database:1-37; stackgres-database |
 | Facade resources in the server's namespace named with the consumer's namespace | clickhouse-database:351 (`serverSideName`) |
@@ -626,7 +626,7 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | Migrations in an init container sharing the server's env and mounts (`kix.withMountsOn [ "migrate" "plausible" ]`) | plausible:666-671, 739; optional init container sharing only a mount, vaultwarden:227, 356 |
 | One volume written by an init container and read by the main containers (two mount records, one `readOnly`) | n8n:532-543, 712-713 |
 | Literal credentials refused in `env` | plausible:357-380 |
-| Config-derived egress (a port read from config) through `kix.operandPolicy` | cnpg-cluster:476-492, 761-778 |
+| Config-derived egress (a port read from config) through `kix.operandPolicy`, setting `operandOf` to the resource that creates the pods (or `null` when a pod template in the build matches `selector`) | cnpg-cluster:476-492, 761-779 |
 | A step after the migrations on one replica of a dependency: an init container running a sibling script from a ConfigMap, with a checksum annotation | plausible:562-615, 651-652, 743-752; `plausible/replicate.py` |
 | One alias, two implementations, a contract file | `kix/contracts/experimental/clickhouse.nix`; clickhouse:115, clickhouse-cluster:98 |
 | Renamed dependency with `renamedFrom` | immich:209-212; `kix/contracts/stable/redis.nix` (`helpers.renamedFrom`) |

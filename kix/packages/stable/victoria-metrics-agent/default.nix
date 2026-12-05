@@ -264,6 +264,7 @@ in
         agentEgress = kix.operandPolicy {
           inherit scope;
           name = "${name}-egress";
+          operandOf = self.vmAgent;
           selector = {
             "app.kubernetes.io/name" = "vmagent";
             "app.kubernetes.io/instance" = name;

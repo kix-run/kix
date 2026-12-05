@@ -1,12 +1,14 @@
 # Validate cross-resource references and selectors across a cluster's rendered
 # manifests.
 #
-# `crossResourceFailures { manifests, identityHashes, owners, externalNames }`
+# `crossResourceFailures { manifests, identityHashes, owners, hookBuilt, externalNames }`
 # returns a list of failures. A failure is `{ rule; message; fix ? ; id ? ; }`.
 # `rule` is the check's name in the registry of findings
 # (`rules/registry.nix`), and `fix` is set when the check knows what to change. `identityHashes` and `owners` align with
 # `manifests` and record the store hash used in `kix.run/depends-on` and the
-# `<namespace>/<instance>` owner of each resource. `externalNames` contains
+# `<namespace>/<instance>` owner of each resource. `hookBuilt` also aligns
+# with `manifests` and is true for a resource that a hook built and that is
+# no part of a package. `externalNames` contains
 # `<namespace>/<name>` entries marked with `kix.untrackedRef` before string
 # context is stripped. Import markers (`PackageInstance` resources with
 # `kix.run/import-kind` and `kix.run/import-name`) satisfy reference and
@@ -33,6 +35,13 @@ let
     ;
   workloadKinds = import ../core/workload-kinds.nix { inherit lib; };
   podSpecReader = import ../core/pod-spec.nix { inherit lib; };
+
+  # The policy kinds check 12 reads, each with its API group.
+  checkedPolicyGroups = {
+    NetworkPolicy = "networking.k8s.io";
+    CiliumNetworkPolicy = "cilium.io";
+  };
+  checkedPolicyKinds = builtins.attrNames checkedPolicyGroups;
 in
 rec {
   # Return a failure of `crossResourceFailures` as one text, for tests.
@@ -53,6 +62,13 @@ rec {
       # on) and unnamed in messages.
       identityHashes,
       owners,
+      # True for a resource that a workload interceptor, an instance
+      # processor, or a cluster processor built, and that no package holds
+      # as a part.
+      hookBuilt ? map (_: false) manifests,
+      # The policy kinds the cluster's network policy enforcer emits
+      # (`policyKinds` of its `out.netpol`).
+      networkPolicyKinds ? [ ],
       externalNames ? { },
     }:
     let
@@ -64,6 +80,7 @@ rec {
         inherit r;
         hash = builtins.elemAt identityHashes i;
         owner = builtins.elemAt owners i;
+        hookBuilt = builtins.elemAt hookBuilt i;
       }) resources;
 
       byHash = builtins.listToAttrs (
@@ -234,15 +251,19 @@ rec {
           "extension-apiserver-authentication-reader"
         ];
 
-      # A Service, NetworkPolicy, or PodDisruptionBudget can select pods that
-      # a controller creates at runtime, so no pod template in the build
-      # matches it. It sets `kix.run/operand-of = "<group>/<Kind>/<name>"` to
-      # name the resource in its own namespace whose controller creates those
-      # pods. The target must be a kind that can stand for those pods: a
-      # built-in workload kind, or a custom resource, which is any kind outside
-      # the built-in API groups. Restricting the kind stops the annotation from
-      # naming a ConfigMap or the policy itself, which would let a selector
-      # with a typo pass.
+      # A Service, network policy, or PodDisruptionBudget can select pods
+      # that a controller creates at runtime, so no pod template in the build
+      # matches it. It sets `kix.run/operand-of` to name the resource whose
+      # controller creates those pods: "<group>/<Kind>/<name>" for a resource
+      # in its own namespace, or "<group>/<Kind>/<namespace>/<name>" for one
+      # in another namespace. The target must be a kind that can stand for
+      # those pods: a built-in workload kind, a custom resource, which is any
+      # kind outside the built-in API groups, or an Ingress, whose controller
+      # may run pods for it (cert-manager's HTTP-01 solvers, a proxy for each
+      # Ingress). A network policy kind never stands for pods, although
+      # Cilium's are custom resources. Restricting the kind stops the
+      # annotation from naming a ConfigMap, the policy itself, or another
+      # policy, any of which would let a selector with a typo pass.
       operandOfAnnotation = kixKeys.operandOf;
       resourceIds = builtins.listToAttrs (
         map (r: {
@@ -253,30 +274,68 @@ rec {
         }) resources
       );
       operandOf = obj: obj.metadata.annotations.${operandOfAnnotation} or null;
+      # Check 12 reads these kinds, and the enforcer emits its own.
+      policyKinds = checkedPolicyKinds ++ networkPolicyKinds;
+      isPolicyKind = kind: builtins.elem kind policyKinds;
       isOperandKind =
         group: kind:
         (workloadKinds.kinds ? ${kind} && workloadKinds.kinds.${kind}.group == group)
+        || (group == "networking.k8s.io" && kind == "Ingress")
         || !(builtins.elem group validateCrds.builtInGroups);
 
-      # Return "absent", "malformed", "wrong-kind", "missing", or "ok" for the
-      # operand-of annotation on `obj`.
-      operandStatus =
+      # Parse the operand-of annotation on `obj` into
+      # `{ decl; group; kind; namespace; name; }`, with `namespace` defaulting
+      # to the namespace of `obj`. Return null when it is absent, and
+      # `{ decl; malformed = true; }` when it has neither three nor four parts.
+      operandTarget =
         obj:
         let
           decl = operandOf obj;
           parts = lib.splitString "/" decl;
-          group = builtins.elemAt parts 0;
-          kind = builtins.elemAt parts 1;
-          name = builtins.elemAt parts 2;
-          ns = obj.metadata.namespace or "cluster-scoped";
+          at = builtins.elemAt parts;
+          count = builtins.length parts;
         in
         if decl == null then
+          null
+        else if count == 3 then
+          {
+            inherit decl;
+            group = at 0;
+            kind = at 1;
+            namespace = obj.metadata.namespace or "cluster-scoped";
+            name = at 2;
+          }
+        else if count == 4 then
+          {
+            inherit decl;
+            group = at 0;
+            kind = at 1;
+            namespace = at 2;
+            name = at 3;
+          }
+        else
+          {
+            inherit decl;
+            malformed = true;
+          };
+
+      # Return "absent", "malformed", "wrong-kind", "policy-kind", "missing",
+      # or "ok" for the operand-of annotation on `obj`. "policy-kind" is a
+      # network policy kind that is a custom resource, such as Cilium's.
+      operandStatus =
+        obj:
+        let
+          t = operandTarget obj;
+        in
+        if t == null then
           "absent"
-        else if builtins.length parts != 3 then
+        else if t.malformed or false then
           "malformed"
-        else if !(isOperandKind group kind) then
+        else if !(isOperandKind t.group t.kind) then
           "wrong-kind"
-        else if resourceIds ? "${group}/${kind}/${ns}/${name}" then
+        else if isPolicyKind t.kind then
+          "policy-kind"
+        else if resourceIds ? "${t.group}/${t.kind}/${t.namespace}/${t.name}" then
           "ok"
         else
           "missing";
@@ -287,18 +346,26 @@ rec {
       operandFailure =
         obj:
         let
-          decl = operandOf obj;
+          t = operandTarget obj;
+          inherit (t) decl;
           ns = obj.metadata.namespace or "cluster-scoped";
           who = "${obj.kind} ${ns}/${obj.metadata.name}";
-          parts = lib.splitString "/" decl;
-          group = builtins.elemAt parts 0;
-          kind = builtins.elemAt parts 1;
+          inherit (t) group kind;
           status = operandStatus obj;
         in
         if status == "malformed" then
           {
-            message = "${who} sets ${operandOfAnnotation}=${decl}, which is not in the form <group>/<Kind>/<name>. Kix stopped the build.";
-            fix = "Set ${operandOfAnnotation} to \"<group>/<Kind>/<name>\" (for example, \"postgresql.cnpg.io/Cluster/db\" or \"apps/Deployment/runner\").";
+            message = "${who} sets ${operandOfAnnotation}=${decl}, which is not in the form <group>/<Kind>/<name> or <group>/<Kind>/<namespace>/<name>. Kix stopped the build.";
+            fix = "Set ${operandOfAnnotation} to \"<group>/<Kind>/<name>\" for a resource in namespace '${ns}' (such as \"postgresql.cnpg.io/Cluster/db\" or \"apps/Deployment/runner\"), or \"<group>/<Kind>/<namespace>/<name>\" for a resource in another namespace.";
+          }
+        else if status == "policy-kind" then
+          {
+            # The change record for checking network policies. Earlier
+            # releases accepted a network policy kind that is a custom
+            # resource here.
+            id = "K7410";
+            message = "${who} sets ${operandOfAnnotation}=${decl}, but ${kind} is a network policy and does not create pods. Kix stopped the build.";
+            fix = "Set ${operandOfAnnotation} to the custom resource, built-in workload, or Ingress these pods run for (such as \"postgresql.cnpg.io/Cluster/db\" or \"apps/Deployment/runner\"), or remove ${operandOfAnnotation} if the policy selects a workload in this build.";
           }
         else if status == "wrong-kind" then
           {
@@ -307,13 +374,13 @@ rec {
             id = "K9077";
             message = "${who} sets ${operandOfAnnotation}=${decl}, but ${kind} in ${
               if group == "" then "the core API group" else "API group '${group}'"
-            } is not a custom resource or a built-in workload. Kix stopped the build.";
-            fix = "Set the annotation to the custom resource or built-in workload (${builtins.concatStringsSep ", " workloadKinds.podKinds}) that creates the selected pods at runtime, including its API group (for example, \"postgresql.cnpg.io/Cluster/db\" or \"apps/Deployment/runner\").";
+            } is not a custom resource, a built-in workload, or an Ingress. Kix stopped the build.";
+            fix = "Set ${operandOfAnnotation} to the custom resource, built-in workload (${builtins.concatStringsSep ", " workloadKinds.podKinds}), or Ingress these pods run for, including its API group (such as \"postgresql.cnpg.io/Cluster/db\", \"apps/Deployment/runner\", or \"networking.k8s.io/Ingress/web\").";
           }
         else
           {
-            message = "${who} sets ${operandOfAnnotation}=${decl}, but that resource is not in namespace '${ns}' in this build. Kix stopped the build.";
-            fix = "Check ${operandOfAnnotation} for a typo in the API group, kind, or name, or add that resource to namespace '${ns}'.";
+            message = "${who} sets ${operandOfAnnotation}=${decl}, but that resource is not in namespace '${t.namespace}' in this build. Kix stopped the build.";
+            fix = "Check ${operandOfAnnotation} for a typo in the API group, kind, namespace, or name, or add that resource to namespace '${t.namespace}'. If the resource is in another namespace, write \"<group>/<Kind>/<namespace>/<name>\".";
           };
 
       # The fix line for a selector that matches no pod template.
@@ -699,50 +766,129 @@ rec {
           fix = "Declare the namespace in your cluster definition:\n  namespaces.${ns} = { };";
         }) missingNs;
 
-      # --- 12. NetworkPolicy podSelector matching ---
-      # A NetworkPolicy's podSelector should match at least one workload's pod
-      # template labels or a ServiceRef selector. A policy over pods that a
-      # controller creates at runtime names that controller's custom resource
-      # or workload with `kix.run/operand-of`, as checks 4 and 14 accept. An unmatched
-      # NetworkPolicy is dead config.
-      # A policy the netpol plugin derives (`kix.run/derived`) is skipped. It
-      # often selects pods an operator or the platform creates, which have no
-      # template in the build, and its selector comes from a source another
-      # check covers: a Service's selector (check 4 refuses one that matches
-      # no pod template unless its `kix.run/operand-of` names a resource in
-      # the build that creates the pods), a ServiceRef's
-      # declared selector, a custom resource's operand selector from its CRD
-      # declaration (`factBehavior.podSelector`, or `out.operandSelectors` an
-      # operator package publishes), a workload's own selector (check 9), or
-      # a platform intent's `podSelector`, which names pods outside Kix.
+      # --- 12. Network policy pod selector matching ---
+      # The pod selector of a NetworkPolicy (`spec.podSelector`) or a
+      # CiliumNetworkPolicy (`endpointSelector`) should match at least one
+      # workload's pod template labels or a ServiceRef selector. A policy over
+      # pods that a controller creates at runtime names that controller's
+      # resource with `kix.run/operand-of`, as checks 4 and 14 accept. An
+      # unmatched policy is dead config.
+      # A policy that a hook built (`hookBuilt`) is skipped. It often selects
+      # pods an operator or the platform creates, which have no template in
+      # the build. Its selector is copied from a workload's selector (check 9
+      # compares it with the pod template), from a Service's selector (check
+      # 4), or from a source that no check compares with pods: a ServiceRef's
+      # declared selector, a custom resource's operand selector
+      # (`factBehavior.podSelector`, or `out.operandSelectors` an operator
+      # package publishes), or a platform intent's `podSelector`, which names
+      # pods outside Kix. A package can also put its own policy among the
+      # hook-built resources by setting `_injectedResources` on a workload,
+      # and check 12 then skips that policy too.
 
-      isDerivedPolicy = np: (np.metadata.labels.${kixKeys.derived} or null) == "true";
+      # Return the key of a Cilium label without the `k8s:` or `any:` source
+      # that Cilium accepts in front of a pod label.
+      ciliumLabelKey = key: lib.removePrefix "any:" (lib.removePrefix "k8s:" key);
+
+      # Report whether Cilium, and no pod template, sets the label `key`: a
+      # label of another source (`reserved:host`), or one Cilium derives from
+      # the pod's namespace or ServiceAccount.
+      isCiliumOwnLabel =
+        key:
+        lib.hasInfix ":" key
+        || lib.hasPrefix "io.kubernetes.pod.namespace" key
+        || lib.hasPrefix "io.cilium.k8s." key;
+
+      # Return the pod selectors of a network policy as
+      # `{ selector; checkable; }`. `selector` is in the Kubernetes form.
+      # `checkable` is false when the selector names a label Cilium sets
+      # itself, which cannot be compared with a pod template.
+      policySelectors =
+        np:
+        if np.kind == "NetworkPolicy" then
+          [
+            {
+              selector = np.spec.podSelector or { };
+              checkable = true;
+            }
+          ]
+        else
+          map
+            (
+              raw:
+              let
+                selector =
+                  lib.optionalAttrs (builtins.isAttrs (raw.matchLabels or null)) {
+                    matchLabels = lib.mapAttrs' (k: v: lib.nameValuePair (ciliumLabelKey k) v) raw.matchLabels;
+                  }
+                  // lib.optionalAttrs (builtins.isList (raw.matchExpressions or null)) {
+                    matchExpressions = map (
+                      e: if builtins.isAttrs e && e ? key then e // { key = ciliumLabelKey e.key; } else e
+                    ) raw.matchExpressions;
+                  };
+                keys =
+                  builtins.attrNames (selector.matchLabels or { })
+                  ++ builtins.concatMap (e: lib.optional (builtins.isAttrs e && e ? key) e.key) (
+                    selector.matchExpressions or [ ]
+                  );
+              in
+              {
+                inherit selector;
+                checkable = !(builtins.any isCiliumOwnLabel keys);
+              }
+            )
+            (
+              builtins.filter builtins.isAttrs (
+                map (spec: spec.endpointSelector or null) (
+                  lib.optional (builtins.isAttrs (np.spec or null)) np.spec
+                  ++ builtins.filter builtins.isAttrs (listOr (np.specs or null))
+                )
+              )
+            );
+
+      isNetworkPolicy =
+        r: checkedPolicyGroups ? ${r.kind} && groupOf (r.apiVersion or "") == checkedPolicyGroups.${r.kind};
 
       networkPolicyFailures = builtins.concatMap (
-        np:
+        e:
         let
-          selector = np.spec.podSelector or { };
+          np = e.r;
           ns = np.metadata.namespace or "cluster-scoped";
           decl = operandOf np;
+          unmatched = builtins.filter (
+            s:
+            # An empty selector matches all pods in the namespace. Check 25
+            # reports a malformed one.
+            s.checkable
+            && !(labelSelector.isEmpty s.selector)
+            && labelSelector.problems s.selector == [ ]
+            && !(selectsPodsIn ns s.selector || selectsRefPods ns s.selector)
+          ) (policySelectors np);
+          selector = (builtins.head unmatched).selector;
+          selectorField = if np.kind == "NetworkPolicy" then "podSelector" else "endpointSelector";
         in
-        # An empty selector matches all pods in the namespace. Check 25
-        # reports a malformed one.
-        if labelSelector.isEmpty selector || labelSelector.problems selector != [ ] then
-          [ ]
-        else if selectsPodsIn ns selector || selectsRefPods ns selector || operandCrPresent np then
+        if unmatched == [ ] || operandCrPresent np then
           [ ]
         else if decl != null then
-          [ (operandFailure np) ]
+          let
+            failure = operandFailure np;
+          in
+          # Earlier releases did not check a CiliumNetworkPolicy or a policy
+          # with the `kix.run/derived` label, so this failure is new to them.
+          [ (failure // { id = failure.id or "K7410"; }) ]
         else
           [
             {
-              message = "NetworkPolicy ${ns}/${np.metadata.name} podSelector ${builtins.toJSON selector} matches no workload pod template in namespace '${ns}'. Kix stopped the build.";
+              # The change record for checking a CiliumNetworkPolicy and a
+              # policy that carries the `kix.run/derived` label. Earlier
+              # releases skipped both.
+              id = "K7410";
+              message = "${np.kind} ${ns}/${np.metadata.name}${instanceClause e.owner} ${selectorField} ${builtins.toJSON selector} matches no workload pod template in namespace '${ns}'. Kix stopped the build.";
               fix =
-                "Update spec.podSelector to match the target workload's pod labels."
-                + "\n${operandHint ns} When writing a package, you can build the policy with kix.operandPolicy instead.";
+                "Update spec.${selectorField} to match the target workload's pod labels."
+                + "\n${operandHint ns} For a resource in another namespace, use \"<group>/<Kind>/<namespace>/<name>\". In a package, build the policy with kix.operandPolicy and set `operandOf`.";
             }
           ]
-      ) (builtins.filter (r: r.kind == "NetworkPolicy" && !(isDerivedPolicy r)) resources);
+      ) (builtins.filter (e: isNetworkPolicy e.r && !e.hookBuilt) entries);
 
       # Validate that named Service targetPorts exist on at least one matched
       # workload container. Services that match no workload pod template in the

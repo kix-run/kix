@@ -320,6 +320,7 @@ in
       serverEgress = kix.operandPolicy {
         inherit scope;
         name = "${name}-server-egress";
+        operandOf = self.prometheus;
         selector = serverPodSelector;
         egress = [
           scope.networkPolicyEnforcer.netpol.dnsEgressRule

@@ -249,6 +249,7 @@ in
           kix.operandPolicy {
             inherit scope ingress egress;
             name = "${name}-keeper-${suffix}";
+            operandOf = self.keeper;
             selector = podSelector;
           };
       in
