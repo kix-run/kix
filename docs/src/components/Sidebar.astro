@@ -11,13 +11,14 @@ import MobileMenuFooter from 'virtual:starlight/components/MobileMenuFooter';
 import SidebarPersister from '@astrojs/starlight/components/SidebarPersister.astro';
 import SidebarSublist from '@astrojs/starlight/components/SidebarSublist.astro';
 import { splitLessonNumber } from '../lib/lesson-number';
-import { getVideoPagePaths, markSidebarVideos } from '../lib/sidebar-videos';
+import { markCurrentAncestor } from '../lib/sidebar-ancestor';
+import { getVideoPagePaths, markSidebarVideos, topicHasVideo } from '../lib/sidebar-videos';
 import { stripSidebarBackticks } from '../lib/title-code';
 
 const videoPaths = await getVideoPagePaths(import.meta.env.BASE_URL);
-const sidebar = markSidebarVideos(
-  stripSidebarBackticks(Astro.locals.starlightRoute.sidebar),
-  videoPaths,
+const sidebar = markCurrentAncestor(
+  markSidebarVideos(stripSidebarBackticks(Astro.locals.starlightRoute.sidebar), videoPaths),
+  Astro.url.pathname,
 );
 const topics = Astro.locals.starlightSidebarTopics?.topics ?? [];
 const currentTopic = topics.find((topic) => topic.isCurrent);
@@ -52,7 +53,11 @@ const lessons: Lesson[] = links
       <ul class="kix-mobile-topics">
         {topics.map((topic) => (
           <li>
-            <a href={topic.link} aria-current={topic.isCurrent ? 'true' : undefined}>
+            <a
+              href={topic.link}
+              aria-current={topic.isCurrent ? 'true' : undefined}
+              data-has-video={topicHasVideo(topic.link, videoPaths, import.meta.env.BASE_URL) ? '' : undefined}
+            >
               {topic.label}
             </a>
           </li>
@@ -219,9 +224,9 @@ const lessons: Lesson[] = links
   .kix-groups :global(a:hover) {
     color: var(--kix-ink);
   }
-  .kix-groups :global(a[aria-current='page']),
-  .kix-groups :global(a[aria-current='page']:hover),
-  .kix-groups :global(a[aria-current='page']:focus) {
+  .kix-groups :global(a:is([aria-current='page'], [aria-current='true'])),
+  .kix-groups :global(a:is([aria-current='page'], [aria-current='true']):hover),
+  .kix-groups :global(a:is([aria-current='page'], [aria-current='true']):focus) {
     box-shadow: inset 2px 0 0 var(--kix-brand);
     background-color: var(--kix-paper-2);
     color: var(--kix-ink);
@@ -233,34 +238,25 @@ const lessons: Lesson[] = links
     font-weight: 500;
   }
 
-  /* Video indicator in the existing left gutter: never shifts label text. */
+  /* Video indicator (kix.css) in the existing left gutter, centred on the
+     first line of the label: never shifts label text. */
   .kix-lessons a,
   .kix-groups :global(a) {
-    --kix-video-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect x='2' y='4' width='20' height='16' rx='3.5' stroke='black' stroke-width='2'/%3E%3Cpath d='M10 8.75v6.5L15.5 12 10 8.75Z' fill='black'/%3E%3C/svg%3E");
     position: relative;
   }
   .kix-lessons a[data-has-video]::before,
   .kix-groups :global(a[data-has-video])::before {
-    content: '';
     position: absolute;
-    inset-block-start: 0.625rem;
-    inset-inline-start: -0.375rem;
-    width: 0.875rem;
-    height: 0.875rem;
-    background-color: var(--kix-dim);
-    -webkit-mask: var(--kix-video-icon) center / contain no-repeat;
-    mask: var(--kix-video-icon) center / contain no-repeat;
-    pointer-events: none;
+    inset-block-start: calc(0.4375rem + (0.875rem * 1.45 - var(--kix-video-icon-size)) / 2);
+    inset-inline-start: -0.4375rem;
   }
   .kix-groups :global(ul ul a[data-has-video])::before {
-    inset-inline-start: 0.8125rem;
+    inset-inline-start: 0.75rem;
   }
-  .kix-lessons a[data-has-video]:hover::before,
-  .kix-groups :global(a[data-has-video]:hover)::before {
-    background-color: var(--kix-ink-2);
-  }
-  .kix-lessons a.current[data-has-video]::before,
-  .kix-groups :global(a[aria-current='page'][data-has-video])::before {
-    background-color: var(--kix-accent-text);
+
+  .kix-mobile-topics a[data-has-video] {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
   }
 </style>

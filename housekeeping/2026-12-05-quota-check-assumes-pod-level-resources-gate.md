@@ -1,0 +1,3 @@
+# 2026-12-05 · `kix/lib/vocab/quota-use.nix` · The `[K9285]` check passes any pod with pod-level `spec.resources`, even where Kubernetes ignores them.
+
+The check follows Kubernetes 1.34 to 1.37, where quota admission skips the containers of a pod that sets any pod-level resources. That holds only while the `PodLevelResources` feature gate is on. With the gate off, as on older clusters, the API server drops `spec.resources`, checks every container, and refuses the pod at deploy. Kubernetes' main branch also changes the rule, so pod-level values cover only the names they set and the containers must supply the rest.

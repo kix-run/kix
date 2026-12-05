@@ -106,7 +106,9 @@ in
     )
     || throw "the image.tag minor refusal did not fire";
 
-  # extraArgs appends flags and refuses the ones the package owns.
+  # extraArgs appends flags and refuses the ones the package owns. It
+  # refuses --kubelet-endpointslice when its last setting is true, in any
+  # spelling Go's flag package reads.
   monitoring-stack-operator-owned-flags =
     let
       args =
@@ -128,6 +130,21 @@ in
       })
       && evalFails (clusterWith {
         instances.prometheus-operator.config.extraArgs = [ "--kubelet-endpointslice=true" ];
+      })
+      && !(evalFails (clusterWith {
+        instances.prometheus-operator.config.extraArgs = [ "-kubelet-endpointslice=0" ];
+      }))
+      && !(evalFails (clusterWith {
+        instances.prometheus-operator.config.extraArgs = [
+          "--kubelet-endpointslice"
+          "--kubelet-endpointslice=false"
+        ];
+      }))
+      && evalFails (clusterWith {
+        instances.prometheus-operator.config.extraArgs = [
+          "--kubelet-endpointslice=false"
+          "-kubelet-endpointslice"
+        ];
       })
     )
     || throw "operator args: ${show (args plus)}";

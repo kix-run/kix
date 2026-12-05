@@ -327,7 +327,8 @@ let
 in
 {
   # The migrate init container gets the same environment and mounts as the
-  # server, and the URLs expand the credentials defined before them.
+  # server, and the URLs expand the credentials defined before them. It
+  # refuses a SECRET_KEY_BASE shorter than 64 bytes before it migrates.
   plausible-migrate-matches-server =
     let
       spec = podSpecOf (clusterWith { });
@@ -335,12 +336,17 @@ in
       main = builtins.head spec.containers;
       names = map (e: e.name) main.env;
       indexOf = n: lib.lists.findFirstIndex (x: x == n) null names;
+      script = builtins.elemAt init.command 2;
     in
     (
-      init.args == [
-        "db"
-        "migrate"
+      lib.take 2 init.command == [
+        "/bin/sh"
+        "-c"
       ]
+      && lib.hasInfix "-lt 64 ]" script
+      && lib.hasInfix "[K6552]" script
+      && lib.hasSuffix "exec /entrypoint.sh db migrate\n" script
+      && !(init ? args)
       && init.env == main.env
       && init.volumeMounts == main.volumeMounts
       && indexOf "PLAUSIBLE_PG_PASSWORD" < indexOf "DATABASE_URL"
@@ -480,6 +486,7 @@ in
           "replicate"
         ]
       && builtins.elemAt migrate.command 0 == "/bin/sh"
+      && lib.hasInfix "[K6552]" (builtins.elemAt migrate.command 2)
       && lib.hasInfix "exec /entrypoint.sh db migrate" (builtins.elemAt migrate.command 2)
       && lib.hasInfix "> /run/plausible-replica/host" (builtins.elemAt migrate.command 2)
       && (envOf migrate).CLICKHOUSE_REPLICA_HOSTS == "ch-0.events.svc ch-1.events.svc"
@@ -496,12 +503,10 @@ in
       && builtins.any (v: (v.configMap.name or null) == "plausible-replicate") (podSpecOf two).volumes
       && (annotationsOf two) ? "checksum/replicate"
       && map (c: c.name) (inits one) == [ "migrate" ]
-      &&
-        (initNamed one "migrate").args == [
-          "db"
-          "migrate"
-        ]
-      && !((initNamed one "migrate") ? command)
+      && lib.hasSuffix "exec /entrypoint.sh db migrate\n" (
+        builtins.elemAt (initNamed one "migrate").command 2
+      )
+      && !((initNamed one "migrate") ? args)
       && !(builtins.elem "replica" (volumesOf one))
       && !(builtins.elem "plausible-replicate" (configMaps one))
       && !((annotationsOf one) ? "checksum/replicate")

@@ -9,11 +9,24 @@ import starlightPageActions from 'starlight-page-actions';
 import rehypeTableWrap from './src/lib/rehype-table-wrap.mjs';
 import rehypeLinkTypes from './src/lib/rehype-link-types.mjs';
 import remarkDocsBase from './src/lib/remark-docs-base.mjs';
+import { existsSync, readFileSync } from 'node:fs';
 
 const base = process.env.KIX_DOCS_BASE ?? '/docs';
 
 // Return a docs path with the base in front, for redirect targets.
 const under = (path) => `${base.replace(/\/$/, '')}${path}`;
+
+// Return a redirect from each package page's old address, under
+// /reference/package-catalog, to its address under /packages. The docs build
+// generates catalog.json with the package pages (docs/scripts/package-catalog.py).
+function packageRedirects() {
+  const catalog = new URL('./src/content/docs/packages/catalog.json', import.meta.url);
+  const packages = existsSync(catalog) ? JSON.parse(readFileSync(catalog, 'utf8')) : [];
+  return Object.fromEntries([
+    ['/reference/package-catalog', under('/packages/')],
+    ...packages.map((p) => [`/reference/package-catalog/${p.id}`, under(`/${p.path}`)]),
+  ]);
+}
 
 // https://astro.build/config
 export default defineConfig({
@@ -35,6 +48,7 @@ export default defineConfig({
     '/how-to/operate-a-cluster/preview-changes-with-kix-diff': under('/how-to/operate-a-cluster/preview-changes-with-kix-plan'),
     '/how-to/operate-a-cluster/use-kix-pf': under('/how-to/operate-a-cluster/use-kix-port-forward'),
     '/how-to/policy-ci-and-compliance/generate-pr-review-markdown-from-kix-diff': under('/how-to/policy-ci-and-compliance/generate-pr-review-markdown-from-kix-plan'),
+    ...packageRedirects(),
   },
   markdown: {
     remarkPlugins: [[remarkDocsBase, { base }]],
@@ -198,8 +212,16 @@ export default defineConfig({
                   ],
                 },
                 { label: 'CLI', items: [{ autogenerate: { directory: 'reference/cli' } }] },
-                { label: 'Package catalog', items: [{ autogenerate: { directory: 'reference/package-catalog' } }] },
               ],
+            },
+            {
+              id: 'packages',
+              label: 'Packages',
+              link: '/packages/',
+              icon: 'seti:folder',
+              // One link for the catalog and its package pages. Sidebar.astro
+              // marks it while a package page is open.
+              items: [{ label: 'Package catalog', link: '/packages/' }],
             },
           ],
           {
@@ -208,6 +230,7 @@ export default defineConfig({
               tutorials: ['/tutorials', '/tutorials/**', '/*/tutorials', '/*/tutorials/**'],
               'how-to': ['/how-to', '/how-to/**', '/*/how-to', '/*/how-to/**'],
               reference: ['/reference', '/reference/**', '/*/reference', '/*/reference/**'],
+              packages: ['/packages', '/packages/**', '/*/packages', '/*/packages/**'],
             },
           },
         ),

@@ -272,6 +272,24 @@ in
               type = lib.types.nullOr lib.types.anything;
               default = null;
             };
+            limitRange = lib.mkOption {
+              type = lib.types.nullOr (lib.types.listOf lib.types.anything);
+              default = null;
+              example = [
+                {
+                  type = "Container";
+                  default.cpu = "500m";
+                  defaultRequest.cpu = "100m";
+                }
+              ];
+              description = ''
+                `spec.limits` entries for a `LimitRange` in this namespace.
+                When set to a non-empty list, Kix creates
+                `LimitRange/<namespace>-limits`. Any `type = "Container"`
+                defaults satisfy unset container requests and limits during
+                build-time `ResourceQuota` checks.
+              '';
+            };
             networkPolicies = lib.mkOption {
               type = lib.types.attrsOf lib.types.anything;
               default = { };
@@ -541,6 +559,19 @@ in
           restriction.
         '';
       };
+
+      fillsContainerRequests = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Whether the platform fills in missing container CPU and memory
+          requests before Kubernetes checks `ResourceQuota`. When `true`,
+          containers can omit CPU and memory requests even when a namespace
+          quota caps `requests.cpu`, `requests.memory`, `cpu`, or `memory`.
+          Limits are still required when a quota caps `limits.cpu` or
+          `limits.memory`. The `gke-autopilot` flavor sets this to `true`.
+        '';
+      };
     };
 
     cluster.defaultLimits = {
@@ -723,6 +754,24 @@ in
         type = lib.types.listOf lib.types.str;
         default = [ ];
         description = "Upstream DNS resolvers. The coredns package's forward plugin reads them; empty means /etc/resolv.conf.";
+      };
+      loadBalancerForwardsFromPods = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Whether the cluster's load balancer forwards traffic from pods that
+          rewrite packet destinations to a Service's cluster IP inside their
+          own network namespace. k3s ServiceLB (klipper) works this way: a pod
+          on each node accepts traffic on a host port and rewrites it to the
+          cluster IP with iptables, bypassing `connect()` where a socket-level
+          load balancer translates Service addresses.
+
+          Defaults to `true` on `kix.flavors.k3s` while
+          `cluster.roles.loadBalancer.binding` is `"exclusive"` (ServiceLB).
+          When `true`, the `cilium` package sets
+          `socketLB.hostNamespaceOnly = true` so Cilium translates Service IPs
+          per packet for pod traffic.
+        '';
       };
     };
 
@@ -996,6 +1045,19 @@ in
                         The ResourceQuota `hard` limits of each namespace this
                         entry grants, with Kubernetes' key names. Each
                         namespace gets its own quota of these limits.
+                      '';
+                    };
+                    limitRange = lib.mkOption {
+                      type = lib.types.listOf lib.types.anything;
+                      default = [ ];
+                      description = ''
+                        `spec.limits` entries for a `LimitRange` in each
+                        namespace this entry grants, such as default container
+                        CPU and memory requests or limits. When non-empty, the
+                        consumer cluster creates `LimitRange/<namespace>-limits`.
+                        Any `type = "Container"` defaults satisfy unset
+                        container requests and limits during build-time
+                        `ResourceQuota` checks.
                       '';
                     };
                     max = lib.mkOption {

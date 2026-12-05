@@ -12,6 +12,7 @@
       "availabilityZones": null,
       "criticalPriorityNamespaces": null,
       "daemonSets": null,
+      "fillsContainerRequests": false,
       "gpu": null,
       "managedControlPlane": null,
       "multiNode": null,
@@ -26,6 +27,7 @@
   },
   "namespaces": {
     "acme-*": {
+      "limitRange": [],
       "max": null,
       "podSecurity": "restricted",
       "quota": {
@@ -34,6 +36,7 @@
       "secrets": []
     },
     "acme-app": {
+      "limitRange": [],
       "max": null,
       "podSecurity": null,
       "quota": {},

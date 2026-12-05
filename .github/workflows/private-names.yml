@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   private-names:
-    runs-on: [self-hosted, spindle-2c-4g]
+    runs-on: ubuntu-latest
     env:
       KIX_PRIVATE_NAMES: ${{ secrets.PRIVATE_NAMES }}
     steps:

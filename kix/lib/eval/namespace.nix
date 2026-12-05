@@ -11,6 +11,9 @@ in
       labels ? { },
       annotations ? { },
       resourceQuota ? null,
+      # The `spec.limits` of the namespace's LimitRange. Null or an empty
+      # list means none.
+      limitRange ? null,
       networkPolicies ? { },
       # Pod Security Standards level, or null for no label.
       podSecurity ? null,
@@ -53,6 +56,19 @@ in
         else
           null;
 
+      limits =
+        if limitRange != null && limitRange != [ ] then
+          mkResource {
+            apiVersion = "v1";
+            kind = "LimitRange";
+            name = "${name}-limits";
+            namespace = ns.inside;
+            labels = managedBy;
+            spec.limits = limitRange;
+          }
+        else
+          null;
+
       netpols = lib.mapAttrs (
         polName: pol:
         mkResource {
@@ -73,11 +89,13 @@ in
       };
 
       root = ns.resource;
-      # Attach the quota and NetworkPolicy store paths to the namespace name
-      # so resources in the namespace are applied after them.
+      # Attach the quota, LimitRange, and NetworkPolicy store paths to the
+      # namespace name so resources in the namespace are applied after them.
       name = builtins.appendContext name (
         builtins.foldl' (acc: r: acc // builtins.getContext "${r}") { } (
-          lib.optional (ns.quota != null) ns.quota ++ builtins.attrValues ns.netpols
+          lib.optional (ns.quota != null) ns.quota
+          ++ lib.optional (ns.limits != null) ns.limits
+          ++ builtins.attrValues ns.netpols
         )
       );
       outPath = ns.resource.outPath;
