@@ -1,0 +1,665 @@
+---
+// Searchable list of every built-in package, for the package catalog index.
+//
+// `packages` is catalog.json, which docs/scripts/package-catalog.py writes
+// beside the package pages. The server renders the full list, so the page
+// reads the same with JavaScript off. The script below shows the search and
+// filter controls and keeps their state in the URL query.
+//
+// The slot holds one sentence and the same list as a Markdown table. It is
+// not rendered: it is the text of the page's Markdown twin.
+import { backticksToHtml } from '../lib/title-code';
+
+interface Guide {
+  title: string;
+  path: string;
+}
+
+interface Package {
+  id: string;
+  name: string;
+  level: 'stable' | 'experimental';
+  path: string;
+  description: string;
+  version: string | null;
+  roles: string[];
+  aliases: string[];
+  stateful: boolean;
+  dependencies: string[];
+  guides: Guide[];
+}
+
+interface Props {
+  packages: Package[];
+}
+
+const { packages } = Astro.props;
+
+const base = import.meta.env.BASE_URL.replace(/\/+$/, '');
+const url = (path: string) => `${base}/${path}`;
+
+const LEVELS = { stable: 'Stable', experimental: 'Experimental' };
+
+// An alias that repeats the package name tells the reader nothing new, so
+// the rows and the search text leave it out.
+const rows = packages.map((p) => ({ ...p, aliases: p.aliases.filter((alias) => alias !== p.name) })).map((p) => ({
+  ...p,
+  href: url(p.path),
+  levelLabel: LEVELS[p.level],
+  descriptionHtml: backticksToHtml(p.description),
+  guides: p.guides.map((guide) => ({ title: guide.title, href: url(guide.path) })),
+  search: [p.id, p.description, ...p.roles, ...p.aliases].join(' ').toLowerCase(),
+}));
+
+const count = (values: string[]) => {
+  const counts = new Map<string, number>();
+  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
+  return [...counts].map(([name, total]) => ({ name, total })).sort((a, b) => a.name.localeCompare(b.name));
+};
+
+const levels = (Object.keys(LEVELS) as (keyof typeof LEVELS)[]).map((level) => ({
+  value: level,
+  label: LEVELS[level],
+  total: packages.filter((p) => p.level === level).length,
+}));
+// A dependency only one package names is specific to that package, most
+// often its own secret, so the filter leaves it out.
+const dependencies = count(packages.flatMap((p) => p.dependencies)).filter((d) => d.total > 1);
+---
+
+<div class="kix-catalog not-content" data-package-catalog data-total={rows.length}>
+  <form class="controls" role="search" aria-label="Filter packages" hidden>
+    <div class="search">
+      <label for="kix-catalog-q" class="kix-label">Search packages</label>
+      <div class="field">
+        <input
+          id="kix-catalog-q"
+          name="q"
+          type="search"
+          placeholder="Name, description, role, or alias"
+          autocomplete="off"
+          spellcheck="false"
+          aria-keyshortcuts="/"
+        />
+        <kbd aria-hidden="true">/</kbd>
+      </div>
+    </div>
+
+    <div class="filters">
+      <fieldset class="segments">
+        <legend class="kix-label">Stability</legend>
+        <div class="segment-row">
+          <label>
+            <input type="radio" name="level" value="" checked />
+            <span>All</span>
+          </label>
+          {
+            levels.map((level) => (
+              <label>
+                <input type="radio" name="level" value={level.value} />
+                <span>
+                  {level.label} <span class="n">{level.total}</span>
+                </span>
+              </label>
+            ))
+          }
+        </div>
+      </fieldset>
+
+      <div class="select">
+        <label for="kix-catalog-uses" class="kix-label">Depends on</label>
+        <select id="kix-catalog-uses" name="uses">
+          <option value="">Any dependency</option>
+          {
+            dependencies.map((dependency) => (
+              <option value={dependency.name}>
+                {dependency.name} ({dependency.total})
+              </option>
+            ))
+          }
+        </select>
+      </div>
+
+      <div class="checks">
+        <label>
+          <input type="checkbox" name="guide" value="1" />
+          <span>Has a how-to guide</span>
+        </label>
+        <label>
+          <input type="checkbox" name="stateful" value="1" />
+          <span>Stateful</span>
+        </label>
+      </div>
+    </div>
+  </form>
+
+  <div class="summary">
+    <p class="status" role="status" aria-live="polite" data-status>{rows.length} packages</p>
+    <button type="button" class="clear" data-clear hidden>Clear filters</button>
+  </div>
+
+  <ul class="rows" data-rows>
+    {
+      rows.map((p) => (
+        <li
+          data-search={p.search}
+          data-level={p.level}
+          data-uses={p.dependencies.join(' ')}
+          data-guide={p.guides.length > 0 ? '1' : undefined}
+          data-stateful={p.stateful ? '1' : undefined}
+        >
+          <div class="head">
+            <a class="name" href={p.href}>
+              {p.name}
+            </a>
+            <span class="meta">
+              {p.version && <span class="version">{p.version}</span>}
+              <span class="level">{p.levelLabel}</span>
+            </span>
+          </div>
+          <p class="description" set:html={p.descriptionHtml} />
+          {(p.roles.length > 0 || p.aliases.length > 0 || p.guides.length > 0) && (
+            <dl class="facts">
+              {p.roles.length > 0 && (
+                <div>
+                  <dt>{p.roles.length > 1 ? 'Roles' : 'Role'}</dt>
+                  {p.roles.map((role) => (
+                    <dd>
+                      <code class="role">{role}</code>
+                    </dd>
+                  ))}
+                </div>
+              )}
+              {p.aliases.length > 0 && (
+                <div>
+                  <dt>{p.aliases.length > 1 ? 'Aliases' : 'Alias'}</dt>
+                  {p.aliases.map((alias) => (
+                    <dd>
+                      <code>{alias}</code>
+                    </dd>
+                  ))}
+                </div>
+              )}
+              {p.guides.length > 0 && (
+                <div>
+                  <dt>{p.guides.length > 1 ? 'Guides' : 'Guide'}</dt>
+                  {p.guides.map((guide) => (
+                    <dd>
+                      <a href={guide.href}>{guide.title}</a>
+                    </dd>
+                  ))}
+                </div>
+              )}
+            </dl>
+          )}
+        </li>
+      ))
+    }
+  </ul>
+
+  <div class="empty" data-empty hidden>
+    <p>No packages match your search or filters.</p>
+    <button type="button" class="clear" data-clear>Clear filters</button>
+  </div>
+</div>
+
+<script>
+  type State = Record<'q' | 'level' | 'uses' | 'guide' | 'stateful', string>;
+
+  const KEYS: (keyof State)[] = ['q', 'level', 'uses', 'guide', 'stateful'];
+
+  function start(root: HTMLElement) {
+    const form = root.querySelector('form')!;
+    const search = form.querySelector<HTMLInputElement>('input[name="q"]')!;
+    const status = root.querySelector<HTMLElement>('[data-status]')!;
+    const empty = root.querySelector<HTMLElement>('[data-empty]')!;
+    const clearButtons = [...root.querySelectorAll<HTMLButtonElement>('[data-clear]')];
+    const rows = [...root.querySelectorAll<HTMLLIElement>('[data-rows] > li')];
+    const total = rows.length;
+
+    const readForm = (): State => {
+      const data = new FormData(form);
+      return Object.fromEntries(KEYS.map((key) => [key, String(data.get(key) ?? '').trim()])) as State;
+    };
+
+    const readUrl = (): State => {
+      const params = new URLSearchParams(location.search);
+      return Object.fromEntries(KEYS.map((key) => [key, params.get(key) ?? ''])) as State;
+    };
+
+    const writeForm = (state: State) => {
+      for (const key of KEYS) {
+        for (const control of form.querySelectorAll<HTMLInputElement | HTMLSelectElement>(`[name="${key}"]`)) {
+          if (control instanceof HTMLInputElement && control.type === 'radio') {
+            control.checked = control.value === state[key];
+          } else if (control instanceof HTMLInputElement && control.type === 'checkbox') {
+            control.checked = state[key] === control.value;
+          } else {
+            control.value = state[key];
+          }
+        }
+      }
+      // A value the form does not offer, such as a mistyped dependency in a link,
+      // leaves no radio button checked and no option selected.
+      if (!form.querySelector('input[name="level"]:checked')) {
+        form.querySelector<HTMLInputElement>('input[name="level"][value=""]')!.checked = true;
+      }
+      for (const select of form.querySelectorAll('select')) {
+        if (select.selectedIndex < 0) select.value = '';
+      }
+    };
+
+    const writeUrl = (state: State) => {
+      const params = new URLSearchParams(location.search);
+      for (const key of KEYS) {
+        if (state[key]) params.set(key, state[key]);
+        else params.delete(key);
+      }
+      const query = params.toString();
+      history.replaceState(null, '', `${location.pathname}${query ? `?${query}` : ''}${location.hash}`);
+    };
+
+    const has = (list: string | undefined, value: string) => (list ?? '').split(' ').includes(value);
+
+    const apply = (state: State) => {
+      const terms = state.q.toLowerCase().split(/\s+/).filter(Boolean);
+      let shown = 0;
+      for (const row of rows) {
+        const data = row.dataset;
+        const match =
+          terms.every((term) => data.search!.includes(term)) &&
+          (!state.level || data.level === state.level) &&
+          (!state.uses || has(data.uses, state.uses)) &&
+          (!state.guide || data.guide === '1') &&
+          (!state.stateful || data.stateful === '1');
+        row.hidden = !match;
+        if (match) shown += 1;
+      }
+      const filtered = KEYS.some((key) => state[key]);
+      status.textContent = filtered ? `${shown} of ${total} packages` : `${total} packages`;
+      empty.hidden = shown > 0;
+      clearButtons[0]!.hidden = !filtered || shown === 0;
+    };
+
+    const update = () => {
+      const state = readForm();
+      apply(state);
+      writeUrl(state);
+    };
+
+    const restore = () => {
+      writeForm(readUrl());
+      apply(readForm());
+    };
+
+    const clear = () => {
+      writeForm(Object.fromEntries(KEYS.map((key) => [key, ''])) as State);
+      update();
+      search.focus();
+    };
+
+    const visibleLinks = () =>
+      rows.filter((row) => !row.hidden).map((row) => row.querySelector<HTMLAnchorElement>('a.name')!);
+
+    form.addEventListener('input', update);
+    form.addEventListener('change', update);
+    form.addEventListener('submit', (event) => event.preventDefault());
+    for (const button of clearButtons) button.addEventListener('click', clear);
+    window.addEventListener('popstate', restore);
+
+    search.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && search.value) {
+        event.preventDefault();
+        search.value = '';
+        update();
+      } else if (event.key === 'ArrowDown') {
+        const first = visibleLinks()[0];
+        if (first) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    });
+
+    // Up and Down move between package names, and Up from the first one
+    // returns to the search field.
+    root.querySelector('[data-rows]')!.addEventListener('keydown', (event) => {
+      const key = (event as KeyboardEvent).key;
+      if (key !== 'ArrowDown' && key !== 'ArrowUp') return;
+      const links = visibleLinks();
+      const index = links.indexOf(document.activeElement as HTMLAnchorElement);
+      if (index < 0) return;
+      event.preventDefault();
+      const next = key === 'ArrowDown' ? links[index + 1] : index === 0 ? search : links[index - 1];
+      next?.focus();
+    });
+
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable], dialog')) return;
+      event.preventDefault();
+      search.focus();
+      search.select();
+    });
+
+    form.hidden = false;
+    restore();
+  }
+
+  const root = document.querySelector<HTMLElement>('[data-package-catalog]');
+  if (root) start(root);
+</script>
+
+<style>
+  .controls {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+    margin-bottom: 1.5rem;
+  }
+  .controls .kix-label {
+    display: block;
+    margin-bottom: 0.4375rem;
+    padding: 0;
+  }
+
+  .field {
+    position: relative;
+  }
+  .field input {
+    width: 100%;
+    height: 2.75rem;
+    border: 1px solid var(--kix-line);
+    border-radius: 8px;
+    padding: 0 2.75rem 0 0.875rem;
+    background-color: var(--kix-paper-2);
+    color: var(--kix-ink);
+    font: inherit;
+    font-size: 1rem;
+  }
+  .field input::placeholder {
+    color: var(--kix-dim);
+  }
+  .field input:hover {
+    border-color: var(--kix-ink-2);
+  }
+  .field kbd {
+    position: absolute;
+    inset-block-start: 50%;
+    inset-inline-end: 0.75rem;
+    translate: 0 -50%;
+    border: 1px solid var(--kix-line);
+    border-radius: 4px;
+    padding: 0.0625rem 0.4375rem;
+    background-color: var(--kix-paper);
+    color: var(--kix-ink-2);
+    font-family: var(--kix-mono);
+    font-size: 0.6875rem;
+    pointer-events: none;
+  }
+  .field input:focus + kbd,
+  .field input:not(:placeholder-shown) + kbd {
+    display: none;
+  }
+
+  .filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 1rem 1.5rem;
+  }
+
+  fieldset {
+    min-width: 0;
+    margin: 0;
+    border: 0;
+    padding: 0;
+  }
+  .segment-row {
+    display: inline-flex;
+    border: 1px solid var(--kix-line);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .segment-row label {
+    position: relative;
+    cursor: pointer;
+  }
+  .segment-row label + label {
+    border-inline-start: 1px solid var(--kix-line);
+  }
+  .segment-row input {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .segment-row label > span {
+    display: block;
+    padding: 0 0.875rem;
+    color: var(--kix-ink-2);
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 2.25rem;
+    white-space: nowrap;
+  }
+  .segment-row .n {
+    margin-inline-start: 0.25rem;
+    color: var(--kix-dim);
+    font-family: var(--kix-mono);
+    font-size: 0.75rem;
+    font-weight: 400;
+  }
+  .segment-row label:hover > span {
+    color: var(--kix-ink);
+  }
+  .segment-row input:checked + span {
+    background-color: var(--kix-paper-2);
+    box-shadow: inset 0 -2px 0 var(--kix-brand);
+    color: var(--kix-ink);
+    font-weight: 600;
+  }
+  .segment-row input:focus-visible + span {
+    outline: 2px solid var(--kix-brand);
+    outline-offset: -2px;
+  }
+
+  select {
+    height: 2.375rem;
+    max-width: 100%;
+    border: 1px solid var(--kix-line);
+    border-radius: 8px;
+    padding: 0 2rem 0 0.75rem;
+    background-color: var(--kix-paper);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-position: right 0.625rem center;
+    background-repeat: no-repeat;
+    background-size: 0.875rem;
+    color: var(--kix-ink);
+    font: inherit;
+    font-size: 0.875rem;
+    appearance: none;
+    cursor: pointer;
+  }
+  select:hover {
+    border-color: var(--kix-ink-2);
+  }
+
+  .checks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.25rem;
+    min-height: 2.375rem;
+    align-items: center;
+  }
+  .checks label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    color: var(--kix-ink);
+    font-size: 0.875rem;
+    cursor: pointer;
+  }
+  .checks input {
+    width: 1rem;
+    height: 1rem;
+    margin: 0;
+    accent-color: var(--kix-brand);
+    cursor: pointer;
+  }
+
+  .field input:focus-visible,
+  select:focus-visible,
+  .checks input:focus-visible,
+  .clear:focus-visible,
+  .rows a:focus-visible {
+    outline: 2px solid var(--kix-brand);
+    outline-offset: 2px;
+  }
+
+  .summary {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 1rem;
+    min-height: 1.5rem;
+  }
+  .status {
+    margin: 0;
+    color: var(--kix-ink-2);
+    font-family: var(--kix-mono);
+    font-size: 0.75rem;
+    letter-spacing: 0.04em;
+  }
+  .clear {
+    border: 0;
+    padding: 0;
+    background: none;
+    color: var(--kix-accent-text);
+    font: inherit;
+    font-size: 0.875rem;
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.18em;
+    cursor: pointer;
+  }
+  .clear:hover {
+    color: var(--sl-color-accent-high);
+  }
+
+  .rows {
+    margin: 0.75rem 0 0;
+    border-top: 1px solid var(--kix-line);
+    padding: 0;
+    list-style: none;
+  }
+  .rows > li {
+    border-bottom: 1px solid var(--kix-line);
+    padding: 1rem 0 1.0625rem;
+  }
+  .head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.125rem 1rem;
+  }
+  .name {
+    color: var(--kix-ink);
+    font-family: var(--kix-mono);
+    font-size: 0.9375rem;
+    font-weight: 600;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+  }
+  .name:hover {
+    color: var(--kix-accent-text);
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.2em;
+  }
+  .meta {
+    display: inline-flex;
+    gap: 0.75rem;
+    color: var(--kix-ink-2);
+    font-size: 0.8125rem;
+    white-space: nowrap;
+  }
+  .version {
+    font-family: var(--kix-mono);
+    font-size: 0.75rem;
+  }
+  .description {
+    margin: 0.3125rem 0 0;
+    max-width: 44rem;
+    color: var(--kix-ink-2);
+    font-size: 0.9375rem;
+    line-height: 1.5;
+  }
+  .description :global(code),
+  .facts code {
+    font-family: var(--kix-mono);
+    font-size: 0.8125rem;
+  }
+  .description :global(code) {
+    color: var(--kix-ink);
+  }
+
+  .facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1.5rem;
+    margin: 0.5rem 0 0;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+  }
+  .facts > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 0.5rem;
+  }
+  .facts dt {
+    color: var(--kix-dim);
+  }
+  .facts dd {
+    margin: 0;
+    color: var(--kix-ink-2);
+  }
+  .facts dd + dd::before {
+    content: '·';
+    margin-inline-end: 0.5rem;
+    color: var(--kix-dim);
+  }
+  .facts code.role {
+    color: var(--kix-ink);
+  }
+  .facts a {
+    color: var(--kix-accent-text);
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.18em;
+  }
+  .facts a:hover {
+    color: var(--sl-color-accent-high);
+  }
+
+  .empty {
+    border-bottom: 1px solid var(--kix-line);
+    padding: 2.5rem 0;
+    text-align: center;
+  }
+  .empty p {
+    margin: 0 0 0.5rem;
+    color: var(--kix-ink);
+    font-size: 1rem;
+    font-weight: 600;
+  }
+
+  /* Last, so that it wins over the display values set above. */
+  [hidden] {
+    display: none;
+  }
+</style>

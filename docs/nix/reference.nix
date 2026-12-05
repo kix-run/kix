@@ -1,4 +1,4 @@
-# Generate the package catalog under `reference/package-catalog/`.
+# Generate the package catalog under `packages/`.
 #
 # `catalogData` reads every package in `kix/packages/stable/` and
 # `kix/packages/experimental/` and returns plain data: its `meta`, its
@@ -67,6 +67,7 @@ let
           roles = meta.roles or [ ];
           defaultAliases = meta.defaultAliases or [ ];
           availabilityMax = meta.availability.max or null;
+          lifecycle = meta.lifecycle or null;
           deprecated = meta.deprecated or null;
         };
         options = map optionData (builtins.filter (o: o.visible && !o.internal) docs);

@@ -58,11 +58,11 @@ function checkRepoDocsTarget(repoRoot, pathname) {
   const isMain = afterDocs === 'main' || afterDocs.startsWith('main/');
   const slug = (isMain ? afterDocs.slice('main'.length) : afterDocs).replace(/^\/+|\/+$/g, '');
 
-  if (slug === 'reference/package-catalog' || slug.startsWith('reference/package-catalog/')) {
+  if (slug === 'packages' || slug.startsWith('packages/')) {
     if (!isMain) {
-      return `package catalog link "${pathname}" must use /docs/main/reference/package-catalog/... because /docs/ serves the latest release tag`;
+      return `package catalog link "${pathname}" must use /docs/main/packages/... because /docs/ serves the latest release tag`;
     }
-    const pkgSlug = slug.slice('reference/package-catalog'.length).replace(/^\/+|\/+$/g, '');
+    const pkgSlug = slug.slice('packages'.length).replace(/^\/+|\/+$/g, '');
     if (pkgSlug === '') {
       const generator = join(repoRoot, 'docs', 'scripts', 'package-catalog.py');
       return existsSync(generator) ? null : `missing catalog generator at docs/scripts/package-catalog.py`;
@@ -80,7 +80,7 @@ function checkRepoDocsTarget(repoRoot, pathname) {
     if (!existsSync(nixFile)) {
       const expFile = join(repoRoot, 'kix', 'packages', 'experimental', pkgSlug, 'default.nix');
       if (existsSync(expFile)) {
-        return `package "${pkgSlug}" is experimental; link to /docs/main/reference/package-catalog/experimental/${pkgSlug}/ instead`;
+        return `package "${pkgSlug}" is experimental; link to /docs/main/packages/experimental/${pkgSlug}/ instead`;
       }
       return `missing stable package at kix/packages/stable/${pkgSlug}/default.nix`;
     }

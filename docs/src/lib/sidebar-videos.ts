@@ -1,6 +1,7 @@
 // Detects which docs pages embed a <Video> or <video> player (outside fenced
 // code blocks) so Sidebar.astro can render a subtle video indicator beside
-// those links without manual frontmatter or sidebar config.
+// those links, and Header.astro beside the tab of a topic that holds one,
+// without manual frontmatter or sidebar config.
 import { getCollection } from 'astro:content';
 import type { StarlightRouteData } from '@astrojs/starlight/route-data';
 
@@ -35,6 +36,19 @@ export function getVideoPagePaths(baseUrl: string): Promise<Set<string>> {
     return paths;
   });
   return cachedPaths;
+}
+
+// Return whether any page under a topic's landing page embeds a video. The
+// Start topic lives at the docs root, which every page is under, so it
+// never counts.
+export function topicHasVideo(
+  topicLink: string,
+  videoPaths: ReadonlySet<string>,
+  baseUrl: string,
+): boolean {
+  const root = trimTrailingSlash(topicLink);
+  if (root === trimTrailingSlash(baseUrl)) return false;
+  return [...videoPaths].some((path) => path.startsWith(`${root}/`));
 }
 
 export function markSidebarVideos(

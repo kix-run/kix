@@ -415,7 +415,7 @@ export function loadPackageCatalog(): { groups: CatalogGroup[]; total: number } 
     discovered.set(entry.name, {
       level: entry.level,
       description,
-      docsHref: `/docs/main/reference/package-catalog/${docsPath}/`,
+      docsHref: `/docs/main/packages/${docsPath}/`,
     });
   }
 
