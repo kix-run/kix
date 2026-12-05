@@ -213,13 +213,9 @@ in
     # The Kubernetes versions upstream's own Helm chart requires
     # (n8n-io/n8n-hosting, charts/n8n: `kubeVersion: ">=1.25.0-0"` and
     # "Kubernetes 1.25+" in its README). Upstream states no upper bound.
-    k8s = {
+    k8s.supported = {
       minVersion = "1.25";
-      reason = "[K1269] n8n ${release} requires Kubernetes 1.25 or later, according to upstream's n8n Helm chart. Move the cluster to Kubernetes 1.25 or later first";
-      supported = {
-        minVersion = "1.25";
-        source = "upstream's n8n Helm chart (n8n-io/n8n-hosting, charts/n8n: kubeVersion and README)";
-      };
+      source = "upstream's n8n Helm chart (n8n-io/n8n-hosting, charts/n8n: kubeVersion and README)";
     };
     # Workflows call services the workflow author chooses, on any port.
     # `world` does not include endpoints inside the cluster.

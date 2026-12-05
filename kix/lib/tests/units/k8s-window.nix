@@ -219,8 +219,7 @@ let
       ];
     };
     "experimental/n8n" = {
-      refuses = [ "1.24" ];
-      id = "K1269";
+      warns = [ "1.24" ];
       accepts = [
         "1.25"
         "1.37"
@@ -246,6 +245,13 @@ let
       id = "K3359";
       accepts = [
         "1.32"
+        "1.37"
+      ];
+    };
+    "experimental/loki" = {
+      warns = [ "1.24" ];
+      accepts = [
+        "1.25"
         "1.37"
       ];
     };

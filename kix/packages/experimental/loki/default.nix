@@ -236,13 +236,9 @@ in
     };
     # Upstream's Helm install page for Loki 3.7.11 says "Kubernetes 1.25 or
     # later" and states no newest version, so no maxVersion is set.
-    k8s = {
+    k8s.supported = {
       minVersion = "1.25";
-      supported = {
-        minVersion = "1.25";
-        source = "the prerequisites on the Helm install page for Loki 3.7.11 (docs/sources/setup/install/helm/install-monolithic/_index.md at v3.7.11)";
-      };
-      reason = "[K0459] loki ${release} requires Kubernetes 1.25 or later. Deploy a Kix release with an older loki package, or move the cluster to a supported Kubernetes version first";
+      source = "the prerequisites on the Helm install page for Loki 3.7.11 (docs/sources/setup/install/helm/install-monolithic/_index.md at v3.7.11)";
     };
   };
 
