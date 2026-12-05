@@ -143,16 +143,16 @@ fn to_k8s_event(event: &DeployEvent) -> Option<KEvent> {
             resources,
             kept,
             delete,
-            holding_data,
+            deletes_data,
             ..
         } => Some(KEvent {
-            type_: if *delete && !holding_data.is_empty() {
+            type_: if *delete && !deletes_data.is_empty() {
                 EventType::Warning
             } else {
                 EventType::Normal
             },
             reason: "PruneStart".into(),
-            note: Some(prune_note(resources, kept, *delete, holding_data)),
+            note: Some(prune_note(resources, kept, *delete, deletes_data)),
             action: "Pruning".into(),
             secondary: None,
         }),
@@ -354,7 +354,7 @@ fn prune_note(
     resources: &[ResourceId],
     kept: &[ResourceId],
     delete: bool,
-    holding_data: &[ResourceId],
+    deletes_data: &[ResourceId],
 ) -> String {
     const SHOWN: usize = 5;
     let names = |rids: &[ResourceId]| {
@@ -365,8 +365,8 @@ fn prune_note(
         names.join(", ")
     };
     let mut parts = Vec::new();
-    if delete && !holding_data.is_empty() {
-        parts.push(format!("This deploy deletes data: {}", names(holding_data)));
+    if delete && !deletes_data.is_empty() {
+        parts.push(format!("This deploy deletes data: {}", names(deletes_data)));
     }
     if !resources.is_empty() {
         let verb = if delete { "Pruning" } else { "Reporting" };
@@ -429,7 +429,7 @@ mod tests {
             resources: vec![rid("ConfigMap", "old")],
             kept: vec![rid("Namespace", "gone")],
             delete: true,
-            holding_data: Vec::new(),
+            deletes_data: Vec::new(),
         })
         .unwrap();
         assert_eq!(

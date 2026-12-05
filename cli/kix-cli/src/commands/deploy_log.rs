@@ -123,10 +123,10 @@ impl DeployObserver for LineObserver {
                 resources,
                 kept,
                 delete,
-                holding_data,
+                deletes_data,
                 ..
             } => {
-                for line in prune_lines(resources, kept, *delete, holding_data, &self.cluster) {
+                for line in prune_lines(resources, kept, *delete, deletes_data, &self.cluster) {
                     println!("{line}");
                 }
             }
@@ -286,12 +286,12 @@ fn prune_lines(
     resources: &[ResourceId],
     kept: &[ResourceId],
     delete: bool,
-    holding_data: &[ResourceId],
+    deletes_data: &[ResourceId],
     cluster: &str,
 ) -> Vec<String> {
     let mut lines = Vec::new();
-    if delete && !holding_data.is_empty() {
-        let names: Vec<String> = holding_data.iter().map(ResourceId::display_id).collect();
+    if delete && !deletes_data.is_empty() {
+        let names: Vec<String> = deletes_data.iter().map(ResourceId::display_id).collect();
         lines.push(format!(
             "prune> This deploy deletes data: {}.",
             names.join(", ")
@@ -613,7 +613,7 @@ mod tests {
                 resources: vec![rid("ConfigMap", "old")],
                 kept: vec![rid("Namespace", "gone")],
                 delete: true,
-                holding_data: Vec::new(),
+                deletes_data: Vec::new(),
             },
             DeployEvent::PruneKept {
                 resource: rid("ConfigMap", "shared"),

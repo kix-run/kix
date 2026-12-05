@@ -77,7 +77,7 @@ pub fn render_data_loss(plan: &Plan) -> String {
                 data_loss_detail(p),
             )?;
         }
-        writeln!(out)
+        Ok(())
     })
 }
 
@@ -1670,7 +1670,7 @@ mod tests {
              × Database.example.com/orders@shop    It may hold data: its kind does not \
              declare whether it holds data.\n  \
              × PersistentVolumeClaim/uploads@shop  Its volume pvc-1 is deleted too \
-             (reclaim policy Delete).\n\n"
+             (reclaim policy Delete).\n"
         );
         let markdown = render_data_loss_markdown(&plan);
         assert!(markdown.starts_with("#### :warning: This deploy deletes data (2)"));

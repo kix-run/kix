@@ -291,6 +291,16 @@ pub struct Judged {
     pub loses: Option<bool>,
 }
 
+impl Judged {
+    /// Return whether deleting the object deletes data it holds, or may:
+    /// it holds data or Kix cannot tell, and [`data_outcome`] does not say
+    /// that the data stays. `volume` is the claim's bound volume, when read.
+    pub fn deletes_data(&self, volume: Option<&ClaimVolume>) -> bool {
+        self.held.may_hold()
+            && data_outcome(self, volume).is_none_or(|o| o.fate == DataFate::Deleted)
+    }
+}
+
 /// Judge each object of `rids` by the first manifest in `manifests` with
 /// the same id ([`data_held`]). An object with no manifest there is
 /// [`DataHeld::NotRead`].
