@@ -165,7 +165,9 @@ resources = scope.helm.importChart {
 };
 ```
 
-`kix.helmChart` takes the same argument. A key for an object the chart does not render is reported as `scorecard.unusedAcceptance`. An object the package swaps with `replaceResource` takes `accept` on the call that builds the replacement.
+`kix.helmChart` takes the same argument. A key for an object the chart does not render is reported as `scorecard.unusedAcceptance`, and so is a key for an object the package swaps with `replaceResource`. The replacement takes `accept` on the call that builds it. Kix reports these keys on the chart objects the instance ships, so a package that ships none of the chart's objects gets no report.
+
+A key holds no namespace. When a chart renders two objects of the same kind and name in two namespaces, one key covers both.
 
 ### Cross-package wiring and network policy
 

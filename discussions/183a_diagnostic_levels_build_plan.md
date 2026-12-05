@@ -1,5 +1,7 @@
 # 183a: Diagnostic levels, the build plan
 
+**Release:** Steps 2 to 4 ship in one release. Step 2 alone lets a package's `accept` cover a finding that the cluster raised for the whole cluster with `ruleOverrides.byRule`, and step 4 adds the setting that stops it (`honorPackageAcceptances`). Step 2 already lets a `byNamespace` or `byOwner` level win over `accept`.
+
 **Status:** Plan. Step 1 is built (names and the registry). Step 2 is built (acceptance and the `kix check` output). Steps 3 and 4 are not started.
 **Related:** `183_diagnostic_levels.md` (the design and its decisions).
 

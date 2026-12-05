@@ -41,6 +41,8 @@ scorecard.rules.organization.requiresOwner = {
 | `tags` | `listOf str` | no | `[ ]` | Free-form labels copied onto every finding from this rule. |
 | `appliesTo` | `ctx -> bool` | no | `_: true` | Optional filter predicate receiving the level context. When it returns `false`, `check` is skipped. |
 | `grant` | `str` | no | none | A [`meta.unsafe` grant](/docs/reference/package-anatomy/) that covers the rule. The rule still runs for a package that holds the grant, and each finding is [accepted](#accepted-findings) with `by = "grant"`. |
+| `acceptable` | `bool` | no | `true` | Set `false` on a rule that no package may [accept](#accepted-findings). `architecture.noUnsafeGrants` sets it, because its findings are the record of a package's grants. |
+| `dependsOnClusterSettings` | `bool` | no | `false` | Set `true` on a rule whose findings a cluster setting can remove. A cluster build then does not report an `accept` entry for the rule as [unused](#an-acceptance-that-matches-nothing). Built in: `reliability.boundedResources` (`cluster.defaultLimits`), `security.secretSourceAccepted` (`cluster.secrets.accept`), `security.noWidenedNetworkPolicy` (the flavor's network facts), `architecture.annotationOwnerIsDependency` (`scorecard.knownAnnotationDomains`), and `architecture.noClusterDomainLiteral` (`clusterDomain`). |
 | `check` | `ctx -> listOf { message, container?, namespace?, resource?, detail? }` | yes | none | Evaluates the target and returns `[ ]` when it passes, or a list of finding attribute sets when it fails. A `manifest` rule that judges each container sets `container` to the container's name, so that a package can accept the finding for one container. Setting `detail = true` forces that finding's severity to `"info"` (even when the rule or an override sets `"warning"` or `"error"`), which is useful for per-resource breakdowns or informational notes alongside a rule's actionable findings. `kix check` shows `"info"` findings only with `-v`. |
 
 ### Evaluation context by level
@@ -228,7 +230,7 @@ A package accepts a finding it cannot fix, such as a missing probe on software t
 
 An accepted finding moves from the report's `findings` list to its `accepted` list, and it does the following:
 
-- It raises no warning and fails no build, whatever its severity.
+- It raises no warning and does not fail the build. A cluster that raises the rule to `error` for one namespace or owner still fails (see [What a cluster's overrides do to an acceptance](#what-a-clusters-overrides-do-to-an-acceptance)).
 - `kix check` leaves it out of the list and counts it in one line. `kix check -v` lists it with the reason.
 - `kix check -o json` and `kix-scorecard.json` always hold it, in `accepted` and never in `findings`.
 - `kix check -o sarif` leaves it out. With `-v`, SARIF holds it with a `suppressions` entry: `kind` is `inSource`, `status` is `accepted`, and `justification` is the reason.
@@ -249,8 +251,13 @@ A package may accept a scorecard rule whose built-in severity is `warning` or `i
 
 - gives no `reason`;
 - names a rule that does not exist (the error suggests the closest name, or the new name of a renamed rule);
+- gives a `reason` that is empty or only white space;
+- repeats an entry for the same rule and container on one object;
 - names a rule whose built-in severity is `error`. Some of those rules have a `meta.unsafe` grant, and the error names it;
+- names a rule that sets `acceptable = false`: `architecture.noUnsafeGrants` and `scorecard.unusedAcceptance`;
 - names a `namespace` or `cluster` rule, a `validation.*` or `podSecurity.*` check, or a `library.*` warning.
+
+An entry without `container` covers every container of the object, including one that a later version adds. An entry for a `package` rule covers every finding of that rule in the instance.
 
 A rule that a cluster adds in `scorecard.rules` may be accepted under the same conditions.
 
@@ -264,6 +271,16 @@ scorecard.unusedAcceptance (warning), 1:
 ```
 
 Kix does not report an entry whose rule is off in the cluster. A finding can depend on config, so write the entry under the same condition as the thing it excuses.
+
+A finding can also depend on a cluster setting. With `cluster.defaultLimits.cpu = "none"`, `reliability.boundedResources` reports nothing for a container with no CPU limit, and the entry that accepts that finding in other clusters covers nothing. A cluster build does not report an entry as unused when its rule sets `dependsOnClusterSettings`. The `every-package-evaluates` check of the Kix repository evaluates each package under default settings and does report it.
+
+`scorecard.unusedAcceptance` takes `scorecard.ruleOverrides` and `scorecard.maxSeverity` like any rule: a cluster can lower it, raise it, or turn it off with `byRule."scorecard.unusedAcceptance".enabled = false`.
+
+### What a cluster's overrides do to an acceptance
+
+A level that the cluster sets for a rule in `scorecard.ruleOverrides.byNamespace` or `byOwner` is the cluster's decision for that namespace or owner, and it wins over a package's `accept`. The finding stays in `findings` at that level, and the entry is not reported as unused. A grant is not affected.
+
+A level set for the whole cluster in `byRule` does not win yet: a package's `accept` still covers the finding. A setting that makes a cluster-wide level win ships in the same release as `accept`.
 
 ### `meta.unsafe` grants
 

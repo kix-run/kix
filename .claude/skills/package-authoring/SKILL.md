@@ -471,14 +471,30 @@ fields and the refusals are in
   and the next upgrade both read it. "exporter 0.9 serves /metrics only" can
   be checked against upstream at the next bump. "not needed" and "upstream
   default" cannot.
-- **Name the container** when the rule judges containers, so that a
-  container added later is still checked.
+- **Name the container** when the rule judges containers. An entry
+  without `container` covers every container of the object, including one
+  a later version adds, so that one is then never checked.
 - **Write the entry under the same condition as its cause.** When an option
   removes the cause, wrap the entry in `lib.optionals` on that option. An
   entry that covers nothing is reported as `scorecard.unusedAcceptance`.
+- **Write the entry for default cluster settings.** A cluster setting can
+  remove a finding: with `cluster.defaultLimits.cpu = "none"`,
+  `reliability.boundedResources` reports no missing CPU limit. Keep the
+  entry unconditional in that case. A rule that sets
+  `dependsOnClusterSettings` is not reported as unused in such a cluster.
+  `every-package-evaluates` uses default settings and does report an entry
+  that covers nothing there: read
+  `findingsOfRule "scorecard.unusedAcceptance"`.
+- **One entry for each rule and container on an object.** The build refuses
+  a repeated entry and a reason of only white space. An entry for a
+  package-level rule covers every finding of that rule in the instance.
+- **A cluster can overrule the entry.** A level the cluster sets for the
+  rule in the package's namespace or for its owner wins over `accept`.
 - **Only advice can be accepted**: a scorecard rule whose built-in level is
   `warning` or `info`. An `error` rule needs its `meta.unsafe` grant or a
   fix, and a `validation.*` or `podSecurity.*` check needs a fix.
+  `architecture.noUnsafeGrants`, the audit line for a grant, cannot be
+  accepted.
 - `accept` changes no object, so adding one needs no deploy.
 
 To see which packages a rule reports on, read the findings of
@@ -704,7 +720,7 @@ nix run .#kix -- check homelab-kind                                       # 7. s
 ```
 
 `<cluster>` is the key under `clusters` in `flake.nix`. When `every-package-evaluates`
-fails, `evaluate level name` (`kix/package-eval.nix:963`) evaluates one
+fails, `evaluate level name` (`kix/package-eval.nix:967`) evaluates one
 package at one availability level, and `evaluateWithoutDefaultLimits name`
 evaluates it with both `cluster.defaultLimits` fields set to `"none"`. From
 the worktree root, with `$PWD` absolute:

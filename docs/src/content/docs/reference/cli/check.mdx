@@ -135,8 +135,7 @@ the form `namespace/instance/resource`. Each library warning becomes a
 finding becomes an `error` or `warning` result with the rule ID `kix/sops-file`. A cluster with no
 findings and no library warnings produces an empty run.
 
-SARIF leaves accepted findings out, because GitHub code scanning does not
-document that it reads SARIF `suppressions`. With `-v`, each accepted finding
+SARIF leaves accepted findings out. With `-v`, each accepted finding
 is a result with one `suppressions` entry: `kind` is `inSource`, `status` is
 `accepted`, and `justification` is the reason.
 
