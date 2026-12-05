@@ -6,22 +6,29 @@ description: "Exclude a scorecard rule while leaving the rest of its rule set en
 import Command from '/src/components/Command.astro';
 import check from '/src/command-output/how-to/scorecard-rules/check.json';
 
-Disable an individual rule through `scorecard.ruleOverrides.byRule`. This
-keeps the rest of its built-in or custom category active.
+Turn an individual rule off through `scorecard.levels`. This keeps the rest of
+its built-in or custom category active.
 
 This guide assumes the rule is in the active set. The built-in rules are,
 by default; a custom rule must be present under `scorecard.rules`.
 
-## Add the override
+## Set the level to `off`
 
-Use the rule's full `<category>.<rule>` name and set `enabled = false`:
+Use the rule's full `<category>.<rule>` name, set `level = "off"`, and give
+the reason:
 
 ```nix title="cluster.nix"
-scorecard.ruleOverrides.byRule."reliability.hasProbes".enabled = false;
+scorecard.levels."reliability.hasProbes" = {
+  level = "off";
+  reason = "Probes are checked by the admission controller.";
+};
 ```
 
-Kix excludes the rule before evaluating it, so it produces no findings. Other
-reliability rules continue to run.
+Kix does not run the rule, so it produces no findings. Other reliability rules
+continue to run. A build without `reason` fails and shows where to write it.
+
+To turn a rule off for part of the cluster only, add an entry to
+`scorecard.exceptions` with `level = "off"` and a target such as `namespace`.
 
 ## Check the result
 
@@ -29,17 +36,17 @@ Run the cluster checks:
 
 <Command {...check} />
 
-Confirm that the disabled rule no longer appears in the findings. If it still
-appears, check that the override includes the category and matches the rule
-name exactly.
+Confirm that the rule no longer appears in the findings. `kix check` counts
+the rules that are off in one line under the findings, and `kix check -v`
+lists each with its reason. If the rule still reports, check that the name
+includes the category and matches the rule name exactly. A name that matches
+no rule fails the build with `[K7580]` and suggests the nearest name.
 
-To restore the rule, remove the override. Prefer removing it over setting
-`enabled = true`, so the cluster inherits future changes to the surrounding
-configuration without an unnecessary exception.
+To restore the rule, remove the setting.
 
 :::note[Reference]
-See [Severity override schema](/docs/reference/scorecard-and-rules/#severity-override-schema)
-for the complete override structure and
+See [Levels and exceptions](/docs/reference/scorecard-and-rules/#levels-and-exceptions)
+for every field and
 [built-in reliability rules](/docs/reference/scorecard-and-rules/#built-in-reliability-rules)
 for the rule names in this example.
 :::

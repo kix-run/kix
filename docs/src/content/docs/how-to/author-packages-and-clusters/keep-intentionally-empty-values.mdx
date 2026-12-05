@@ -92,9 +92,10 @@ part of the built-in rule set, which runs on every cluster by default, so a
 volume that would render without a source is reported with a message naming
 the volume and the fix.
 
-The rule's severity is `error`, but a cluster caps every finding at
-`scorecard.maxSeverity`, which defaults to `warning`. Set the cap to `error`
-when this finding should stop the build. See
+The rule's severity is `error`, but a cluster caps the built-in level of
+every rule at `scorecard.maxDefaultLevel`, which defaults to `warning`. Set
+the cap to `error`, or set this rule to `error` in `scorecard.levels`, when
+this finding should stop the build. See
 [Fail the build on scorecard findings](/docs/how-to/policy-ci-and-compliance/fail-the-build-on-scorecard-findings/).
 
 :::note[Reference]

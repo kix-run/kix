@@ -30,7 +30,7 @@ kix.buildCluster {
       availablePackages = packages;
       autoNamespace = "platform";
       networkPolicy.enable = true;
-      scorecard.maxSeverity = "error";
+      scorecard.maxDefaultLevel = "error";
     }
   ];
 }
@@ -479,7 +479,7 @@ Standard `NetworkPolicy` has no built-in selectors for cluster nodes, the Kubern
 | `all-pods` intent | `namespaceSelector: {}` and `podSelector: {}` | Exact: matches pods in all namespaces (Cilium maps `all-pods` to its `cluster` entity, which also includes nodes and the API server) | Exact: matches pods in all namespaces |
 | Every egress policy | `policyTypes` includes `Egress` | Exact | Wider (`pod-start-egress-open`): in VPC CNI standard mode, new pods can send outbound traffic for about one second before egress rules take effect |
 
-When a generated `NetworkPolicy` allows broader traffic than intended, Kix lists the reason codes in its `kix.run/network-policy-widened` annotation. During `kix check`, the `security.noWidenedNetworkPolicy` scorecard rule reports reasons fixable in `cluster.network` (such as an unset `cluster.network.serviceCidr` on EKS or `cluster.network.nodeCidrs` on GKE) as warnings, and reports platform limits as `info` findings (`kix check -v`). Raising `security.noWidenedNetworkPolicy` to `"error"` (with `scorecard.maxSeverity = "error"`) fails the build only on reasons fixable in `cluster.network`.
+When a generated `NetworkPolicy` allows broader traffic than intended, Kix lists the reason codes in its `kix.run/network-policy-widened` annotation. During `kix check`, the `security.noWidenedNetworkPolicy` scorecard rule reports reasons fixable in `cluster.network` (such as an unset `cluster.network.serviceCidr` on EKS or `cluster.network.nodeCidrs` on GKE) as warnings, and reports platform limits as `info` findings (`kix check -v`). Raising `security.noWidenedNetworkPolicy` to `"error"` in `scorecard.levels` fails the build only on reasons fixable in `cluster.network`.
 
 Kix does not verify `cluster.network.apiServer.cidrs` against the live cluster during `kix build`, `kix check`, `kix plan`, or `kix deploy`, so a stale IP deploys without error and blocks API server calls once pods restart. Update `cluster.network.apiServer.cidrs` whenever you rotate a control plane IP.
 
@@ -510,11 +510,16 @@ See [Network policy](/docs/concepts/network-policy/) for how Kix discovers traff
 ```nix
 scorecard = {
   enable = true;
-  maxSeverity = "error";
-  ruleOverrides = {
-    byRule."reliability.hasProbes".severity = "error";
-    byNamespace."sandbox-*"."security.*".severity = "warning";
-  };
+  maxDefaultLevel = "error";
+  levels."reliability.hasProbes" = "error";
+  exceptions = [
+    {
+      rule = "security.*";
+      namespace = "sandbox-*";
+      level = "warning";
+      reason = "Sandbox namespaces run unreviewed images.";
+    }
+  ];
   knownAnnotationDomains = [ "prometheus.io" ];
 };
 ```
@@ -523,11 +528,12 @@ scorecard = {
 | --- | --- | --- | --- |
 | `scorecard.enable` | `bool` | `true` | Run the scorecard during cluster evaluation. |
 | `scorecard.rules` | `attrsOf anything` | `kix.rules` | Nested attribute set of active rules (`{ <category>.<ruleName> = rule; }`). Assigning this replaces the default rule set unless you merge `kix.rules`. |
-| `scorecard.maxSeverity` | `"info" \| "warning" \| "error"` | `"warning"` | Caps the effective severity of every finding. Under the default `"warning"` cap, `"error"` rules are reported as warnings and do not fail the build; set `"error"` to fail evaluation on error-severity findings. |
+| `scorecard.maxDefaultLevel` | `"info" \| "warning" \| "error"` | `"warning"` | Caps the built-in level of every rule and library warning. Under the default `"warning"` cap, rules built in at `"error"` are reported as warnings and do not fail the build; set `"error"` to fail evaluation on them. A level written in `levels` or `exceptions` is used as written. |
 | `scorecard.ruleDefaults` | `attrsOf anything` | `{ }` | Fallback rule settings (`{ severity = "warning" \| "error" \| "info"; }`) for rules that omit `severity`. |
-| `scorecard.ruleOverrides` | `attrsOf anything` | `{ }` | Scoped overrides under `byRule`, `byOwner`, and `byNamespace`. |
+| `scorecard.levels` | `attrsOf (level or set)` | `{ }` | The level of a rule or library warning for the whole cluster, by exact name: `"off"`, `"info"`, `"warning"`, or `"error"`, or a set with `level`, `reason`, and `honorPackageAcceptances`. See [Levels and exceptions](/docs/reference/scorecard-and-rules/#levels-and-exceptions). |
+| `scorecard.exceptions` | `listOf set` | `[ ]` | Levels and acceptances for part of the cluster. Each entry names a `rule` and at least one of `owner`, `namespace`, `instance`, `object`, and `container`, and sets `level` or `accept = true`. |
 | `scorecard.knownAnnotationDomains` | `listOf str` | `[ ]` | External annotation domains exempted from the `architecture.annotationOwnerIsDependency` rule. The `eks`, `gke`, `gke-autopilot`, and `aks` flavors already declare their cloud identity domains (`eks.amazonaws.com`, `iam.gke.io`, and `azure.workload.identity`), so you do not need to list them here. |
 
 :::note[Reference]
-See [Scorecard and rules](/docs/reference/scorecard-and-rules/) for the complete rule schema, override precedence, and catalog of built-in rules.
+See [Scorecard and rules](/docs/reference/scorecard-and-rules/) for the complete rule schema, the order of precedence, and the catalog of built-in rules.
 :::

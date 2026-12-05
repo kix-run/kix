@@ -488,9 +488,10 @@ or `kix.helmChart` (`docs/src/content/docs/reference/helm-and-imports.mdx`,
   container)` entries on the same resource or on empty/whitespace-only
   reasons. For a `package`-level rule, one `accept` entry on any resource in
   the package covers the whole instance.
-- **Namespace and owner overrides win.** Severity overrides in
-  `scorecard.ruleOverrides.byNamespace` and `byOwner` take precedence over
-  `accept`.
+- **A cluster's exception wins.** An entry of the cluster's
+  `scorecard.exceptions` that sets a level takes precedence over `accept`,
+  and a cluster can ignore `accept` for one rule with
+  `scorecard.levels.<rule>.honorPackageAcceptances = false`.
 - **Accept only `warning` and `info` scorecard rules.** Evaluation rejects
   `accept` for `error`-severity rules (fix the resource or declare the matching
   `meta.unsafe` grant), `architecture.noUnsafeGrants`, `validation.*` and

@@ -6,58 +6,90 @@ description: "Change how a scorecard rule is reported across a cluster or for se
 import Command from '/src/components/Command.astro';
 import check from '/src/command-output/how-to/scorecard-rules/check.json';
 
-Use a severity override to promote a finding to an error or reduce it to a
-warning or informational result. Valid severities are `error`, `warning`, and
-`info`.
+Set a rule's level to promote a finding to an error, reduce it to a warning
+or an informational result, or turn it off. The levels are `error`,
+`warning`, `info`, and `off`.
 
 This guide assumes the target rule is in the active set. The built-in rules
 are, by default; a custom rule must be present under `scorecard.rules`.
 
-A cluster caps every finding at `scorecard.maxSeverity`, which defaults to
-`warning`. An override above the cap is reported at the cap, so raising a
-rule to `error` only stops the build once the cap is `error` as well. See
+A level you write is used as written. `scorecard.maxDefaultLevel`, which
+defaults to `warning`, lowers only the level a rule has when the cluster sets
+none. See
 [Fail the build on scorecard findings](/docs/how-to/policy-ci-and-compliance/fail-the-build-on-scorecard-findings/).
 
-## Override one rule everywhere
+## Set one rule's level everywhere
 
-Use the full rule name under `ruleOverrides.byRule`:
+Use the full rule name under `scorecard.levels`:
 
 ```nix title="cluster.nix"
-scorecard = {
-  maxSeverity = "error";
-  ruleOverrides.byRule."reliability.hasProbes".severity = "error";
-};
+scorecard.levels."reliability.hasProbes" = "error";
 ```
 
 Every `reliability.hasProbes` finding is now an error, so `kix check`, builds,
 and deploys stop when a workload lacks the required probes.
 
-## Override selected namespaces or owners
-
-Use `byNamespace` when a policy should differ for part of the cluster:
+A setting that lowers a rule below its built-in level must say why:
 
 ```nix title="cluster.nix"
-scorecard.ruleOverrides.byNamespace."kube-system" = {
-  "reliability.hasProbes".severity = "info";
+scorecard.levels."reliability.hasProbes" = {
+  level = "info";
+  reason = "Probes are reviewed by hand until the migration ends.";
 };
 ```
 
-Use `byOwner` to apply an override to packages whose `meta.owner` matches the
-given value:
+## Set the level for part of the cluster
+
+Add an entry to `scorecard.exceptions` when a policy should differ for part of
+the cluster. Each entry names a rule and at least one target:
 
 ```nix title="cluster.nix"
-scorecard.ruleOverrides.byOwner."platform" = {
-  "reliability.hasProbes".severity = "error";
-};
+scorecard.exceptions = [
+  {
+    rule = "reliability.hasProbes";
+    namespace = "kube-system";
+    level = "info";
+    reason = "System components come from upstream charts.";
+  }
+  {
+    rule = "reliability.hasProbes";
+    owner = "platform";
+    level = "error";
+  }
+];
 ```
 
-Namespace and owner keys, as well as rule names within them, may end with `*`
-to match a prefix. Keep exact names when you only need one exception.
+The targets are `owner` (the package's `meta.owner`), `namespace`, `instance`
+(`<namespace>/<name>`), `object` (`<Kind>/<name>`), and `container`. An
+`owner` or a `namespace`, and the `rule`, may end with `*` to match a prefix.
+Keep exact names when you only need one exception.
+
+## Accept one finding
+
+Set `accept = true` in place of `level` to accept a finding you have reviewed,
+down to one container:
+
+```nix title="cluster.nix"
+scorecard.exceptions = [
+  {
+    rule = "security.readOnlyRootfs";
+    instance = "ingress/ingress-nginx";
+    object = "Deployment/ingress-nginx-controller";
+    container = "controller";
+    accept = true;
+    reason = "The controller writes nginx.conf to its root filesystem.";
+  }
+];
+```
+
+`kix check` counts the finding as accepted by this cluster and lists it with
+`-v`. When the entry accepts nothing, Kix reports
+`scorecard.unusedAcceptance`, so remove the entry once the finding is gone.
 
 ## Set a default for rules without a severity
 
 `ruleDefaults.severity` applies only when a rule does not declare its own
-severity and no override matches:
+severity and the cluster sets no level for it:
 
 ```nix title="cluster.nix"
 scorecard.ruleDefaults.severity = "warning";
@@ -69,11 +101,13 @@ Run the cluster checks and confirm that the finding has the intended severity:
 
 <Command {...check} />
 
-If several overrides match, a direct `byRule` override wins. Owner overrides
-then take precedence over namespace overrides, followed by the rule's declared
-severity and `ruleDefaults`. The cluster's `maxSeverity` cap applies last.
+If several entries of `scorecard.exceptions` match one finding, the entry with
+the narrowest target wins: `container`, then `object`, `instance`,
+`namespace`, and `owner`. Two matching entries with the same narrowest target
+and different results stop the build. An entry of `scorecard.exceptions` wins
+over `scorecard.levels`.
 
 :::note[Reference]
-See [Severity override schema](/docs/reference/scorecard-and-rules/#severity-override-schema)
-for the override fields and matching rules.
+See [Levels and exceptions](/docs/reference/scorecard-and-rules/#levels-and-exceptions)
+for every field and the order of precedence.
 :::

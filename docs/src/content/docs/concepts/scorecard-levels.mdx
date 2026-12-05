@@ -32,7 +32,7 @@ All four scopes inspect the finished manifests *after* Kix generates availabilit
 
 Turning on all built-in security, reliability, governance, and architecture rules on an existing cluster at once usually surfaces a backlog of findings. If every error-level rule blocked deployments immediately, teams would disable the policy check the first time they needed to ship an urgent fix.
 
-Kix avoids this by separating each rule's **severity** from the cluster's **enforcement cap**. Each rule declares whether a finding is informational, a warning, or an error, and you can override severities or disable rules by rule name, package owner, or namespace. Separately, the cluster sets a maximum enforced severity that defaults to warning.
+Kix avoids this by separating each rule's **severity** from the cluster's **enforcement cap**. Each rule declares whether a finding is informational, a warning, or an error. Separately, the cluster caps those built-in levels, at warning by default. You can also set a rule's level yourself, for the whole cluster or for one package owner, namespace, instance, object, or container, and a level you write is used as written. A setting that turns a rule off or lowers it must give a reason, and `kix check` keeps a count of what the cluster turned off or accepted.
 
 Keeping the cap at warning on a new or migrating cluster runs every error-level rule and shows findings in local checks and CI reports so you or your coding agent can fix them incrementally without blocking deploys. When the cluster is ready, raising the enforcement cap to error turns those rules into a strict CI gate with a one-line change.
 
@@ -40,7 +40,7 @@ Keeping the cap at warning on a new or migrating cluster runs every error-level 
 
 Organizational standards such as memory limits or team owner fields can be phased in gradually, whereas broken Kubernetes references fail at runtime regardless of policy settings. If a Deployment mounts a missing ConfigMap, reads an undeclared Secret key, or sits behind a Service whose pod selector matches zero pods, deploying that manifest will fail.
 
-For that reason, Kix runs separate always-on cross-resource validation checks on every build that severity caps and scorecard overrides cannot disable. Across the compiled cluster, Kix checks that referenced ServiceAccounts, ConfigMaps, Secrets, storage classes, priority classes, roles, autoscaler targets, and custom resource definitions exist. It also checks that every Secret or ConfigMap key read by a container is declared, and that Service, network policy, and disruption budget selectors match workload pods rather than zero pods or a Job.
+For that reason, Kix runs separate always-on cross-resource validation checks on every build that the cap and the scorecard's level settings cannot change. Across the compiled cluster, Kix checks that referenced ServiceAccounts, ConfigMaps, Secrets, storage classes, priority classes, roles, autoscaler targets, and custom resource definitions exist. It also checks that every Secret or ConfigMap key read by a container is declared, and that Service, network policy, and disruption budget selectors match workload pods rather than zero pods or a Job.
 
 Keeping structural validation separate from policy scorecards means you can relax policy enforcement on a development cluster and still catch broken references and selector mismatches before deploying.
 
