@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::activation::OpenedRecords;
-use super::discovery::{Discovery, Unavailable, api_for};
+use super::discovery::{Discovery, Unavailable, api_for, find};
 use super::errors::{FailureClass, FetchError, classify};
 use super::tenancy::{self, Tenancy};
 #[cfg(test)]
@@ -548,12 +548,13 @@ fn split_by_lookup<'a>(
 /// deployed by another Kix cluster.
 ///
 /// Used when planning from builds without a full cluster sweep. Candidates that
-/// are already gone or whose kind is not served are treated as prunable. Any
-/// other GET failure returns an error so pruning never deletes an unreadable
-/// shared object.
+/// are already gone or whose kind is not served are treated as prunable.
+/// Refuse when a candidate's kind may be served behind an API that did not
+/// answer, and on any other GET failure, so pruning never deletes an
+/// unreadable shared object.
 pub(crate) async fn split_shared_orphans_live(
     client: &Client,
-    discovery: &[(ApiResource, Scope)],
+    discovery: &Discovery,
     records: &OpenedRecords,
     orphans: Vec<ResourceId>,
     cluster: &str,
@@ -571,11 +572,12 @@ pub(crate) async fn split_shared_orphans_live(
 
 /// Fetch each candidate from the cluster and split out the ones a pending
 /// record of Kix cluster `cluster` names ([`Tenancy::pending_records_of`]). A candidate that is gone or whose
-/// kind is not served stays in the first list. Any other GET failure is an
+/// kind is not served stays in the first list. A candidate whose kind may be
+/// served behind an API that did not answer, and any other GET failure, is an
 /// error.
 pub(crate) async fn split_held_live(
     client: &Client,
-    discovery: &[(ApiResource, Scope)],
+    discovery: &Discovery,
     records: &OpenedRecords,
     candidates: Vec<ResourceId>,
     cluster: &str,
@@ -607,33 +609,33 @@ pub(crate) async fn split_held_live(
 /// Read each of `candidates` the cluster serves, except kinds that are never
 /// pruned, keyed by the candidate's `ResourceId` so an object read from
 /// `default` for a cluster-scoped candidate still matches. A candidate that
-/// is gone is left out. Any other GET failure is an error.
+/// is gone is left out. Refuse when a candidate's kind may be served behind
+/// an API that did not answer ([`Discovery::require_kinds_of`]). Any other
+/// GET failure is an error.
 async fn read_candidates(
     client: &Client,
-    discovery: &[(ApiResource, Scope)],
+    discovery: &Discovery,
     candidates: &[ResourceId],
 ) -> Result<HashMap<ResourceId, DynamicObject>, FetchError> {
-    let ar_by_kind: HashMap<&str, &(ApiResource, Scope)> = discovery
-        .iter()
-        .map(|pair| (pair.0.kind.as_str(), pair))
-        .collect();
-    let gets = candidates
+    let read: Vec<&ResourceId> = candidates
         .iter()
         .filter(|rid| !never_pruned(rid.group_kind()))
-        .filter_map(|rid| {
-            let (ar, scope) = ar_by_kind.get(rid.kind.as_str())?;
-            let api = api_for(client, ar, scope, rid);
-            Some(async move {
-                let obj = api
-                    .get_opt(&rid.name)
-                    .await
-                    .map_err(|source| FetchError::GetError {
-                        resource: rid.display_id(),
-                        source,
-                    })?;
-                Ok::<_, FetchError>(obj.map(|o| (rid.clone(), o)))
-            })
-        });
+        .collect();
+    discovery.require_kinds_of(read.iter().copied())?;
+    let gets = read.into_iter().filter_map(|rid| {
+        let (ar, scope) = find(discovery, &rid.group, &rid.kind)?;
+        let api = api_for(client, ar, scope, rid);
+        Some(async move {
+            let obj = api
+                .get_opt(&rid.name)
+                .await
+                .map_err(|source| FetchError::GetError {
+                    resource: rid.display_id(),
+                    source,
+                })?;
+            Ok::<_, FetchError>(obj.map(|o| (rid.clone(), o)))
+        })
+    });
     Ok(futures::future::try_join_all(gets)
         .await?
         .into_iter()
@@ -1045,6 +1047,7 @@ mod tests {
     use super::*;
     use crate::cluster::activation;
     use crate::cluster::discovery::discover_resources;
+    use crate::cluster::fake_api::FakeApi;
     use crate::manifest::lifecycle;
     use crate::manifest::types::CLUSTER_SCOPED;
     use k8s_openapi::apimachinery::pkg::apis::meta::v1::ManagedFieldsEntry;
@@ -1579,7 +1582,6 @@ mod tests {
     /// every hash a listed object names belongs to a record it read.
     #[tokio::test]
     async fn the_sweep_reads_the_records_after_the_objects() {
-        use crate::cluster::fake_api::FakeApi;
         let api = FakeApi::new([]);
         let client = api.client();
         let discovery = discover_resources(&client).await.unwrap();
@@ -1601,9 +1603,49 @@ mod tests {
     /// Soft gc reads each candidate and keeps the ones a failed or partly
     /// deployed record of its cluster names. A candidate only the current
     /// or a Superseded record names, and one that is gone, may be deleted.
+    /// A candidate whose group's API does not answer is not read as gone.
+    /// Both splits refuse, naming the group version, so a plan neither lists
+    /// it as prunable nor misses that another cluster or record keeps it.
+    #[tokio::test]
+    async fn a_candidate_behind_an_unavailable_api_is_refused() {
+        let api = FakeApi::new([json!({
+            "apiVersion": "rbac.authorization.k8s.io/v1",
+            "kind": "ClusterRole",
+            "metadata": {
+                "name": "shared",
+                "labels": { "app.kubernetes.io/managed-by": "kix" },
+            },
+        })]);
+        api.fail_next("/apis/rbac.authorization.k8s.io/v1", u32::MAX, 503);
+        let client = api.client();
+        let discovery = crate::cluster::discovery::discover_available(&client)
+            .await
+            .unwrap();
+        let records = activation::Records::open(&client, &discovery).unwrap();
+        let rid = ResourceId::new(
+            "rbac.authorization.k8s.io",
+            "ClusterRole",
+            CLUSTER_SCOPED,
+            "shared",
+        );
+        let shared =
+            split_shared_orphans_live(&client, &discovery, &records, vec![rid.clone()], "a")
+                .await
+                .unwrap_err();
+        let held = split_held_live(&client, &discovery, &records, vec![rid], "a")
+            .await
+            .unwrap_err();
+        for err in [shared, held] {
+            assert!(matches!(err, FetchError::ApiUnavailable { .. }), "{err}");
+            assert!(
+                err.to_string().contains("`rbac.authorization.k8s.io/v1`"),
+                "{err}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn candidates_a_pending_record_names_are_held() {
-        use crate::cluster::fake_api::FakeApi;
         use crate::manifest::lifecycle::{PHASE_FAILED, PHASE_PARTIAL};
         let record = |name: &str, hash: &str, phase: &str| {
             json!({
@@ -1730,7 +1772,6 @@ mod tests {
     /// apart as a copy because only the operator wrote it.
     #[tokio::test]
     async fn the_sweep_lists_an_event_served_by_two_groups_once_as_a_copy() {
-        use crate::cluster::fake_api::FakeApi;
         let event = |api_version: &str| {
             json!({
                 "apiVersion": api_version,

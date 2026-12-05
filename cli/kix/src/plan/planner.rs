@@ -2343,8 +2343,14 @@ mod tests {
                 },
             }),
         ]);
+        let cluster_role = ResourceId::new(
+            "rbac.authorization.k8s.io",
+            "ClusterRole",
+            CLUSTER_SCOPED,
+            "shared",
+        );
         let orphans = vec![
-            rid("ClusterRole", CLUSTER_SCOPED, "shared"),
+            cluster_role,
             rid("ConfigMap", CLUSTER_SCOPED, "shared-cm"),
             rid("ConfigMap", "app", "mine"),
         ];

@@ -153,6 +153,16 @@ pub async fn discover_groups(client: &Client, groups: &[&str]) -> Result<Discove
     require_kix_groups(read(client, Some(groups)).await?)
 }
 
+/// Discover Kix's own API group and the retired ones only, for a caller that
+/// reads nothing but Kix's records. An unavailable add-on API cannot stop it.
+/// Refuse as [`discover_available`] does.
+pub async fn discover_kix_groups(client: &Client) -> Result<Discovery, FetchError> {
+    let groups: Vec<&str> = std::iter::once(crate::manifest::keys::GROUP)
+        .chain(crate::legacy_domain::DOMAINS.iter().copied())
+        .collect();
+    discover_groups(client, &groups).await
+}
+
 /// Refuse when a version of Kix's own group, or of a retired one, did not
 /// answer. Without it a caller would read the deployment records as not
 /// installed, rather than as unread.
@@ -549,6 +559,23 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    /// A reader of Kix's records discovers only Kix's groups, so an add-on
+    /// API that is down does not stop it, and Kix's own group is found.
+    #[tokio::test]
+    async fn kix_group_discovery_ignores_an_unavailable_add_on_api() {
+        let api = FakeApi::new([]);
+        api.fail_next(RBAC_V1, u32::MAX, 503);
+        let found = discover_kix_groups(&api.client()).await.unwrap();
+        assert!(found.unavailable().is_empty());
+        assert!(!found.is_empty());
+        assert!(
+            found
+                .iter()
+                .all(|(ar, _)| ar.group == crate::manifest::keys::GROUP)
+        );
+        assert_eq!(api.requests(), ["GET /apis"]);
     }
 
     /// Discovery of named groups reads only the document that lists them.
