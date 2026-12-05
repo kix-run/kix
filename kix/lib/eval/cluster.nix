@@ -41,6 +41,7 @@ let
   versions = import ../core/version.nix { inherit lib; };
   kubernetes = import ../core/kubernetes.nix;
   packageLib = import ../core/package.nix { inherit lib; };
+  packageWarnings = import ../core/package-warnings.nix { inherit lib; };
   dnsPeersLib = import ../core/dns-peers.nix { inherit lib; };
 in
 {
@@ -1008,14 +1009,29 @@ in
           map (named "library.hookWarning") clusterHookWarnings ++ dnsWarnings ++ windowWarnings
         );
 
+      # The warning names the packages of the cluster's instances declare
+      # (`meta.warnings`), which the scorecard settings may use.
+      declaredWarnings = packageWarnings.collect (
+        lib.concatLists (
+          lib.mapAttrsToList (
+            nsName: metas:
+            lib.mapAttrsToList (instName: meta: {
+              instance = "${nsName}/${instName}";
+              inherit meta;
+            }) metas
+          ) peekedMetas
+        )
+      );
+
       # The library's warnings at the levels `scorecard.levels` and
-      # `scorecard.exceptions` give them. With the scorecard off, each keeps
-      # its built-in level.
+      # `scorecard.exceptions` give them. With the scorecard off, every one
+      # is listed as a warning, whatever level a package declares for it.
       resolvedWarnings =
         if scorecardEnabled then
           scorecard.resolveWarnings {
             settings = scorecardConfig;
             warnings = raisedWarnings;
+            packageWarnings = declaredWarnings.names;
             ownerOf =
               instance:
               let
@@ -1239,7 +1255,12 @@ in
       # scorecard option. Both hold with the scorecard on or off, so that a
       # cluster that turns it on later has settings that work.
       scorecardSettingAssertions = map (problem: { assertion = false; } // problem) (
-        scorecard.removedOptionProblems scorecardConfig ++ scorecard.settingProblems scorecardConfig
+        scorecard.removedOptionProblems scorecardConfig
+        ++ scorecard.settingProblems {
+          settings = scorecardConfig;
+          packageWarnings = declaredWarnings.names;
+        }
+        ++ declaredWarnings.problems
       );
 
       # A library warning that the cluster raised to `error` fails the
@@ -1453,6 +1474,7 @@ in
       clusterDiagnostics = meta.collectClusterDiagnostics {
         clusterName = name;
         inherit allInstancesList;
+        declaredWarnings = declaredWarnings.names;
         scorecardWarnings = crossScorecardDiag.warnings;
         extraAssertions =
           crossScorecardDiag.assertions

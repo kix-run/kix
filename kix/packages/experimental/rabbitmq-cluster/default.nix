@@ -253,6 +253,8 @@ let
 in
 {
   meta = {
+    name = "rabbitmq-cluster";
+    warnings.storageTooSmall.description = "`storage.size` is under 5 GB, which leaves too little room above the disk free limit the operator sets";
     version = release;
     description = "RabbitMQ cluster run by the RabbitMQ Cluster Operator (RabbitmqCluster)";
     owner = "platform";
@@ -341,6 +343,7 @@ in
   warnings =
     { config, ... }:
     lib.optional (kix.parseQuantity "storage" config.storage.size < 5 * 1000 * 1000 * 1000) {
+      rule = "storageTooSmall";
       option = "storage.size";
       message = "storage.size is ${toString config.storage.size} (under 5 GB). Kix built the RabbitmqCluster with this size. Because the RabbitMQ operator sets disk_free_limit.absolute to 2 GB, the RabbitMQDiskNearAlarm alert can fire on an idle cluster, and at 2 GB or less RabbitMQ starts in a disk alarm and blocks all publishers.";
       fix = "Set storage.size to at least \"5Gi\".";

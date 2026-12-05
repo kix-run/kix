@@ -126,6 +126,8 @@ let
 in
 {
   meta = {
+    name = "cilium";
+    warnings.enforcementWithoutPolicies.description = "Cilium enforces network policy on every pod while `networkPolicy.enable` is false";
     # The chart version, which only the chart delivery deploys. In the other
     # deliveries the environment picks the Cilium version and
     # meta.compatibleWith still compares against this one.
@@ -256,6 +258,7 @@ in
         && !(config.values.policyAuditMode or false)
       )
       {
+        rule = "enforcementWithoutPolicies";
         option = "values.policyEnforcementMode";
         message = "values.policyEnforcementMode is \"always\", while networkPolicy.enable is false. Kix configured Cilium to enforce network policies on every pod and generated no pod network policies. Unless another tool installs network policies, Cilium will block all pod traffic (except cluster DNS when clusterDnsEgress is true).";
         fix = "Set networkPolicy.enable = true in the cluster definition so Kix generates pod policies, set values.policyAuditMode = true to log without blocking traffic, or remove values.policyEnforcementMode.";

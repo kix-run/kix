@@ -168,6 +168,8 @@ let
 in
 {
   meta = {
+    name = "immich";
+    warnings.initChownDataEnabled.description = "`initChownData` adds an init container that runs as root";
     version = release.version;
     description = "Immich server: self-hosted photo and video library, serving the API, web UI, and background jobs from one Deployment";
     inherit owner;
@@ -224,7 +226,12 @@ in
 
   # Printed on the build that passes too, as the reminder to undo the
   # override afterwards.
-  warnings = { config, ... }: lib.optional config.initChownData chownHint;
+  warnings =
+    { config, ... }:
+    lib.optional config.initChownData {
+      rule = "initChownDataEnabled";
+      message = chownHint;
+    };
 
   options = {
     image = kix.options.image {

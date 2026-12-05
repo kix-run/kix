@@ -436,10 +436,19 @@ stack trace (`docs/src/content/docs/reference/package-anatomy.mdx`,
 `_passwordCheck` is the model (cnpg-database).
 
 Return warnings from `warnings` or `deps.<arg>.warnings` as a message string
-or a record with `message` and the same optional fields. Leave `rule` unset on
-a package's own warnings: Kix sets `rule` to `library.packageWarning` and
-prints that name before the message. Warnings returned by library helpers such
-as `scope.requireMetricsApi` already carry their own `rule`.
+or a record with `message` and the same optional fields. Kix prints each
+warning's name before the message, and clusters configure or accept warnings
+by name in `scorecard.levels` and `scorecard.exceptions`. Give each distinct
+warning its own name (`rabbitmq-cluster`'s `storageTooSmall` is the model):
+set `meta.name` to the package's directory name without `experimental/`,
+declare `meta.warnings.<shortName> = { description = "..."; }` in
+`lowerCamelCase` (with optional `level` of `"info"`, `"warning"`, or
+`"error"`), and set `rule = "<shortName>"` on the warning in `warnings`,
+`deps.<arg>.warnings`, or resource `_warnings`. Kix expands the name to
+`package.<meta.name>.<shortName>`. Warnings that omit `rule` use
+`library.packageWarning`, and warnings from library helpers such as
+`scope.requireMetricsApi` keep their own `library.*` `rule`. An undeclared
+short name or a `package.*` prefix in `rule` stops evaluation.
 
 ### Accepting a scorecard finding
 

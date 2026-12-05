@@ -186,6 +186,7 @@ meta = {
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
+| `name` | string | None | Package identifier using lowercase letters, digits, and hyphens (starting and ending with a letter or digit, such as `"my-package"`). Required when `meta.warnings` is non-empty, because each declared warning is named `package.<name>.<shortName>`. Built-in packages use their directory name without `experimental/`. |
 | `version` | string | None | Upstream software version the package deploys by default (`[vV]?<digits>(.<digits>)*[-<suffix>][+<build>]`). An instance reports it unless the package builds an `out.version`. See [The version an instance reports](#the-version-an-instance-reports). |
 | `description` | string | None | Non-empty one-line summary of the package. Checked by the `governance.hasDescription` scorecard rule (`info` severity). |
 | `roles` | list of strings | `[ ]` | Platform capabilities provided by this package. |
@@ -203,6 +204,7 @@ meta = {
 | `scope` | `"cluster"` \| `"namespace"` | unset | `"cluster"`: consumers in every namespace find an instance by name, and auto-instantiation places the package once per cluster in `autoNamespace` or the catalog entry's `namespace` (without either, evaluation fails; declare the instance under `instances` or set `autoNamespace`). `"namespace"`: an instance is never used from another namespace, not even with `ref`. Unset: an instance in another namespace is used only when the consumer names it with `deps.<arg> = ref.<namespace>.<instance>`. Packages that claim a role or declare a `cluster:` conflict still serve the whole cluster, as do instances that Kix creates from `availablePackages` or enables via `optional = true` to satisfy a dependency. A `kix.mkImport` stand-in defaults to `"cluster"`. |
 | `owner` | string | None | Team or owner identifier used by `governance.hasOwner` and the `owner` target in `scorecard.exceptions`. Built-in packages use `"platform"` for cluster infrastructure and `"app-team"` for applications, so you can set different rule severities for each. |
 | `deprecated` | `{ message; replacement?; }` | None | Emits an evaluation warning when the package is instantiated. |
+| `warnings` | attrset of `{ description; level?; }` | `{ }` | Named warnings declared by the package, keyed by `lowerCamelCase` short name (`level`: `"info"`, `"warning"` by default, or `"error"`). Requires `meta.name`. See [Naming a warning](#naming-a-warning). |
 
 ### `meta.version`
 
@@ -727,7 +729,38 @@ assertions =
   ];
 ```
 
-An assertion takes the same optional fields as `scope.fail` (below): `fix`, `id`, `object`, `option`, `dependency`, and `clusterOption`. A warning is a message, or an attribute set with `message` and the same optional fields. Kix sets `rule` to `library.packageWarning` automatically and prints that [name](/docs/reference/scorecard-and-rules/#names-of-findings) before the message, so leave `rule` unset on a package's own warnings. Kix adds the instance to each, so the message does not name it. Failed `assertions` stop evaluation, and Kix lists every failed assertion of the cluster at once. `warnings` do not stop evaluation. `kix check` lists them under its table, and every other command that evaluates a cluster or reads a bundle with `--bundle` prints them to stderr. Return warnings from `warnings` or `deps.<name>.warnings`; Kix hides `builtins.trace` and `lib.warn` output when evaluation succeeds. A field in the wrong form, such as an `id` that is not a change record id or an unknown `rule`, stops evaluation in a warning as it does in an error.
+An assertion takes the same optional fields as `scope.fail` (below): `fix`, `id`, `object`, `option`, `dependency`, and `clusterOption`. A warning is a message, or an attribute set with `message` and the same optional fields. Kix prints each warning's [name](/docs/reference/scorecard-and-rules/#names-of-findings) before the message, using `library.packageWarning` when `rule` is omitted (see [Naming a warning](#naming-a-warning) to declare package-specific warning names). Kix adds the instance to each, so the message does not name it. Failed `assertions` stop evaluation, and Kix lists every failed assertion of the cluster at once. `warnings` do not stop evaluation. `kix check` lists them under its table, and every other command that evaluates a cluster or reads a bundle with `--bundle` prints them to stderr. Return warnings from `warnings` or `deps.<name>.warnings`; Kix hides `builtins.trace` and `lib.warn` output when evaluation succeeds. A field in the wrong form, such as an `id` that is not a change record id or an unknown `rule`, stops evaluation in a warning as it does in an error.
+
+### Naming a warning
+
+Clusters configure or accept warnings by name in `scorecard.levels` and `scorecard.exceptions`. Unnamed warnings all share `library.packageWarning`, so a cluster cannot configure one warning from a package without affecting the rest. Declare a distinct name in `meta.warnings` for each warning a cluster might configure separately:
+
+```nix
+meta = {
+  name = "shop";
+  warnings.diskTooSmall = {
+    description = "The data volume is smaller than the software needs";
+    level = "warning";
+  };
+};
+
+warnings =
+  { config, ... }:
+  lib.optional (kix.parseQuantity "storage" config.storage.size < 5 * 1000 * 1000 * 1000) {
+    rule = "diskTooSmall";
+    option = "storage.size";
+    message = "storage.size is under 5 GB, so the disk alarm can fire on an idle server.";
+  };
+```
+
+Kix expands this warning's name to `package.shop.diskTooSmall` (`package.<meta.name>.<shortName>`), prints that name in output, and accepts it in [`scorecard.levels` and `scorecard.exceptions`](/docs/reference/scorecard-and-rules/#package-warnings).
+
+- `meta.warnings.<shortName>` requires a non-empty `description` string summarizing what the warning reports, plus an optional built-in `level` (`"info"`, `"warning"` by default, or `"error"`). [`scorecard.maxDefaultLevel`](/docs/reference/cluster-configuration/) caps the built-in level just like a scorecard rule.
+- Format `<shortName>` in `lowerCamelCase` using letters and digits only (starting with a lowercase letter), naming the condition detected (such as `diskTooSmall`).
+- Set `rule = "<shortName>"` on warnings returned from `warnings`, `deps.<name>.warnings`, or resource `_warnings`. Omit the `package.<meta.name>.` prefix in `rule`.
+- Evaluation stops if a warning sets an undeclared short name or a `package.*` prefix, if `meta.warnings` is non-empty without `meta.name`, or if a `meta.warnings` entry has an empty `description`, an invalid `level`, or unknown fields.
+- Two packages in the same cluster cannot declare the same `package.<meta.name>.<shortName>` with different levels (different descriptions are allowed). Pick a `meta.name` specific to your package.
+- Treat declared warning names as stable public identifiers; renaming one breaks `scorecard.levels` and `scorecard.exceptions` in clusters that reference it.
 
 ### Raising an error with `scope.fail`
 
@@ -751,7 +784,7 @@ _passwordCheck =
 | `message` | Yes | What is wrong. `scope.fail "text"` is short for `scope.fail { message = "text"; }`. |
 | `fix` | No | What to change. It may span several lines, such as a line to paste into the cluster definition. |
 | `id` | No | The change record id, such as `"K0001"`, when the error refuses something an upgrade removed. |
-| `rule` | No | The [finding name](/docs/reference/scorecard-and-rules/#names-of-findings). Leave this unset on package errors and warnings: Kix sets `library.packageWarning` on package warnings automatically, and package errors have no `rule`. On warnings, `rule` accepts only built-in `library.*` names (such as warnings returned by library helpers); any other value stops evaluation. |
+| `rule` | No | [Finding name](/docs/reference/scorecard-and-rules/#names-of-findings) for warnings (omit on errors). Set `rule` to a short name declared in `meta.warnings` (see [Naming a warning](#naming-a-warning)), a built-in `library.*` name (such as one returned by a library helper), or leave it unset to default to `library.packageWarning`. Any other value stops evaluation. |
 | `object` | No | The Kubernetes object at fault, as `{ kind = "Deployment"; name = "web"; }`, with an optional `namespace`. |
 | `option` | No | The option to change, as a path in the instance's `config`, such as `"tls.secretName"`. `kix pin set --option` takes the same form. |
 | `dependency` | No | The dependency to change, as its name in the instance's `deps`, such as `"database"`. |

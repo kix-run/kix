@@ -36,7 +36,7 @@ fn deploy_dry_run_shows_plan() {
         .args(["deploy", "cli-fixture", "--dry-run", "--yes", "--offline"])
         .assert()
         .code(2)
-        .stderr(predicate::str::contains("Warnings from the Kix library"))
+        .stderr(predicate::str::contains("Warnings, "))
         .stdout(predicate::str::contains("Plan:"))
         .stdout(predicate::str::contains("added"))
         .stdout(predicate::str::contains(
@@ -68,7 +68,7 @@ fn plan_save_writes_the_plan_file() {
         .assert()
         .code(2)
         .stderr(predicate::str::contains("Saved the plan to"))
-        .stderr(predicate::str::contains("Warnings from the Kix library"));
+        .stderr(predicate::str::contains("Warnings, "));
     let file = std::fs::File::open(&path).unwrap();
     let (mut file, _) = kix::plan::file::PlanFile::verify(file).expect("a valid plan file");
     let header = file.header().clone();
@@ -258,9 +258,7 @@ fn plan_markdown_lists_library_warnings() {
         .args(["plan", "cli-fixture", "--offline", "-o", "markdown"])
         .assert()
         .code(2)
-        .stdout(predicate::str::contains(
-            "#### :warning: Warnings from the Kix library",
-        ))
+        .stdout(predicate::str::contains("#### :warning: Warnings ("))
         .stdout(predicate::str::contains(
             "availability \"node\" was requested",
         ));

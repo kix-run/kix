@@ -361,7 +361,7 @@ These items also apply to text the change adds under `docs/`, `housekeeping/`, a
 - Pr12. Does a package-internal consistency check (vendored sources against `release`) sit in `assertions` that every cluster evaluates? Fix: a lib test or the vendoring script.
 - Pr13. Do docs or CLI text list packages by behaviour ("packages that hash a ConfigMap")? Fix: phrase them as examples, or give the grep that finds the current set.
 - Pr14. Does the package warn with `builtins.trace` or `lib.warn`, or name the instance or a resource in a warning's text? Kix hides `builtins.trace` and `lib.warn` output when the build succeeds, and adds the instance name to each warning automatically. Detect: `grep -n 'lib.warn\|builtins.trace' *.nix`. Fix: return warnings from `warnings` (which receives `{ config, self, deps, clusterConfig }`) or `deps.<arg>.warnings` as `{ message; fix ? ; object ? ; option ? ; dependency ? ; clusterOption ? ; }`, and include any warnings returned by `scope.requireMetricsApi` in `warnings`.
-- Pr15. Does a package warning set `rule`? Kix sets `rule` to `library.packageWarning` automatically and prints it before the message. Packages cannot define new rule names, and setting `rule` to an unknown name or a name outside `library.*` stops evaluation. Detect: `grep -n 'rule = ' *.nix`. Fix: remove `rule` from the package's own warnings (warnings forwarded from library helpers keep the helper's `rule`).
+- Pr15. Does each warning a cluster might configure or accept separately have a declared name? Unnamed warnings share `library.packageWarning`, so a cluster cannot configure one without affecting the rest. To name a warning, set `meta.name` to the package's directory name (without `experimental/`), declare `meta.warnings.<shortName> = { description; level ? "warning"; }`, and set `rule = "<shortName>"` on the warning so Kix names it `package.<meta.name>.<shortName>`. Evaluation stops on an undeclared short name, `meta.warnings` without `meta.name`, or any other `rule` outside `library.*`. Detect: `grep -n 'rule = \|warnings' *.nix`. Fix: declare a `lowerCamelCase` name for each distinct condition, leave helper warnings (such as `scope.requireMetricsApi`) with their existing `library.*` `rule`, and omit `meta.name` when `meta.warnings` is unset. Never rename a published warning name, because clusters reference it in `scorecard.levels` and `scorecard.exceptions`.
 - Pr16. Does the change add or rename a scorecard rule, library warning, or validation check? Check the name against "How names are formed" in `docs/src/content/docs/reference/scorecard-and-rules.mdx` (and the `rules/registry.nix` entry in `kix/lib/architecture.md`), and make sure any rename maps the old name to the new one in `renamed` in `kix/lib/rules/registry.nix`. Detect: the `diagnostic-names-form` test checks syntax and `renamed`, so review what the name means by hand. Fix: rename to match the naming rules and update `renamed`.
 
 ### Docs and tests (T)
@@ -456,7 +456,7 @@ Check `df -BG --output=avail /` before a build. Redundant-requires and
 orphaned-part warnings do not fail the build, and appear only when the
 toggle that creates the part is on: run `kix check` on the test cluster that
 turns on every toggle and has each optional dependency present, and read the
-"Warnings from the Kix library" list under its table. Each warning names its
+"Warnings" list under its table. Each warning names its
 object.
 A test cluster that depends on a package from an unmerged change builds with
 a `kix.mkImport` stand-in; note the merge order.

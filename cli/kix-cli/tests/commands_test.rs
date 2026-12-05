@@ -135,7 +135,7 @@ fn check_shows_library_warnings() {
         .args(["check", "cli-fixture"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Warnings from the Kix library"))
+        .stdout(predicate::str::contains("Warnings, "))
         .stdout(predicate::str::contains(warning));
 
     let out = kix()
@@ -181,7 +181,7 @@ fn evaluating_commands_show_library_warnings() {
             .args(args)
             .assert()
             .success()
-            .stderr(predicate::str::contains("Warnings from the Kix library"))
+            .stderr(predicate::str::contains("Warnings, "))
             .stderr(predicate::str::contains(
                 "availability \"node\" was requested",
             ))

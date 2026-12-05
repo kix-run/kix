@@ -7,6 +7,7 @@ let
   versions = import ./core/version.nix { inherit lib; };
   errors = import ./core/error.nix { inherit lib; };
   packageLib = import ./core/package.nix { inherit lib; };
+  packageWarnings = import ./core/package-warnings.nix { inherit lib; };
   inherit (import ./core/util.nix { inherit lib; }) instanceLabel reasonSentence;
 
   failedAssertion = message: {
@@ -403,6 +404,11 @@ rec {
         )
       ) (packageMeta.unsafe or [ ]);
 
+      # Refuse a `meta.warnings` entry or a `meta.name` in the wrong form.
+      warningNameAssertions = map (
+        problem: { assertion = false; } // problem
+      ) (packageWarnings.declarationsOf packageMeta).problems;
+
       deprecated = packageMeta.deprecated or null;
       deprecationWarnings =
         if deprecated == null then
@@ -424,6 +430,7 @@ rec {
         conflictAssertions
         scopeAssertions
         unsafeAssertions
+        warningNameAssertions
       ];
       warnings =
         deprecationWarnings ++ builtins.concatMap (d: d.warnings) versionDiags ++ supportedWarnings;
@@ -437,6 +444,13 @@ rec {
       depsEnrichment ? { },
       resolvedDeps ? { },
       clusterConfig ? { },
+      # The package's `meta`, which declares its warning names, and
+      # `{ instance; package; }` for the error that refuses an undeclared
+      # one.
+      packageMeta ? { },
+      where ? {
+        instance = null;
+      },
     }:
     let
       ctx = {
@@ -448,9 +462,10 @@ rec {
         inherit clusterConfig;
       };
 
-      # A package's warning that sets no `rule` takes the name every such
-      # warning shares.
-      ownWarning = errors.named "library.packageWarning";
+      # Name each warning the package returns. A `deps.<name>.warnings`
+      # function belongs to this package too, so its warnings take this
+      # package's names.
+      ownWarning = packageWarnings.namer where packageMeta;
 
       depDiagnostics =
         lib.foldlAttrs
@@ -509,15 +524,18 @@ rec {
       packageResult,
       structuralWarnings,
       scorecardWarnings ? [ ],
+      # The `meta` of the instance's package, whose declared warning names
+      # are the only `package.*` names a warning of the instance may hold.
+      packageMeta ? { },
     }:
     let
       where = {
         instance = "${namespaceName}/${instanceName}";
         package = packageId;
       };
-      allWarnings = map (errors.warningFor where) (
-        metaResult.warnings ++ structuralWarnings ++ packageResult.warnings
-      );
+      allWarnings = map (errors.warningFor (
+        where // { packageWarnings = (packageWarnings.declarationsOf packageMeta).names; }
+      )) (metaResult.warnings ++ structuralWarnings ++ packageResult.warnings);
       allAssertions = map (a: lib.filterAttrs (_: v: v != null) where // a) (
         metaResult.assertions ++ packageResult.assertions
       );
@@ -541,6 +559,9 @@ rec {
       scorecardWarnings ? [ ],
       extraAssertions ? [ ],
       extraWarnings ? [ ],
+      # The warning names the cluster's packages declare, by full name. A
+      # warning that the cluster raised to an error carries one in `rule`.
+      declaredWarnings ? { },
     }:
     let
       collect =
@@ -554,6 +575,7 @@ rec {
         else
           errors.failAll {
             cluster = clusterName;
+            packageWarnings = declaredWarnings;
             errors = map (errors.fromAssertion null) failedAssertions;
           };
     in

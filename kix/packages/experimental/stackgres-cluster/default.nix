@@ -205,6 +205,8 @@ let
 in
 {
   meta = {
+    name = "stackgres-cluster";
+    warnings.objectStorageWithoutBackups.description = "An `sgObjectStorage` instance is in the namespace while `backups` is null";
     description = "PostgreSQL cluster run by the StackGres operator (SGCluster)";
     owner = "platform";
     defaultAliases = [ "postgres" ];
@@ -253,8 +255,10 @@ in
 
   warnings =
     { config, deps, ... }:
-    lib.optional (config.backups == null && deps ? sgObjectStorage)
-      "an sgObjectStorage instance resolved in ${ns} but backups is null, so this cluster takes no backups.";
+    lib.optional (config.backups == null && deps ? sgObjectStorage) {
+      rule = "objectStorageWithoutBackups";
+      message = "an sgObjectStorage instance resolved in ${ns} but backups is null, so this cluster takes no backups.";
+    };
 
   deps.stackgresOperator.assertions = dep: [
     {

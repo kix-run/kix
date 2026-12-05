@@ -180,7 +180,7 @@ pub fn describe_warnings(warnings: &[LibraryRecord]) -> String {
     if warnings.is_empty() {
         return String::new();
     }
-    let mut out = format!("Warnings from the Kix library, {}:", warnings.len());
+    let mut out = format!("Warnings, {}:", warnings.len());
     for w in warnings {
         out.push_str("\n  ");
         out.push_str(w.describe("    ").trim_end());
@@ -250,7 +250,7 @@ mod tests {
         }));
         assert_eq!(
             describe_warnings(&[w, warning(serde_json::json!({"message": "cluster"}))]),
-            "Warnings from the Kix library, 2:\n  \
+            "Warnings, 2:\n  \
              shop/db: first\n    second\n    Object: Job shop/migrate\n    \
              Option: replicas\n    Fix: Leave it out.\n  cluster"
         );

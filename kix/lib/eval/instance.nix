@@ -14,6 +14,7 @@
 
 let
   inherit (import ../core/error.nix { inherit lib; }) fail named;
+  packageWarnings = import ../core/package-warnings.nix { inherit lib; };
   kixAnnotations = import ../core/annotations.nix;
   kixKeys = kixAnnotations.keys;
   inherit (k8s) mkPackageInstance;
@@ -424,15 +425,29 @@ in
           r: r._injectedResources or [ ]
         ) _partResourcesFromParts;
 
+        # Name a warning of this instance's package.
+        packageWhere = {
+          instance = where;
+          package = packageLib.idOf instCfg.package;
+        };
+        namePackageWarning = packageWarnings.namer packageWhere packageMeta;
+
         # Collect the warnings attached to every resource the instance ships
         # (`_warnings`, `core/resource.nix` and `scope/builders.nix`): its
         # parts, the resources workload interceptors inject, and the
         # resources instance processors return. A resource that two parts
-        # name gives its warnings once. A warning that a package attached
-        # without a `rule` takes the name every such warning shares.
+        # name gives its warnings once. A warning that the package attached
+        # to one of its parts is named as the warnings the package returns
+        # are: `rule` is a short name the package declares, and without one
+        # the warning takes the name every such warning shares. The library
+        # and the workload interceptors have already set a `library.*` name
+        # on what they added to a part. A resource that a hook built is not
+        # the package's, so a warning on it takes no name the package
+        # declares.
         _resourceWarnings = lib.unique (
-          builtins.concatMap (r: map (named "library.packageWarning") (r._warnings or [ ])) (
-            _partResourcesFromParts ++ _scopeInjectedResources ++ processorResources
+          builtins.concatMap (r: map namePackageWarning (r._warnings or [ ])) _partResourcesFromParts
+          ++ builtins.concatMap (r: map (named packageWarnings.defaultName) (r._warnings or [ ])) (
+            _scopeInjectedResources ++ processorResources
           )
         );
 
@@ -866,6 +881,8 @@ in
           builtins.filter hookMissingDep postHooks;
 
         packageResultRaw = meta.evaluatePackageDiagnostics {
+          inherit packageMeta;
+          where = packageWhere;
           inherit
             raw
             evaluatedConfig
@@ -941,6 +958,7 @@ in
         diagnostics = meta.combineDiagnostics {
           packageId = packageLib.idOf instCfg.package;
           inherit
+            packageMeta
             instanceName
             namespaceName
             metaResult
