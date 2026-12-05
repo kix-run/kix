@@ -19,16 +19,26 @@ let
 
   # The vendored ClusterRole grants no access to discovery.k8s.io
   # EndpointSlices, which this flag makes the operator write for the
-  # kubelet Service.
-  endpointSliceArgs = builtins.filter (
-    a: builtins.match "--?kubelet-endpointslice(=.*)?" a != null && a != "--kubelet-endpointslice=false"
-  ) config.extraArgs;
+  # kubelet Service. The flag is a Go `flag.Bool`, the last setting wins,
+  # and these are the words `strconv.ParseBool` reads as false.
+  endpointSlice = kix.argValues {
+    parser = "go";
+    boolean = true;
+  } "--kubelet-endpointslice" config.extraArgs;
+  goFalse = [
+    "0"
+    "f"
+    "F"
+    "false"
+    "FALSE"
+    "False"
+  ];
 
   args =
-    if endpointSliceArgs != [ ] then
+    if endpointSlice != [ ] && !(builtins.elem (lib.last endpointSlice) goFalse) then
       scope.fail {
         option = "extraArgs";
-        message = "extraArgs sets \"${builtins.head endpointSliceArgs}\", which makes the operator write EndpointSlices for the kubelet Service, and the package's ClusterRole (the upstream role in rbac/) does not grant access to EndpointSlices.";
+        message = "extraArgs sets --kubelet-endpointslice to \"${lib.last endpointSlice}\". That flag tells Prometheus Operator to write EndpointSlices for the kubelet Service, which its ClusterRole does not allow.";
         fix = "Remove it; the operator keeps the kubelet targets in Endpoints (--kubelet-endpoints, on by default).";
       }
     else

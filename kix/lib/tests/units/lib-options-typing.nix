@@ -1022,7 +1022,8 @@ in
   # to a one-letter flag under "gnu", or in the next word. The next word is
   # then no flag of its own. "component-base" reads `_` in a name as `-`,
   # and "gnu" does not. An attribute set gives the values of its matching
-  # keys.
+  # keys. With `boolean`, a word without `=` gives "true" and the next word
+  # is not a value.
   lib-options-typing-arg-values =
     let
       values = parser: kixlib.argValues { inherit parser; };
@@ -1072,6 +1073,20 @@ in
         ];
         gnuUnderscore = values "gnu" "--leader-elect" [ "--leader_elect=false" ];
         none = values "gnu" "--registry" [ ];
+        boolean =
+          kixlib.argValues
+            {
+              parser = "go";
+              boolean = true;
+            }
+            "--kubelet-endpointslice"
+            [
+              "-kubelet-endpointslice=false"
+              "--kubelet-endpointslice"
+              "false"
+              "--kubelet-endpointslice-x"
+              "--kubelet-endpointslice=0"
+            ];
       };
       expected = {
         gnu = [
@@ -1102,6 +1117,11 @@ in
         ];
         gnuUnderscore = [ ];
         none = [ ];
+        boolean = [
+          "false"
+          "true"
+          "0"
+        ];
       };
     in
     (

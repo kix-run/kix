@@ -48,8 +48,9 @@
 #
 # Escape hatches: `extraArgs` and `env` on the operator container, and the
 # instance's `partsOverlays` for placement and anything else in the pod spec.
-# `extraArgs` refuses `--kubelet-endpointslice`, which needs EndpointSlice
-# access the vendored ClusterRole does not grant.
+# `extraArgs` refuses `--kubelet-endpointslice` unless its last setting is
+# false, because the flag needs EndpointSlice access the vendored ClusterRole
+# does not grant.
 #
 # Alerts: none in this package. prometheus-default-rules vendors upstream's
 # `prometheus-operator` rule group, scoped to this operator's metrics

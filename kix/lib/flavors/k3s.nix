@@ -30,6 +30,14 @@ in
   # Default `--cluster-cidr` in k3s.
   cluster.network.podCidr = lib.mkDefault "10.42.0.0/16";
 
+  # ServiceLB's svclb pods rewrite traffic from a host port to the
+  # Service's cluster IP with iptables in their own network namespace. A
+  # cluster started with `--disable servicelb` binds `loadBalancer`
+  # elsewhere, and then nothing forwards this way.
+  cluster.network.loadBalancerForwardsFromPods = lib.mkDefault (
+    config.cluster.roles.loadBalancer.binding == "exclusive"
+  );
+
   cluster.roles = {
     cni = {
       binding = lib.mkDefault "exclusive";
