@@ -255,10 +255,14 @@ in
       # Validate `metadata.name` against Kubernetes apimachinery naming rules,
       # since the OpenAPI schema does not constrain `metadata.name`. RBAC kinds
       # are exempt because the API server only forbids path separators in their
-      # names.
+      # names. `id` is the change record id the refusal prints, or null.
       checkResourceName =
+        {
+          id ? null,
+        }:
         args:
         let
+          withId = e: e // lib.optionalAttrs (id != null) { inherit id; };
           kind = args.kind or "";
           name = builtins.unsafeDiscardStringContext (toString (args.name or ""));
           exempt = builtins.elem kind [
@@ -279,13 +283,15 @@ in
         if kind == "" || name == "" || exempt then
           null
         else if tooLong then
-          failHere {
+          failHere (withId {
             message = "${kind} name '${name}' is ${toString (builtins.stringLength name)} characters; Kubernetes allows at most ${toString rule.max} for this kind${
               lib.optionalString (rule ? maxReason) ", because ${rule.maxReason}"
             }.";
-          }
+          })
         else if malformed then
-          failHere { message = "${kind} name '${name}' is not valid. It must be ${rule.desc}.${hint}"; }
+          failHere (withId {
+            message = "${kind} name '${name}' is not valid. It must be ${rule.desc}.${hint}";
+          })
         else
           null;
 
