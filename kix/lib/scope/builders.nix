@@ -270,7 +270,7 @@ in
         in
         builtins.seq (refuseOwnArguments builder clusterPlacementFixes args) (
           builtins.seq (checkNoHoldsData args) (
-            builtins.deepSeq accepted (
+            builtins.seq (builtins.deepSeq accepted (validators.checkResourceName args)) (
               k8s.mkResourceFor {
                 inherit builder;
                 instance = builtBy;
