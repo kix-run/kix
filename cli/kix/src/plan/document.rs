@@ -645,6 +645,12 @@ pub struct Replaced {
     /// build changes the claims the object describes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub claims_unchanged: bool,
+    /// The fields of the new object that the check before the delete left
+    /// out, because only one object may hold them at a time and the old
+    /// object still held them, such as `spec.ports.*.nodePort`. Kubernetes
+    /// first checks them when the deploy creates the new object.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held_fields: Vec<String>,
 }
 
 impl Replaced {
@@ -664,6 +670,7 @@ impl Replaced {
                     owned: change.owned,
                     loses_data: change.loses_data,
                     claims_unchanged: change.claims_unchanged,
+                    held_fields: crate::manifest::fixed::FixedFields::held_by(manifest),
                 })
             })
             .collect();

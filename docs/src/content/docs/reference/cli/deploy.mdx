@@ -354,11 +354,15 @@ the new object only after Kix deletes the old one, the error reports that the
 old object is no longer on the cluster.
 
 Because the dry-run create uses a temporary name while the old object is still
-on the cluster, it cannot check rules or conflicts on `<name>`, and Kubernetes
-rejects a valid replacement at a `ResourceQuota` limit, on a
-`globalDefault: true` `PriorityClass`, or on a `Service` with a fixed
-`nodePort` held by the old `Service`. When the old object is the only cause of
-the error, delete it with `kubectl delete` and run `kix deploy` again.
+on the cluster, it cannot check rules or conflicts on `<name>`. Some fields can
+belong to only one object at a time: a `Service`'s `spec.ports[].nodePort` and
+`spec.healthCheckNodePort`, and `globalDefault: true` on a `PriorityClass`. The
+old object still holds them, so the dry-run create leaves them out, and the
+plan names them on the replaced object's line. Kubernetes first checks them
+when the deploy creates the new object, after the old one is deleted.
+Kubernetes still rejects a valid replacement at a `ResourceQuota` limit. When
+the old object is the only cause of the error, delete it with `kubectl delete`
+and run `kix deploy` again.
 
 If a replacement would delete stored data, `kix plan` exits `3`, and
 `kix deploy` and `kix rollback` stop before applying anything unless you pass

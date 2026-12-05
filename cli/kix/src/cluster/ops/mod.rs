@@ -535,7 +535,7 @@ pub(crate) enum ReplaceError {
     /// A dry run found that Kubernetes would refuse the new object. Nothing
     /// was deleted.
     #[error(
-        "Kubernetes rejected the new {rid} in the dry-run check before deletion, so the old {rid} was not deleted. Fix the error and run the command again. Because this check uses a temporary `*-kix-dry-run-*` name while the old object is still on the cluster, Kubernetes also rejects valid replacements at a ResourceQuota limit, on a `globalDefault: true` PriorityClass, or on a fixed Service `nodePort`; in those cases, delete the old {rid} with `kubectl delete` first. Kubernetes reported: {source}"
+        "Kubernetes rejected the new {rid} in the dry-run check before deletion, so the old {rid} was not deleted. Fix the error and run the command again. Because this check uses a temporary `*-kix-dry-run-*` name while the old object is still on the cluster, Kubernetes also rejects a valid replacement at a ResourceQuota limit; in that case, delete the old {rid} with `kubectl delete` first. Kubernetes reported: {source}"
     )]
     Checked { rid: ResourceId, source: ApplyError },
     /// Kubernetes refused the new object after the old one was deleted.
