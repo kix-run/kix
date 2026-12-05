@@ -213,8 +213,8 @@ let
     else if other != null then
       fail {
         clusterOption = "scorecard.exceptions";
-        message = "Two entries of scorecard.exceptions apply to the same finding of `${ruleName}`, reach equally far, and disagree: ${describeException first} gives `${resultOf first}`, and ${describeException other} gives `${resultOf other}`. Kix stopped the build.";
-        fix = "Remove one of the two entries, give them the same result, or add a narrower target to one of them. Targets rank from narrowest to widest: ${lib.concatStringsSep ", " reachOrder}. At equal reach, an entry that names the rule exactly wins over one that names it by a pattern.";
+        message = "Conflicting entries in scorecard.exceptions match the same `${ruleName}` finding with equally specific targets: ${describeException first} sets `${resultOf first}`, and ${describeException other} sets `${resultOf other}`. Kix stopped the build.";
+        fix = "Remove one entry, set both to the same result, or add a narrower target to one of them. Targets from narrowest to widest: ${lib.concatStringsSep ", " reachOrder}. When targets are equally specific, an exact rule name wins over a `*` pattern.";
       }
     else
       first;
@@ -778,7 +778,7 @@ rec {
         else if scope == "namespace" || scope == "cluster" then
           failWith {
             message = "${subject}: `accept` cannot suppress `${name}`, which checks a whole ${scope}. An `accept` entry applies only to rules that check one object or one package, so Kix stopped evaluation.";
-            fix = "Remove this `accept` entry, or set the rule's level in `scorecard.levels` in the cluster definition.";
+            fix = "Remove this `accept` entry, or configure `${name}` in `scorecard.levels` (or `scorecard.exceptions` for a namespace) in the cluster definition.";
           }
         else
           name;
@@ -973,7 +973,7 @@ rec {
           kind = null;
           resource = null;
           container = null;
-          message = "scorecard.exceptions ${describeException e} accepts a finding that Kix did not report. Remove the entry, or correct its rule and targets.";
+          message = "scorecard.exceptions ${describeException e} matched no reported finding. Remove this unused entry, or fix its `rule` and target fields.";
           tags = [ ];
         })
         (
@@ -1100,8 +1100,8 @@ rec {
         option: names:
         lib.optional (names != [ ]) {
           clusterOption = "scorecard.${option}";
-          message = "scorecard.${option} names ${quoted names}. No setting changes a validation check or the Pod Security check, because each reports an object that Kubernetes would reject, that would do nothing, or that breaks a rule Kix depends on. Kix stopped the build.";
-          fix = "Remove the entry from scorecard.${option}, and fix the object that the check reports.";
+          message = "scorecard.${option} cannot configure ${quoted names}. Validation checks (`validation.*`) and Pod Security checks (`podSecurity.*`) cannot be lowered, turned off, or accepted, and no setting changes them, because each reports an object that Kubernetes would reject, that would do nothing, or that breaks a rule Kix depends on. Kix stopped the build.";
+          fix = "Remove ${quoted names} from scorecard.${option} and fix the underlying resource.";
         };
 
       levels = lib.mapAttrs (_: levelSetting) (settings.levels or { });
@@ -1120,8 +1120,8 @@ rec {
         ++ guarded "levels" (builtins.filter isGuard levelNames)
         ++ map (name: {
           clusterOption = "scorecard.levels";
-          message = "scorecard.levels names `${name}`, which is a pattern. scorecard.levels takes the exact name of one rule or library warning. Kix stopped the build.";
-          fix = "Write one line of scorecard.levels for each rule. To set a level by pattern for part of the cluster, add an entry to scorecard.exceptions, which takes `rule = ${nix name};` with a target such as `namespace`.";
+          message = "scorecard.levels cannot use the wildcard pattern `${name}`. Keys in scorecard.levels must be exact rule or library warning names. Kix stopped the build.";
+          fix = "List each rule by its exact name in scorecard.levels, or add an entry to scorecard.exceptions with `rule = ${nix name};` and a target such as `namespace` or `owner`.";
         }) (builtins.filter (n: !(isKnown n) && !(isGuard n) && isLevelPattern n) levelNames)
         ++ builtins.concatMap (
           name:
@@ -1135,12 +1135,16 @@ rec {
               clusterOption = "scorecard.levels";
               message =
                 if s.level == "off" then
-                  "scorecard.levels turns `${name}` off and gives no reason. Kix stopped the build."
+                  "scorecard.levels sets `${name}` to `off` without a non-empty `reason`. Kix stopped the build."
                 else
-                  "scorecard.levels sets `${name}` to `${s.level}`, which is lower than its built-in level `${
+                  "scorecard.levels lowers `${name}` from its built-in level `${
                     builtInLevel settings name (definitionOf name)
-                  }`, and gives no reason. Kix stopped the build.";
-              fix = "Write `${form}` and say in `reason` why this cluster reports less than the default.";
+                  }` to `${s.level}` without a non-empty `reason`. Kix stopped the build.";
+              fix =
+                if s.level == "off" then
+                  "Write `${form}` and explain in `reason` why this rule is turned off."
+                else
+                  "Write `${form}` and explain in `reason` why this rule's level is lowered.";
             }
         ) levelNames;
 
@@ -1163,19 +1167,16 @@ rec {
         in
         if reachOf e == null then
           [
-            (problem "names no target besides the rule." "Add at least one of `owner`, `namespace`, `instance`, `object`, or `container`. To set a rule's level for the whole cluster, use scorecard.levels.")
+            (problem "must set at least one target field (`owner`, `namespace`, `instance`, `object`, or `container`)." "Add a target field to scope this exception, or move the rule to scorecard.levels to set its level for the whole cluster.")
           ]
         else if (level != null) == accept then
           [
-            (problem
-              (
-                if accept then
-                  "sets both `level` and `accept = true`."
-                else
-                  "sets neither `level` nor `accept = true`."
-              )
-              "Set `level` to give the matching findings another level, or set `accept = true` to accept them, and not both."
-            )
+            (problem (
+              if accept then
+                "sets both `level` and `accept = true`."
+              else
+                "sets neither `level` nor `accept = true`."
+            ) "Set either `level` (to `info`, `warning`, or `error`) or `accept = true`.")
           ]
         else if matched == [ ] then
           if builtins.any (matchPattern e.rule) guardNames then
@@ -1184,7 +1185,7 @@ rec {
             unknown "exceptions" [ e.rule ]
         else if level == "off" then
           [
-            (problem "sets `level = \"off\"`. An entry of scorecard.exceptions cannot turn findings off, because nothing would then record what the cluster hides." "To stop listing the matching findings, accept them. Kix counts accepted findings, lists them with `kix check -v`, and warns when the entry accepts nothing. Write the entry as `${
+            (problem "sets `level = \"off\"`, which is not allowed in scorecard.exceptions." "Use `accept = true` so `kix check` still counts the suppressed findings (and lists them under `-v`): `${
               exceptionText (
                 removeAttrs e [
                   "level"
@@ -1194,28 +1195,28 @@ rec {
                   accept = true;
                 }
               ) true
-            }`. To turn a rule off for the whole cluster, use scorecard.levels.")
+            }`. To turn a rule off across the whole cluster, set `level = \"off\"` in scorecard.levels.")
           ]
         else
           lib.optional (malformed "instance") (
-            problem "sets `instance = \"${e.instance}\"`, which is not in the form `<namespace>/<name>`." "Write the instance as `<namespace>/<name>`, such as `ingress/ingress-nginx`. To match a whole namespace, use `namespace`."
+            problem "sets `instance = \"${e.instance}\"`, which is not in the form `<namespace>/<name>`." "Write `instance` as `<namespace>/<name>` (for example, `ingress/ingress-nginx`), or set `namespace` to match a whole namespace."
           )
           ++ lib.optional (malformed "object") (
-            problem "sets `object = \"${e.object}\"`, which is not in the form `<Kind>/<name>`." "Write the object as `<Kind>/<name>`, such as `Deployment/web`."
+            problem "sets `object = \"${e.object}\"`, which is not in the form `<Kind>/<name>`." "Write `object` as `<Kind>/<name>` (for example, `Deployment/web`)."
           )
           ++ lib.optional (patterned != [ ]) (
-            problem "ends ${quoted patterned} with `*`. Only `rule`, `namespace`, and `owner` take a pattern." "Write the exact name in ${quoted patterned}, or use `namespace` or `owner` to match more than one."
+            problem "uses a `*` wildcard in ${quoted patterned}. Only `rule`, `namespace`, and `owner` support `*` wildcards." "Use an exact name in ${quoted patterned}, or match by `namespace` or `owner` instead."
           )
           ++ lib.optional (accept && builtins.all (n: !(clusterMayAccept (definitionOf n))) matched) (
-            problem "accepts `${e.rule}`, which cannot be accepted." "Remove the entry. To change the level of `${e.rule}`, set `level` in place of `accept`."
+            problem "accepts `${e.rule}`, which cannot be accepted." "Remove the entry, or set `level` instead of `accept = true`."
           )
           ++ lib.optional (blank (e.reason or null) && (accept || builtins.any (lowers level) matched)) (
             problem (
               if accept then
-                "accepts findings and gives no reason."
+                "sets `accept = true` without a non-empty `reason`."
               else
-                "sets `${level}`, which is lower than the built-in level of ${quoted (builtins.filter (lowers level) matched)}, and gives no reason."
-            ) "Add `reason = \"...\";` to the entry and say why this cluster reports less than the default."
+                "lowers ${quoted (builtins.filter (lowers level) matched)} to `${level}` without a non-empty `reason`."
+            ) "Add `reason = \"...\";` to explain why this exception is needed."
           )
       ) (exceptionsOf settings);
     in
@@ -1346,10 +1347,10 @@ rec {
         ) "remove the setting for ${lib.concatStringsSep ", " (raisedBy "remove")}"
         ++ lib.optional (
           raisedBy "write" != [ ]
-        ) "write \"${capBefore}\" for ${lib.concatStringsSep ", " (raisedBy "write")}"
+        ) "set ${lib.concatStringsSep ", " (raisedBy "write")} to \"${capBefore}\""
         ++ lib.optional (
           raisedBy "reason" != [ ]
-        ) "write \"${capBefore}\" with a reason for ${lib.concatStringsSep ", " (raisedBy "reason")}"
+        ) "set ${lib.concatStringsSep ", " (raisedBy "reason")} to \"${capBefore}\" with a `reason`"
       );
 
       # A byNamespace or byOwner entry left a finding that a `meta.unsafe`
@@ -1406,45 +1407,45 @@ rec {
 
       notes =
         lib.optional (builtins.any (e: e.reason) entries)
-          "Replace each \"...\" with the reason. A reason is required where a setting turns a rule off or lowers its level."
+          "Replace each \"...\" with your reason (required whenever you turn a rule off or lower its level)."
         ++
           lib.optional (raised != [ ])
-            "Until now scorecard.maxSeverity (\"${capBefore}\"${
+            "Previously, scorecard.maxSeverity (\"${capBefore}\"${
               lib.optionalString (!(validLevel oldCap)) ", the default"
-            }) lowered ${
+            }) capped ${
               lib.concatStringsSep ", " (map (e: e.what) raised)
-            } to `${capBefore}`. A level written in scorecard.levels or scorecard.exceptions is now used as written${
+            } at `${capBefore}`. Levels set in scorecard.levels or scorecard.exceptions are no longer capped${
               lib.optionalString (builtins.any (
                 e: e.result == "error"
-              ) raised) ", so `error` fails the build when the rule reports"
-            }. To keep the earlier result, ${keepAdvice}."
+              ) raised) ", so `error` now fails the build when the rule reports a finding"
+            }. To keep the previous behavior, ${keepAdvice}."
         ++
           lib.optional (grantRules != [ ])
-            "Until now byNamespace and byOwner left a finding accepted when a package's `meta.unsafe` grant covers it. An entry of scorecard.exceptions that sets a level applies to that finding too, so it is reported at the entry's level, and at `error` it fails the build. The entries above match ${quoted grantRules}, which a grant can cover. To keep such a finding accepted, add a narrower entry with `accept = true`, such as `{ rule = ${nix (builtins.head grantRules)}; instance = \"<namespace>/<name>\"; accept = true; reason = \"...\"; }`."
+            "Previously, byNamespace and byOwner kept findings accepted when a package's `meta.unsafe` grant covered them. A `level` entry in scorecard.exceptions now overrides `meta.unsafe` grants for ${quoted grantRules}, reporting those findings (and failing the build at `error`). To keep a grant-covered finding accepted, add a narrower exception with `accept = true`, such as `{ rule = ${nix (builtins.head grantRules)}; instance = \"<namespace>/<name>\"; accept = true; reason = \"...\"; }`."
         ++ map (
           e:
-          "Until now `${e.rule}` in ${
+          "Previously, `${e.rule}` in ${
             if e.target == "namespace" then "byNamespace" else "byOwner"
-          } matched no warning of the Kix library. `rule = ${nix e.rule};` matches every `library.*` warning for ${e.target} ${e.pattern}, so ${
+          } matched only scorecard rules. In scorecard.exceptions, `rule = ${nix e.rule};` also matches `library.*` warnings for ${e.target} ${e.pattern}, so ${
             if e.result == "error" then
-              "one of them fails the build"
+              "any matching library warning now fails the build"
             else
-              "`kix build`, `kix plan`, and `kix deploy` stop printing them, and `kix check -v` lists them"
-          }. To leave those warnings as they were, write one entry for each of ${quoted (groupsOf e)} in place of `${e.rule}`."
+              "`kix build`, `kix plan`, `kix diff`, and `kix deploy` stop printing them (use `kix check -v` to list them)"
+          }. To match scorecard rules only, replace `${e.rule}` with separate entries for ${quoted (groupsOf e)}."
         ) reachesLibrary
         ++
           lib.optional (underByRule != [ ])
-            "Until now a byRule setting won over byNamespace and byOwner. Now an entry of scorecard.exceptions wins over scorecard.levels, so these entries take effect where byRule hid them: ${lib.concatStringsSep "; " underByRule}."
+            "Previously, byRule overrode byNamespace and byOwner. Now scorecard.exceptions overrides scorecard.levels, so these scoped entries now take effect: ${lib.concatStringsSep "; " underByRule}."
         ++
           lib.optional (ownerOverNamespace != [ ])
-            "Until now byOwner won over byNamespace. Now a namespace entry wins over an owner entry where both match: ${lib.concatStringsSep ", " ownerOverNamespace}."
+            "Previously, byOwner overrode byNamespace. Now `namespace` overrides `owner` when both match: ${lib.concatStringsSep ", " ownerOverNamespace}."
         ++
           lib.optional (exactNowWins != [ ])
-            "Until now the first matching key in attribute order won, so a pattern won over an exact rule name. Now the exact name wins: ${lib.concatStringsSep ", " exactNowWins}."
+            "Previously, the first matching key in Nix attribute order won (`*` sorts before letters and digits), so a `*` pattern beat an exact rule name. Now the exact rule name wins: ${lib.concatStringsSep ", " exactNowWins}."
         ++
           lib.optional (nowConflict != [ ])
-            "Until now the first matching key in attribute order won. Now two entries of equal reach that give different levels stop the build when both match one finding. Remove one entry of each pair, or give one a narrower target: ${lib.concatStringsSep ", " nowConflict}."
-        ++ [ "The entry for [${id}] in CHANGELOG.md lists every form." ];
+            "Previously, the first matching key in Nix attribute order won. Now two entries with equally specific targets and different levels fail the build when both match the same finding. Remove one entry from each pair, or give one a narrower target: ${lib.concatStringsSep ", " nowConflict}."
+        ++ [ "See [${id}] in CHANGELOG.md for full migration details." ];
     in
     lib.optional (overrides != null && overrides != { }) {
       inherit id;
@@ -1453,7 +1454,7 @@ rec {
       fix =
         (
           if entries == [ ] then
-            "Remove scorecard.ruleOverrides. Set a rule's level for the whole cluster with `scorecard.levels.\"<rule>\" = \"<level>\";`, and for one namespace or owner with an entry of scorecard.exceptions."
+            "Remove scorecard.ruleOverrides. Use `scorecard.levels.\"<rule>\" = \"<level>\";` for cluster-wide rule levels, and `scorecard.exceptions` for scoped overrides."
           else
             "Remove scorecard.ruleOverrides and write:\n${rewritten}"
         )
@@ -1466,10 +1467,10 @@ rec {
       message = "scorecard.maxSeverity was replaced by scorecard.maxDefaultLevel. Kix stopped the build.";
       fix = "Remove scorecard.maxSeverity and write:\n  scorecard.maxDefaultLevel = ${
         if builtins.isString oldCap then nix oldCap else "\"<level>\""
-      };\nThe new option caps only the built-in level of each rule and library warning. A level written in scorecard.levels or scorecard.exceptions is used as written.${
+      };\nscorecard.maxDefaultLevel caps only built-in rule and library warning levels; levels set in scorecard.levels or scorecard.exceptions apply directly.${
         lib.optionalString (oldCap == "info")
-          "\nUntil now the cap did not apply to the Kix library's warnings. At `info` it now lowers them too, so `kix build`, `kix plan`, and `kix deploy` stop printing them, and `kix check -v` lists them. To keep one printed, give it a level, such as `scorecard.levels.\"library.noDnsInstance\" = \"warning\";`."
-      }\nThe entry for [${id}] in CHANGELOG.md lists every form.";
+          "\nPreviously, scorecard.maxSeverity did not affect library warnings. Setting `maxDefaultLevel = \"info\"` lowers them to `info` too, so `kix build`, `kix plan`, `kix diff`, and `kix deploy` stop printing them (use `kix check -v` to list them). To keep a warning visible, set its level explicitly, such as `scorecard.levels.\"library.noDnsInstance\" = \"warning\";`."
+      }\nSee [${id}] in CHANGELOG.md for full migration details.";
     };
 
   # Build the report written to `kix-scorecard.json`. `findings` and the

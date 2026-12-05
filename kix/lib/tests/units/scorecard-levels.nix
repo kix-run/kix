@@ -480,16 +480,16 @@ in
         level = "warning";
       };
     in
-    refuses [ "turns `${probes}` off and gives no reason" "reason = \"...\"" ] {
+    refuses [ "sets `${probes}` to `off` without a non-empty `reason`" "reason = \"...\"" ] {
       levels.${probes} = "off";
     }
-    && refuses [ "sets `${probes}` to `info`, which is lower than its built-in level `warning`" ] {
+    && refuses [ "lowers `${probes}` from its built-in level `warning` to `info`" ] {
       levels.${probes} = "info";
     }
-    && refuses [ "sets `${nonRoot}` to `warning`" "built-in level `error`" ] {
+    && refuses [ "lowers `${nonRoot}` from its built-in level `error` to `warning`" ] {
       levels.${nonRoot}.level = "warning";
     }
-    && refuses [ "gives no reason" ] {
+    && refuses [ "without a non-empty `reason`" ] {
       levels.${probes} = {
         level = "off";
         reason = "  ";
@@ -499,12 +499,12 @@ in
       refuses
         [
           "entry 1 (rule = \"${nonRoot}\"; namespace = \"a\")"
-          "lower than the built-in level of `${nonRoot}`"
+          "lowers `${nonRoot}` to `warning` without a non-empty `reason`"
         ]
         {
           exceptions = [ lower ];
         }
-    && refuses [ "accepts findings and gives no reason" ] {
+    && refuses [ "sets `accept = true` without a non-empty `reason`" ] {
       exceptions = [
         {
           rule = probes;
@@ -530,7 +530,7 @@ in
   # An entry of `scorecard.exceptions` names a target, sets a level or
   # accepts, and writes an instance and an object in their two-part form.
   scorecard-levels-malformed-exception-refused =
-    refuses [ "names no target besides the rule" "scorecard.levels" ] {
+    refuses [ "must set at least one target field" "scorecard.levels" ] {
       exceptions = [
         {
           rule = probes;
@@ -592,15 +592,21 @@ in
             } { level = "off"; })
           ];
         }
-    && refuses [ "ends `container` with `*`" "Only `rule`, `namespace`, and `owner` take a pattern" ] {
-      exceptions = [
-        (exception {
-          rule = probes;
-          container = "side*";
-        } { accept = true; })
-      ];
-    }
-    && refuses [ "names `reliability.*`, which is a pattern" "scorecard.exceptions" ] {
+    &&
+      refuses
+        [
+          "uses a `*` wildcard in `container`"
+          "Only `rule`, `namespace`, and `owner` support `*` wildcards"
+        ]
+        {
+          exceptions = [
+            (exception {
+              rule = probes;
+              container = "side*";
+            } { accept = true; })
+          ];
+        }
+    && refuses [ "cannot use the wildcard pattern `reliability.*`" "scorecard.exceptions" ] {
       levels."reliability.*" = "error";
     }
     # The cluster may accept a rule that a package may not, but not the
@@ -753,11 +759,16 @@ in
 
   # No setting changes a validation check or the Pod Security check.
   scorecard-levels-guard-refused =
-    refuses [ "names `validation.serviceSelectsPods`" "No setting changes a validation check" ] {
-      levels."validation.serviceSelectsPods" = level "off";
-    }
-    && refuses [ "names `podSecurity.level`" ] { levels."podSecurity.level" = "error"; }
-    && refuses [ "scorecard.exceptions names `validation.*`" ] {
+    refuses
+      [
+        "cannot configure `validation.serviceSelectsPods`"
+        "Validation checks (`validation.*`) and Pod Security checks (`podSecurity.*`) cannot be lowered, turned off, or accepted, and no setting changes them"
+      ]
+      {
+        levels."validation.serviceSelectsPods" = level "off";
+      }
+    && refuses [ "cannot configure `podSecurity.level`" ] { levels."podSecurity.level" = "error"; }
+    && refuses [ "scorecard.exceptions cannot configure `validation.*`" ] {
       exceptions = [
         (exception {
           rule = "validation.*";
@@ -1086,7 +1097,7 @@ in
   # shows the cluster's own setting in the new form.
   scorecard-levels-removed-options-refused =
     let
-      capNote = "Until now scorecard.maxSeverity (\"warning\", the default) lowered";
+      capNote = "Previously, scorecard.maxSeverity (\"warning\", the default) capped";
     in
     rewrites
       [
@@ -1100,7 +1111,7 @@ in
       rewrites
         [
           "scorecard.levels.\"${probes}\" = \"error\";"
-          "${capNote} ${probes} to `warning`"
+          "${capNote} ${probes} at `warning`"
         ]
         {
           ruleOverrides.byRule.${probes}.severity = "error";
@@ -1120,9 +1131,12 @@ in
     && rewrites [ "{ rule = \"${probes}\"; owner = \"app-team\"; level = \"error\"; }" capNote ] {
       ruleOverrides.byOwner."app-team".${probes}.severity = "error";
     }
-    && rewrites [ "scorecard.maxDefaultLevel = \"error\";" "caps only the built-in level" ] {
-      maxSeverity = "error";
-    }
+    &&
+      rewrites
+        [ "scorecard.maxDefaultLevel = \"error\";" "caps only built-in rule and library warning levels" ]
+        {
+          maxSeverity = "error";
+        }
     # With the old cap at `error`, a raised level did fail the build, so
     # the note about the cap is left out. Both options are refused at once.
     && (
@@ -1135,18 +1149,21 @@ in
         text = lib.concatMapStringsSep "\n" textOf both;
       in
       builtins.length (builtins.filter (a: (a.id or null) == removedId) both) == 2
-      && !(lib.hasInfix "Until now scorecard.maxSeverity" text)
+      && !(lib.hasInfix "Previously, scorecard.maxSeverity" text)
       && lib.hasInfix "{ rule = \"${nonRoot}\"; namespace = \"a\"; level = \"warning\"; reason = \"...\"; }" text
       || throw "both: ${text}"
     )
     # A removed option is refused with the scorecard off too. At `info` the
     # new cap also lowers the library's warnings, and the fix says so.
-    && rewrites [ "scorecard.maxDefaultLevel = \"info\";" "lowers them too" "library.noDnsInstance" ] {
-      enable = false;
-      maxSeverity = "info";
-    }
-    && !(lib.hasInfix "lowers them too" (rewriteText (web { }) { maxSeverity = "error"; }))
-    && rewrites [ "Remove scorecard.ruleOverrides. Set a rule's level" ] {
+    &&
+      rewrites
+        [ "scorecard.maxDefaultLevel = \"info\";" "lowers them to `info` too" "library.noDnsInstance" ]
+        {
+          enable = false;
+          maxSeverity = "info";
+        }
+    && !(lib.hasInfix "lowers them to `info` too" (rewriteText (web { }) { maxSeverity = "error"; }))
+    && rewrites [ "Remove scorecard.ruleOverrides. Use `scorecard.levels." ] {
       ruleOverrides.byRule.${probes}.enabled = true;
     }
     # A name is printed as a Nix string, so the lines can be pasted.
@@ -1196,7 +1213,7 @@ in
           text = rewriteText (web { }) old;
           got = resultOf (web { }) (pasted (web { }) old);
         in
-        (got == expected && !(lib.hasInfix "Until now" text))
+        (got == expected && !(lib.hasInfix "Previously," text))
         || throw "rewrite of ${builtins.toJSON old}: ${builtins.toJSON got}\n${text}";
 
       # True when the fix holds every string in `needles`, the printed
@@ -1260,8 +1277,8 @@ in
     && differs {
       old.ruleOverrides.byRule.${probes}.severity = "error";
       needles = [
-        "lowered ${probes} to `warning`"
-        "To keep the earlier result, remove the setting for ${probes}."
+        "capped ${probes} at `warning`"
+        "To keep the previous behavior, remove the setting for ${probes}."
       ];
       printed = default // {
         ${probes} = "error";
@@ -1271,7 +1288,7 @@ in
     }
     && differs {
       old.ruleOverrides.byRule.${nonRoot}.severity = "error";
-      needles = [ "To keep the earlier result, remove the setting for ${nonRoot}." ];
+      needles = [ "To keep the previous behavior, remove the setting for ${nonRoot}." ];
       printed = default // {
         ${nonRoot} = "error";
       };
@@ -1281,7 +1298,7 @@ in
     # A rule built in below the cap takes the cap's level, with no reason.
     && differs {
       old.ruleOverrides.byRule.${grace}.severity = "error";
-      needles = [ "To keep the earlier result, write \"warning\" for ${grace}." ];
+      needles = [ "To keep the previous behavior, set ${grace} to \"warning\"." ];
       printed = default // {
         ${grace} = "error";
       };
@@ -1294,8 +1311,8 @@ in
     && differs {
       old.ruleOverrides.byNamespace.a."*".severity = "error";
       needles = [
-        "write \"warning\" with a reason for * (namespace a)"
-        "matches every `library.*` warning for namespace a, so one of them fails the build"
+        "set * (namespace a) to \"warning\" with a `reason`"
+        "also matches `library.*` warnings for namespace a, so any matching library warning now fails the build"
       ];
       printed = lib.mapAttrs (_: _: "error") default;
       advised = _: {
@@ -1323,7 +1340,7 @@ in
       package = granted;
       old.ruleOverrides.byNamespace.a."security.*".severity = "info";
       needles = [
-        "left a finding accepted when a package's `meta.unsafe` grant covers it"
+        "kept findings accepted when a package's `meta.unsafe` grant covered them"
         "`${nonRoot}`"
         "accept = true"
       ];
@@ -1359,8 +1376,8 @@ in
         ${probes}.severity = "warning";
       };
       needles = [
-        "Now the exact name wins: ${probes} (namespace a) over * (namespace a)."
-        "`kix build`, `kix plan`, and `kix deploy` stop printing them"
+        "Now the exact rule name wins: ${probes} (namespace a) over * (namespace a)."
+        "`kix build`, `kix plan`, `kix diff`, and `kix deploy` stop printing them"
       ];
       printed = allInfo // {
         ${probes} = "warning";
@@ -1379,7 +1396,7 @@ in
         text = rewriteText (web { }) old;
       in
       (
-        lib.hasInfix "stop the build when both match one finding" text
+        lib.hasInfix "fail the build when both match the same finding" text
         && lib.hasInfix "reliability.* (namespace a) and * (namespace a*)" text
         && evalFails (clusterOf (web { }) (pasted (web { }) old))
       )
@@ -1399,8 +1416,8 @@ in
         };
       in
       (
-        lib.hasInfix "take effect where byRule hid them: reliability.* (namespace a) for ${probes}." text
-        && lib.hasInfix "Now a namespace entry wins over an owner entry where both match: ${nonRoot} (namespace a) over ${nonRoot} (owner app-team)." text
+        lib.hasInfix "so these scoped entries now take effect: reliability.* (namespace a) for ${probes}." text
+        && lib.hasInfix "Now `namespace` overrides `owner` when both match: ${nonRoot} (namespace a) over ${nonRoot} (owner app-team)." text
       )
       || throw "sections: ${text}"
     );

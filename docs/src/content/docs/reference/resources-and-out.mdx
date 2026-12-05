@@ -114,7 +114,7 @@ controller = scope.mkDeployment {
 - If an entry matches no finding, Kix reports `scorecard.unusedAcceptance`. When a finding depends on package `config`, guard the `accept` entry with the same condition (for example, `lib.optionals`).
 - For rules whose findings depend on cluster settings (such as `reliability.boundedResources` when `cluster.defaultLimits.cpu = "none"`), write `accept` for the default cluster settings. Kix skips `scorecard.unusedAcceptance` when cluster settings remove those findings (see [Unused acceptances](/docs/reference/scorecard-and-rules/#unused-acceptances)).
 - For a `package`-level rule (such as `architecture.consistentPortNames`), place the `accept` entry on any resource in the package to cover all findings from that rule in the instance.
-- An entry of the cluster's `scorecard.exceptions` that sets a level takes precedence over `accept`, and a cluster can ignore `accept` for one rule with `honorPackageAcceptances = false` (see [Cluster settings on accepted findings](/docs/reference/scorecard-and-rules/#cluster-settings-on-accepted-findings)).
+- A `scorecard.exceptions` entry that sets `level` overrides `accept`, and a cluster can ignore `accept` for a rule across the cluster with `scorecard.levels."<rule>".honorPackageAcceptances = false` (see [Cluster settings on accepted findings](/docs/reference/scorecard-and-rules/#cluster-settings-on-accepted-findings)).
 
 ### `ownership.cede`, `factBehavior`, and custom resource `readiness`
 

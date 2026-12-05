@@ -6,16 +6,15 @@ description: "Change how a scorecard rule is reported across a cluster or for se
 import Command from '/src/components/Command.astro';
 import check from '/src/command-output/how-to/scorecard-rules/check.json';
 
-Set a rule's level to promote a finding to an error, reduce it to a warning
-or an informational result, or turn it off. The levels are `error`,
-`warning`, `info`, and `off`.
+Set a rule's level to promote findings to `error`, lower them to `warning` or
+`info`, or turn the rule `off` across the cluster.
 
 This guide assumes the target rule is in the active set. The built-in rules
 are, by default; a custom rule must be present under `scorecard.rules`.
 
-A level you write is used as written. `scorecard.maxDefaultLevel`, which
-defaults to `warning`, lowers only the level a rule has when the cluster sets
-none. See
+Explicit levels in `scorecard.levels` and `scorecard.exceptions` apply directly
+and are not capped. `scorecard.maxDefaultLevel` (`warning` by default) caps
+only built-in levels when no explicit level applies. See
 [Fail the build on scorecard findings](/docs/how-to/policy-ci-and-compliance/fail-the-build-on-scorecard-findings/).
 
 ## Set one rule's level everywhere
@@ -29,19 +28,20 @@ scorecard.levels."reliability.hasProbes" = "error";
 Every `reliability.hasProbes` finding is now an error, so `kix check`, builds,
 and deploys stop when a workload lacks the required probes.
 
-A setting that lowers a rule below its built-in level must say why:
+Lowering a rule below its built-in level (or setting `"off"`) requires a
+`reason`:
 
 ```nix title="cluster.nix"
 scorecard.levels."reliability.hasProbes" = {
   level = "info";
-  reason = "Probes are reviewed by hand until the migration ends.";
+  reason = "Probes are being added service by service during the migration.";
 };
 ```
 
 ## Set the level for part of the cluster
 
-Add an entry to `scorecard.exceptions` when a policy should differ for part of
-the cluster. Each entry names a rule and at least one target:
+Add entries to `scorecard.exceptions` when a rule's level should differ for
+part of the cluster. Each entry sets `rule` and at least one target:
 
 ```nix title="cluster.nix"
 scorecard.exceptions = [
@@ -59,20 +59,20 @@ scorecard.exceptions = [
 ];
 ```
 
-The targets are `owner` (the package's `meta.owner`), `namespace`, `instance`
-(`<namespace>/<name>`), `object` (`<Kind>/<name>`), and `container`. An
-`owner` or a `namespace`, and the `rule`, may end with `*` to match a prefix.
-Keep exact names when you only need one exception. An entry sets `info`,
-`warning`, or `error`, and cannot set `off`.
+Valid targets are `owner` (the package's `meta.owner`), `namespace`, `instance`
+(`<namespace>/<name>`), `object` (`<Kind>/<name>`), and `container`. Only
+`rule`, `namespace`, and `owner` support `*` prefix patterns; prefer exact
+names when scoping a single exception. Exceptions can set `level` to `info`,
+`warning`, or `error` (`off` is only valid in `scorecard.levels`).
 
-An entry that sets a level also applies to a finding that a package accepted
-or that a `meta.unsafe` grant covers, so that finding is reported again.
-`rule = "*"` also matches the Kix library's warnings.
+A `scorecard.exceptions` entry that sets `level` overrides package `accept`
+entries and `meta.unsafe` grants, causing those findings to be reported again.
+Setting `rule = "*"` matches `library.*` warnings as well as scorecard rules.
 
 ## Accept one finding
 
-Set `accept = true` in place of `level` to accept a finding you have reviewed,
-down to one container:
+Set `accept = true` instead of `level` to suppress a reviewed finding while
+keeping it counted in `kix check`:
 
 ```nix title="cluster.nix"
 scorecard.exceptions = [
@@ -87,14 +87,15 @@ scorecard.exceptions = [
 ];
 ```
 
-`kix check` counts the finding as accepted by this cluster and lists it with
-`-v`. When the entry accepts nothing, Kix reports
-`scorecard.unusedAcceptance`, so remove the entry once the finding is gone.
+`kix check` counts the finding as accepted by this cluster and lists it under
+`-v`. If the entry matches no reported finding, Kix warns with
+`scorecard.unusedAcceptance` so you can remove stale exceptions once the
+underlying issue is fixed.
 
 ## Set a default for rules without a severity
 
-`ruleDefaults.severity` applies only when a rule does not declare its own
-severity and the cluster sets no level for it:
+`ruleDefaults.severity` applies only when a custom rule omits `severity` and
+neither `scorecard.levels` nor `scorecard.exceptions` sets a level for it:
 
 ```nix title="cluster.nix"
 scorecard.ruleDefaults.severity = "warning";
@@ -106,14 +107,13 @@ Run the cluster checks and confirm that the finding has the intended severity:
 
 <Command {...check} />
 
-If several entries of `scorecard.exceptions` match one finding, the entry with
-the narrowest target wins: `container`, then `object`, `instance`,
-`namespace`, and `owner`. Among entries with the same narrowest target, one
-that names the rule exactly wins over one that names it by a pattern. Two
-that are still equal and give different results stop the build. An entry of
-`scorecard.exceptions` wins over `scorecard.levels`.
+When multiple `scorecard.exceptions` entries match a finding, the entry with
+the narrowest target wins (`container`, `object`, `instance`, `namespace`, then
+`owner`). When targets are equally specific, an exact `rule` name overrides a
+`*` pattern; two equally specific entries that both name the rule exactly or
+both name it by pattern and assign conflicting results fail the build. Matching `scorecard.exceptions` entries override `scorecard.levels`.
 
 :::note[Reference]
 See [Levels and exceptions](/docs/reference/scorecard-and-rules/#levels-and-exceptions)
-for every field and the order of precedence.
+for all fields and precedence rules.
 :::

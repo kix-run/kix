@@ -894,7 +894,7 @@ let
               f:
               lib.nameValuePair f.rule {
                 level = "warning";
-                reason = "A known failure of the package, listed in knownFailures.";
+                reason = "Known package failure listed in knownFailures.";
               }
             ) failures
           );

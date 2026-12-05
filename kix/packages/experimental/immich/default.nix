@@ -155,7 +155,7 @@ let
   # init-chown-data runs as root. When security.nonRoot would fail the
   # build, the build fails here instead, naming the override that lets the
   # chown deploy through.
-  chownHint = "initChownData adds the root init container init-chown-data, which fails the security.nonRoot scorecard rule. For the deploy that runs the chown, add this entry to scorecard.exceptions in the cluster definition: { rule = \"security.nonRoot\"; instance = \"${scope.namespaceName}/${scope.instanceName}\"; container = \"init-chown-data\"; level = \"warning\"; reason = \"One deploy to chown the data volume.\"; }. The same entry with accept = true in place of level works too. Once the pod has started, remove that entry and set initChownData = false.";
+  chownHint = "initChownData adds the root init container 'init-chown-data', which triggers the security.nonRoot scorecard rule. When security.nonRoot is at error level, allow this deploy in scorecard.exceptions in the cluster definition: { rule = \"security.nonRoot\"; instance = \"${scope.namespaceName}/${scope.instanceName}\"; container = \"init-chown-data\"; level = \"warning\"; reason = \"One deploy to chown the data volume.\"; } (or set accept = true instead of level). Once the pod starts, set initChownData = false and remove the exception.";
   nonRootFailsBuild =
     clusterConfig:
     kix.scorecard.effectiveSeverity {
@@ -304,9 +304,11 @@ in
         compose file or chart) stays unwritable. The chown walks the whole
         library, so a large one takes a while. The init container fails the
         `security.nonRoot` scorecard rule, so that deploy also needs
-        an entry in `scorecard.exceptions` that sets `security.nonRoot` to
-        `warning` for this instance, or accepts it. The build error gives
-        the entry. Remove both once the pod has started.
+        a `scorecard.exceptions` entry that lowers `security.nonRoot` to
+        `warning` or sets `accept = true` for `init-chown-data` when that
+        rule is enforced as an error (the build error prints the entry to
+        copy). Set `initChownData = false` and remove the exception once
+        the pod has started.
       '';
     };
   };

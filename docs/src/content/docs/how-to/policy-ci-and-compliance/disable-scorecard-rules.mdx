@@ -6,16 +6,16 @@ description: "Exclude a scorecard rule while leaving the rest of its rule set en
 import Command from '/src/components/Command.astro';
 import check from '/src/command-output/how-to/scorecard-rules/check.json';
 
-Turn an individual rule off through `scorecard.levels`. This keeps the rest of
-its built-in or custom category active.
+Turn an individual rule off in `scorecard.levels` while keeping the rest of its
+built-in or custom category active.
 
 This guide assumes the rule is in the active set. The built-in rules are,
 by default; a custom rule must be present under `scorecard.rules`.
 
 ## Set the level to `off`
 
-Use the rule's full `<category>.<rule>` name, set `level = "off"`, and give
-the reason:
+Use the rule's full `<category>.<rule>` name, set `level = "off"`, and include
+a `reason`:
 
 ```nix title="cluster.nix"
 scorecard.levels."reliability.hasProbes" = {
@@ -24,11 +24,12 @@ scorecard.levels."reliability.hasProbes" = {
 };
 ```
 
-Kix does not run the rule, so it produces no findings. Other reliability rules
-continue to run. A build without `reason` fails and shows where to write it.
+Kix skips the rule, so it produces no findings, while other `reliability` rules
+continue to run. Omitting `reason` fails evaluation and prints the required
+syntax.
 
-`off` applies to the whole cluster. To stop listing a rule's findings in part
-of the cluster, accept them with an entry of `scorecard.exceptions`:
+`level = "off"` applies across the whole cluster. To suppress a rule's findings
+in only part of the cluster, accept them in `scorecard.exceptions`:
 
 ```nix title="cluster.nix"
 scorecard.exceptions = [
@@ -41,8 +42,9 @@ scorecard.exceptions = [
 ];
 ```
 
-`kix check` counts those findings as accepted by this cluster, lists them with
-`-v`, and reports `scorecard.unusedAcceptance` when the entry matches none.
+`kix check` counts those findings as accepted by this cluster, lists them under
+`-v`, and warns with `scorecard.unusedAcceptance` if the entry matches no
+findings.
 
 ## Check the result
 
@@ -50,17 +52,17 @@ Run the cluster checks:
 
 <Command {...check} />
 
-Confirm that the rule no longer appears in the findings. `kix check` counts
-the rules that are off in one line under the findings, and `kix check -v`
-lists each with its reason. If the rule still reports, check that the name
-includes the category and matches the rule name exactly. A name that matches
-no rule fails the build with `[K7580]` and suggests the nearest name.
+Confirm that the rule no longer appears in the findings. `kix check` prints a
+summary count of turned-off rules below the findings, and `kix check -v` lists
+each rule with its reason. If the rule still reports findings, check whether a
+`scorecard.exceptions` entry sets a `level` for it. An unknown rule name fails
+the build with `[K7580]` and suggests the closest match.
 
-To restore the rule, remove the setting.
+To restore the rule, remove its entry from `scorecard.levels`.
 
 :::note[Reference]
 See [Levels and exceptions](/docs/reference/scorecard-and-rules/#levels-and-exceptions)
-for every field and
+for all fields and precedence rules, and
 [built-in reliability rules](/docs/reference/scorecard-and-rules/#built-in-reliability-rules)
 for the rule names in this example.
 :::
