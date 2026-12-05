@@ -503,10 +503,15 @@ fn objects_differ(reviewed: &Plan, fresh: &Plan) -> Vec<String> {
     };
     let write = |w: &super::document::ObjectWrite| {
         format!(
-            "{} (store hash {}, package {})",
+            "{} (store hash {}, package {}{})",
             object_id(&w.kind, &w.namespace, &w.name),
             w.store_hash,
-            w.package
+            w.package,
+            if w.replaced {
+                ", replaced: deleted and recreated"
+            } else {
+                ""
+            }
         )
     };
     // The digest covers a delete's group, so two deletes that differ only in
@@ -666,6 +671,7 @@ mod tests {
                 change: WriteChange::Added,
                 group: String::new(),
                 reason: None,
+                replaced: false,
             }],
             deletes: vec![ObjectDelete {
                 kind: "ConfigMap".into(),
@@ -1112,6 +1118,22 @@ mod tests {
         assert!(unusable(&plan(), "p.kixplan", "c").is_none());
     }
 
+    /// A write the reviewed plan applied in place and the deploy now
+    /// replaces refuses the deploy, and the lines say which.
+    #[test]
+    fn a_write_that_became_a_replace_refuses() {
+        let mut replaced = objects();
+        replaced.writes[0].replaced = true;
+        let c = compare(&plan(), &with_objects(plan(), replaced));
+        assert_eq!(rules(&c), vec![Rule::Objects]);
+        assert!(
+            c.mismatches[0].items[0]
+                .ends_with(", replaced: deleted and recreated) would be written"),
+            "{:?}",
+            c.mismatches[0].items
+        );
+    }
+
     /// A deploy writes and deletes the objects the reviewed plan lists, by
     /// their digest; the lines name what differs.
     #[test]
@@ -1126,6 +1148,7 @@ mod tests {
             change: WriteChange::Added,
             group: String::new(),
             reason: None,
+            replaced: false,
         });
         let c = compare(&plan(), &with_objects(plan(), more));
         assert_eq!(rules(&c), vec![Rule::Objects]);

@@ -137,6 +137,10 @@ pub(crate) async fn refuse_older_operator(client: &Client, cluster: &str) -> Res
 ///
 /// The command holds no deploy lock, so it writes no revisions and no map of
 /// them. The operator writes both when it deploys the record.
+///
+/// `migrations_accepted` says that the person who ran the command accepted
+/// the plan's stateful replacements, which the operator reads from the record.
+#[allow(clippy::too_many_arguments)]
 pub async fn apply_activation(
     records: &Records,
     activation_name: &str,
@@ -145,6 +149,7 @@ pub async fn apply_activation(
     identity_hash: Option<&str>,
     kubernetes_uid: Option<&str>,
     receipt: Option<&Value>,
+    migrations_accepted: bool,
 ) -> Result<String> {
     let request = kix::cluster::activation::new_request();
     records
@@ -155,6 +160,7 @@ pub async fn apply_activation(
             identity_hash,
             kubernetes_uid,
             &request,
+            migrations_accepted,
         )
         .await
         .map_err(|e| miette!("{e}"))?;
@@ -703,6 +709,7 @@ mod tests {
             Some("h"),
             None,
             Some(&json!({ "source": {} })),
+            false,
         )
         .await
         .unwrap();
@@ -710,5 +717,47 @@ mod tests {
         assert!(status.get("revisions").is_none(), "{status}");
         assert!(status.get(keys::PACKAGE_INDEX_FIELD).is_none(), "{status}");
         assert!(api.names(kix::cluster::revision::KIND).is_empty());
+    }
+
+    /// A handoff that accepted the stateful replacements of its plan marks
+    /// the record, and a later handoff of the same record without the flag
+    /// takes the mark away, so an old acceptance never covers a new plan.
+    #[tokio::test]
+    async fn a_handoff_marks_the_record_only_while_migrations_are_accepted() {
+        use kix::cluster::activation::migrations_accepted;
+        let api = FakeApi::new([]);
+        let client = api.client();
+        let records = open_records(&client).await.unwrap();
+        let submit = |accepted| {
+            let records = &records;
+            async move {
+                apply_activation(
+                    records,
+                    "rec",
+                    "c",
+                    "/nix/store/x",
+                    Some("h"),
+                    None,
+                    None,
+                    accepted,
+                )
+                .await
+                .unwrap();
+            }
+        };
+        let read = || serde_json::from_value(api.object(RECORD_KIND, "rec").unwrap()).unwrap();
+        submit(true).await;
+        assert!(migrations_accepted(&read()));
+        submit(false).await;
+        assert!(!migrations_accepted(&read()));
+
+        // A mark someone added by hand goes too.
+        api.track_owners();
+        api.update_as("kubectl-edit", None, RECORD_KIND, "rec", |o| {
+            o["metadata"]["annotations"][keys::MIGRATIONS_ACCEPTED] = json!("true");
+        });
+        assert!(migrations_accepted(&read()));
+        submit(false).await;
+        assert!(!migrations_accepted(&read()));
     }
 }

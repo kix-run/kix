@@ -179,6 +179,7 @@ impl ActivationRecord {
         }))
         .await
         .map_err(RecordWriteError::Revisions)?;
+        self.write_fixed(store, set).await?;
         let existing: Vec<&Revision> = created
             .into_iter()
             .filter(|(_, c)| *c == super::super::revision::Created::Exists)
@@ -200,6 +201,44 @@ impl ActivationRecord {
                 .map_err(RecordWriteError::Revisions)?;
         }
         Ok(())
+    }
+
+    /// Write the fixed field records of each revision of `set` that does
+    /// not hold exactly them. A revision an earlier deploy created for an
+    /// unchanged instance has none when a Kix before fixed fields wrote it,
+    /// and holds other ones when a Kix with another record version did. The
+    /// first deploy of this Kix therefore records them for every object.
+    async fn write_fixed(
+        &self,
+        store: &Revisions,
+        set: &RevisionSet,
+    ) -> Result<(), RecordWriteError> {
+        if set.all().all(|r| r.fixed.is_empty()) {
+            return Ok(());
+        }
+        let listed = store
+            .list(set.cluster())
+            .await
+            .map_err(RecordWriteError::Revisions)?;
+        let stored = |name: &str| listed.readable.iter().find(|r| r.name == name);
+        let holds = |found: &Revision, revision: &Revision| {
+            revision
+                .fixed
+                .iter()
+                .all(|(object, record)| found.fixed.get(object) == Some(record))
+        };
+        let none = std::collections::BTreeMap::new();
+        let stale = set.all().filter_map(|revision| {
+            let found = stored(&revision.name);
+            let write = !revision.fixed.is_empty() && found.is_none_or(|f| !holds(f, revision));
+            write.then(|| (revision, found.map_or(&none, |f| &f.fixed)))
+        });
+        futures::future::try_join_all(
+            stale.map(|(revision, held)| store.write_fixed(&revision.name, &revision.fixed, held)),
+        )
+        .await
+        .map(|_| ())
+        .map_err(RecordWriteError::Revisions)
     }
 
     /// Create the kept-orphans revision of a finished deploy and return its
@@ -268,27 +307,45 @@ impl ActivationRecord {
 
     /// Return each revision the record names that the current record did
     /// not name when the run began ([`ActivationRecord::before`]), paired as
-    /// `(old, new)` with each built revision that record named. Read both
-    /// from `listed` when they are there, so the pairs carry the hashes
-    /// already written. An object of a new revision takes the
-    /// applied hash an old one records for it with the same build hash
-    /// ([`applied::pending`]), whichever instance held it before: the
-    /// revisions a conversion gives an older Kix's record can group objects
-    /// otherwise than the build does.
-    fn replaced<'a>(&'a self, listed: &'a [Revision]) -> Vec<(&'a Revision, &'a Revision)> {
-        let before = self.before.lock().ok().and_then(|b| b.clone());
-        let (Some(set), Some(old_map)) = (self.config.revisions.as_ref(), before) else {
+    /// `(old, new)` with each other revision of `kept`. Read both from
+    /// `listed` when they are there, so the pairs carry the hashes already
+    /// written. An object of a new revision takes the applied hash an old
+    /// one records for it with the same build hash ([`applied::pending`]),
+    /// whichever instance held it before: the revisions a conversion gives
+    /// an older Kix's record can group objects otherwise than the build
+    /// does. The old revisions are the ones the current record named and
+    /// every other kept one, because the plan reads the hashes of a failed
+    /// deploy's revisions too, and an object it left alone on their word
+    /// must keep its hash.
+    fn replaced<'a>(
+        &'a self,
+        listed: &'a [Revision],
+        kept: &[&'a Revision],
+    ) -> Vec<(&'a Revision, &'a Revision)> {
+        let Some(set) = self.config.revisions.as_ref() else {
             return Vec::new();
         };
-        let find = |name: &str| listed.iter().find(|r| r.name == name);
-        let old_names: Vec<&String> = old_map
-            .instances
-            .values()
-            .chain(std::iter::once(&old_map.cluster_level))
+        let before = self.before.lock().ok().and_then(|b| b.clone());
+        let named_before: Vec<&String> = before
+            .iter()
+            .flat_map(|map| {
+                map.instances
+                    .values()
+                    .chain(std::iter::once(&map.cluster_level))
+            })
             .collect();
-        let olds: Vec<&Revision> = old_names.iter().filter_map(|n| find(n)).collect();
+        let own: Vec<&str> = set.all().map(|r| r.name.as_str()).collect();
+        let find = |name: &str| listed.iter().find(|r| r.name == name);
+        // The record no longer names the revisions it named before, so they
+        // may not be kept any more, and are read from `listed`.
+        let mut olds: Vec<&Revision> = named_before.iter().filter_map(|n| find(n)).collect();
+        olds.extend(
+            kept.iter()
+                .copied()
+                .filter(|r| !named_before.contains(&&r.name) && !own.contains(&r.name.as_str())),
+        );
         set.all()
-            .filter(|new| !old_names.contains(&&new.name))
+            .filter(|new| !named_before.contains(&&new.name))
             .flat_map(|new| {
                 let new = find(&new.name).unwrap_or(new);
                 olds.iter().map(move |old| (*old, new))
@@ -502,7 +559,7 @@ impl DeployRecord for ActivationRecord {
             let needed = state.needed_readable();
             let listed = &state.revisions.readable;
             let kept: Vec<&Revision> = listed.iter().filter(|r| needed.contains(&r.name)).collect();
-            let replaced = self.replaced(listed);
+            let replaced = self.replaced(listed, &kept);
             let writes = applied::pending(&applied, &kept, &replaced);
             let store = Revisions::new(client);
             futures::future::try_join_all(
@@ -1000,6 +1057,60 @@ mod tests {
                 .iter()
                 .filter(|r| r.starts_with("POST ") && r.contains(revision::PLURAL))
                 .count()
+        }
+
+        /// Begin stores the fixed field hashes of the build's revisions. A
+        /// revision an earlier deploy created without them, as a Kix before
+        /// fixed fields did, gets them from the next deploy of the same
+        /// build, and a revision that holds them is not written again.
+        #[tokio::test]
+        async fn begin_stores_fixed_field_hashes_on_new_and_existing_revisions() {
+            let api = FakeApi::new([
+                activation("one", "Deploying", None),
+                activation("two", "Deploying", None),
+                activation("three", "Deploying", None),
+            ]);
+            let plain = build("1");
+            run(&api, "one", Some(plain.clone()), None)
+                .await
+                .begin()
+                .await
+                .unwrap();
+            let web = plain.instances["app/web"].clone();
+            assert!(api.object(revision::KIND, &web.name).unwrap()["status"]["fixed"].is_null());
+
+            let hashes = crate::manifest::fixed::Stored {
+                version: 1,
+                fields: [("spec.selector".to_string(), "s1".to_string())].into(),
+                loses_data: false,
+            };
+            let mut fixed = plain.clone();
+            let entry = BTreeMap::from([("1".to_string(), hashes)]);
+            fixed.instances.get_mut("app/web").unwrap().fixed = entry.clone();
+            let fixed_writes = |api: &FakeApi| {
+                api.requests()
+                    .iter()
+                    .filter(|r| {
+                        r.starts_with("PATCH ") && r.contains(&format!("{}/status", web.name))
+                    })
+                    .count()
+            };
+            let before = fixed_writes(&api);
+            run(&api, "two", Some(fixed.clone()), None)
+                .await
+                .begin()
+                .await
+                .unwrap();
+            let stored = api.object(revision::KIND, &web.name).unwrap();
+            assert_eq!(stored["status"]["fixed"], json!(entry));
+            assert_eq!(fixed_writes(&api), before + 1);
+
+            run(&api, "three", Some(fixed), None)
+                .await
+                .begin()
+                .await
+                .unwrap();
+            assert_eq!(fixed_writes(&api), before + 1);
         }
 
         /// The record names a revision for every instance and the cluster

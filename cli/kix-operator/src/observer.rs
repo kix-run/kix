@@ -71,12 +71,12 @@ impl DeployObserver for OperatorObserver {
                         _ => {}
                     },
                     Verdict::Ready => match detail {
-                        Some(NodeDetail::RecreatedInPlace { reason }) => {
+                        Some(NodeDetail::Replaced { fields, .. }) => {
                             tracing::warn!(
                                 activation,
                                 resource = %resource,
-                                reason = reason.as_str(),
-                                "Resource recreated in place due to immutable-field conflict"
+                                fields = fields.join(", ").as_str(),
+                                "Resource deleted and recreated because immutable fields changed"
                             );
                         }
                         _ => {

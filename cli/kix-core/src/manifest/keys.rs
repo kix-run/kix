@@ -140,6 +140,13 @@ pub const APPLIED_HASH: &str = key!("applied-hash");
 /// Name of the activation this one superseded.
 pub const PREVIOUS: &str = key!("previous");
 
+/// Set to `true` on an Activation record that `kix deploy --operator` or
+/// `kix rollback --operator` hands to the operator after the person who ran
+/// it accepted the stateful replacements of its plan with
+/// `--accept-migrations`. The operator replaces an object in a way that
+/// deletes its data only for a record that carries it.
+pub const MIGRATIONS_ACCEPTED: &str = key!("migrations-accepted");
+
 /// The version of a withdrawn Kix that wrote this record's deploy or
 /// rollback, because `KIX_ALLOW_WITHDRAWN` named it.
 pub const WITHDRAWN_KIX: &str = key!("withdrawn-kix");
@@ -225,6 +232,13 @@ pub const CLOUD_IDENTITY_ENV: &str = key!("cloud-identity-env");
 /// templates, from the object's shape. Other objects carry none. Migration
 /// pair detection reads it.
 pub const HOLDS_DATA: &str = key!("holds-data");
+
+/// JSON the library writes on an object whose kind has fields that
+/// Kubernetes does not let change on a live object: a hash of each field's
+/// value, and what a replace does to the objects the object owns
+/// ([`super::fixed::FixedFields`]). Kix does not send it. A revision stores
+/// the hashes of the object Kix applied.
+pub const FIXED_FIELDS: &str = key!("fixed-fields");
 
 /// Comma-separated field paths the resource cedes to another field manager
 /// after creation (`spec.versions`, `webhooks[*].rules`). On a 409 confined

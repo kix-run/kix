@@ -939,6 +939,13 @@
         "reason": {
           "type": "string"
         },
+        "replaced": {
+          "description": "The fields whose change makes the deploy delete the object and\ncreate it again under the same name, which deletes the data it\nholds. `source` and `target` are then the same object. Left out for\na workload that the build gives another name.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "slot": {
           "description": "`namespace/instance`.",
           "type": "string"
@@ -1084,6 +1091,10 @@
           ],
           "description": "Why the deploy writes an object whose build file did not change, or\nthat a deploy with failures left behind. Left out for a change the\nnew build makes, and for a plan that compared builds."
         },
+        "replaced": {
+          "description": "Whether the deploy deletes the live object and creates it again,\nbecause the build changes a field Kubernetes does not let change on\na live object. A Job that runs again is not counted here. Left out\nwhen false.",
+          "type": "boolean"
+        },
         "store_hash": {
           "description": "The hash part of the store path of the build file the object is made\nfrom, which is also its identity hash annotation.",
           "type": "string"
@@ -1120,6 +1131,26 @@
         "deletes"
       ],
       "type": "object"
+    },
+    "Owned": {
+      "description": "What a replace does to the pods and volume claims the replaced object\nowns.",
+      "oneOf": [
+        {
+          "const": "none",
+          "description": "The kind owns neither pods nor claims.",
+          "type": "string"
+        },
+        {
+          "const": "kept",
+          "description": "They stay, and the new object takes them over.",
+          "type": "string"
+        },
+        {
+          "const": "deleted",
+          "description": "They are deleted, and are gone before the new object is created.",
+          "type": "string"
+        }
+      ]
     },
     "PackageEntry": {
       "properties": {
@@ -1560,6 +1591,40 @@
         }
       ]
     },
+    "Replaced": {
+      "description": "An object the deploy deletes, waits to be gone, and creates again,\nbecause the build changes a field that Kubernetes does not let change on\na live object.",
+      "properties": {
+        "claims_unchanged": {
+          "description": "Whether the volume claims that exist stay as they are although the\nbuild changes the claims the object describes.",
+          "type": "boolean"
+        },
+        "fields": {
+          "description": "The fields the build changes, such as `spec.selector`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "loses_data": {
+          "description": "Whether the replace deletes data the object holds. A deploy stops on\nsuch a replace unless run with `--accept-migrations`, and\n`migrations` lists it.",
+          "type": "boolean"
+        },
+        "owned": {
+          "$ref": "#/$defs/Owned",
+          "description": "What the replace does to the pods and volume claims the object owns.\n`none` for a kind that owns neither."
+        },
+        "resource": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "resource",
+        "fields",
+        "owned",
+        "loses_data"
+      ],
+      "type": "object"
+    },
     "Summary": {
       "properties": {
         "added": {
@@ -1573,6 +1638,13 @@
           "type": "integer"
         },
         "removed": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "replaced": {
+          "default": 0,
+          "description": "How many objects the deploy replaces ([`Plan::replaces`]). The other\ncounts are of packages, and a package with a replaced object is among\n`changed`.",
           "format": "uint",
           "minimum": 0,
           "type": "integer"
@@ -1936,7 +2008,7 @@
     },
     "migrations": {
       "$ref": "#/$defs/Checked",
-      "description": "Stateful resources the change removes and adds in the same slot. A\ndeploy stops on them unless run with `--accept-migrations`."
+      "description": "Stateful resources the change removes and adds in the same slot, and\nobjects the deploy replaces under their own name with the data they\nhold. A deploy stops on them unless run with `--accept-migrations`."
     },
     "not_checked": {
       "description": "Objects the dry run could not check, and why. Their entries in\n`packages` come from comparing builds. Empty unless `made_by` is\n`dry_run`.",
@@ -1987,6 +2059,13 @@
     "readiness": {
       "$ref": "#/$defs/Checked6",
       "description": "Whether Pods start, pull their images, and pass their probes. No\npreview can tell, so this is always `not_checked`."
+    },
+    "replaces": {
+      "description": "The objects a deploy replaces because the build changes a field that\nKubernetes does not let change on a live object. A dry run checks\neach new object under a temporary name, so it does not find a clash\nwith another object of the same name. Empty when the plan compared\ntwo builds, which have no record of what is on the cluster.",
+      "items": {
+        "$ref": "#/$defs/Replaced"
+      },
+      "type": "array"
     },
     "schema_version": {
       "description": "The date, `YYYY-MM-DD`, of the document shape's last change that was\nnot backward compatible.",

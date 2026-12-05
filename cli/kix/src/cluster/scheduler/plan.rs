@@ -22,12 +22,12 @@ pub struct PlanNodeEntry {
     pub kind: TransitionKind,
     /// The concrete change to apply. For [`TransitionKind::Skip`] this carries
     /// the `ResourceId`. For [`TransitionKind::Apply`] and
-    /// [`TransitionKind::Recreate`] it carries the manifest, as
-    /// [`ChangeAction::Apply`] and [`ChangeAction::Recreate`].
+    /// [`TransitionKind::Replace`] it carries the manifest, as
+    /// [`ChangeAction::Apply`] and [`ChangeAction::Replace`].
     pub action: ChangeAction,
     pub meta: NodeMeta,
     /// The manifest when it carries the `kix.run/rerun` annotation. A Job
-    /// that runs again is tagged `Recreate`. Any other keeps its `Apply` or
+    /// that runs again is tagged `Replace`. Any other keeps its `Apply` or
     /// `Skip` tag, and an unchanged one still runs a task that reports a
     /// failed last run.
     pub rerun: Option<Value>,
@@ -80,7 +80,7 @@ impl DeployPlan {
         let mut by_id: HashMap<ResourceId, &ChangeAction> = HashMap::new();
         for action in changes {
             let rid = match action {
-                ChangeAction::Apply(m) | ChangeAction::Recreate(m, _) => ResourceId::from_value(m),
+                ChangeAction::Apply(m) | ChangeAction::Replace(m, _) => ResourceId::from_value(m),
                 ChangeAction::Skip(rid) => rid.clone(),
                 ChangeAction::Orphan(_) => continue,
             };
@@ -91,7 +91,7 @@ impl DeployPlan {
         for idx in graph.graph.node_indices() {
             let node = &graph.graph[idx];
             let action = match by_id.get(&node.id) {
-                Some(action @ (ChangeAction::Apply(_) | ChangeAction::Recreate(..))) => {
+                Some(action @ (ChangeAction::Apply(_) | ChangeAction::Replace(..))) => {
                     (*action).clone()
                 }
                 Some(ChangeAction::Skip(rid)) => ChangeAction::Skip(rid.clone()),
@@ -100,7 +100,7 @@ impl DeployPlan {
             };
             let rerun = wants_rerun(&node.manifest).then(|| node.manifest.clone());
             let kind = match &action {
-                ChangeAction::Recreate(..) => TransitionKind::Recreate,
+                ChangeAction::Replace(..) => TransitionKind::Replace,
                 ChangeAction::Apply(_) => TransitionKind::Apply,
                 ChangeAction::Skip(_) => TransitionKind::Skip,
                 ChangeAction::Orphan(_) => TransitionKind::Delete,
@@ -229,8 +229,8 @@ impl DeployPlan {
             match &node.rerun {
                 Some(rerun) => {
                     let manifest = node.action.written().unwrap_or(rerun).clone();
-                    node.action = changed(&manifest, Deployed::RerunHash(None), true);
-                    node.kind = TransitionKind::Recreate;
+                    node.action = changed(&manifest, Deployed::rerun_hash(None), true);
+                    node.kind = TransitionKind::Replace;
                 }
                 None if matches!(node.action, ChangeAction::Skip(_)) => {
                     reported.push(rid.clone());

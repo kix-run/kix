@@ -9,6 +9,7 @@
 
 pub mod baseline;
 mod decide;
+pub use decide::fixed_replaces;
 mod diff;
 pub mod document;
 pub mod file;
@@ -408,6 +409,10 @@ pub struct PackageDiff {
     /// computed by [`diff_graphs`]. [`objects::of`] verifies the deploy plan
     /// against this set.
     pub shown: Shown,
+    /// The objects a deploy replaces for a fixed field. Whoever plans
+    /// against the cluster fills it. A comparison of two builds leaves it
+    /// empty.
+    pub replaces: Vec<document::Replaced>,
 }
 
 /// Objects that a [`PackageDiff`] shows a deploy writing and deleting, paired

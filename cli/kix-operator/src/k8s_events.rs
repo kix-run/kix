@@ -241,13 +241,14 @@ fn node_event(node: &NodeId, verdict: &Verdict, detail: Option<&NodeDetail>) -> 
             _ => None,
         },
         Verdict::Ready => match detail {
-            Some(NodeDetail::RecreatedInPlace { reason }) => Some(KEvent {
+            Some(NodeDetail::Replaced { fields, .. }) => Some(KEvent {
                 type_: EventType::Warning,
-                reason: "RecreatedInPlace".into(),
+                reason: "Replaced".into(),
                 note: Some(format!(
-                    "{resource} recreated due to immutable-field conflict: {reason}"
+                    "{resource} was deleted and recreated because {} changed",
+                    fields.join(", ")
                 )),
-                action: "Recreated".into(),
+                action: "Replaced".into(),
                 secondary: None,
             }),
             Some(NodeDetail::Rerun { reason }) => Some(KEvent {

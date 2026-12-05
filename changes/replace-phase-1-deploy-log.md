@@ -1,0 +1,5 @@
++++
+kind = "silent"
+cli = ["kix deploy --log-format json"]
++++
+Update any script or alert that matches `2026-11-27`, `recreate`, `recreated_in_place`, `RecreatedInPlace`, or `Recreated` in `kix deploy --log-format json` or Kix operator Kubernetes Events. In the JSON deploy log, `schema_version` is now `2026-12-05`, and `plan` nodes and `node` events that used `"kind": "recreate"` (including Jobs that run again) now use `"kind": "replace"`. Under `detail`, `{"recreated_in_place": "<text>"}` is now `{"replaced": {"fields": [...], "owned": "<mode>"}}` when Kix replaces an object after an immutable field changes. `owned` is `"none"` when the object owns no pods or volume claims, `"deleted"` when Kubernetes deletes them before Kix creates the new object, or `"kept"` when they stay on the cluster for the new object to adopt. Changing `spec.volumeClaimTemplates` on a StatefulSet also sets `"claims_unchanged": true`, because existing volume claims keep their current settings. In Kubernetes Events for replaced objects, the Kix operator now sets `reason` and `action` to `Replaced` instead of `RecreatedInPlace` and `Recreated`.

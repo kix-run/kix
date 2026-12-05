@@ -92,10 +92,11 @@ use crate::cluster::inventory::{Live, LiveObjects, ReadForbidden};
 use crate::cluster::migration_write;
 use crate::cluster::revision::{AppliedHashes, Need, RevisionObject};
 use crate::cluster::tenancy::{Problem, Tenancy};
+use crate::manifest::fixed::Stored;
 use crate::manifest::hash;
 use crate::manifest::keys;
 use crate::manifest::lifecycle::{self, PHASE_DEGRADED, PHASE_FAILED, PHASE_PARTIAL};
-use crate::manifest::types::ResourceId;
+use crate::manifest::types::{ResourceId, to_manifest_value};
 
 /// Why a decision writes an object, or why it leaves it alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -215,6 +216,8 @@ struct Named {
     needs: Vec<Need>,
     /// The applied hash the revision holds for the object.
     applied: Option<String>,
+    /// The hashes of the object's fixed fields that the revision holds.
+    fixed: Option<Stored>,
 }
 
 /// What the records and revisions of one Kix cluster say about its objects.
@@ -321,6 +324,7 @@ impl Ledger {
                         hash: object.hash.clone(),
                         needs: object.needs.clone(),
                         applied: revision.applied.get(&object.hash).cloned(),
+                        fixed: revision.fixed.get(&object.hash).cloned(),
                     });
             }
         }
@@ -420,6 +424,22 @@ impl Ledger {
     fn deployed(&self, rid: &ResourceId, hash: &str) -> bool {
         self.named(rid)
             .any(|n| n.role == Role::Current && n.hash == hash)
+    }
+
+    /// Return the hashes of the fixed fields of the object `rid` as it is
+    /// on the cluster, or `None` when no revision records them.
+    ///
+    /// They are those of the revision whose applied hash the live object,
+    /// with applied hash `live`, matches: that deploy wrote what the object
+    /// holds. When the live object matches none, no record says which
+    /// build the object comes from. It may be one a stopped deploy already
+    /// replaced, or one made by hand. The plan then applies it in place,
+    /// and Kubernetes refuses the apply if a fixed field differs.
+    fn fixed_on_cluster(&self, rid: &ResourceId, live: Option<&str>) -> Option<&Stored> {
+        let live = live?;
+        self.named(rid)
+            .find(|n| n.applied.as_deref() == Some(live))
+            .and_then(|n| n.fixed.as_ref())
     }
 
     fn named(&self, rid: &ResourceId) -> impl Iterator<Item = &Named> {
@@ -554,7 +574,7 @@ pub(crate) fn decide(
                         (action, label)
                     }
                     None if reconcile => (
-                        apply::changed(manifest, Deployed::RerunHash(rerun_hash(obj)), false),
+                        apply::changed(manifest, Deployed::rerun_hash(rerun_hash(obj)), false),
                         Label::Reconciled,
                     ),
                     None => (ChangeAction::Skip(id.clone()), Label::Unchanged),
@@ -567,7 +587,7 @@ pub(crate) fn decide(
                     out.lost.push(id.clone());
                 }
                 let deployed = match found {
-                    Live::Present(obj) => Deployed::RerunHash(rerun_hash(obj)),
+                    Live::Present(obj) => Deployed::rerun_hash(rerun_hash(obj)),
                     Live::Absent | Live::Unserved | Live::Unread => Deployed::Nothing,
                 };
                 let label = match ledger.left_by_degraded(&id) {
@@ -613,6 +633,58 @@ pub(crate) fn decide(
     Ok(out)
 }
 
+/// Return the replace of `manifest`, whose live object is `obj` with
+/// applied hash `live`, when the build changes a fixed field of the object
+/// Kix applied. Return `None` when it changes none, or when no revision
+/// says which build the live object comes from.
+fn fixed_replace(
+    manifest: &Value,
+    id: &ResourceId,
+    obj: &kube::api::DynamicObject,
+    ledger: &Ledger,
+    live: Option<&str>,
+) -> Option<ChangeAction> {
+    let deployed = Deployed::Object {
+        rerun_hash: rerun_hash(obj),
+        fixed: ledger.fixed_on_cluster(id, live),
+    };
+    let replace = apply::changed(manifest, deployed, false);
+    replace
+        .replace_reason()
+        .is_some_and(|r| r.fixed().is_some())
+        .then_some(replace)
+}
+
+/// Return the replaces a deploy of `manifests` makes for a fixed field,
+/// given the live objects `live` and what the records and revisions in
+/// `tenancy` say of them. A plan that reads the cluster and sends nothing
+/// uses it, and reaches the answer a deploy's plan reaches
+/// ([`fixed_replace`]). Return none when the records cannot be read.
+pub fn fixed_replaces<'a>(
+    manifests: impl IntoIterator<Item = &'a Value>,
+    live: &[&kube::api::DynamicObject],
+    tenancy: &Tenancy,
+) -> Vec<ChangeAction> {
+    let Ok(ledger) = Ledger::of(tenancy, true) else {
+        return Vec::new();
+    };
+    let by_id: HashMap<ResourceId, &kube::api::DynamicObject> = live
+        .iter()
+        .map(|obj| (ResourceId::from_value(&to_manifest_value(obj)), *obj))
+        .collect();
+    manifests
+        .into_iter()
+        .filter(|m| !lifecycle::is_record(m))
+        .filter_map(|manifest| {
+            let id = ResourceId::from_value(manifest);
+            let obj = by_id.get(&id)?;
+            let manager = ledger.view_of(obj);
+            let applied = fieldsv1::applied_content_hash(obj, &manager);
+            fixed_replace(manifest, &id, obj, &ledger, applied.as_deref())
+        })
+        .collect()
+}
+
 /// Apply the rule to `manifest`, whose live object `obj` the cluster holds.
 /// Return `None` when the object is unchanged.
 fn decide_present(
@@ -622,7 +694,7 @@ fn decide_present(
     ledger: &Ledger,
     forces: bool,
 ) -> Option<(Label, ChangeAction)> {
-    let apply = |m: &Value| apply::changed(m, Deployed::RerunHash(rerun_hash(obj)), false);
+    let apply = |m: &Value| apply::changed(m, Deployed::rerun_hash(rerun_hash(obj)), false);
     // No revision names the Activation record. Its name and its identity
     // hash say which build it records.
     if lifecycle::is_record(manifest) {
@@ -638,6 +710,12 @@ fn decide_present(
         && drift::owned_ceded_fields_match(manifest, obj, &manager)
     {
         return None;
+    }
+    // A replace creates the object anew from the whole manifest, so no
+    // field another manager holds is left out of it, and nothing on the old
+    // object is reverted.
+    if let Some(replace) = fixed_replace(manifest, id, obj, ledger, live.as_deref()) {
+        return Some((Label::Intended, replace));
     }
     if let Some(by) = live.as_deref().and_then(|l| ledger.applied_by(id, l)) {
         return Some((Label::AppliedByRecord(by.to_string()), apply(manifest)));

@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 
 use crate::eval::package_index::InstanceGroups;
 use crate::eval::store_graph::{StoreGraph, store_hash};
+use crate::manifest::fixed::{self, FixedFields};
 use crate::manifest::keys;
 use crate::manifest::lifecycle;
 use crate::manifest::types::{CLUSTER_SCOPED, ResourceId};
@@ -432,7 +433,7 @@ pub fn name_of(spec: &RevisionSpec) -> String {
     format!("{prefix}-{hash}")
 }
 
-/// A revision: its name, its `spec`, and `status.applied`.
+/// A revision: its name, its `spec`, `status.applied`, and `status.fixed`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Revision {
     pub name: String,
@@ -440,6 +441,15 @@ pub struct Revision {
     /// Each object's [`RevisionObject::hash`] mapped to the applied hash of
     /// what Kix wrote for it.
     pub applied: BTreeMap<String, String>,
+    /// Each object's [`RevisionObject::hash`] mapped to the hashes of the
+    /// fixed fields of the manifest with that hash ([`fixed::Stored`]). An
+    /// object whose kind has no fixed field has no entry, and neither has
+    /// any object of a revision that a Kix before fixed fields wrote.
+    ///
+    /// It is in `status` because the name is a hash of `spec`, so an older
+    /// Kix that does not know the field still reads the revision.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fixed: BTreeMap<String, fixed::Stored>,
 }
 
 /// Why a revision read from the API cannot be used.
@@ -497,7 +507,14 @@ impl Revision {
     /// object has an applied hash, as an upper estimate.
     pub fn stored_bytes(&self) -> usize {
         let spec = serde_json::to_vec(&self.spec).expect("a revision spec serializes");
-        spec.len() + self.spec.objects.len() * APPLIED_BYTES + OVERHEAD_BYTES
+        let fixed = if self.fixed.is_empty() {
+            0
+        } else {
+            serde_json::to_vec(&self.fixed)
+                .expect("fixed field hashes serialize")
+                .len()
+        };
+        spec.len() + self.spec.objects.len() * APPLIED_BYTES + fixed + OVERHEAD_BYTES
     }
 
     /// Return a new revision of `spec`, named for it, with no applied
@@ -507,7 +524,21 @@ impl Revision {
             name: name_of(&spec),
             spec,
             applied: BTreeMap::new(),
+            fixed: BTreeMap::new(),
         }
+    }
+
+    /// Return this revision with the fixed field hashes of each manifest of
+    /// `manifests` that records any, keyed by the manifest's object hash.
+    pub fn with_fixed_of<'a>(mut self, manifests: impl IntoIterator<Item = &'a Value>) -> Revision {
+        self.fixed = manifests
+            .into_iter()
+            .filter_map(|m| {
+                let stored = FixedFields::of(m)?.stored();
+                Some((crate::manifest::hash::object_hash(m), stored))
+            })
+            .collect();
+        self
     }
 
     /// Read a revision from the API. Refuse one in a format a newer Kix
@@ -557,10 +588,25 @@ impl Revision {
                 })?
             }
         };
+        // An entry that cannot be read counts as no record. The object is
+        // then changed in place, and Kubernetes refuses a change to a fixed
+        // field.
+        let fixed = obj
+            .data
+            .pointer("/status/fixed")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter_map(|(object, entry)| {
+                let stored = serde_json::from_value(entry.clone()).ok()?;
+                Some((object.clone(), stored))
+            })
+            .collect();
         Ok(Revision {
             name,
             spec,
             applied,
+            fixed,
         })
     }
 }
@@ -608,7 +654,12 @@ impl RevisionSet {
         let revision = |slot: Slot, paths: &[&Path]| {
             let objects = paths.iter().filter_map(|p| object(p)).collect();
             let imports: Vec<RevisionImport> = paths.iter().filter_map(|p| import(p)).collect();
+            let manifests = paths
+                .iter()
+                .filter_map(|p| graph.resources.get(*p))
+                .map(|node| &node.manifest);
             Revision::new(RevisionSpec::new(cluster, slot, objects).with_imports(imports))
+                .with_fixed_of(manifests)
         };
         let instances = groups
             .instances

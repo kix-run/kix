@@ -1,0 +1,3 @@
+# 2026-12-05 · `cli/kix/src/cluster/ops/resources.rs` · Replacing the binding that grants the deploying account its rights leaves Kix unable to create the new one.
+
+A `roleRef` change replaces a RoleBinding or ClusterRoleBinding. When that binding is what gives the deploying account its own rights, the delete succeeds and the create is refused as forbidden. The failure says the binding was deleted and is not on the cluster. The dry run cannot see this, because its delete changes nothing. A fix needs to know which bindings the deploying account depends on, or to create the new binding under another name before deleting the old one.

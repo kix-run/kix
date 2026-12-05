@@ -5,7 +5,7 @@
 //! advances through [`Verdict`] variants, and observers consume
 //! [`DeployEvent`]s.
 //!
-//! The planner currently produces Apply, Skip, and Recreate transitions.
+//! The planner currently produces Apply, Skip, and Replace transitions.
 //! The remaining variants reserve the event shape for operations handled
 //! outside the scheduler.
 
@@ -14,6 +14,7 @@ use std::time::Duration;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::manifest::fixed::Owned;
 use crate::manifest::types::ResourceId;
 
 use super::apply::ApplyAction;
@@ -33,13 +34,12 @@ pub enum TransitionKind {
     /// Identity-hash unchanged, so no work is needed. Rendered dim and folded
     /// aggressively.
     Skip,
-    /// Delete the live object, then apply. Tagged `recreate` because that
-    /// is the act, whatever the trigger. The current producer is the
-    /// rerun rule: a Job carrying the rerun annotation whose rerun hash
-    /// changed is run again, never patched, and the reason
-    /// rides [`NodeDetail::Rerun`]. The executor applies plainly when
-    /// nothing is live.
-    Recreate,
+    /// Delete the live object, then create it again. The plan asks for it
+    /// when the build changes a field Kubernetes does not let change on a
+    /// live object ([`NodeDetail::Replaced`] names the fields), or when a
+    /// Job under the rerun rule runs again ([`NodeDetail::Rerun`] gives the
+    /// reason). The executor applies plainly when nothing is live.
+    Replace,
     /// Stateful migration pair barrier. Detection currently happens before
     /// scheduling.
     Migrate,
@@ -57,7 +57,7 @@ impl TransitionKind {
         match self {
             TransitionKind::Apply => "apply",
             TransitionKind::Skip => "skip",
-            TransitionKind::Recreate => "recreate",
+            TransitionKind::Replace => "replace",
             TransitionKind::Migrate => "migrate",
             TransitionKind::Drain => "drain",
             TransitionKind::Delete => "delete",
@@ -201,8 +201,16 @@ pub enum NodeDetail {
     SecretHydrated { keys: usize },
     /// SOPS hydration failed, dropping the manifest from the wave.
     SecretHydrationFailed(String),
-    /// In-place recreate consumed the immutable-field conflict.
-    RecreatedInPlace { reason: String },
+    /// The object was deleted and created again because the build changed
+    /// `fields`, which Kubernetes does not let change on a live object.
+    /// `owned` says what happened to the pods and volume claims it owned.
+    /// `claims_unchanged` says that the claims that exist stayed as they
+    /// were although the build changes the claims the object describes.
+    Replaced {
+        fields: Vec<String>,
+        owned: Owned,
+        claims_unchanged: bool,
+    },
     /// A resource carrying `kix.run/rerun` was deleted and created again
     /// under the rerun rule (its own content changed, or its last run failed).
     Rerun { reason: String },
@@ -473,7 +481,7 @@ mod tests {
     #[test]
     fn names_match_the_deploy_log() {
         use TransitionKind::*;
-        for kind in [Apply, Skip, Recreate, Migrate, Drain, Delete, Pause] {
+        for kind in [Apply, Skip, Replace, Migrate, Drain, Delete, Pause] {
             assert_eq!(kind.as_str(), serialized(kind));
         }
         use ApplyAction::*;

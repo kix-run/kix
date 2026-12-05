@@ -109,9 +109,11 @@ Evaluate the cluster and render the manifests to inspect the `StorageClass` and
 Confirm that the `PersistentVolumeClaim` sets `spec.storageClassName` to the
 name of your `StorageClass`.
 
-Changing a bound claim's StorageClass is normally an immutable, stateful
-migration. Review the diff and the storage provider's reclaim behavior before
-deploying that change.
+Kubernetes cannot change `spec.storageClassName` on an existing claim. If you
+change it, a deploy [deletes and recreates the claim](/docs/reference/cli/deploy/#objects-kix-replaces),
+deleting its stored data, so `kix deploy` stops unless you pass
+`--accept-migrations`. Back up or migrate the data and check the StorageClass's
+`reclaimPolicy` before deploying that change.
 
 See [Provision persistent storage](/docs/how-to/package-task-guides/provision-persistent-storage/)
 for mounting the resulting claim into an application package.

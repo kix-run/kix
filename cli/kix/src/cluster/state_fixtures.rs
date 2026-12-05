@@ -140,6 +140,16 @@ fn id_text(rid: &ResourceId) -> String {
 }
 
 fn revision_view(r: &Revision) -> Value {
+    let mut view = revision_spec_view(r);
+    // Revisions written before fixed fields hold none, and their recorded
+    // view has no `fixed` key.
+    if !r.fixed.is_empty() {
+        view["fixed"] = json!(r.fixed);
+    }
+    view
+}
+
+fn revision_spec_view(r: &Revision) -> Value {
     json!({
         "name": r.name,
         "format": r.spec.format,
@@ -374,6 +384,75 @@ fn cluster_state_from_earlier_releases_reads_back() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// A revision that an earlier release wrote reads the same once a deploy of
+/// this Kix has added the fixed field hashes to its status, apart from the
+/// hashes. An earlier release reads `spec` and `status.applied` only, and
+/// the write changes neither.
+#[test]
+fn fixed_field_hashes_leave_the_rest_of_an_earlier_revision_as_it_reads() {
+    let mut checked = 0;
+    for folder in folders() {
+        for (_, obj) in objects(&folder.path) {
+            if kind(&obj) != revision::KIND {
+                continue;
+            }
+            let before = Revision::from_object(&obj).unwrap();
+            let Some(object) = before.spec.objects.first() else {
+                continue;
+            };
+            let hashes = json!({ (object.hash.clone()): {
+                "version": 1,
+                "fields": { "spec.selector": "0123456789abcdef" },
+                "losesData": true,
+            } });
+            let mut written = obj.clone();
+            written.data["status"]["fixed"] = hashes.clone();
+            let after = Revision::from_object(&written).unwrap();
+            assert_eq!(written.data["spec"], obj.data["spec"]);
+            assert_eq!(
+                written.data["status"]["applied"],
+                obj.data["status"]["applied"]
+            );
+            assert_eq!(revision_spec_view(&after), revision_spec_view(&before));
+            assert_eq!(revision_view(&after)["fixed"], hashes);
+            checked += 1;
+        }
+    }
+    assert!(checked > 0, "no fixture holds a revision with an object");
+}
+
+/// An Activation record that an earlier release wrote reads the same once a
+/// handoff to the operator has marked it as accepting stateful
+/// replacements, apart from the mark. An earlier release does not read the
+/// annotation, so it deploys the record as it did before. A record without
+/// the mark, which is every record an earlier release wrote, accepts none.
+#[test]
+fn the_migrations_accepted_mark_leaves_an_earlier_record_as_it_reads() {
+    use crate::cluster::activation::migrations_accepted;
+    let mut checked = 0;
+    for folder in folders() {
+        for (_, obj) in objects(&folder.path) {
+            if kind(&obj) != lifecycle::RECORD_KIND {
+                continue;
+            }
+            assert!(!migrations_accepted(&obj));
+            let mut marked = obj.clone();
+            marked
+                .metadata
+                .annotations
+                .get_or_insert_default()
+                .insert(keys::MIGRATIONS_ACCEPTED.to_string(), "true".to_string());
+            assert!(migrations_accepted(&marked));
+            assert_eq!(
+                record_view(&Record::of(&marked)),
+                record_view(&Record::of(&obj))
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 0, "no fixture holds an Activation record");
 }
 
 /// Print each folder that no release Kix must still read stands for.

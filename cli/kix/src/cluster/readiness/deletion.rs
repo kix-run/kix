@@ -291,9 +291,9 @@ pub enum DeletePath {
     Gc,
     /// The Kix operator's teardown of a deleted Activation.
     Teardown,
-    /// The delete before Kix creates an object again (an immutable field
+    /// The delete before Kix creates an object again (a fixed field
     /// changed, or a Job runs again).
-    Recreate(Runner),
+    Replace(Runner),
     /// An object of the build that was already being deleted when Kix
     /// came to apply it.
     Apply(Runner),
@@ -384,9 +384,8 @@ pub fn stuck_explanation(path: DeletePath) -> String {
     let operator_retry = "The Kix operator will try again on its next reconcile (it waits up \
                           to 300 seconds without a finalizer being removed, or 5 minutes in \
                           total for each object).";
-    let recreated = "Kix deleted each object above to create it again because an immutable \
-                     field changed or a Job must run again; Kix held no other objects back and \
-                     has not created the new object yet, and";
+    let recreated = "Kix deleted this object to replace it (an immutable field changed, or a \
+                     Job must run again) and has not created the new object yet.";
     let already = "This object was already being deleted on the cluster, so Kix waited for \
                    deletion to finish and has not created the new object yet.";
     let (retry, did) = match path {
@@ -418,17 +417,15 @@ pub fn stuck_explanation(path: DeletePath) -> String {
                 "{recorded} the Kix operator will delete them once the objects above are gone."
             ),
         ),
-        DeletePath::Recreate(Runner::Cli) => (
+        DeletePath::Replace(Runner::Cli) => (
             cli_retry.to_string(),
-            format!(
-                "{recreated} rerunning the command will create it once the old object is gone."
-            ),
+            format!("{recreated} Once the old object is gone, run the command again to create it."),
         ),
-        DeletePath::Recreate(Runner::Operator) => (
+        DeletePath::Replace(Runner::Operator) => (
             operator_retry.to_string(),
             format!(
-                "{recreated} the Kix operator will create it on its next reconcile once the old \
-                 object is gone."
+                "{recreated} Once the old object is gone, the Kix operator will create it on its \
+                 next reconcile."
             ),
         ),
         DeletePath::Apply(Runner::Cli) => (
@@ -474,11 +471,11 @@ pub fn held_back_reason(
     let next = match path {
         DeletePath::Gc
         | DeletePath::Prune(Runner::Cli)
-        | DeletePath::Recreate(Runner::Cli)
+        | DeletePath::Replace(Runner::Cli)
         | DeletePath::Apply(Runner::Cli) => "the next `kix gc`",
         DeletePath::Teardown
         | DeletePath::Prune(Runner::Operator)
-        | DeletePath::Recreate(Runner::Operator)
+        | DeletePath::Replace(Runner::Operator)
         | DeletePath::Apply(Runner::Operator) => "the Kix operator",
     };
     format!(
@@ -910,8 +907,8 @@ mod tests {
             DeletePath::Prune(Runner::Operator),
             DeletePath::Gc,
             DeletePath::Teardown,
-            DeletePath::Recreate(Runner::Cli),
-            DeletePath::Recreate(Runner::Operator),
+            DeletePath::Replace(Runner::Cli),
+            DeletePath::Replace(Runner::Operator),
             DeletePath::Apply(Runner::Cli),
             DeletePath::Apply(Runner::Operator),
         ];
@@ -932,7 +929,7 @@ mod tests {
         for path in [
             DeletePath::Prune(Runner::Operator),
             DeletePath::Teardown,
-            DeletePath::Recreate(Runner::Operator),
+            DeletePath::Replace(Runner::Operator),
             DeletePath::Apply(Runner::Operator),
         ] {
             let text = stuck_explanation(path);
@@ -940,7 +937,7 @@ mod tests {
             assert!(!text.contains("same command"), "{path:?}: {text}");
         }
         assert!(stuck_explanation(DeletePath::Gc).contains("`--timeout`"));
-        let recreate = stuck_explanation(DeletePath::Recreate(Runner::Cli));
+        let recreate = stuck_explanation(DeletePath::Replace(Runner::Cli));
         assert!(
             recreate.contains("has not created the new object"),
             "{recreate}"

@@ -182,13 +182,16 @@ impl StreamCliObserver {
                         );
                     }
                 }
-                Some(NodeDetail::RecreatedInPlace { reason }) => {
+                Some(NodeDetail::Replaced {
+                    fields,
+                    claims_unchanged,
+                    ..
+                }) => {
                     println!(
-                        "  {} {} {} {}",
+                        "  {} {} {}",
                         output::yellow("↻"),
                         label,
-                        output::yellow("recreated (immutable-field conflict)"),
-                        output::dim(reason),
+                        output::yellow(&crate::plan::replaced_note(fields, *claims_unchanged)),
                     );
                 }
                 Some(NodeDetail::Rerun { reason }) => {

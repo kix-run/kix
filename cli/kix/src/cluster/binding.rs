@@ -1182,6 +1182,7 @@ mod tests {
                 Some("h1"),
                 None,
                 "r1",
+                false,
             )
             .await
             .unwrap();
@@ -1198,6 +1199,7 @@ mod tests {
                 Some("h2"),
                 Some(HERE),
                 "r2",
+                false,
             )
             .await
             .unwrap();

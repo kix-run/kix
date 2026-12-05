@@ -19,6 +19,7 @@ rec {
 
   podSpecReader = import ./pod-spec.nix { inherit lib; };
   workloadKinds = import ./workload-kinds.nix { inherit lib; };
+  kindFacts = import ./kind-facts.nix { inherit lib; };
   util = import ./util.nix { inherit lib; };
 
   # Return the name of the store file that holds a resource's sealed
@@ -171,35 +172,10 @@ rec {
     if reads == { } then own else builtins.hashString "sha256" (builtins.toJSON { inherit own reads; });
 
   # Return whether a manifest holds data, as `kix.run/holds-data` records it:
-  # `declared` (the kind's `holdsData`) when it is set, true for a
-  # PersistentVolumeClaim, a PersistentVolume, or a StatefulSet with volume
-  # claim templates, and null otherwise. Other built-in kinds stay unmarked
-  # because the CLI's storage-shape fallback already reads them as holding
-  # no data, and a "false" mark would change every object's identity hash.
+  # `declared` (the kind's `holdsData`) when it is set, and otherwise what
+  # `kindFacts.holdsData` says about a built-in kind.
   holdsDataOf =
-    declared: manifest:
-    let
-      apiVersion = manifest.apiVersion or "";
-      kind = manifest.kind or "";
-    in
-    if declared != null then
-      declared
-    else if
-      apiVersion == "v1"
-      && builtins.elem kind [
-        "PersistentVolumeClaim"
-        "PersistentVolume"
-      ]
-    then
-      true
-    else if
-      apiVersion == "apps/v1"
-      && kind == "StatefulSet"
-      && (manifest.spec.volumeClaimTemplates or [ ]) != [ ]
-    then
-      true
-    else
-      null;
+    declared: manifest: if declared != null then declared else kindFacts.holdsData manifest;
 
   mkImportResource =
     {
@@ -561,10 +537,14 @@ rec {
       expectEntries = lib.unique (map (e: "${e.apiVersion}|${e.kind}|${e.name}") expectations);
 
       holdsDataMark = holdsDataOf holdsData rawManifest;
+      fixedFields = kindFacts.fixedFieldsOf rawManifest;
 
       stampedAnnotations =
         lib.optionalAttrs (holdsDataMark != null) {
           ${kixKeys.holdsData} = lib.boolToString holdsDataMark;
+        }
+        // lib.optionalAttrs (fixedFields != null) {
+          ${kixKeys.fixedFields} = builtins.toJSON fixedFields;
         }
         // lib.optionalAttrs (depEntries != [ ]) {
           ${kixKeys.dependsOn} = builtins.concatStringsSep "," depEntries;

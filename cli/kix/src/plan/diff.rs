@@ -220,6 +220,7 @@ fn diff_graphs_as(old: &StoreGraph, new: &StoreGraph, compare: Compare) -> Packa
         labelled: false,
         labels: HashMap::new(),
         shown,
+        replaces: Vec::new(),
     }
 }
 

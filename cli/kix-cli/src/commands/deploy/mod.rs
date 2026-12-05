@@ -873,14 +873,27 @@ async fn run_deploy_async(
                 None => None,
             };
             if let Some(replanned) = replanned {
+                if !migrations_pass(
+                    &replanned.migration_pairs,
+                    &replanned.checked,
+                    cluster_name,
+                    command,
+                    Runner::Cli,
+                ) {
+                    return Ok(RunEnd {
+                        succeeded: false,
+                        current: false,
+                    });
+                }
                 checked = replanned.checked;
                 expect = replanned.connected.head.as_ref().map(|h| h.generation);
                 if !output::quiet() {
                     plan::print_shared(checked.shared_orphans());
                     plan::print_reruns(checked.plan(), &[RerunReason::LastRunFailed]);
+                    plan::print_replaces(&checked.pkg_diff().replaces, true);
                 }
                 crate::say!(
-                    "{} Checked against the live cluster: the live plan writes and deletes the same objects you confirmed.",
+                    "{} Checked against the live cluster: the live plan writes, replaces, and deletes the same objects you confirmed.",
                     output::dim("="),
                 );
                 let c = replanned.connected;
@@ -1186,35 +1199,72 @@ pub(crate) enum Runner {
     Operator,
 }
 
+/// Return whether the plan `p` makes stateful replacements that the person
+/// who runs the command accepted with `--accept-migrations`. A command that
+/// hands the deploy to the operator writes this onto the Activation record,
+/// because the operator plans again and asks no one.
+pub(crate) fn accepted_migrations(p: &kix::plan::Planned) -> bool {
+    !p.migration_pairs.is_empty() && p.checked.flags().accept_migrations
+}
+
 /// Report the stateful migrations the plan makes. Return false, after saying
 /// why, when `command` must stop because `--accept-migrations` is not set.
 /// `kix deploy` and `kix rollback` stop the same way.
 pub(crate) fn migration_gate(p: &kix::plan::Planned, command: Command, runner: Runner) -> bool {
-    if p.migration_pairs.is_empty() {
-        return true;
-    }
-    let pairs = plan::migrations::of_pairs(&p.migration_pairs);
-    let prune = p.checked.flags().prune == PrunePolicy::Delete;
-    if !p.checked.flags().accept_migrations {
-        let fate = match runner {
-            Runner::Operator => plan::migrations::SourceFate::OperatorPrunes,
-            Runner::Cli if prune => plan::migrations::SourceFate::Pruned,
-            Runner::Cli => plan::migrations::SourceFate::Kept,
-        };
-        let cluster = &p.build.graph().cluster_name;
-        eprintln!();
-        eprint!("{}", plan::migrations::stop(cluster, &pairs, fate, command));
+    let cluster = &p.build.graph().cluster_name;
+    if !migrations_pass(&p.migration_pairs, &p.checked, cluster, command, runner) {
         return false;
     }
-    output::progress_text(&format!("\n{}", plan::migrations::accepted(&pairs, prune)));
+    if !p.migration_pairs.is_empty() {
+        let pairs = plan::migrations::of_pairs(&p.migration_pairs);
+        let prune = p.checked.flags().prune == PrunePolicy::Delete;
+        output::progress_text(&format!("\n{}", plan::migrations::accepted(&pairs, prune)));
+    }
     true
+}
+
+/// Return false, after saying why, when `migration_pairs`, the stateful
+/// migrations of `checked`, include one that `--accept-migrations` must
+/// accept and the flag is not set. Every plan a run carries out passes
+/// here, including the plan a deploy made offline makes again once it
+/// connects.
+fn migrations_pass(
+    migration_pairs: &[kix::cluster::migrate::MigrationPair],
+    checked: &CheckedPlan,
+    cluster: &str,
+    command: Command,
+    runner: Runner,
+) -> bool {
+    let accepted = checked.flags().accept_migrations;
+    if kix::cluster::migrate::refused(migration_pairs, accepted).is_empty() {
+        return true;
+    }
+    let pairs = plan::migrations::of_pairs(migration_pairs);
+    let fate = match runner {
+        Runner::Operator => plan::migrations::SourceFate::OperatorPrunes,
+        Runner::Cli if checked.flags().prune == PrunePolicy::Delete => {
+            plan::migrations::SourceFate::Pruned
+        }
+        Runner::Cli => plan::migrations::SourceFate::Kept,
+    };
+    eprintln!();
+    eprint!("{}", plan::migrations::stop(cluster, &pairs, fate, command));
+    false
 }
 
 /// Say what to do about the writes the dry run says the cluster would refuse,
 /// by the kind of refusal. `--on-error continue` is offered only when every
 /// stop is a write the user fixes in the build, because it does not resolve
-/// a conflict or bring a webhook back.
+/// a conflict or bring a webhook back. It is not offered when a refused
+/// write is a replace. Such a run leaves the old object in place and makes
+/// the new record current, and Kix replaces an object only from the record
+/// of the deploy that applied it.
 pub(super) fn stop_advice(doc: &Plan, command: Command) -> Vec<String> {
+    let refused_replace = doc
+        .admission
+        .items()
+        .iter()
+        .any(|r| doc.replaces.iter().any(|p| p.resource == r.resource));
     let conflicts = !doc.conflicts.items().is_empty();
     let unreachable = |r: &AdmissionRefusal| r.reason == RefusalReason::WebhookUnreachable;
     let webhooks = doc.admission.items().iter().any(unreachable);
@@ -1247,7 +1297,7 @@ pub(super) fn stop_advice(doc: &Plan, command: Command) -> Vec<String> {
         Command::Rollback => "Then roll back again",
     };
     lines.push(
-        if others && !conflicts && !webhooks && command.takes_on_error() {
+        if others && !conflicts && !webhooks && !refused_replace && command.takes_on_error() {
             format!("{again}, or rerun with --on-error continue to apply everything else.")
         } else {
             format!("{again}.")
@@ -1376,6 +1426,7 @@ fn run_operator(args: &DeployArgs, ctx: &mut CommandContext) -> Result<Exit> {
     if !migration_gate(&p, Command::Deploy, Runner::Operator) {
         return Ok(Exit::Failure);
     }
+    let migrations_accepted = accepted_migrations(&p);
     let cluster = p.build.graph().cluster_name.clone();
     // A plan made from the local cache (`--offline`) did not
     // connect, so the target checks run once the command connects below.
@@ -1439,6 +1490,7 @@ fn run_operator(args: &DeployArgs, ctx: &mut CommandContext) -> Result<Exit> {
             activation_identity_hash.as_deref(),
             kubernetes_uid.as_deref(),
             Some(&receipt),
+            migrations_accepted,
         )
         .await?;
         // The operator may already be deploying, so a failed note warns

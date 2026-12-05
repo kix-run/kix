@@ -76,8 +76,8 @@ pub(crate) fn field_changes(live: &Value, result: &Value) -> Vec<Difference> {
 }
 
 /// Return the fields the server would not keep as the build sets them, for
-/// every object the dry run writes: each create, update, and recreate the
-/// server answered. Objects `skip` names are left out. The list is sorted by
+/// every object the dry run writes: each create and update the server
+/// answered. Objects `skip` names are left out. The list is sorted by
 /// resource, then path.
 pub fn not_kept(answers: &[DryRunAnswer], skip: impl Fn(&ResourceId) -> bool) -> Vec<FieldNotKept> {
     let mut out: Vec<FieldNotKept> = answers
@@ -86,8 +86,10 @@ pub fn not_kept(answers: &[DryRunAnswer], skip: impl Fn(&ResourceId) -> bool) ->
         .flat_map(|a| {
             let fields = match &a.outcome {
                 DryRunOutcome::Applied(p) => p.not_kept.as_slice(),
-                DryRunOutcome::Recreated { not_kept, .. } => not_kept.as_slice(),
-                DryRunOutcome::Refused(_) | DryRunOutcome::Pruned(_) => &[],
+                DryRunOutcome::Replaced { not_kept, .. } => not_kept.as_slice(),
+                DryRunOutcome::BeingDeleted { .. }
+                | DryRunOutcome::Refused(_)
+                | DryRunOutcome::Pruned(_) => &[],
             };
             fields.iter().map(|f| FieldNotKept {
                 resource: a.rid.display_id(),
@@ -113,9 +115,10 @@ pub fn being_deleted<'a>(
     let mut out: Vec<BeingDeleted> = answers
         .iter()
         .filter_map(|a| {
-            let DryRunOutcome::Recreated {
+            let (DryRunOutcome::BeingDeleted { live: Some(live) }
+            | DryRunOutcome::Replaced {
                 live: Some(live), ..
-            } = &a.outcome
+            }) = &a.outcome
             else {
                 return None;
             };
@@ -177,10 +180,11 @@ impl Overlay<'_> {
             if lifecycle::is_record_kind(rid.group_kind()) {
                 continue;
             }
-            let recreated = matches!(answer.outcome, DryRunOutcome::Recreated { .. });
             let (live, result) = match &answer.outcome {
                 DryRunOutcome::Applied(p) => (p.live.clone(), Some(p.result.clone())),
-                DryRunOutcome::Recreated { live, result, .. } => (live.clone(), result.clone()),
+                DryRunOutcome::Replaced { live, .. } | DryRunOutcome::BeingDeleted { live } => {
+                    (live.clone(), None)
+                }
                 // A 409 means the object exists, so the build comparison's
                 // "added" (the old side may not have known the object, made
                 // by hand or by another tool) is wrong. List it as changed;
@@ -205,9 +209,9 @@ impl Overlay<'_> {
             let Some(entry) = entry(diff, key, version.clone()) else {
                 continue;
             };
-            // Recreated, and the create could not be dry-run because the
-            // object still exists: keep the build comparison.
-            if let (true, Some(_), None) = (recreated, &live, &result) {
+            // The create was not sent because the object still exists: keep
+            // the build comparison.
+            if let (Some(_), None) = (&live, &result) {
                 if !entry.resource_diffs.iter().any(|(id, _)| id == rid) {
                     forget(entry, rid);
                     entry.resource_diffs.push((rid.clone(), Vec::new()));
@@ -255,10 +259,6 @@ impl Overlay<'_> {
                             }
                         }
                         entry.resource_diffs.push((rid.clone(), real));
-                    } else if recreated {
-                        // A rerun Job deleted and created again with the
-                        // same spec is still a change.
-                        entry.resource_diffs.push((rid.clone(), Vec::new()));
                     }
                 }
                 (Some(_), None) => {}
@@ -599,11 +599,11 @@ mod tests {
         assert_eq!(web.added_resources, vec![rid("b")]);
     }
 
-    /// A recreate stays in the plan: with no dry-run result the build
-    /// comparison is kept, and a recreate with nothing to change is still
-    /// listed, since the deploy deletes and creates the object.
+    /// A replace stays in the plan: the build comparison is kept, and a
+    /// replace with nothing to change is still listed, since the deploy
+    /// deletes and creates the object.
     #[test]
-    fn a_recreated_object_stays_a_change() {
+    fn a_replaced_object_stays_a_change() {
         let old = vec![
             configmap("app", "a", &"a".repeat(32), json!({"k": "1"})),
             configmap("app", "b", &"b".repeat(32), json!({"k": "1"})),
@@ -615,18 +615,14 @@ mod tests {
         let new_graph = StoreGraph::synthesize(&new, &StoreGraph::empty("c"));
         let old_graph = StoreGraph::synthesize(&old, &new_graph);
         let mut diff = super::super::diff_graphs(&old_graph, &new_graph);
-        let recreated = |name: &str, live: &Value, result: Option<Value>| DryRunAnswer {
+        let replaced = |name: &str, live: &Value| DryRunAnswer {
             rid: rid(name),
-            outcome: DryRunOutcome::Recreated {
+            outcome: DryRunOutcome::Replaced {
                 live: Some(served(live)),
-                result,
                 not_kept: Vec::new(),
             },
         };
-        let answers = vec![
-            recreated("a", &old[0], None),
-            recreated("b", &old[1], Some(served(&old[1]))),
-        ];
+        let answers = vec![replaced("a", &old[0]), replaced("b", &old[1])];
         Overlay {
             new_graph: &new_graph,
             deployed: None,
@@ -643,9 +639,9 @@ mod tests {
         assert_eq!(listed, vec![(&rid("a"), 1), (&rid("b"), 0)], "{listed:?}");
     }
 
-    /// A recreate whose live object has a `deletionTimestamp` is an object
-    /// the deploy waits for, and the plan lists it with its finalizers and
-    /// whether it may hold data. A recreate of a live object that is not
+    /// An object whose live object has a `deletionTimestamp` is one the
+    /// deploy waits for, and the plan lists it with its finalizers and
+    /// whether it may hold data. A replace of a live object that is not
     /// being deleted is not listed.
     #[test]
     fn an_object_being_deleted_is_listed_with_what_it_waits_for() {
@@ -657,11 +653,7 @@ mod tests {
         };
         let recreated = |name: &str, live: Value| DryRunAnswer {
             rid: rid(name),
-            outcome: DryRunOutcome::Recreated {
-                live: Some(live),
-                result: None,
-                not_kept: Vec::new(),
-            },
+            outcome: DryRunOutcome::BeingDeleted { live: Some(live) },
         };
         let claim = json!({
             "apiVersion": "v1",

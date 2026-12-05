@@ -309,6 +309,52 @@ impl Revisions {
             })
     }
 
+    /// Set the entries of `fixed` in `status.fixed` of revision `name`, as a
+    /// merge patch on the `status` subresource. `held` is what the revision
+    /// holds now. The patch removes each part of a held entry that `fixed`
+    /// no longer has, so an entry never mixes two records.
+    pub async fn write_fixed(
+        &self,
+        name: &str,
+        fixed: &BTreeMap<String, crate::manifest::fixed::Stored>,
+        held: &BTreeMap<String, crate::manifest::fixed::Stored>,
+    ) -> Result<(), RevisionError> {
+        use serde_json::Value;
+        let entries: serde_json::Map<String, Value> = fixed
+            .iter()
+            .map(|(object, record)| {
+                let mut fields: serde_json::Map<String, Value> = held
+                    .get(object)
+                    .into_iter()
+                    .flat_map(|h| h.fields.keys())
+                    .map(|path| (path.clone(), Value::Null))
+                    .collect();
+                fields.extend(
+                    record
+                        .fields
+                        .iter()
+                        .map(|(path, hash)| (path.clone(), json!(hash))),
+                );
+                let entry = json!({
+                    "version": record.version,
+                    "fields": fields,
+                    "losesData": record.loses_data.then_some(true),
+                });
+                (object.clone(), entry)
+            })
+            .collect();
+        let patch = json!({ "status": { "fixed": entries } });
+        self.api
+            .patch_status(name, &PatchParams::default(), &Patch::Merge(&patch))
+            .await
+            .map(|_| ())
+            .map_err(|source| RevisionError::Api {
+                action: "update status.fixed on",
+                name: name.to_string(),
+                source,
+            })
+    }
+
     /// Remove every entry of `status.applied` of revision `name`.
     pub async fn clear_applied(&self, name: &str) -> Result<(), RevisionError> {
         let patch = json!({ "status": { "applied": null } });

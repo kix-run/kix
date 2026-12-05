@@ -14,6 +14,28 @@ pub struct Replacement {
     pub reason: String,
     pub source: String,
     pub target: String,
+    /// The fields whose change makes the run delete `source` and create it
+    /// again under the same name. Empty when the build gives the workload
+    /// another name.
+    pub replaced: Vec<String>,
+}
+
+impl Replacement {
+    /// Return whether the run deletes the object and creates it again under
+    /// the same name.
+    fn same_name(&self) -> bool {
+        !self.replaced.is_empty()
+    }
+
+    /// Return what the run does with the object and its data, for a
+    /// replacement under the same name.
+    fn same_name_fate(&self) -> String {
+        format!(
+            "{} will be deleted and recreated because Kubernetes cannot change {} in place. Replacing it deletes its stored data, and Kix does not back up or copy data.",
+            self.source,
+            self.replaced.join(", ")
+        )
+    }
 }
 
 impl From<&MigrationPair> for Replacement {
@@ -23,6 +45,7 @@ impl From<&MigrationPair> for Replacement {
             reason: p.reason.clone(),
             source: p.source.display_id(),
             target: p.target.display_id(),
+            replaced: p.replaced.clone(),
         }
     }
 }
@@ -34,6 +57,7 @@ impl From<&Migration> for Replacement {
             reason: m.reason.clone(),
             source: m.source.clone(),
             target: m.target.clone(),
+            replaced: m.replaced.clone(),
         }
     }
 }
@@ -96,6 +120,10 @@ pub fn stop(cluster: &str, pairs: &[Replacement], fate: SourceFate, command: Com
     let _ = writeln!(out);
     let _ = writeln!(out, "  What happens on {}:", noun.to_lowercase());
     for p in pairs {
+        if p.same_name() {
+            let _ = writeln!(out, "    - {}", p.same_name_fate());
+            continue;
+        }
         let line = match fate {
             SourceFate::Kept => format!(
                 "{} is absent from the new build; without `--prune`, it is kept on the cluster as an orphan.",
@@ -169,6 +197,10 @@ pub fn accepted(pairs: &[Replacement], prune: bool) -> String {
     );
     write_pairs(&mut out, pairs);
     for p in pairs {
+        if p.same_name() {
+            let _ = writeln!(out, "  {}", p.same_name_fate());
+            continue;
+        }
         let fate = if prune {
             format!("{} will be deleted after the apply (`--prune`).", p.source)
         } else {
@@ -197,6 +229,10 @@ pub fn plan(pairs: &[Replacement], accepted: bool) -> String {
     }
     write_pairs(&mut out, pairs);
     for p in pairs {
+        if p.same_name() {
+            let _ = writeln!(out, "  {}", p.same_name_fate());
+            continue;
+        }
         let _ = writeln!(
             out,
             "  Without `--prune`, {} is kept as an orphan; with `--prune` (or the operator), it is deleted after the apply.",
@@ -223,6 +259,10 @@ pub fn diff(pairs: &[Replacement]) -> String {
     let _ = writeln!(out, "Stateful workload replacements ({}):", pairs.len());
     write_pairs(&mut out, pairs);
     for p in pairs {
+        if p.same_name() {
+            let _ = writeln!(out, "  {}", p.same_name_fate());
+            continue;
+        }
         let _ = writeln!(
             out,
             "  Data migration is not automated: Kix does not copy data, and {} sees only data already present in its storage.",
@@ -243,13 +283,20 @@ pub fn diff_markdown(pairs: &[Replacement]) -> String {
         "> :warning: Data migration is not automated: Kix does not copy data, and workloads using the new storage see only data already present there. `kix deploy` requires `--accept-migrations`."
     );
     let _ = writeln!(out);
-    let _ = writeln!(out, "```diff");
-    for p in pairs {
-        let _ = writeln!(out, "  {} ({}):", p.slot, p.reason);
-        let _ = writeln!(out, "-   {}", p.source);
-        let _ = writeln!(out, "+   {}", p.target);
+    let (same, renamed): (Vec<&Replacement>, Vec<&Replacement>) =
+        pairs.iter().partition(|p| p.same_name());
+    for p in same {
+        let _ = writeln!(out, "- :warning: {}", p.same_name_fate());
     }
-    let _ = writeln!(out, "```");
+    if !renamed.is_empty() {
+        let _ = writeln!(out, "```diff");
+        for p in renamed {
+            let _ = writeln!(out, "  {} ({}):", p.slot, p.reason);
+            let _ = writeln!(out, "-   {}", p.source);
+            let _ = writeln!(out, "+   {}", p.target);
+        }
+        let _ = writeln!(out, "```");
+    }
     out
 }
 
@@ -263,7 +310,56 @@ mod tests {
             reason: "kind changed".into(),
             source: "StatefulSet/postgres@data".into(),
             target: "SGCluster/postgres@data".into(),
+            replaced: Vec::new(),
         }
+    }
+
+    fn same_name() -> Replacement {
+        Replacement {
+            slot: "data/postgres".into(),
+            reason: "spec.storageClassName changed".into(),
+            source: "PersistentVolumeClaim/pgdata@data".into(),
+            target: "PersistentVolumeClaim/pgdata@data".into(),
+            replaced: vec!["spec.storageClassName".into()],
+        }
+    }
+
+    /// A replacement under the same name says the object is deleted with
+    /// its data, in the stop, the acceptance, and the plan. It says nothing
+    /// of an orphan or of `--prune`.
+    /// `kix diff` and a read-only plan word a same-name replacement as the
+    /// deploy does, in text and in Markdown, with no source and target.
+    #[test]
+    fn a_diff_says_a_same_name_replacement_deletes_the_data() {
+        let text = diff(&[same_name()]);
+        assert!(text.contains("will be deleted and recreated"), "{text}");
+        assert!(!text.contains("sees only data already present"), "{text}");
+        let markdown = diff_markdown(&[same_name()]);
+        assert!(markdown.contains("- :warning: "), "{markdown}");
+        assert!(!markdown.contains("```diff"), "{markdown}");
+        let both = diff_markdown(&[same_name(), pair()]);
+        assert!(
+            both.contains("```diff") && both.contains("- :warning: "),
+            "{both}"
+        );
+    }
+
+    #[test]
+    fn a_same_name_replacement_says_the_data_is_deleted() {
+        let fate = "PersistentVolumeClaim/pgdata@data will be deleted and recreated because Kubernetes cannot change spec.storageClassName in place. Replacing it deletes its stored data, and Kix does not back up or copy data.";
+        let stopped = stop("prod", &[same_name()], SourceFate::Kept, Command::Deploy);
+        assert!(
+            stopped.starts_with("Deploy of 'prod' stopped: 1 stateful workload replacement(s) require `--accept-migrations`.\nNothing was applied to the cluster.\n"),
+            "{stopped}"
+        );
+        assert!(stopped.contains(&format!("    - {fate}\n")), "{stopped}");
+        assert!(!stopped.contains("orphan"), "{stopped}");
+        let accepted = accepted(&[same_name()], true);
+        assert!(accepted.contains(&format!("  {fate}\n")), "{accepted}");
+        assert!(!accepted.contains("--prune"), "{accepted}");
+        let planned = plan(&[same_name()], false);
+        assert!(planned.contains(&format!("  {fate}\n")), "{planned}");
+        assert!(!planned.contains("orphan"), "{planned}");
     }
 
     /// A stop says nothing was applied, lists the pair, and gives the

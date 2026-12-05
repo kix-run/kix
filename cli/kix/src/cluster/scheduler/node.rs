@@ -1,4 +1,4 @@
-//! Per-node execution, recreation refusal, and orphan pruning order.
+//! Per-node execution, replace refusal, and orphan pruning order.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -6,17 +6,18 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use crate::manifest::fixed::{FixedChange, Owned};
 use crate::manifest::kinds;
 use crate::manifest::lifecycle::never_pruned;
 use crate::manifest::types::ResourceId;
 
 use chrono::Utc;
 
-use super::super::apply::{ApplyAction, ApplyError, ApplyResult, ChangeAction};
+use super::super::apply::{ApplyAction, ApplyError, ApplyResult, ChangeAction, ReplaceReason};
 use super::super::cancel::CancelToken;
 use super::super::edges::Prior;
 use super::super::graph::DeleteOrder;
-use super::super::ops::{RecreateError, ResourceIo, SecretHydrator};
+use super::super::ops::{DeployRecord, ReplaceError, ResourceIo, SecretHydrator};
 use super::super::readiness::{self, DeletePath, ReadinessResult, Runner};
 use super::super::secrets;
 use super::super::stream::{DeployEvent, DeployObserver, NodeDetail, NodeId, Phase, Verdict};
@@ -25,12 +26,13 @@ use super::PlanNodeEntry;
 
 pub(super) struct NodeCtx {
     pub(super) resources: Arc<dyn ResourceIo>,
+    /// The run's deploy record, or `None` for a dry run.
+    pub(super) record: Option<Arc<dyn DeployRecord>>,
     pub(super) secrets: Arc<dyn SecretHydrator>,
     pub(super) cancel: CancelToken,
     pub(super) timeout: Duration,
-    pub(super) orphan_set: HashSet<ResourceId>,
     /// The controllers that the kind of each object names, read when a
-    /// delete before a recreate or an apply does not finish.
+    /// delete before a replace or an apply does not finish.
     pub(super) controllers: HashMap<ResourceId, Vec<ResourceId>>,
     pub(super) dry_run: bool,
     pub(super) progress: Arc<Progress>,
@@ -50,11 +52,12 @@ pub(super) enum NodeOutcome {
     Ready {
         apply_action: ApplyAction,
     },
-    Recreated {
+    /// Deleted and created again because fixed fields changed.
+    Replaced {
         apply_action: ApplyAction,
-        reason: String,
+        change: FixedChange,
     },
-    /// Deleted and recreated under the rerun rule.
+    /// Deleted and created again under the rerun rule.
     Rerun {
         apply_action: ApplyAction,
         reason: String,
@@ -141,24 +144,34 @@ async fn deletion_unfinished(
     }
 }
 
-/// Delete and recreate a resource through `ResourceIo::recreate_in_place`
+/// Delete a resource and create it again through `ResourceIo::replace`
 /// unless `recreate_refusal` rejects its kind.
-async fn recreate(
+async fn replace(
     ctx: &NodeCtx,
     manifest: &Value,
     rid: &ResourceId,
+    owned: Owned,
 ) -> Result<ApplyResult, StepFailed> {
     if let Some(refusal) = recreate_refusal(rid) {
         return Err(StepFailed::apply(refusal));
     }
     match ctx
         .resources
-        .recreate_in_place(manifest, ctx.timeout, &ctx.cancel)
+        .replace(manifest, owned, ctx.timeout, &ctx.cancel)
         .await
     {
-        Ok(result) => Ok(result),
-        Err(RecreateError::StillExists { rid, stuck }) => {
-            Err(deletion_unfinished(ctx, &rid, stuck, DeletePath::Recreate(ctx.runner)).await)
+        Ok(result) => {
+            // The new object is on the cluster now. Its applied hash is
+            // recorded before the wait for readiness, so a run that stops
+            // during the wait leaves a record of which build the object
+            // comes from, and the next plan does not replace it again.
+            if let Some(record) = &ctx.record {
+                super::write_applied(record.as_ref(), ctx.observer.as_ref()).await;
+            }
+            Ok(result)
+        }
+        Err(ReplaceError::StillExists { rid, stuck }) => {
+            Err(deletion_unfinished(ctx, &rid, stuck, DeletePath::Replace(ctx.runner)).await)
         }
         Err(e) => Err(StepFailed::apply(e.to_string())),
     }
@@ -185,7 +198,7 @@ pub(super) fn recreate_refusal(rid: &ResourceId) -> Option<String> {
     ))
 }
 
-/// Hydrate secrets, apply or recreate the resource, wait for readiness, and
+/// Hydrate secrets, apply or replace the resource, wait for readiness, and
 /// return the node's outcome.
 ///
 /// `checked` says that something in this deploy depends on `entry` although
@@ -196,7 +209,7 @@ pub(super) async fn execute_node(
     checked: bool,
 ) -> NodeOutcome {
     match &entry.action {
-        ChangeAction::Apply(m) | ChangeAction::Recreate(m, _) => {
+        ChangeAction::Apply(m) | ChangeAction::Replace(m, _) => {
             match apply_node(ctx, entry, m.clone()).await {
                 Ok(outcome) | Err(outcome) => outcome,
             }
@@ -264,7 +277,7 @@ async fn check_unchanged_job(
     }
 }
 
-/// Hydrate, apply or recreate, and wait for `manifest`. Every step that
+/// Hydrate, apply or replace, and wait for `manifest`. Every step that
 /// fails returns the node's outcome as the error.
 async fn apply_node(
     ctx: &NodeCtx,
@@ -274,13 +287,13 @@ async fn apply_node(
     let rid = ResourceId::from_value(&manifest);
     let node = NodeId::Resource(rid.clone());
     let manifest = hydrate(ctx, entry, &node, manifest).await?;
-    let rerun_reason = rerun_reason(ctx, entry, &rid).await?;
+    let replace_reason = replace_reason(ctx, entry, &rid).await?;
 
     ctx.progress.set_phase(&node, Phase::Apply);
     // Taken before the apply so a controller's verdict written while the
     // apply is in flight still counts as later than it.
     let apply_started = Utc::now();
-    let (applied, recreated_reason) = apply_or_recreate(ctx, &manifest, &rid, rerun_reason).await?;
+    let applied = apply_or_replace(ctx, &manifest, &rid, replace_reason).await?;
     let applied_action = applied.action;
 
     ctx.emit(DeployEvent::NodeStateChanged {
@@ -302,16 +315,16 @@ async fn apply_node(
         ApplyAction::Created | ApplyAction::Configured
     )
     .then_some(apply_started);
-    let done = match (rerun_reason, recreated_reason) {
-        (Some(reason), _) => NodeOutcome::Rerun {
+    let done = match replace_reason {
+        Some(ReplaceReason::Rerun(reason)) => NodeOutcome::Rerun {
             apply_action: applied_action,
-            reason: reason.to_string(),
+            reason: reason.as_str().to_string(),
         },
-        (None, Some(reason)) => NodeOutcome::Recreated {
+        Some(ReplaceReason::FixedFields(change)) => NodeOutcome::Replaced {
             apply_action: applied_action,
-            reason,
+            change: change.clone(),
         },
-        (None, None) => NodeOutcome::Ready {
+        None => NodeOutcome::Ready {
             apply_action: applied_action,
         },
     };
@@ -359,39 +372,56 @@ async fn hydrate(
     }
 }
 
-/// Return why the plan runs a Job again, when it does and the Job exists.
-/// A Job the plan runs again is never patched in place. Its live object is
-/// deleted in the foreground first so its pods are removed before it is
-/// recreated. A Job with no live object is applied directly.
-async fn rerun_reason(
+/// Return why the plan replaces the node's object, when it does and the
+/// object exists. An object with no live object is applied directly.
+async fn replace_reason<'a>(
     ctx: &NodeCtx,
-    entry: &PlanNodeEntry,
+    entry: &'a PlanNodeEntry,
     rid: &ResourceId,
-) -> Result<Option<&'static str>, NodeOutcome> {
-    let ChangeAction::Recreate(_, reason) = &entry.action else {
+) -> Result<Option<&'a ReplaceReason>, NodeOutcome> {
+    let Some(reason) = entry.action.replace_reason() else {
         return Ok(None);
     };
     match ctx.resources.get_live(rid).await {
-        Ok(Some(_)) => Ok(Some(reason.as_str())),
+        Ok(Some(_)) => Ok(Some(reason)),
         Ok(None) => Ok(None),
         Err(e) => Err(apply_failed(format!("could not read the live object: {e}"))),
     }
 }
 
-/// Apply `manifest`, or recreate it when the plan runs it again. An orphan
-/// that the API server refuses to change in place is recreated too, and the
-/// refusal is returned as the reason.
-async fn apply_or_recreate(
+/// Apply `manifest`, or replace its live object when the plan says so. The
+/// plan alone decides a replace. An apply that Kubernetes refuses is a
+/// failure, whatever the refusal says.
+///
+/// A Job that runs again is never patched in place. Its live object is
+/// deleted with its pods before the new Job is created.
+async fn apply_or_replace(
     ctx: &NodeCtx,
     manifest: &Value,
     rid: &ResourceId,
-    rerun_reason: Option<&'static str>,
-) -> Result<(ApplyResult, Option<String>), NodeOutcome> {
-    if let Some(reason) = rerun_reason {
-        return match recreate(ctx, manifest, rid).await {
-            Ok(result) => Ok((result, None)),
-            Err(e) => Err(e.prefixed(&format!("rerun ({reason}) failed: ")).outcome()),
-        };
+    reason: Option<&ReplaceReason>,
+) -> Result<ApplyResult, NodeOutcome> {
+    match reason {
+        Some(ReplaceReason::Rerun(why)) => {
+            return replace(ctx, manifest, rid, Owned::Deleted)
+                .await
+                .map_err(|e| {
+                    e.prefixed(&format!("rerun ({}) failed: ", why.as_str()))
+                        .outcome()
+                });
+        }
+        Some(ReplaceReason::FixedFields(change)) => {
+            return replace(ctx, manifest, rid, change.owned)
+                .await
+                .map_err(|e| {
+                    e.prefixed(&format!(
+                        "replace ({} changed) failed: ",
+                        change.fields.join(", ")
+                    ))
+                    .outcome()
+                });
+        }
+        None => {}
     }
     let node = NodeId::Resource(rid.clone());
     let on_status = |msg: &str| ctx.progress.set_status(&node, msg);
@@ -400,14 +430,7 @@ async fn apply_or_recreate(
         .apply(manifest, ctx.timeout, &ctx.cancel, &on_status)
         .await
     {
-        Ok(result) => Ok((result, None)),
-        Err(ApplyError::ImmutableConflict { source, .. }) if ctx.orphan_set.contains(rid) => {
-            let reason = source.to_string();
-            match recreate(ctx, manifest, rid).await {
-                Ok(result) => Ok((result, Some(reason))),
-                Err(e) => Err(e.outcome()),
-            }
-        }
+        Ok(result) => Ok(result),
         Err(ApplyError::StillBeingDeleted { rid, stuck }) => {
             Err(
                 deletion_unfinished(ctx, &rid, stuck, DeletePath::Apply(ctx.runner))

@@ -3,10 +3,12 @@
 //! a parked engine fails immediately instead of hanging the suite.
 
 use super::*;
+use crate::cluster::apply::ReplaceReason;
 use crate::cluster::ops::scripted::{
     ApplyFailure, Behaviour, Call, Gate, NodeScript, Ready, ScriptedOps,
 };
 use crate::cluster::stream::{InFlight, NullObserver};
+use crate::manifest::fixed::{FixedChange, Owned};
 use serde_json::Value;
 use serde_json::json;
 use std::sync::Mutex;
@@ -83,7 +85,7 @@ fn plan_with_skips(manifests: &[Value], skip: &[&str]) -> DeployPlan {
                 ChangeAction::Skip(rid)
             } else {
                 // A deployed object whose rerun hash Kix has no record of.
-                let deployed = crate::cluster::apply::Deployed::RerunHash(None);
+                let deployed = crate::cluster::apply::Deployed::rerun_hash(None);
                 crate::cluster::apply::changed(m, deployed, false)
             }
         })
@@ -1148,9 +1150,160 @@ async fn gated_apply_completes_only_when_released() {
     assert_eq!(result.created, 1);
 }
 
-/// An immutable conflict on a pre-authorized orphan recreates in place.
+/// Return a plan that replaces `manifest` because `fields` changed.
+fn replace_plan(manifest: &Value, fields: &[&str], owned: Owned) -> DeployPlan {
+    let graph = ResourceGraph::from_manifests(std::slice::from_ref(manifest)).unwrap();
+    let change = FixedChange {
+        fields: fields.iter().map(|f| f.to_string()).collect(),
+        owned,
+        loses_data: false,
+        claims_unchanged: false,
+    };
+    let changes = vec![ChangeAction::Replace(
+        manifest.clone(),
+        ReplaceReason::FixedFields(change),
+    )];
+    DeployPlan::from_graph_and_changes(&graph, &changes).unwrap()
+}
+
+/// The applied hash of a replaced object is recorded as soon as the new
+/// object exists, before the wait for it to be ready. A run that stops
+/// during the wait then leaves a record of the new object.
 #[tokio::test(start_paused = true)]
-async fn immutable_conflict_recreates_when_preauthorized() {
+async fn a_replace_records_the_applied_hash_before_it_waits_for_readiness() {
+    let manifest = m("StatefulSet", "db", &[]);
+    let id = rid("StatefulSet", "db");
+    let ops = Arc::new(ScriptedOps::new());
+    ops.script(
+        id.clone(),
+        NodeScript::default()
+            .live(Behaviour::Now(Ok(Some(manifest.clone()))))
+            .recreate(Behaviour::Now(Ok(ApplyAction::Created))),
+    );
+    run(
+        &ops,
+        replace_plan(&manifest, &["spec.selector"], Owned::Deleted),
+        &config(quiet_watchdog()),
+        Arc::new(Recorder::default()),
+    )
+    .await
+    .unwrap();
+    let calls = ops.calls();
+    let at = |call: &Call| calls.iter().position(|c| c == call).unwrap();
+    let replaced = at(&Call::ReplaceStart(id.clone(), Owned::Deleted));
+    let written = at(&Call::WriteApplied);
+    assert!(
+        replaced < written && written < at(&Call::ReadyStart(id)),
+        "{calls:?}"
+    );
+}
+
+/// An object the plan replaces is deleted and created again without an
+/// apply first, and the delete does what the plan says to the objects it
+/// owns. The event names the fields that changed.
+#[tokio::test(start_paused = true)]
+async fn a_planned_replace_deletes_and_creates_the_object() {
+    for owned in [Owned::Deleted, Owned::Kept] {
+        let manifest = m("StatefulSet", "db", &[]);
+        let id = rid("StatefulSet", "db");
+        let ops = Arc::new(ScriptedOps::new());
+        ops.script(
+            id.clone(),
+            NodeScript::default()
+                .live(Behaviour::Now(Ok(Some(manifest.clone()))))
+                .recreate(Behaviour::Now(Ok(ApplyAction::Created))),
+        );
+        let observer = Arc::new(Recorder::default());
+        let result = run(
+            &ops,
+            replace_plan(&manifest, &["spec.serviceName"], owned),
+            &config(quiet_watchdog()),
+            observer.clone(),
+        )
+        .await
+        .unwrap();
+        assert_eq!((result.created, result.failed), (1, 0));
+        let calls = ops.calls();
+        assert!(calls.contains(&Call::ReplaceStart(id.clone(), owned)));
+        assert!(!calls.contains(&Call::ApplyStart(id.clone())));
+        let replaced = observer.0.lock().unwrap().iter().any(|e| {
+            matches!(
+                e,
+                DeployEvent::NodeStateChanged {
+                    kind: TransitionKind::Replace,
+                    detail: Some(NodeDetail::Replaced { fields, owned: o, .. }),
+                    ..
+                } if fields == &["spec.serviceName".to_string()] && *o == owned
+            )
+        });
+        assert!(replaced, "no replaced event for {owned:?}");
+    }
+}
+
+/// A planned replace of an object that is not on the cluster applies it.
+#[tokio::test(start_paused = true)]
+async fn a_planned_replace_of_a_missing_object_applies_it() {
+    let manifest = m("Deployment", "web", &[]);
+    let id = rid("Deployment", "web");
+    let ops = Arc::new(ScriptedOps::new());
+    ops.script(
+        id.clone(),
+        NodeScript::default()
+            .live(Behaviour::Now(Ok(None)))
+            .apply(Behaviour::Now(Ok(ApplyAction::Created))),
+    );
+    let result = run(
+        &ops,
+        replace_plan(&manifest, &["spec.selector"], Owned::Deleted),
+        &config(quiet_watchdog()),
+        Arc::new(NullObserver),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.created, 1);
+    let calls = ops.calls();
+    assert!(calls.contains(&Call::ApplyStart(id)));
+    assert!(!calls.iter().any(|c| matches!(c, Call::ReplaceStart(..))));
+}
+
+/// A planned replace that fails names the fields in its message.
+#[tokio::test(start_paused = true)]
+async fn a_failed_replace_names_the_fields() {
+    let manifest = m("Deployment", "web", &[]);
+    let ops = Arc::new(ScriptedOps::new());
+    ops.script(
+        rid("Deployment", "web"),
+        NodeScript::default()
+            .live(Behaviour::Now(Ok(Some(manifest.clone()))))
+            .recreate(Behaviour::Now(Err(ApplyFailure::Other("boom".into())))),
+    );
+    let observer = Arc::new(Recorder::default());
+    let result = run(
+        &ops,
+        replace_plan(&manifest, &["spec.selector"], Owned::Deleted),
+        &config(quiet_watchdog()),
+        observer.clone(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.failed, 1);
+    let named = observer.0.lock().unwrap().iter().any(|e| {
+        matches!(
+            e,
+            DeployEvent::NodeStateChanged {
+                detail: Some(NodeDetail::ApplyFailed(message)),
+                ..
+            } if message == "replace (spec.selector changed) failed: boom"
+        )
+    });
+    assert!(named);
+}
+
+/// An apply that Kubernetes refuses for a fixed field fails the node. The
+/// engine replaces only what the plan says, even when the object is also
+/// an orphan the deploy may delete.
+#[tokio::test(start_paused = true)]
+async fn an_immutable_refusal_is_never_answered_with_a_replace() {
     let manifests = vec![m("Deployment", "sts", &[])];
     let ops = Arc::new(ScriptedOps::new());
     ops.script(
@@ -1158,49 +1311,13 @@ async fn immutable_conflict_recreates_when_preauthorized() {
         NodeScript::default().apply(Behaviour::Now(Err(ApplyFailure::ImmutableConflict))),
     );
     let cfg = config(quiet_watchdog());
-    let prune = PrunePolicy::Delete;
     let orphans = [rid("Deployment", "sts")];
     let result = run_with_orphans(
         &ops,
         plan_of(&manifests),
         &orphans,
         &manifests,
-        prune,
-        &cfg,
-        Arc::new(NullObserver),
-    )
-    .await
-    .unwrap();
-    assert_eq!(result.configured, 1);
-    assert!(
-        ops.calls()
-            .contains(&Call::RecreateStart(rid("Deployment", "sts")))
-    );
-    assert_eq!(result.pruned, 0, "the consumed orphan is not pruned again");
-    assert!(!ops.calls().iter().any(|c| matches!(c, Call::Delete(_))));
-}
-
-/// An immutable conflict on a CRD fails the node even when the CRD is a
-/// pre-authorized orphan: re-creating it would delete every custom
-/// resource of its kind.
-#[tokio::test(start_paused = true)]
-async fn immutable_conflict_on_crd_is_not_recreated() {
-    let manifests = vec![m("CustomResourceDefinition", "widgets.example.com", &[])];
-    let crd = rid("CustomResourceDefinition", "widgets.example.com");
-    let ops = Arc::new(ScriptedOps::new());
-    ops.script(
-        crd.clone(),
-        NodeScript::default().apply(Behaviour::Now(Err(ApplyFailure::ImmutableConflict))),
-    );
-    let cfg = config(quiet_watchdog());
-    let prune = PrunePolicy::Delete;
-    let orphans = [crd.clone()];
-    let result = run_with_orphans(
-        &ops,
-        plan_of(&manifests),
-        &orphans,
-        &manifests,
-        prune,
+        PrunePolicy::Skip,
         &cfg,
         Arc::new(NullObserver),
     )
@@ -1210,7 +1327,34 @@ async fn immutable_conflict_on_crd_is_not_recreated() {
     assert!(
         !ops.calls()
             .iter()
-            .any(|c| matches!(c, Call::RecreateStart(_) | Call::Delete(_)))
+            .any(|c| matches!(c, Call::ReplaceStart(..)))
+    );
+}
+
+/// A planned replace of a CRD fails the node: re-creating it would delete
+/// every custom resource of its kind.
+#[tokio::test(start_paused = true)]
+async fn a_planned_replace_of_a_crd_is_refused() {
+    let manifest = m("CustomResourceDefinition", "widgets.example.com", &[]);
+    let crd = rid("CustomResourceDefinition", "widgets.example.com");
+    let ops = Arc::new(ScriptedOps::new());
+    ops.script(
+        crd.clone(),
+        NodeScript::default().live(Behaviour::Now(Ok(Some(manifest.clone())))),
+    );
+    let result = run(
+        &ops,
+        replace_plan(&manifest, &["spec.group"], Owned::Deleted),
+        &config(quiet_watchdog()),
+        Arc::new(NullObserver),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.failed, 1);
+    assert!(
+        !ops.calls()
+            .iter()
+            .any(|c| matches!(c, Call::ReplaceStart(..) | Call::Delete(_)))
     );
 }
 
@@ -1260,7 +1404,7 @@ fn rerun_details(rec: &Recorder) -> Vec<String> {
 
 /// A changed Job carrying `kix.run/rerun`
 /// with a live object is deleted and created again, not applied. The
-/// delete goes through `recreate_in_place`, never through the prune
+/// delete goes through `replace`, never through the prune
 /// path, and the node reports `Rerun`.
 #[tokio::test(start_paused = true)]
 async fn rerun_job_with_live_object_is_recreated() {
@@ -1282,7 +1426,7 @@ async fn rerun_job_with_live_object_is_recreated() {
     assert_eq!(result.configured, 1);
     assert_eq!(result.failed, 0);
     let calls = ops.calls();
-    assert!(calls.contains(&Call::RecreateStart(rid("Job", "probe"))));
+    assert!(calls.contains(&Call::ReplaceStart(rid("Job", "probe"), Owned::Deleted)));
     assert!(!calls.iter().any(|c| matches!(c, Call::ApplyStart(_))));
     assert!(!calls.iter().any(|c| matches!(c, Call::Delete(_))));
     assert_eq!(rerun_details(&rec), vec!["changed since the last run"]);
@@ -1307,7 +1451,7 @@ async fn rerun_job_without_live_object_is_applied() {
     let calls = ops.calls();
     assert!(calls.contains(&Call::GetLive(rid("Job", "probe"))));
     assert!(calls.contains(&Call::ApplyStart(rid("Job", "probe"))));
-    assert!(!calls.iter().any(|c| matches!(c, Call::RecreateStart(_))));
+    assert!(!calls.iter().any(|c| matches!(c, Call::ReplaceStart(..))));
     assert!(rerun_details(&rec).is_empty());
 }
 
@@ -1340,7 +1484,7 @@ async fn skipped_rerun_job_that_failed_is_recreated() {
     assert_eq!(result.unchanged, 0);
     assert!(
         ops.calls()
-            .contains(&Call::RecreateStart(rid("Job", "probe")))
+            .contains(&Call::ReplaceStart(rid("Job", "probe"), Owned::Deleted))
     );
     assert_eq!(rerun_details(&rec), vec!["the last run failed"]);
 }
@@ -1378,7 +1522,7 @@ async fn rerun_job_with_the_same_content_is_applied_in_place() {
     assert_eq!(result.failed, 0);
     let calls = ops.calls();
     assert!(calls.contains(&Call::ApplyStart(rid("Job", "probe"))));
-    assert!(!calls.iter().any(|c| matches!(c, Call::RecreateStart(_))));
+    assert!(!calls.iter().any(|c| matches!(c, Call::ReplaceStart(..))));
     assert!(rerun_details(&rec).is_empty());
 }
 
@@ -1404,7 +1548,7 @@ async fn rerun_job_applied_in_place_that_failed_is_recreated() {
     .unwrap();
     assert!(
         ops.calls()
-            .contains(&Call::RecreateStart(rid("Job", "probe")))
+            .contains(&Call::ReplaceStart(rid("Job", "probe"), Owned::Deleted))
     );
     assert_eq!(rerun_details(&rec), vec!["the last run failed"]);
 }
@@ -1433,7 +1577,7 @@ async fn skipped_rerun_job_that_succeeded_is_left_alone() {
     let calls = ops.calls();
     assert!(calls.contains(&Call::GetLive(rid("Job", "probe"))));
     assert!(calls.contains(&Call::Migrate(rid("Job", "probe"))));
-    assert!(!calls.iter().any(|c| matches!(c, Call::RecreateStart(_))));
+    assert!(!calls.iter().any(|c| matches!(c, Call::ReplaceStart(..))));
     assert!(!calls.iter().any(|c| matches!(c, Call::ApplyStart(_))));
     assert!(rerun_details(&rec).is_empty());
 }
@@ -1462,7 +1606,7 @@ async fn skipped_rerun_job_the_plan_left_is_reported_not_retried() {
     assert_eq!(result.unchanged, 0);
     let calls = ops.calls();
     assert!(calls.contains(&Call::GetLive(rid("Job", "probe"))));
-    assert!(!calls.iter().any(|c| matches!(c, Call::RecreateStart(_))));
+    assert!(!calls.iter().any(|c| matches!(c, Call::ReplaceStart(..))));
     assert!(!calls.iter().any(|c| matches!(c, Call::Delete(_))));
     assert!(rerun_details(&rec).is_empty());
     let failed: Vec<String> = rec
@@ -1519,7 +1663,7 @@ async fn skipped_plain_job_that_failed_is_reported_never_deleted() {
     assert_eq!(result.unchanged, 0);
     let calls = ops.calls();
     assert!(calls.contains(&Call::GetLive(rid("Job", "bootstrap"))));
-    assert!(!calls.iter().any(|c| matches!(c, Call::RecreateStart(_))));
+    assert!(!calls.iter().any(|c| matches!(c, Call::ReplaceStart(..))));
     assert!(!calls.iter().any(|c| matches!(c, Call::Delete(_))));
     assert!(!calls.iter().any(|c| matches!(c, Call::ApplyStart(_))));
     let failed = failed_messages(&rec);
@@ -1560,7 +1704,7 @@ async fn skipped_plain_job_that_succeeded_is_unchanged() {
     assert!(calls.contains(&Call::GetLive(rid("Job", "bootstrap"))));
     assert!(calls.contains(&Call::GetLive(rid("Job", "gone"))));
     assert!(!calls.contains(&Call::GetLive(rid("ConfigMap", "cm"))));
-    assert!(!calls.iter().any(|c| matches!(c, Call::RecreateStart(_))));
+    assert!(!calls.iter().any(|c| matches!(c, Call::ReplaceStart(..))));
 }
 
 /// The plan reads the last run of every unchanged Job and of every Job under
@@ -1598,7 +1742,7 @@ async fn read_last_runs_reruns_failed_rerun_jobs_and_names_the_others() {
         .nodes()
         .iter()
         .filter_map(|n| match &n.action {
-            ChangeAction::Recreate(_, reason) => Some((&n.id, reason.as_str())),
+            ChangeAction::Replace(_, reason) => Some((&n.id, reason.rerun()?.as_str())),
             _ => None,
         })
         .collect();
@@ -1699,7 +1843,7 @@ async fn read_last_runs_reads_each_job_through_its_own_group() {
         !plan
             .nodes()
             .iter()
-            .any(|n| matches!(n.action, ChangeAction::Recreate(..))),
+            .any(|n| matches!(n.action, ChangeAction::Replace(..))),
         "the other group's Job does not run again"
     );
     assert!(
@@ -1734,7 +1878,7 @@ async fn rerun_job_under_dry_run_reports_rerun() {
     assert_eq!(result.created, 1);
     assert!(
         ops.calls()
-            .contains(&Call::RecreateStart(rid("Job", "probe")))
+            .contains(&Call::ReplaceStart(rid("Job", "probe"), Owned::Deleted))
     );
     assert_eq!(rerun_details(&rec), vec!["changed since the last run"]);
 }

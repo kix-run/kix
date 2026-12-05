@@ -9,6 +9,7 @@ use kube::Client;
 use kube::discovery::{ApiResource, Scope};
 use serde_json::Value;
 
+use crate::manifest::fixed::Owned;
 use crate::manifest::types::ResourceId;
 
 use super::super::apply::{ApplyAction, ApplyError, ApplyResult};
@@ -21,7 +22,7 @@ use super::super::prune_guard::Pruned;
 use super::super::readiness::{Deletion, ImportTarget, ReadinessError, ReadinessResult};
 use super::super::secrets::{HydrationResult, SecretError};
 use super::{
-    DeleteError, KubeResources, OnStatus, ReadError, RecreateError, ResourceIo, SecretHydrator,
+    DeleteError, KubeResources, OnStatus, ReadError, ReplaceError, ResourceIo, SecretHydrator,
     SopsHydrator,
 };
 use crate::build_source::SopsSources;
@@ -30,7 +31,7 @@ use crate::build_source::SopsSources;
 ///
 /// Every write is sent with `dryRun=All` so nothing persists to the cluster,
 /// and no Activation record is created. The [`Journal`] records what the
-/// apiserver returned for each object: the previewed apply result, a recreate,
+/// apiserver returned for each object: the previewed apply result, a replace,
 /// a prune outcome, or the typed refusal.
 pub(crate) struct DryRun {
     resources: KubeResources,
@@ -63,8 +64,8 @@ impl DryRun {
 
 #[async_trait]
 impl ResourceIo for DryRun {
-    /// An object being deleted is previewed as a recreate: the deploy waits
-    /// for it to be gone, then creates it.
+    /// An object being deleted is answered as [`DryRunOutcome::BeingDeleted`]:
+    /// the deploy waits for it to be gone, then creates it.
     async fn apply(
         &self,
         manifest: &Value,
@@ -99,14 +100,8 @@ impl ResourceIo for DryRun {
                 .ok()
                 .flatten()
                 .and_then(|o| serde_json::to_value(o).ok());
-            self.journal.record(
-                rid,
-                DryRunOutcome::Recreated {
-                    live,
-                    result: None,
-                    not_kept: Vec::new(),
-                },
-            );
+            self.journal
+                .record(rid, DryRunOutcome::BeingDeleted { live });
             return Ok(ApplyResult {
                 action: ApplyAction::Created,
                 preview: None,
@@ -133,54 +128,48 @@ impl ResourceIo for DryRun {
         self.resources.get_live(rid).await
     }
 
-    async fn recreate_in_place(
+    async fn replace(
         &self,
         manifest: &Value,
+        owned: Owned,
         _timeout: Duration,
         _cancel: &CancelToken,
-    ) -> Result<ApplyResult, RecreateError> {
+    ) -> Result<ApplyResult, ReplaceError> {
         let rid = ResourceId::from_value(manifest);
-        let (ar, scope, api, _) = self.resources.delete_for_recreate(&rid).await?;
-
-        // Because the dry-run delete does not remove the live object, the
-        // subsequent dry-run apply still sees the old immutable fields and may
-        // fail with a 422 immutable-field conflict. We still run the apply to
-        // validate schema, admission, RBAC, and field ownership, and treat an
-        // immutable-field conflict as a successful recreate preview.
-        let existing = api
+        let refused = |message: String| DryRunOutcome::Refused(Refusal::Other { message });
+        let (ar, scope, api, _) = match self.resources.delete_for_replace(&rid, owned).await {
+            Ok(found) => found,
+            Err(e) => {
+                self.journal.record(rid, refused(e.to_string()));
+                return Err(e);
+            }
+        };
+        let live = api
             .get_opt(&rid.name)
             .await
             .ok()
             .flatten()
             .and_then(|o| serde_json::to_value(o).ok());
-        let takeover = self.resources.takeover_of(&rid);
-        let applied = self
-            .resources
-            .apply_as(&ar, scope, manifest, takeover)
-            .await;
-        let outcome = match &applied {
-            Ok(result) => DryRunOutcome::Recreated {
-                live: existing,
-                result: result.preview.as_ref().map(|p| p.result.clone()),
-                not_kept: result.not_kept.clone(),
-            },
-            Err(ApplyError::ImmutableConflict { .. }) => DryRunOutcome::Recreated {
-                live: existing,
-                result: None,
-                not_kept: Vec::new(),
-            },
-            Err(e) => DryRunOutcome::Refused(Refusal::of_apply(e)),
-        };
-        self.journal.record(rid.clone(), outcome);
-        match applied {
-            Ok(result) => Ok(result),
-            Err(ApplyError::ImmutableConflict { .. }) => Ok(ApplyResult {
-                action: ApplyAction::Created,
-                preview: None,
-                not_kept: Vec::new(),
-                applied_hash: None,
-            }),
-            Err(e) => Err(RecreateError::DryRunReapply(e)),
+        let created = self.resources.check_new(&ar, scope, manifest).await;
+        match created {
+            Ok(result) => {
+                let not_kept = result.preview.map(|p| p.not_kept).unwrap_or_default();
+                self.journal
+                    .record(rid, DryRunOutcome::Replaced { live, not_kept });
+                Ok(ApplyResult {
+                    action: ApplyAction::Created,
+                    preview: None,
+                    not_kept: Vec::new(),
+                    applied_hash: None,
+                })
+            }
+            Err(source) => {
+                self.journal.record(
+                    rid.clone(),
+                    DryRunOutcome::Refused(Refusal::of_apply(&source)),
+                );
+                Err(ReplaceError::Checked { rid, source })
+            }
         }
     }
 
@@ -263,6 +252,31 @@ impl SecretHydrator for DryRun {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The stand-in for a replaced object keeps the object's own name at
+    /// the front, stays within 63 characters, and changes nothing else.
+    #[test]
+    fn the_temporary_name_starts_with_the_objects_own_and_fits_every_kind() {
+        let manifest = |name: &str| {
+            serde_json::json!({
+                "apiVersion": "v1",
+                "kind": "Service",
+                "metadata": { "name": name, "namespace": "app" },
+                "spec": { "clusterIP": "None" },
+            })
+        };
+        let short = super::super::resources::under_temporary_name(&manifest("web"));
+        let name = short["metadata"]["name"].as_str().unwrap();
+        assert!(name.starts_with("web-kix-dry-run-"), "{name}");
+        assert_eq!(name.len(), "web-kix-dry-run-".len() + 5);
+        assert_eq!(short["spec"], manifest("web")["spec"]);
+        assert_eq!(short["metadata"]["namespace"], "app");
+
+        let long = super::super::resources::under_temporary_name(&manifest(&"a-".repeat(31)));
+        let name = long["metadata"]["name"].as_str().unwrap();
+        assert!(name.len() <= 63, "{name}");
+        assert!(!name.contains("--"), "{name}");
+    }
     use crate::cluster::discovery;
     use crate::cluster::fake_api::FakeApi;
     use crate::manifest::types::CLUSTER_SCOPED;
@@ -464,12 +478,7 @@ mod tests {
         let [answer] = answers.as_slice() else {
             panic!("{answers:?}");
         };
-        let DryRunOutcome::Recreated {
-            live: Some(live),
-            result: None,
-            ..
-        } = &answer.outcome
-        else {
+        let DryRunOutcome::BeingDeleted { live: Some(live) } = &answer.outcome else {
             panic!("{answer:?}");
         };
         assert_eq!(live["metadata"]["finalizers"], json!(["example.com/hold"]));

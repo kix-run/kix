@@ -1,5 +1,5 @@
 use super::*;
-use crate::cluster::apply::RerunReason;
+use crate::cluster::apply::{ReplaceReason, RerunReason};
 use crate::cluster::test_fixtures::manifest;
 use crate::manifest::types::CLUSTER_SCOPED;
 use serde_json::json;
@@ -109,7 +109,7 @@ fn plan_tags_rerun_manifests() {
     let manifests = vec![changed.clone(), moved.clone(), same.clone(), plain.clone()];
     let graph = ResourceGraph::from_manifests(&manifests).unwrap();
     let changes = vec![
-        ChangeAction::Recreate(changed, RerunReason::Changed),
+        ChangeAction::Replace(changed, ReplaceReason::Rerun(RerunReason::Changed)),
         ChangeAction::Apply(moved),
         ChangeAction::Skip(ResourceId::from_value(&same)),
         ChangeAction::Skip(ResourceId::from_value(&plain)),
@@ -121,7 +121,7 @@ fn plan_tags_rerun_manifests() {
             .find(|n| matches!(&n.id, NodeId::Resource(rid) if rid.name == name))
             .unwrap()
     };
-    assert!(matches!(by_name("probe").kind, TransitionKind::Recreate));
+    assert!(matches!(by_name("probe").kind, TransitionKind::Replace));
     assert!(by_name("probe").rerun.is_some());
     assert!(matches!(by_name("moved-probe").kind, TransitionKind::Apply));
     assert!(by_name("moved-probe").rerun.is_some());
@@ -160,7 +160,10 @@ fn rerun_failed_recreates_rerun_jobs_and_returns_the_others() {
     let changes = vec![
         ChangeAction::Skip(ResourceId::from_value(&skipped)),
         ChangeAction::Apply(applied.clone()),
-        ChangeAction::Recreate(recreated.clone(), RerunReason::Changed),
+        ChangeAction::Replace(
+            recreated.clone(),
+            ReplaceReason::Rerun(RerunReason::Changed),
+        ),
         ChangeAction::Skip(ResourceId::from_value(&ok)),
         ChangeAction::Skip(ResourceId::from_value(&plain)),
     ];
@@ -178,11 +181,11 @@ fn rerun_failed_recreates_rerun_jobs_and_returns_the_others() {
             .unwrap()
     };
     for name in ["skipped", "applied", "recreated"] {
-        assert_eq!(node(name).kind, TransitionKind::Recreate, "{name}");
+        assert_eq!(node(name).kind, TransitionKind::Replace, "{name}");
         assert!(
             matches!(
                 node(name).action,
-                ChangeAction::Recreate(_, RerunReason::LastRunFailed)
+                ChangeAction::Replace(_, ReplaceReason::Rerun(RerunReason::LastRunFailed))
             ),
             "{name}"
         );

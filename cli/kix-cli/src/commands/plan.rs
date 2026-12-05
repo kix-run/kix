@@ -237,11 +237,6 @@ fn manifest_index<'a>(
     for answer in answers {
         let (live, result) = match &answer.outcome {
             DryRunOutcome::Applied(p) => (p.live.as_ref(), Some(&p.result)),
-            DryRunOutcome::Recreated {
-                live,
-                result: Some(result),
-                ..
-            } => (live.as_ref(), Some(result)),
             _ => continue,
         };
         index.answered(&answer.rid, live.map(comparable), result.map(comparable));
@@ -927,13 +922,25 @@ fn markdown(p: &Planned, doc: &Plan) -> String {
         );
         let _ = writeln!(out);
         for m in doc.migrations.items() {
-            let _ = writeln!(
-                out,
-                "- **{}**: `{}` → `{}` ({})",
-                m.slot, m.source, m.target, m.reason
-            );
+            if m.replaced.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "- **{}**: `{}` → `{}` ({})",
+                    m.slot, m.source, m.target, m.reason
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "- **{}**: `{}` will be deleted and recreated ({}), deleting its stored data. `kix deploy` requires `--accept-migrations`.",
+                    m.slot, m.source, m.reason
+                );
+            }
         }
         let _ = writeln!(out);
+    }
+    if !doc.replaces.is_empty() {
+        use std::fmt::Write;
+        let _ = writeln!(out, "{}\n", plan::TEMPORARY_NAME_NOTE);
     }
     out.push_str(&render::render_markdown(doc));
     out

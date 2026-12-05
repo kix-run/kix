@@ -69,8 +69,13 @@ impl DeployObserver for LineObserver {
                                 println!("{label}> {tag}unchanged");
                             }
                         }
-                        Some(NodeDetail::RecreatedInPlace { reason }) => {
-                            println!("{label}> recreate (immutable): {reason}");
+                        Some(NodeDetail::Replaced {
+                            fields,
+                            claims_unchanged,
+                            ..
+                        }) => {
+                            let note = crate::plan::replaced_note(fields, *claims_unchanged);
+                            println!("{label}> {note}");
                         }
                         Some(NodeDetail::Rerun { reason }) => {
                             println!("{label}> rerun: {reason}");
@@ -449,7 +454,7 @@ mod tests {
             ),
             state(
                 node("Job", "probe"),
-                TransitionKind::Recreate,
+                TransitionKind::Replace,
                 Verdict::Ready,
                 Some(NodeDetail::Rerun {
                     reason: "its last run failed".into(),
@@ -457,10 +462,12 @@ mod tests {
             ),
             state(
                 node("StatefulSet", "db"),
-                TransitionKind::Migrate,
+                TransitionKind::Replace,
                 Verdict::Ready,
-                Some(NodeDetail::RecreatedInPlace {
-                    reason: "spec.selector is immutable".into(),
+                Some(NodeDetail::Replaced {
+                    fields: vec!["spec.selector".into()],
+                    owned: kix::manifest::fixed::Owned::Deleted,
+                    claims_unchanged: false,
                 }),
             ),
             state(

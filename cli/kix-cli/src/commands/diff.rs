@@ -11,7 +11,9 @@ use kix::cluster::apply::ApplyError;
 use kix::cluster::binding::Connection;
 use kix::cluster::drift::{self, DriftReport, DriftVerdict};
 use kix::cluster::field_manager::FieldManager;
-use kix::cluster::migrate::{DataHeld, Instances, MigrationPair, detect_migration_pairs};
+use kix::cluster::migrate::{
+    DataHeld, Instances, MigrationPair, detect_migration_pairs, replaces_losing_data,
+};
 use kix::cluster::owned_view::{self, Observed};
 use kix::cluster::revision::AppliedHashes;
 use kix::cluster::scheduler::PrunePolicy;
@@ -31,7 +33,9 @@ use kix::manifest::types::{ResourceId, to_manifest_value};
 use crate::cli::{Detail as DetailArg, DiffArgs, OutputFormat};
 use crate::output::{self, CommandResponse};
 use crate::plan::{self, render};
-use kix::plan::document::{Build, Checked, DeployedBuild, Detail, MadeBy, NotCheckedReason, Plan};
+use kix::plan::document::{
+    Build, Checked, DeployedBuild, Detail, MadeBy, NotCheckedReason, Plan, Replaced,
+};
 use kix::plan::origin::{self, Sides};
 use kix::plan::{ManifestIndex, PackageDiff};
 use kube::api::DynamicObject;
@@ -339,7 +343,15 @@ fn diff_graphs(old: &StoreGraph, new: &StoreGraph, side: &OldSide, detail: Detai
         OldSide::Live(live) => &live.instances,
         OldSide::Build | OldSide::Manifests => &none,
     };
-    let migration_pairs = detect_migration_pairs(&new_manifests, &old_manifests, instances);
+    let mut migration_pairs = detect_migration_pairs(&new_manifests, &old_manifests, instances);
+    // Against the cluster, the revisions say which fixed fields Kix applied,
+    // so the comparison shows the objects a deploy would replace, and stops
+    // on those that lose their data, as a deploy does.
+    let replaces = match side {
+        OldSide::Live(live) => live.replaces.clone(),
+        OldSide::Build | OldSide::Manifests => Vec::new(),
+    };
+    migration_pairs.extend(replaces_losing_data(&replaces));
     // Against the cluster, or objects read from it and saved to a directory,
     // compare what a deploy sends, as `kix plan` does. A live object carries
     // no graph notes, so a comparison that kept them would find every object
@@ -348,6 +360,7 @@ fn diff_graphs(old: &StoreGraph, new: &StoreGraph, side: &OldSide, detail: Detai
         OldSide::Live(_) | OldSide::Manifests => kix::plan::diff_sent(old, new),
         OldSide::Build => kix::plan::diff_graphs(old, new),
     };
+    packages.replaces = Replaced::of_changes(&replaces);
     let cluster = &new.cluster_name;
 
     let doc = match side {
@@ -564,6 +577,9 @@ struct LiveSide {
     /// objects before [`LiveSide::set_aside_left_earlier`] takes some of
     /// them out of `manifests`.
     holding_data: HashMap<ResourceId, DataHeld>,
+    /// The replaces a deploy of the new build would make for a fixed field
+    /// ([`kix::plan::fixed_replaces`]).
+    replaces: Vec<kix::cluster::apply::ChangeAction>,
 }
 
 impl LiveSide {
@@ -791,6 +807,14 @@ fn live_side(read: LiveRead, new_graph: &StoreGraph) -> LiveSide {
                 .collect()
         })
         .unwrap_or_default();
+    let replaces = {
+        let live: Vec<&DynamicObject> = compared.iter().map(|o| &o.obj).collect();
+        kix::plan::fixed_replaces(
+            new_graph.resources.values().map(|r| &r.manifest),
+            &live,
+            tenancy,
+        )
+    };
     let manifests = owned_view::kix_owned_manifests_of(compared, &built, &applied, &manager);
 
     LiveSide {
@@ -809,6 +833,7 @@ fn live_side(read: LiveRead, new_graph: &StoreGraph) -> LiveSide {
         connection,
         left_behind: HashMap::new(),
         holding_data: HashMap::new(),
+        replaces,
     }
 }
 
@@ -883,6 +908,12 @@ fn text_output(result: &DiffResult) -> String {
     }
 
     if pkg.has_changes() {
+        out.push('\n');
+    }
+
+    let replaces = plan::render_replaces(&result.packages.replaces, false);
+    if !replaces.is_empty() {
+        out.push_str(&replaces);
         out.push('\n');
     }
 
@@ -1093,6 +1124,7 @@ mod tests {
             connection: Some(Connection::InCluster),
             left_behind: HashMap::new(),
             holding_data: HashMap::new(),
+            replaces: Vec::new(),
         }));
         let result = diff_graphs(&old, &new, &side, Detail::Plain);
 
@@ -1170,6 +1202,7 @@ mod tests {
             connection: Some(Connection::InCluster),
             left_behind: HashMap::new(),
             holding_data: HashMap::new(),
+            replaces: Vec::new(),
         };
         live.set_aside_left_earlier(&new, Some(&deployed));
         let names = |ids: &[ResourceId]| ids.iter().map(|r| r.name.clone()).collect::<Vec<_>>();
@@ -1273,6 +1306,7 @@ mod tests {
             connection: Some(Connection::InCluster),
             left_behind: HashMap::new(),
             holding_data: HashMap::new(),
+            replaces: Vec::new(),
         };
         live.set_aside_left_earlier(&new, None);
         let old = StoreGraph::synthesize(&live.manifests, &new);
@@ -1875,6 +1909,7 @@ mod tests {
             connection: Some(Connection::InCluster),
             left_behind: HashMap::new(),
             holding_data: HashMap::new(),
+            replaces: Vec::new(),
         }
     }
 

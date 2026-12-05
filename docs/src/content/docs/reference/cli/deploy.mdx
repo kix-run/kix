@@ -36,9 +36,9 @@ kix deploy <CLUSTER> [-y] [--dry-run] [--plan <FILE>] [--prune | --skip-orphan-c
 | `--on-error <MODE>` | `stop` (default) stops before applying anything when the plan shows a refused write, and halts the run at the first failure and cancels what has not started. `continue` applies the plan even when it shows refused writes, cancels only the dependents of a failed resource, and carries on with the rest. Either way, a run in which any resource failed exits `1`. |
 | `--reconcile` | Re-apply every resource, including unchanged resources that still match what Kix last applied. Use it to put back fields that were changed on the cluster. |
 | `--force-conflicts` | Take ownership of fields another field manager owns. Fields listed in `ownership.cede` that another manager holds are left to that manager. Without the flag, a conflict is a refused write in the plan, naming the fields and their current owner, and under `--on-error stop` the deploy stops before applying anything. |
-| `--accept-migrations` | Proceed when the plan removes an object that holds data from a stateful package and adds another that holds data in its place. Without it such a deploy stops, even with `--yes`. Kix does not copy data. |
+| `--accept-migrations` | Proceed when the plan removes a data-holding object from a stateful package and adds another in its place, or when [replacing an object](#objects-kix-replaces) would delete stored data. Without this flag, the deploy stops before applying anything, even with `--yes`. Kix does not copy data. |
 | `--only <NAMESPACE/INSTANCE>` | Deploy only this package instance and the instances and resources it depends on, leaving the rest of the build for a later `kix deploy`. Repeatable. Cannot be combined with `--prune` or `--operator`. See [Deploy one instance at a time](#deploy-one-instance-at-a-time). |
-| `--offline` | Plan from the previous activation in the local cache instead of reading the cluster. Because the offline plan compares the new build only against the build this machine last deployed, it cannot see live cluster drift, interrupted deploys, or kept orphans from earlier deploys. With `--dry-run`, nothing contacts the cluster. Without `--dry-run`, Kix stops before applying if the cached build does not match the cluster's `Active` build in the current context (the cache is keyed by cluster name alone, so another context's cluster with the same name may have written it). After you confirm the offline preview, Kix connects, plans again against the live cluster, and proceeds only if the live plan writes and deletes the exact same objects. Otherwise it stops with `[K3811]` before taking the deploy lock, lists the differing objects, and applies nothing. It also stops with `[K3811]` when an object it would write was changed on the cluster, because an offline deploy never overwrites such a change. Run `kix deploy` without `--offline` to review and confirm the full live plan. |
+| `--offline` | Plan from the previous activation in the local cache instead of reading the cluster. Because the offline plan compares the new build only against the build this machine last deployed, it cannot see live cluster drift, interrupted deploys, or kept orphans from earlier deploys. With `--dry-run`, nothing contacts the cluster. Without `--dry-run`, Kix stops before applying if the cached build does not match the cluster's `Active` build in the current context (the cache is keyed by cluster name alone, so another context's cluster with the same name may have written it). After you confirm the offline preview, Kix connects, plans again against the live cluster, and proceeds only if the live plan writes, replaces, and deletes the exact same objects. Otherwise it stops with `[K3811]` before taking the deploy lock, lists the differing objects, and applies nothing. It also stops with `[K3811]` when an object it would write was changed on the cluster, because an offline deploy never overwrites such a change. If the live plan includes a stateful migration or a replacement that deletes stored data, the deploy also stops before taking the deploy lock unless you passed `--accept-migrations`. Run `kix deploy` without `--offline` to review and confirm the full live plan. |
 | `--operator` | Hand the build to the Kix operator instead of applying it from this machine. Cannot be combined with `--only`, because the operator always deploys the full build. Fails with `[K7218]` if combined with `--timeout`, `--on-error continue`, `--reconcile`, `--skip-orphan-check`, `--force-conflicts`, `--log-format` (other than `pretty`), or `--group-by` (other than `package`), because operator mode uses fixed deploy settings and progress output. See [Operator mode](/docs/reference/cli/operator-mode/). |
 | `--operator-removed` | Confirm that no Kix operator is running for this Kix cluster. Before planning, Kix reclaims the cluster from an uninstalled earlier operator and clears the `[K9557]` refusal permanently. Cannot be combined with `--operator`. See [Take a cluster back from a removed operator](#take-a-cluster-back-from-a-removed-operator). |
 | `--log-format <FORMAT>` | `pretty` (default): interactive progress, coloured when stdout is a terminal; falls back to `line` when stdin is not a terminal. `line`: one plain line per resource outcome. `json`: JSON deploy events, one per line, ending with a `summary` object; stdout holds only the events, and the plan and other text go to stderr. `tui`: a live dependency tree while deploying; falls back to `line` when the terminal is not interactive. |
@@ -169,7 +169,7 @@ Set `KIX_TUI_HEIGHT` to a number of rows to cap the live view of
    or `scope.mkCRDRef`, custom resources of that kind depend on the operator,
    and `[K2794]` also names the operator and reports whether it is ready, not
    ready, or not on the cluster. `[K2794]` reports the same operator status if
-   Kix times out waiting to delete an object before recreating it in place, or
+   Kix times out waiting to delete an object before [replacing it](#objects-kix-replaces), or
    waiting for an object in the build that was already being deleted on the
    cluster. In `--log-format json`, any resource that fails with `[K2794]`
    carries `deletion_unfinished` under `detail`, with `elapsed_ms`,
@@ -303,6 +303,97 @@ deployment records to revisions before modifying any workload object, and
 updates each object's metadata once to remove the retired annotations. `kix plan`
 reports that count on an `Upgrade:` line. See
 [The first deploy after upgrading](/docs/reference/annotations-crds-and-receipts/#the-first-deploy-after-upgrading).
+
+### Objects Kix replaces
+
+Kubernetes cannot update immutable fields in place. When a build changes one of
+the immutable fields listed below, `kix deploy`, `kix rollback`, and the Kix
+operator replace the object in dependency order: Kix deletes the live object,
+waits for Kubernetes to remove it, and creates the new object from the build.
+Adding or removing values that Kubernetes treats as unset (such as `null`,
+empty lists like `matchExpressions: []`, empty maps, or `clusterIP: ""` on a
+`Service`) does not replace the object.
+
+| Kind | Immutable fields | Pods, volume claims, and data |
+| --- | --- | --- |
+| `Service` | `spec.clusterIP` (including switching between a cluster IP and `clusterIP: None`) | None |
+| `Deployment`, `DaemonSet`, `ReplicaSet` | `spec.selector` | Deletes pods before creating the new workload, causing downtime |
+| `StatefulSet` | `spec.selector` | Deletes pods; also deletes volume claims when `spec.persistentVolumeClaimRetentionPolicy.whenDeleted` is `Delete` |
+| `StatefulSet` | `spec.serviceName`, `spec.podManagementPolicy`, `spec.volumeClaimTemplates` | Keeps pods and volume claims for the new `StatefulSet` to adopt; changing `spec.volumeClaimTemplates` leaves existing claims unchanged, so new settings apply only to claims created later |
+| `RoleBinding`, `ClusterRoleBinding` | `roleRef.kind`, `roleRef.name`, `roleRef.apiGroup` | None |
+| `PriorityClass` | `value`, `preemptionPolicy` | None |
+| `StorageClass` | `provisioner`, `parameters`, `reclaimPolicy`, `volumeBindingMode` | None |
+| `PersistentVolumeClaim` | `spec.accessModes`, `spec.selector`, `spec.volumeMode`; plus `spec.storageClassName`, `spec.volumeName`, `spec.dataSource`, and `spec.dataSourceRef` when set in both the deployed manifest and the new build (Kubernetes fills these in when omitted) | Deletes the claim and its stored data |
+
+In `kix plan` (including `--read-only` and `--offline`), live or snapshot
+`kix diff`, and the deploy preview, each replaced object gets a `↻` line naming
+the changed fields and what happens to its pods, volume claims, and stored
+data. The summary counts them as `N object(s) replaced`. During `kix deploy`,
+the object's status line shows `replaced (<fields> changed)` (with
+`; existing volume claims unchanged` when a `StatefulSet` keeps existing claims
+after a `spec.volumeClaimTemplates` change). In `--log-format json`, nodes in
+the `plan` event and `node` events use `"kind": "replace"`. `plan` nodes have
+no `detail`; only `node` events carry
+`"detail": {"replaced": {"fields": [...], "owned": "<mode>"}}`, where `owned`
+is `"deleted"`, `"kept"`, or `"none"`, and `"claims_unchanged": true` is added
+inside `replaced` when existing volume claims keep their current settings.
+
+Before deleting anything, `kix plan` and the deploy preview check each
+replacement with server-side dry runs: Kix dry-runs the delete and dry-runs
+creating the new object under `<name>-kix-dry-run-<5 characters>`. During the
+deploy itself, Kix repeats that dry-run create right before each delete. If
+Kubernetes or an admission webhook rejects the new object, Kix leaves the old
+object untouched, fails that object (stopping the run unless
+`--on-error continue` is set or the operator is repairing drift), and shows the
+temporary name in the error. If the dry-run check passes and Kubernetes rejects
+the new object only after Kix deletes the old one, the error reports that the
+old object is no longer on the cluster.
+
+Because the dry-run create uses a temporary name while the old object is still
+on the cluster, it cannot check rules or conflicts on `<name>`, and Kubernetes
+rejects a valid replacement at a `ResourceQuota` limit, on a
+`globalDefault: true` `PriorityClass`, or on a `Service` with a fixed
+`nodePort` held by the old `Service`. When the old object is the only cause of
+the error, delete it with `kubectl delete` and run `kix deploy` again.
+
+If a replacement would delete stored data, `kix plan` exits `3`, and
+`kix deploy` and `kix rollback` stop before applying anything unless you pass
+`--accept-migrations`. This applies to replacing any `PersistentVolumeClaim`,
+and to changing `spec.selector` on a `StatefulSet` that sets
+`volumeClaimTemplates` and
+`spec.persistentVolumeClaimRetentionPolicy.whenDeleted: Delete` in either what
+Kix last applied or the new build (so removing `volumeClaimTemplates` or
+changing the retention policy in the same deploy still requires
+`--accept-migrations`). The Kix operator also refuses replacements that delete
+stored data unless you submit the request with
+`kix deploy --operator --accept-migrations` or
+`kix rollback --operator --accept-migrations`, which sets
+`kix.run/migrations-accepted: "true"` on the `Activation` record. The operator
+honors this annotation only during a deploy or rollback. During drift repair,
+including when restoring the current build after a failed deploy, it always
+refuses replacements that delete stored data.
+
+After upgrading Kix, deploy your current build once before changing any
+immutable field. At the start of each deploy, Kix records immutable-field
+hashes in [`status.fixed`](/docs/reference/annotations-crds-and-receipts/#packageinstancerevision)
+on each revision in the build, including unchanged revisions from an earlier
+version of Kix. Right after creating a replacement object, Kix writes its new
+applied hash to the revision before waiting for readiness, so an interrupted
+deploy will not replace the object again on the next run.
+
+Kix applies changes in place instead of replacing the object in three cases:
+
+- **Unsupported kinds or fields**: Any kind or field not listed in the table
+  above.
+- **Modified outside Kix**: A field Kix applied on the live object was changed
+  outside Kix, so the live object no longer matches what Kix last applied.
+- **First deploy after upgrading**: You changed an immutable field before Kix
+  recorded `status.fixed` for the currently deployed object.
+
+When Kix applies an immutable-field change in place, Kubernetes rejects the
+write (except removing `clusterIP: None` from a `Service`, which Kubernetes
+accepts while leaving the `Service` headless). To replace the object in these
+cases, delete it with `kubectl delete` and run `kix deploy` again.
 
 ## The deploy lock
 
@@ -727,7 +818,7 @@ connect to the cluster and writes only that `summary` line, with
 `"succeeded": true`, and all counts set to `0`, then exits `0`. With
 `--offline`, Kix has not connected to the cluster and writes only that
 `summary` line. Other `summary` lines omit `declined`. Every
-line includes `schema_version` (currently `"2026-11-27"`), the date of the
+line includes `schema_version` (currently `"2026-12-05"`), the date of the
 latest breaking change to the log format. For a deleted object
 (`"kind": "delete"`), Kix emits the `ready` event only after the object is
 removed from the cluster. If an object being pruned is already absent, its
@@ -744,7 +835,7 @@ status is non-zero.
 | Code | Meaning |
 | --- | --- |
 | `0` | Deploy complete, nothing to apply, or the prompt was declined |
-| `1` | A resource failed, under either `--on-error` mode, or the run was cancelled; `--prune` left orphans belonging to this cluster in place (`kept`); the plan showed a refused write under `--on-error stop`; a stateful migration was detected without `--accept-migrations`; confirmation was needed on a non-interactive terminal; the cluster would skip a [required stop](#required-stops); the cluster was [last deployed by a newer minor version of Kix](#deploys-by-an-older-kix); another run holds the [deploy lock](#the-deploy-lock) or modified the cluster after the plan was built; `kix-upgrade.json` lists a change to stored data for this cluster that no one has acknowledged with [`kix upgrade --acknowledge`](/docs/reference/cli/upgrade/#changes-to-stored-data); or a build, evaluation, or cluster error |
+| `1` | A resource failed, under either `--on-error` mode, or the run was cancelled; `--prune` left orphans belonging to this cluster in place (`kept`); the plan showed a refused write under `--on-error stop`; a stateful migration or data-deleting replacement was detected without `--accept-migrations`; confirmation was needed on a non-interactive terminal; the cluster would skip a [required stop](#required-stops); the cluster was [last deployed by a newer minor version of Kix](#deploys-by-an-older-kix); another run holds the [deploy lock](#the-deploy-lock) or modified the cluster after the plan was built; `kix-upgrade.json` lists a change to stored data for this cluster that no one has acknowledged with [`kix upgrade --acknowledge`](/docs/reference/cli/upgrade/#changes-to-stored-data); or a build, evaluation, or cluster error |
 
 With `--dry-run` the exit status is [`kix plan`'s](/docs/reference/cli/plan/#exit-status):
 `0` when nothing would change, `2` when something would, and `3` when the

@@ -128,8 +128,11 @@ fn differ<K: Ord>(
 }
 
 /// Key each write by what [`super::objects::digest`] hashes of it: the
-/// object, the store hash of its file, and its package.
-fn writes_by_key(writes: &[ObjectWrite]) -> BTreeMap<(ResourceId, String, String), Differing> {
+/// object, the store hash of its file, its package, and whether it is a
+/// replace. A replace the person did not confirm is a different write.
+type WriteKey = (ResourceId, String, String, bool);
+
+fn writes_by_key(writes: &[ObjectWrite]) -> BTreeMap<WriteKey, Differing> {
     writes
         .iter()
         .map(|w| {
@@ -138,7 +141,10 @@ fn writes_by_key(writes: &[ObjectWrite]) -> BTreeMap<(ResourceId, String, String
                 object: id.display_id(),
                 why: Some(why(w)),
             };
-            ((id, w.store_hash.clone(), w.package.clone()), entry)
+            (
+                (id, w.store_hash.clone(), w.package.clone(), w.replaced),
+                entry,
+            )
         })
         .collect()
 }
@@ -163,8 +169,17 @@ fn delete_id(d: &ObjectDelete) -> ResourceId {
 }
 
 /// Return why a plan writes `write`, as the plan document's reason or
-/// change gives it.
+/// change gives it, and say when the write deletes the object first.
 fn why(write: &ObjectWrite) -> String {
+    let why = why_written(write);
+    if write.replaced {
+        format!("{why}; replaced (deleted and recreated)")
+    } else {
+        why
+    }
+}
+
+fn why_written(write: &ObjectWrite) -> String {
     match &write.reason {
         Some(WriteReason::AppliedByRecord { record }) => {
             format!("applied by deployment record {record} before it stopped")
@@ -407,6 +422,12 @@ mod tests {
         let store = Revisions::new(&api.client());
         for revision in set.all() {
             store.create(revision).await.unwrap();
+            if !revision.fixed.is_empty() {
+                store
+                    .write_fixed(&revision.name, &revision.fixed, &BTreeMap::new())
+                    .await
+                    .unwrap();
+            }
         }
         // A revision both builds name is created once.
         for revision in failed_set.iter().flat_map(|s| s.all()) {
@@ -477,6 +498,105 @@ mod tests {
             .cloned()
             .collect();
         (result, writes)
+    }
+
+    /// Plan `build` offline against `deployed`, plan it again from the
+    /// cluster on `api`, and return what the recheck gives.
+    async fn replanned(
+        api: &FakeApi,
+        deployed: &StoreGraph,
+        build: &InstallableBuild,
+    ) -> Result<crate::plan::Replanned, PlanError> {
+        let planner = Planner::new(crate::plan::fixtures::flags(&["--prune"]), &|_| {});
+        let baseline = crate::plan::baseline::Baseline {
+            source: crate::plan::baseline::ActiveSource::Build(Box::new(deployed.clone())),
+            active_manifests: manifests(deployed),
+            ..crate::plan::baseline::Baseline::empty()
+        };
+        let offline = planner
+            .plan(build.graph(), "a", &baseline, None)
+            .await
+            .unwrap();
+        planner
+            .recheck(
+                &offline,
+                build,
+                &manifests(build.graph()),
+                api.client(),
+                binding::Connection::InCluster,
+            )
+            .await
+    }
+
+    /// Return a ConfigMap `name` holding `value`, whose `data.k` is a fixed
+    /// field with hash `fixed`, and whose delete deletes data when
+    /// `loses_data`.
+    fn fixed_config_map(name: &str, value: &str, fixed: &str, loses_data: bool) -> Value {
+        let mut m = config_map(name, value);
+        let mut note = json!({
+            "version": 1,
+            "fields": { "data.k": { "hash": fixed, "owned": "none" } },
+        });
+        if loses_data {
+            note["losesData"] = json!(true);
+        }
+        m["metadata"]["annotations"] = json!({ (keys::FIXED_FIELDS): note.to_string() });
+        m
+    }
+
+    /// A replace both plans show passes the comparison, and the recheck
+    /// returns the replace that deletes data, so the run holds it to the
+    /// migration gate as it held the confirmed plan.
+    #[tokio::test]
+    async fn an_offline_replace_the_cluster_agrees_with_runs_through_the_gate() {
+        let old = build(&[fixed_config_map("store", "1", "f1", true)], "a-cur");
+        let old = old.graph().clone();
+        let new = build(&[fixed_config_map("store", "2", "f2", true)], "a-new");
+        let api = cluster(&old, None, &live_of(&old), &["store"], &[]).await;
+        let replanned = replanned(&api, &old, &new)
+            .await
+            .map_err(|e| e.to_string())
+            .unwrap();
+        let replaced: Vec<&str> = replanned
+            .checked
+            .objects()
+            .writes
+            .iter()
+            .filter(|w| w.replaced)
+            .map(|w| w.name.as_str())
+            .collect();
+        assert_eq!(replaced, ["store"]);
+        let refused = crate::cluster::migrate::refused(&replanned.migration_pairs, false);
+        assert_eq!(refused.len(), 1, "{:?}", replanned.migration_pairs);
+        assert!(crate::cluster::migrate::refused(&replanned.migration_pairs, true).is_empty());
+    }
+
+    /// The cluster's revisions record a fixed field the build this machine
+    /// deployed last does not, for example after a deploy from another
+    /// machine. The offline plan applies the object in place, and the live
+    /// plan replaces it and deletes its data. The deploy is refused before it
+    /// writes anything, because the person confirmed an apply.
+    #[tokio::test]
+    async fn a_replace_the_offline_plan_did_not_show_refuses_the_deploy() {
+        let on_cluster = build(&[fixed_config_map("store", "1", "f1", true)], "a-cur");
+        let on_cluster = on_cluster.graph().clone();
+        let here = build(&[fixed_config_map("store", "1", "f2", true)], "a-here");
+        let here = here.graph().clone();
+        let new = build(&[fixed_config_map("store", "2", "f2", true)], "a-new");
+        let api = cluster(&on_cluster, None, &live_of(&on_cluster), &["store"], &[]).await;
+        let differs = refusal(recheck(&api, &here, &new).await);
+        assert_eq!(
+            differs.writes_added,
+            [Differing {
+                object: "ConfigMap/store@app".into(),
+                why: Some("changed by the build; replaced (deleted and recreated)".into()),
+            }]
+        );
+        assert_eq!(differs.writes_dropped.len(), 1, "{differs:?}");
+        assert_eq!(
+            differs.writes_dropped[0].why.as_deref(),
+            Some("changed by the build")
+        );
     }
 
     /// Return the refusal `recheck` gave, and check that it wrote nothing
@@ -807,6 +927,7 @@ mod tests {
             change: WriteChange::Reapplied,
             group: String::new(),
             reason,
+            replaced: false,
         }
     }
 
@@ -817,6 +938,39 @@ mod tests {
             name: name.into(),
             group: String::new(),
         }
+    }
+
+    /// A write the confirmed plan applies in place and the live plan
+    /// replaces is a different write, and the digest tells them apart.
+    #[test]
+    fn a_replace_is_a_different_write_from_an_apply() {
+        let confirmed = Objects {
+            writes: vec![write("web", None)],
+            deletes: Vec::new(),
+        };
+        let mut replaced = write("web", None);
+        replaced.replaced = true;
+        let connected = Objects {
+            writes: vec![replaced],
+            deletes: Vec::new(),
+        };
+        let differs = *compare(
+            "a",
+            &binding::Connection::InCluster,
+            &confirmed,
+            &connected,
+            &[],
+        )
+        .unwrap_err();
+        assert_eq!(
+            differs.writes_added[0].why.as_deref(),
+            Some("unchanged in the build, reapplied; replaced (deleted and recreated)")
+        );
+        assert_eq!(differs.writes_dropped.len(), 1);
+        assert_ne!(
+            super::super::objects::digest(&confirmed),
+            super::super::objects::digest(&connected)
+        );
     }
 
     /// The plans are compared by what they write and delete, not by how

@@ -19,11 +19,12 @@ use super::readiness::ControllerState;
 use super::stream::{
     CancelReason, DeployEvent, DeployResult, NodeDetail, NodeId, Phase, TransitionKind, Verdict,
 };
+use crate::manifest::fixed::Owned;
 use crate::manifest::types::ResourceId;
 
 /// Schema version (`YYYY-MM-DD`) of the last breaking change to the log format.
 /// Readers should reject versions they do not recognize.
-pub const SCHEMA_VERSION: &str = "2026-11-27";
+pub const SCHEMA_VERSION: &str = "2026-12-05";
 
 /// One line of the log.
 ///
@@ -356,7 +357,17 @@ pub enum Detail {
     /// How many keys were decrypted into the Secret.
     SecretHydrated(usize),
     SecretHydrationFailed(String),
-    RecreatedInPlace(String),
+    /// The object was deleted and created again because the build changed
+    /// `fields`, which Kubernetes does not let change on a live object.
+    /// `owned` says what happened to the pods and volume claims it owned.
+    /// `claims_unchanged` is set when the claims that exist stayed as they
+    /// were although the build changes the claims the object describes.
+    Replaced {
+        fields: Vec<String>,
+        owned: Owned,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        claims_unchanged: bool,
+    },
     Rerun(String),
     /// An `OnDelete` DaemonSet is ready, and `stale` of its pods run the
     /// previous template until someone deletes them. `message` says why.
@@ -625,7 +636,15 @@ impl Detail {
             },
             NodeDetail::SecretHydrated { keys } => Detail::SecretHydrated(*keys),
             NodeDetail::SecretHydrationFailed(msg) => Detail::SecretHydrationFailed(msg.clone()),
-            NodeDetail::RecreatedInPlace { reason } => Detail::RecreatedInPlace(reason.clone()),
+            NodeDetail::Replaced {
+                fields,
+                owned,
+                claims_unchanged,
+            } => Detail::Replaced {
+                fields: fields.clone(),
+                owned: *owned,
+                claims_unchanged: *claims_unchanged,
+            },
             NodeDetail::Rerun { reason } => Detail::Rerun(reason.clone()),
             NodeDetail::AlreadyGone(why) => Detail::AlreadyGone(why.clone()),
             NodeDetail::PendingRestart {

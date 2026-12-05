@@ -65,7 +65,9 @@ use crate::cluster::inventory;
 use crate::cluster::inventory::SharedOrphan;
 use crate::cluster::inventory::{Live, LiveObjects};
 use crate::cluster::kubernetes_version;
-use crate::cluster::migrate::{DataHeld, MigrationPair, detect_migration_pairs};
+use crate::cluster::migrate::{
+    DataHeld, MigrationPair, detect_migration_pairs, replaces_losing_data,
+};
 use crate::cluster::ops::ResourceIo;
 use crate::cluster::ops::{
     Cluster, DryRun, Force, KubeResources, RecordConfig, kept_orphans_revision,
@@ -604,7 +606,7 @@ impl CheckedPlan {
             .plan
             .nodes()
             .iter()
-            .filter(|n| matches!(n.action, ChangeAction::Recreate(..)))
+            .filter(|n| matches!(n.action, ChangeAction::Replace(..)))
             .filter_map(|n| match &n.id {
                 NodeId::Resource(rid) => Some(rid),
                 _ => None,
@@ -932,7 +934,7 @@ impl Planned {
         self.new_manifests.iter_mut().for_each(annotate);
         self.checked.record.iter_mut().for_each(annotate);
         for node in self.checked.plan.nodes.iter_mut() {
-            if let ChangeAction::Apply(manifest) | ChangeAction::Recreate(manifest, _) =
+            if let ChangeAction::Apply(manifest) | ChangeAction::Replace(manifest, _) =
                 &mut node.action
             {
                 annotate(manifest);
@@ -1004,6 +1006,44 @@ pub struct Differences {
 pub struct Replanned {
     pub checked: CheckedPlan,
     pub connected: Connected,
+    /// The stateful migrations of the plan made from the live cluster, which
+    /// the run must pass the same gate for as the confirmed plan did.
+    pub migration_pairs: Vec<MigrationPair>,
+}
+
+/// Return the stateful migrations of `checked`, the plan of `new_manifests`
+/// against `baseline`: objects that hold data and leave the build for
+/// another, and replaces that delete data.
+fn migration_pairs(
+    checked: &CheckedPlan,
+    new_manifests: &[Value],
+    baseline: &Baseline,
+) -> Vec<MigrationPair> {
+    // A half-applied closure is not a previous intended state, so
+    // pairing against it would invent migrations nobody declared.
+    let mut pairs = detect_migration_pairs(
+        new_manifests,
+        &baseline.active_manifests,
+        &baseline.instances(),
+    );
+    // A deploy with `--only` makes only the migrations whose new object
+    // it writes. It deletes no old object.
+    if checked.left_alone.is_some() {
+        let written: HashSet<&ResourceId> = checked
+            .plan
+            .nodes()
+            .iter()
+            .filter_map(|n| match &n.id {
+                NodeId::Resource(rid) if n.action.written().is_some() => Some(rid),
+                _ => None,
+            })
+            .collect();
+        pairs.retain(|pair| written.contains(&pair.target));
+    }
+    pairs.extend(replaces_losing_data(
+        checked.plan.nodes().iter().map(|n| &n.action),
+    ));
+    pairs
 }
 
 /// Makes the plan of a deploy with `flags`, reporting what it finds to
@@ -1088,9 +1128,11 @@ impl<'a> Planner<'a> {
     /// with the values `--record-annotation` put on the record.
     ///
     /// Return the plan made from the live cluster, which the run uses, or
-    /// refuse when it writes or deletes other objects than `confirmed`
-    /// ([`super::offline::compare`]). The caller has already run the target
-    /// checks, and takes the deploy lock only after this returns.
+    /// refuse when it writes, replaces, or deletes other objects than
+    /// `confirmed` ([`super::offline::compare`]). The caller has already run
+    /// the target checks, holds the returned plan's stateful migrations to
+    /// the migration gate, and takes the deploy lock only after this
+    /// returns.
     pub async fn recheck(
         &self,
         confirmed: &CheckedPlan,
@@ -1129,7 +1171,9 @@ impl<'a> Planner<'a> {
         )
         .map_err(PlanError::OfflinePlanDiffers)?;
         let last_runs = checked.last_runs_from(&live);
+        let migration_pairs = migration_pairs(&checked, new_manifests, &baseline);
         Ok(Replanned {
+            migration_pairs,
             checked,
             connected: Connected {
                 client,
@@ -1299,13 +1343,6 @@ impl<'a> Planner<'a> {
             }
             None => None,
         };
-        // A half-applied closure is not a previous intended state, so
-        // pairing against it would invent migrations nobody declared.
-        let mut migration_pairs = detect_migration_pairs(
-            &new_manifests,
-            &baseline.active_manifests,
-            &baseline.instances(),
-        );
         let read = match client {
             Some((client, connection)) => {
                 let head = read_head(&client, &new_graph.cluster_name).await?;
@@ -1324,20 +1361,7 @@ impl<'a> Planner<'a> {
                 ledger.as_ref(),
             )
             .await?;
-        // A deploy with `--only` makes only the migrations whose new object
-        // it writes. It deletes no old object.
-        if checked.left_alone.is_some() {
-            let written: HashSet<&ResourceId> = checked
-                .plan
-                .nodes()
-                .iter()
-                .filter_map(|n| match &n.id {
-                    NodeId::Resource(rid) if n.action.written().is_some() => Some(rid),
-                    _ => None,
-                })
-                .collect();
-            migration_pairs.retain(|pair| written.contains(&pair.target));
-        }
+        let migration_pairs = migration_pairs(&checked, &new_manifests, &baseline);
         let connected = read.map(|(client, connection, live, head)| Connected {
             last_runs: checked.last_runs_from(&live),
             client,
@@ -1666,6 +1690,8 @@ impl<'a> Planner<'a> {
             &kept_orphans,
         )?;
 
+        pkg_diff.replaces =
+            super::document::Replaced::of_changes(plan.nodes().iter().map(|n| &n.action));
         Ok(CheckedPlan {
             flags: self.flags.clone(),
             build_hashes: crate::cluster::revision::convert::BuildHashes::of(new_manifests),
@@ -2352,6 +2378,7 @@ mod tests {
             change: WriteChange::Reapplied,
             group: String::new(),
             reason: None,
+            replaced: false,
         };
         checked.objects.writes = vec![write("reverted"), write("same")];
         checked
