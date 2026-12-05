@@ -614,23 +614,19 @@ in
         # (minGatewayAPIVersion in client.go). An error about those two
         # kinds or that version carries the change record's id, which says
         # how to upgrade a platform import.
-        gatewayApiErrors =
-          kinds: minVersion:
-          kix.contracts.experimental.gatewayApi.helpers.errorsFor {
-            inherit gatewayApi kinds minVersion;
-          };
-        crdErrors =
-          let
-            served = gatewayApiErrors (lib.subtractLists [
+        crds = kix.contracts.experimental.gatewayApi.helpers.crdsFor {
+          inherit scope gatewayApi;
+          kinds = crdKinds;
+          minVersion = "1.7.0";
+          previous = {
+            id = "K3665";
+            kinds = lib.subtractLists [
               "TCPRoute"
               "ListenerSet"
-            ] crdKinds) "1.6.1";
-          in
-          if served != [ ] then
-            served
-          else
-            map (e: { id = "K3665"; } // e) (gatewayApiErrors crdKinds "1.7.0");
-        crds = if crdErrors == [ ] then gatewayApi.out.crds else scope.fail (builtins.head crdErrors);
+            ] crdKinds;
+            minVersion = "1.6.1";
+          };
+        };
         watchedCrds = map (k: crds.${k}) crdKinds;
       in
       if listenerProblems != [ ] then
