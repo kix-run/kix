@@ -62,11 +62,16 @@ let
   # https://github.com/prometheus-community/smartctl_exporter/issues/406
   release = "v0.14.0";
 
-  # The chart names its objects `<release>-<chart>` (_helpers.tpl).
-  releaseName = "smartctl-exporter";
-  serviceName = "${releaseName}-prometheus-smartctl-exporter";
+  # The release takes the instance's name, so two instances in one
+  # namespace render different objects. `fullnameOverride` fixes the names
+  # to `<instance>-<chart>`, the chart's own form, because the chart drops
+  # the suffix when the release name contains the chart name (_helpers.tpl).
+  releaseName = scope.instanceName;
+  fullname = "${releaseName}-prometheus-smartctl-exporter";
+  serviceNameOf = config: config.values.fullnameOverride or fullname;
 
   defaultValues = {
+    fullnameOverride = fullname;
     image = {
       repository = "quay.io/prometheuscommunity/smartctl-exporter";
       # The chart renders `repository:tag` and has no digest value, so the
@@ -97,7 +102,7 @@ let
   };
 
   ns = scope.namespaceName;
-  sel = ''namespace="${ns}",service="${serviceName}"'';
+  selOf = config: ''namespace="${ns}",service="${serviceNameOf config}"'';
   # Every per-device description names the drive and the exporter pod,
   # which runs on the drive's node.
   device = "{{ $labels.device }} on the node of pod {{ $labels.pod }}";
@@ -152,8 +157,11 @@ in
         prometheus ? null,
         ...
       }@args:
+      let
+        sel = selOf config;
+      in
       kix.monitor {
-        service = "service-${serviceName}";
+        service = "service-${serviceNameOf config}";
         port = "http";
         alerts = {
           SmartctlExporterDown = {

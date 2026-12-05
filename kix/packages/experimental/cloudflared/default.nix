@@ -107,8 +107,8 @@ in
         zone = 2;
       };
       description = ''
-        Connector replicas (>=2 for connection redundancy). Defaults from
-        the cluster's availability level.
+        Connector replicas, at least 1 (2 or more for connection
+        redundancy). Defaults from the cluster's availability level.
       '';
     };
     resources = kix.options.resources {
@@ -154,7 +154,16 @@ in
         {
           inherit name;
           spec = {
-            replicas = config.replicas;
+            replicas =
+              if config.replicas >= 1 then
+                config.replicas
+              else
+                scope.fail {
+                  id = "K1277";
+                  option = "replicas";
+                  message = "replicas is ${toString config.replicas}, and a tunnel needs at least one connector.";
+                  fix = "Set replicas to 1 or more, or remove the cloudflared instance to stop the tunnel.";
+                };
             selector.matchLabels = scope.selectorLabels;
             template.metadata.annotations = lib.optionalAttrs kixBuilt {
               "checksum/tunnel-token" = token.out.contentHash;
