@@ -1891,13 +1891,13 @@ let
       }
     ]);
 
-    t27h-scorecard-unknown-override-severity-throws = evalFails (mkCluster [
+    t27h-scorecard-unknown-level-throws = evalFails (mkCluster [
       baseInstances
       {
         scorecard = {
           enable = true;
           rules.cat.r = _validScorecardRule;
-          ruleOverrides.byRule."cat.r".severity = "fatal";
+          levels."cat.r" = "fatal";
         };
       }
     ]);
@@ -3133,7 +3133,7 @@ let
         strictFails = evalFails (mkCluster [
           baseInstances
           withProbe
-          { scorecard.maxSeverity = "error"; }
+          { scorecard.maxDefaultLevel = "error"; }
         ]);
       in
       (

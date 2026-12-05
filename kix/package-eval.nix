@@ -6,7 +6,7 @@
 # catalog as `availablePackages` so its dependencies are auto-instantiated.
 # Forcing `rawManifests` forces the cluster's diagnostics and cross-resource
 # checks first (`eval/cluster.nix`), the PackageInstance wiring is validated
-# as `mkFlake` validates a real cluster's, and `scorecard.maxSeverity = "error"`
+# as `mkFlake` validates a real cluster's, and `scorecard.maxDefaultLevel = "error"`
 # matches the cap the repository's `flake.nix` sets. Nothing is
 # built. Only `kix` renders the charts that chart packages read, so plain
 # `nix flake check` stops at the first one. The kix-cli test
@@ -882,14 +882,21 @@ let
         module
         {
           clusterDomain = evalClusterDomain;
-          scorecard.maxSeverity = "error";
+          scorecard.maxDefaultLevel = "error";
           scorecard.reportEveryUnusedAcceptance = lib.mkDefault true;
-          # By rule rather than by namespace, because a cluster-level rule
-          # such as `architecture.monitorSelectorMatchesService` is not
-          # matched by a namespace override. The cluster holds only this
-          # package and the dependencies it auto-instantiates.
-          scorecard.ruleOverrides.byRule = lib.listToAttrs (
-            map (f: lib.nameValuePair f.rule { severity = "warning"; }) failures
+          # For the whole cluster rather than by namespace, because a
+          # cluster-level rule such as
+          # `architecture.monitorSelectorMatchesService` names no namespace.
+          # The cluster holds only this package and the dependencies it
+          # auto-instantiates.
+          scorecard.levels = lib.listToAttrs (
+            map (
+              f:
+              lib.nameValuePair f.rule {
+                level = "warning";
+                reason = "Known package failure listed in knownFailures.";
+              }
+            ) failures
           );
           inherit availablePackages;
           namespaces.${name} = { };

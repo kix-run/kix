@@ -6,6 +6,13 @@ let
   errors = import ./core/error.nix { inherit lib; };
   defaultLimits = import ./core/default-limits.nix;
 
+  scorecardLevel = lib.types.enum [
+    "off"
+    "info"
+    "warning"
+    "error"
+  ];
+
   isMoved = package: (package._type or "") == "kix-moved";
   isRemoved = package: (package._type or "") == "kix-removed";
 in
@@ -766,9 +773,9 @@ in
             default = true;
             description = ''
               Evaluate the scorecard rules during the cluster build. On by
-              default, with every finding capped at `maxSeverity` (warning),
-              so a cluster sees what the rules have to say and nothing fails
-              until it raises the cap.
+              default, with every built-in level capped at `maxDefaultLevel`
+              (`warning`), so `kix check` reports findings without failing the
+              build until you raise `maxDefaultLevel` or set a rule to `error`.
             '';
           };
           rules = lib.mkOption {
@@ -780,10 +787,10 @@ in
               Each rule has: description, level, severity, check, and optional
               tags and appliesTo fields. Defaults to the full built-in set;
               setting this replaces it, so a cluster that wants the built-in
-              set plus a change to one rule uses `ruleOverrides` instead.
+              set plus a change to one rule uses `levels` or `exceptions` instead.
             '';
           };
-          maxSeverity = lib.mkOption {
+          maxDefaultLevel = lib.mkOption {
             type = lib.types.enum [
               "info"
               "warning"
@@ -791,12 +798,14 @@ in
             ];
             default = "warning";
             description = ''
-              The highest severity a finding can have in this cluster. A rule
-              resolved above it is reported at this level instead, so the
-              default, `warning`, means every finding is printed and none
-              fails the build. A repository that wants a red build on an
-              error-severity rule sets `error`; this repository's own
-              clusters do, through `clusterModules` in their flakes.
+              Caps the built-in severity of every scorecard rule and library
+              warning. Built-in `error` rules are lowered to the default cap
+              (`warning`), so no rule fails the build unless you set
+              `maxDefaultLevel = "error"` or set a rule to `error` in `levels`
+              or `exceptions`. Levels set in `levels` or `exceptions` are not
+              capped. Setting `info` also lowers library warnings to `info`,
+              hiding them from `kix build`, `kix plan`, `kix diff`, and
+              `kix deploy` while keeping them in `kix check -v`.
             '';
           };
           ruleDefaults = lib.mkOption {
@@ -808,15 +817,125 @@ in
               that don't specify their own.
             '';
           };
-          ruleOverrides = lib.mkOption {
-            type = lib.types.attrsOf lib.types.anything;
+          levels = lib.mkOption {
+            type = lib.types.attrsOf (
+              lib.types.either scorecardLevel (
+                lib.types.submodule {
+                  options = {
+                    level = lib.mkOption {
+                      type = lib.types.nullOr scorecardLevel;
+                      default = null;
+                      description = "Level for this rule across the cluster (`off`, `info`, `warning`, or `error`). Leave `null` to keep the built-in level.";
+                    };
+                    reason = lib.mkOption {
+                      type = lib.types.nullOr lib.types.str;
+                      default = null;
+                      description = "Why this level is set. Required when `level` is `off` or lower than the rule's built-in level.";
+                    };
+                    honorPackageAcceptances = lib.mkOption {
+                      type = lib.types.bool;
+                      default = true;
+                      description = ''
+                        Whether to honor package `accept` entries and
+                        `meta.unsafe` grants for this rule. Set `false` to
+                        report those findings anyway.
+                      '';
+                    };
+                  };
+                }
+              )
+            );
             default = { };
-            description = ''
-              Scope-specific rule overrides. Supports:
-              byNamespace."pattern" = { "rule.pattern".severity = ...; };
-              byOwner."pattern" = { "rule.pattern".severity = ...; };
-              byRule."ruleName" = { enabled = false; };
+            example = lib.literalExpression ''
+              {
+                "reliability.hasProbes" = "error";
+                "governance.hasOwner" = { level = "off"; reason = "One team runs this cluster."; };
+              }
             '';
+            description = ''
+              Cluster-wide levels for scorecard rules and library warnings,
+              keyed by exact name (no `*` wildcards). Each value is `off`,
+              `info`, `warning`, `error`, or an attribute set with `level`,
+              `reason`, and `honorPackageAcceptances`.
+            '';
+          };
+          exceptions = lib.mkOption {
+            type = lib.types.listOf (
+              lib.types.submodule {
+                options =
+                  let
+                    target =
+                      description:
+                      lib.mkOption {
+                        type = lib.types.nullOr lib.types.str;
+                        default = null;
+                        inherit description;
+                      };
+                  in
+                  {
+                    rule = lib.mkOption {
+                      type = lib.types.str;
+                      description = "Rule or library warning name, `*`, or a prefix pattern such as `reliability.*` that matches at least one rule or warning.";
+                    };
+                    owner = target "Package `meta.owner` to match (exact name, `*`, or prefix pattern such as `platform-*`).";
+                    namespace = target "Namespace to match (exact name, `*`, or prefix pattern such as `preview-*`).";
+                    instance = target "Instance to match, as `<namespace>/<name>` (exact name only, no `*` wildcards).";
+                    object = target "Kubernetes object to match, as `<Kind>/<name>` (exact name only, no `*` wildcards).";
+                    container = target "Container name to match (exact name only, no `*` wildcards).";
+                    level = lib.mkOption {
+                      type = lib.types.nullOr scorecardLevel;
+                      default = null;
+                      description = "Level for matching findings (`info`, `warning`, or `error`). `off` is not allowed here; set `accept = true` to suppress matching findings instead.";
+                    };
+                    accept = lib.mkOption {
+                      type = lib.types.bool;
+                      default = false;
+                      description = "Accept matching findings, like a package's `accept` entry. Set either `accept = true` or `level`.";
+                    };
+                    reason = lib.mkOption {
+                      type = lib.types.nullOr lib.types.str;
+                      default = null;
+                      description = "Why this exception exists. Required when `accept = true` or when `level` is lower than a matched rule's built-in level.";
+                    };
+                  };
+              }
+            );
+            default = [ ];
+            example = lib.literalExpression ''
+              [
+                {
+                  rule = "reliability.*";
+                  namespace = "preview-*";
+                  level = "info";
+                  reason = "Preview environments live for a day.";
+                }
+              ]
+            '';
+            description = ''
+              Scoped level overrides and acceptances. Each entry sets `rule`,
+              at least one target (`owner`, `namespace`, `instance`, `object`,
+              or `container`), and either `level` or `accept = true`. When
+              multiple entries match a finding, the one with the most specific
+              target wins (`container`, `object`, `instance`, `namespace`, then
+              `owner`); ties go to an exact `rule` name over a `*` pattern. A
+              matching exception overrides `levels`, package `accept` entries,
+              and `meta.unsafe` grants.
+            '';
+          };
+          # The two options that `levels`, `exceptions`, and
+          # `maxDefaultLevel` replaced. They stay declared so that the build
+          # can refuse a value with a message that shows the new form.
+          ruleOverrides = lib.mkOption {
+            type = lib.types.nullOr (lib.types.attrsOf lib.types.anything);
+            default = null;
+            visible = false;
+            description = "Removed. Use `levels` and `exceptions`.";
+          };
+          maxSeverity = lib.mkOption {
+            type = lib.types.nullOr lib.types.anything;
+            default = null;
+            visible = false;
+            description = "Removed. Use `maxDefaultLevel`.";
           };
           reportEveryUnusedAcceptance = lib.mkOption {
             type = lib.types.bool;

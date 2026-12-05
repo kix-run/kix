@@ -20,10 +20,12 @@ pub(crate) struct CheckResult {
     details: String,
     /// The scorecard's findings on the scorecard row, and the SOPS file
     /// checks' findings on the sops row. A scorecard finding has `rule`,
-    /// `severity`, `message`, and where it applies: `namespace`, `instance`,
-    /// `kind`, `resource`, and `container`, each null when the finding
-    /// names none. A finding that a package accepts or a `meta.unsafe`
-    /// grant covers is in `accepted` and not here. On the eval row, the
+    /// `severity`, `defaultSeverity` (the rule's built-in level), `message`,
+    /// and where it applies: `namespace`, `instance`, `kind`, `resource`,
+    /// and `container`, each null when the finding names none. A library
+    /// warning that the cluster's settings lowered to `info` is listed here
+    /// too. A finding that a package or the cluster accepts, or that a
+    /// `meta.unsafe` grant covers, is in `accepted` and not here. On the eval row, the
     /// Kix library's errors when the evaluation failed, which its details
     /// already show as text, or its warnings when it passed. Errors and
     /// warnings have the same fields, and a warning also has `severity`.
@@ -36,11 +38,12 @@ pub(crate) struct CheckResult {
     /// and `clusterOption` is a path in the cluster definition.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     findings: Vec<serde_json::Value>,
-    /// On the scorecard row, the findings that a package's `accept` entry
-    /// or a `meta.unsafe` grant covers. They are not in `findings`. Each has
-    /// the fields of a finding and `accepted`, with `by` (`package` or
-    /// `grant`) and `reason`. Its `severity` is the level it would have
-    /// without the acceptance.
+    /// On the scorecard row, the findings that a package's `accept` entry,
+    /// a `meta.unsafe` grant, or an accepting entry of the cluster's
+    /// `scorecard.exceptions` covers. They are not in `findings`. Each has
+    /// the fields of a finding and `accepted`, with `by` (`package`,
+    /// `grant`, or `cluster`) and `reason`. Its `severity` is the level it
+    /// would have without the acceptance.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     accepted: Vec<serde_json::Value>,
     /// On the sops row, how many SOPS files the build names that are not on
@@ -56,7 +59,8 @@ pub(crate) struct CheckResult {
     /// each level, and how many are accepted. Absent on other rows.
     #[serde(skip_serializing_if = "Option::is_none")]
     summary: Option<ScorecardSummary>,
-    /// On the scorecard row, the rules the cluster definition turned off.
+    /// On the scorecard row, the rules and library warnings that the
+    /// cluster's `scorecard.levels` turns off.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     rules_off: Vec<RuleOff>,
     /// The library's warnings on the eval row, for the text output.
@@ -72,17 +76,19 @@ pub(crate) struct ScorecardSummary {
     errors: usize,
     warnings: usize,
     info: usize,
-    /// Findings that a package's `accept` entry or a `meta.unsafe` grant
-    /// covers.
+    /// Findings that a package's `accept` entry, a `meta.unsafe` grant, or
+    /// the cluster's `scorecard.exceptions` covers.
     accepted: usize,
 }
 
-/// A scorecard rule that the cluster definition turned off.
+/// A scorecard rule or library warning that the cluster definition turned
+/// off.
 #[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema, Debug, PartialEq)]
 pub(crate) struct RuleOff {
-    /// The rule's name, such as `governance.hasOwner`.
+    /// Its name, such as `governance.hasOwner` or `library.noDnsInstance`.
     rule: String,
-    /// Why the cluster turned it off, when the setting gives a reason.
+    /// The reason the cluster's setting gives. Absent in a report from a
+    /// Kix library whose setting took none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reason: Option<String>,
 }
@@ -994,6 +1000,71 @@ mod sarif_tests {
         assert!(
             text.ends_with("Rules off, 1:\n  governance.hasOwner\n    turned off by this cluster"),
             "{text}"
+        );
+    }
+
+    /// A finding that the cluster's `scorecard.exceptions` accepts is counted
+    /// and listed as accepted by this cluster, and a rule that is off is
+    /// listed with the reason its setting gives.
+    #[test]
+    fn cluster_acceptances_and_reasons_are_listed() {
+        let report = serde_json::json!({
+            "findings": [],
+            "accepted": [{
+                "rule": "security.readOnlyRootfs", "severity": "warning",
+                "defaultSeverity": "warning", "level": "manifest",
+                "namespace": "ingress", "instance": "ingress-nginx", "kind": "Deployment",
+                "resource": "ingress-nginx-controller", "container": "controller",
+                "message": "container 'controller' does not set readOnlyRootFilesystem",
+                "accepted": { "by": "cluster", "reason": "The controller writes nginx.conf." }
+            }],
+            "rulesOff": [
+                { "rule": "governance.hasOwner", "reason": "One team runs this cluster." }
+            ]
+        });
+        let row = scorecard_row(&report);
+        let json = serde_json::to_value(&row).unwrap();
+        assert_eq!(
+            json["rules_off"],
+            serde_json::json!([
+                { "rule": "governance.hasOwner", "reason": "One team runs this cluster." }
+            ])
+        );
+        let text = |verbose| {
+            CheckResponse {
+                results: vec![scorecard_row(&report)],
+                verbose,
+            }
+            .text()
+        };
+        assert!(
+            text(false).ends_with(
+                "1 finding accepted (1 by this cluster), 1 rule off. Run with -v to list them."
+            ),
+            "{}",
+            text(false)
+        );
+        let listed = text(true);
+        assert!(
+            listed.contains("    accepted by this cluster: The controller writes nginx.conf."),
+            "{listed}"
+        );
+        assert!(
+            listed.ends_with(
+                "Rules off, 1:\n  governance.hasOwner\n    turned off by this cluster: One team \
+                 runs this cluster."
+            ),
+            "{listed}"
+        );
+        // SARIF marks an acceptance in the cluster definition as external.
+        let sarif = CheckResponse {
+            results: vec![scorecard_row(&report)],
+            verbose: true,
+        }
+        .sarif();
+        assert_eq!(
+            sarif["runs"][0]["results"][0]["suppressions"][0]["kind"],
+            "external"
         );
     }
 

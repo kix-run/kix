@@ -36,7 +36,6 @@ let
     fail
     warning
     named
-    registry
     ;
   inherit (import ../core/util.nix { inherit lib; }) plain namespaceOf instanceLabel;
   versions = import ../core/version.nix { inherit lib; };
@@ -744,9 +743,7 @@ in
               resources = nsResources;
               namespaceName = nsName;
               inherit networkPolicyKinds;
-              ruleDefaults = scorecardConfig.ruleDefaults or { };
-              ruleOverrides = scorecardConfig.ruleOverrides or { };
-              maxSeverity = scorecardConfig.maxSeverity or "error";
+              settings = scorecardConfig;
             }
           ) realNsNames
         else
@@ -769,15 +766,33 @@ in
             ) allInstancesList;
             derivedResources = map (r: r.rawManifest or { }) clusterHookResources;
             clusterConfig = cfg;
-            ruleDefaults = scorecardConfig.ruleDefaults or { };
-            ruleOverrides = scorecardConfig.ruleOverrides or { };
-            maxSeverity = scorecardConfig.maxSeverity or "error";
+            settings = scorecardConfig;
+          }
+        else
+          [ ];
+
+      # The accepting entries of `scorecard.exceptions` that accepted
+      # nothing. No instance or namespace owns one.
+      unusedExceptionFindings =
+        if scorecardEnabled then
+          scorecard.unusedExceptions {
+            settings = scorecardConfig;
+            findings =
+              instanceScorecardFindings
+              ++ namespaceScorecardFindings
+              ++ clusterScorecardFindings
+              ++ resolvedWarnings.findings;
+            usedByWarnings = resolvedWarnings.usedExceptions;
           }
         else
           [ ];
 
       allScorecardFindings =
-        instanceScorecardFindings ++ namespaceScorecardFindings ++ clusterScorecardFindings;
+        instanceScorecardFindings
+        ++ namespaceScorecardFindings
+        ++ clusterScorecardFindings
+        ++ resolvedWarnings.findings
+        ++ unusedExceptionFindings;
 
       extraImages =
         let
@@ -847,10 +862,7 @@ in
         if scorecardEnabled then
           scorecard.buildScorecardReport {
             findings = allScorecardFindings;
-            rulesOff = scorecard.rulesOff {
-              inherit (scorecardConfig) rules;
-              ruleOverrides = scorecardConfig.ruleOverrides or { };
-            };
+            rulesOff = scorecard.rulesOff scorecardConfig;
           }
         else
           null;
@@ -981,15 +993,43 @@ in
           warnings = jsonFile "kix-warnings.json" libraryWarnings;
         };
 
-      # The library's warnings that are not scorecard findings, as records
+      # The library's warnings that the build lists, as records
       # (`core/error.nix`). The CLI reads them from `kix-warnings.json`,
       # because it shows Nix's trace output only when an evaluation fails.
-      # The scorecard report carries the scorecard's own warnings.
-      libraryWarnings =
+      # The scorecard report carries the scorecard's own warnings, and the
+      # library warnings that the cluster's settings lowered to `info` or
+      # accepted.
+      libraryWarnings = resolvedWarnings.warnings;
+
+      # Every warning the library raised, before the cluster's settings.
+      raisedWarnings =
         clusterDiagnostics.warnings
         ++ map (warning null) (
           map (named "library.hookWarning") clusterHookWarnings ++ dnsWarnings ++ windowWarnings
         );
+
+      # The library's warnings at the levels `scorecard.levels` and
+      # `scorecard.exceptions` give them. With the scorecard off, each keeps
+      # its built-in level.
+      resolvedWarnings =
+        if scorecardEnabled then
+          scorecard.resolveWarnings {
+            settings = scorecardConfig;
+            warnings = raisedWarnings;
+            ownerOf =
+              instance:
+              let
+                parts = lib.splitString "/" instance;
+              in
+              (peekedMetas.${builtins.elemAt parts 0}.${builtins.elemAt parts 1} or { }).owner or null;
+          }
+        else
+          {
+            warnings = raisedWarnings;
+            errors = [ ];
+            findings = [ ];
+            usedExceptions = [ ];
+          };
 
       # Report a `k8sVersion` outside the versions this Kix release supports.
       # A package refuses the cluster only where its own range says so.
@@ -1059,7 +1099,7 @@ in
       # instance owns them. Warnings trace during evaluation; error findings
       # become build assertions.
       crossScorecardDiag = scorecard.scorecardToWarnings (
-        namespaceScorecardFindings ++ clusterScorecardFindings
+        namespaceScorecardFindings ++ clusterScorecardFindings ++ unusedExceptionFindings
       );
 
       # Run cross-resource checks on the finished manifest list and convert
@@ -1193,53 +1233,18 @@ in
           message = "kix: ${message}";
         }) (builtins.concatMap ofNamespace realNsNames);
 
-      # Fail the build when a rule override names a rule that neither
-      # `scorecard.rules` nor the built-in `kix.rules` defines, such as a rule
-      # a release removed. `byRule` names one rule. `byNamespace` and
-      # `byOwner` map a pattern to rule patterns, and a rule pattern must
-      # match at least one known rule.
-      scorecardOverrideAssertions =
-        let
-          overrides = scorecardConfig.ruleOverrides or { };
-          known = lib.unique (
-            map (r: r.name) (
-              scorecard.flattenRules (scorecardConfig.rules or { })
-              ++ scorecard.flattenRules (import ../rules { inherit lib; })
-              ++ scorecard.flattenRules scorecard.reservedRules
-            )
-          );
-          matchesKnown = pattern: builtins.any (scorecard.matchPattern pattern) known;
-          unknownIn =
-            option: names:
-            let
-              unknown = builtins.filter (n: !(matchesKnown n)) names;
-            in
-            lib.optional (unknown != [ ]) {
-              assertion = false;
-              id = "K7580";
-              clusterOption = "scorecard.ruleOverrides.${option}";
-              message = "In scorecard.ruleOverrides.${option}, no rule in scorecard.rules or kix.rules matches ${
-                builtins.concatStringsSep ", " (map (n: "`${n}`") unknown)
-              }. Kix stopped the build.";
-              fix =
-                lib.concatMapStrings (n: "${n} ") (
-                  builtins.filter (n: n != null) (map (registry.suggest known) unknown)
-                )
-                + "Fix any typo in the rule name or pattern, remove the override, or check CHANGELOG.md if an upgrade renamed or removed the rule.";
-            };
-          rulePatternsUnder =
-            option:
-            lib.unique (
-              builtins.concatMap (rules: if builtins.isAttrs rules then builtins.attrNames rules else [ ]) (
-                builtins.attrValues (overrides.${option} or { })
-              )
-            );
-        in
-        lib.optionals scorecardEnabled (
-          unknownIn "byRule" (builtins.attrNames (overrides.byRule or { }))
-          ++ unknownIn "byNamespace" (rulePatternsUnder "byNamespace")
-          ++ unknownIn "byOwner" (rulePatternsUnder "byOwner")
-        );
+      # Fail the build on a `scorecard.levels` or `scorecard.exceptions`
+      # entry that cannot apply, such as one that names a rule a release
+      # removed or that lowers a level without a reason, and on a removed
+      # scorecard option. Both hold with the scorecard on or off, so that a
+      # cluster that turns it on later has settings that work.
+      scorecardSettingAssertions = map (problem: { assertion = false; } // problem) (
+        scorecard.removedOptionProblems scorecardConfig ++ scorecard.settingProblems scorecardConfig
+      );
+
+      # A library warning that the cluster raised to `error` fails the
+      # build with the warning's own text.
+      raisedWarningAssertions = map (w: { assertion = false; } // w) resolvedWarnings.errors;
 
       # Fail the build when a stateful package renders a custom resource
       # whose kind does not declare `holdsData`. Deploy reads the resulting
@@ -1455,7 +1460,8 @@ in
           ++ sharedClusterObjectAssertions
           ++ podSecurityAssertions
           ++ quotaAssertions
-          ++ scorecardOverrideAssertions
+          ++ scorecardSettingAssertions
+          ++ raisedWarningAssertions
           ++ holdsDataAssertions
           ++ crossResourceAssertions
           ++ (if consumerSide == null then [ ] else consumerSide.assertionsFor rawManifestList);

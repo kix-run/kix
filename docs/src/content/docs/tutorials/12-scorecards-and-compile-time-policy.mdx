@@ -53,7 +53,7 @@ Keeping scorecard policy in a separate file (`./scorecard.nix`) lets platform te
 
 ## Enable Built-In Rules And Severity Controls
 
-Open `tutorials/19-scorecards/scorecard.nix`. At the top of the file, `enable`, `ruleOverrides`, and `rules` configure what the scorecard checks:
+Open `tutorials/19-scorecards/scorecard.nix`. At the top of the file, `enable`, `levels`, and `rules` configure what the scorecard checks:
 
 <Snippet
   {...scorecardStructure}
@@ -65,9 +65,9 @@ Open `tutorials/19-scorecards/scorecard.nix`. At the top of the file, `enable`, 
 Here is what each field controls:
 
 - **`enable = true`**: Turns on scorecard evaluation during `kix check` and `kix build`.
-- **`ruleOverrides.byRule."reliability.hasProbes".severity = "error"`**: Overrides the severity of a single rule (`<category>.<rule>`) from `"warning"` to `"error"`.
+- **`levels."reliability.hasProbes" = "error"`**: Sets `reliability.hasProbes` from `"warning"` to `"error"` across the cluster, failing the build if a workload lacks probes.
 - **`rules = { reliability = kix.rules.reliability; ... }`**: Selects Kix's built-in `reliability` rule category (`kix.rules.reliability`, alongside `kix.rules.security`, `kix.rules.governance`, and `kix.rules.architecture`) and adds custom rules for this cluster.
-- **`maxSeverity`** (optional, defaults to `"warning"`): Caps the effective severity of every finding in the cluster to `"info"`, `"warning"`, or `"error"`. Because the default is `"warning"`, findings from error-severity rules are capped to warnings unless the cluster also sets `maxSeverity = "error"`.
+- **`maxDefaultLevel`** (optional, defaults to `"warning"`): Caps the built-in level of every rule at `"info"`, `"warning"`, or `"error"`. Because the default is `"warning"`, findings from rules with `severity = "error"` are reported as warnings unless the cluster sets `maxDefaultLevel = "error"`. Explicit levels in `levels` and `exceptions` are not capped.
 
 :::note[Reference]
 See [Cluster scorecard configuration](/docs/reference/cluster-configuration/#scorecard) and [Built-in rules catalog](/docs/reference/scorecard-and-rules/#built-in-security-rules) for all scorecard options and built-in rules.
@@ -117,12 +117,12 @@ Both custom rules pass (`0 errors`), while the built-in `kix.rules.reliability` 
 
 ## Trigger The Package-Level Rule
 
-To make error-severity scorecard findings fail the build instead of being capped at `"warning"`, first add `maxSeverity = "error";` to `tutorials/19-scorecards/scorecard.nix`:
+To make error-severity scorecard findings fail the build instead of being capped at `"warning"`, first add `maxDefaultLevel = "error";` to `tutorials/19-scorecards/scorecard.nix`:
 
 ```nix title="tutorials/19-scorecards/scorecard.nix"
 {
   enable = true;
-  maxSeverity = "error";
+  maxDefaultLevel = "error";
   # ...
 }
 ```
@@ -144,7 +144,7 @@ Now run `kix check 19-scorecards`:
 
 <Command commands={["kix check 19-scorecards"]} cwd="kix-examples/" />
 
-Because `custom.proxyMaxBodySizeMustBeExplicit` has `severity = "error"` and `scorecard.maxSeverity = "error"` is set, evaluation fails and prints:
+Because `custom.proxyMaxBodySizeMustBeExplicit` has `severity = "error"` and `scorecard.maxDefaultLevel = "error"` is set, evaluation fails and prints:
 
 ```text
 [scorecard:custom.proxyMaxBodySizeMustBeExplicit] app-v1/gateway: instance 'gateway' uses the default maxBodySize '1m'. nginx rejects larger request bodies - set this explicitly.
@@ -177,7 +177,7 @@ This time, `custom.noProxyPathCollision` catches the cross-namespace conflict at
 [scorecard:custom.noProxyPathCollision] : 2 reverse-proxy gateways share proxyPath '/v1/': app-v1/gateway, app-v2/gateway
 ```
 
-Change `app-v2`'s `proxyPath` back to `"/v2/"` and remove `maxSeverity = "error";` from `tutorials/19-scorecards/scorecard.nix` so the example returns to its checked-in state, then run `kix check 19-scorecards` to verify the cluster passes again.
+Change `app-v2`'s `proxyPath` back to `"/v2/"` and remove `maxDefaultLevel = "error";` from `tutorials/19-scorecards/scorecard.nix` so the example returns to its checked-in state, then run `kix check 19-scorecards` to verify the cluster passes again.
 
 ## What You Learned
 
@@ -185,7 +185,8 @@ You completed the 12-part Kix tutorial path:
 
 <Recap>
 - `scorecard.enable = true` runs compile-time policy checks across your cluster;
-- `scorecard.maxSeverity` (`"info"`, `"warning"`, or `"error"`, defaulting to `"warning"`) caps finding severity across the cluster, and setting `maxSeverity = "error"` makes error-severity rules fail evaluation;
+- `scorecard.maxDefaultLevel` (`"info"`, `"warning"`, or `"error"`, defaulting to `"warning"`) caps each rule's built-in level, and setting `maxDefaultLevel = "error"` makes built-in `error` rules fail evaluation;
+- `scorecard.levels` sets a rule's level across the cluster, and explicit levels apply directly without being capped;
 - `level = "package"` rules inspect an individual instance's `meta`, `config`, and resources without parsing rendered YAML strings;
 - `level = "cluster"` rules inspect `allInstances` across all namespaces to catch cross-instance collisions before deployment.
 </Recap>

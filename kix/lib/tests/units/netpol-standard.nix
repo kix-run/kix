@@ -851,8 +851,7 @@ in
               # does not decide the outcome.
               scorecard.rules.security.noWidenedNetworkPolicy =
                 (import ../../rules/security.nix { inherit lib; }).noWidenedNetworkPolicy;
-              scorecard.maxSeverity = "error";
-              scorecard.ruleOverrides.byRule."security.noWidenedNetworkPolicy".severity = "error";
+              scorecard.levels."security.noWidenedNetworkPolicy" = "error";
             }
           ]
           ++ modules

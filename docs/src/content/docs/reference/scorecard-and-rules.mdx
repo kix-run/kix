@@ -37,7 +37,7 @@ scorecard.rules.organization.requiresOwner = {
 | --- | --- | --- | --- | --- |
 | `description` | `str` | no | `""` | Human-readable summary of what the rule checks. |
 | `level` | `"manifest" \| "package" \| "namespace" \| "cluster"` | yes | none | Scope at which the rule runs. An unknown or missing level fails evaluation. |
-| `severity` | `"info" \| "warning" \| "error"` | no | `scorecard.ruleDefaults.severity`, then `"warning"` | Declared severity of findings produced by the rule before overrides and `scorecard.maxSeverity` are applied. |
+| `severity` | `"info" \| "warning" \| "error"` | no | `scorecard.ruleDefaults.severity`, then `"warning"` | Built-in level of the rule, before `scorecard.maxDefaultLevel`, `scorecard.levels`, and `scorecard.exceptions` apply. |
 | `tags` | `listOf str` | no | `[ ]` | Free-form labels copied onto every finding from this rule. |
 | `appliesTo` | `ctx -> bool` | no | `_: true` | Optional filter predicate receiving the level context. When it returns `false`, `check` is skipped. |
 | `grant` | `str` | no | none | [`meta.unsafe` grant](/docs/reference/package-anatomy/) that covers this rule. When a package declares the grant, the rule still runs and marks its findings [accepted](#accepted-findings) with `by = "grant"`. |
@@ -56,7 +56,7 @@ scorecard.rules.organization.requiresOwner = {
 
 At the `namespace` and `cluster` levels, Kix strips dependency metadata (Nix string context) from manifest strings, so rules can use fields such as `metadata.name` as attribute set keys. At the `manifest` and `package` levels, manifest strings retain that context so rules such as `architecture.noLiteralServiceFqdn` can inspect it.
 
-At the `manifest` and `package` levels, `resources` includes all resources shipped for the instance, including derived `PodDisruptionBudget` and network policy objects. Kix resolves a rule's effective severity before calling `appliesTo` or `check`; if a rule is disabled via `ruleOverrides.byRule.<name>.enabled = false`, neither function is called.
+At the `manifest` and `package` levels, `resources` includes all resources shipped for the instance, including derived `PodDisruptionBudget` and network policy objects. Kix resolves each finding's level after `check` returns it. When `scorecard.levels` sets a rule to `"off"` and no `scorecard.exceptions` entry sets a level for it, Kix skips both `appliesTo` and `check`.
 
 :::tip[Use it in a task]
 See [Add scorecard rules](/docs/how-to/policy-ci-and-compliance/add-scorecard-rules/) to write custom rules and test them with `kix check`.
@@ -78,7 +78,7 @@ In a cluster module with `kix` in scope, this rule enforces a maximum `PriorityC
 ```nix
 scorecard = {
   enable = true;
-  maxSeverity = "error";
+  maxDefaultLevel = "error";
   rules = kix.rules // {
     organization.priorityCeiling = {
       description = "Pods in namespace apps must not resolve to a PriorityClass above 1000";
@@ -130,7 +130,7 @@ scorecard = {
 };
 ```
 
-Setting `scorecard.rules` replaces the built-in `kix.rules` set, so merge custom rules with `kix.rules // { ... }` to keep the built-in checks. Findings at `severity = "error"` fail the build only when `scorecard.maxSeverity = "error"`.
+Setting `scorecard.rules` replaces the built-in `kix.rules` set, so merge custom rules with `kix.rules // { ... }` to keep the built-in checks. A rule with `severity = "error"` fails the build only when `scorecard.maxDefaultLevel = "error"`, or when `scorecard.levels` or `scorecard.exceptions` sets it to `"error"`.
 
 Two details in `check` handle how Kubernetes represents PriorityClasses:
 
@@ -208,7 +208,8 @@ When `scorecard.enable = true` and no error-severity finding aborts evaluation, 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `rule` | `string` | Canonical `<category>.<ruleName>` identifier. |
-| `severity` | `"info" \| "warning" \| "error"` | Effective severity after defaults, overrides, and `scorecard.maxSeverity`. On entries in `accepted`, the severity the finding would have if not accepted. |
+| `severity` | `"info" \| "warning" \| "error"` | Effective level after cluster settings apply (see [Order of precedence](#order-of-precedence)). On entries in `accepted`, the level the finding would have without the acceptance. |
+| `defaultSeverity` | `"info" \| "warning" \| "error"` | Built-in level of the rule, before `scorecard.maxDefaultLevel`, `scorecard.levels`, and `scorecard.exceptions`. |
 | `level` | `"manifest" \| "package" \| "namespace" \| "cluster"` | Rule evaluation level. |
 | `namespace` | `string \| null` | Target namespace (`null` for cluster-level findings that do not specify one; counted under `"unknown"` in `summary.byNamespace`). |
 | `instance` | `string \| null` | Package instance name for `manifest` and `package` findings. |
@@ -218,11 +219,11 @@ When `scorecard.enable = true` and no error-severity finding aborts evaluation, 
 | `message` | `string` | Diagnostic message from `check` (defaults to `"check failed"` if omitted). |
 | `tags` | `array of string` | Tags copied from the rule definition. |
 | `id` | `string` | Optional change ID (such as `"K1895"`) that links the finding to a changelog entry. Present only when `check` sets `id` on the finding; Kix prints it in brackets before the message. |
-| `accepted` | `{ by, reason }` | Present only on entries in the report's `accepted` list (see [Accepted findings](#accepted-findings)). `by` is `"package"` or `"grant"`, and `reason` explains why the finding is accepted. |
+| `accepted` | `{ by, reason }` | Present only on entries in the report's `accepted` list (see [Accepted findings](#accepted-findings)). `by` is `"package"`, `"grant"`, or `"cluster"`, and `reason` explains why the finding is accepted. |
 
-`findings` contains only unaccepted findings, and `summary.total`, `summary.errors`, `summary.warnings`, `summary.info`, `summary.byNamespace`, and `summary.byRule` count only `findings`. Accepted findings appear in `accepted` and are counted in `summary.accepted`. `rulesOff` lists each rule disabled via `ruleOverrides.byRule.<name>.enabled = false` as `{ rule, reason }` (`reason` is `null`).
+`findings` contains only unaccepted findings, and `summary.total`, `summary.errors`, `summary.warnings`, `summary.info`, `summary.byNamespace`, and `summary.byRule` count only `findings`. Accepted findings appear in `accepted` and are counted in `summary.accepted`. `rulesOff` lists each rule and library warning set to `"off"` in `scorecard.levels` as `{ rule, reason }`. Library warnings lowered to `info` or accepted appear in `findings` or `accepted` alongside scorecard findings, with `level` set to `"package"` for instance warnings and `"cluster"` otherwise.
 
-When a finding resolves to `"error"` (which requires `scorecard.maxSeverity = "error"`), Kix converts it into a failed cluster assertion and stops the build. `kix check -o sarif` exports the scorecard report (or the evaluation failure) in SARIF 2.1.0 format.
+When a finding resolves to `"error"`, Kix converts it into a failed cluster assertion and stops the build. `kix check -o sarif` exports the scorecard report (or the evaluation failure) in SARIF 2.1.0 format.
 
 ## Accepted findings
 
@@ -230,7 +231,7 @@ A package can accept a scorecard finding it cannot fix, such as a missing probe 
 
 Accepted findings move from `findings` to `accepted` in the scorecard report:
 
-- They produce no warnings and do not fail the build, unless a namespace or owner override applies (see [Cluster overrides on accepted findings](#cluster-overrides-on-accepted-findings)).
+- They produce no warnings and do not fail the build, unless overridden by cluster settings (see [Cluster settings on accepted findings](#cluster-settings-on-accepted-findings)).
 - `kix check` omits them from the findings list and prints a one-line summary; `kix check -v` lists each accepted finding and its reason.
 - `kix check -o json` and `kix-scorecard.json` include them in `accepted` (never in `findings`).
 - `kix check -o sarif` omits them by default; with `-v`, it includes each one with a `suppressions` entry (`kind: "inSource"`, `status: "accepted"`, and `justification` set to the reason).
@@ -271,60 +272,128 @@ Kix skips `scorecard.unusedAcceptance` when the target rule is disabled in the c
 
 Some rules depend on cluster settings: for example, `reliability.boundedResources` reports no missing CPU limit when `cluster.defaultLimits.cpu = "none"`. Cluster builds skip `scorecard.unusedAcceptance` for rules that set `dependsOnClusterSettings = true`. (In the Kix repository, `every-package-evaluates` tests packages under default cluster settings with `scorecard.reportEveryUnusedAcceptance = true`, which records unused entries for those rules as `scorecard.unusedAcceptance` warnings; the test `flake_checks_evaluate_with_helm`, which the Package checks workflow runs, reads that check's findings and fails if any non-skipped package reports one at availability `none`.)
 
-`scorecard.unusedAcceptance` honors `scorecard.ruleOverrides` and `scorecard.maxSeverity` like any other scorecard rule, and can be disabled with `scorecard.ruleOverrides.byRule."scorecard.unusedAcceptance".enabled = false`.
+`scorecard.unusedAcceptance` honors `scorecard.levels`, `scorecard.exceptions`, and `scorecard.maxDefaultLevel` like any other scorecard rule. Turn it off cluster-wide with `scorecard.levels."scorecard.unusedAcceptance" = { level = "off"; reason = "..."; };`, or change its level for part of the cluster in `scorecard.exceptions` (`accept = true` is not allowed for `scorecard.unusedAcceptance`).
 
-### Cluster overrides on accepted findings
+### Cluster settings on accepted findings
 
-Severity overrides in `scorecard.ruleOverrides.byNamespace` and `byOwner` take precedence over a package's `accept` (when `byRule.<rule>.severity` is unset): the finding stays in `findings` at the overridden severity, and Kix does not report the `accept` entry as unused. `meta.unsafe` grants are unaffected.
+A [`scorecard.exceptions`](#levels-and-exceptions) entry that sets `level` overrides both package `accept` entries and `meta.unsafe` grants: matching findings stay in `findings` at that level, and Kix does not report the package's `accept` entry as unused. To keep a specific finding accepted beneath a wider `level` exception, add a narrower exception with `accept = true`.
 
-Severity overrides in `scorecard.ruleOverrides.byRule` do not override a package's `accept`; the finding remains accepted.
+`scorecard.levels` leaves package `accept` entries and `meta.unsafe` grants accepted unless the rule's entry sets `honorPackageAcceptances = false`, which reports every finding of that rule at the configured level.
+
+Clusters can also accept findings directly with `accept = true` in `scorecard.exceptions`. Matching findings move to `accepted` with `by = "cluster"` and the entry's `reason`. Cluster exceptions can accept any scorecard rule (except `scorecard.unusedAcceptance`) and any `library.*` warning, including `architecture.noUnsafeGrants`, which packages cannot accept. When multiple `accept = true` entries with equally specific targets match one finding, the first entry in `scorecard.exceptions` supplies `reason`.
+
+If an `accept = true` entry in `scorecard.exceptions` matches no reported finding, Kix reports `scorecard.unusedAcceptance` at cluster scope and identifies the entry by its 1-based list index. An entry counts as used whenever a reported finding matches its rule and targets, even if a narrower exception takes precedence on that finding.
 
 ### `meta.unsafe` grants
 
 Four built-in `error` security rules have a matching `meta.unsafe` grant (see [Built-in security rules](#built-in-security-rules)). When a package declares one of those grants, the rule still runs and marks each matching finding as accepted with `by = "grant"` and a reason naming the grant.
 
-## Severity override schema
+## Levels and exceptions
 
-Configure [`scorecard.ruleOverrides`](/docs/reference/cluster-configuration/#scorecard) to disable individual rules or adjust severities by rule name, package owner, or namespace.
+Configure [`scorecard.levels`, `scorecard.exceptions`, and `scorecard.maxDefaultLevel`](/docs/reference/cluster-configuration/#scorecard) to control rule severities, turn rules off, or accept reviewed findings. These options apply to scorecard rules and [library warnings](#library-warnings); `validation.*` and `podSecurity.*` checks always fail the build and cannot be changed.
 
 ```nix
 scorecard = {
-  maxSeverity = "error";
-  ruleOverrides = {
-    byRule."reliability.hasProbes" = {
-      enabled = true;
-      severity = "error";
-    };
-    byOwner."platform"."security.*".severity = "warning";
-    byNamespace."preview-*"."reliability.*".severity = "info";
+  levels = {
+    "reliability.hasProbes" = "error";
+    "governance.hasOwner" = { level = "off"; reason = "One team runs this cluster."; };
+    "security.readOnlyRootfs" = { level = "warning"; honorPackageAcceptances = false; };
+    "library.noDnsInstance" = { level = "off"; reason = "The platform team runs DNS outside Kix."; };
   };
+  exceptions = [
+    {
+      rule = "reliability.*";
+      namespace = "preview-*";
+      level = "info";
+      reason = "Preview environments live for a day.";
+    }
+    {
+      rule = "security.readOnlyRootfs";
+      instance = "ingress/ingress-nginx";
+      object = "Deployment/ingress-nginx-controller";
+      container = "controller";
+      accept = true;
+      reason = "The controller writes nginx.conf to its root filesystem.";
+    }
+  ];
+  maxDefaultLevel = "warning";
 };
 ```
 
-### Override sections
+Valid levels are `"off"`, `"info"`, `"warning"`, and `"error"`. Only `scorecard.levels` accepts `"off"`, which skips reporting the rule across the cluster and records it in `rulesOff` with its `reason`. To suppress findings in part of the cluster while still counting them in `kix check`, set `accept = true` in `scorecard.exceptions`.
 
-| Section | Key pattern | Supported fields | Applies to levels |
+### `scorecard.levels`
+
+Keys must be exact rule or library warning names (`*` wildcards are rejected). Each value is either a level string or an attribute set:
+
+| Field | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `byRule.<fullRuleName>` | Exact `<category>.<ruleName>` (no wildcards). Naming a rule not in `scorecard.rules` or `kix.rules` fails the build (`[K7580]`). | `enabled` (`bool`, default `true`), `severity` | `manifest`, `package`, `namespace`, `cluster` |
-| `byOwner.<ownerPattern>.<rulePattern>` | Exact string, `"*"`, or prefix `"prefix*"` | `severity` | `manifest`, `package` (matches `meta.owner`) |
-| `byNamespace.<nsPattern>.<rulePattern>` | Exact string, `"*"`, or prefix `"prefix*"` | `severity` | `manifest`, `package`, `namespace` |
+| `level` | `"off" \| "info" \| "warning" \| "error" \| null` | `null` | Cluster-wide level (`null` keeps the built-in level). |
+| `reason` | `string \| null` | `null` | Required when `level` is `"off"` or lower than the rule's built-in level. |
+| `honorPackageAcceptances` | `bool` | `true` | Honor package `accept` entries and `meta.unsafe` grants for this rule (`false` reports those findings anyway). |
 
-A `rulePattern` under `byOwner` or `byNamespace` that matches no rule in `scorecard.rules` or `kix.rules` also fails the build (`[K7580]`).
+### `scorecard.exceptions`
 
-Avoid overlapping wildcard patterns within the same section (`byOwner` or `byNamespace`); Kix picks the first matching pattern in Nix attribute order rather than the most specific prefix.
+Each list entry sets `rule`, at least one target field, and either `level` or `accept = true`:
 
-### Resolution precedence
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `rule` | `string` | Exact name, `"*"`, or prefix pattern such as `"reliability.*"`. Must match at least one rule or library warning. |
+| `owner` | `string \| null` | Package `meta.owner` (exact name, `"*"`, or prefix pattern). |
+| `namespace` | `string \| null` | Namespace (exact name, `"*"`, or prefix pattern such as `"preview-*"`). |
+| `instance` | `string \| null` | Instance as `<namespace>/<name>` (exact name only). |
+| `object` | `string \| null` | Kubernetes object as `<Kind>/<name>` (exact name only). |
+| `container` | `string \| null` | Container name (exact name only). |
+| `level` | `"info" \| "warning" \| "error" \| null` | Level for matching findings (`"off"` is rejected). |
+| `accept` | `bool` | Accept matching findings (see [Cluster settings on accepted findings](#cluster-settings-on-accepted-findings)). |
+| `reason` | `string \| null` | Required when `accept = true` or when `level` is lower than any matched rule's built-in level. |
 
-Kix computes a finding's effective severity in this order:
-1. `ruleOverrides.byRule.<name>.enabled = false` disables the rule completely.
-2. `ruleOverrides.byRule.<name>.severity`
-3. `ruleOverrides.byOwner.<ownerPattern>.<rulePattern>.severity`
-4. `ruleOverrides.byNamespace.<nsPattern>.<rulePattern>.severity`
-5. The rule's own `severity` field.
-6. `scorecard.ruleDefaults.severity`
-7. `"warning"`
+An entry matches a finding only when every target field set on the entry matches the finding. `rule = "*"` matches both scorecard rules and `library.*` warnings; to match scorecard rules only, write category patterns such as `"security.*"`. Findings carry only the targets available at their scope: `namespace` findings have `namespace` only, `cluster` findings have `namespace` only when the rule sets one, and `library.*` warnings carry `namespace`, `instance`, and `owner` when tied to an instance, `object` when tied to a resource, and never `container`.
 
-Finally, Kix caps the resolved severity at `scorecard.maxSeverity` (default `"warning"`). Raising a rule to `"error"` fails the build only when `scorecard.maxSeverity = "error"`.
+### Order of precedence
+
+Kix resolves each finding's outcome in the following order (first match wins):
+
+1. **Narrowest matching `scorecard.exceptions` entry.** Targets rank from narrowest to widest: `container`, `object`, `instance`, `namespace`, then `owner` (an entry's specificity is determined by the narrowest target it sets). When entries have the same narrowest target, an exact `rule` name overrides a `*` pattern, so setting `"*"` to `"info"` in `kube-system` while keeping `security.nonRoot` at `"error"` uses two entries with `namespace = "kube-system"`.
+2. **Package `accept` entry or `meta.unsafe` grant**, unless `scorecard.levels."<rule>".honorPackageAcceptances = false`.
+3. **Cluster-wide `scorecard.levels."<rule>"`.**
+4. **Built-in level capped at `scorecard.maxDefaultLevel`** (default `"warning"`). The built-in level comes from the rule's `severity`, falling back to `scorecard.ruleDefaults.severity`, then `"warning"`.
+
+Explicit levels in `scorecard.levels` and `scorecard.exceptions` apply directly without being capped by `scorecard.maxDefaultLevel`, so `scorecard.levels."reliability.hasProbes" = "error";` fails the build even under the default `"warning"` cap.
+
+Accepted findings record the `severity` they would have without the acceptance (resolved from the narrowest matching `level` exception, then steps 3 and 4).
+
+### Settings that fail the build
+
+| Invalid setting | Build error |
+| --- | --- |
+| Unknown name or unmatched pattern in `scorecard.levels` or `scorecard.exceptions` | `[K7580]` suggesting the new name of a renamed rule or the closest match |
+| `validation.*` or `podSecurity.*` check name | Rejects the entry because guard checks cannot be modified |
+| Missing or blank `reason` when setting `"off"`, lowering a level, or setting `accept = true` | Prints the setting with `reason = "..."` |
+| `level = "off"` in `scorecard.exceptions` | Prints the entry rewritten with `accept = true` |
+| `*` wildcard in a `scorecard.levels` key, or in `instance`, `object`, or `container` | Lists the fields that accept `*` wildcards |
+| `scorecard.exceptions` entry with no target, both `level` and `accept = true`, or neither | Identifies the entry by list index |
+| Conflicting `scorecard.exceptions` entries with the same narrowest target and equal `rule` specificity (both exact or both patterns) | Names both conflicting entries |
+| `instance` missing `<namespace>/<name>` `/`, or `object` missing `<Kind>/<name>` `/` | Prints the expected format |
+| Unknown option field name | Module option validation error naming the unknown field |
+| Removed `scorecard.ruleOverrides` or `scorecard.maxSeverity` option | `[K1113]` printing the cluster's settings in the new syntax |
+
+When `scorecard.enable = false`, Kix runs no scorecard rules and leaves `library.*` warnings at their built-in level, while still validating `scorecard.levels`, `scorecard.exceptions`, and removed options.
+
+Setting `scorecard.maxDefaultLevel = "info"` also lowers `library.*` warnings to `info`, hiding them from `kix build`, `kix plan`, `kix diff`, and `kix deploy` while listing them in `kix check -v`.
+
+### Differences from `scorecard.ruleOverrides`
+
+When a cluster still sets `scorecard.ruleOverrides` or `scorecard.maxSeverity`, `[K1113]` prints the rewritten configuration and flags each behavior difference below that affects those settings:
+
+| Previous (`ruleOverrides` and `maxSeverity`) | Current (`levels`, `exceptions`, and `maxDefaultLevel`) |
+| --- | --- |
+| `maxSeverity` capped explicit overrides too | Explicit levels apply directly; `"error"` fails the build under any cap |
+| `byNamespace` and `byOwner` left `meta.unsafe` grant findings accepted | `level` exceptions override `meta.unsafe` grants; add a narrower `accept = true` entry to keep one accepted |
+| `"*"` matched scorecard rules only | `rule = "*"` matches `library.*` warnings too |
+| `byRule` overrode `byOwner`, and `byOwner` overrode `byNamespace` | `scorecard.exceptions` overrides `scorecard.levels`, and `namespace` overrides `owner` |
+| Overlapping keys in a section used Nix attribute order (patterns beat exact names) | Exact `rule` names beat `*` patterns; equal-specificity conflicts between two exact names or two patterns fail the build |
+| `maxSeverity` did not affect `library.*` warnings | `maxDefaultLevel = "info"` lowers `library.*` warnings to `info` |
 
 Packages can inspect the resolved severity of a rule at build time with:
 
@@ -333,10 +402,12 @@ kix.scorecard.effectiveSeverity {
   inherit clusterConfig namespaceName;
   rule = "security.nonRoot";
   owner = meta.owner or null;
+  instanceName = scope.instanceName;
+  container = "init-chown-data";
 }
 ```
 
-It returns `"info"`, `"warning"`, `"error"`, or `null` (when the scorecard or rule is disabled). Passing a renamed or replaced rule name fails the build with `[K7580]` and gives the new name.
+`effectiveSeverity` returns `"info"`, `"warning"`, `"error"`, or `null`. It returns `null` when the scorecard is disabled, the rule is `"off"`, or a `scorecard.exceptions` entry accepts the finding. Pass the optional `owner`, `instanceName`, `object` (`<Kind>/<name>`), and `container` fields so scoped `scorecard.exceptions` entries at those targets are included. Package `accept` entries and `meta.unsafe` grants are excluded from the return value. Passing a renamed or replaced rule name fails the build with `[K7580]` and gives the new name.
 
 :::tip[Use it in a task]
 See [Override scorecard severity](/docs/how-to/policy-ci-and-compliance/override-scorecard-severity/), [Disable scorecard rules](/docs/how-to/policy-ci-and-compliance/disable-scorecard-rules/), and [Fail the build on scorecard findings](/docs/how-to/policy-ci-and-compliance/fail-the-build-on-scorecard-findings/).
@@ -357,7 +428,7 @@ Defined in `kix.rules.security` (`kix/lib/rules/security.nix`). Unless noted oth
 | `security.noLatestTag` | `manifest` | `warning` | none | Every regular and init container image has an explicit tag other than `:latest`. |
 | `security.noUnresolvedPlaceholder` | `manifest` | `warning` | none | No container image string contains `REPLACE_ME`, `REPLACEME`, `CHANGE_ME`, `CHANGEME`, `PLACEHOLDER`, `TODO`, `FIXME`, `XXX`, or an unexpanded `${...}`. |
 | `security.hasNetworkPolicy` | `namespace` | `warning` | none | Every namespace containing a `Deployment`, `StatefulSet`, or `DaemonSet` also contains at least one `NetworkPolicy` or enforcer policy kind (`out.netpol.policyKinds`). |
-| `security.noWidenedNetworkPolicy` | `cluster` | `warning` | none | Checks `NetworkPolicy` objects annotated with `kix.run/network-policy-widened`, which Kix sets when a standard `NetworkPolicy` allows broader traffic than intended (for example, CIDR rules matching in-cluster IPs or brief outbound traffic during pod startup on EKS). Reports one summary per reason code with the affected policy count: a warning when setting a `cluster.network` option narrows the rule, or `info` for a platform limit that no setting changes. Also records an `info` finding per affected policy. Run `kix check -v` to list `info` findings. Raising this rule to `error` (with `scorecard.maxSeverity = "error"`) fails the build only on reasons a `cluster.network` setting can fix. See [Standard NetworkPolicy](/docs/reference/cluster-configuration/#standard-networkpolicy). |
+| `security.noWidenedNetworkPolicy` | `cluster` | `warning` | none | Checks `NetworkPolicy` objects annotated with `kix.run/network-policy-widened`, which Kix sets when a standard `NetworkPolicy` allows broader traffic than intended (for example, CIDR rules matching in-cluster IPs or brief outbound traffic during pod startup on EKS). Reports one summary per reason code with the affected policy count: a warning when setting a `cluster.network` option narrows the rule, or `info` for a platform limit that no setting changes. Also records an `info` finding per affected policy. Run `kix check -v` to list `info` findings. Raising this rule to `error` in `scorecard.levels` fails the build only on reasons a `cluster.network` setting can fix. See [Standard NetworkPolicy](/docs/reference/cluster-configuration/#standard-networkpolicy). |
 
 When a package declares one of the four `meta.unsafe` grants above, findings from the corresponding security rule are [accepted](#accepted-findings) with `by = "grant"`, and [`architecture.noUnsafeGrants`](#built-in-architecture-rules) records an `info` finding for the grant.
 
@@ -424,7 +495,7 @@ Warnings from the Kix library, 1:
 
 In `kix check -o json` and in `warnings` in `kix plan -o json`, each record includes the name in its `rule` field.
 
-If `scorecard.ruleOverrides` names an unknown rule, evaluation fails with `[K7580]`. When an earlier release renamed or replaced the rule, the error gives its new name; for a typo, it suggests the closest known rule name.
+If `scorecard.levels` or `scorecard.exceptions` names an unknown rule, evaluation fails with `[K7580]`. When an earlier release renamed or replaced the rule, the error gives its new name; for a typo, it suggests the closest known rule name.
 
 ### How names are formed
 
@@ -438,7 +509,14 @@ If `scorecard.ruleOverrides` names an unknown rule, evaluation fails with `[K758
 
 ### Library warnings
 
-Every `library.*` warning has severity `warning` and allows the build to continue. `scorecard.ruleOverrides` does not apply to `library.*` warnings.
+Every `library.*` warning has a built-in level of `warning` and allows the build to continue. Configure [`scorecard.levels` and `scorecard.exceptions`](#levels-and-exceptions) to change how library warnings are handled:
+
+- **`"off"`**: Kix omits the warning completely.
+- **`"info"`**: `kix build`, `kix plan`, `kix diff`, and `kix deploy` omit the warning, while `kix check -v` lists it alongside `info` findings.
+- **`"error"`**: Evaluation fails with the warning's message.
+- **`accept = true` in `scorecard.exceptions`**: Moves matching warnings to `accepted`.
+
+Custom warnings from a package use `library.packageWarning` unless the package sets a dedicated `library.*` name. Scope a `scorecard.exceptions` entry with `instance`, `namespace`, or `owner` to target one package's warnings without affecting others (matching every warning with that rule name on the targeted instance).
 
 | Name | Raised when |
 | --- | --- |
