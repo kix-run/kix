@@ -56,13 +56,19 @@ mkContract {
   helpers = rec {
     # Return the errors, as `scope.fail` takes them, that `crdsFor` raises
     # for these arguments, or [ ] when the provider serves the consumer.
+    # `previous = { id; kinds ? ; minVersion ? ; }` names what the consumer
+    # needed before the change record `id` raised its needs. An error that
+    # only the raised needs cause carries that `id`, so the owner of a
+    # provider that served the old needs learns which record says how to
+    # upgrade it.
     errorsFor =
       {
         who ? null,
         gatewayApi,
         kinds,
         minVersion,
-      }:
+        previous ? null,
+      }@args:
       let
         out = gatewayApi.out or { };
         problems = builtins.concatMap (
@@ -95,6 +101,18 @@ mkContract {
           reason = "`scope.fail` now adds the instance and package when reporting the returned errors.";
           fix = "Remove `who` from the `errorsFor` call, and pass any returned errors to `scope.fail`.";
         }
+      else if previous != null then
+        let
+          before = errorsFor {
+            inherit gatewayApi;
+            kinds = previous.kinds or kinds;
+            minVersion = previous.minVersion or minVersion;
+          };
+        in
+        if before != [ ] then
+          before
+        else
+          map (e: { inherit (previous) id; } // e) (errorsFor (removeAttrs args [ "previous" ]))
       else if gatewayApi == null then
         error {
           id = "K5531";
