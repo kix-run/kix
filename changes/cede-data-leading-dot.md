@@ -1,4 +1,4 @@
 +++
 kind = "fixed"
 +++
-A Secret or ConfigMap whose `ownership.cede` names a data path that starts with a dot, such as `.data` or `.stringData.token`, now skips the build's check that workloads read only keys the object declares. The build skipped that check only for paths without the dot, while `kix check` already accepted both spellings. A ceded field whose name only begins with `data`, such as `dataset`, no longer skips the check.
+Kix no longer fails the build when a workload reads an undeclared key from a `Secret` or `ConfigMap` that cedes a `data`, `binaryData`, or `stringData` path with a leading dot in `ownership.cede`, such as `.data` or `.stringData.token`. Previously, the build skipped missing-key validation only for paths without a leading dot, whereas `kix deploy`, drift checks, and the SOPS key check in `kix check` (`[K4586]`) already accepted both forms. Kix also no longer skips missing-key validation when a ceded field's name only starts with `data`, `binaryData`, or `stringData`, such as `dataset`.
