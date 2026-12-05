@@ -90,6 +90,8 @@ let
 in
 {
   meta = {
+    name = "vaultwarden";
+    warnings.initChownDataEnabled.description = "`initChownData` adds an init container that runs as root";
     version = release;
     description = "Vaultwarden: Bitwarden-compatible password manager";
     owner = "app-team";
@@ -99,7 +101,12 @@ in
 
   # Printed on the build that passes too, as the reminder to undo the
   # override afterwards.
-  warnings = { config, ... }: lib.optional config.initChownData chownOverrideHint;
+  warnings =
+    { config, ... }:
+    lib.optional config.initChownData {
+      rule = "initChownDataEnabled";
+      message = chownOverrideHint;
+    };
 
   options = {
     image = kix.options.image {

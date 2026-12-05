@@ -267,6 +267,8 @@ let
 in
 {
   meta = {
+    name = "envoy-gateway-controller";
+    warnings.rateLimitWithoutNetworkPolicy.description = "`settings.rateLimit` deploys rate-limit pods that no generated network policy covers";
     version = release;
     description = "Envoy Gateway controller, CRDs, and GatewayClass for envoy-gateway instances";
     owner = "platform";
@@ -842,6 +844,7 @@ in
           }
           // {
             _warnings = lib.optional (scope.networkPolicyEnforcer != null && config.settings ? rateLimit) {
+              rule = "rateLimitWithoutNetworkPolicy";
               option = "settings.rateLimit";
               message = "settings.rateLimit configures Envoy Gateway to deploy rate-limit pods in '${ns}', and Kix does not generate network policies for them. Because network policy is enabled, default-deny rules will block traffic between the Envoy proxies, the rate-limit pods, the controller, and Redis.";
               fix = "Add network policies for pods labelled `app.kubernetes.io/name=envoy-ratelimit` in namespace '${ns}' (via `namespaces.${ns}.networkPolicies` or outside Kix) to allow traffic with the Envoy proxies, the controller, and Redis, or remove `settings.rateLimit`.";

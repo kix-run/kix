@@ -155,6 +155,8 @@ let
 in
 {
   meta = {
+    name = "envoy-gateway";
+    warnings.loadBalancerUnverified.description = "The Gateway gets a LoadBalancer Service while `cluster.roles.loadBalancer.binding` is unset";
     description = "A Gateway served by Envoy Gateway, with its own Envoy proxies and Service";
     owner = "platform";
     defaultAliases = [ "gateway" ];
@@ -849,6 +851,7 @@ in
           }
           // {
             _warnings = lib.optional (loadBalancerBinding == null && proxyServiceType == "LoadBalancer") {
+              rule = "loadBalancerUnverified";
               clusterOption = "cluster.roles.loadBalancer.binding";
               message = "cluster.roles.loadBalancer.binding is not set, so Kix configured EnvoyProxy '${ns}/${name}' with a LoadBalancer Service for Gateway '${ns}/${name}'. If the cluster has no load balancer controller, that Service will never get an address, Gateway '${ns}/${name}' will never become Programmed, and `kix deploy` will time out.";
               fix = "Set `cluster.roles.loadBalancer.binding = \"shadowable\";` if the cluster provides a load balancer, or `\"absent\";` so Kix configures a NodePort Service instead.";

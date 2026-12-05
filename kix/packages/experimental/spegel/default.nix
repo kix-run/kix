@@ -130,6 +130,11 @@ let
 in
 {
   meta = {
+    name = "spegel";
+    warnings = {
+      discardUnpackedLayersUnset.description = "`cluster.containerd.discardUnpackedLayers` is unset, so Kix cannot tell whether containerd keeps the layers Spegel serves";
+      multiNodeUnset.description = "`cluster.capabilities.multiNode` is unset, so Kix cannot tell whether a Spegel pod finds a peer";
+    };
     version = release;
     description = "Spegel, a peer-to-peer OCI registry mirror that serves image layers from the nodes that already hold them";
     owner = "platform";
@@ -212,11 +217,13 @@ in
   warnings =
     { clusterConfig, ... }:
     lib.optional (clusterConfig.cluster.containerd.discardUnpackedLayers == null) {
+      rule = "discardUnpackedLayersUnset";
       clusterOption = "cluster.containerd.discardUnpackedLayers";
       message = "cluster.containerd.discardUnpackedLayers is not set, so Kix built Spegel without checking whether containerd keeps image layers after unpacking them. If containerd discards layers after unpacking, Spegel has nothing to serve to other nodes.";
       fix = "Verify that containerd sets discard_unpacked_layers = false on every node, then set cluster.containerd.discardUnpackedLayers = false in the cluster definition. If nodes discard layers after unpacking and you cannot change containerd, remove this Spegel instance and set cluster.containerd.discardUnpackedLayers = true.";
     }
     ++ lib.optional ((clusterConfig.cluster.capabilities.multiNode or null) == null) {
+      rule = "multiNodeUnset";
       clusterOption = "cluster.capabilities.multiNode";
       message = "cluster.capabilities.multiNode is not set, so Kix built Spegel without checking whether the cluster has multiple nodes. Each Spegel pod waits for a peer on another node before reporting ready, so on a single-node cluster the DaemonSet never becomes ready.";
       fix = "Set cluster.capabilities.multiNode = true in the cluster definition if the cluster has two or more nodes. On a single-node cluster, remove this Spegel instance and set cluster.capabilities.multiNode = false.";

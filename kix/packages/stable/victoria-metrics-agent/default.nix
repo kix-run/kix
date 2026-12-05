@@ -68,6 +68,8 @@ let
 in
 {
   meta = {
+    name = "victoria-metrics-agent";
+    warnings.scrapeIntervalDiffers.description = "`scrapeInterval` differs from the scrape interval of the VictoriaMetrics cluster";
     version = release;
     description = "VictoriaMetrics agent: a metrics scraper run through a VMAgent CR";
     owner = "platform";
@@ -89,7 +91,10 @@ in
         && (deps ? vmCluster)
         && config.scrapeInterval != deps.vmCluster.out.scrapeInterval
       )
-      "scrapeInterval ${config.scrapeInterval} differs from the cluster's ${deps.vmCluster.out.scrapeInterval}; -dedup.minScrapeInterval on vmselect/vmstorage is calibrated to the cluster value, so samples may double-count. Change both together.";
+      {
+        rule = "scrapeIntervalDiffers";
+        message = "scrapeInterval ${config.scrapeInterval} differs from the cluster's ${deps.vmCluster.out.scrapeInterval}; -dedup.minScrapeInterval on vmselect/vmstorage is calibrated to the cluster value, so samples may double-count. Change both together.";
+      };
 
   options = {
     image = kix.options.image {

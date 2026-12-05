@@ -226,6 +226,12 @@ let
 in
 {
   meta = {
+    name = "external-dns";
+    warnings = {
+      crdRegistryWithoutCrd.description = "`extraArgs` sets `--registry=crd`, and the package installs neither that CRD nor RBAC for it";
+      listenerSetsWithoutRbac.description = "`extraArgs` turns on ListenerSets, and the package grants no RBAC for them";
+      providerPortNotAllowed.description = "The provider uses a port that the egress network policy does not allow";
+    };
     version = release;
     description = "ExternalDNS, which publishes DNS records in an external provider for Services, Ingresses, and Gateway API routes";
     owner = "platform";
@@ -483,11 +489,18 @@ in
       ) config.extraArgs;
       port = providerPorts.${config.provider} or null;
     in
-    lib.optional crdRegistry "extraArgs set --registry=crd, which keeps ownership records in resources of the dnsrecords.externaldns.k8s.io CRD. The package neither installs that CRD nor grants RBAC for dnsrecords and dnsrecords/status. Install the CRD, and add the rules to the ClusterRole with partsOverlays."
-    ++ lib.optional listenerSets "extraArgs make external-dns use listenersets, which the package grants no RBAC for. Add the rules to the ClusterRole with partsOverlays."
-    ++
-      lib.optional (port != null && scope.networkPolicyEnforcer != null)
-        "egress policy allows only TCP 443 to the world; provider ${config.provider} uses port ${toString port}. Add a NetworkPolicy under namespaces.${ns}.networkPolicies.<name>.";
+    lib.optional crdRegistry {
+      rule = "crdRegistryWithoutCrd";
+      message = "extraArgs set --registry=crd, which keeps ownership records in resources of the dnsrecords.externaldns.k8s.io CRD. The package neither installs that CRD nor grants RBAC for dnsrecords and dnsrecords/status. Install the CRD, and add the rules to the ClusterRole with partsOverlays.";
+    }
+    ++ lib.optional listenerSets {
+      rule = "listenerSetsWithoutRbac";
+      message = "extraArgs make external-dns use listenersets, which the package grants no RBAC for. Add the rules to the ClusterRole with partsOverlays.";
+    }
+    ++ lib.optional (port != null && scope.networkPolicyEnforcer != null) {
+      rule = "providerPortNotAllowed";
+      message = "egress policy allows only TCP 443 to the world; provider ${config.provider} uses port ${toString port}. Add a NetworkPolicy under namespaces.${ns}.networkPolicies.<name>.";
+    };
 
   build = [
     (

@@ -986,7 +986,9 @@ rec {
   # Give each of the library's warnings the level the cluster's settings
   # set for it. `warnings` are records (`core/error.nix`), and `ownerOf`
   # returns the `meta.owner` of the package of an instance named
-  # "<namespace>/<name>", or null.
+  # "<namespace>/<name>", or null. `packageWarnings` maps each warning name
+  # the cluster's packages declare to its declaration, whose `level` is the
+  # warning's built-in level.
   #
   # Return `{ warnings; errors; findings; usedExceptions; }`. `warnings`
   # holds the records at `warning`. `errors` holds the records raised to
@@ -1000,6 +1002,7 @@ rec {
       settings,
       warnings,
       ownerOf ? (_: null),
+      packageWarnings ? { },
     }:
     let
       settle =
@@ -1011,7 +1014,7 @@ rec {
           resolved = resolve {
             inherit settings;
             ruleName = w.rule;
-            rule.severity = registry.entries.${w.rule}.level or "warning";
+            rule.severity = (registry.entries.${w.rule} or packageWarnings.${w.rule} or { }).level or "warning";
             target = {
               inherit namespace;
               owner = if ofInstance then ownerOf w.instance else null;
@@ -1068,13 +1071,23 @@ rec {
 
   # Return what is wrong with `scorecard.levels` and `scorecard.exceptions`,
   # as error records. `settings` is the cluster's `scorecard` option set.
+  # `packageWarnings` maps each warning name the cluster's packages declare
+  # to its declaration. The settings may use those names as they use the
+  # name of a library warning.
   settingProblems =
-    settings:
+    {
+      settings,
+      packageWarnings ? { },
+    }:
     let
       definitions = definitionsOf (settings.rules or { });
       guardNames = builtins.filter (n: registry.entries.${n}.class == "guard") registry.names;
-      known = builtins.attrNames definitions ++ libraryNames;
-      definitionOf = name: definitions.${name} or { severity = registry.entries.${name}.level; };
+      known = builtins.attrNames definitions ++ libraryNames ++ builtins.attrNames packageWarnings;
+      definitionOf =
+        name:
+        definitions.${name} or {
+          severity = (registry.entries.${name} or packageWarnings.${name}).level;
+        };
       lowers =
         level: name: levelRank.${level} < levelRank.${builtInLevel settings name (definitionOf name)};
       blank = reason: !builtins.isString reason || builtins.match "[[:space:]]*" reason != null;
@@ -1088,7 +1101,7 @@ rec {
           clusterOption = "scorecard.${option}";
           message = "In scorecard.${option}, ${quoted names} ${
             if builtins.length names == 1 then "matches" else "match"
-          } no rule in scorecard.rules or kix.rules and no library warning. Kix stopped the build.";
+          } no rule in scorecard.rules or kix.rules, no library warning, and no warning that a package in this cluster declares. Kix stopped the build.";
           fix =
             lib.concatMapStrings (n: "${n} ") (
               builtins.filter (n: n != null) (map (registry.suggest known) names)

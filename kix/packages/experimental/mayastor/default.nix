@@ -85,6 +85,12 @@ let
 in
 {
   meta = {
+    name = "mayastor";
+    warnings = {
+      poolNodeUnlabelled.description = "A disk pool is on a node whose labels in `cluster.nodes` do not match `ioEngine.nodeSelector`";
+      tooFewPoolNodes.description = "A storage class asks for more replicas than there are nodes with a disk pool";
+      noEncryptedPool.description = "A storage class asks for encryption and no disk pool is encrypted";
+    };
     version = release;
     description = "OpenEBS Mayastor: replicated NVMe-oF block storage from DiskPools on labelled nodes";
     owner = "platform";
@@ -253,6 +259,7 @@ in
           missing = lib.filterAttrs (k: v: (nodes.${pool.node}.labels.${k} or null) != v) ioEngineLabels;
         in
         lib.optional (nodes != null && nodes ? ${pool.node} && missing != { }) {
+          rule = "poolNodeUnlabelled";
           option = "diskPools.${poolName}.node";
           message = "diskPools.${poolName} uses node \"${pool.node}\", whose labels in cluster.nodes do not include ${
             lib.concatStringsSep ", " (lib.mapAttrsToList (k: v: "${k}=${v}") missing)
@@ -265,11 +272,14 @@ in
       lib.concatLists (
         lib.mapAttrsToList (
           cls: def:
-          lib.optional (lib.toInt def.parameters.repl > builtins.length poolNodes)
-            "storageClasses.${cls} asks for ${def.parameters.repl} replicas, but diskPools has pools on ${toString (builtins.length poolNodes)} node(s); each replica needs a pool on a different node, so its volumes cannot be created. This counts only pools this instance declares."
-          ++
-            lib.optional ((def.parameters.encrypted or "false") == "true" && encryptedPools == [ ])
-              "storageClasses.${cls} sets encrypted = \"true\", but no pool in diskPools is encrypted, so its volumes cannot be placed. This counts only pools this instance declares."
+          lib.optional (lib.toInt def.parameters.repl > builtins.length poolNodes) {
+            rule = "tooFewPoolNodes";
+            message = "storageClasses.${cls} asks for ${def.parameters.repl} replicas, but diskPools has pools on ${toString (builtins.length poolNodes)} node(s); each replica needs a pool on a different node, so its volumes cannot be created. This counts only pools this instance declares.";
+          }
+          ++ lib.optional ((def.parameters.encrypted or "false") == "true" && encryptedPools == [ ]) {
+            rule = "noEncryptedPool";
+            message = "storageClasses.${cls} sets encrypted = \"true\", but no pool in diskPools is encrypted, so its volumes cannot be placed. This counts only pools this instance declares.";
+          }
         ) config.storageClasses
       )
     );

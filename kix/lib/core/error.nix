@@ -34,9 +34,17 @@ let
 
   isPath = v: builtins.isString v && builtins.match ".*[[:space:]].*" v == null;
 
+  # Return whether `name` has the form of a warning name that a package
+  # declares, `package.<meta.name>.<shortName>`. The code that takes a
+  # warning from a package checks that the package declares the name
+  # (`core/package-warnings.nix`).
+  isPackageWarningName =
+    name: builtins.match "package\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?\\.[a-z][A-Za-z0-9]*" name != null;
+
   # Return why `value` is not a valid `field`, or null. This function owns
   # the form of every field. `id` is a change record id. `rule` is a name
-  # in the registry of findings (`rules/registry.nix`). `option` is a path
+  # in the registry of findings (`rules/registry.nix`), or the full name of
+  # a warning that a package declares. `option` is a path
   # in the instance's `config`, so it does not start with `config.`. A
   # dependency goes in `dependency`, and a package's `meta` is no setting of
   # the instance. `clusterOption` is a path in the cluster definition, and a
@@ -73,7 +81,7 @@ let
       "`${field}` has type `${builtins.typeOf value}`, expected a string."
     else if field == "id" && builtins.match "K[0-9]{4}" text == null then
       "`id` \"${text}\" is not a change ID. Write `K` followed by four digits, such as `\"K0001\"`."
-    else if field == "rule" && !(registry.entries ? ${text}) then
+    else if field == "rule" && !(registry.entries ? ${text}) && !(isPackageWarningName text) then
       "`rule` \"${text}\" is not a known finding name. ${
         lib.optionalString (
           registry.suggest registry.names text != null
@@ -332,7 +340,8 @@ rec {
   );
 
   # Return warning `w` as a record. `w` takes the fields `kix.fail` takes,
-  # and must set `rule` to the name of the warning, in the `library` group.
+  # and must set `rule` to the name of the warning: one in the `library`
+  # group, or the full name of a warning that a package declares.
   # `instance` is set unless `w` sets one, and may be null for a warning
   # about the whole cluster. A field in the wrong form stops evaluation with
   # the same error `kix.fail` gives for it.
@@ -358,7 +367,11 @@ rec {
           fix = "Set `rule` on the warning to a `library.*` name from \"Names of findings\" in the scorecard reference.";
         }
       )
-    else if checked.record ? rule && !(lib.hasPrefix "library." checked.record.rule) then
+    else if
+      checked.record ? rule
+      && !(lib.hasPrefix "library." checked.record.rule)
+      && !(isPackageWarningName checked.record.rule)
+    then
       fail (
         e
         // {
