@@ -123,7 +123,7 @@ kix.buildCluster {
       # it without a flag day. A cluster that deploys something you care
       # about promotes it, which is the same move a lab1-style flavor makes
       # with noLatestTag.
-      scorecard.ruleOverrides.byNamespace."*"."security.noUnresolvedPlaceholder".severity = "error";
+      scorecard.levels."security.noUnresolvedPlaceholder" = "error";
 
       namespaces.kix-pins = { };
 

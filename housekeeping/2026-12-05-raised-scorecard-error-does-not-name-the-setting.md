@@ -1,0 +1,3 @@
+# 2026-12-05 · `kix/lib/scorecard.nix` · A finding that a cluster setting raised to `error` fails the build without naming the setting.
+
+`scorecardToWarnings` prints `[scorecard:reliability.hasProbes] hello/app/app: container 'app' has no livenessProbe` for every finding at `error`. The text is the same whether the rule is built in at `error`, `scorecard.levels` raised it, or an entry of `scorecard.exceptions` did. A reader of a failed build has to search the cluster definition for the rule's name to learn which line made it fail. The finding carries `defaultSeverity`, and the error does not use it.

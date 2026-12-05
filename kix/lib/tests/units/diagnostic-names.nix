@@ -251,9 +251,10 @@ in
       registry.suggest registry.names "reliability.hasProbe"
       == "Did you mean `reliability.hasProbes` instead of `reliability.hasProbe`?"
     && registry.suggest registry.names "nothing-like-a-rule" == null
+    && registry.suggest [ "reliability.hasProbes" ] "dependencies.optionalInOtherNamespace" == null
     &&
-      registry.suggest [ "reliability.hasProbes" ] "dependencies.optionalInOtherNamespace"
-      == "`dependencies.optionalInOtherNamespace` is now the library warning `library.optionalDependencyInOtherNamespace`, which cannot be overridden here; remove this override.";
+      registry.suggest registry.names "dependencies.optionalInOtherNamespace"
+      == "`dependencies.optionalInOtherNamespace` is now `library.optionalDependencyInOtherNamespace`.";
 
   # A package's warning that sets no `rule`, whether a string, a record, or
   # a record with `rule = null`, takes `library.packageWarning`. One that

@@ -121,13 +121,13 @@ let
   # cluster whose cap lets an error through raises the error, so findings
   # are read at the `warning` cap and failure is checked at `error`.
   mkAdminCluster =
-    maxSeverity: unsafe:
+    maxDefaultLevel: unsafe:
     mkCluster [
       baseInstances
       {
         scorecard = {
           enable = true;
-          inherit maxSeverity;
+          inherit maxDefaultLevel;
           rules = {
             security = { inherit (rules.security) noClusterAdmin; };
             architecture = { inherit (rules.architecture) noUnsafeGrants; };

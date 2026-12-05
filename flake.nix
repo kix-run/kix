@@ -27,7 +27,7 @@
         # A finding from an error-severity scorecard rule fails the build in
         # this repository. Every cluster otherwise runs the shipped default
         # rule set.
-        clusterModules = [ { scorecard.maxSeverity = "error"; } ];
+        clusterModules = [ { scorecard.maxDefaultLevel = "error"; } ];
 
         # Every cluster the repository builds, keyed by the name commands
         # take: `kix build <key>`, `kix check <key>`, `kix deploy <key>`.

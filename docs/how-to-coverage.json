@@ -941,7 +941,7 @@
       "page": "policy-ci-and-compliance/disable-scorecard-rules",
       "scenario": "policy",
       "status": "implemented",
-      "unverifiedNixBlocks": 1
+      "unverifiedNixBlocks": 2
     },
     {
       "page": "policy-ci-and-compliance/fail-the-build-on-scorecard-findings",
@@ -983,7 +983,7 @@
       "page": "policy-ci-and-compliance/override-scorecard-severity",
       "scenario": "policy",
       "status": "implemented",
-      "unverifiedNixBlocks": 4
+      "unverifiedNixBlocks": 5
     },
     {
       "page": "policy-ci-and-compliance/run-kix-check-sarif-in-ci",

@@ -16,7 +16,7 @@ This page is maintained alongside `kix/lib/eval/validate.nix`. The test suites i
 
 ## Checks
 
-Each check has a `validation.*` name. When a check fails, Kix prints that name before the error message and includes it in the `rule` field of `kix check -o json`. Because these checks always fail the build, `scorecard.ruleOverrides` does not accept `validation.*` names.
+Each check has a `validation.*` name. When a check fails, Kix prints that name before the error message and includes it in the `rule` field of `kix check -o json`. Because these checks always fail the build, `scorecard.levels` and `scorecard.exceptions` reject `validation.*` names.
 
 | # | Name | Check | Skips |
 | --- | --- | --- | --- |
