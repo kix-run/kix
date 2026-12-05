@@ -183,7 +183,7 @@ in
         in
         builtins.seq (refuseOwnArguments builder placementFixes args) (
           builtins.seq (checkNoHoldsData args) (
-            builtins.seq (builtins.deepSeq accepted (validators.checkResourceName args)) (
+            builtins.seq (builtins.deepSeq accepted (validators.checkResourceName { } args)) (
               builtins.seq (validators.checkRawPvc args) (
                 builtins.seq loadBalancerWarnings (
                   builtins.seq metricsApiWarnings (
@@ -270,7 +270,7 @@ in
         in
         builtins.seq (refuseOwnArguments builder clusterPlacementFixes args) (
           builtins.seq (checkNoHoldsData args) (
-            builtins.seq (builtins.deepSeq accepted (validators.checkResourceName args)) (
+            builtins.seq (builtins.deepSeq accepted (validators.checkResourceName { id = "K5984"; } args)) (
               k8s.mkResourceFor {
                 inherit builder;
                 instance = builtBy;
