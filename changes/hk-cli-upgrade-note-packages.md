@@ -1,4 +1,4 @@
 +++
 kind = "changed"
 +++
-`kix upgrade` no longer prints every package a release note names when the list is long. When a note names more than five packages, Kix lists the ones your clusters use and says how many more there are. The build-failure notes also no longer repeat the version that their heading already gives.
+When a release note applies to more than five packages, `kix upgrade` no longer prints every package name. It lists up to five packages your clusters use and counts the rest, such as `harbor, valkey, and 64 more`. If your clusters use none of them, or you pass `--dry-run`, it prints only the package count, such as `66 packages`. When a build fails during `kix upgrade` and all required config changes come from one release, notes without package names no longer repeat the version from the heading.
