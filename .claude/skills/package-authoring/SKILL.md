@@ -102,7 +102,10 @@ rewrites the later ones.
   otherwise (C24). Check what the operator's delete handler removes, and use `true` if you cannot tell.
   When the resource spec determines whether data is lost (such as a `deletionPolicy`), set `holdsData`
   to a function `cr: bool`. A stateful package fails to build if it renders a custom resource with
-  `scope.mkResource` instead of `scope.mkCR`. When a workload reconciles the kind,
+  `scope.mkResource` instead of `scope.mkCR`. For the custom kinds a Helm chart ships or renders, give the
+  same answers in `kinds.<Kind>` on `scope.helm.importChart`. When the operator or its webhook refuses
+  to change a field after creation, list it in `replaceOnChange` so a deploy replaces the object (C28).
+  When a workload reconciles the kind,
   set `controller` on the declaration to that workload, usually
   `self.operator` (C27). Kix then creates custom resources after the operator,
   deletes them before the operator, and names the operator if a delete gets

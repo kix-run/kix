@@ -28,12 +28,15 @@
 # deletes the runner sets before the controller and waits for them, but it
 # does not order the credentials Secret.
 #
-# Changing `release` to another minor version: the new controller deletes
-# every AutoscalingRunnerSet that still carries the old version label, and
-# the same deploy applies the relabelled one. When the deletion runs last,
-# the runner set is gone after a successful deploy. Run
-# `kix deploy --reconcile` after that deploy to re-create the runner sets
-# and the finalizers on their supporting objects.
+# Changing `release`: the new controller deletes every AutoscalingRunnerSet
+# that still carries another major.minor in its version label. The runner
+# set kind declares that label in `replaceOnChange`, so the deploy deletes
+# each runner set and creates it again with the new label, after the new
+# controller is ready. A deploy before the runner set's revision recorded
+# the label applies the new label in place instead, and the controller may
+# delete the runner set after that apply. Run `kix deploy --reconcile` after
+# such a deploy, and after any release change, to put back the finalizers
+# the controller removes from the supporting objects.
 #
 # Upgrades: 0.15.1 takes over what 0.14.2 left behind: the CRDs keep the
 # v1alpha1 version, and the controller reconciles existing runner sets.
@@ -468,6 +471,17 @@ in
             spec = vendored "autoscalingrunnersets";
             controller = self.deployment;
             holdsData = false;
+            # The controller deletes a runner set whose version label names
+            # another major.minor than its own. A deploy that changes the
+            # label replaces the runner set instead, after the new controller
+            # is ready. A patch release replaces it too.
+            replaceOnChange = [
+              [
+                "metadata"
+                "labels"
+                "app.kubernetes.io/version"
+              ]
+            ];
             readiness = {
               path = "/status/phase";
               equals = "Running";

@@ -31,7 +31,7 @@ impl Replacement {
     /// replacement under the same name.
     fn same_name_fate(&self) -> String {
         format!(
-            "{} will be deleted and recreated because Kubernetes cannot change {} in place. Replacing it deletes its stored data, and Kix does not back up or copy data.",
+            "{} will be deleted and recreated because {} cannot change in place. Replacing it deletes its stored data, and Kix does not back up or copy data.",
             self.source,
             self.replaced.join(", ")
         )
@@ -346,7 +346,7 @@ mod tests {
 
     #[test]
     fn a_same_name_replacement_says_the_data_is_deleted() {
-        let fate = "PersistentVolumeClaim/pgdata@data will be deleted and recreated because Kubernetes cannot change spec.storageClassName in place. Replacing it deletes its stored data, and Kix does not back up or copy data.";
+        let fate = "PersistentVolumeClaim/pgdata@data will be deleted and recreated because spec.storageClassName cannot change in place. Replacing it deletes its stored data, and Kix does not back up or copy data.";
         let stopped = stop("prod", &[same_name()], SourceFate::Kept, Command::Deploy);
         assert!(
             stopped.starts_with("Deploy of 'prod' stopped: 1 stateful workload replacement(s) require `--accept-migrations`.\nNothing was applied to the cluster.\n"),

@@ -687,6 +687,11 @@ in
           # Deleting a DataVolume deletes the PersistentVolumeClaim it made, which
           # is the disk.
           holdsData = true;
+          # CDI's admission webhook refuses any change to a DataVolume's
+          # spec. A deploy that changes it deletes the DataVolume, and its
+          # disk, and creates it again. That stops until the deploy is run
+          # with `--accept-migrations`.
+          replaceOnChange = [ "spec" ];
           version = "v1beta1";
           installedBy = self.cdiCR;
         };

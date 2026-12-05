@@ -328,6 +328,9 @@ empty lists like `matchExpressions: []`, empty maps, or `clusterIP: ""` on a
 | `PriorityClass` | `value`, `preemptionPolicy` | None |
 | `StorageClass` | `provisioner`, `parameters`, `reclaimPolicy`, `volumeBindingMode` | None |
 | `PersistentVolumeClaim` | `spec.accessModes`, `spec.selector`, `spec.volumeMode`; plus `spec.storageClassName`, `spec.volumeName`, `spec.dataSource`, and `spec.dataSourceRef` when set in both the deployed manifest and the new build (Kubernetes fills these in when omitted) | Deletes the claim and its stored data |
+| `VolumeSnapshot` (`snapshot.storage.k8s.io`) | `spec.source` | Deletes the snapshot and its data |
+| `VolumeSnapshotContent` (`snapshot.storage.k8s.io`) | `spec.source` | Deletes the snapshot data when `spec.deletionPolicy` is `Delete` |
+| Custom resource | The fields its kind lists in [`replaceOnChange`](/docs/reference/secrets-crds-and-rbac/#replace-an-object-when-a-field-changes-replaceonchange) | Deletes the objects it owns, and its stored data when its kind sets `holdsData = true` |
 
 In `kix plan` (including `--read-only` and `--offline`), live or snapshot
 `kix diff`, and the deploy preview, each replaced object gets a `↻` line naming
