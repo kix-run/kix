@@ -53,7 +53,7 @@
 #
 # TLS: with `out.tls = true` on the server, the DbInstance sets
 # `endpoint.sslConnection` to enabled with skip-verify, because DB Operator
-# 2.47 takes no CA for a server and checks a certificate only against the
+# 2.48 takes no CA for a server and checks a certificate only against the
 # system roots of its image. `extraSpec.endpoint.sslConnection` replaces it.
 #
 # Network policy: the operator's controller dials the server. For a server
@@ -116,10 +116,6 @@
 # ready, and the deploy that applies it waits until it times out. An import
 # of a server outside the cluster that leaves out `out.external = true`
 # gets no egress, so under default deny its DbInstance never becomes ready.
-# DB Operator 2.47 connects for its Database steps without TLS, whatever
-# `endpoint.sslConnection` says, so on a server that refuses connections
-# without TLS (common on managed PostgreSQL) the DbInstance becomes ready
-# and every Database on it then fails.
 
 {
   scope,

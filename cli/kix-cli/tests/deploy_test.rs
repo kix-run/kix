@@ -31,8 +31,7 @@ fn kix() -> Command {
 #[test]
 fn deploy_dry_run_shows_plan() {
     let cache = common::tempdir();
-    kix()
-        .env("XDG_CACHE_HOME", cache.path())
+    common::own_cache(&mut kix(), cache.path())
         .args(["deploy", "cli-fixture", "--dry-run", "--yes", "--offline"])
         .assert()
         .code(2)
@@ -61,8 +60,7 @@ fn plan_save_writes_the_plan_file() {
     let dir = common::tempdir();
     let path = dir.path().join("plan.kixplan");
     let cache = common::tempdir();
-    kix()
-        .env("XDG_CACHE_HOME", cache.path())
+    common::own_cache(&mut kix(), cache.path())
         .args(["plan", "cli-fixture", "--offline", "--out"])
         .arg(&path)
         .assert()
@@ -140,8 +138,7 @@ fn deploy_plan_refuses_json_and_a_changed_plan_file() {
 
     let saved = dir.path().join("plan.kixplan");
     let cache = common::tempdir();
-    kix()
-        .env("XDG_CACHE_HOME", cache.path())
+    common::own_cache(&mut kix(), cache.path())
         .args(["plan", "cli-fixture", "--offline", "--out"])
         .arg(&saved)
         .assert()
@@ -182,8 +179,7 @@ fn deploy_reads_the_cache_under_the_cluster_name_not_the_attribute() {
     )
     .unwrap();
 
-    kix()
-        .env("XDG_CACHE_HOME", cache.path())
+    common::own_cache(&mut kix(), cache.path())
         .args(["deploy", "cli-fixture", "--dry-run", "--yes", "--offline"])
         .assert()
         .success()
@@ -199,8 +195,7 @@ fn deploy_reads_the_cache_under_the_cluster_name_not_the_attribute() {
 #[test]
 fn the_json_deploy_log_has_stdout_to_itself() {
     let cache = common::tempdir();
-    let out = kix()
-        .env("XDG_CACHE_HOME", cache.path())
+    let out = common::own_cache(&mut kix(), cache.path())
         .args([
             "deploy",
             "cli-fixture",
@@ -253,8 +248,7 @@ fn deploy_dry_run_refuses_json_in_its_own_name() {
 #[test]
 fn plan_markdown_lists_library_warnings() {
     let cache = common::tempdir();
-    kix()
-        .env("XDG_CACHE_HOME", cache.path())
+    common::own_cache(&mut kix(), cache.path())
         .args(["plan", "cli-fixture", "--offline", "-o", "markdown"])
         .assert()
         .code(2)

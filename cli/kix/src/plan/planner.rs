@@ -182,6 +182,10 @@ pub struct CheckedPlan {
     /// Failed records whose leftovers the plan folded in. Superseded when
     /// the run finalizes.
     consumed_failed: Vec<String>,
+    /// Whether the cluster's current record already names this build, so a
+    /// run that changes no object has no record to write. A plan made with
+    /// `--only` never makes its record current, so it counts as named.
+    record_current: bool,
     /// The Kix cluster the check found its records and shared orphans by.
     /// The run finalizes its record and prunes under it.
     cluster: String,
@@ -229,6 +233,11 @@ pub enum Work {
     /// It writes and prunes nothing, but it reports Jobs whose last run
     /// failed, or reads Jobs the plan could not read.
     JobsOnly,
+    /// It changes no object, but the cluster's current record does not name
+    /// this build, so the run makes this build's record current. The objects
+    /// on the cluster already match the build, as after a failed deploy that
+    /// applied everything.
+    RecordOnly,
     /// It writes or prunes.
     Changes,
 }
@@ -552,8 +561,10 @@ impl CheckedPlan {
             return Work::Changes;
         }
         match last_runs {
-            LastRuns::Read { failed } if failed.is_empty() => Work::Nothing,
-            _ => Work::JobsOnly,
+            LastRuns::Read { failed } if !failed.is_empty() => Work::JobsOnly,
+            LastRuns::Unreadable => Work::JobsOnly,
+            LastRuns::Read { .. } if !self.record_current => Work::RecordOnly,
+            LastRuns::Read { .. } => Work::Nothing,
         }
     }
 
@@ -561,14 +572,16 @@ impl CheckedPlan {
     /// last runs found. A run that finalizes supersedes the failed records
     /// the plan folded in. When there is nothing to do, no run starts, so
     /// this supersedes them through `client` itself. A record it cannot
-    /// supersede is logged and folded in again by the next deploy.
+    /// supersede is logged and folded in again by the next deploy. Nothing
+    /// to do means the current record already names this build, so the
+    /// cluster keeps one current record that matches its objects.
     pub async fn start(&self, client: &Client, last_runs: &LastRuns) -> Start {
         match self.work(last_runs) {
             Work::Nothing => Start::Nothing {
                 superseded: supersede(client, &self.consumed_failed).await,
                 unchanged: self.plan.nodes().len(),
             },
-            Work::JobsOnly | Work::Changes => Start::Run,
+            Work::JobsOnly | Work::RecordOnly | Work::Changes => Start::Run,
         }
     }
 
@@ -1692,6 +1705,9 @@ impl<'a> Planner<'a> {
 
         pkg_diff.replaces =
             super::document::Replaced::of_changes(plan.nodes().iter().map(|n| &n.action));
+        let record_current = partial
+            || activation_name.is_none()
+            || baseline.active().map(|a| &a.name) == activation_name.as_ref();
         Ok(CheckedPlan {
             flags: self.flags.clone(),
             build_hashes: crate::cluster::revision::convert::BuildHashes::of(new_manifests),
@@ -1706,6 +1722,7 @@ impl<'a> Planner<'a> {
             activation_identity_hash,
             record: record.cloned(),
             consumed_failed,
+            record_current,
             cluster: cluster.to_string(),
             prior,
             revisions,
@@ -2355,11 +2372,26 @@ mod tests {
 
     /// Plan a redeploy of the `kix-enterprise-test` build over itself, with
     /// the failed record `rec-failed` folded in.
-    fn unchanged_plan() -> CheckedPlan {
+    /// Return a plan that changes no object, of a build whose record
+    /// `current` names as the cluster's current record, with the failed
+    /// record `rec-failed` folded in.
+    fn plan_over(current: Option<&str>) -> CheckedPlan {
         let build = crate::plan::fixtures::kix_enterprise_test();
         let mut baseline = crate::plan::fixtures::deployed(Some(&build));
         baseline.failed.consumed = vec!["rec-failed".to_string()];
+        baseline.active = current.map(|name| crate::cluster::activation::Record {
+            name: name.to_string(),
+            ..Default::default()
+        });
         crate::plan::fixtures::plan(&baseline, &build, crate::plan::fixtures::flags(&[])).unwrap()
+    }
+
+    /// Return a plan that changes no object, of the build the cluster's
+    /// current record names.
+    fn unchanged_plan() -> CheckedPlan {
+        let build = crate::plan::fixtures::kix_enterprise_test();
+        let name = record_name(&crate::plan::fixtures::stamp(&build).0).unwrap();
+        plan_over(Some(&name))
     }
 
     /// After a stopped deploy, the dry run finds that the live object differs
@@ -2536,6 +2568,27 @@ mod tests {
             }
         );
         assert_eq!(phase(&client, "rec-failed").await, PHASE_SUPERSEDED);
+    }
+
+    /// A plan that changes no object still starts a run when the cluster's
+    /// current record names another build, or when there is none, as after
+    /// a failed first deploy that applied every object. The run's finalize
+    /// makes this build's record current and supersedes the failed records,
+    /// so `start` leaves them alone.
+    #[tokio::test]
+    async fn nothing_to_change_under_another_record_makes_this_record_current() {
+        let read = LastRuns::Read { failed: vec![] };
+        for current in [None, Some("rec-other")] {
+            let checked = plan_over(current);
+            assert_eq!(checked.work(&read), Work::RecordOnly, "{current:?}");
+            let api = FakeApi::new([failed_record("rec-failed")]);
+            let client = api.client();
+            assert_eq!(checked.start(&client, &read).await, Start::Run);
+            assert_eq!(
+                phase(&client, "rec-failed").await,
+                crate::manifest::lifecycle::PHASE_FAILED
+            );
+        }
     }
 
     /// A Job whose last run failed, or a Job Kix could not read, gives the

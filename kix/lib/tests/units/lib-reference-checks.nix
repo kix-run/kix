@@ -1431,6 +1431,50 @@ in
     ];
   };
 
+  # A ceded path may start with a dot, as the deploy reads it.
+  lib-reference-checks-key-ceded-data-leading-dot = expectClean {
+    ms = [
+      (mf "ConfigMap" "a" "cm" {
+        metadata.annotations.${kixKeys.cedeFields} = ".data.x";
+        data.x = "1";
+      })
+      (podDeployment "app" {
+        container.env = [
+          {
+            name = "Y";
+            valueFrom.configMapKeyRef = {
+              name = "cm";
+              key = "y";
+            };
+          }
+        ];
+      })
+    ];
+  };
+
+  # A ceded field whose name only starts with `data` cedes no data.
+  lib-reference-checks-key-ceded-data-prefix-only =
+    expectFailures [ "namedKeyExists" ] [ "reads key 'y' of ConfigMap 'cm'" ]
+      {
+        ms = [
+          (mf "ConfigMap" "a" "cm" {
+            metadata.annotations.${kixKeys.cedeFields} = "dataset";
+            data.x = "1";
+          })
+          (podDeployment "app" {
+            container.env = [
+              {
+                name = "Y";
+                valueFrom.configMapKeyRef = {
+                  name = "cm";
+                  key = "y";
+                };
+              }
+            ];
+          })
+        ];
+      };
+
   # The ingress-nginx admission shape: a Deployment mounts a Secret a Job
   # creates, named through kix.untrackedRef { by = self.job; }, whole and by
   # item. No Secret is in the build, and the build passes.

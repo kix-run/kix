@@ -108,9 +108,7 @@
 #
 # DB Operator creates an extension at the server's default version. Kix
 # does not see the Secret's content, so a changed password does not
-# restart the consumer's pods. DB Operator 2.47 connects to the database
-# for its own steps without TLS, whatever the DbInstance says, so a server
-# that refuses connections without TLS fails them.
+# restart the consumer's pods.
 
 {
   scope,

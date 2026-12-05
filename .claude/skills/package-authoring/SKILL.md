@@ -624,11 +624,11 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | Facade resources in the server's namespace named with the consumer's namespace | clickhouse-database:351 (`serverSideName`) |
 | Job whose inputs can change: fixed name with no content hash, `scope.mkJob` (sets `kix.run/rerun` automatically), and `checksum/*` only for resources reached over the network or the Kubernetes API | stackgres-database:448-463; clickhouse-database:500-517, 571 |
 | Privileges injected into a facade, with the upstream file for each, and asserted on `out` | plausible:193-216, 241-288 |
-| Migrations in an init container sharing the server's env and mounts (`kix.withMountsOn [ "migrate" "plausible" ]`) | plausible:681-686, 759; optional init container sharing only a mount, vaultwarden:227, 356 |
+| Migrations in an init container sharing the server's env and mounts (`kix.withMountsOn [ "migrate" "plausible" ]`) | plausible:685-690, 759; optional init container sharing only a mount, vaultwarden:227, 356 |
 | One volume written by an init container and read by the main containers (two mount records, one `readOnly`) | n8n:532-543, 712-713 |
-| Literal credentials refused in `env` | plausible:362-386 |
+| Literal credentials refused in `env` | plausible:363-386 |
 | Config-derived egress (a port read from config) through `kix.operandPolicy`, setting `operandOf` to the resource that creates the pods (or `null` when a pod template in the build matches `selector`) | cnpg-cluster:476-492, 761-779 |
-| A step after the migrations on one replica of a dependency: an init container running a sibling script from a ConfigMap, with a checksum annotation | plausible:581-634, 670-671, 760-772; `plausible/replicate.py` |
+| A step after the migrations on one replica of a dependency: an init container running a sibling script from a ConfigMap, with a checksum annotation | plausible:581-634, 670-671, 710, 763-772; `plausible/replicate.py` |
 | One alias, two implementations, a contract file | `kix/contracts/experimental/clickhouse.nix`; clickhouse:115, clickhouse-cluster:98 |
 | Renamed dependency with `renamedFrom` | immich:209-212; `kix/contracts/stable/redis.nix` (`helpers.renamedFrom`) |
 | Credentials dependency accepting either a Secret or a cloud identity (`kix.cloudIdentity.use` and `credentials.bind`) | external-dns:176-183, 647-654; `providers.nix` (`cloud`) |
@@ -817,6 +817,15 @@ deploy is the slowest and most informative step.
    cross-namespace `untrackedRef`, a config-kind readiness condition, a
    missing grant, a runtime OOM-killed by its own `nofile` sizing. Fix real
    bugs in the package.
+
+   If what you are testing depends on k3s (such as ServiceLB or another
+   component k3s bundles), deploy on k3s too. Add
+   `clusters/test-<key>.k3s.json`, run `scripts/k3s-for-test.sh <key>`, and
+   run the deploy command it prints. Like `kind-for-test.sh`, the script
+   creates a k3s cluster in Docker with k3d, and its header lists the JSON
+   fields (such as `k3sArgs` for k3s server flags). See
+   `clusters/test-k3s-cilium.nix` for the Cilium values that k3s in Docker
+   needs, and `scripts/k3s-cilium.sh` for a complete test script.
 
    While the deploy waits out a CrashLoopBackOff, read the failing
    container's logs (`kubectl logs <pod> -c <init container> --previous`)

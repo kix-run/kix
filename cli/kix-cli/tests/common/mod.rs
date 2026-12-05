@@ -54,6 +54,32 @@ fn make_writable(dir: &Path) {
     }
 }
 
+/// Give `cmd` the Kix cache directory `dir` of its own, so it finds no build
+/// that an earlier deploy cached on this machine.
+///
+/// Kix's local store and Nix's own cache stay the machine's, as a command
+/// without this finds them. Both hold content-addressed files that parallel
+/// processes share safely. A store and a Nix cache made empty for each test
+/// would download every flake input from GitHub again, about 64 MB per
+/// command, so the test would depend on the network.
+pub fn own_cache<'a>(cmd: &'a mut assert_cmd::Command, dir: &Path) -> &'a mut assert_cmd::Command {
+    cmd.env("KIX_STORE_ROOT", kix::eval::store::bundled_store_root())
+        .env("NIX_CACHE_HOME", nix_cache_home())
+        .env("XDG_CACHE_HOME", dir)
+}
+
+/// Return the cache directory Nix uses with this process's environment.
+fn nix_cache_home() -> std::path::PathBuf {
+    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
+    if let Some(dir) = var("NIX_CACHE_HOME") {
+        return dir.into();
+    }
+    match var("XDG_CACHE_HOME") {
+        Some(dir) => std::path::PathBuf::from(dir).join("nix"),
+        None => std::path::PathBuf::from(var("HOME").expect("HOME is set")).join(".cache/nix"),
+    }
+}
+
 /// Write `contents` to `path` as an executable file.
 ///
 /// Linux refuses to run a file that a process holds open for writing

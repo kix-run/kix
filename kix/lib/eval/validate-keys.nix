@@ -16,10 +16,22 @@ let
   inherit (util) splitList;
   nsOf = util.namespaceOf;
 
+  # Return whether the resource cedes a path under `data`, `binaryData`, or
+  # `stringData`. A path may start with a dot (`.data.token`), as the deploy's
+  # reading of `kix.run/cede-fields` allows.
   cedesData =
     r:
     builtins.any (
-      p: lib.hasPrefix "data" p || lib.hasPrefix "binaryData" p || lib.hasPrefix "stringData" p
+      p:
+      let
+        first = builtins.match "[.]?([^.[]+).*" p;
+      in
+      first != null
+      && builtins.elem (builtins.head first) [
+        "data"
+        "binaryData"
+        "stringData"
+      ]
     ) (map lib.trim (util.splitOutsideBrackets (r.metadata.annotations.${kixKeys.cedeFields} or "")));
 in
 {

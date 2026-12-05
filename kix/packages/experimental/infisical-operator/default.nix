@@ -146,11 +146,9 @@
 }:
 let
   # The upstream release: meta.version, the default image.tag, the CRD tag
-  # in crds/sources.txt (checked below), and the RBAC rules in the build.
+  # in crds/sources.txt (the test infisical-operator-sources-match-release
+  # checks it), and the RBAC rules in the build.
   release = "v0.11.20";
-  sourceUrls = builtins.filter (l: l != "" && !lib.hasPrefix "#" l) (
-    lib.splitString "\n" (builtins.readFile ./crds/sources.txt)
-  );
 
   name = scope.instanceName;
   ns = scope.namespaceName;
@@ -256,10 +254,6 @@ in
         reason = "the CRDs and RBAC in kix/packages/experimental/infisical-operator are from ${release}";
         fix = "To update this package to another version, change release in default.nix and the tag in crds/sources.txt, run uv run scripts/vendor-crds.py infisical-operator, and compare the manager ClusterRole against config/rbac/role.yaml at the new tag.";
       })
-      {
-        assertion = sourceUrls != [ ] && lib.all (lib.hasInfix "/${release}/") sourceUrls;
-        message = "kix/packages/experimental/infisical-operator/crds/sources.txt fetches CRDs from a tag other than ${release}, the package's release. Set the tag in every URL to ${release} and run uv run scripts/vendor-crds.py infisical-operator.";
-      }
     ];
 
   options = {

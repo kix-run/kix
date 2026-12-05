@@ -1,3 +1,5 @@
 # 2026-10-03 · `kix/packages/openbao` · Pod 0 on an empty volume initializes a second cluster when no peer answers within five seconds.
 
 `start.sh` loads the self-initialization stanza on pod 0 unless a peer reports itself initialized. If pod 0's volume is lost while pods 1 and 2 are down or slow to answer, pod 0 initializes a new, empty cluster, and the Service then routes clients to two clusters with different data. Recovery is by hand: delete pod 0's claim and let it join. A check against the Raft peers recorded on the other pods' volumes, or refusing to self-initialize once the StatefulSet has ever run more than one pod, would close it.
+
+Confirmed on kind, 2026-12-05, on `openbao-ha` in `test-openbao`: the three pods shared cluster ID `265ec009-...`. I scaled the StatefulSet to 1, deleted `data-openbao-ha-0` and pod 0, and the new pod 0 initialized cluster `922943fa-...` alone. After scaling back to 3, pod 0 kept the new ID, pods 1 and 2 kept the old one, and all three pods reported ready.

@@ -418,6 +418,60 @@ in
       bare
     ]);
 
+  # With `previous`, an error that only the raised needs cause carries the
+  # record id, and an error the old needs already cause does not.
+  envoy-gateway-gateway-api-previous-needs-carry-id =
+    let
+      provider = (mkCluster [ (importApi { }) ]).instances.gatewayapi.platform-gateway-api;
+      idsOf =
+        args:
+        map (e: e.id or null) (
+          contract.helpers.errorsFor (
+            {
+              gatewayApi = provider;
+              previous = {
+                id = "K0000";
+                kinds = [ "Gateway" ];
+                minVersion = "1.6";
+              };
+            }
+            // args
+          )
+        );
+      got = {
+        served = idsOf {
+          kinds = [ "Gateway" ];
+          minVersion = "1.6";
+        };
+        newVersion = idsOf {
+          kinds = [ "Gateway" ];
+          minVersion = "1.7";
+        };
+        newKind = idsOf {
+          kinds = [
+            "Gateway"
+            "GRPCRoute"
+          ];
+          minVersion = "1.6";
+        };
+        oldKindMissing = idsOf {
+          kinds = [ "GRPCRoute" ];
+          minVersion = "1.6";
+          previous = {
+            id = "K0000";
+            kinds = [ "GRPCRoute" ];
+          };
+        };
+      };
+    in
+    got == {
+      served = [ ];
+      newVersion = [ "K0000" ];
+      newKind = [ "K0000" ];
+      oldKindMissing = [ null ];
+    }
+    || throw "gatewayApi previous ids: ${builtins.toJSON got}";
+
   # The options of the package that also named a controller installed
   # outside Kix fail with the change record's id.
   envoy-gateway-removed-options-refused =

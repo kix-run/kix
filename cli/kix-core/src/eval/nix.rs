@@ -4,11 +4,12 @@
 //! [`NixCommandError`] that records the command line, exit status, and stderr.
 //! [`super::cli_backend`] also runs its `nix eval` calls through [`output`].
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
+use std::sync::Mutex;
 
 use super::error::KixEvalError;
 use super::store_graph::store_name;
@@ -537,7 +538,11 @@ pub(crate) fn clusters_attr() -> &'static str {
     }
 }
 
-/// Check, once per run, that the project's Kix library read the same
+/// The key of a project in this run's caches: its path and the input
+/// overrides it is evaluated with.
+type ProjectKey = (PathBuf, Vec<(String, String)>);
+
+/// Check, once per project in a run, that the project's Kix library read the same
 /// builder from `kix.toml` as Kix did ([`crate::project::check_agreement`]),
 /// and, unless the project uses a development library, that the library is
 /// the running Kix ([`crate::version::policy::check_library`]). Return the
@@ -546,8 +551,9 @@ fn check_library(
     flake_path: &Path,
     input_overrides: &[(String, String)],
 ) -> Result<LibraryVersion, KixEvalError> {
-    static CHECKED: std::sync::OnceLock<LibraryVersion> = std::sync::OnceLock::new();
-    if let Some(library) = CHECKED.get() {
+    static CHECKED: Mutex<BTreeMap<ProjectKey, LibraryVersion>> = Mutex::new(BTreeMap::new());
+    let key = (flake_path.to_path_buf(), input_overrides.to_vec());
+    if let Some(library) = lock(&CHECKED).get(&key) {
         return Ok(library.clone());
     }
     let Some(origin) = runtime::builder_source() else {
@@ -573,7 +579,16 @@ fn check_library(
         crate::version::policy::check_library(crate::version::running(), &pinned, library)
             .map_err(KixEvalError::LibraryMismatch)?;
     }
-    Ok(CHECKED.get_or_init(|| library).clone())
+    lock(&CHECKED).insert(key, library.clone());
+    Ok(library)
+}
+
+/// Lock `cache`. A panic while it was held leaves a cache that is still
+/// whole, so a poisoned lock is used as it is.
+fn lock<T>(cache: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// What the project's Kix library publishes about itself.
@@ -609,9 +624,9 @@ pub(crate) fn library_version(
     library_facts(flake_path, input_overrides).map(|facts| facts.library_version())
 }
 
-/// The project root the Kix library published in this run, once
-/// [`library_facts`] has read it.
-static PROJECT_ROOT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+/// The project root the Kix library published for each project path in this
+/// run, once [`library_facts`] has read it.
+static PROJECT_ROOTS: Mutex<BTreeMap<PathBuf, String>> = Mutex::new(BTreeMap::new());
 
 /// Return the paths under which a stack frame is in the project: the
 /// project at `flake_path`, as given and with links resolved, and the copy
@@ -622,7 +637,7 @@ fn project_roots(flake_path: &Path) -> Vec<String> {
     if let Ok(real) = flake_path.canonicalize() {
         roots.push(real.to_string_lossy().into_owned());
     }
-    roots.extend(PROJECT_ROOT.get().cloned());
+    roots.extend(lock(&PROJECT_ROOTS).get(flake_path).cloned());
     roots.retain(|r| r.starts_with('/'));
     roots
 }
@@ -638,7 +653,7 @@ fn library_facts(
     match read_outputs::<LibraryFacts>(".", Some(flake_path), input_overrides, body) {
         Ok(Ok(facts)) => {
             if let Some(root) = &facts.project_root {
-                let _ = PROJECT_ROOT.set(root.clone());
+                lock(&PROJECT_ROOTS).insert(flake_path.to_path_buf(), root.clone());
             }
             Ok(facts)
         }
@@ -949,6 +964,25 @@ pub fn version() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The store copy the library reported for one project shortens only
+    /// that project's traces, so a run that evaluates two projects gets
+    /// each one's own roots.
+    #[test]
+    fn each_project_keeps_its_own_store_root() {
+        let a = Path::new("/projects/one-a1b2");
+        let b = Path::new("/projects/two-c3d4");
+        lock(&PROJECT_ROOTS).insert(a.to_path_buf(), "/nix/store/aaa-source".into());
+        lock(&PROJECT_ROOTS).insert(b.to_path_buf(), "/nix/store/bbb-source".into());
+        assert!(project_roots(a).contains(&"/nix/store/aaa-source".to_string()));
+        assert!(!project_roots(a).contains(&"/nix/store/bbb-source".to_string()));
+        assert!(project_roots(b).contains(&"/nix/store/bbb-source".to_string()));
+        assert!(
+            !project_roots(Path::new("/projects/three"))
+                .iter()
+                .any(|r| r.starts_with("/nix/store"))
+        );
+    }
 
     #[test]
     fn a_cluster_name_is_a_plain_word() {
