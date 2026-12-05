@@ -547,8 +547,8 @@ fn the_run_that_holds_the_lock_is_named() {
 }
 
 /// An add-on API that did not answer is named in the text, even with only
-/// the problems shown, and in the JSON. It is a warning and leaves the exit
-/// code alone.
+/// the problems shown, and in the JSON. An object of its group that Kix
+/// could not check says why. It is a warning and leaves the exit code alone.
 #[test]
 fn an_unavailable_api_is_named() {
     let mut seen = shop();
@@ -557,14 +557,30 @@ fn an_unavailable_api_is_named() {
         version: "v1beta1".into(),
         reason: "HTTP 503".into(),
     }];
+    let admin = seen.clusters[0]
+        .objects
+        .iter_mut()
+        .find(|o| o.rid.name == "vaultwarden-admin")
+        .unwrap();
+    admin.rid.group = "metrics.k8s.io".into();
     let doc = build(&seen, kubernetes(), &BTreeMap::new(), &selected(&[]), None).unwrap();
     for detail in [text::Detail::Problems, text::Detail::Packages] {
         let out = text::render(&doc, detail, &two_days_ago);
         assert!(
-            out.contains("cannot reach the API for metrics.k8s.io/v1beta1"),
+            out.contains("API server cannot reach metrics.k8s.io/v1beta1"),
             "{out}"
         );
     }
+    let everything = text::render(&doc, text::Detail::Everything, &two_days_ago);
+    assert!(
+        everything
+            .contains("not checked: the Kubernetes API server cannot reach the API for this kind"),
+        "{everything}"
+    );
+    assert!(
+        !everything.contains("may not list its kind"),
+        "{everything}"
+    );
     let json = serde_json::to_value(&doc).unwrap();
     assert_eq!(
         json["unavailable"],

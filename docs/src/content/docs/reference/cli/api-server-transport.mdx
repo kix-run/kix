@@ -29,7 +29,7 @@ warning and the default applies.
 | `KIX_CONNECT_TIMEOUT` | `15` | TCP connect timeout in seconds. `0` keeps the default. |
 | `KIX_PREFLIGHT` | on | `0` skips the reachability check before the first request. |
 | `KIX_API_COMPRESSION` | on | `0` stops requesting gzip-compressed responses from the API server. |
-| `KIX_SWEEP_CONCURRENCY` | `8` | Maximum parallel LIST requests when Kix lists every Kix-managed resource, and maximum parallel discovery requests on a server without aggregated discovery. Minimum `1`. |
+| `KIX_SWEEP_CONCURRENCY` | `8` | Maximum parallel requests when listing all Kix-managed resources or discovering API groups without aggregated discovery (such as Kubernetes 1.29 and earlier). Minimum `1`. |
 | `KIX_STALL_TIMEOUT` | `600` | Seconds without progress after which `deploy`, `rollback`, or the operator cancels the run. `0` never cancels. |
 
 ## Retries
@@ -80,33 +80,38 @@ the operator, set `KIX_API_COMPRESSION=0` in its container's environment.
 
 ## Discovering resource types
 
-Before a command reads or writes objects, it asks the API server which
-resource types it serves. Kix asks `/api` and `/apis` for the aggregated
-discovery document, which Kubernetes 1.30 and later serve: two requests
-cover every type. An older server answers with its list of groups instead,
-and Kix then reads each group version's own document, at most
-`KIX_SWEEP_CONCURRENCY` at once.
+Before reading or writing cluster objects, Kix queries `/api` and `/apis` to
+discover which resource types the API server serves. On Kubernetes 1.30 and
+later, the API server returns the aggregated discovery document, which covers
+every resource type in two requests. Older servers return a list of API groups
+instead, and Kix fetches each group version in parallel (up to
+`KIX_SWEEP_CONCURRENCY` requests at a time).
 
-A new CustomResourceDefinition's group version can answer `404` for a moment
-after the definition is accepted. On a server without aggregated discovery,
-Kix reads only those group versions again, with backoff, for up to 30
-seconds. Then it fails with an error that names them.
+Right after a new CustomResourceDefinition is accepted, its group version can
+briefly return `404` on servers without aggregated discovery. Kix retries only
+the `404` group versions with backoff for up to 30 seconds. If a group version
+still returns `404` after 30 seconds, the command fails and names that path.
 
-An add-on API, such as `metrics.k8s.io`, is served by its own APIService.
-When that APIService is unavailable, the API server lists its group version
-but cannot say which types it serves. Kix names such a group version and
-goes on, unless a command needs it:
+Aggregated APIs such as `metrics.k8s.io` are served behind `APIService`
+objects. When an `APIService` backend is down, the API server still lists its
+group version, so Kix cannot tell which resource types or objects exist in that
+group. How Kix handles an unavailable API group depends on the command (Kix's
+own `kix.run` group is always required):
 
-- `plan` and `deploy` stop only when the build, an object the plan would
-  delete, or a kept object has a type of that group, or when they must read
-  every Kix object, such as to rebuild the previous deploy from the cluster.
-  The error names the group version. The operator plans the same way.
-- `status` checks everything else and prints a warning that names the group
-  version. The warning does not change the exit code.
-- `gc`, `snapshot`, `diff`, `rollback`, and `plan --read-only` must see every
-  object, so they stop with an error that names the group version.
+- `plan`, `deploy`, and the Kix operator ignore the unavailable group unless
+  the build, an object to delete, or a kept object uses that group, or Kix must
+  list every Kix-managed object on the cluster (to reconstruct a previous
+  deploy missing from Kix's local store, or to upgrade an earlier deployment
+  record). When they stop, the error names the unavailable group version.
+- `status` checks the rest of the cluster, marks affected objects as
+  `not checked`, prints a warning naming the group version, and includes it in
+  the `unavailable` list of `-o json` and `-o yaml`. The warning does not
+  change the exit code.
+- `gc`, `snapshot`, `diff`, `rollback`, and `plan --read-only` must inspect
+  every resource type on the cluster, so they stop with an error naming the
+  unavailable group version.
 
-`kubectl get apiservices` shows which APIService is unavailable.
+Run `kubectl get apiservices` to see which `APIService` is unavailable.
 
 ## Listing managed resources
 

@@ -33,7 +33,7 @@ pub fn render(doc: &StatusDocument, detail: Detail, age: &dyn Fn(&str) -> String
             out,
             "\n{}",
             output::yellow(&format!(
-                "Warning: the Kubernetes API server cannot reach the API for {}, so Kix did not check objects of its kinds. `kubectl get apiservices` shows which add-on API is unavailable.",
+                "Warning: the Kubernetes API server cannot reach {}. Kix checked the rest of the cluster and marked any objects served by an unreachable API as not checked. Run `kubectl get apiservices` to see which APIService is unavailable.",
                 doc.unavailable.join(", ")
             ))
         );
@@ -187,7 +187,7 @@ fn render_cluster(
                     out,
                     "  {:<width$}  {}",
                     resource_label(r),
-                    resource_state(r, age)
+                    resource_state(doc, r, age)
                 );
             }
         }
@@ -284,7 +284,7 @@ fn render_failed(
             out,
             "  {:<width$}  {}",
             resource_label(r),
-            resource_state(r, age)
+            resource_state(doc, r, age)
         );
     }
 }
@@ -457,7 +457,11 @@ fn deletion_state(since: &str, finalizers: &[String], age: &dyn Fn(&str) -> Stri
     }
 }
 
-fn resource_state(r: &ResourceStatus, age: &dyn Fn(&str) -> String) -> String {
+fn resource_state(
+    doc: &StatusDocument,
+    r: &ResourceStatus,
+    age: &dyn Fn(&str) -> String,
+) -> String {
     let mut parts: Vec<String> = Vec::new();
     for p in &r.problems {
         parts.push(match p {
@@ -484,6 +488,9 @@ fn resource_state(r: &ResourceStatus, age: &dyn Fn(&str) -> String) -> String {
     }
     if parts.is_empty() {
         let not_checked = match (r.present, r.drift.as_ref().map(|d| d.verdict)) {
+            (Present::Unknown, _) if behind_unavailable_api(doc, r) => {
+                Some("not checked: the Kubernetes API server cannot reach the API for this kind")
+            }
             (Present::Unknown, _) => Some("not checked: this account may not list its kind"),
             (Present::Ambiguous, _) => Some(
                 "not checked: multiple API groups serve this kind, and this object's API group is not in the deploy record; run `kix deploy <cluster> --reconcile` to record it",
@@ -510,6 +517,15 @@ fn resource_state(r: &ResourceStatus, age: &dyn Fn(&str) -> String) -> String {
 ///
 /// A field another manager shares with Kix still holds the value Kix
 /// applied, so only unshared fields name the manager that changed them.
+/// Return whether `r` belongs to a group with a version the API server
+/// could not reach ([`StatusDocument::unavailable`]).
+fn behind_unavailable_api(doc: &StatusDocument, r: &ResourceStatus) -> bool {
+    doc.unavailable.iter().any(|gv| {
+        gv.rsplit_once('/')
+            .is_some_and(|(group, _)| group == r.group)
+    })
+}
+
 fn changed(drift: Option<&Drift>) -> String {
     let Some(drift) = drift else {
         return "changed since deploy".to_string();

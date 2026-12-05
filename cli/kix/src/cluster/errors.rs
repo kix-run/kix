@@ -214,8 +214,8 @@ pub enum FetchError {
     /// them, so Kix does not know which kinds they hold or which objects
     /// exist behind them.
     #[error(
-        "the Kubernetes API server cannot reach the API for {}, so Kix cannot tell which objects it holds ({}). \
-         `kubectl get apiservices` shows which add-on API is unavailable",
+        "the Kubernetes API server cannot reach {} ({}), so Kix cannot check which resource types or objects exist there. \
+         Run `kubectl get apiservices` to see which APIService is unavailable",
         super::discovery::and_list(unavailable),
         unavailable.iter().map(|u| format!("{u}: {}", u.reason)).collect::<Vec<_>>().join("; ")
     )]

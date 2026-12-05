@@ -226,6 +226,12 @@ not fail the command:
 - **A kind the account may not list.** When listing a resource type returns
   `403`, Kix cannot tell whether its objects are on the cluster, so it does
   not report them as missing. A closing line names the resource types.
+- **A kind served by an unreachable API.** When the Kubernetes API server
+  cannot reach an API group version (such as `metrics.k8s.io/v1beta1` when
+  its APIService is unavailable), Kix cannot tell which kinds it serves or
+  whether their objects are on the cluster. Affected objects show as not
+  checked, and a warning names the unreachable group version without
+  changing the exit code.
 - **No applied hash.** Kix has no recorded applied hash for the object (for
   example, if a deploy stopped after applying the object but before recording
   its hash). The next `kix deploy` reapplies the object and records its hash.
@@ -272,6 +278,7 @@ fields and values they do not know.
 | `kubernetes` | The Kubernetes cluster read: `context`, `server` (the API server URL in the kubeconfig, or `null` when not set), `uid` (`null` when the account may not read the `kube-system` Namespace), and `version`. |
 | `checks` | The checks that ran: `presence`, `drift`, `readiness`. |
 | `unreadable` | Resource types the account may not list, such as `secrets`. |
+| `unavailable` | API group versions the API server lists but cannot reach, such as `metrics.k8s.io/v1beta1`. Omitted when there are none. |
 | `clusters[]` | One entry for each Kix cluster checked. |
 | `clusters[].cluster` | The Kix cluster name. |
 | `clusters[].deploy` | The current deploy record: `name`, `phase` (`Active` or `Degraded`), `identity_hash`, `deployed_at`, and `deployed_with` (the version of Kix that deployed, when the record says). |
@@ -291,7 +298,7 @@ Each entry of `resources[]`:
 | `group` | The kind's API group, such as `apps`. Omitted for core `v1` kinds. |
 | `hash` | Hash recorded for the object in the deployment record: a hash of the sent manifest (`spec.objects[].hash` on its [revision](/docs/reference/annotations-crds-and-receipts/#packageinstancerevision)) for deploys made by this version of Kix, or the build identity hash for deploys made by earlier versions. |
 | `named` | `false` when Kix could not name a missing object. |
-| `present` | `yes`, `no`, `external` (an import marker that an earlier version of Kix applied to the cluster for an object managed outside Kix), `unknown` (the account may not list the kind), or `ambiguous` (no live object matches its identity hash, multiple API groups serve its kind, and an older deploy record lacks its API group; run `kix deploy <cluster> --reconcile` to record it). |
+| `present` | `yes`, `no`, `external` (an import marker that an earlier version of Kix applied to the cluster for an object managed outside Kix), `unknown` (the account may not list the kind, or the API server cannot reach the API for that kind), or `ambiguous` (no live object matches its identity hash, multiple API groups serve its kind, and an older deploy record lacks its API group; run `kix deploy <cluster> --reconcile` to record it). |
 | `drift` | `null` when the drift check did not run or the object is gone. Otherwise `verdict` (`in_sync`, `changed`, `unstamped`, or `no_fieldset`), `foreign_owners` (other field managers, each with `manager`, `operation`, `subresource`, `time`, `paths`, and `unshared_paths`; `unshared_paths` lists the paths Kix does not co-own, which can conflict on deploy), and `unrecorded_scale` (a replica count changed through `/scale` that Kubernetes recorded no owner for). |
 | `ready` | `true` or `false` (always `false` while an object is being deleted). `null` when the readiness check did not run, when the object is gone, or when the object is not being deleted and has no readiness check (such as a ConfigMap, or a Service of a type other than `LoadBalancer`). |
 | `not_ready_reason` | Why the object is not ready, such as `0/1 ready, 0/1 updated`. |

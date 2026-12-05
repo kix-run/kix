@@ -302,7 +302,7 @@ impl Round {
         for v in g.versions {
             let Some(version) = v.version else { continue };
             let answer = if v.freshness.as_deref() == Some(STALE) {
-                Answer::Unavailable("the API server reports its discovery as stale".into())
+                Answer::Unavailable("marked Stale by the API server".into())
             } else {
                 let gv = kube::core::GroupVersion::gv(name, &version);
                 Answer::Served(
@@ -438,10 +438,7 @@ impl Round {
                     waited,
                 });
             }
-            tracing::debug!(
-                ?missing,
-                "listed group versions answered 404, reading them again"
-            );
+            tracing::debug!(?missing, "listed group versions returned 404; retrying");
             tokio::time::sleep(delay.min(DISCOVERY_SETTLE - waited)).await;
             delay = (delay * 2).min(DISCOVERY_BACKOFF_MAX);
             self.fetch(client, missing).await?;
@@ -520,7 +517,7 @@ async fn root<Plain: serde::de::DeserializeOwned>(
     } else {
         return Err(FetchError::DiscoveryError(kube::Error::Discovery(
             kube::error::DiscoveryError::MissingApiGroup(format!(
-                "{path} answered with kind {}",
+                "{path} returned unexpected kind {}",
                 kind.unwrap_or_default()
             )),
         )));

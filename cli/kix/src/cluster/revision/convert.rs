@@ -133,9 +133,10 @@ pub enum Refusal {
     /// of some group versions did not answer, so the listing missed their
     /// kinds.
     #[error(
-        "cannot convert deployment record `{record}` to PackageInstanceRevision resources because the Kubernetes API server cannot reach the API for {apis}, so Kix cannot list every Kix-labeled object. Nothing was changed on the cluster. \
-         Earlier versions of Kix wrote `{record}` without full object names, so this one-time upgrade must list all Kix-labeled objects across the cluster. \
-         Next: bring that API back (`kubectl get apiservices` shows which one is unavailable), then run the command again"
+        "cannot upgrade deployment record `{record}` because the Kubernetes API server cannot reach {apis}. \
+         Nothing was changed on the cluster. \
+         Earlier versions of Kix recorded objects in `{record}` by content hash only, without each object's kind, namespace, and name, so this one-time upgrade must list every Kix-managed object on the cluster to match them. \
+         Next: run `kubectl get apiservices` to find any unavailable APIService, restore it, and run the command again"
     )]
     Unavailable { record: String, apis: String },
 }
