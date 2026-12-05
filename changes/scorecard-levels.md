@@ -1,0 +1,12 @@
++++
+kind = "added"
+library = ["scorecard.levels", "scorecard.exceptions", "scorecard.maxDefaultLevel", "kix.scorecard.effectiveSeverity"]
+cli = ["kix check"]
++++
+A cluster can now set the level of any scorecard rule and any library warning (`library.*`), and can accept single findings. `scorecard.levels."<name>"` sets `off`, `info`, `warning`, or `error` for the whole cluster. `scorecard.exceptions` is a list of entries that each name a rule or a pattern such as `reliability.*`, and at least one of `owner`, `namespace`, `instance` (`<namespace>/<name>`), `object` (`<Kind>/<name>`), and `container`. An entry sets `level`, or sets `accept = true` to accept the matching findings as a package's `accept` entry does. The matching entry with the narrowest target wins, and it wins over `scorecard.levels` and over a package's `accept`. A package's `accept` entry or `meta.unsafe` grant still wins over `scorecard.levels`, unless the rule's entry there sets `honorPackageAcceptances = false`.
+
+Evaluation fails when a setting names an unknown rule (`[K7580]`, with the nearest name or the new name of a renamed rule), names a validation check or the Pod Security check, lowers a level or accepts without a `reason`, or when two entries of equal reach disagree about one finding. An accepting entry that accepts nothing is reported as `scorecard.unusedAcceptance`.
+
+A library warning that is `off` or accepted is no longer printed by `kix build`, `kix plan`, `kix diff`, and `kix deploy`, and neither is one set to `info`, which `kix check -v` lists with the `info` findings. One raised to `error` fails the build with the warning's own text. With `scorecard.enable = false`, library warnings keep their built-in levels.
+
+In `kix check -o json` and `kix-scorecard.json`, each finding gains `defaultSeverity` (the rule's built-in level), `accepted.by` can be `cluster`, and each entry of the rules that are off carries the `reason` its setting gives. `kix check` counts findings accepted "by this cluster" in its summary line, and `-v` prints the reason beside each rule that is off. `kix.scorecard.effectiveSeverity` takes the optional arguments `instanceName`, `object`, and `container`, so that a package can ask for the level at one place. On the first build with this version, the Activation resource's `kix.run/built-via` annotation changes because `kix-scorecard.json` gains `defaultSeverity`. No other manifest changes.

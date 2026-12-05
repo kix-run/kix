@@ -1,0 +1,12 @@
++++
+kind = "error"
+id = "K1113"
+library = ["scorecard.ruleOverrides", "scorecard.maxSeverity", "scorecard.levels", "scorecard.exceptions", "scorecard.maxDefaultLevel"]
+packages = ["experimental/immich", "experimental/vaultwarden"]
+remove-in = "0.13"
++++
+Replace `scorecard.ruleOverrides` with `scorecard.levels` and `scorecard.exceptions`, and `scorecard.maxSeverity` with `scorecard.maxDefaultLevel`. A cluster that still sets an old option fails with `[K1113]`, and the error shows that cluster's own settings in the new form. Write `scorecard.ruleOverrides.byRule.<rule>.severity = "<level>"` as `scorecard.levels."<rule>" = "<level>";`, or as `scorecard.levels."<rule>" = { level = "<level>"; reason = "..."; };` when the level is lower than the rule's built-in level. Write `byRule.<rule>.enabled = false` as `scorecard.levels."<rule>" = { level = "off"; reason = "..."; };`. Write `byNamespace.<namespace>.<rule>.severity = "<level>"` as the `scorecard.exceptions` entry `{ rule = "<rule>"; namespace = "<namespace>"; level = "<level>"; reason = "..."; }`, and a `byOwner` entry the same way with `owner = "<owner>"` in place of `namespace`. Write `scorecard.maxSeverity = "<level>"` as `scorecard.maxDefaultLevel = "<level>";`. A setting that turns a rule off or lowers its level must now give a `reason`, and a setting that raises a level needs none.
+
+Three results change, so check them when you rewrite. First, a level you write is now used as written, and `scorecard.maxDefaultLevel` caps only the built-in levels. A cluster that set a rule to `error` without also setting `scorecard.maxSeverity = "error"` got a warning from that rule, and the same setting written as `scorecard.levels."<rule>" = "error";` fails the build when the rule reports. Write `"warning"` to keep the warning. The `[K1113]` error names each setting this applies to. Second, the order of precedence changed. `byRule` won over `byOwner`, and `byOwner` won over `byNamespace`. Now an entry of `scorecard.exceptions` wins over `scorecard.levels`, and a namespace entry wins over an owner entry. Third, where two patterns in one section matched, Kix took the first in attribute order. Two entries of `scorecard.exceptions` that reach equally far and give one finding different results now stop the build.
+
+The `initChownData` option of `immich` and `vaultwarden` asked for a `byNamespace` override of `security.nonRoot`. It now asks for an entry of `scorecard.exceptions` for the instance and its `init-chown-data` container, and the build error gives the entry to copy.
