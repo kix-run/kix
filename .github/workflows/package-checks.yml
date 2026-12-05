@@ -7,7 +7,8 @@ name: Package checks
 #   cluster;
 # - `flake_checks_evaluate_with_helm`, which evaluates every cluster's
 #   PackageInstance wiring check and `every-package-evaluates`, and fails on
-#   a package `accept` entry that matches no finding.
+#   a package `accept` entry that matches no finding at availability
+#   `none`. It does not read the packages the check skips.
 #
 # Plain `nix flake check` stops at the first chart, and the library tests
 # (lib-tests.yml) and the CLI tests (cli-tests.yml) build neither, so a pull

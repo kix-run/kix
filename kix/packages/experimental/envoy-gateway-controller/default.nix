@@ -650,7 +650,7 @@ in
               {
                 rule = "reliability.boundedResources";
                 container = "envoy-gateway";
-                reason = "The Envoy Gateway v1.10.0 chart sets a memory limit and no CPU limit on the controller.";
+                reason = "The gateway-helm chart of Envoy Gateway v1.10.0 sets a memory limit and no CPU limit on the controller.";
               }
             ];
             # The controller checks at start which optional kinds have CRDs

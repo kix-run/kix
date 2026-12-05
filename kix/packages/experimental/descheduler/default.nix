@@ -330,13 +330,6 @@ in
         deployment =
           {
             inherit name;
-            accept = [
-              {
-                rule = "reliability.boundedResources";
-                container = "descheduler";
-                reason = "descheduler v0.37.0's own Deployment sets no CPU limit.";
-              }
-            ];
             spec = {
               replicas = kix.availability.pick availability {
                 none = 1;

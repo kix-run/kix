@@ -304,13 +304,6 @@ in
       controller = scope.mkDeployment {
         name = "${name}-controller";
         requires = crds ++ [ self.csiDriver ] ++ snapshotCrds;
-        accept = [
-          {
-            rule = "reliability.hasProbes";
-            container = "zfs-plugin";
-            reason = "The zfs-localpv 2.11.2 plugin serves only its CSI socket, and upstream ships no livenessprobe sidecar to check it.";
-          }
-        ];
         spec = {
           replicas = kix.availability.pick availability {
             none = 1;
@@ -435,13 +428,6 @@ in
       node = scope.mkDaemonSet {
         name = "${name}-node";
         requires = crds ++ [ self.csiDriver ];
-        accept = [
-          {
-            rule = "reliability.hasProbes";
-            container = "zfs-plugin";
-            reason = "The zfs-localpv 2.11.2 plugin serves only its CSI socket, and upstream ships no livenessprobe sidecar to check it.";
-          }
-        ];
         spec = {
           selector.matchLabels = component "node";
           template = {
