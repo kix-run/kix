@@ -707,7 +707,7 @@ in
           levels."reliability.hasLivenesProbe" = "error";
         }
     && refuses [
-      "In scorecard.exceptions, `library.noDnsInstanse`"
+      "In scorecard.exceptions entry 1 (rule = \"library.noDnsInstanse\"; namespace = \"a\"), `library.noDnsInstanse`"
       "Did you mean `library.noDnsInstance`"
     ] (at "library.noDnsInstanse")
     && refuses [ "Fix any typo" ] { levels."nothing.likeAnyRule" = "error"; };
@@ -1102,6 +1102,30 @@ in
     )
     || throw "library warnings: ${builtins.toJSON (rulesOf default)} ${builtins.toJSON (inReport info)} ${builtins.toJSON raised}";
 
+  # The `[K1113]` rewrite gives the setting of an earlier rule name to the
+  # names that replaced it, so the printed settings build as they are.
+  scorecard-levels-removed-options-use-the-new-names =
+    let
+      byRule.ruleOverrides.byRule."reliability.hasProbes".severity = "info";
+      byNamespace.ruleOverrides.byNamespace.a."reliability.hasProbes".severity = "error";
+      renamed.ruleOverrides.byRule."reliability.gracefulShutdown".severity = "warning";
+    in
+    rewrites [
+      "scorecard.levels.\"reliability.hasLivenessProbe\" = { level = \"info\"; reason = \"...\"; };"
+      "scorecard.levels.\"reliability.hasReadinessProbe\" = { level = \"info\"; reason = \"...\"; };"
+      "`reliability.hasProbes` is now `reliability.hasLivenessProbe` and `reliability.hasReadinessProbe`."
+    ] byRule
+    && passes (pasted (web { }) byRule)
+    && rewrites [
+      "{ rule = \"reliability.hasLivenessProbe\"; namespace = \"a\"; level = \"error\"; }"
+      "{ rule = \"reliability.hasReadinessProbe\"; namespace = \"a\"; level = \"error\"; }"
+    ] byNamespace
+    && passes (pasted (web { }) byNamespace)
+    && rewrites [
+      "scorecard.levels.\"reliability.hasTerminationGracePeriod\" = \"warning\";"
+    ] renamed
+    && passes (pasted (web { }) renamed);
+
   # Each form of the two removed options fails with `[K1113]`, and the fix
   # shows the cluster's own setting in the new form.
   scorecard-levels-removed-options-refused =
@@ -1467,7 +1491,14 @@ in
         reason = why;
       };
       old = builtins.tryEval (severityOf { } { rule = "reliability.gracefulShutdown"; });
-      split = builtins.tryEval (severityOf { } { rule = "reliability.hasProbes"; });
+      split =
+        (helpers.loadCaughtFull ../../vocab/default.nix { inherit lib; }).scorecard.effectiveSeverity
+          {
+            rule = "reliability.hasProbes";
+            namespaceName = "a";
+            clusterConfig.scorecard.enable = true;
+          };
+      splitRecord = builtins.head (helpers.records split.thrown);
     in
     (
       severityOf { } { } == "error"
@@ -1489,7 +1520,8 @@ in
         } == null
       && severityOf { exceptions = [ accepted ]; } { instanceName = "web"; } == "error"
       && !old.success
-      && !split.success
+      && splitRecord.id == "K1272"
+      && lib.hasInfix "`reliability.hasProbes` is now `reliability.hasLivenessProbe` and `reliability.hasReadinessProbe`." splitRecord.message
       && severityOf { } { rule = "reliability.hasTerminationGracePeriod"; } == "info"
       && severityOf { } { rule = "reliability.hasReadinessProbe"; } == "warning"
     )

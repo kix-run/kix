@@ -1087,17 +1087,18 @@ rec {
       nix = lib.strings.escapeNixString;
 
       # A name that several rules replaced gets its own record, with the id
-      # of that change.
+      # of that change. `place` names the option, or the entry of
+      # `scorecard.exceptions`, that holds `names`.
       unknown =
-        option: names:
+        option: place: names:
         let
           split = builtins.filter registry.isSplit names;
         in
-        unknownNames option (lib.subtractLists split names)
+        unknownNames option place (lib.subtractLists split names)
         ++ lib.optional (split != [ ]) {
           id = "K1272";
           clusterOption = "scorecard.${option}";
-          message = "In scorecard.${option}, ${quoted split} ${
+          message = "In ${place}, ${quoted split} ${
             if builtins.length split == 1 then "was" else "were"
           } split into separate rules. Kix stopped the build.";
           fix =
@@ -1111,11 +1112,11 @@ rec {
         };
 
       unknownNames =
-        option: names:
+        option: place: names:
         lib.optional (names != [ ]) {
           id = "K7580";
           clusterOption = "scorecard.${option}";
-          message = "In scorecard.${option}, ${quoted names} ${
+          message = "In ${place}, ${quoted names} ${
             if builtins.length names == 1 then "matches" else "match"
           } no rule in scorecard.rules or kix.rules and no library warning. Kix stopped the build.";
           fix =
@@ -1143,7 +1144,7 @@ rec {
       isLevelPattern = n: isPattern n && builtins.any (matchPattern n) known;
 
       levelProblems =
-        unknown "levels" (
+        unknown "levels" "scorecard.levels" (
           builtins.filter (n: !(isKnown n) && !(isGuard n) && !(isLevelPattern n)) levelNames
         )
         ++ guarded "levels" (builtins.filter isGuard levelNames)
@@ -1211,7 +1212,7 @@ rec {
           if builtins.any (matchPattern e.rule) guardNames then
             guarded "exceptions" [ e.rule ]
           else
-            unknown "exceptions" [ e.rule ]
+            unknown "exceptions" here [ e.rule ]
         else if level == "off" then
           [
             (problem "sets `level = \"off\"`, which is not allowed in scorecard.exceptions." "Use `accept = true` so `kix check` still counts the suppressed findings (and lists them under `-v`): `${
@@ -1271,6 +1272,33 @@ rec {
       nix = lib.strings.escapeNixString;
       quoted = lib.concatMapStringsSep ", " (n: "`${n}`");
       present = builtins.filter (e: e != null);
+
+      # Give the setting of each earlier rule name in `rules` to the names
+      # that replaced it, so the rewritten settings name current rules. A
+      # setting that names a current rule itself wins.
+      currentNames =
+        rules:
+        let
+          old = builtins.filter (n: registry.newNames n != [ ]) (builtins.attrNames rules);
+        in
+        builtins.foldl' (acc: name: acc // lib.genAttrs (registry.newNames name) (_: rules.${name})) { } old
+        // removeAttrs rules old;
+      renamedIn = rules: builtins.filter (n: registry.newNames n != [ ]) (builtins.attrNames rules);
+      oldNames = lib.unique (
+        renamedIn (section "byRule")
+        ++
+          builtins.concatMap
+            (
+              name:
+              builtins.concatMap (rules: lib.optionals (builtins.isAttrs rules) (renamedIn rules)) (
+                builtins.attrValues (section name)
+              )
+            )
+            [
+              "byNamespace"
+              "byOwner"
+            ]
+      );
       capBefore = if validLevel oldCap then oldCap else "warning";
       aboveCap = level: levelRank.${level} > levelRank.${capBefore};
 
@@ -1350,9 +1378,9 @@ rec {
             }
           else
             null
-        ) (if builtins.isAttrs rules then rules else { });
+        ) (if builtins.isAttrs rules then currentNames rules else { });
 
-      levelEntries = present (lib.mapAttrsToList ofRule (section "byRule"));
+      levelEntries = present (lib.mapAttrsToList ofRule (currentNames (section "byRule")));
       ofSection =
         target: name: present (lib.concatLists (lib.mapAttrsToList (ofTarget target) (section name)));
       namespaceEntries = ofSection "namespace" "byNamespace";
@@ -1435,8 +1463,13 @@ rec {
       nowConflict = map (p: "${p.a.what} and ${p.b.what}") (builtins.filter (p: !(exactWins p)) clashes);
 
       notes =
-        lib.optional (builtins.any (e: e.reason) entries)
-          "Replace each \"...\" with your reason (required whenever you turn a rule off or lower its level)."
+        lib.optional (oldNames != [ ]) (
+          lib.concatMapStringsSep " " registry.renamedSentence oldNames
+          + " The settings above use the new names."
+        )
+        ++
+          lib.optional (builtins.any (e: e.reason) entries)
+            "Replace each \"...\" with your reason (required whenever you turn a rule off or lower its level)."
         ++
           lib.optional (raised != [ ])
             "Previously, scorecard.maxSeverity (\"${capBefore}\"${

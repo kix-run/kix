@@ -525,6 +525,63 @@ in
       }
     ];
 
+  # A probe rule reports its own probe on main containers and skips init
+  # containers. A resource rule reports its own field on every container.
+  scorecard-rules-report-one-thing-each =
+    let
+      deployment = {
+        kind = "Deployment";
+        spec.template.spec = {
+          containers = [
+            {
+              name = "web";
+              livenessProbe = probe;
+              resources = {
+                requests.cpu = "1";
+                limits = {
+                  cpu = "1";
+                  memory = "1Gi";
+                };
+              };
+            }
+          ];
+          initContainers = [
+            {
+              name = "init";
+              resources = {
+                requests.cpu = "1";
+                limits = {
+                  cpu = "1";
+                  memory = "1Gi";
+                };
+              };
+            }
+          ];
+        };
+      };
+      found = rule: map (f: f.container) (rules.reliability.${rule}.check { resource = deployment; });
+      got = lib.genAttrs [
+        "hasLivenessProbe"
+        "hasReadinessProbe"
+        "hasCpuRequest"
+        "hasMemoryRequest"
+        "hasCpuLimit"
+        "hasMemoryLimit"
+      ] found;
+    in
+    got == {
+      hasLivenessProbe = [ ];
+      hasReadinessProbe = [ "web" ];
+      hasCpuRequest = [ ];
+      hasMemoryRequest = [
+        "web"
+        "init"
+      ];
+      hasCpuLimit = [ ];
+      hasMemoryLimit = [ ];
+    }
+    || throw "one thing each: ${builtins.toJSON got}";
+
   # The build refuses a rule name the registry lacks, a renamed rule, and a
   # field an entry does not take.
   scorecard-accept-refuses-an-unknown-rule =
@@ -555,6 +612,24 @@ in
           inherit reason;
         }
       ]).id == "K1272"
+    &&
+      (refusal [
+        {
+          rule = "reliability.boundedResources";
+          inherit reason;
+        }
+      ]).id == "K1272"
+    &&
+      refuses
+        [
+          "`reliability.boundedResources` is now `reliability.hasCpuRequest`, `reliability.hasMemoryRequest`, `reliability.hasCpuLimit`, and `reliability.hasMemoryLimit`."
+        ]
+        [
+          {
+            rule = "reliability.boundedResources";
+            inherit reason;
+          }
+        ]
     &&
       refuses
         [
