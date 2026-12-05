@@ -191,6 +191,15 @@ let
     (service ns "web" podLabels { })
   ];
 
+  # The failure records of `ms`.
+  crossOf =
+    ms:
+    validate.crossResourceFailures {
+      manifests = ms;
+      identityHashes = map idOf ms;
+      owners = map (_: null) ms;
+    };
+
   # The names of the checks that fail on `ms`, one per failure.
   rulesOf =
     ms:
@@ -288,6 +297,27 @@ let
         ${kixKeys.crdScope} = "Namespaced";
       };
     };
+  # The CRD reference of CiliumNetworkPolicy, and a policy that depends on
+  # it, as check 21 requires of a custom resource.
+  cnpRef = res "PackageInstance" "a" "crd-ref-x-ciliumnetworkpolicies-cilium-io" {
+    apiVersion = kixAnnotations.apiVersion;
+    metadata.annotations = {
+      ${kixKeys.mode} = "import";
+      ${kixKeys.importKind} = "CustomResourceDefinition";
+      ${kixKeys.importApiVersion} = "apiextensions.k8s.io/v1";
+      ${kixKeys.importName} = "ciliumnetworkpolicies.cilium.io";
+      ${kixKeys.crdKind} = "CiliumNetworkPolicy";
+      ${kixKeys.crdVersion} = "v2";
+      ${kixKeys.crdServedVersions} = "v2";
+      ${kixKeys.crdScope} = "Namespaced";
+    };
+  };
+  cnp =
+    name: extra:
+    res "CiliumNetworkPolicy" "a" name (
+      lib.recursiveUpdate ({ apiVersion = "cilium.io/v2"; } // dependsOn [ cnpRef ]) extra
+    );
+
   promCr = kind: plural: ns: name: [
     (promRef "a" kind plural)
     (res kind ns name (
@@ -586,6 +616,37 @@ in
         ]
       );
 
+  # The four-part form names a resource in another namespace, for Services
+  # as for every other kind that carries the annotation.
+  p04i-operand-of-other-namespace = clean (
+    base "a"
+    ++ base "b"
+    ++ promCr "Prometheus" "prometheuses" "a" "prom"
+    ++ [
+      (service "b" "prom-thanos" { operated = "yes"; } {
+        metadata.annotations.${kixKeys.operandOf} = "monitoring.coreos.com/Prometheus/a/prom";
+        spec.ports = [ { port = 10901; } ];
+      })
+    ]
+  );
+
+  # A four-part name is looked up in the namespace it gives, and the
+  # failure names that namespace.
+  v04j-operand-of-other-namespace-missing =
+    onlyFailure "serviceSelectsPods"
+      "sets ${kixKeys.operandOf}=monitoring.coreos.com/Prometheus/b/prom, but that resource is not in namespace 'b'"
+      (
+        base "a"
+        ++ base "b"
+        ++ promCr "Prometheus" "prometheuses" "a" "prom"
+        ++ [
+          (service "a" "prom-thanos" { operated = "yes"; } {
+            metadata.annotations.${kixKeys.operandOf} = "monitoring.coreos.com/Prometheus/b/prom";
+            spec.ports = [ { port = 10901; } ];
+          })
+        ]
+      );
+
   # Keyed by group: a kind of the same name in another group does not count.
   v04e-operand-of-checks-the-group =
     onlyFailure "serviceSelectsPods" "sets ${kixKeys.operandOf}=other.example/Prometheus/prom"
@@ -768,18 +829,241 @@ in
     ]
   );
 
-  # A policy the netpol plugin derives selects pods by the selector of a
-  # Service, an operator's operand pods, or a platform intent, which other
-  # checks cover, so check 12 skips it. The same policy without
-  # `kix.run/derived`, as a package would define it, is still refused
+  # A policy a hook built selects pods by the selector of a Service, an
+  # operator's operand pods, or a platform intent, which other checks cover,
+  # so check 12 skips it. The same policy from a package's build is refused
+  # with the id of the change record, whatever labels it carries
   # (v12-networkpolicy-selects-nothing).
-  p12d-derived-networkpolicy-over-operator-pods = clean (
+  p12d-hook-built-networkpolicy-over-operator-pods =
+    let
+      ms = base "a" ++ [
+        (res "NetworkPolicy" "a" "np" {
+          apiVersion = "networking.k8s.io/v1";
+          spec.podSelector.matchLabels.app = "nope";
+        })
+      ];
+      failuresOf =
+        hookBuilt:
+        map validate.failureText (
+          validate.crossResourceFailures {
+            manifests = ms;
+            identityHashes = map idOf ms;
+            owners = map (_: null) ms;
+            hookBuilt = map (m: hookBuilt && m.kind == "NetworkPolicy") ms;
+          }
+        );
+      refused = failuresOf false;
+    in
+    (
+      failuresOf true == [ ]
+      && builtins.length refused == 1
+      && lib.hasPrefix "[K7410] NetworkPolicy a/np" (builtins.head refused)
+    )
+    || throw "hook-built policy: ${builtins.toJSON (failuresOf true)}; package policy: ${builtins.toJSON refused}";
+
+  # Check 12 reads a CiliumNetworkPolicy's `endpointSelector` as it reads a
+  # NetworkPolicy's `podSelector`.
+  v12f-ciliumnetworkpolicy-selects-nothing =
+    onlyFailure "networkPolicySelectsPods" "matches no workload pod template"
+      (
+        base "a"
+        ++ [
+          cnpRef
+          (cnp "np" {
+            spec.endpointSelector.matchLabels.app = "nope";
+          })
+        ]
+      );
+
+  # Cilium accepts `k8s:` or `any:` in front of a pod label, and an empty
+  # selector selects every pod.
+  p12f-ciliumnetworkpolicy-selects-workload = clean (
     base "a"
     ++ [
-      (res "NetworkPolicy" "a" "np" {
+      cnpRef
+      (cnp "prefixed" {
+        spec.endpointSelector.matchLabels."k8s:app" = "web";
+      })
+      (cnp "all" {
+        spec.endpointSelector = { };
+      })
+      (cnp "several" {
+        specs = [
+          { endpointSelector.matchLabels.app = "web"; }
+          { endpointSelector.matchLabels."any:app" = "web"; }
+        ];
+      })
+    ]
+  );
+
+  # A label Cilium sets itself is on no pod template, so a selector that
+  # names one is not checked.
+  p12g-ciliumnetworkpolicy-cilium-own-label = clean (
+    base "a"
+    ++ [
+      cnpRef
+      (cnp "by-account" {
+        spec.endpointSelector.matchLabels."io.cilium.k8s.policy.serviceaccount" = "runner";
+      })
+      (cnp "health" {
+        spec.endpointSelector.matchLabels."reserved:health" = "";
+      })
+    ]
+  );
+
+  # A CiliumNetworkPolicy names the resource that creates its pods as a
+  # NetworkPolicy does.
+  p12h-ciliumnetworkpolicy-operand-of = clean (
+    base "a"
+    ++ [
+      cnpRef
+      (cnp "jobs" {
+        metadata.annotations.${kixKeys.operandOf} = "apps/Deployment/web";
+        spec.endpointSelector.matchLabels.app = "runner-job";
+      })
+    ]
+  );
+
+  # Earlier releases did not check a CiliumNetworkPolicy, so the failure
+  # carries the change record's id.
+  v12h-ciliumnetworkpolicy-operand-of-missing =
+    onlyFailure "networkPolicySelectsPods" "[K7410] CiliumNetworkPolicy a/jobs sets"
+      (
+        base "a"
+        ++ [
+          cnpRef
+          (cnp "jobs" {
+            metadata.annotations.${kixKeys.operandOf} = "apps/Deployment/runner";
+            spec.endpointSelector.matchLabels.app = "runner-job";
+          })
+        ]
+      );
+
+  # A network policy never stands for pods, so a policy that names itself
+  # or another policy is checked like one with no annotation.
+  v12m-ciliumnetworkpolicy-operand-of-itself =
+    onlyFailure "networkPolicySelectsPods"
+      "[K7410] CiliumNetworkPolicy a/typo sets ${kixKeys.operandOf}=cilium.io/CiliumNetworkPolicy/typo, but CiliumNetworkPolicy is a network policy and does not create pods"
+      (
+        base "a"
+        ++ [
+          cnpRef
+          (cnp "typo" {
+            metadata.annotations.${kixKeys.operandOf} = "cilium.io/CiliumNetworkPolicy/typo";
+            spec.endpointSelector.matchLabels.app = "wbe";
+          })
+        ]
+      );
+
+  v12n-networkpolicy-operand-of-another-policy =
+    onlyFailure "networkPolicySelectsPods"
+      "but CiliumNetworkPolicy is a network policy and does not create pods"
+      (
+        base "a"
+        ++ [
+          cnpRef
+          (cnp "other" { spec.endpointSelector.matchLabels = podLabels; })
+          (res "NetworkPolicy" "a" "typo" {
+            apiVersion = "networking.k8s.io/v1";
+            metadata.annotations.${kixKeys.operandOf} = "cilium.io/CiliumNetworkPolicy/other";
+            spec.podSelector.matchLabels.app = "wbe";
+          })
+        ]
+      );
+
+  # The refused kinds are fixed and compared by group and kind:
+  # CiliumClusterwideNetworkPolicy is refused, and a custom kind named
+  # CiliumNetworkPolicy in another group is not.
+  v12o-operand-of-policy-kind-by-group =
+    let
+      policyNaming =
+        decl:
+        res "NetworkPolicy" "a" "typo" {
+          apiVersion = "networking.k8s.io/v1";
+          metadata.annotations.${kixKeys.operandOf} = decl;
+          spec.podSelector.matchLabels.app = "wbe";
+        };
+      other = res "CiliumNetworkPolicy" "a" "x" { apiVersion = "example.io/v1"; };
+      check12 = ms: builtins.filter (f: f.rule == "validation.networkPolicySelectsPods") (crossOf ms);
+    in
+    (
+      onlyFailure "networkPolicySelectsPods" "but CiliumClusterwideNetworkPolicy is a network policy" (
+        base "a" ++ [ (policyNaming "cilium.io/CiliumClusterwideNetworkPolicy/x") ]
+      )
+      &&
+        check12 (
+          base "a"
+          ++ [
+            other
+            (policyNaming "example.io/CiliumNetworkPolicy/x")
+          ]
+        ) == [ ]
+    )
+    || throw "policy kinds by group";
+
+  # A four-part name whose namespace is "cluster-scoped" or empty is
+  # malformed. Validation files cluster-scoped resources under that word, so
+  # it would otherwise reach any cluster-scoped resource.
+  v12p-operand-of-cluster-scoped-namespace =
+    let
+      issuer = res "ClusterIssuer" null "le" { apiVersion = "cert-manager.io/v1"; };
+      check12 =
+        ms:
+        map validate.failureText (
+          builtins.filter (f: f.rule == "validation.networkPolicySelectsPods") (crossOf ms)
+        );
+      malformed =
+        ms:
+        builtins.length (check12 ms) == 1
+        && lib.hasInfix "which is not in the form" (builtins.head (check12 ms));
+      policyNaming =
+        decl:
+        res "NetworkPolicy" "a" "typo" {
+          apiVersion = "networking.k8s.io/v1";
+          metadata.annotations.${kixKeys.operandOf} = decl;
+          spec.podSelector.matchLabels.app = "wbe";
+        };
+    in
+    (
+      malformed (
+        base "a"
+        ++ [
+          issuer
+          (policyNaming "cert-manager.io/ClusterIssuer/cluster-scoped/le")
+        ]
+      )
+      && malformed (
+        base "a"
+        ++ [
+          issuer
+          (policyNaming "cert-manager.io/ClusterIssuer//le")
+        ]
+      )
+    )
+    || throw "cluster-scoped operand-of namespace";
+
+  # An Ingress stands for the pods a controller runs for it, such as
+  # cert-manager's HTTP-01 solver pods.
+  p12i-networkpolicy-operand-of-ingress = clean (
+    base "a"
+    ++ [
+      (res "Ingress" "a" "web" {
         apiVersion = "networking.k8s.io/v1";
-        metadata.labels.${kixKeys.derived} = "true";
-        spec.podSelector.matchLabels.app = "nope";
+        spec.rules = [
+          {
+            http.paths = [
+              {
+                path = "/";
+                backend.service.name = "web";
+              }
+            ];
+          }
+        ];
+      })
+      (res "NetworkPolicy" "a" "solver" {
+        apiVersion = "networking.k8s.io/v1";
+        metadata.annotations.${kixKeys.operandOf} = "networking.k8s.io/Ingress/web";
+        spec.podSelector.matchLabels."acme.cert-manager.io/http01-solver" = "true";
       })
     ]
   );
@@ -875,7 +1159,7 @@ in
   # itself, would let a selector with a typo pass.
   v12g-networkpolicy-operand-of-configmap =
     onlyFailure "networkPolicySelectsPods"
-      "[K9077] NetworkPolicy a/jobs sets ${kixKeys.operandOf}=/ConfigMap/cfg, but ConfigMap in the core API group is not a custom resource or a built-in workload"
+      "[K9077] NetworkPolicy a/jobs sets ${kixKeys.operandOf}=/ConfigMap/cfg, but ConfigMap in the core API group is not a custom resource, a built-in workload, or an Ingress"
       (
         base "a"
         ++ [

@@ -13,11 +13,10 @@ use std::collections::BTreeMap;
 use miette::{IntoDiagnostic, Result, miette};
 
 use crate::cli::StatusArgs;
-use crate::client;
 use crate::exit::Exit;
 use crate::output::{self, CommandResponse};
 use kix::cluster::activation::{PinnedInterface, Record, Records, RecordsError};
-use kix::cluster::binding::{self, Connection, Target};
+use kix::cluster::binding::{self, Target};
 use kix::cluster::discovery;
 use kix::cluster::errors::{api_error, forbidden};
 use kix::cluster::head::{self, LockView};
@@ -60,7 +59,7 @@ pub fn run(args: &StatusArgs, ctx: &mut CommandContext) -> Result<Exit> {
     };
     let (observation, kubernetes, notes, locks) = ctx
         .runtime()?
-        .block_on(read_cluster(cluster.as_deref(), &global))?;
+        .block_on(read_cluster(cluster.as_deref(), &ctx.session()))?;
     let mut doc = document::build(
         &observation,
         kubernetes,
@@ -87,7 +86,7 @@ pub fn run(args: &StatusArgs, ctx: &mut CommandContext) -> Result<Exit> {
 /// the run that holds each one's deploy lock.
 async fn read_cluster(
     cluster: Option<&str>,
-    global: &crate::cli::GlobalArgs,
+    session: &kix::cluster::session::LazySession,
 ) -> Result<(
     Observation,
     document::Kubernetes,
@@ -95,9 +94,8 @@ async fn read_cluster(
     BTreeMap<String, LockView>,
 )> {
     let spinner = output::spinner("Reading the cluster...");
-    let client = client::make_client(global.context.as_deref())
-        .await
-        .into_diagnostic()?;
+    let session = session.get().await.into_diagnostic()?;
+    let client = session.client().clone();
     let discovery = discovery::discover_resources(&client)
         .await
         .into_diagnostic()?;
@@ -110,7 +108,7 @@ async fn read_cluster(
     let observation = observe::observe(&client, &discovery, &opened, scope)
         .await
         .into_diagnostic()?;
-    let connection = Connection::of_context(global.context.as_deref());
+    let connection = session.connection().clone();
     if observation.clusters.is_empty() {
         if let Some(sp) = &spinner {
             sp.finish_and_clear();

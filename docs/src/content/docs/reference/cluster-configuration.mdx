@@ -248,6 +248,7 @@ A `_cluster` instance and an instance in the record namespace cannot share a nam
 | `cluster.network.apiServer.port` | `port` | `443` | TCP port of the Kubernetes API server for standard `NetworkPolicy` egress rules. Ignored by Cilium. |
 | `cluster.network.apiServer.sources` | list of `{ cidr; }` or `{ namespace; podSelector; }` | `[ ]` | IP ranges (`{ cidr = "..."; }`) or pods (`{ namespace = "..."; podSelector = { ... }; }`) from which the Kubernetes API server calls admission webhooks and aggregated APIs in standard `NetworkPolicy` ingress rules. Defaults to the `konnectivity-agent` pods in `kube-system` on `gke` and `gke-autopilot`; on `eks`, set the control plane subnets. Required when a standard `NetworkPolicy` accepts ingress from `apiserver`. Ignored by Cilium. |
 | `cluster.network.dnsUpstream` | `listOf str` | `[ ]` | Upstream DNS resolver addresses read by the `coredns` package's `forward` plugin. When empty, CoreDNS forwards to `/etc/resolv.conf`. |
+| `cluster.network.loadBalancerForwardsFromPods` | `bool` | `false` | Whether the cluster's load balancer forwards traffic from pods that rewrite packet destinations to a Service's cluster IP inside their own network namespace, as k3s ServiceLB (klipper) does. Defaults to `true` on `kix.flavors.k3s` while `cluster.roles.loadBalancer.binding` is `"exclusive"` (ServiceLB). Read by the `cilium` package, which sets `socketLB.hostNamespaceOnly = true` so Cilium translates Service IPs per packet for pod traffic instead of only at `connect()`. |
 
 ```nix
 cluster.domain = "apps.example.com";

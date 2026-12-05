@@ -109,6 +109,7 @@ let
 
           # The importer pulls the demo image from quay.io and its CDN.
           importer = cdi.out.mkImporterPolicy scope {
+            operandOf = self.demo;
             egress = [
               {
                 to = "world";
@@ -122,7 +123,12 @@ let
             ];
           };
 
-          cloner = cdi.out.mkClonerPolicy scope { targetNamespaces = [ "vm-clone" ]; };
+          # The cloner pods run here for the DataVolume that vm-clone clones
+          # into. That package depends on this one, so it is named as text.
+          cloner = cdi.out.mkClonerPolicy scope {
+            targetNamespaces = [ "vm-clone" ];
+            operandOf = "cdi.kubevirt.io/DataVolume/vm-clone/scratch-copy";
+          };
 
           root = {
             resource = self.demo;
@@ -169,6 +175,7 @@ let
           };
 
           uploadServer = cdi.out.mkUploadServerPolicy scope {
+            operandOf = self.copy;
             cloneSourceNamespaces = [ source.out.scratch.namespace ];
           };
 

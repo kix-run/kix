@@ -56,6 +56,25 @@ let
     else
       selector;
 
+  # Refuse a Service outside the calling instance's namespace. The policy is
+  # built in that namespace, and a NetworkPolicy selects pods only in its
+  # own namespace, so it would admit the proxies to none of the Service's
+  # pods.
+  sameNamespace =
+    site: consumerScope: service:
+    let
+      serviceNs = service.rawManifest.metadata.namespace or null;
+      callerNs = consumerScope.namespaceName;
+    in
+    if serviceNs != null && toString serviceNs != toString callerNs then
+      site.fail {
+        id = "K5007";
+        message = "${site.what}: Service ${service.name} is in namespace ${serviceNs}, but this instance is in namespace ${callerNs}. Kix builds the backend network policy in this instance's namespace, where a network policy cannot select pods in another namespace.";
+        fix = "Call this builder from an instance in namespace ${serviceNs}.";
+      }
+    else
+      true;
+
   # Validate selector and ports regardless of whether an enforcer is present so
   # enabling network policy later cannot uncover a latent error. The policy is
   # ingress-only, so it is null where the cluster does not enforce ingress:
@@ -69,9 +88,10 @@ let
       policyName,
     }:
     let
-      selector = selectorOf site service;
+      selector = builtins.seq (sameNamespace site consumerScope service) (selectorOf site service);
       ports = servicePorts site service refs;
       enforcer = consumerScope.networkPolicyEnforcer;
+      operandOf = service.rawManifest.metadata.annotations.${kix.keys.operandOf} or null;
     in
     builtins.seq selector (
       builtins.deepSeq ports (
@@ -91,8 +111,13 @@ let
             extraArgs = {
               name = "${policyName}-from-tailscale";
               labels = {
-                ${kix.keys.derived} = "true";
                 ${kix.keys.policyType} = "ingress-controller";
+              };
+              # A Service over pods an operator creates names their resource,
+              # and the policy selects the same pods. The copy has no string
+              # context, so the policy does not wait for that resource.
+              annotations = lib.optionalAttrs (operandOf != null) {
+                ${kix.keys.operandOf} = builtins.unsafeDiscardStringContext operandOf;
               };
               extraDeps = [ service ];
             };

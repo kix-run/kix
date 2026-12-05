@@ -112,7 +112,6 @@ rec {
     rotationPolicy = key "rotation-policy";
 
     # Derived policy and package claims.
-    derived = key "derived";
     policyType = key "policy-type";
     operandOf = key "operand-of";
     # Comma-separated ids from `plugins/netpol/widening.nix` on a generated

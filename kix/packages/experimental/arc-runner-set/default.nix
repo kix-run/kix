@@ -284,6 +284,7 @@ in
       runnerEgress = kix.operandPolicy {
         inherit scope;
         name = "${name}-runner-egress";
+        operandOf = self.autoscalingRunnerSet;
         selector = arc.out.operandSelectors.runner name;
         egress =
           (scope.networkPolicyEnforcer.netpol.translateIntentRules {

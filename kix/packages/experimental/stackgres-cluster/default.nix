@@ -582,6 +582,7 @@ in
           operandEgress = kix.operandPolicy {
             inherit scope;
             name = "${name}-operand-egress";
+            operandOf = self.cluster;
             selector = operandSelector;
             egress = [
               netpol.dnsEgressRule
@@ -598,6 +599,7 @@ in
           operandIngress = kix.operandPolicy {
             inherit scope;
             name = "${name}-operand-ingress";
+            operandOf = self.cluster;
             selector = operandSelector;
             ingress = self'.ingress ++ [
               (netpol.mkCallerIngressRule {
@@ -618,6 +620,10 @@ in
           dbOpsEgress = kix.operandPolicy {
             inherit scope;
             name = "${name}-dbops-egress";
+            # The pods belong to SGDbOps resources created at runtime, which
+            # are not in the build. The SGCluster they run against stands
+            # for them.
+            operandOf = self.cluster;
             selector = operator.operandSelectors.dbOps;
             egress = [
               netpol.dnsEgressRule
@@ -635,6 +641,10 @@ in
           backupJobEgress = kix.operandPolicy {
             inherit scope;
             name = "${name}-backup-job-egress";
+            # The pods belong to SGBackup resources created at runtime, which
+            # are not in the build. The SGCluster they back up stands for
+            # them.
+            operandOf = self.cluster;
             selector = operator.operandSelectors.backup;
             egress = [
               netpol.dnsEgressRule
@@ -644,6 +654,7 @@ in
           operatorEgress = kix.operandPolicy {
             scope = scope.forService stackgresOperator;
             name = "${ns}-${name}-operator-egress";
+            operandOf = null;
             selector = operator.podSelector;
             egress = [
               (netpol.mkServiceEgressRule {

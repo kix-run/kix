@@ -559,6 +559,7 @@ in
             kix.operandPolicy {
               inherit scope selector;
               name = "${name}-jgroups";
+              operandOf = null;
               ingress = [
                 (netpol.mkCallerIngressRule {
                   callerSelector = selector;

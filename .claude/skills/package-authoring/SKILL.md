@@ -269,7 +269,7 @@ the defaults fails there.
   (keycloak's `KC_DB_URL_PROPERTIES`, plausible's `sslmode=require`).
 - A facade with no contract file (clickhouse-database) is held through
   `deps.<x>.assertions` on the `out` fields the consumer needs
-  (clickhouse-logs:104-115, plausible:236-282).
+  (clickhouse-logs:104-115, plausible:241-288).
 - Config the consumer injects (`deps.<x>.config`) is ignored by a
   `kix.mkImport` stand-in, so the consumer also asserts on the `out` field
   that reports the injected value (plausible checks `out.grants`).
@@ -544,7 +544,7 @@ or `kix.helmChart` (`docs/src/content/docs/reference/helm-and-imports.mdx`,
   memory limits stay visible to cluster operators. An entry for a `package`-level
   rule covers every finding from that rule in the instance, so guard it with a
   condition that holds only when no other finding from that rule is present
-  (`cilium:426-444`).
+  (`cilium:439-457`).
 
 To inspect findings across packages, query `findings level name` or
 `findingsOfRule rule` (`kix/package-eval.nix`), exposed as attributes of the
@@ -600,16 +600,17 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | `mergeArgs` with `parser = "component-base"` | descheduler:269-272 |
 | `mergeArgs` with a flag and its value as two words, written as a list item of `flags` | `clickhouse-logs/vector-agent.nix`:213-229; several values, spegel:304-306 |
 | `mergeArgs` on an attribute set of flags | victoria-metrics-agent:189-210 |
-| `argValues` to read what `extraArgs` gives a flag | external-dns:480; reloader:107-111 |
+| `argValues` to read what `extraArgs` gives a flag | external-dns:486; reloader:107-111 |
+| `argValues` with `boolean = true` for a boolean flag | `prometheus-operator/operator.nix`:20-45 |
 | `mergeGuarded` on `settings` or `extraSpec` | tempo:494; cnpg-cluster:420, 567, 682 |
 | Migrations at start: Recreate, deadline from `startupSeconds`, probes | metabase:112-115, 271-275, 303-308 |
 | Config injection into a dependency | metabase:128-132; stackgres-database:126-131; cnpg-database:117-141 |
-| Contracts: consumer `assertions`, provider `check` | metabase:131; stackgres-database:561; keycloak:213; tempo:791 |
+| Contracts: consumer `assertions`, provider `check` | metabase:131; stackgres-database:561; keycloak:213; tempo:792 |
 | `pick` as an option default with `defaultText` | `cnpg-cluster/options.nix`:12-18 |
 | `pick` inline, header names the instance override (O19) | keycloak:269, header 80-81 |
 | `atLeast` | valkey:124 |
 | `accept` on a builder call, per container, with pinned version in `reason` | `cert-manager/cainjector.nix`:175-181; multiple containers, `mayastor/node.nix`:80-91 |
-| `accept` on `importChart` (`"<Kind>/<name>"`), guarded so it covers only the expected finding | cilium:426-444, 450-460 |
+| `accept` on `importChart` (`"<Kind>/<name>"`), guarded so it covers only the expected finding | cilium:439-457, 463-473 |
 | `accept` matching an upstream manifest, naming both the pinned version and that manifest | coredns:470-476 |
 | Ceilings: package-wide, per builder | tempo:318; valkey:569, `harbor/registry.nix`:248, `harbor/jobservice.nix`:337 |
 | `kix.expose`, `exposure.urlOrNull` | metabase:195, 386 |
@@ -617,17 +618,17 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | `kix.monitor` with alerts | openbao:418-425; clickhouse:665-668 and `alerts.nix` |
 | `kix.alerts` over a PodMonitor | `cnpg-cluster/alerts.nix`:57 |
 | `kix.reconcileErrorsAlert` for an operator | cnpg-operator:936; victoria-metrics-operator:354 (`job` labels) |
-| `kix.healthCheck` with a script file | victoria-metrics-agent:363-380 |
+| `kix.healthCheck` with a script file | victoria-metrics-agent:364-381 |
 | Checksum annotations from `out.contentHash`, `enableServiceLinks = false` | metabase:277-290 |
 | Facade: consumer-namespace Secret, server-namespace Job | clickhouse-database:1-37; stackgres-database |
 | Facade resources in the server's namespace named with the consumer's namespace | clickhouse-database:351 (`serverSideName`) |
 | Job whose inputs can change: fixed name with no content hash, `scope.mkJob` (sets `kix.run/rerun` automatically), and `checksum/*` only for resources reached over the network or the Kubernetes API | stackgres-database:448-463; clickhouse-database:500-517, 571 |
-| Privileges injected into a facade, with the upstream file for each, and asserted on `out` | plausible:192-215, 236-282 |
-| Migrations in an init container sharing the server's env and mounts (`kix.withMountsOn [ "migrate" "plausible" ]`) | plausible:666-671, 739; optional init container sharing only a mount, vaultwarden:227, 356 |
+| Privileges injected into a facade, with the upstream file for each, and asserted on `out` | plausible:193-216, 241-288 |
+| Migrations in an init container sharing the server's env and mounts (`kix.withMountsOn [ "migrate" "plausible" ]`) | plausible:681-686, 759; optional init container sharing only a mount, vaultwarden:227, 356 |
 | One volume written by an init container and read by the main containers (two mount records, one `readOnly`) | n8n:532-543, 712-713 |
-| Literal credentials refused in `env` | plausible:357-380 |
-| Config-derived egress (a port read from config) through `kix.operandPolicy` | cnpg-cluster:476-492, 761-778 |
-| A step after the migrations on one replica of a dependency: an init container running a sibling script from a ConfigMap, with a checksum annotation | plausible:562-615, 651-652, 743-752; `plausible/replicate.py` |
+| Literal credentials refused in `env` | plausible:362-386 |
+| Config-derived egress (a port read from config) through `kix.operandPolicy`, setting `operandOf` to the resource that creates the pods (or `null` when a pod template in the build matches `selector`) | cnpg-cluster:476-492, 761-779 |
+| A step after the migrations on one replica of a dependency: an init container running a sibling script from a ConfigMap, with a checksum annotation | plausible:581-634, 670-671, 760-772; `plausible/replicate.py` |
 | One alias, two implementations, a contract file | `kix/contracts/experimental/clickhouse.nix`; clickhouse:115, clickhouse-cluster:98 |
 | Renamed dependency with `renamedFrom` | immich:209-212; `kix/contracts/stable/redis.nix` (`helpers.renamedFrom`) |
 | Credentials dependency accepting either a Secret or a cloud identity (`kix.cloudIdentity.use` and `credentials.bind`) | external-dns:176-183, 647-654; `providers.nix` (`cloud`) |

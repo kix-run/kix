@@ -513,7 +513,6 @@ let
           crdRef.out.cr {
             name = intent.name;
             labels = {
-              ${keys.derived} = "true";
               ${keys.policyType} = "platform-intent";
             };
             inherit spec;

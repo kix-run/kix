@@ -379,6 +379,7 @@ in
         kix.operandPolicy {
           inherit scope selector;
           name = "${name}-${suffix}";
+          operandOf = self.kubevirtCR;
           egress = translated.egressRules ++ more.egress or [ ];
           ingress = translated.ingressRules ++ more.ingress or [ ];
         };

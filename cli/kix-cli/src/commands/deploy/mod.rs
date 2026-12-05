@@ -382,6 +382,7 @@ pub(crate) fn run_planned(
         command,
         options,
         &global,
+        &ctx.session(),
         p.checked,
         &cluster,
         receipt,
@@ -820,6 +821,7 @@ async fn run_deploy_async(
     command: Command,
     options: &RunOptions,
     global: &crate::cli::GlobalArgs,
+    session: &kix::cluster::session::LazySession,
     mut checked: CheckedPlan,
     cluster_name: &str,
     receipt: Option<Value>,
@@ -838,9 +840,10 @@ async fn run_deploy_async(
     let (client, connection, offline_runs) = match connected {
         Some(c) => (c.client, c.connection, None),
         None => {
-            let (client, connection) = client::connect(global.context.as_deref())
+            let session = client::connect(session)
                 .await
                 .map_err(|e| miette!("failed to connect to cluster: {e}"))?;
+            let (client, connection) = (session.client().clone(), session.connection().clone());
             checked
                 .target_checks()
                 .run(&client, &connection)
@@ -1459,12 +1462,12 @@ fn run_operator(args: &DeployArgs, ctx: &mut CommandContext) -> Result<Exit> {
         }
     }
 
-    let global = ctx.global.clone();
     let source_path = result_path.display().to_string();
+    let session = ctx.session();
 
     let reconciled = ctx.runtime()?.block_on(async {
         let (client, records, connection) =
-            super::operator::connect_and_verify(global.context.as_deref()).await?;
+            super::operator::connect_and_verify(&session).await?;
         super::operator::require_features(&client).await?;
         if let Some(checks) = &target_checks {
             checks

@@ -15,6 +15,7 @@
   ofKind,
   byName,
   containerBase,
+  operatorDeployment,
   kixKeys,
   evalFails,
   ...
@@ -124,9 +125,11 @@ let
         { self, scope, ... }:
         configMap scope "operand-cr"
         // {
+          operator = operatorDeployment scope;
           peers = kix.operandPolicy {
             inherit scope;
             name = "operand-peers";
+            operandOf = self.operator;
             spec = {
               inherit endpointSelector;
               ingress = [ { fromEndpoints = [ { matchLabels.app = "operand"; } ]; } ];
@@ -224,6 +227,7 @@ let
         peers = kix.operandPolicy {
           inherit scope;
           name = "api-peers";
+          operandOf = null;
           spec = {
             inherit endpointSelector;
             ingress = [ { fromEndpoints = [ { matchLabels = podLabels; } ]; } ];

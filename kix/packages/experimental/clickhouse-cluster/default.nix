@@ -523,6 +523,7 @@ in
           replicaEgress = kix.operandPolicy {
             inherit scope;
             name = "${name}-replicas-egress";
+            operandOf = self.installation;
             selector = podSelector;
             egress = [
               netpol.dnsEgressRule
@@ -532,6 +533,7 @@ in
           replicaIngress = kix.operandPolicy {
             inherit scope;
             name = "${name}-replicas-ingress";
+            operandOf = self.installation;
             selector = podSelector;
             ingress = (netpol.mkSelfRules { selector = podSelector; }).ingress ++ [
               # The operator propagates schema to a new replica and its
@@ -547,6 +549,7 @@ in
           operatorEgress = kix.operandPolicy {
             scope = operatorScope;
             name = "${scope.namespaceName}-${name}-operator-egress";
+            operandOf = null;
             selector = clickhouseOperator.out.podSelector;
             egress = [
               (netpol.mkServiceEgressRule {

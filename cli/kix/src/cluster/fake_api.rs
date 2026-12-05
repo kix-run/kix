@@ -555,6 +555,9 @@ impl FakeApi {
                 Ok::<_, std::convert::Infallible>(resp)
             }
         });
+        // The fake API server is a test double, so its client has no
+        // kubeconfig and no session.
+        #[allow(clippy::disallowed_methods)]
         Client::new(service, "default")
     }
 

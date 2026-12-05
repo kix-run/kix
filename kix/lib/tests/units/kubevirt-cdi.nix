@@ -22,6 +22,7 @@
   ofKind,
   byName,
   evalFails,
+  operatorDeployment,
   kixlib,
   ...
 }:
@@ -46,9 +47,11 @@ let
             kind = "ConfigMap";
             name = "operand-cr";
           };
+          operator = operatorDeployment scope;
           peers = kix.operandPolicy {
             inherit scope;
             name = "operand-peers";
+            operandOf = self.operator;
             spec = operandSpec;
           };
           root = {
@@ -223,6 +226,17 @@ let
       readinessOf (find (mkVirtCluster { vms = vmWith strategy; }) "VirtualMachine" "vm")
     );
 
+  # The DataVolume a consumer fixture builds, and its name in the form
+  # `operandOf` takes. CDI starts the importer, upload server, and cloner
+  # pods for it.
+  consumerDisk =
+    cdi: scope:
+    cdi.out.mkDataVolume scope {
+      name = "${scope.instanceName}-disk";
+      inherit (diskTemplate) spec;
+    };
+  consumerDiskName = scope: "cdi.kubevirt.io/DataVolume/${scope.instanceName}-disk";
+
   diskTemplate = {
     metadata.name = "disk";
     spec = {
@@ -233,8 +247,8 @@ let
 in
 {
   # Without network policy the helper returns null and nothing renders.
-  # With an enforcer the policy carries the name, the derived and
-  # policy-type labels, and the spec as given.
+  # With an enforcer the policy carries the name, the policy-type label,
+  # the name of the resource that creates its pods, and the spec as given.
   kubevirt-cdi-operand-policy =
     let
       off = policyIn (mkCluster [ instance ]);
@@ -249,7 +263,7 @@ in
       && on != null
       && on.kind == "CiliumNetworkPolicy"
       && on.metadata.namespace == "app"
-      && labels.${kixKeys.derived} or null == "true"
+      && on.metadata.annotations.${kixKeys.operandOf} or null == "apps/Deployment/operator"
       && labels.${kixKeys.policyType} or null == "operator-managed-workload"
       && on.spec == operandSpec
     )
@@ -275,9 +289,11 @@ in
                   kind = "ConfigMap";
                   name = "operand-cr";
                 };
+                operator = operatorDeployment scope;
                 peers = kix.operandPolicy {
                   inherit scope;
                   name = "operand-peers";
+                  operandOf = self.operator;
                   inherit spec;
                 };
                 root = {
@@ -703,7 +719,9 @@ in
       importer =
         { cdi, scope, ... }:
         {
+          disk = consumerDisk cdi scope;
           policy = cdi.out.mkImporterPolicy scope {
+            operandOf = consumerDiskName scope;
             egress = [
               {
                 to = "world";
@@ -806,7 +824,9 @@ in
   # A host-assisted clone from `golden` into `vms`: the upload server policy
   # in `vms` admits cdi-uploadproxy and the cloner pods of `golden` on 8443,
   # and the cloner policy in `golden` sends to the upload server pods of
-  # `vms` and admits cdi-deployment. Without an enforcer both are null.
+  # `vms` and admits cdi-deployment. The cloner policy names the DataVolume
+  # in `vms` that CDI clones into, in the four-part form. Without an
+  # enforcer both are null.
   kubevirt-cdi-clone-and-upload-policies =
     let
       consumer = build: {
@@ -820,6 +840,7 @@ in
           }:
           {
             policy = build cdi scope;
+            disk = consumerDisk cdi scope;
             cm = scope.mkResource {
               apiVersion = "v1";
               kind = "ConfigMap";
@@ -832,9 +853,19 @@ in
           };
       };
       target = consumer (
-        cdi: scope: cdi.out.mkUploadServerPolicy scope { cloneSourceNamespaces = [ "golden" ]; }
+        cdi: scope:
+        cdi.out.mkUploadServerPolicy scope {
+          cloneSourceNamespaces = [ "golden" ];
+          operandOf = consumerDiskName scope;
+        }
       );
-      source = consumer (cdi: scope: cdi.out.mkClonerPolicy scope { targetNamespaces = [ "vms" ]; });
+      source = consumer (
+        cdi: scope:
+        cdi.out.mkClonerPolicy scope {
+          targetNamespaces = [ "vms" ];
+          operandOf = "cdi.kubevirt.io/DataVolume/vms/disk-disk";
+        }
+      );
       instances = {
         instances.cdi.cdi.package = cdiPackage;
         instances.vms.disk.package = target;
@@ -872,6 +903,10 @@ in
       && lib.hasInfix "kube-dns" clonerEgressText
       && lib.hasInfix (builtins.toJSON (withNs selectors.uploadServer "vms")) clonerEgressText
       && fromOf clonerPolicy == [ [ { matchLabels = withNs selectors.deployment "cdi"; } ] ]
+      &&
+        clonerPolicy.metadata.annotations.${kixKeys.operandOf} or null
+        == "cdi.kubevirt.io/DataVolume/vms/disk-disk"
+      && !(evalFails on)
       && find off "CiliumNetworkPolicy" "disk-cdi-upload-server" == null
       && find off "CiliumNetworkPolicy" "image-cdi-cloner" == null
     )

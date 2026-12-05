@@ -18,10 +18,11 @@ use crate::output;
 use super::CommandContext;
 
 pub fn run(args: &MigrateArgs, ctx: &mut CommandContext) -> Result<()> {
-    let (client, _) = ctx
+    let session = ctx
         .runtime()?
-        .block_on(client::connect(ctx.global.context.as_deref()))
+        .block_on(client::connect(&ctx.session()))
         .map_err(|e| miette!("failed to connect to cluster: {e}"))?;
+    let client = session.client().clone();
     // A lock another run holds is settled before the migration plan is read.
     if !args.dry_run {
         ctx.runtime()?.block_on(super::lock::settle(

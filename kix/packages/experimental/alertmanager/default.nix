@@ -324,6 +324,7 @@ in
           kix.operandPolicy {
             inherit scope;
             name = "${name}-egress";
+            operandOf = self.alertmanager;
             selector = podSelector;
             egress = [
               netpol.dnsEgressRule
@@ -350,6 +351,7 @@ in
           kix.operandPolicy {
             inherit scope;
             name = "${name}-peers";
+            operandOf = self.alertmanager;
             selector = podSelector;
             ingress = peers.ingress;
           }

@@ -74,6 +74,7 @@ let
         dependencies = lib.mapAttrsToList (arg: d: {
           name = arg;
           inherit (d) optional;
+          description = (definition.deps or { }).${arg}.description or null;
         }) (resolve.discoverBuildDeps (definition.build or [ ]));
       };
     in

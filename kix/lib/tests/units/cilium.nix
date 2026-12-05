@@ -600,6 +600,34 @@ in
     )
     || throw "chart values: ${builtins.toJSON { inherit off on; }}";
 
+  # On k3s with ServiceLB, the svclb pods rewrite traffic to a cluster IP
+  # inside their own network namespace, so the instance restricts Cilium's
+  # socket-level load balancer to the host. A k3s cluster without ServiceLB,
+  # and a cluster with no flavour, keep the chart's setting.
+  cilium-load-balancer-forwards-from-pods =
+    let
+      k3sValues =
+        loadBalancer:
+        chartValuesOf (
+          stubEval.buildCluster {
+            name = "test";
+            modules = [
+              (import ../../flavors/k3s.nix)
+              {
+                cluster.roles.cni.binding = "absent";
+                cluster.roles.loadBalancer.binding = loadBalancer;
+                instances.kube-system.cilium.package = ciliumPackage;
+              }
+            ];
+          }
+        );
+      servicelb = k3sValues "exclusive";
+      noServicelb = k3sValues "absent";
+      plain = chartValuesOf (chartCluster { });
+    in
+    (servicelb.socketLB.hostNamespaceOnly == true && !(noServicelb ? socketLB) && !(plain ? socketLB))
+    || throw "socketLB: ${builtins.toJSON { inherit servicelb noServicelb plain; }}";
+
   # Under "always" the instance writes the cluster DNS and health-probe
   # CiliumClusterwideNetworkPolicies; under "default" it writes neither,
   # because a policy that selects an endpoint puts it into default deny.

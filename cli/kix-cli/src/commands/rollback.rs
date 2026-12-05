@@ -50,10 +50,13 @@ pub fn history(args: &HistoryArgs, ctx: &mut CommandContext) -> Result<()> {
 /// Works identically for operator-managed and direct-apply clusters because it
 /// only inspects `Activation` CRs.
 async fn run_list_async(cluster: &str, ctx: &CommandContext) -> Result<()> {
-    let client = client::make_client(ctx.global.context.as_deref())
+    let session = ctx
+        .session()
+        .get()
         .await
         .map_err(|e| miette!("failed to connect to cluster: {e}"))?;
-    let connection = binding::Connection::of_context(ctx.global.context.as_deref());
+    let client = session.client().clone();
+    let connection = session.connection().clone();
 
     let discovery = discovery::discover_resources(&client)
         .await
@@ -284,9 +287,10 @@ fn run_direct(args: &RollbackArgs, cluster: &str, ctx: &CommandContext) -> Resul
         super::deploy::withdrawn::check(cluster, super::deploy::stops::Writer::Rollback)?
     };
     let (current, target, mut p, downgrade) = ctx.runtime()?.block_on(async {
-        let (client, connection) = client::connect(ctx.global.context.as_deref())
+        let session = client::connect(&ctx.session())
             .await
             .map_err(|e| miette!("failed to connect to cluster: {e}"))?;
+        let (client, connection) = (session.client().clone(), session.connection().clone());
         let discovery = discovery::discover_resources(&client)
             .await
             .map_err(|e| miette!("{e}"))?;
@@ -498,8 +502,7 @@ async fn run_operator_async(
     cluster: &str,
     ctx: &CommandContext,
 ) -> Result<Exit> {
-    let (client, records, connection) =
-        super::operator::connect_and_verify(ctx.global.context.as_deref()).await?;
+    let (client, records, connection) = super::operator::connect_and_verify(&ctx.session()).await?;
     super::operator::require_features(&client).await?;
 
     let current = records

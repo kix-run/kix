@@ -761,6 +761,7 @@ in
             kix.operandPolicy {
               inherit scope;
               name = "${name}-object-storage";
+              operandOf = null;
               selector = scope.selectorLabels;
               egress =
                 (scope.networkPolicyEnforcer.netpol.translateIntentRules {

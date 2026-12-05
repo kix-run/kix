@@ -54,7 +54,6 @@ use crate::build_source::SopsSources;
 use crate::cluster::activation::{KeptOrphans, OpenedRecords, Record, Records, features};
 use crate::cluster::apply::ChangeAction;
 use crate::cluster::binding;
-use crate::cluster::client::{self, ResiliencePolicy};
 use crate::cluster::discovery;
 use crate::cluster::edges::Prior;
 use crate::cluster::errors;
@@ -78,6 +77,7 @@ use crate::cluster::revision::RevisionSet;
 use crate::cluster::scheduler::{
     self, DeployError, DeployPlan, Ending, LastRuns, PrunePolicy, SchedulerConfig,
 };
+use crate::cluster::session::LazySession;
 use crate::cluster::stream::{DeployObserver, DeployResult, NodeId};
 use crate::eval::store_graph::StoreGraph;
 use crate::manifest::types::ResourceId;
@@ -90,12 +90,8 @@ pub enum OldSide {
     /// (`--offline`). The plan then cannot see failed records or
     /// orphans earlier deploys kept.
     LocalCache,
-    /// The cluster's records, through the kube context `context` (`None`
-    /// for the current one), with the transport policy `policy`.
-    Cluster {
-        context: Option<String>,
-        policy: ResiliencePolicy,
-    },
+    /// The cluster's records, read through the command's session.
+    Cluster(LazySession),
 }
 
 /// What a build changes on a cluster, before any of it is checked.
@@ -1096,12 +1092,13 @@ impl<'a> Planner<'a> {
         let new_graph = build.graph();
         let client = match old {
             OldSide::LocalCache => None,
-            OldSide::Cluster { context, policy } => {
-                let connection = binding::Connection::of_context(context.as_deref());
-                (self.report)(PlanEvent::Connecting(&connection));
-                let client = client::make_client(context.as_deref(), policy.clone())
+            OldSide::Cluster(session) => {
+                let session = session
+                    .get_announced(|connection| (self.report)(PlanEvent::Connecting(connection)))
                     .await
                     .map_err(|e| PlanError::Connect(Box::new(e)))?;
+                let client = session.client().clone();
+                let connection = session.connection().clone();
                 TargetChecks::of(new_graph)
                     .run(&client, &connection)
                     .await?;

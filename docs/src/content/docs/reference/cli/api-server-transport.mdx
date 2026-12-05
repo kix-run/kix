@@ -9,9 +9,12 @@ failures that a short wait can fix, such as an API server restart or a
 webhook pod being replaced, and bounds how long any request can take. The
 settings are environment variables; no command-line flag changes them.
 
+Each command reads your kubeconfig once and reuses a single Kubernetes API
+client for all of its requests.
+
 This page is hand-maintained. Check `cli/kix/src/cluster/client.rs`,
-`cli/kix/src/cluster/inventory.rs`, and `cli/kix/src/cluster/watchdog.rs` when
-in doubt.
+`cli/kix/src/cluster/session.rs`, `cli/kix/src/cluster/inventory.rs`, and
+`cli/kix/src/cluster/watchdog.rs` when in doubt.
 
 ## Environment variables
 
@@ -24,6 +27,7 @@ warning and the default applies.
 | `KIX_REQUEST_TIMEOUT` | `120` | Deadline in seconds for each attempt of a request that is not a watch. `0` removes the deadline. |
 | `KIX_CONNECT_TIMEOUT` | `15` | TCP connect timeout in seconds. `0` keeps the default. |
 | `KIX_PREFLIGHT` | on | `0` skips the reachability check before the first request. |
+| `KIX_API_COMPRESSION` | on | `0` stops requesting gzip-compressed responses from the API server. |
 | `KIX_SWEEP_CONCURRENCY` | `8` | Maximum parallel LIST requests when Kix lists every Kix-managed resource. Minimum `1`. |
 | `KIX_STALL_TIMEOUT` | `600` | Seconds without progress after which `deploy`, `rollback`, or the operator cancels the run. `0` never cancels. |
 
@@ -58,8 +62,8 @@ Kix asks the API server for gzip-compressed responses on every request except
 watches. The API server compresses only large responses, such as a list of
 many resources.
 
-To turn off compression for a cluster, set `disable-compression: true` on that
-cluster in your kubeconfig:
+To turn off compression, set `KIX_API_COMPRESSION=0`, or set
+`disable-compression: true` on the cluster in your kubeconfig:
 
 ```yaml
 clusters:
@@ -70,8 +74,8 @@ clusters:
 ```
 
 The Kix operator connects with its service account unless its container has a
-kubeconfig at `KUBECONFIG` or `~/.kube/config`. Without a kubeconfig, the
-operator has no setting to turn off compression.
+kubeconfig at `KUBECONFIG` or `~/.kube/config`. To turn off compression for
+the operator, set `KIX_API_COMPRESSION=0` in its container's environment.
 
 ## Listing managed resources
 

@@ -409,6 +409,7 @@ in
         listenerEgress = kix.operandPolicy {
           inherit scope;
           name = "${name}-listener-egress";
+          operandOf = self.deployment;
           selector = listenerSelector;
           egress =
             (scope.networkPolicyEnforcer.netpol.translateIntentRules {

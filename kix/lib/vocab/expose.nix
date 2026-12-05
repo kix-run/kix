@@ -759,6 +759,20 @@ rec {
         in
         if matched == [ ] then declared else matched;
 
+      # Return the `kix.run/operand-of` annotation of Service `svc` as an
+      # annotation set, empty when the Service has none. A policy that
+      # selects the Service's pods carries the same annotation, because an
+      # operator creates the same pods. The copy has no string context, so
+      # the policy does not wait for the operand's resource.
+      operandOfService =
+        svc:
+        let
+          decl = svc.rawManifest.metadata.annotations.${kixKeys.operandOf} or null;
+        in
+        lib.optionalAttrs (decl != null) {
+          ${kixKeys.operandOf} = builtins.unsafeDiscardStringContext decl;
+        };
+
       controllerEdgeFor =
         b:
         scope.networkPolicyEnforcer.netpol.mkPolicy {
@@ -775,10 +789,8 @@ rec {
             # Use the Kubernetes Service name rather than the Nix part key,
             # which may be camelCase (such as `coreService`).
             name = "${b.svc.name}-from-${if useGateway then "gateway" else "ingress-controller"}";
-            labels = {
-              ${kixKeys.derived} = "true";
-              ${kixKeys.policyType} = if useGateway then "gateway" else "ingress-controller";
-            };
+            labels.${kixKeys.policyType} = if useGateway then "gateway" else "ingress-controller";
+            annotations = operandOfService b.svc;
             # Attach the policy to the Service so it is included in the built
             # resource graph even though `spec.selector` has no string context.
             extraDeps = [ b.svc ];
@@ -810,10 +822,10 @@ rec {
         ];
         extraArgs = {
           name = "${name}-acme-solver-from-ingress-controller";
-          labels = {
-            ${kixKeys.derived} = "true";
-            ${kixKeys.policyType} = "ingress-controller";
-          };
+          labels.${kixKeys.policyType} = "ingress-controller";
+          # cert-manager starts the solver pods for the Ingress this call
+          # builds, so the Ingress is the resource that stands for them.
+          annotations.${kixKeys.operandOf} = "networking.k8s.io/Ingress/${name}";
           extraDeps = [ ];
         };
       };

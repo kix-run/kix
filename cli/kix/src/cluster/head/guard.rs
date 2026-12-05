@@ -80,5 +80,8 @@ pub(super) fn guarded(inner: Arc<Inner>, client: Client) -> Client {
             Ok::<_, tower::BoxError>(response)
         }
     });
+    // The guarded client wraps the session's client, so it shares its
+    // connections and transport policy.
+    #[allow(clippy::disallowed_methods)]
     Client::new(service, namespace)
 }
