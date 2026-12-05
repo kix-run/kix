@@ -168,7 +168,9 @@ When `scorecard.enable = true` and no error-severity finding aborts evaluation, 
       "container": "web",
       "message": "container 'web' has no livenessProbe",
       "tags": ["reliability", "observability"]
-    },
+    }
+  ],
+  "accepted": [
     {
       "rule": "reliability.hasProbes",
       "severity": "warning",
@@ -204,7 +206,7 @@ When `scorecard.enable = true` and no error-severity finding aborts evaluation, 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `rule` | `string` | Canonical `<category>.<ruleName>` identifier. |
-| `severity` | `"info" \| "warning" \| "error"` | Effective severity after defaults, overrides, and `scorecard.maxSeverity`. On an accepted finding, the severity it would have without the acceptance. |
+| `severity` | `"info" \| "warning" \| "error"` | Effective severity after defaults, overrides, and `scorecard.maxSeverity`. For an entry of `accepted`, the severity it would have without the acceptance. |
 | `level` | `"manifest" \| "package" \| "namespace" \| "cluster"` | Rule evaluation level. |
 | `namespace` | `string \| null` | Target namespace (`null` for cluster-level findings that do not specify one; counted under `"unknown"` in `summary.byNamespace`). |
 | `instance` | `string \| null` | Package instance name for `manifest` and `package` findings. |
@@ -214,9 +216,9 @@ When `scorecard.enable = true` and no error-severity finding aborts evaluation, 
 | `message` | `string` | Diagnostic message from `check` (defaults to `"check failed"` if omitted). |
 | `tags` | `array of string` | Tags copied from the rule definition. |
 | `id` | `string` | Optional change ID (such as `"K1895"`) that links the finding to a changelog entry. Present only when `check` sets `id` on the finding; Kix prints it in brackets before the message. |
-| `accepted` | `{ by, reason }` | Present only on an [accepted finding](#accepted-findings). `by` is `"package"` or `"grant"`, and `reason` is the reason given. |
+| `accepted` | `{ by, reason }` | Present only on the entries of the report's `accepted` list (see [Accepted findings](#accepted-findings)). `by` is `"package"` or `"grant"`, and `reason` is the reason given. |
 
-`summary.errors`, `summary.warnings`, `summary.info`, `summary.total`, `summary.byNamespace`, and `summary.byRule` count only the findings that are not accepted. `summary.accepted` counts the accepted ones. `rulesOff` lists each rule the cluster turned off with `ruleOverrides.byRule.<name>.enabled = false`, as `{ rule, reason }`. `reason` is `null`, because that setting takes no reason.
+`findings` holds only the findings that are not accepted, and `summary.errors`, `summary.warnings`, `summary.info`, `summary.total`, `summary.byNamespace`, and `summary.byRule` count that list. The report's `accepted` list holds the accepted findings, each with the fields of a finding and `accepted`, and `summary.accepted` counts them. `rulesOff` lists each rule the cluster turned off with `ruleOverrides.byRule.<name>.enabled = false`, as `{ rule, reason }`. `reason` is `null`, because that setting takes no reason.
 
 When a finding resolves to `"error"` (which requires `scorecard.maxSeverity = "error"`), Kix converts it into a failed cluster assertion and stops the build. `kix check -o sarif` exports the scorecard report (or the evaluation failure) in SARIF 2.1.0 format.
 
@@ -224,11 +226,11 @@ When a finding resolves to `"error"` (which requires `scorecard.maxSeverity = "e
 
 A package accepts a finding it cannot fix, such as a missing probe on software that serves no health endpoint. It names the rule and gives the reason on the call that builds the object, with the [`accept` argument](/docs/reference/resources-and-out/#accept). For a chart, `accept` goes on [`importChart`](/docs/reference/helm-and-imports/#accept).
 
-An accepted finding stays in the report with `accepted` set, and it does the following:
+An accepted finding moves from the report's `findings` list to its `accepted` list, and it does the following:
 
 - It raises no warning and fails no build, whatever its severity.
 - `kix check` leaves it out of the list and counts it in one line. `kix check -v` lists it with the reason.
-- `kix check -o json` and `kix-scorecard.json` always hold it.
+- `kix check -o json` and `kix-scorecard.json` always hold it, in `accepted` and never in `findings`.
 - `kix check -o sarif` leaves it out. With `-v`, SARIF holds it with a `suppressions` entry: `kind` is `inSource`, `status` is `accepted`, and `justification` is the reason.
 
 ```text

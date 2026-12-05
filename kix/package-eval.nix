@@ -975,7 +975,7 @@ in
   # The scorecard findings of one package's synthetic cluster at one level
   # ("none" or "zone"), as the report lists them. Each finding names its
   # `instance`, so the findings of the dependencies the cluster adds can be
-  # told apart. An accepted finding has `accepted`.
+  # told apart. Accepted findings are left out.
   findings =
     level: name: (clusterOf levelModules.${level} name packages.${name}).scorecardReport.findings;
 

@@ -242,12 +242,13 @@ let
       without = clusterOf strict (case.package { });
       cluster = clusterOf strict (case.package { unsafe = [ grant ]; });
       report = cluster.scorecardReport;
-      found = ofRule case.rule report.findings;
+      found = ofRule case.rule report.accepted;
     in
     (
       !(builtins.tryEval (builtins.deepSeq (manifests without) true)).success
       && builtins.deepSeq (manifests cluster) true
       && builtins.length found == 1
+      && ofRule case.rule report.findings == [ ]
       && (builtins.head found).accepted.by == "grant"
       && lib.hasInfix "meta.unsafe grant \"${grant}\"" (builtins.head found).accepted.reason
       && (builtins.head found).severity == "error"
@@ -270,7 +271,7 @@ in
           }
         ];
       });
-      marked = accepted (ofRule probes report.findings);
+      marked = ofRule probes report.accepted;
       cluster = clusterOf { } (web {
         accept = [
           {
@@ -284,6 +285,9 @@ in
     (
       builtins.length (ofRule probes plain.findings) == 4
       && plain.summary.accepted == 0
+      && plain.accepted == [ ]
+      && accepted report.findings == [ ]
+      && listed report.accepted == [ ]
       && builtins.length marked == 4
       && listed (ofRule probes report.findings) == [ ]
       && builtins.all (
@@ -317,20 +321,19 @@ in
           }
         ];
       });
-      found = ofRule probes report.findings;
     in
     (
-      map (f: f.container) (accepted found) == [
+      map (f: f.container) (ofRule probes report.accepted) == [
         "sidecar"
         "sidecar"
       ]
       &&
-        map (f: f.container) (listed found) == [
+        map (f: f.container) (ofRule probes report.findings) == [
           "web"
           "web"
         ]
     )
-    || throw "one container: ${builtins.toJSON found}";
+    || throw "one container: ${builtins.toJSON report}";
 
   # The manifests and the object's identity are the same with and without
   # `accept`.
@@ -383,7 +386,7 @@ in
       && builtins.all (
         f: f.severity == "warning" && f.kind == "Deployment" && f.resource == "web" && f.instance == "web"
       ) unused
-      && accepted report.findings == [ ]
+      && report.accepted == [ ]
     )
     || throw "unused: ${builtins.toJSON unused}";
 
@@ -471,10 +474,10 @@ in
     (
       builtins.length plain == 1
       && accepted plain == [ ]
-      && builtins.length (accepted (ofRule rule report.findings)) == 1
+      && builtins.length (ofRule rule report.accepted) == 1
       && ofRule "scorecard.unusedAcceptance" report.findings == [ ]
     )
-    || throw "package rule: ${builtins.toJSON (ofRule rule report.findings)}";
+    || throw "package rule: ${builtins.toJSON report}";
 
   # The build refuses an entry with no reason. The same entry with a reason
   # builds.
@@ -652,7 +655,7 @@ in
       };
       report = (clusterOf (own "warning") package).scorecardReport;
     in
-    builtins.length (accepted (ofRule "house.noSidecar" report.findings)) == 1
+    builtins.length (ofRule "house.noSidecar" report.accepted) == 1
     && !(builtins.tryEval (builtins.deepSeq (manifests (clusterOf (own "error") package)) true))
     .success;
 
@@ -678,7 +681,7 @@ in
     in
     (
       builtins.length (listed (ofRule probes plain.findings)) == 2
-      && builtins.length (accepted (ofRule probes report.findings)) == 2
+      && builtins.length (ofRule probes report.accepted) == 2
       && listed (ofRule probes report.findings) == [ ]
       && ofRule "scorecard.unusedAcceptance" report.findings == [ ]
       &&
@@ -727,7 +730,7 @@ in
       (builtins.head (
         ofRule "security.nonRoot"
           (clusterOf strict (grantCases."run-as-root".package { unsafe = [ "run-as-root" ]; }))
-          .scorecardReport.findings
+          .scorecardReport.accepted
       )).accepted == {
         by = "grant";
         reason = "The package holds the meta.unsafe grant \"run-as-root\": it may run containers as root.";

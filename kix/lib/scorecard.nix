@@ -746,9 +746,10 @@ rec {
       }
     ) (flattenRules rules);
 
-  # Build the report written to `kix-scorecard.json`. The counts in
-  # `summary` leave accepted findings out, apart from `accepted`, which
-  # counts them.
+  # Build the report written to `kix-scorecard.json`. `findings` and the
+  # counts in `summary` hold only the findings that are not accepted. The
+  # accepted ones are in the `accepted` list, and `summary.accepted` counts
+  # them.
   buildScorecardReport =
     {
       findings,
@@ -775,7 +776,9 @@ rec {
         ) { } items;
     in
     {
-      inherit findings rulesOff;
+      inherit rulesOff;
+      findings = listed;
+      accepted = builtins.filter isAccepted findings;
       summary = {
         total = builtins.length listed;
         errors = builtins.length errors;

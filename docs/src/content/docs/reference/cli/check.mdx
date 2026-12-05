@@ -56,10 +56,11 @@ prints one line under the findings:
 With `-v`, `kix check` lists each accepted finding with who accepted it and
 why, and each rule the cluster definition turned off.
 
-In `json` and `yaml`, the `scorecard` entry always holds every finding. An
-accepted one has `accepted`, with `by` (`package` or `grant`) and `reason`.
-The entry's `summary` has `errors`, `warnings`, `info`, and `accepted`, and
-`rules_off` lists the rules that are off.
+In `json` and `yaml`, the `scorecard` entry's `findings` holds only the
+findings that are not accepted. Its `accepted` list holds the accepted ones,
+each with the fields of a finding and `accepted`, which has `by` (`package`
+or `grant`) and `reason`. The entry's `summary` has `errors`, `warnings`,
+`info`, and `accepted`, and `rules_off` lists the rules that are off.
 
 `--fail-on <LEVEL>` makes `kix check` exit 1 when a scorecard finding, a
 library warning, or a SOPS file finding is at that level or above. It changes

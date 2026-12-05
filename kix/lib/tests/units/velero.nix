@@ -279,11 +279,12 @@ in
   velero-no-cluster-admin-with-grant =
     let
       cluster = mkAdminCluster "error" [ "cluster-admin" ];
-      found = findingsOf "security.noClusterAdmin" cluster;
+      found = builtins.filter (f: f.rule == "security.noClusterAdmin") cluster.scorecardReport.accepted;
       audit = findingsOf "architecture.unsafeGrants" cluster;
     in
     (
       builtins.length found == 2
+      && findingsOf "security.noClusterAdmin" cluster == [ ]
       && builtins.all (f: (f.accepted.by or null) == "grant") found
       && cluster.scorecardReport.summary.errors == 0
       && builtins.any (f: f.severity == "info" && lib.hasInfix "'cluster-admin'" f.message) audit

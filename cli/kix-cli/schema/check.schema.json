@@ -3,12 +3,17 @@
     "CheckResult": {
       "description": "One row of `kix check`.",
       "properties": {
+        "accepted": {
+          "description": "On the scorecard row, the findings that a package's `accept` entry\nor a `meta.unsafe` grant covers. They are not in `findings`. Each has\nthe fields of a finding and `accepted`, with `by` (`package` or\n`grant`) and `reason`. Its `severity` is the level it would have\nwithout the acceptance.",
+          "items": true,
+          "type": "array"
+        },
         "details": {
           "description": "One line, or the evaluation error.",
           "type": "string"
         },
         "findings": {
-          "description": "The scorecard's findings on the scorecard row, and the SOPS file\nchecks' findings on the sops row. A scorecard finding has `rule`,\n`severity`, `message`, and where it applies: `namespace`, `instance`,\n`kind`, `resource`, and `container`, each null when the finding\nnames none. A finding that a package accepts or a `meta.unsafe`\ngrant covers also has `accepted`, with `by` (`package` or `grant`)\nand `reason`. Its `severity` is the level it would have without the\nacceptance. On the eval row, the\nKix library's errors when the evaluation failed, which its details\nalready show as text, or its warnings when it passed. Errors and\nwarnings have the same fields, and a warning also has `severity`.\nEach has `message`, and may have `id`, `rule`, `instance`, `package`,\n`object`, and `fix`. `rule` is the name of the finding, such as\n`library.noDnsInstance`. `object` is the Kubernetes object it is about,\nwith `kind`, `name`, and an optional `namespace`. It names what to\nchange in one of three fields: `option` is a path in the instance's\n`config`, `dependency` is the name of one of the instance's `deps`,\nand `clusterOption` is a path in the cluster definition.",
+          "description": "The scorecard's findings on the scorecard row, and the SOPS file\nchecks' findings on the sops row. A scorecard finding has `rule`,\n`severity`, `message`, and where it applies: `namespace`, `instance`,\n`kind`, `resource`, and `container`, each null when the finding\nnames none. A finding that a package accepts or a `meta.unsafe`\ngrant covers is in `accepted` and not here. On the eval row, the\nKix library's errors when the evaluation failed, which its details\nalready show as text, or its warnings when it passed. Errors and\nwarnings have the same fields, and a warning also has `severity`.\nEach has `message`, and may have `id`, `rule`, `instance`, `package`,\n`object`, and `fix`. `rule` is the name of the finding, such as\n`library.noDnsInstance`. `object` is the Kubernetes object it is about,\nwith `kind`, `name`, and an optional `namespace`. It names what to\nchange in one of three fields: `option` is a path in the instance's\n`config`, `dependency` is the name of one of the instance's `deps`,\nand `clusterOption` is a path in the cluster definition.",
           "items": true,
           "type": "array"
         },
@@ -85,10 +90,10 @@
       "type": "object"
     },
     "ScorecardSummary": {
-      "description": "The counts of the scorecard row. A finding with `accepted` set is\ncounted in `accepted` and in no other field.",
+      "description": "The counts of the scorecard row. `errors`, `warnings`, and `info` count\nthe row's `findings`, and `accepted` counts its `accepted` list.",
       "properties": {
         "accepted": {
-          "description": "Findings that a package's `accept` entry or a `meta.unsafe` grant\ncovers. Each has `accepted`, with `by` (`package` or `grant`) and\n`reason`, and keeps the `severity` it would have without it.",
+          "description": "Findings that a package's `accept` entry or a `meta.unsafe` grant\ncovers.",
           "format": "uint",
           "minimum": 0,
           "type": "integer"
