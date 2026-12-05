@@ -274,8 +274,8 @@ in
     )
     || throw "noClusterAdmin without the grant: ${builtins.toJSON found}";
 
-  # With the grant, the rule reports nothing, the cluster builds, and the
-  # grant is listed by architecture.unsafeGrants.
+  # With the grant, every finding of the rule is accepted by the grant, the
+  # cluster builds, and the grant is listed by architecture.unsafeGrants.
   velero-no-cluster-admin-with-grant =
     let
       cluster = mkAdminCluster "error" [ "cluster-admin" ];
@@ -283,7 +283,9 @@ in
       audit = findingsOf "architecture.unsafeGrants" cluster;
     in
     (
-      found == [ ]
+      builtins.length found == 2
+      && builtins.all (f: (f.accepted.by or null) == "grant") found
+      && cluster.scorecardReport.summary.errors == 0
       && builtins.any (f: f.severity == "info" && lib.hasInfix "'cluster-admin'" f.message) audit
       && builtins.length (manifests cluster) > 0
     )

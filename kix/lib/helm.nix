@@ -562,6 +562,11 @@ rec {
       # Cross-package DI dependencies referenced by the chart's manifests.
       # Context-carrying strings at `dep.out.*` are merged into `networkDeps`.
       deps ? [ ],
+
+      # Scorecard findings the package accepts on the chart's objects:
+      # `accept."<Kind>/<name>" = [ { rule; container; reason; } ]`. Each
+      # list is the `accept` argument of the builder that wraps the object.
+      accept ? { },
     }:
     let
       doStripAnnotations = strip.helmAnnotations or true;
@@ -661,13 +666,21 @@ rec {
           // lib.optionalAttrs (resource ? stringData) { stringData = resource.stringData; }
           // lib.optionalAttrs (extra != { }) { inherit extra; };
         in
-        mkFn (
-          commonArgs
-          # Attach cross-package network dependencies so `edgeAnalysis.analyzeEdges`
-          # discovers their egress edges from the workload JSON.
-          // lib.optionalAttrs (isWorkload && effectiveNetworkDeps != [ ]) {
-            _helmNetworkDeps = effectiveNetworkDeps;
-          }
+        builtins.deepSeq absentAccept (
+          mkFn (
+            commonArgs
+            # Attach cross-package network dependencies so `edgeAnalysis.analyzeEdges`
+            # discovers their egress edges from the workload JSON.
+            // lib.optionalAttrs (isWorkload && effectiveNetworkDeps != [ ]) {
+              _helmNetworkDeps = effectiveNetworkDeps;
+            }
+            // lib.optionalAttrs (acceptByObject ? "${kind}/${name}") {
+              accept = acceptByObject."${kind}/${name}";
+            }
+          )
+          # Every object carries the entries for objects the chart did not
+          # render, so the instance sees them whichever objects it ships.
+          // lib.optionalAttrs (absentAccept != [ ]) { _acceptAbsent = absentAccept; }
         );
 
       templateDrv = helmTemplateDerivation {
@@ -748,6 +761,40 @@ rec {
 
       rawEdges = inferredEdges ++ resolvedExtraEdges;
       rawDepsMap = helmDag.buildDepsMap rawEdges;
+
+      acceptByObject =
+        if builtins.isAttrs accept then
+          accept
+        else
+          (scope.fail or fail) {
+            message = "importChart (${releaseName}): `accept` is a ${builtins.typeOf accept}, and it takes a set keyed by object.";
+            fix = "Write `accept.\"<Kind>/<name>\" = [ { rule = \"reliability.hasProbes\"; reason = \"...\"; } ];`.";
+          };
+
+      # The checked entries of `accept` for objects the chart did not
+      # render, as `{ kind; name; accept; absent = true; }`. The scorecard
+      # reports each as an unused acceptance.
+      absentAccept = map (
+        key:
+        let
+          parts = lib.splitString "/" key;
+          object = {
+            kind = builtins.head parts;
+            name = lib.concatStringsSep "/" (builtins.tail parts);
+          };
+        in
+        if builtins.length parts < 2 || object.kind == "" || object.name == "" then
+          (scope.fail or fail) {
+            message = "importChart (${releaseName}): `accept` has the key `${key}`, and a key names one object as `<Kind>/<name>`.";
+            fix = "Write the key as, for example, `accept.\"Deployment/${key}\"`.";
+          }
+        else
+          object
+          // {
+            absent = true;
+            accept = scope._checkAccept "importChart (${releaseName})" (object // { accept = accept.${key}; });
+          }
+      ) (builtins.filter (key: !(rawByKindName ? ${key})) (builtins.attrNames acceptByObject));
 
       indexByRawId = builtins.listToAttrs (
         lib.imap0 (i: raw: {
@@ -1060,6 +1107,9 @@ rec {
       preserveAnnotationPrefixes ? [ ],
       patchResources ? lib.id,
       extraEdges ? [ ],
+      # Scorecard findings accepted on the chart's objects, as `importChart`
+      # takes them.
+      accept ? { },
       # The Helm major version to render with, as a string such as "3".
       helmVersion ? newestHelmMajor,
       # Extra meta merged over the defaults, e.g. `metaExtra.unsafe =
@@ -1108,6 +1158,7 @@ rec {
               preserveAnnotationPrefixes
               patchResources
               extraEdges
+              accept
               helmVersion
               ;
             values = config.values or { };

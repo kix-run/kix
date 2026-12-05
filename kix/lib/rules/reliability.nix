@@ -79,6 +79,7 @@ in
           else
             [
               {
+                container = c.name or null;
                 message =
                   "container '${c.name or "unnamed"}' is missing resource settings: "
                   + builtins.concatStringsSep ", " missing
@@ -108,9 +109,11 @@ in
         missingReadiness = builtins.filter (c: !(c ? readinessProbe)) containers;
       in
       (map (c: {
+        container = c.name or null;
         message = "container '${c.name or "unnamed"}' has no livenessProbe";
       }) missingLiveness)
       ++ (map (c: {
+        container = c.name or null;
         message = "container '${c.name or "unnamed"}' has no readinessProbe";
       }) missingReadiness);
   };

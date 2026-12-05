@@ -662,54 +662,73 @@ in
 
         shippedResources = allPartResources ++ processorResources;
 
-        scorecardManifestFindings =
-          if scorecardEnabled then
-            builtins.concatMap (
-              resource:
-              scorecard.evaluateManifestRules {
-                rules = scorecardConfig.rules;
-                inherit
-                  resource
-                  instanceName
-                  namespaceName
-                  owner
-                  ;
-                meta = packageMeta;
-                ruleDefaults = scorecardConfig.ruleDefaults or { };
-                ruleOverrides = scorecardConfig.ruleOverrides or { };
-                maxSeverity = scorecardConfig.maxSeverity or "error";
-                acceptedSecretSources = clusterConfig.cluster.secrets.accept or null;
-                inherit defaultLimits;
-              }
-            ) (builtins.filter (r: r ? kind) (map (r: r.rawManifest or { }) shippedResources))
-          else
-            [ ];
-
-        scorecardPackageFindings =
-          if scorecardEnabled then
-            scorecard.evaluatePackageRules {
+        # Each shipped object with its manifest-rule findings and the
+        # `accept` entries of the call that built it.
+        scorecardObjects = map (
+          r:
+          let
+            resource = r.rawManifest;
+          in
+          {
+            kind = resource.kind;
+            name = resource.metadata.name or null;
+            accept = r._accept or [ ];
+            findings = scorecard.evaluateManifestRules {
               rules = scorecardConfig.rules;
-              resources = map (r: r.rawManifest or { }) shippedResources;
-              resourceObjects = shippedResources;
               inherit
-                parts
+                resource
                 instanceName
                 namespaceName
                 owner
-                annotationDomainIndex
                 ;
-              config = evaluatedConfig;
               meta = packageMeta;
-              resolvedDepTargets = transitiveDepTargets;
-              knownAnnotationDomains = scorecardConfig.knownAnnotationDomains or [ ];
+              ruleDefaults = scorecardConfig.ruleDefaults or { };
+              ruleOverrides = scorecardConfig.ruleOverrides or { };
+              maxSeverity = scorecardConfig.maxSeverity or "error";
+              acceptedSecretSources = clusterConfig.cluster.secrets.accept or null;
+              inherit defaultLimits;
+            };
+          }
+        ) (builtins.filter (r: (r.rawManifest or { }) ? kind) shippedResources);
+
+        # Entries of a chart's `accept` for objects the chart did not render.
+        scorecardAbsentObjects = map (o: o // { findings = [ ]; }) (
+          lib.unique (builtins.concatMap (r: r._acceptAbsent or [ ]) shippedResources)
+        );
+
+        scorecardPackageFindings = scorecard.evaluatePackageRules {
+          rules = scorecardConfig.rules;
+          resources = map (r: r.rawManifest or { }) shippedResources;
+          resourceObjects = shippedResources;
+          inherit
+            parts
+            instanceName
+            namespaceName
+            owner
+            annotationDomainIndex
+            ;
+          config = evaluatedConfig;
+          meta = packageMeta;
+          resolvedDepTargets = transitiveDepTargets;
+          knownAnnotationDomains = scorecardConfig.knownAnnotationDomains or [ ];
+          ruleDefaults = scorecardConfig.ruleDefaults or { };
+          ruleOverrides = scorecardConfig.ruleOverrides or { };
+          maxSeverity = scorecardConfig.maxSeverity or "error";
+        };
+
+        scorecardFindings =
+          if scorecardEnabled then
+            scorecard.applyAcceptances {
+              objects = scorecardObjects ++ scorecardAbsentObjects;
+              packageFindings = scorecardPackageFindings;
+              rules = scorecardConfig.rules;
+              inherit instanceName namespaceName owner;
               ruleDefaults = scorecardConfig.ruleDefaults or { };
               ruleOverrides = scorecardConfig.ruleOverrides or { };
               maxSeverity = scorecardConfig.maxSeverity or "error";
             }
           else
             [ ];
-
-        scorecardFindings = scorecardManifestFindings ++ scorecardPackageFindings;
         scorecardDiag = scorecard.scorecardToWarnings scorecardFindings;
 
         instanceVersion = meta.instanceVersion { inherit instCfg packageOut packageMeta; };

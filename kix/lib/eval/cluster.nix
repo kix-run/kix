@@ -845,7 +845,13 @@ in
 
       scorecardReport =
         if scorecardEnabled then
-          scorecard.buildScorecardReport { findings = allScorecardFindings; }
+          scorecard.buildScorecardReport {
+            findings = allScorecardFindings;
+            rulesOff = scorecard.rulesOff {
+              inherit (scorecardConfig) rules;
+              ruleOverrides = scorecardConfig.ruleOverrides or { };
+            };
+          }
         else
           null;
 
