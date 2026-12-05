@@ -98,8 +98,9 @@ but cannot say which types it serves. Kix names such a group version and
 goes on, unless a command needs it:
 
 - `plan` and `deploy` stop only when the build, an object the plan would
-  delete, or a kept object has a type of that group. The error names the
-  group version.
+  delete, or a kept object has a type of that group, or when they must read
+  every Kix object, such as to rebuild the previous deploy from the cluster.
+  The error names the group version. The operator plans the same way.
 - `status` checks everything else and prints a warning that names the group
   version. The warning does not change the exit code.
 - `gc`, `snapshot`, `diff`, `rollback`, and `plan --read-only` must see every
