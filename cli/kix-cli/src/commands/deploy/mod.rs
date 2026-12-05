@@ -453,7 +453,7 @@ pub(crate) async fn start(
 /// through `client`, which holds the deploy lock when there are records to
 /// supersede. With nothing to do, say how many failed deploy records were
 /// marked Superseded; the caller says that nothing was applied. When only
-/// Jobs remain, say why the run still starts.
+/// Jobs or the record remain, say why the run still starts.
 async fn start_locked(
     client: &kube::Client,
     checked: &CheckedPlan,
@@ -473,8 +473,13 @@ async fn start_locked(
             Some(unchanged)
         }
         Start::Run => {
-            if checked.work(last_runs) == Work::JobsOnly {
-                say_failed_jobs(last_runs);
+            match checked.work(last_runs) {
+                Work::JobsOnly => say_failed_jobs(last_runs),
+                Work::RecordOnly => crate::say!(
+                    "{} No objects need to change, but this build is not yet the active deployment. This run records it as the active deployment.",
+                    output::dim("="),
+                ),
+                Work::Nothing | Work::Changes => {}
             }
             None
         }
