@@ -43,11 +43,13 @@ fn data_loss_detail(p: &PruneEntry) -> String {
     let outcome = data.outcome.as_ref().map(|o| o.why.as_str());
     match (data.answer, outcome) {
         (DataAnswer::NotKnown, Some(outcome)) => {
-            format!("It may hold data: {}. {outcome}", data.why)
+            format!("May hold data because {}. {outcome}", data.why)
         }
-        (DataAnswer::NotKnown, None) => format!("It may hold data: {}.", data.why),
+        (DataAnswer::NotKnown, None) => format!("May hold data because {}.", data.why),
         (_, Some(outcome)) => outcome.to_string(),
-        (_, None) => "It holds data, and Kix cannot tell whether the data stays.".to_string(),
+        (_, None) => {
+            "Holds data. Kix cannot tell whether deleting it deletes its stored data.".to_string()
+        }
     }
 }
 
@@ -1632,7 +1634,7 @@ mod tests {
         use kix::plan::document::DataJudgement;
         let judged = |answer, outcome: Option<(DataFate, &str)>| DataJudgement {
             answer,
-            why: "its kind does not declare whether it holds data".into(),
+            why: "this custom resource has no `holdsData` declaration".into(),
             outcome: outcome.map(|(fate, why)| DataOutcome {
                 fate,
                 why: why.into(),
@@ -1643,13 +1645,16 @@ mod tests {
             DataAnswer::Yes,
             Some((
                 DataFate::Deleted,
-                "Its volume pvc-1 is deleted too (reclaim policy Delete).",
+                "PersistentVolume pvc-1 will also be deleted (reclaim policy Delete).",
             )),
         ));
         let mut retained = prune_entry("PersistentVolumeClaim/kept@shop", &[]);
         retained.set_data(judged(
             DataAnswer::Yes,
-            Some((DataFate::Kept, "Its volume pvc-2 stays.")),
+            Some((
+                DataFate::Kept,
+                "PersistentVolume pvc-2 stays on the cluster.",
+            )),
         ));
         let mut unknown = prune_entry("Database.example.com/orders@shop", &[]);
         unknown.set_data(judged(DataAnswer::NotKnown, None));
@@ -1667,9 +1672,9 @@ mod tests {
         assert_eq!(
             render_data_loss(&plan),
             "This deploy deletes data (2):\n  \
-             × Database.example.com/orders@shop    It may hold data: its kind does not \
-             declare whether it holds data.\n  \
-             × PersistentVolumeClaim/uploads@shop  Its volume pvc-1 is deleted too \
+             × Database.example.com/orders@shop    May hold data because this custom resource \
+             has no `holdsData` declaration.\n  \
+             × PersistentVolumeClaim/uploads@shop  PersistentVolume pvc-1 will also be deleted \
              (reclaim policy Delete).\n"
         );
         let markdown = render_data_loss_markdown(&plan);

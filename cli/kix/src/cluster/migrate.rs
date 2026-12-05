@@ -236,14 +236,16 @@ impl DataHeld {
     /// object's name.
     pub fn why(self) -> &'static str {
         match self {
-            DataHeld::No => "its kind holds no data",
-            DataHeld::Yes => "it holds data",
+            DataHeld::No => {
+                "it is marked as holding no data, or is a built-in resource without storage"
+            }
+            DataHeld::Yes => "it is marked as holding data or declares storage",
             DataHeld::NotDeclared => {
-                "its kind does not declare whether it holds data (`holdsData` on \
-                 `scope.mkCRD` or `scope.mkCRDRef`)"
+                "this custom resource declares no storage and has no `holdsData` declaration \
+                 (`scope.mkCRD` or `scope.mkCRDRef`)"
             }
             DataHeld::NotRead => {
-                "Kix has no manifest of it, from an earlier build or from the cluster"
+                "Kix could not read its manifest from the cluster or an earlier build"
             }
         }
     }
@@ -376,12 +378,15 @@ pub fn data_outcome(judged: &Judged, volume: Option<&ClaimVolume>) -> Option<Dat
             Some("Retain") => DataOutcome {
                 fate: DataFate::Kept,
                 why: format!(
-                    "Its volume {name} stays, released, because its reclaim policy is Retain."
+                    "PersistentVolume {name} stays on the cluster because its reclaim policy is \
+                     Retain."
                 ),
             },
             Some(policy) => DataOutcome {
                 fate: DataFate::Deleted,
-                why: format!("Its volume {name} is deleted too (reclaim policy {policy})."),
+                why: format!(
+                    "PersistentVolume {name} will also be deleted (reclaim policy {policy})."
+                ),
             },
             None => return None,
         });
@@ -389,7 +394,7 @@ pub fn data_outcome(judged: &Judged, volume: Option<&ClaimVolume>) -> Option<Dat
     match judged.loses? {
         true => Some(DataOutcome {
             fate: DataFate::Deleted,
-            why: "Kubernetes deletes the data with it.".into(),
+            why: "Deleting it deletes its stored data.".into(),
         }),
         false => Some(DataOutcome {
             fate: DataFate::Kept,

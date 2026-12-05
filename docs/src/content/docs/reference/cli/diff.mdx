@@ -192,7 +192,7 @@ describes the top-level keys, the checked-section shape, and the
 
 | Key | Content |
 | --- | --- |
-| `packages.summary` | Counts of `added`, `removed`, `changed`, and `unchanged` packages, of `replaced` objects, and of objects whose delete deletes data (`deleted_with_data`, from `kix plan` only) |
+| `packages.summary` | Counts of `added`, `removed`, `changed`, and `unchanged` packages, `replaced` objects, and pruned data-holding objects whose data is deleted (`deleted_with_data`, `0` outside `kix plan`) |
 | `packages.added`, `packages.removed` | Arrays of `{ key, version, resources, kept_resources, manifests }`. `resources` counts every resource in the package; `kept_resources` lists the resources that stay on the cluster: Namespaces, CustomResourceDefinitions, and objects another Kix cluster's current build contains (always empty on `added`). `manifests` is present at `--detail manifests`: the new manifest of each resource of an added package, or the old manifest of each resource a removed package deletes |
 | `packages.changed` | Array of package changes: `key`, `old_version`, `new_version`, `added_resources`, `removed_resources`, `kept_resources`, `modified_resources`, `dep_affected_resources` (always empty in `kix plan` and `kix plan --read-only`), and at `--detail manifests` `manifests`. A resource that left the build and stays on the cluster is listed in `kept_resources`, not `removed_resources` |
 | `packages.changed[].manifests` | Object keyed by resource, each `{ old, new }`, for every modified, added, and removed resource. A side is absent when the resource does not exist there |

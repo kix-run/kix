@@ -2,4 +2,4 @@
 kind = "fixed"
 cli = ["kix plan"]
 +++
-An orphan that the dry run did not try to delete, because the dry run stopped before its prune, now has the prune fate `delete_not_checked`. Before, it had the fate `delete`, which means the dry-run delete was accepted. An orphan Kix has no manifest of is now marked `(may hold data: not read)` instead of being listed as holding no data.
+If you read `prune[].fate` from `kix plan -o json` or `-o yaml`, treat `delete_not_checked` alongside `delete` as a resource that `--prune` will delete; otherwise, no changes are needed. Previously, `kix plan --prune` reported `fate: "delete"` even when the dry run stopped before checking that delete, although `delete` means the dry-run delete was accepted. It now reports `delete_not_checked` instead. Also, when Kix cannot read a removed resource's manifest from the cluster or an earlier build, orphan and delete lists now mark it `(may hold data: not read)` and JSON and YAML plans set `holds_data: true` and `holds_data_not_declared: true`, instead of listing it as holding no data.

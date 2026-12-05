@@ -506,8 +506,8 @@ edge but NO netpol hole. Consequences when authoring:
   (for example, in `external-secrets`: an `ExternalSecret` that reads from a generator and owns its
   Secret, or a `PushSecret` with `deletionPolicy = "Delete"`). `scope.mkCR` stamps the result as
   `kix.run/holds-data`. Delete and orphan lists (`kix plan`, `kix diff`, `kix deploy`, `kix rollback`,
-  and `kix gc`) mark `"true"` resources with `(holds data)`, a plan that prunes them starts with a
-  `This deploy deletes data` section, and stateful migration checks use it to
+  and `kix gc`) mark `"true"` resources with `(holds data)`, plans that prune them start with a
+  `This deploy deletes data` section, and stateful migration checks use the annotation to
   distinguish data migrations from stateless replacements. Custom resources without `kix.run/holds-data`
   (such as Helm chart output or resources built with `scope.mkResource` instead of `scope.mkCR`) are
   marked `(may hold data: not declared)` unless they set a storage field such as `spec.storage`, and

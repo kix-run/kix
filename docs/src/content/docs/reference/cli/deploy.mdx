@@ -85,13 +85,13 @@ Set `KIX_TUI_HEIGHT` to a number of rows to cap the live view of
    need but no schedulable node carries, and whether the working tree has
    uncommitted changes. Under `--on-error stop`, a plan with a refused write
    or a refused prune delete stops the deploy here, before anything is
-   applied. With `--offline` the plan is not sent to the cluster. When the
-   prune deletes objects that hold data, or that may hold data, the plan
-   starts with a `This deploy deletes data` section. See
-   [Deletes that delete data](/docs/reference/cli/plan/#deletes-that-delete-data).
-5. Names the objects whose delete deletes data again, on the line right
-   before the question (and with `--yes`, where Kix asks nothing). Asks for
-   confirmation, then takes the cluster's
+   applied. With `--offline` the plan is not sent to the cluster. When
+   pruning will delete or may delete stored data, the plan starts with a
+   `This deploy deletes data` section; see
+   [Data deleted by pruning](/docs/reference/cli/plan/#data-deleted-by-pruning).
+5. Repeats any resources from `This deploy deletes data` right before the
+   prompt (and still prints that warning line when `--yes` skips the
+   prompt). Asks for confirmation, then takes the cluster's
    [deploy lock](#the-deploy-lock), creates the Activation record and its
    revisions, and applies. Kix writes nothing to an unchanged resource. A
    deploy with nothing to change exits without applying. After each apply,
@@ -124,12 +124,12 @@ Set `KIX_TUI_HEIGHT` to a number of rows to cap the live view of
 6. Prunes orphans when asked. Namespaces and CustomResourceDefinitions are
    reported as kept and never deleted, with or without `--prune`. In
    `--log-format json`, the `prune_start` event lists them under `kept`,
-   apart from the `resources` that prune may delete. Its `deletes_data`
-   lists the `resources` whose delete deletes data, or may, and is omitted
-   when there are none. When the run deletes them, Kix prints
-   `This deploy deletes data:` with their names as the prune starts. The Kix
-   operator logs the same line, and its `PruneStart` event is a warning that
-   names them.
+   apart from the `resources` that prune may delete. The `deletes_data`
+   field lists the entries in `resources` whose deletion deletes or may
+   delete stored data, and is omitted when empty. With `--prune`, Kix also
+   prints `This deploy deletes data:` with their names when pruning starts.
+   The Kix operator logs the same warning line and emits its `PruneStart`
+   Kubernetes Event with type `Warning` naming those resources.
 
    An orphan that another Kix cluster still deploys is not pruned. The plan
    lists it as kept (`kept <resource>, still deployed by Kix cluster <name>`),
