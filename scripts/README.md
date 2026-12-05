@@ -188,11 +188,12 @@ scripts/check-bump.sh <package-dir> <old-version> [<base-commit>]
 `check-bump.sh` checks each requirement of a package upgrade:
 
 - The working tree is committed.
+- The package changed. A file the package reads from another package's folder counts as part of it, so a package such as `loki-logs`, which takes Vector's version from `clickhouse-logs/vector-agent.nix`, passes when that file changed. `.github/bump/package_files.py` lists these files.
 - No old image digest remains outside release history and recorded test fixtures.
 - A change record was added.
+- The changed Nix files are formatted and have no dead code.
 - Vendored CRDs and roles are current.
 - The Kix library tests pass.
-- The CLI snapshot tests pass, when a snapshot named `<old-version>`.
 
 The script prints one line for each check, lists every place `<old-version>` still appears, and ends with `check-bump: PASS` or `check-bump: FAIL`. The `package-authoring` skill ("Upgrading the version a package pins") explains when to run it.
 

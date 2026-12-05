@@ -234,6 +234,22 @@ let
         "1.37"
       ];
     };
+    "experimental/clickhouse-logs" = {
+      refuses = [ "1.31" ];
+      id = "K3359";
+      accepts = [
+        "1.32"
+        "1.37"
+      ];
+    };
+    "experimental/loki-logs" = {
+      refuses = [ "1.31" ];
+      id = "K3359";
+      accepts = [
+        "1.32"
+        "1.37"
+      ];
+    };
   };
 
   rangeProblems =

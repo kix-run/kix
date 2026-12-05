@@ -11,12 +11,18 @@ run-name: Bump ${{ inputs.package }} to ${{ inputs.target }}
 #            which can carry instructions aimed at the agent. It holds no
 #            secret and cannot push. It reaches the Claude API through
 #            workload identity federation, which accepts only runs on main.
-#   verify   applies the agent's commits and runs the checks. It runs code
-#            the agent wrote, so it holds no secret either.
+#   verify   applies the agent's commits and runs the checks. It also
+#            lists the images the bump moves to another repository or
+#            registry. It runs code the agent wrote, so it holds no secret
+#            either.
 #   publish  holds the GitHub App key. It runs nothing from the agent's
 #            commits: it checks which files they touch, pushes them, and
 #            opens the pull request. The app has no permission to change
 #            workflow files.
+#
+#   The agent job runs a second agent after the first when the update is
+#   risky. It checks what the first one tells users against upstream's text
+#   and corrects it, so that a risky update needs no person either.
 #
 #   escalate when a run with Haiku or Sonnet fails, starts the workflow
 #            again with Opus.
@@ -82,7 +88,13 @@ env:
   MODEL: ${{ inputs.model }}
   EXTRA: ${{ inputs.extra }}
   MINUTES: ${{ inputs.minutes }}
+  REVIEW_MINUTES: '20'
   BRANCH: bump/${{ inputs.package }}-${{ inputs.target }}
+  # A jq function that prints a cost in US dollars to the cent, such as
+  # `$1.90`, or `unknown` when Claude Code reported none.
+  DOLLARS: >-
+    def dollars: if type == "number" then (. * 100 | round) as $c
+    | "$\($c / 100 | floor).\($c % 100 + 100 | tostring | .[1:])" else "unknown" end;
 
 jobs:
   agent:
@@ -236,15 +248,17 @@ jobs:
             NEWER_NOTE="Upstream has also released ${NEWER// /, }. Those are not the target, because the registry does not have all of their images yet. Do not move to them."
           fi
           export PKG_DIRS CHECK_MORE EXTRA NEWER_NOTE
-          brief=$(<.github/bump/brief.md)
-          for v in PKG_DIRS PKG_DIR1 OLD TARGET TAG GIT_URL EXTRA NEWER_NOTE BRANCH BASE CLUSTER KUBECONFIG REPORT OUTCOME NAME MINUTES CHECK_MORE; do
-            brief=${brief//"\${$v}"/${!v}}
+          for file in brief review; do
+            brief=$(<".github/bump/$file.md")
+            for v in PKG_DIRS PKG_DIR1 OLD TARGET TAG GIT_URL EXTRA NEWER_NOTE BRANCH BASE CLUSTER KUBECONFIG REPORT OUTCOME NAME MINUTES REVIEW_MINUTES CHECK_MORE; do
+              brief=${brief//"\${$v}"/${!v}}
+            done
+            printf '%s\n' "$brief" > "$RUNNER_TEMP/$file.md"
+            # shellcheck disable=SC2016
+            if grep -n '\${[A-Z_0-9]*}' "$RUNNER_TEMP/$file.md"; then
+              echo "::error::$file.md has a placeholder with no value"; exit 1
+            fi
           done
-          printf '%s\n' "$brief" > "$RUNNER_TEMP/brief.md"
-          # shellcheck disable=SC2016
-          if grep -n '\${[A-Z_0-9]*}' "$RUNNER_TEMP/brief.md"; then
-            echo "::error::the brief has a placeholder with no value"; exit 1
-          fi
           echo "KUBECONFIG=$KUBECONFIG" >> "$GITHUB_ENV"
 
       - name: Run the agent
@@ -273,9 +287,33 @@ jobs:
               --output-format stream-json --verbose \
               < "$RUNNER_TEMP/brief.md" > "$RUNNER_TEMP/transcript.jsonl"
           status=$?
-          kill "$refresher"
           echo "Claude Code exited with $status"
-          tail -n1 "$RUNNER_TEMP/transcript.jsonl" | jq -r '"cost: $\(.total_cost_usd // "unknown"), turns: \(.num_turns // "unknown")"' || true
+          tail -n1 "$RUNNER_TEMP/transcript.jsonl" | jq -r "$DOLLARS"'"cost: \(.total_cost_usd | dollars), turns: \(.num_turns // "unknown")"' || true
+          # The first agent's report has a line that starts "Risk:" and
+          # says "routine" or "risky". An upgrade that does not
+          # say "routine" gets the second agent, which corrects the change
+          # records against upstream's text. It always runs Opus. If it
+          # does not finish, nobody has checked what the update tells
+          # users, so the update goes to a person.
+          if [ "$status" = 0 ] \
+            && [ "$(tr -d '[:space:]' < "$RUNNER_TEMP/outcome" 2>/dev/null)" = upgraded ] \
+            && ! grep -qiE '^Risk: *routine' "$RUNNER_TEMP/report.md"; then
+            echo "The update is risky. Starting the second review."
+            timeout --kill-after=60 "${REVIEW_MINUTES}m" \
+              claude -p --model opus --dangerously-skip-permissions \
+                --output-format stream-json --verbose \
+                < "$RUNNER_TEMP/review.md" > "$RUNNER_TEMP/review-transcript.jsonl"
+            review=$?
+            echo "The second review exited with $review"
+            tail -n1 "$RUNNER_TEMP/review-transcript.jsonl" | jq -r "$DOLLARS"'"cost: \(.total_cost_usd | dollars), turns: \(.num_turns // "unknown")"' || true
+            if [ "$review" != 0 ]; then
+              echo needs-decision > "$RUNNER_TEMP/outcome"
+              # The backticks are literal text.
+              # shellcheck disable=SC2016
+              printf '\n### Second review\n\nThe second review of this risky update did not finish (exit status %s). Nobody has checked the change records against upstream, so the outcome is `needs-decision` and not `upgraded`. Run the workflow again, or check the records by hand.\n' "$review" >> "$RUNNER_TEMP/report.md"
+            fi
+          fi
+          kill "$refresher"
           exit "$status"
 
       - name: Collect the commits and the report
@@ -289,7 +327,9 @@ jobs:
           git format-patch -q "$BASE..HEAD" -o "$out/patches"
           echo "$(git rev-list --count "$BASE..HEAD") commit(s)"
           cp "$RUNNER_TEMP/brief.md" "$out/"
-          [ -f "$RUNNER_TEMP/transcript.jsonl" ] && cp "$RUNNER_TEMP/transcript.jsonl" "$out/"
+          for f in transcript.jsonl review.md review-transcript.jsonl; do
+            [ -f "$RUNNER_TEMP/$f" ] && cp "$RUNNER_TEMP/$f" "$out/"
+          done
           if [ -f "$RUNNER_TEMP/report.md" ]; then
             cp "$RUNNER_TEMP/report.md" "$out/report.md"
           else
@@ -297,7 +337,15 @@ jobs:
           fi
           tail -n1 "$RUNNER_TEMP/transcript.jsonl" 2>/dev/null \
             | jq '{cost: .total_cost_usd, turns: .num_turns, result: .subtype}' > "$out/usage.json" || echo '{}' > "$out/usage.json"
-          cat "$out/report.md" >> "$GITHUB_STEP_SUMMARY"
+          {
+            cat "$out/report.md"
+            echo
+            jq -r "$DOLLARS"'"Agent cost: \(.cost | dollars) (\(.turns // "unknown") turns)."' "$out/usage.json"
+            if [ -f "$RUNNER_TEMP/review-transcript.jsonl" ]; then
+              tail -n1 "$RUNNER_TEMP/review-transcript.jsonl" \
+                | jq -r "$DOLLARS"'"Second review cost: \(.total_cost_usd | dollars) (\(.num_turns // "unknown") turns)."' || true
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
           outcome=$(tr -d '[:space:]' < "$RUNNER_TEMP/outcome" 2>/dev/null || true)
           case "$outcome" in
             upgraded|held|needs-decision|not-ready|blocked-on-kix) ;;
@@ -327,6 +375,8 @@ jobs:
       NIX_CONFIG: |
         extra-experimental-features = nix-command flakes pipe-operators
         accept-flake-config = true
+    outputs:
+      sources: ${{ steps.images.outputs.sources }}
     steps:
       - name: Checkout the base commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -388,13 +438,22 @@ jobs:
 
       # The same check detection made on the release's images before the
       # agent started, now on every image the package pins: linux/amd64,
-      # and each other platform the image at the base commit has.
+      # and each other platform the image at the base commit has. The same
+      # comparison with the base commit lists the images that now come from
+      # another repository or registry, and the publish job holds such a
+      # bump for a person.
       - name: Check every default image can be pulled
+        id: images
         if: env.OUTCOME == 'upgraded'
         run: |
           read -ra dirs <<<"$DIRS"
           nix shell --inputs-from . nixpkgs#crane nixpkgs#python3 nixpkgs#git -c \
-            python3 .github/bump/readiness.py --base "$BASE" "${dirs[@]}"
+            python3 .github/bump/readiness.py --base "$BASE" \
+              --sources "$RUNNER_TEMP/sources.json" "${dirs[@]}"
+          # A failed command inside the echo would not stop the step, and an
+          # empty output would read as "no image moved".
+          sources=$(jq -c . "$RUNNER_TEMP/sources.json")
+          echo "sources=$sources" >> "$GITHUB_OUTPUT"
 
   publish:
     needs: [agent, verify]
@@ -404,6 +463,9 @@ jobs:
       BASE: ${{ needs.agent.outputs.base }}
       OUTCOME: ${{ needs.agent.outputs.outcome }}
       MODEL: ${{ needs.agent.outputs.model }}
+      # The images that come from a new place, as a JSON list of Markdown
+      # lines. The verify job sets it only for the outcome "upgraded".
+      SOURCES: ${{ needs.verify.outputs.sources }}
     steps:
       - name: Get a token for the bump app
         id: app
@@ -436,10 +498,15 @@ jobs:
           read -ra dirs <<<"$DIRS"
           "$RUNNER_TEMP/check-paths.sh" "$BASE" "${dirs[@]}"
 
-      # An upgrade opens a normal pull request. Any other outcome needs a
-      # person: a draft pull request when the agent committed work, so it is
-      # not lost, or an issue when it did not. Both carry the label
-      # bump:needs-person.
+      # An upgrade opens a normal pull request, which the combined pull
+      # request picks up. An upgrade that moves an image to another
+      # repository or registry gets the label bump:needs-person, so it waits
+      # until a person has checked the new source. Any other outcome needs a
+      # person too: a draft pull request when the agent committed work, so it
+      # is not lost, or an issue when it did not. Both carry the label.
+      #
+      # The description opens with what the reader must do, because that is
+      # what they open it to find out.
       - name: Hand the result over
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
@@ -451,48 +518,77 @@ jobs:
               -H "Accept: application/vnd.github+json" \
               "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/$2" --data-binary @-
           }
-          cost=$(jq -r '.cost // "unknown"' "$RUNNER_TEMP/in/usage.json")
           commits=$(git rev-list --count "$BASE..HEAD")
-          # The report is agent-written text. Break each @ so that no name in
-          # it notifies anyone on GitHub.
-          report=$(sed 's/@/@\xe2\x80\x8b/g' "$RUNNER_TEMP/in/report.md" | head -c 50000)
+          # The report and the image names are text the agent's commits
+          # control. Break each @ so that no name in them notifies anyone on
+          # GitHub.
+          quiet() { sed 's/@/@\xe2\x80\x8b/g'; }
+          report=$(quiet < "$RUNNER_TEMP/in/report.md" | head -c 50000)
+          # An upgrade with no list of image sources must not open as an
+          # update that nobody has to check.
+          if [ "$OUTCOME" != upgraded ]; then
+            SOURCES='[]'
+          elif ! jq -e 'type == "array"' <<<"$SOURCES" > /dev/null; then
+            echo "::error::the verify job gave no list of image sources"
+            exit 1
+          fi
+          sources=$(jq -r '.[] | "- \(.)"' <<<"$SOURCES" | quiet)
+          made="An agent ($MODEL) ran in [this workflow run]($RUN_URL)."
+          hold=true
           case "$OUTCOME" in
             upgraded)
               title="Update $PACKAGE to $TARGET"
-              summary="An agent ($MODEL, \$$cost) wrote this change in [this workflow run]($RUN_URL). The workflow ran \`scripts/check-bump.sh\` on it again and it passed, and every changed file is in a place a version bump may touch. Once its checks pass, the daily combined pull request carries it, and merging that closes this one. A bump that changes where an image comes from waits for a person. To keep it out, push a commit to it or label it \`$LABEL\`."
+              intro="This pull request updates \`$PACKAGE\` from \`$PINNED\` to \`$TARGET\` (upstream tag \`$TAG\`)."
+              made+=" The workflow then re-ran \`scripts/check-bump.sh\`, which passed, and confirmed that only files allowed in a version bump changed."
+              if [ -n "$sources" ]; then
+                todo="Verify the image repositories below. This pull request is on hold with \`$LABEL\` because it adds or changes where an image comes from:"$'\n\n'"$sources"$'\n\n'"Because the agent reads upstream text (such as release notes and issues) that could carry untrusted instructions, confirm that each image repository belongs to the upstream project. If it does, remove the \`$LABEL\` label so the next daily combined pull request includes this update. If one is wrong, close this pull request."
+              else
+                hold=false
+                todo="Nothing, unless you want to hold this update back. Once the checks on this pull request pass, the daily combined pull request includes it and closes this pull request when merged. Any open questions or untested steps appear under \"For the reviewer\" below. To hold this update back, add the \`$LABEL\` label or push a commit to this branch."
+              fi
               ;;
             held)
               title="Held: $PACKAGE stays below $TARGET"
-              summary="An agent ($MODEL, \$$cost) chose not to move to this version, in [this workflow run]($RUN_URL). Its report says why. Close this once you agree, or start the workflow again with other instructions."
+              intro="\`$PACKAGE\` stays at \`$PINNED\`. The agent chose not to upgrade it to \`$TARGET\` (upstream tag \`$TAG\`)."
+              todo="Review the reason in the agent's report below. If you agree, close this issue or pull request. If you want to upgrade anyway, run the \`Bump agent\` workflow again for \`$PACKAGE\` with instructions in \`extra\`."
               ;;
             needs-decision)
               title="Decide: $PACKAGE $TARGET"
-              summary="An agent ($MODEL, \$$cost) stopped at a choice a person must make, in [this workflow run]($RUN_URL). Its report gives the options and a recommendation."
+              intro="\`$PACKAGE\` is at \`$PINNED\`. Upgrading to \`$TARGET\` (upstream tag \`$TAG\`) requires a decision from a maintainer."
+              todo="Choose one of the options under \"Outcome\" in the agent's report below, which lists the trade-offs of each option and a recommendation."
               ;;
             not-ready)
               title="Not ready: $PACKAGE $TARGET"
-              summary="An agent ($MODEL, \$$cost) found that something this release needs is not published, in [this workflow run]($RUN_URL). Its report says what is missing. The check that runs before a bump starts (\`.github/bump/readiness.py\`) did not see it, so that check has a gap for this package. Start the workflow again once the release is complete."
+              intro="\`$PACKAGE\` is at \`$PINNED\`. It cannot upgrade to \`$TARGET\` (upstream tag \`$TAG\`) yet because upstream has not published everything this release needs."
+              todo="See the agent's report below for what is missing, then run the \`Bump agent\` workflow again for \`$PACKAGE\` once upstream publishes it. Update the pre-bump check (\`.github/bump/readiness.py\`), which did not catch what was missing for this package."
               ;;
             blocked-on-kix)
               title="Blocked on Kix: $PACKAGE $TARGET"
-              summary="An agent ($MODEL, \$$cost) found that Kix itself must change before this upgrade, in [this workflow run]($RUN_URL). Its report and housekeeping entry say what."
+              intro="\`$PACKAGE\` is at \`$PINNED\`. It cannot upgrade to \`$TARGET\` (upstream tag \`$TAG\`) until Kix changes."
+              todo="Make the Kix change described in the agent's report below and in its housekeeping entry, then run the \`Bump agent\` workflow again for \`$PACKAGE\`."
               ;;
           esac
           {
             # batch.py and bump-detect.yml read both lines.
             echo "<!-- bump-dirs: $DIRS -->"
             echo "<!-- bump-target: $PACKAGE $TARGET -->"
-            echo "\`$PACKAGE\` pins \`$PINNED\`. The target is \`$TARGET\` (tag \`$TAG\`), the newest release whose images are published."
+            echo "$intro"
             if [ -n "$NEWER" ]; then
               echo
               echo "Upstream has also released ${NEWER// /, }. The registry does not have all of their images yet, so a later bump takes them."
             fi
             echo
-            echo "$summary"
+            echo "## What you need to do"
+            echo
+            echo "$todo"
             echo
             echo "## The agent's report"
             echo
             echo "$report"
+            echo
+            echo "## How this was made"
+            echo
+            echo "$made"
             echo
             echo "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
           } > "$RUNNER_TEMP/body.md"
@@ -514,8 +610,14 @@ jobs:
                 '{title: $title, body: $body}' | api POST issues | jq -r '.number')
           fi
           echo "Opened $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/issues/$number"
-          if [ "$OUTCOME" != upgraded ]; then
-            jq -n --arg label "$LABEL" '{labels: [$label]}' | api POST "issues/$number/labels" > /dev/null
+          if [ "$hold" = true ]; then
+            # The label is all that keeps a held bump out of the combined
+            # pull request, so a bump that cannot be labelled is closed.
+            if ! jq -n --arg label "$LABEL" '{labels: [$label]}' | api POST "issues/$number/labels" > /dev/null; then
+              echo '{"state": "closed"}' | api PATCH "issues/$number" > /dev/null || true
+              echo "::error::could not label #$number with $LABEL, so it was closed"
+              exit 1
+            fi
           fi
 
   escalate:

@@ -42,6 +42,14 @@ scripts/check-bump.sh ${PKG_DIR1} ${OLD} ${BASE}
 
 It prints one line per check and keeps each check's output in a log file. Run it, fix what it reports, commit, and run it again until it passes. It also lists places where the old version still appears. Update each one, or say in your report why it stays. If you cannot make it pass, your outcome is not `upgraded`. The workflow runs it again on amd64 after you finish, and only your committed work counts. It also checks that the package pins `${TARGET}`, and that every image the package names has a linux/amd64 build, and a linux/arm64 build where the image it replaces has one. If an image you need is not published, your outcome is `not-ready`.${CHECK_MORE}
 
+## Risky updates
+
+An update is risky when it crosses a major version, when the new version changes stored data in a way the old version cannot read, or when it removes or renames something a user may have set. Decide this in step 1, from upstream's notes and source. A risky update does not go to a person. You handle it, with a harder test and clearer instructions for users:
+
+- In step 3, write state of the kinds the new version migrates or changes, and use the features upstream says it changes.
+- In step 5, check that state after the upgrade, then go back the way your change record tells users to, and check the state again.
+- The `silent` change record gives users the steps in order: what to check or change before they upgrade, what to back up, what cannot be undone, and how to go back. Quote upstream on what is one-way. Give only steps you ran, or that upstream documents for the version users are on now.
+
 ## Change record kinds
 
 Choose each record's kind from what a user who upgrades gets. Agents most often choose `note` for a change a user can see. Check that first.
@@ -55,11 +63,11 @@ Choose each record's kind from what a user who upgrades gets. Agents most often 
 
 ## Outcome
 
-Write exactly one of these words to `${OUTCOME}`, and give the same word as the first line of your report:
+Write exactly one of these words to `${OUTCOME}`, and put the same word alone on the first line under `### Outcome` in your report:
 
-- `upgraded`: the package is at the target, it is tested, and `check-bump` passes. If the upgrade migrates data in a way the old version cannot read, you also tested going back the way the record says: the old image against the migrated data, or a restore of a backup.
+- `upgraded`: the package is at the target, `check-bump` passes, and the upgrade test passed. The test passed when the old version ran and held the state you wrote, you deployed the target over it, the state was intact afterwards, and the software did new work. If the upgrade migrates data in a way the old version cannot read, you also tested going back the way the record says: the old image against the migrated data, or a restore of a backup. A risky update that passes is `upgraded`, like any other.
 - `held`: you chose not to move, because the target is broken, withdrawn, a pre-release, or has a regression that affects users (say which issue). Commit nothing but housekeeping entries.
-- `needs-decision`: a person must choose, such as an upgrade path upstream does not support directly, accepting a range that refuses many clusters, a data migration you could not test going back from, or an image with no arm64 build. Give the options, what each costs, and your recommendation. Commit the work you have.
+- `needs-decision`: a person must choose, such as an upgrade path upstream does not support directly, accepting a range that refuses many clusters, an upgrade test that failed or that you could not run (say which step, and why), a data migration you could not test going back from, or an image with no arm64 build. Give the options, what each costs, and your recommendation. Commit the work you have.
 - `not-ready`: the target is released, but something the package needs from it is not published yet, such as a Helm chart, or an image that comes from chart values. The workflow already confirmed the images whose tag names the version, so this should be rare. Say what is missing and where you looked. Commit nothing.
 - `blocked-on-kix`: Kix itself must change first, such as a missing feature or a bug in the library. Add a housekeeping entry that says what, and stop. Do not work around it in the package.
 
@@ -77,10 +85,12 @@ Only `upgraded` opens a normal pull request. Every other outcome goes to a perso
 
 ## Report
 
-Write your report to `${REPORT}`, and also give it as your final reply. Keep it under 80 lines, with these sections:
+Write your report to `${REPORT}`, and also give it as your final reply. The workflow posts this report in the pull request or issue description under "The agent's report". A maintainer who has not seen your work reads it to find out what they need to do. Use full sentences and full commit hashes. Leave out notes to yourself and any names the reader cannot look up.
 
-1. **Outcome**: first line is the outcome word. Then the version you reached, the BASE hash, and your final commit hash. For `needs-decision`, the options and your recommendation go here.
-2. **Upstream changes**: what you found, what you acted on, and what upstream says about the upgrade path and about going back.
-3. **What you changed**: files with a one-line reason each, each image and whether it moved, and the change record kind with the reason.
-4. **Tests**: each command and its real result. Mark any step you did not run. Paste the final `check-bump` output.
-5. **For the reviewer**: anything a person must decide or check before merging.
+Keep it under 80 lines. Use exactly these `###` headings, in this order:
+
+1. `### Outcome`: put the outcome word alone on the first line. Follow it with one or two sentences stating what happened, the version you reached, the BASE hash, and your final commit hash. Then one line that starts `Risk:` and says `routine` or `risky`, with the reason, and for a risky update what the upgrade test showed. For `needs-decision`, list the options, the trade-offs of each, and your recommendation.
+2. `### For the reviewer`: list anything a person must decide or check before merging. Write each item as a question, give your answer and reason, and state what goes wrong if your answer is wrong. Also list anything you did not test. If there is nothing, write "Nothing to decide or check."
+3. `### Upstream changes`: summarize what you found, what you acted on, and what upstream says about the upgrade path and going back.
+4. `### What changed`: list every changed file with a one-line reason, every image and whether its repository, tag, or digest changed, and every change record with its kind and reason.
+5. `### Tests`: list each command and its actual result, mark any step you did not run, and paste the final `check-bump` output.
