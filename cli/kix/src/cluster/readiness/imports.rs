@@ -319,14 +319,22 @@ pub(crate) async fn wait_for_import_target(
 
         let elapsed = start.elapsed();
         if elapsed >= timeout {
-            let message = format!(
-                "import target {}/{} (apiVersion {}) not found on the cluster before the timeout expired.",
-                target.kind, target.name, target.api_version
-            );
+            let message = timeout_message(target, &status_msg);
             return Ok(ReadinessResult::TimedOut { elapsed, message });
         }
         tokio::time::sleep(POLL_INTERVAL).await;
     }
+}
+
+/// Return the message for an import target that was not ready when the
+/// timeout expired. It ends with the last status the poll saw, because a
+/// target that exists and is not ready needs a different fix from one that
+/// is missing.
+fn timeout_message(target: &ImportTarget, last_status: &str) -> String {
+    format!(
+        "import target {}/{} (apiVersion {}) was not ready before the timeout expired. Last status: {last_status}.",
+        target.kind, target.name, target.api_version
+    )
 }
 
 /// Check whether a Service has at least one ready endpoint by querying the
@@ -524,4 +532,29 @@ pub(crate) async fn wait_for_expectations(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A Service that exists but has no ready endpoints times out with
+    /// that status, so the message does not say the Service is missing.
+    #[test]
+    fn a_timeout_names_the_last_status() {
+        let target = ImportTarget {
+            kind: "Service".into(),
+            api_version: "v1".into(),
+            name: "rabbitmq".into(),
+            namespace: Some("queue".into()),
+            expected_keys: Vec::new(),
+            served_versions: Vec::new(),
+        };
+        let message = timeout_message(&target, "Service exists, waiting for ready endpoints");
+        assert_eq!(
+            message,
+            "import target Service/rabbitmq (apiVersion v1) was not ready before the timeout expired. Last status: Service exists, waiting for ready endpoints."
+        );
+        assert!(!message.contains("not found"));
+    }
 }
