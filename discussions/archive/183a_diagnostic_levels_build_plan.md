@@ -2,7 +2,7 @@
 
 **Release:** Steps 2 to 4 ship in one release. Step 2 alone lets a package's `accept` cover a finding that the cluster raised for the whole cluster with `ruleOverrides.byRule`, and step 4 adds the setting that stops it (`honorPackageAcceptances`). Step 2 already lets a `byNamespace` or `byOwner` level win over `accept`.
 
-**Status:** Plan. Step 1 is built (names and the registry). Step 2 is built (acceptance and the `kix check` output). Steps 3 and 4 are not started.
+**Status:** Built. All four steps merged on 2026-12-05 (pull requests 469, 472, 473, and 474; the rule renames in 471). What stayed open is in `ROADMAP.md`, under "Open design questions".
 **Related:** `183_diagnostic_levels.md` (the design and its decisions).
 
 Four pull requests, in this order, all for 0.12. Each leaves `main` working and releasable. Steps 1 to 3 only add. **Step 4 is the one breaking change.**

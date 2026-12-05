@@ -1,6 +1,6 @@
 # 183: Suppress, demote, and promote what Kix reports
 
-**Status:** Design/Decided 2026-12-04. Ready to build, for 0.12. Build plan: `183a_diagnostic_levels_build_plan.md`.
+**Status:** Built, merged 2026-12-05, for 0.12. Build plan: `183a_diagnostic_levels_build_plan.md`. What stayed open is in `ROADMAP.md`, under "Open design questions".
 **Related:** `176_housekeeping_design_read.md` (section 6, the package author's half), `153_packages_reading_scorecard_policy.md` (a package that reads a rule's level), `80_structured_diagnostics.md` (the record a warning or error is carried in), `archive/60_scorecard_rules_design.md` (the rule and override model in use today), `housekeeping/reviews/2026-12-04.md` (theme 9).
 **Code:** `kix/lib/scorecard.nix`, `kix/lib/rules/`, `kix/lib/core/error.nix`, `kix/lib/eval/validate.nix`, `kix/lib/unsafe.nix`, `kix/lib/modules.nix:819-893`, `cli/kix-cli/src/commands/check.rs`, `scripts/change-records.py`.
 
