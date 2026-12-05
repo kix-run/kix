@@ -136,6 +136,8 @@ in
 | `deps` | list of dependency views | `[ ]` | Upstream Kix dependency views whose top-level context-carrying `out.*` strings are attached to chart workloads for network-policy edge discovery. |
 | `accept` | attrset of lists | `{ }` | Scorecard findings to accept on rendered chart resources, keyed by `"<Kind>/<name>"` (see [`accept`](#accept)). |
 
+Kix keeps the metadata a chart renders on each object, such as `finalizers`, apart from `ownerReferences` and the fields the Kubernetes API server sets (`uid`, `resourceVersion`, `generation`, `creationTimestamp`, and `managedFields`). Kix renders the chart without a cluster, so the chart cannot know an owner's `uid`.
+
 ### Automatic intra-chart DAG reconstruction
 
 Raw Helm YAML files have no deployment ordering between objects. When `scope.helm.importChart` wraps a chart, Kix inspects every rendered manifest and reconstructs the intra-chart dependency graph automatically:

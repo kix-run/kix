@@ -248,6 +248,14 @@ let
           finalizers = [ "example.com/cleanup-protection" ];
           creationTimestamp = null;
           uid = "0000";
+          ownerReferences = [
+            {
+              apiVersion = "v1";
+              kind = "ConfigMap";
+              name = "owner";
+              uid = "1111";
+            }
+          ];
         };
       }
       {
@@ -639,8 +647,8 @@ in
 
   # The strip options apply to pod template annotations as they do to the
   # object's own, and apart from the strategy option.
-  # An imported chart object keeps its finalizers, and drops the metadata
-  # fields only the API server sets.
+  # An imported chart object keeps its finalizers, and drops its owner
+  # references and the metadata fields only the API server sets.
   helm-import-keeps-chart-finalizers =
     let
       sa = byName "guarded" finalizerManifests;
@@ -651,6 +659,7 @@ in
       && deployment.metadata.finalizers == [ "example.com/cleanup-protection" ]
       && !(sa.metadata ? creationTimestamp)
       && !(sa.metadata ? uid)
+      && !(sa.metadata ? ownerReferences)
     )
     || throw "chart metadata: ${
       builtins.toJSON [

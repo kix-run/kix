@@ -212,9 +212,13 @@ let
 
   # Return the `extra` a chart resource needs on top of the fields the
   # wrappers pass by name: the fields other than `metadata`, and the
-  # metadata fields such as `finalizers` and `ownerReferences` that the
-  # builders take no argument for. Fields the API server sets are dropped,
-  # and a Secret without a `type` gets "Opaque", the server default.
+  # metadata fields such as `finalizers` that the builders take no argument
+  # for. Fields the API server sets are dropped, and a Secret without a
+  # `type` gets "Opaque", the server default. `ownerReferences` is dropped
+  # too. Kix renders a chart offline, where `lookup` returns nothing, so the
+  # chart cannot know an owner's uid. An entry without a uid fails at apply,
+  # and an entry with a fixed uid names an owner this cluster lacks, so the
+  # garbage collector deletes the object. Kix tracks these objects itself.
   chartExtra =
     kind: resource:
     let
@@ -235,6 +239,7 @@ let
           "deletionGracePeriodSeconds"
           "managedFields"
           "selfLink"
+          "ownerReferences"
         ])
       ) (resource.metadata or { });
     in
