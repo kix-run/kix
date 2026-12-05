@@ -1073,32 +1073,32 @@ fn write_not_checked(out: &mut String, plan: &Plan) -> fmt::Result {
                     "objects use a CustomResourceDefinition created by this deploy",
                 ),
                 UncheckedReason::CrdInstalledByKix => (
-                    "object uses a Kix CustomResourceDefinition that Kix installs when the deploy starts",
-                    "objects use a Kix CustomResourceDefinition that Kix installs when the deploy starts",
+                    "object uses a CustomResourceDefinition that Kix installs when the deploy starts",
+                    "objects use a CustomResourceDefinition that Kix installs when the deploy starts",
                 ),
                 UncheckedReason::CrdInstalledOutsideKix => (
-                    "object uses a CustomResourceDefinition not yet on the cluster (Kix does not create it, and the deploy waits for an operator or external tool to install it)",
-                    "objects use a CustomResourceDefinition not yet on the cluster (Kix does not create it, and the deploy waits for an operator or external tool to install it)",
+                    "object uses a CustomResourceDefinition not yet on the cluster; Kix does not create it, so the deploy waits for an operator or external tool to install it",
+                    "objects use a CustomResourceDefinition not yet on the cluster; Kix does not create it, so the deploy waits for an operator or external tool to install it",
                 ),
                 UncheckedReason::CrdChangedByThisDeploy => (
-                    "object uses a CustomResourceDefinition changed by this deploy, so it was checked against the definition currently on the cluster",
-                    "objects use a CustomResourceDefinition changed by this deploy, so they were checked against the definition currently on the cluster",
+                    "object uses a CustomResourceDefinition changed by this deploy, so the dry run could not check it against the updated definition",
+                    "objects use a CustomResourceDefinition changed by this deploy, so the dry run could not check them against the updated definition",
                 ),
                 UncheckedReason::NamespaceCreatedByThisDeploy => (
                     "object is in a Namespace created by this deploy",
                     "objects are in a Namespace created by this deploy",
                 ),
                 UncheckedReason::WebhookNoDryRun => (
-                    "object calls an admission webhook that does not support dry run",
-                    "objects call an admission webhook that does not support dry run",
+                    "object triggers an admission webhook that does not support dry run",
+                    "objects trigger an admission webhook that does not support dry run",
                 ),
                 UncheckedReason::WebhookBackendWrittenByThisDeploy => (
-                    "object calls an admission webhook whose Service is missing or not ready, and this deploy writes that Service or the package that serves it",
-                    "objects call an admission webhook whose Service is missing or not ready, and this deploy writes that Service or the package that serves it",
+                    "object triggers an admission webhook whose Service is missing or not ready; this deploy applies that Service or the package that serves it",
+                    "objects trigger an admission webhook whose Service is missing or not ready; this deploy applies that Service or the package that serves it",
                 ),
                 UncheckedReason::DependencyNotChecked => (
-                    "object was not reached by the dry run (for example, because it was cancelled early)",
-                    "objects were not reached by the dry run (for example, because it was cancelled early)",
+                    "object was not reached because the dry run stopped early",
+                    "objects were not reached because the dry run stopped early",
                 ),
             };
             let why = if names.len() == 1 { one } else { many };
@@ -1541,7 +1541,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("1 object calls an admission webhook that does not support dry run:"),
+            text.contains("1 object triggers an admission webhook that does not support dry run:"),
             "{text}"
         );
     }

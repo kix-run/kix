@@ -747,7 +747,7 @@ fn same_cluster(record: &str, build_cluster: &str, cluster: &str) -> Result<()> 
         return Ok(());
     }
     Err(miette!(
-        "deploy record '{record}' is a build of Kix cluster '{build_cluster}', not '{cluster}'. Nothing was applied."
+        "cannot roll back Kix cluster '{cluster}' to deploy record '{record}': its build was made for Kix cluster '{build_cluster}'. Nothing was applied to the cluster. Run `kix rollback {cluster}` interactively to pick another deploy record, or check out the git commit you want to restore and run `kix deploy {cluster}`."
     ))
 }
 
