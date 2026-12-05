@@ -42,15 +42,6 @@ pub const COMMANDS: &[RemovedCommand] = &[
         },
     },
     RemovedCommand {
-        name: "inspect",
-        removed: Removed {
-            old: "kix inspect",
-            new: "kix list resources",
-            id: "K0450",
-            note: "",
-        },
-    },
-    RemovedCommand {
         name: "images",
         removed: Removed {
             old: "kix images",
@@ -747,11 +738,6 @@ mod tests {
                 &["kix", "apply", "c"][..],
                 &["kix", "deploy", "c"][..],
                 "K9947",
-            ),
-            (
-                &["kix", "inspect", "c"],
-                &["kix", "list", "resources", "c"],
-                "K0450",
             ),
             (
                 &["kix", "images", "c", "--sources"],

@@ -11,6 +11,7 @@ pub mod export;
 pub mod gc;
 pub mod graph;
 pub mod graph_stream;
+pub mod inspect;
 pub mod list;
 pub(crate) mod lock;
 pub mod logs;

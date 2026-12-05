@@ -157,9 +157,9 @@ pub use read::{Bundle, OpenBundle, PathsChecked};
 pub use write::{BundleFile, Contents, from_local};
 
 /// The `format` field of every bundle header.
-pub(crate) const FORMAT: &str = "kix-bundle";
+pub const FORMAT: &str = "kix-bundle";
 /// The version Kix writes and reads. A reader refuses any other.
-pub(crate) const VERSION: u32 = 3;
+pub const VERSION: u32 = 3;
 /// The file extension `kix bundle` suggests.
 pub const EXTENSION: &str = "kixbundle";
 /// The store name of the package index.
@@ -193,7 +193,8 @@ pub(crate) const MAX_RECEIPT_BYTES: usize = 256 * 1024;
 /// times its size at worst.
 pub(crate) const MAX_WARNINGS_BYTES: usize = 1024 * 1024;
 
-pub(crate) const LIMITS: Limits = Limits {
+/// The caps of a bundle, as a [`Limits`].
+pub const LIMITS: Limits = Limits {
     stored: MAX_STORED_BYTES,
     header: MAX_HEADER_BYTES,
     frame: MAX_FRAME_BYTES,

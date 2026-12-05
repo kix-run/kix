@@ -1880,6 +1880,7 @@ dependencies = [
  "insta",
  "k8s-openapi",
  "kix-bundle",
+ "kix-container",
  "kix-lib",
  "kube",
  "miette",
