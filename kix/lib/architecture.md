@@ -112,7 +112,7 @@ flake.nix → mkFlake.nix → buildCluster (eval/cluster.nix)
 | `kix/contracts/experimental/clickhouse.nix` | `kix.contracts.experimental.clickhouse`: ClickHouse server contract (`httpUrl`, `nativeEndpoint`, `host`, `ports`, `username`, `credentials`, `clusterName`, `version`, `replicas`, `replicaHosts`), which `clickhouse` and `clickhouse-cluster` both pass. |
 | `vocab/pins.nix` | `kix.pins`: loads and validates committed JSON pin files. |
 | `vocab/quantity.nix` | Kubernetes quantity grammar (`kix.types.quantity`) and parser (`kix.parseQuantity`). |
-| `vocab/quota-use.nix` | The least a namespace's objects use of its ResourceQuota, from built-in pod kinds and CRD `usesAtLeast` declarations; `buildCluster` refuses a build whose least use is over a quota. |
+| `vocab/quota-use.nix` | The least a namespace's objects use of its ResourceQuota, from built-in pod kinds and CRD `usesAtLeast` declarations; `buildCluster` refuses a build whose least use is over a quota, or whose containers leave unset a CPU or memory value a quota limits. |
 | `vocab/storage-class.nix` | `kix.types.storageClass` and `kix.storage.mkClasses` for StorageClass provider packages. |
 | `vocab/snapshot-class.nix` | `kix.types.volumeSnapshotClass`, `kix.storage.snapshotClassProblems`, and `kix.storage.mkSnapshotClasses` for CSI driver packages. |
 | `vocab/toleration.nix` | `kix.types.toleration` and `kix.tolerations.{problems,render}` for packages with a toleration option. |

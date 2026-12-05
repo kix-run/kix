@@ -75,6 +75,10 @@ in
     # with a ResourceQuota for them, and Autopilot refuses user workloads in
     # `kube-system`, the one such namespace a user could name.
     criticalPriorityNamespaces = lib.mkDefault [ ];
+    # Autopilot gives a container without CPU or memory requests the default
+    # requests of its compute class. It leaves limits unset on clusters that
+    # support bursting.
+    fillsContainerRequests = lib.mkDefault true;
   };
 
   # The API server calls admission webhooks and aggregated APIs through the
