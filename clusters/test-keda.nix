@@ -42,16 +42,10 @@
 #      `kubectl auth can-i` true for each rule of their roles, as their own
 #      ServiceAccounts.
 #
-# Bring up (three workers for the NATS servers, no default CNI; Cilium
-# comes from this cluster):
-#   kind create cluster --name kix-keda --kubeconfig /tmp/kc-keda --config - <<EOF
-#   kind: Cluster
-#   apiVersion: kind.x-k8s.io/v1alpha4
-#   networking: { disableDefaultCNI: true, podSubnet: "10.244.0.0/16" }
-#   nodes: [ { role: control-plane }, { role: worker }, { role: worker }, { role: worker } ]
-#   EOF
+# The kind cluster has three workers, one for each NATS server.
+#
 # Build:    nix run .#kix -- check keda
-# Deploy:   KUBECONFIG=/tmp/kc-keda nix run .#kix -- deploy keda --context kind-kix-keda -y
+# Kind:     scripts/kind-for-test.sh keda
 
 { kix, packages }:
 

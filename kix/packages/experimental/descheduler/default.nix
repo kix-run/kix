@@ -269,7 +269,6 @@ in
         args = kix.mergeArgs {
           inherit scope;
           parser = "component-base";
-          id = "K9425";
           args = [
             {
               flags = [ "--policy-config-file=${policyDir}/policy.yaml" ];
@@ -345,7 +344,7 @@ in
                   serviceAccount = self.serviceAccount;
                   # SIGTERM cancels the run in progress and releases the
                   # Lease. 30 is the Kubernetes default, written out because
-                  # the reliability.gracefulShutdown scorecard rule reports a
+                  # the reliability.hasTerminationGracePeriod scorecard rule reports a
                   # pod spec without the field.
                   terminationGracePeriodSeconds = 30;
                   securityContext = {

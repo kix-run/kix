@@ -7,7 +7,9 @@
 //! - `kix.run/package`: owning package instance name
 //! - `kix.run/package-namespace`: namespace of the owning package
 //! - `kix.run/lifecycle`: package lifecycle used by migration detection
-//! - `kix.run/activations`: activation identity hashes, set during apply
+//!
+//! These annotations stay on Kix's side. [`crate::manifest::sent::of`] removes
+//! them before Kix sends an object to the cluster.
 //!
 //! Note: `kix.run/depends-on` is stamped at resource creation time in Nix (lib/k8s.nix).
 //! So is `kix.run/holds-data`, because it comes from the kind's declaration.

@@ -11,7 +11,7 @@ pub mod migrations;
 pub mod progress;
 pub mod render;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufReader, BufWriter};
 use std::path::Path;
 
@@ -19,6 +19,7 @@ use miette::miette;
 
 use kix::cluster::apply::{ChangeAction, RerunReason};
 use kix::cluster::inventory::SharedOrphan;
+use kix::cluster::migrate::DataHeld;
 use kix::cluster::scheduler::{DeployPlan, PrunePolicy};
 use kix::cluster::stream::NodeId;
 use kix::eval::store_graph::StoreGraph;
@@ -589,6 +590,7 @@ pub fn print_checked(checked: &CheckedPlan, fate: &str, verbose: bool) {
     output::progress_text(&render_plan_orphans(
         checked.orphans(),
         checked.orphan_markers(),
+        &checked.orphans_holding_data(),
         fate,
         checked.flags().prune,
         verbose,
@@ -638,9 +640,14 @@ pub fn kept_orphans_cleanup(cluster: &str) -> String {
 /// line of their own after the other orphans. They are listed one by one
 /// when `verbose` is set, or when the run deletes them (`prune` is
 /// [`PrunePolicy::Delete`]), so a delete always names what it deletes.
+///
+/// Each orphan in `holding_data` holds data or may hold data. Its line says
+/// which, and the count line says how many there are of each, so a reader
+/// sees which deletes may delete data.
 pub fn render_plan_orphans(
     orphans: &[ResourceId],
     markers: &HashSet<ResourceId>,
+    holding_data: &HashMap<ResourceId, DataHeld>,
     fate: &str,
     prune: PrunePolicy,
     verbose: bool,
@@ -651,13 +658,35 @@ pub fn render_plan_orphans(
     let (marked, objects): (Vec<ResourceId>, Vec<ResourceId>) =
         prunable.into_iter().partition(|rid| markers.contains(rid));
     if !objects.is_empty() {
+        let data_of = |rid: &ResourceId| holding_data.get(rid).copied().unwrap_or(DataHeld::No);
+        let count = |held: DataHeld| objects.iter().filter(|r| data_of(r) == held).count();
+        let counts: Vec<String> = [
+            match count(DataHeld::Yes) {
+                0 => None,
+                1 => Some("1 holds data".to_string()),
+                n => Some(format!("{n} hold data")),
+            },
+            match count(DataHeld::NotDeclared) {
+                0 => None,
+                n => Some(format!("{n} may hold data")),
+            },
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let held = if counts.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", output::yellow(&counts.join(", ")))
+        };
         let _ = writeln!(
             out,
-            "  {} object(s) left the build, {fate}:",
+            "  {} object(s) left the build{held}, {fate}:",
             output::red(&objects.len().to_string())
         );
         for rid in &objects {
-            let _ = writeln!(out, "    {} {}", output::red("-"), rid.display_id());
+            let note = holds_data_note(data_of(rid));
+            let _ = writeln!(out, "    {} {}{note}", output::red("-"), rid.display_id());
         }
     }
     if !marked.is_empty() {
@@ -678,6 +707,19 @@ pub fn render_plan_orphans(
     }
     out.push_str(&render_never_pruned(&kept, KeptFrom::LeftTheBuild));
     out
+}
+
+/// Return the note that ends the line of an object a command deletes when
+/// the object holds data or may hold data, or an empty string. Every list
+/// of deletes marks such objects with it.
+pub fn holds_data_note(held: DataHeld) -> String {
+    match held {
+        DataHeld::No => String::new(),
+        DataHeld::Yes => format!("  {}", output::yellow("(holds data)")),
+        DataHeld::NotDeclared => {
+            format!("  {}", output::yellow("(may hold data: not declared)"))
+        }
+    }
 }
 
 /// Print each orphan retained because another Kix cluster still deploys it.
@@ -813,7 +855,7 @@ mod render_tests {
     use kix::eval::store_graph::StoreGraph;
     use kix::plan::document::{Detail, Packages};
     use kix::plan::fixtures::*;
-    use kix::plan::{ManifestIndex, diff_garbage, diff_graphs};
+    use kix::plan::{ManifestIndex, diff_graphs};
     use serde_json::{Value, json};
 
     /// Serialize the `packages` section of the plan document for `diff`.
@@ -827,7 +869,7 @@ mod render_tests {
         old.push(crd("widgets.example.com", ("app", "web"), &h("crd")));
         let new_graph = StoreGraph::synthesize(&baseline(), &StoreGraph::empty("c"));
         let old_graph = StoreGraph::synthesize(&old, &new_graph);
-        let text = render_package_plan(&diff_garbage(&old_graph, &new_graph), true);
+        let text = render_package_plan(&diff_graphs(&old_graph, &new_graph), true);
         assert!(text.contains("~ web 1.0.0 (1 kept)"), "{text}");
         assert!(
             text.contains(
@@ -878,10 +920,8 @@ mod render_tests {
         ];
         let new_graph = StoreGraph::synthesize(&new, &StoreGraph::empty("c"));
         let old_graph = StoreGraph::synthesize(&old, &new_graph);
-        for d in [
-            diff_garbage(&old_graph, &new_graph),
-            diff_graphs(&old_graph, &new_graph),
-        ] {
+        {
+            let d = diff_graphs(&old_graph, &new_graph);
             assert_eq!(d.removed.len(), 1);
             let removed = d.removed[0].resource_count - 1;
             let text = render_package_plan(&d, true);
@@ -935,7 +975,7 @@ mod render_tests {
         new.remove(3);
         let new_graph = StoreGraph::synthesize(&new, &StoreGraph::empty("c"));
         let old_graph = StoreGraph::synthesize(&baseline(), &new_graph);
-        let text = render_package_plan(&diff_garbage(&old_graph, &new_graph), true);
+        let text = render_package_plan(&diff_graphs(&old_graph, &new_graph), true);
         assert!(text.contains("~ web 1.0.0 (1 removed)"), "{text}");
         assert!(text.contains("- ConfigMap/web@app"), "{text}");
     }
@@ -1009,6 +1049,7 @@ mod render_tests {
         let text = render_plan_orphans(
             &orphans,
             &HashSet::new(),
+            &HashMap::new(),
             "to be deleted after the apply (`--prune`)",
             PrunePolicy::Delete,
             false,
@@ -1020,6 +1061,49 @@ mod render_tests {
         assert!(text.contains("- ConfigMap/old@app"), "{text}");
         assert!(!text.contains("- Namespace"), "{text}");
         assert!(text.contains("! Namespace/gone"), "{text}");
+    }
+
+    /// A prune marks each object that holds data, marks each custom resource
+    /// that does not say in other words, and counts both.
+    #[test]
+    fn plan_orphans_mark_the_objects_that_hold_data() {
+        let pvc = ResourceId::new("", "PersistentVolumeClaim", "db", "data");
+        let config = ResourceId::new("", "ConfigMap", "db", "settings");
+        let rule = ResourceId::new("monitoring.coreos.com", "PrometheusRule", "db", "alerts");
+        let fate = "to be deleted after the apply (`--prune`)";
+        let text = render_plan_orphans(
+            &[config.clone(), pvc.clone()],
+            &HashSet::new(),
+            &HashMap::from([(pvc.clone(), DataHeld::Yes)]),
+            fate,
+            PrunePolicy::Delete,
+            false,
+        );
+        assert!(
+            text.contains(
+                "2 object(s) left the build (1 holds data), to be deleted after the apply (`--prune`):\n    \
+                 - ConfigMap/settings@db\n    \
+                 - PersistentVolumeClaim/data@db  (holds data)\n"
+            ),
+            "{text}"
+        );
+        let text = render_plan_orphans(
+            &[config, pvc.clone(), rule.clone()],
+            &HashSet::new(),
+            &HashMap::from([(pvc, DataHeld::Yes), (rule, DataHeld::NotDeclared)]),
+            fate,
+            PrunePolicy::Delete,
+            false,
+        );
+        assert!(
+            text.contains(
+                "3 object(s) left the build (1 holds data, 1 may hold data), to be deleted after the apply (`--prune`):\n    \
+                 - ConfigMap/settings@db\n    \
+                 - PersistentVolumeClaim/data@db  (holds data)\n    \
+                 - PrometheusRule.monitoring.coreos.com/alerts@db  (may hold data: not declared)\n"
+            ),
+            "{text}"
+        );
     }
 
     /// Import markers an older Kix applied get one line after the other
@@ -1038,7 +1122,14 @@ mod render_tests {
         let orphans = [config, marker("crd-ref-a"), marker("secret-ref-b")];
         let markers: HashSet<ResourceId> = orphans[1..].iter().cloned().collect();
         let fate = kept_orphans_fate("c");
-        let text = render_plan_orphans(&orphans, &markers, &fate, PrunePolicy::WarnOnly, false);
+        let text = render_plan_orphans(
+            &orphans,
+            &markers,
+            &HashMap::new(),
+            &fate,
+            PrunePolicy::WarnOnly,
+            false,
+        );
         assert!(
             text.contains("1 object(s) left the build, still on the cluster (run `kix gc c` to delete them):\n    - ConfigMap/old@app\n"),
             "{text}"
@@ -1052,7 +1143,14 @@ mod render_tests {
             "{text}"
         );
         assert!(!text.contains("crd-ref-a"), "{text}");
-        let listed = render_plan_orphans(&orphans, &markers, &fate, PrunePolicy::WarnOnly, true);
+        let listed = render_plan_orphans(
+            &orphans,
+            &markers,
+            &HashMap::new(),
+            &fate,
+            PrunePolicy::WarnOnly,
+            true,
+        );
         assert!(
             listed.contains("no longer creates marker objects for them:\n"),
             "{listed}"
@@ -1074,6 +1172,7 @@ mod render_tests {
         let text = render_plan_orphans(
             std::slice::from_ref(&marker),
             &markers,
+            &HashMap::new(),
             "to be deleted after the apply (`--prune`)",
             PrunePolicy::Delete,
             false,

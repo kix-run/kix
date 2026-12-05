@@ -5,8 +5,8 @@
 # integrations' configuration in config/notifiers.go up to v0.33.1 and in
 # notify/<integration>/config.go from v0.35.0, and the http_config of
 # prometheus/common) and, except sigv4's, has a `_file` twin that reads it
-# from a mounted file instead. The victoria-metrics-alert package runs
-# v0.33.1 and the alertmanager package runs v0.35.0, and both use this list.
+# from a mounted file instead. The victoria-metrics-alert and alertmanager
+# packages both use this list.
 #
 # Returns `settings` unchanged, or fails listing every inline credential.
 #

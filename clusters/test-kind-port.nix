@@ -9,6 +9,7 @@
 # Deployment and not on the Service.
 #
 # Build:  kix build kind-port
+# Kind:   scripts/kind-for-test.sh kind-port
 
 { kix, packages }:
 

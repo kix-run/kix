@@ -6,8 +6,7 @@
 # an A record per node through `--fqdn-template`. Its debug log shows the
 # records it writes.
 #
-# Bring up:  kind create cluster --name external-dns
-# Deploy:    kix deploy external-dns-tryout --context kind-external-dns -y
+# Kind:      scripts/kind-for-test.sh external-dns-tryout
 { kix, packages }:
 
 kix.buildCluster {

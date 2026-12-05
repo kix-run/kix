@@ -422,6 +422,59 @@ in
     )
     || throw "infisical-operator egress: remedy CNP ${builtins.toJSON remedyCnp}, message ${builtins.toJSON message}";
 
+  # The two push kinds answer `holdsData` per object. A push that deletes
+  # what it pushed from Infisical holds data. An InfisicalPushSecret does so
+  # only with `deletionPolicy = "Delete"`, and an InfisicalStaticSecretPush
+  # does so unless `syncOptions.deletionPolicy` says otherwise. The package
+  # offers no builder for an InfisicalStaticSecretPush, so the test takes
+  # the kind's declaration from the operator instance of the plain cluster,
+  # which builds the same CustomResourceDefinition.
+  infisical-operator-push-kinds-hold-data-by-deletion-policy =
+    let
+      withPushes = clusterWith {
+        consumer = mkConsumer {
+          extraParts =
+            { scope, infisicalOperator, ... }:
+            let
+              push = name: spec: scope.mkCR infisicalOperator.out.crds.InfisicalPushSecret { inherit name spec; };
+              staticPush =
+                name: spec:
+                scope.mkCR cluster.instances.infisical.infisical-operator.raw.crds.infisicalStaticSecretPushes {
+                  inherit name spec;
+                };
+            in
+            {
+              pushDeletes = push "push-deletes" { deletionPolicy = "Delete"; };
+              pushKeeps = push "push-keeps" { deletionPolicy = "None"; };
+              staticDefault = staticPush "static-default" { };
+              staticDeletes = staticPush "static-deletes" { syncOptions.deletionPolicy = "Delete"; };
+              staticKeeps = staticPush "static-keeps" { syncOptions.deletionPolicy = "None"; };
+            };
+        };
+      };
+      found = manifests withPushes;
+      markOf =
+        kind: name: (byName name (ofKind kind found)).metadata.annotations.${kixKeys.holdsData} or null;
+      marks = {
+        push-deletes = markOf "InfisicalPushSecret" "push-deletes";
+        push-keeps = markOf "InfisicalPushSecret" "push-keeps";
+        # The fixture's own push sets no deletionPolicy.
+        push = markOf "InfisicalPushSecret" "push";
+        static-default = markOf "InfisicalStaticSecretPush" "static-default";
+        static-deletes = markOf "InfisicalStaticSecretPush" "static-deletes";
+        static-keeps = markOf "InfisicalStaticSecretPush" "static-keeps";
+      };
+    in
+    marks == {
+      push-deletes = "true";
+      push-keeps = "false";
+      push = "false";
+      static-default = "true";
+      static-deletes = "true";
+      static-keeps = "false";
+    }
+    || throw "push kinds marked wrongly: ${builtins.toJSON marks}";
+
   # Each refused case fails and its corrected form builds, so a refusal
   # cannot pass on an unrelated failure in the fixture.
   infisical-operator-refusals =

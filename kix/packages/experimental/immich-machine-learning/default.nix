@@ -223,7 +223,12 @@ in
             };
           };
         }
-        // lib.optionalAttrs cached { availability.max = "none"; }
+        // lib.optionalAttrs cached {
+          availability = {
+            max = "none";
+            reason = "With `modelCache`, the worker mounts a single PersistentVolumeClaim as ReadWriteOnce, which can attach to only one node at a time. Remove the `modelCache` dependency to give each pod its own `emptyDir` cache and run multiple replicas.";
+          };
+        }
         |> kix.withMounts [
           self.cacheMount
           (kix.mount.emptyDir {

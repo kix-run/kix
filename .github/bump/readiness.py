@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Say whether container images can be pulled on the platforms Kix needs.
 
-Usage: readiness.py [--base <commit>] <package folder>...
+Usage: readiness.py [--base <commit> [--sources <file>]] <package folder>...
 
 An image is ready when its registry has it for linux/amd64, which most
 clusters run, and for every other platform in PLATFORMS that the image it
@@ -15,6 +15,12 @@ the given package folders, which the bump workflow does after the agent has
 finished. With `--base`, each image is compared with the image the same
 option held at that commit. Without it, each image needs linux/amd64 only.
 Both callers read the images from the packages themselves.
+
+With `--sources`, it also writes to that file, as a JSON list, one line of
+Markdown for each image that comes from another place than at the base
+commit. The agent that writes a bump reads release notes anyone can write,
+so the bump workflow holds such a bump until a person has checked the new
+source. A moved image does not change the exit status.
 
 It needs `crane` on the PATH, and `nix` and `git` when run as a script.
 
@@ -121,6 +127,28 @@ def reference(image: dict) -> str:
     return f"{image['repository']}:{image['tag']}"
 
 
+def source_changes(name: str, images: list, before: list) -> list[str]:
+    """Return one line for each image of a package that comes from a new place.
+
+    `images` and `before` are the package's default images now and at the
+    base commit. An image comes from a new place when its option names
+    another repository, which includes the registry, or when the option
+    did not exist at the base commit.
+    """
+    old = {i["path"]: i["repository"] for i in before if i["repository"]}
+    lines = []
+    for i in images:
+        repository, was = i["repository"], old.get(i["path"])
+        if not repository or repository == was:
+            continue
+        option = f"`{name}.{i['path']}`"
+        if was:
+            lines.append(f"{option} moved from `{was}` to `{repository}`")
+        else:
+            lines.append(f"{option} is new and comes from `{repository}`")
+    return lines
+
+
 def default_images(tree: str) -> dict:
     return json.loads(
         subprocess.run(
@@ -134,10 +162,12 @@ def default_images(tree: str) -> dict:
 
 def main() -> int:
     dirs = sys.argv[1:]
-    base = None
+    base = sources = None
     if dirs[:1] == ["--base"]:
         base, dirs = dirs[1], dirs[2:]
-    if not dirs:
+        if dirs[:1] == ["--sources"]:
+            sources, dirs = dirs[1], dirs[2:]
+    if not dirs or any(d.startswith("--") for d in dirs):
         print(__doc__, file=sys.stderr)
         return 2
     images = default_images("./.")
@@ -153,8 +183,14 @@ def main() -> int:
             f'(builtins.fetchGit {{ url = "{root}"; rev = "{base}"; }})'
         )
     fail = 0
+    moved = []
     for d in dirs:
         level, name = Path(d).parts[-2:]
+        moved += source_changes(
+            name,
+            images.get(level, {}).get(name, []),
+            before.get(level, {}).get(name, []),
+        )
         found = [
             i
             for i in images.get(level, {}).get(name, [])
@@ -180,6 +216,10 @@ def main() -> int:
                 fail = 1
             else:
                 print(f"ok     {label}")
+    for line in moved:
+        print(f"moved  {line}")
+    if sources:
+        Path(sources).write_text(json.dumps(moved))
     return fail
 
 

@@ -361,6 +361,15 @@ in
       # The controller watches every cert-manager kind and crashes until the
       # API server serves them.
       requires = builtins.attrValues self.crds;
+      # The container has a liveness probe, so this entry covers the missing
+      # readiness probe only.
+      accept = [
+        {
+          rule = "reliability.hasProbes";
+          container = "cert-manager-controller";
+          reason = "The cert-manager v1.21.3 controller serves /livez on its health port and has no readiness endpoint.";
+        }
+      ];
       spec = {
         # Leader-elected: one replica serves; from `node` up a standby takes
         # over when a node is lost.

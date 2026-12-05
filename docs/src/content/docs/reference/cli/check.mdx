@@ -15,14 +15,15 @@ This page is hand-maintained. Check `cli/kix-cli/src/cli.rs` and
 ## Synopsis
 
 ```text
-kix check <CLUSTER> [-o text|json|yaml|sarif] [--flake <FLAKE>]
-          [--override-input <INPUT> <URL>]... [--no-cache]
+kix check <CLUSTER> [-o text|json|yaml|sarif] [--fail-on info|warning|error]
+          [--flake <FLAKE>] [--override-input <INPUT> <URL>]... [--no-cache]
 ```
 
 | Argument or flag | Default | Meaning |
 | --- | --- | --- |
 | `<CLUSTER>` | | Cluster name to evaluate. |
-| `-o`, `--output` | `text` | `text` prints a `TOOL`, `RESULT`, `DETAILS` table, then the scorecard findings. `json` and `yaml` print an array of `{ tool, result, details }`. The `scorecard` entry also has `findings`, and so does the `eval` entry when there are library warnings or errors. `sarif` prints SARIF 2.1.0 JSON, described below. |
+| `-o`, `--output` | `text` | `text` prints a `TOOL`, `RESULT`, `DETAILS` table, followed by any findings and warnings. `json` and `yaml` print an array of `{ tool, result, details }`, with `findings` when non-empty, `summary` (plus `accepted` and `rules_off` when non-empty) on the `scorecard` entry, and `not_read` and `skipped` on the `sops` entry. `sarif` prints SARIF 2.1.0 JSON, described below. |
+| `--fail-on <LEVEL>` | `error` | Exit 1 when an unaccepted finding at `<LEVEL>` (`info`, `warning`, or `error`) or higher is reported. See [Accepted findings and `--fail-on`](#accepted-findings-and---fail-on). |
 | `--flake <FLAKE>` | `.` | Flake to evaluate. |
 | `--override-input <INPUT> <URL>` | None | Override a flake input for the evaluation. Repeatable. |
 | `--no-cache` | Off | Evaluate from Nix instead of reading the [eval cache](/docs/reference/cli/eval-cache-behavior/). |
@@ -32,13 +33,66 @@ kix check <CLUSTER> [-o text|json|yaml|sarif] [--flake <FLAKE>]
 | Tool | What it reports |
 | --- | --- |
 | `eval` | `pass` with the number of manifests and of library warnings, or `fail` with the evaluation error. Evaluation runs the constructor validators, the cross-resource checks, and every error-severity scorecard rule, so a failure in any of them appears here. |
-| `scorecard` | The counts of error, warning, and info findings. `fail` when there is at least one error, `skip` when the cluster does not enable the scorecard. |
+| `scorecard` | Counts of unaccepted error, warning, and info findings. `fail` when there is at least one error, `skip` when the cluster disables the scorecard. |
+| `sops` | Counts of SOPS files checked, skipped (`skipped`), not on this machine (`not_read`), errors, and warnings. `pass` when there are no errors, or `fail` when there is at least one error; `skipped` and `not_read` files do not cause errors or warnings. Omitted when no Secret uses a SOPS file. See [SOPS files](#sops-files). |
 
 When `eval` fails, the `scorecard` step does not run, and the evaluation error
 is printed under the table.
 
 Text output lists the error and warning findings under the table, grouped by
 rule. Add `-v` to list the info findings too.
+
+## Accepted findings and `--fail-on`
+
+Packages can accept scorecard findings they cannot fix, and `meta.unsafe`
+grants accept findings from the security rules they cover (see
+[Accepted findings](/docs/reference/scorecard-and-rules/#accepted-findings)).
+`kix check` excludes accepted findings from the `scorecard` row's error,
+warning, and info counts and summarizes them below the findings list:
+
+```text
+16 findings accepted (4 by packages, 12 by grants), 1 rule off. Run with -v to list them.
+```
+
+Pass `-v` to list each accepted finding with its source and reason, along with
+any rules disabled in the cluster definition.
+
+In `-o json` and `-o yaml`, the `scorecard` entry keeps unaccepted findings in
+`findings` and puts accepted findings in `accepted`. Each item in `accepted`
+has the standard finding fields plus `accepted: { by, reason }`, where `by` is
+`"package"` or `"grant"`. The `scorecard` entry also includes
+`summary: { errors, warnings, info, accepted }` and, when rules are disabled,
+`rules_off`.
+
+`--fail-on <LEVEL>` makes `kix check` exit 1 when any unaccepted scorecard
+finding, library warning, or SOPS file finding has severity `<LEVEL>` or
+higher. When `--fail-on` causes a non-zero exit without a `fail` row, Kix
+explains why on stderr. `--fail-on` changes only the exit status; rule
+severities still come from the cluster definition. With the default
+(`--fail-on error`), `kix check` exits 1 only when a step reports `fail`. Use
+`kix check --fail-on warning` in CI to reject warnings.
+
+## SOPS files
+
+`kix check` inspects each SOPS file referenced by `source` on `scope.mkSecret`.
+Because `sops` leaves key names and file structure in plain text, `kix check`
+reads the file without decrypting it and needs no decryption key. Matching how
+`sops` detects format from the file extension, Kix checks `.yaml`, `.yml`, and
+`.json` files that parse and contain a `sops` metadata block (or fail with
+`[K3761]` or `[K6746]`). Files in other formats (such as `.env` or `.ini`),
+files that do not parse, and files with no `sops` block are counted as
+`skipped` and left to `sops` at deploy time. Files absent from this machine are
+counted as `not_read`.
+
+| Finding | Severity | Meaning |
+| --- | --- | --- |
+| `[K6746]` | error | A top-level value is a map, list, or `null` instead of a string, number, or boolean. `kix plan`, `kix deploy`, and `kix rollback` also reject this file. |
+| `[K3761]` | error | A YAML file has keys outside its first document. `sops` decrypts only the first document, so `kix plan`, `kix deploy` (including `--bundle`), and `kix rollback` also reject this file. A trailing `---` (where `sops encrypt` writes only the `sops` block after it) is allowed. |
+| `[K4586]` | error | A key in `keys` has no value in `stringData` or `data` and is missing from the SOPS file, so `kix deploy` would leave it out of the Secret. Skipped for `kubernetes.io/service-account-token` Secrets and Secrets that cede `data`, `binaryData`, or `stringData` (or keys within them) in `ownership.cede`. |
+| Key not in `keys` | warning | The SOPS file has a key not listed in `keys`. `kix deploy` still writes this key to the Secret. |
+
+Findings use rule ID `kix/sops-file` and identify the Secret as
+`namespace/Secret/name`.
 
 ## Library warnings
 
@@ -80,8 +134,13 @@ OpenAPI schemas or check for deprecated API versions.
 With `-o sarif`, each scorecard finding becomes a SARIF result with its rule
 ID, level (`error`, `warning`, or `note`), message, and a logical location of
 the form `namespace/instance/resource`. Each library warning becomes a
-`warning` result with the rule ID `kix/library-warning`. A cluster with no
+`warning` result with the rule ID `kix/library-warning`, and each SOPS file
+finding becomes an `error` or `warning` result with the rule ID `kix/sops-file`. A cluster with no
 findings and no library warnings produces an empty run.
+
+`-o sarif` omits accepted findings by default. With `-v`, it includes each
+accepted finding with a `suppressions` entry (`kind: "inSource"`,
+`status: "accepted"`, and `justification` set to the acceptance reason).
 
 An error-severity finding stops evaluation, so there is no report to convert.
 Kix then writes the evaluation failure as one error result. Its rule ID is
@@ -99,8 +158,8 @@ Kix then writes the evaluation failure as one error result. Its rule ID is
 
 | Code | Meaning |
 | --- | --- |
-| `0` | No step reported `fail` |
-| `1` | A step reported `fail`, or the cluster was not found. With `-o sarif`, a failed step exits `1` after printing the SARIF document, whereas an unknown cluster errors on stderr before printing any SARIF. |
+| `0` | No step reported `fail`, and no unaccepted finding reached `--fail-on` |
+| `1` | A step reported `fail`, an unaccepted finding reached `--fail-on`, or the cluster was not found. With `-o sarif`, a failed step exits `1` after printing the SARIF document, whereas an unknown cluster errors on stderr before printing any SARIF. |
 
 :::note[Reference]
 See [Finding schema](/docs/reference/scorecard-and-rules/#finding-schema) for the

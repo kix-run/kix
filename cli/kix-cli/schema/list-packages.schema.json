@@ -13,6 +13,13 @@
         "name": {
           "type": "string"
         },
+        "namespace": {
+          "description": "With a cluster: the namespace of the instance. Absent for an\navailable package and without a cluster.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "owner": {
           "description": "The package's owner, or `-`.",
           "type": "string"

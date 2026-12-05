@@ -45,9 +45,10 @@
 #     };
 #   };
 #
-# Wired datasources have fixed default uids (`prometheusDatasource`,
-# `alertmanagerDatasource`, `lokiDatasource`, and `tempoDatasource`) so
-# dashboards can reference them portably. `datasources` adds more; clashing
+# Wired datasources have fixed default uids (`prometheus`, `alertmanager`,
+# `loki`, and `tempo`) so dashboards can reference them portably. The
+# `prometheusDatasource`, `alertmanagerDatasource`, `lokiDatasource`, and
+# `tempoDatasource` options change them. `datasources` adds more; clashing
 # names or uids are refused.
 #
 # The dashboards sidecar watches `grafana_dashboard: "1"` across all
@@ -463,7 +464,10 @@ in
 
         deployment = scope.mkDeployment {
           inherit name;
-          availability.max = "none";
+          availability = {
+            max = "none";
+            reason = "By default, Grafana stores its state in a SQLite database under /var/lib/grafana, which only one pod can use. Grafana can run multiple replicas when `settings.database` points to a shared PostgreSQL or MySQL database, but this package configures only one replica.";
+          };
           spec = {
             replicas = 1;
             selector.matchLabels = scope.selectorLabels;

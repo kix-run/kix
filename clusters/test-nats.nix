@@ -31,15 +31,8 @@
 # The scaler pod reads no PollTarget; a live test polls the address from it
 # by hand.
 #
-# Bring up (three workers, no default CNI; Cilium comes from this cluster):
-#   kind create cluster --name kix-nats --kubeconfig /tmp/kc-nats --config - <<EOF
-#   kind: Cluster
-#   apiVersion: kind.x-k8s.io/v1alpha4
-#   networking: { disableDefaultCNI: true, podSubnet: "10.244.0.0/16" }
-#   nodes: [ { role: control-plane }, { role: worker }, { role: worker }, { role: worker } ]
-#   EOF
 # Build:   kix build nats
-# Deploy:  KUBECONFIG=/tmp/kc-nats kix deploy nats --context kind-kix-nats -y
+# Kind:    scripts/kind-for-test.sh nats
 
 { kix, packages }:
 

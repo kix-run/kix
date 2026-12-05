@@ -5,12 +5,20 @@ Astro Starlight site for Kix. Built as a true sibling Nix subflake.
 Deployed at **<https://kix.run/docs/>**. Cloudflare Pages serves the merged
 `web/` and `docs/` artifact. See `.github/workflows/pages.yml`.
 
-Each Kix version has its own docs, built at that version's git revision:
-`/docs` is the latest release, `/docs/main` is main, and `/docs/vX.Y` is
-each older minor release. The flake builds the docs in each of those roles:
-`site`, `site-main`, and `site-archived`. Pages link to each other as
-`/docs/...`, and a build under another path rewrites those links to its
-own (`src/lib/remark-docs-base.mjs`).
+Each minor version has its own `<major>.<minor>` branch (`0.11`, `0.10`, and
+so on), created or updated automatically by `cli-tests.yml` when tagging a
+release: `/docs` builds from the newest version branch, `/docs/main` builds
+from `main`, and `/docs/vX.Y` builds from each older version branch. The flake
+builds the docs in each of those roles: `site`, `site-main`, and
+`site-archived`. Pages link to each other as `/docs/...`, and a build under
+another path rewrites those links to its own (`src/lib/remark-docs-base.mjs`).
+
+To update live docs between software releases, merge the doc change to `main`
+first and cherry-pick it onto the target `<major>.<minor>` branch (including
+`.github/workflows/pages.yml` on branches cut before branch-based deploys).
+`docs/scripts/check-version-branch.sh` allows only `docs/` and
+`.github/workflows/` changes ahead of the latest release tag so generated
+package reference pages never drift ahead of the released binary.
 
 ## Build
 

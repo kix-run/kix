@@ -307,23 +307,31 @@ in
   # instance unless it sets one. A field in the wrong form stops the build,
   # as it does for kix.fail.
   lib-errors-warning-records =
-    errors.warning "shop/db" "m" == {
+    let
+      rule = "library.packageWarning";
+    in
+    errors.warning "shop/db" (errors.named rule "m") == {
+      inherit rule;
       instance = "shop/db";
       message = "m";
     }
     &&
       errors.warning null {
+        inherit rule;
         message = "m";
         clusterOption = "cluster.domain";
       } == {
+        inherit rule;
         message = "m";
         clusterOption = "cluster.domain";
       }
     &&
       errors.warning "shop/db" {
+        inherit rule;
         instance = "shop/other";
         message = "m";
       } == {
+        inherit rule;
         instance = "shop/other";
         message = "m";
       }
@@ -401,7 +409,12 @@ in
           assertions = [ ];
         };
         packageResult = {
-          warnings = [ "w" ];
+          warnings = [
+            {
+              rule = "library.packageWarning";
+              message = "w";
+            }
+          ];
           assertions = assertingPackage.assertions { };
         };
         structuralWarnings = [ ];
@@ -420,6 +433,7 @@ in
     &&
       combined.allWarnings == [
         {
+          rule = "library.packageWarning";
           instance = "app/web";
           package = "experimental/web";
           message = "w";
@@ -438,10 +452,12 @@ in
     in
     (
       builtins.elem {
+        rule = "library.packageWarning";
         instance = "app/web";
         message = "plain";
       } ofWeb
       && builtins.elem {
+        rule = "library.packageWarning";
         instance = "app/web";
         message = "replicas will be removed.";
         option = "replicas";

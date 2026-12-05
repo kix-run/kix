@@ -49,12 +49,26 @@ let
   };
 in
 {
-  # agent-core is the single writer of Mayastor's records in etcd; a second
-  # pod waits on its etcd lease. agent-ha-cluster runs beside it and reaches
-  # it over the pod's loopback.
+  # agent-ha-cluster runs beside agent-core and reaches it over the pod's
+  # loopback.
   agentCore = scope.mkDeployment {
     name = "${name}-agent-core";
-    availability.max = "none";
+    accept = [
+      {
+        rule = "reliability.hasProbes";
+        container = "agent-core";
+        reason = "agent-core 2.12.2 serves gRPC only and does not implement the gRPC health service.";
+      }
+      {
+        rule = "reliability.hasProbes";
+        container = "agent-ha-cluster";
+        reason = "agent-ha-cluster 2.12.2 serves gRPC only and does not implement the gRPC health service.";
+      }
+    ];
+    availability = {
+      max = "none";
+      reason = "Only one agent-core pod can hold Mayastor's etcd lease and write cluster state at a time; a second pod blocks waiting on that lease.";
+    };
     spec = {
       replicas = 1;
       selector.matchLabels = c.componentLabels "agent-core";
@@ -148,7 +162,6 @@ in
         ];
       };
     };
-    requires = [ self.agentCoreClusterRoleBinding ];
   };
 
   agentCoreService =
@@ -244,10 +257,19 @@ in
     }
     |> scope.mkResource;
 
-  # One operator: it runs no leader election.
   operatorDiskpool = scope.mkDeployment {
     name = "${name}-operator-diskpool";
-    availability.max = "none";
+    accept = [
+      {
+        rule = "reliability.hasProbes";
+        container = "operator-diskpool";
+        reason = "operator-diskpool 2.12.2 does not listen on any port, so it has no health endpoint.";
+      }
+    ];
+    availability = {
+      max = "none";
+      reason = "The DiskPool operator has no leader election, so multiple pods would reconcile the same DiskPool resources at the same time.";
+    };
     spec = {
       replicas = 1;
       selector.matchLabels = c.componentLabels "operator-diskpool";
@@ -291,18 +313,22 @@ in
         ];
       };
     };
-    requires = [
-      self.operatorDiskpoolClusterRoleBinding
-      self.operatorDiskpoolRoleBinding
-    ]
-    ++ lib.optional (self.operatorDiskpoolKeyRoleBinding != null) self.operatorDiskpoolKeyRoleBinding;
   };
 
-  # One controller: its sidecars run without leader election. Upstream runs
-  # it on the host network.
+  # Upstream runs the CSI controller on the host network.
   csiController = scope.mkDeployment {
     name = "${name}-csi-controller";
-    availability.max = "none";
+    accept = [
+      {
+        rule = "reliability.hasProbes";
+        container = "csi-controller";
+        reason = "Mayastor 2.12.2 csi-controller listens only on its CSI socket, and upstream's Helm chart includes no livenessprobe sidecar.";
+      }
+    ];
+    availability = {
+      max = "none";
+      reason = "The CSI controller sidecars run without leader election, so multiple pods would act on the same volumes at the same time.";
+    };
     spec = {
       replicas = 1;
       selector.matchLabels = c.componentLabels "csi-controller";
@@ -375,7 +401,6 @@ in
     };
     requires = [
       self.csiDriver
-      self.csiControllerClusterRoleBinding
     ]
     ++ lib.optionals (snapshotController != null) (builtins.attrValues snapshotController.out.crds);
   };

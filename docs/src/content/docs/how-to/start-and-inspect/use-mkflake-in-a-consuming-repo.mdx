@@ -98,7 +98,7 @@ such as making scorecard findings fail the build:
 outputs = inputs: inputs.kix.lib.mkFlake {
   inherit inputs;
   clusters.production = ./clusters/production.nix;
-  clusterModules = [ { scorecard.maxSeverity = "error"; } ];
+  clusterModules = [ { scorecard.maxDefaultLevel = "error"; } ];
 };
 ```
 

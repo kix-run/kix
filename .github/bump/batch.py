@@ -13,9 +13,8 @@ closes the bump pull requests it carries.
 A bump pull request is ready when the bump app opened it from a `bump/`
 branch, it is not a draft, it has no `bump:needs-person` label, every
 commit on it is from the bump app, and every check on its head passed.
-A ready bump that points an image at another repository or registry is
-held for a person instead. The agent reads release notes anyone can
-write, so a person checks the new source.
+bump-agent.yml puts the label on a bump a person must look at first, such
+as one that moves an image to another repository or registry.
 
 The token comes from `GH_TOKEN`, and the repository from
 `GITHUB_REPOSITORY`. The script reads pull requests through the API and
@@ -42,8 +41,6 @@ BATCH = "bump/batch"
 # folders.
 CORE_CHECKS = {"changelog", "change-kind", "lib-tests"}
 PASSED = {"success", "skipped", "neutral"}
-# A changed line that names an image's repository or registry.
-IMAGE_SOURCE = re.compile(r"\b(repository|registry)\b")
 DIRS = re.compile(r"<!-- bump-dirs: ([^>]*) -->")
 TARGET = re.compile(r"<!-- bump-target: (\S+) (\S+) -->")
 PRS = re.compile(r"<!-- bump-prs: ([^>]*) -->")
@@ -80,22 +77,6 @@ def checks_state(sha: str) -> str:
     return "passed"
 
 
-def image_source_changes(number: int) -> list[str]:
-    """Return the changed lines under kix/packages that name an image source."""
-    found = []
-    for f in api("GET", f"pulls/{number}/files?per_page=100"):
-        if not f["filename"].startswith("kix/packages/"):
-            continue
-        for line in (f.get("patch") or "").splitlines():
-            if line.startswith(("+++", "---")) or not line.startswith(("+", "-")):
-                continue
-            text = line[1:].strip()
-            if text.startswith("#") or not IMAGE_SOURCE.search(text):
-                continue
-            found.append(f"{f['filename']}: {line}")
-    return found
-
-
 def comment(number: int, body: str, label: bool = True) -> None:
     api("POST", f"issues/{number}/comments", {"body": body})
     if label:
@@ -129,7 +110,7 @@ def list_batch(push: bool) -> dict:
     prs = bot_prs()
     batch = batch_pr(prs)
     main = api("GET", "commits/main")["sha"]
-    ready, held = [], []
+    ready = []
     for pr in prs:
         if pr["head"]["ref"] == BATCH or pr["draft"]:
             continue
@@ -146,20 +127,16 @@ def list_batch(push: bool) -> dict:
         if not only_bot_commits(number):
             print(f"#{number}: has commits from a person", file=sys.stderr)
             continue
-        entry = {
-            "number": number,
-            "branch": pr["head"]["ref"],
-            "head": pr["head"]["sha"],
-            "dirs": dirs.group(1),
-            "package": target.group(1),
-            "target": target.group(2),
-        }
-        lines = image_source_changes(number)
-        if lines:
-            entry["lines"] = lines
-            held.append(entry)
-        else:
-            ready.append(entry)
+        ready.append(
+            {
+                "number": number,
+                "branch": pr["head"]["ref"],
+                "head": pr["head"]["sha"],
+                "dirs": dirs.group(1),
+                "package": target.group(1),
+                "target": target.group(2),
+            }
+        )
     ready.sort(key=lambda e: e["number"])
     numbers = [e["number"] for e in ready]
     rebuild = bool(ready) and not (push and not batch)
@@ -175,7 +152,6 @@ def list_batch(push: bool) -> dict:
         "main": main,
         "rebuild": rebuild,
         "prs": ready,
-        "held": held,
         "batch": batch["number"] if batch else None,
     }
 

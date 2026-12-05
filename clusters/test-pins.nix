@@ -23,7 +23,7 @@
 #           kix pin set kix-pins/web-next --tag 1.29-alpine --pins-file clusters/pins.json
 # Verify:   kix pin check --pins-file clusters/pins.json
 # Build:    kix build pins
-# Deploy:   kix deploy pins --context kind-kix-pins -y
+# Kind:     scripts/kind-for-test.sh pins
 #
 # `pins` is the committed record of what each image reference resolved to,
 # already loaded. The path to it is declared once, in the repository's
@@ -123,7 +123,7 @@ kix.buildCluster {
       # it without a flag day. A cluster that deploys something you care
       # about promotes it, which is the same move a lab1-style flavor makes
       # with noLatestTag.
-      scorecard.ruleOverrides.byNamespace."*"."security.noUnresolvedPlaceholder".severity = "error";
+      scorecard.levels."security.noUnresolvedPlaceholder" = "error";
 
       namespaces.kix-pins = { };
 

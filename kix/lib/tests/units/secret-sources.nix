@@ -1,6 +1,6 @@
 # Tests for where a Secret's values come from: the `kix.run/secret-sources`
 # stamp scope.mkSecret writes (one `key=source` per key), `plainKeys`, and
-# the security.secretSource scorecard rule, which reports a key whose source
+# the security.secretSourceAccepted scorecard rule, which reports a key whose source
 # `cluster.secrets.accept` does not list and stays silent when the cluster
 # sets nothing.
 
@@ -88,7 +88,7 @@ let
 
   findingsOf =
     package: accept:
-    builtins.filter (f: lib.hasSuffix "secretSource" (f.rule or ""))
+    builtins.filter (f: lib.hasSuffix "secretSourceAccepted" (f.rule or ""))
       ((clusterOf package accept).scorecardReport or { findings = [ ]; }).findings;
 
   messagesOf = package: accept: map (f: f.message) (findingsOf package accept);
@@ -218,7 +218,7 @@ in
   # With cluster.secrets.accept unset, the rule reports nothing.
   secret-sources-rule-silent-when-unset =
     findingsOf (secretPackage { stringData.password = "p"; }) null == [ ]
-    || throw "secretSource fired with cluster.secrets.accept unset";
+    || throw "secretSourceAccepted fired with cluster.secrets.accept unset";
 
   # An inline key is reported by name when inline is not accepted, and the
   # build fails once the cluster raises the cap to error.
@@ -233,7 +233,7 @@ in
         {
           scorecard = {
             enable = true;
-            maxSeverity = "error";
+            maxDefaultLevel = "error";
             rules.security = rules.security;
           };
           cluster.secrets.accept = accept;

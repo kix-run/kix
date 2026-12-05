@@ -271,9 +271,8 @@ pub const CONTENT_HASH: &str = key!("content-hash");
 /// pairs, where the source is `inline`, `plain`, `sops`, or `controller`.
 pub const SECRET_SOURCES: &str = key!("secret-sources");
 
-/// Comma-separated keys a Secret carries. The deploy takes the keys from the
-/// SOPS file instead; tests stamp it to show that.
-#[cfg(any(test, feature = "test-util"))]
+/// Comma-separated keys a Secret declares on `scope.mkSecret`. The deploy
+/// takes the keys from the SOPS file, and `kix check` compares the two.
 pub const SECRET_KEYS: &str = key!("secret-keys");
 
 /// Return whether `key` is one of Kix's own annotation or label keys.

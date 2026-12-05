@@ -149,6 +149,35 @@ let
       ++ modules
     );
 
+  # The consumer with a HorizontalPodAutoscaler on the Deployment its
+  # ScaledObject already scales.
+  consumerWithHpa = consumer // {
+    build =
+      {
+        self,
+        scope,
+        keda,
+        ...
+      }@args:
+      consumer.build args
+      // {
+        hpa = scope.mkResource {
+          apiVersion = "autoscaling/v2";
+          kind = "HorizontalPodAutoscaler";
+          name = "source";
+          spec = {
+            scaleTargetRef = {
+              apiVersion = "apps/v1";
+              kind = "Deployment";
+              name = self.source.out.name;
+            };
+            minReplicas = 1;
+            maxReplicas = 3;
+          };
+        };
+      };
+  };
+
   cluster = clusterWith { };
   ms = manifests cluster;
   find = kind: name: byName name (ofKind kind ms);
@@ -182,6 +211,14 @@ let
   };
 in
 {
+  # A HorizontalPodAutoscaler and a ScaledObject on one Deployment fail the
+  # build.
+  keda-refuses-second-autoscaler =
+    evalFails (clusterWith {
+      modules = [ { instances.app.consumer.package = lib.mkForce consumerWithHpa; } ];
+    })
+    && !(evalFails cluster);
+
   # Every kind a consumer builds has a handle.
   keda-out =
     let

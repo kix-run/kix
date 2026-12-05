@@ -31,6 +31,7 @@ in
     description = "Every container should set CPU and memory requests and any limits not turned off by cluster.defaultLimits";
     level = "manifest";
     severity = "warning";
+    dependsOnClusterSettings = true;
     tags = [
       "reliability"
       "resources"
@@ -79,6 +80,7 @@ in
           else
             [
               {
+                container = c.name or null;
                 message =
                   "container '${c.name or "unnamed"}' is missing resource settings: "
                   + builtins.concatStringsSep ", " missing
@@ -108,14 +110,16 @@ in
         missingReadiness = builtins.filter (c: !(c ? readinessProbe)) containers;
       in
       (map (c: {
+        container = c.name or null;
         message = "container '${c.name or "unnamed"}' has no livenessProbe";
       }) missingLiveness)
       ++ (map (c: {
+        container = c.name or null;
         message = "container '${c.name or "unnamed"}' has no readinessProbe";
       }) missingReadiness);
   };
 
-  gracefulShutdown = {
+  hasTerminationGracePeriod = {
     description = "Workloads should set terminationGracePeriodSeconds";
     level = "manifest";
     severity = "info";

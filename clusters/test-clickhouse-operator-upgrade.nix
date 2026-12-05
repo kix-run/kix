@@ -11,15 +11,7 @@
 # required anti-affinity, so kind needs at least two workers. Three keep
 # the Keeper replicas apart too.
 #
-# Bring up (three workers, no default CNI; Cilium comes from this cluster):
-#   kind create cluster --name <name> --kubeconfig <file> --config - <<EOF
-#   kind: Cluster
-#   apiVersion: kind.x-k8s.io/v1alpha4
-#   networking: { disableDefaultCNI: true, podSubnet: "10.244.0.0/16" }
-#   nodes: [ { role: control-plane }, { role: worker }, { role: worker }, { role: worker } ]
-#   EOF
-# Deploy:  SOPS_AGE_KEY_FILE=clusters/dev-secrets/age-key.txt \
-#          kix deploy clickhouse-operator-upgrade --context kind-<name> -y
+# Kind:    scripts/kind-for-test.sh clickhouse-operator-upgrade
 #
 { kix, packages }:
 

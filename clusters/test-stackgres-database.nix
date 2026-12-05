@@ -8,9 +8,7 @@
 # again.
 #
 # Build:  kix build stackgres-database
-# Deploy: SOPS_AGE_KEY_FILE=clusters/dev-secrets/age-key.txt \
-#           kix deploy stackgres-database --context <kind context>
-#         on a kind cluster created with `disableDefaultCNI: true`.
+# Kind:   scripts/kind-for-test.sh stackgres-database
 
 { kix, packages }:
 

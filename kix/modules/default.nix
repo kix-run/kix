@@ -18,9 +18,7 @@ let
 in
 levels.merge {
   prefix = "kix.modules";
+  noun = "module";
   stable = load "stable";
   experimental = load "experimental";
-  demoted = _: (import ../lib/core/error.nix { inherit lib; }).fail;
-  demotedNames = [ "monitoring" ];
-  demotedId = "K0549";
 }

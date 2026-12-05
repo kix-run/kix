@@ -113,6 +113,7 @@ mod tests {
             errors.errors,
             vec![LibraryRecord {
                 id: Some("K9503".into()),
+                rule: None,
                 instance: Some("shop/db".into()),
                 package: Some("cnpg-database".into()),
                 option: Some("password".into()),

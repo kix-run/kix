@@ -526,7 +526,7 @@ rec {
               };
             }
           );
-        inherit instanceName namespaceName;
+        inherit instanceName namespaceName failHere;
         site = "mkImport crds";
       };
 

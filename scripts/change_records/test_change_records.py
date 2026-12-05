@@ -423,6 +423,91 @@ class ReleaseTest(RepoTest):
         self.assertIn("already exists", err)
 
 
+class RemovalTest(RepoTest):
+    def test_remove_in_must_be_a_minor_release(self):
+        self.assertProblem(
+            record('kind = "error"\nid = "K0001"\nremove-in = "0.13.0"'),
+            "must be a minor release",
+        )
+
+    def test_removed_needs_remove_in(self):
+        self.assertProblem(
+            record('kind = "fixed"\nremoved = true'), "`removed` needs `remove-in`"
+        )
+
+    def test_unreleased_remove_in_must_be_after_the_next_minor(self):
+        self.repo.write("cli/Cargo.toml", '[workspace.package]\nversion = "0.11.2"\n')
+        self.assertProblem(
+            record('kind = "error"\nid = "K0001"\nremove-in = "0.12"'),
+            "must be later than 0.12",
+        )
+        self.repo.write(
+            "changes/x.md", record('kind = "error"\nid = "K0001"\nremove-in = "0.13"')
+        )
+        self.assertEqual(self.problems(), [])
+        # A released record keeps the `remove-in` it shipped with.
+        self.repo.write(
+            "changes/0.11.0/y.md",
+            record('kind = "error"\nid = "K0002"\nremove-in = "0.12"'),
+        )
+        self.assertEqual(self.problems(), [])
+
+    def test_remove_in_stays_out_of_the_json(self):
+        self.repo.write("changes/a.md", record('kind = "fixed"\nremove-in = "0.13"'))
+        (entry,) = json.loads(self.repo.run("json")[1])["records"]
+        self.assertNotIn("remove-in", entry)
+        self.assertNotIn("removeIn", entry)
+
+    def write_three(self) -> None:
+        self.repo.write(
+            "changes/0.10.0/old.md",
+            record(
+                'kind = "error"\nid = "K0001"\nremove-in = "0.12"',
+                "The old flag is refused. Use the new one.",
+            ),
+        )
+        self.repo.write(
+            "changes/0.10.0/done.md",
+            record('kind = "fixed"\nremove-in = "0.11"\nremoved = true', "Done."),
+        )
+        self.repo.write(
+            "changes/later.md",
+            record('kind = "fixed"\nremove-in = "0.14"', "Later."),
+        )
+
+    def test_due_lists_what_is_due_and_not_removed(self):
+        self.write_three()
+        code, out, err = self.repo.run("due", "0.13")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(
+            out,
+            "K0001  changes/0.10.0/old.md  (remove in 0.12)  The old flag is refused.\n",
+        )
+        self.assertEqual(self.repo.run("due", "0.11.9")[1], "")
+        self.assertIn("later.md", self.repo.run("due", "0.14.0-rc.1")[1])
+
+    def test_due_refuses_a_version_that_is_not_one(self):
+        code, _, err = self.repo.run("due", "next")
+        self.assertEqual(code, 1)
+        self.assertIn("is not a version", err)
+
+    def test_check_release_fails_on_what_is_due(self):
+        self.write_three()
+        self.assertEqual(self.repo.run("check", "--release", "0.11.0")[0], 0)
+        code, _, err = self.repo.run("check", "--release", "0.12.0")
+        self.assertEqual(code, 1)
+        self.assertIn("changes/0.10.0/old.md", err)
+        self.assertIn("Due for removal by 0.12.0", err)
+        self.assertNotIn("done.md", err)
+
+    def test_release_refuses_while_something_is_due(self):
+        self.write_three()
+        code, _, err = self.repo.run("release", "0.12.0")
+        self.assertEqual(code, 1)
+        self.assertIn("Due for removal by 0.12.0", err)
+        self.assertTrue((self.repo.root / "changes/later.md").exists())
+
+
 class PullRequestTest(RepoTest):
     def setUp(self) -> None:
         super().setUp()
@@ -510,6 +595,34 @@ class PullRequestTest(RepoTest):
         code, err = self.check()
         self.assertEqual(code, 1)
         self.assertIn("changes/0.9.0/, a release that has shipped", err)
+
+    def test_moving_remove_in_on_a_shipped_record_passes(self):
+        self.repo.write(
+            "changes/0.9.0/old.md",
+            record('kind = "error"\nid = "K0001"\nremove-in = "0.10"', "Old."),
+        )
+        self.base = self.repo.commit("shipped")
+        self.repo.write(
+            "changes/0.9.0/old.md",
+            record(
+                'kind = "error"\nid = "K0001"\nremove-in = "0.11"\nremoved = true',
+                "Old.",
+            ),
+        )
+        self.assertEqual(self.check(), (0, ""))
+
+    def test_removal_fields_do_not_cover_other_edits(self):
+        self.repo.write(
+            "changes/0.9.0/old.md", record('kind = "fixed"\nremove-in = "0.10"', "Old.")
+        )
+        self.base = self.repo.commit("shipped")
+        self.repo.write(
+            "changes/0.9.0/old.md",
+            record('kind = "fixed"\nremove-in = "0.10"\nremoved = true', "New."),
+        )
+        code, err = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("a release that has shipped", err)
 
     def test_a_package_that_does_not_exist_is_refused(self):
         self.repo.write("kix/packages/stable/caddy/default.nix", "{}\n")

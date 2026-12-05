@@ -38,8 +38,6 @@
 //!
 //! All modes retire Superseded Activation records under a shared retention
 //! policy (`--keep`, `--keep-max`, and `--keep-for`) via `activation::retire_plan`.
-//! Retiring old records bounds the size of the `kix.run/activations` annotation
-//! on managed resources, which the next deploy compacts.
 
 mod plan;
 mod render;
@@ -183,6 +181,8 @@ fn run_soft(args: &GcArgs, ctx: &mut CommandContext) -> Result<()> {
         .values()
         .map(|r| r.manifest.clone())
         .collect();
+    let garbage_ids: Vec<ResourceId> = garbage.iter().map(ResourceId::from_value).collect();
+    let holding_data = kix::cluster::migrate::holding_data(&garbage_ids, &garbage);
     let mut order = soft_order(built, &garbage, &tenancy);
     let (ordered_rids, kept) = split_never_pruned(order.ids().to_vec());
     let client = ctx
@@ -207,7 +207,7 @@ fn run_soft(args: &GcArgs, ctx: &mut CommandContext) -> Result<()> {
         .block_on(kix::plan::keep_shared(&client, &cluster, ordered_rids))
         .map_err(|e| miette!("{e}"))?;
 
-    let mut listed: Vec<&ResourceId> = ordered_rids
+    let listed: Vec<&ResourceId> = ordered_rids
         .iter()
         .filter(|r| !shared.iter().any(|s| &s.rid == *r))
         .collect();
@@ -220,10 +220,7 @@ fn run_soft(args: &GcArgs, ctx: &mut CommandContext) -> Result<()> {
                 listed.len()
             ))
         );
-        listed.sort();
-        for rid in listed {
-            crate::say!("  {} {rid}", output::red("-"));
-        }
+        crate::say!("{}", soft_delete_list(&listed, &holding_data).trim_end());
     }
     if !output::quiet() {
         print_record_plan(&retirement, &policy);

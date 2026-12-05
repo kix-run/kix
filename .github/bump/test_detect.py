@@ -106,6 +106,59 @@ class ReadinessTest(unittest.TestCase):
         self.assertEqual(readiness.needed("gone@old"), {"linux/amd64"})
 
 
+def default_image(path, repository, tag="1.0.0"):
+    return {"path": path, "repository": repository, "tag": tag, "digest": None}
+
+
+class SourceChangesTest(unittest.TestCase):
+    def test_a_new_tag_and_digest_from_the_same_repository_is_no_change(self):
+        before = [default_image("image", "docker.io/velero/velero", "v1.18.4")]
+        after = [default_image("image", "docker.io/velero/velero", "v1.19.0")]
+        self.assertEqual(readiness.source_changes("velero", after, before), [])
+
+    def test_another_repository_or_registry_is_a_change(self):
+        before = [
+            default_image("image", "docker.io/velero/velero"),
+            default_image(
+                "plugins.aws.image", "docker.io/velero/velero-plugin-for-aws"
+            ),
+        ]
+        after = [
+            default_image("image", "ghcr.io/velero/velero"),
+            default_image("plugins.aws.image", "docker.io/other/velero-plugin-for-aws"),
+        ]
+        self.assertEqual(
+            readiness.source_changes("velero", after, before),
+            [
+                "`velero.image` moved from `docker.io/velero/velero`"
+                " to `ghcr.io/velero/velero`",
+                "`velero.plugins.aws.image` moved from"
+                " `docker.io/velero/velero-plugin-for-aws`"
+                " to `docker.io/other/velero-plugin-for-aws`",
+            ],
+        )
+
+    def test_a_new_image_option_is_a_change(self):
+        after = [
+            default_image("image", "docker.io/a/b"),
+            default_image("helper.image", "quay.io/c/d"),
+        ]
+        self.assertEqual(
+            readiness.source_changes(
+                "pkg", after, [default_image("image", "docker.io/a/b")]
+            ),
+            ["`pkg.helper.image` is new and comes from `quay.io/c/d`"],
+        )
+
+    def test_an_option_with_no_default_image_is_no_change(self):
+        before = [default_image("image", "docker.io/a/b")]
+        after = [
+            default_image("image", "docker.io/a/b"),
+            default_image("extra.image", None, None),
+        ]
+        self.assertEqual(readiness.source_changes("pkg", after, before), [])
+
+
 class CandidatesTest(unittest.TestCase):
     def test_tags_are_filtered_and_ordered_newest_first(self):
         tags = ["v1.2.0", "v1.10.0", "v1.9.3", "v1.11.0-rc.1", "nightly", "v2.0.0"]

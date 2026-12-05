@@ -333,7 +333,6 @@ in
         args = kix.mergeArgs {
           inherit scope;
           parser = "go";
-          id = "K4740";
           args = [
             {
               flags = [ "--leader-elect" ];
@@ -613,23 +612,27 @@ in
         crds = {
           clusterGenerators = scope.mkCRD {
             spec = vendored "clustergenerators";
+            holdsData = false;
             controller = self.deployment;
             usesAtLeast = _: { };
           };
           infisicalAuths = scope.mkCRD {
             spec = vendored "infisicalauths";
+            holdsData = false;
             controller = self.deployment;
             readiness = condition "IsReady" "True";
             usesAtLeast = _: { };
           };
           infisicalConnections = scope.mkCRD {
             spec = vendored "infisicalconnections";
+            holdsData = false;
             controller = self.deployment;
             readiness = condition "IsReady" "True";
             usesAtLeast = _: { };
           };
           infisicalDynamicSecrets = scope.mkCRD {
             spec = vendored "infisicaldynamicsecrets";
+            holdsData = false;
             controller = self.deployment;
             readiness = condition "Reconcile" "True";
             usesAtLeast = _: { };
@@ -638,12 +641,16 @@ in
           # success.
           infisicalPushSecrets = scope.mkCRD {
             spec = vendored "infisicalpushsecrets";
+            # Deleting a push with `deletionPolicy = "Delete"` removes the
+            # secrets it pushed from Infisical.
+            holdsData = cr: (cr.spec.deletionPolicy or null) == "Delete";
             controller = self.deployment;
             readiness = condition "Reconcile" "False";
             usesAtLeast = _: { };
           };
           infisicalSecrets = scope.mkCRD {
             spec = vendored "infisicalsecrets";
+            holdsData = false;
             controller = self.deployment;
             readiness = condition "ReadyToSyncSecrets" "True";
             usesAtLeast = _: { };
@@ -651,6 +658,7 @@ in
           # The operator sets no IsReady condition on this kind.
           infisicalStaticSecrets = scope.mkCRD {
             spec = vendored "infisicalstaticsecrets";
+            holdsData = false;
             controller = self.deployment;
             readiness = condition "LastReconcileStatus" "True";
             usesAtLeast = _: { };
@@ -659,6 +667,9 @@ in
           # kind must exist before the operator's first reconcile.
           infisicalStaticSecretPushes = scope.mkCRD {
             spec = vendored "infisicalstaticsecretpushes";
+            # The CRD defaults `syncOptions.deletionPolicy` to `Delete`, which
+            # removes the pushed secrets from Infisical with the object.
+            holdsData = cr: (cr.spec.syncOptions.deletionPolicy or "Delete") == "Delete";
             controller = self.deployment;
             readiness = condition "LastReconcileStatus" "True";
             usesAtLeast = _: { };

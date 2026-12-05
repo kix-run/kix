@@ -16,7 +16,7 @@ const notes = [
     desc: 'Runs the deploy as a server-side dry run to surface webhook rejections, field ownership conflicts, and stateful resource replacements before applying.',
   },
   {
-    cmd: 'kix drift',
+    cmd: 'kix status --check drift',
     desc: 'Reports Kix-managed resources whose applied fields changed on the live cluster since the last deploy, and which field manager changed them.',
   },
   {

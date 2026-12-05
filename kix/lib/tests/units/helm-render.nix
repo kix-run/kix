@@ -165,6 +165,121 @@ let
       };
   };
 
+  # A chart's CRD handle works with scope.mkCR like a scope.mkCRD handle.
+  chartCrPackage = {
+    meta.version = "test";
+    build =
+      { self, scope, ... }:
+      let
+        resources = stubHelm.importChart {
+          inherit chart scope;
+          releaseName = "stub";
+        };
+      in
+      resources.mkParts {
+        root = resources.get "ConfigMap" "stub-config";
+        extraParts.widget = scope.mkCR resources.crds.Widget {
+          name = "chart-widget";
+          spec = { };
+        };
+      };
+  };
+
+  # A chart workload whose pod template carries a Helm checksum annotation
+  # and the default rollout strategy.
+  annotatedHelm = import ../../helm.nix {
+    inherit lib;
+    readRender = _: [
+      {
+        apiVersion = "apps/v1";
+        kind = "Deployment";
+        metadata.name = "annotated";
+        spec = {
+          selector.matchLabels.app = "annotated";
+          strategy.type = "RollingUpdate";
+          template = {
+            metadata = {
+              labels.app = "annotated";
+              annotations = {
+                "checksum/config" = "abc";
+                "example.com/keep" = "yes";
+              };
+            };
+            spec.containers = [
+              {
+                name = "app";
+                image = "busybox:1.36";
+              }
+            ];
+          };
+        };
+      }
+    ];
+  };
+
+  annotatedDeployment =
+    importArgs:
+    byName "annotated" (importedWith {
+      meta.version = "test";
+      build =
+        { scope, ... }:
+        let
+          resources = annotatedHelm.importChart (
+            {
+              inherit chart scope;
+              releaseName = "annotated";
+            }
+            // importArgs
+          );
+        in
+        resources.mkParts { root = resources.get "Deployment" "annotated"; };
+    });
+
+  # kix.helmChart passes its render arguments through to importChart. This
+  # stub renders only when the spec carries them.
+  forwardingHelm = import ../../helm.nix {
+    inherit lib;
+    readRender =
+      drv:
+      let
+        spec = builtins.fromJSON (builtins.unsafeDiscardStringContext drv.kixHelmSpec);
+      in
+      if
+        !spec.includeHooks
+        && spec.kubeVersion == "1.31.0"
+        &&
+          spec.extraFlags == [
+            "--api-versions"
+            "example.com/v1"
+          ]
+      then
+        stubResources
+      else
+        throw "spec: ${drv.kixHelmSpec}";
+  };
+
+  helmChartPackage =
+    forwardingHelm.helmChart
+      (
+        fetchArgs
+        // {
+          root = {
+            kind = "ConfigMap";
+            name = "stub-config";
+          };
+          includeHooks = false;
+          kubeVersion = "1.31.0";
+          extraFlags = [
+            "--api-versions"
+            "example.com/v1"
+          ];
+        }
+      )
+      {
+        inherit lib;
+        scope = null;
+      };
+
   importedWith =
     package:
     manifests (mkCluster [
@@ -210,6 +325,63 @@ in
         helmVersion = "2";
       }).kixHelmSpec
     ).success;
+
+  helm-render-refuses-kix-owned-extra-flags =
+    let
+      specWith =
+        extraFlags:
+        builtins.tryEval
+          (helm.helmTemplateDerivation {
+            inherit chart extraFlags;
+          }).kixHelmSpec;
+    in
+    !(specWith [ "--namespace=other" ]).success
+    && !(specWith [
+      "-f"
+      "more.yaml"
+    ]).success
+    && !(specWith [ "--no-hooks" ]).success
+    && (specWith [
+      "--api-versions"
+      "monitoring.coreos.com/v1"
+    ]).success;
+
+  # An argument with string context, or a path, is passed through as given.
+  helm-render-extra-flags-keep-context-and-paths =
+    let
+      drv = helm.helmTemplateDerivation {
+        inherit chart;
+        extraFlags = [
+          "--set"
+          "host=${contextValue}"
+          "--set-file"
+          ./helm-render.nix
+        ];
+      };
+      flags = (builtins.fromJSON (builtins.unsafeDiscardStringContext drv.kixHelmSpec)).extraFlags;
+    in
+    (
+      builtins.elemAt flags 1 == builtins.unsafeDiscardStringContext "host=${contextValue}"
+      && lib.hasSuffix "-helm-render.nix" (builtins.elemAt flags 3)
+      && builtins.getContext drv.kixHelmSpec != { }
+    )
+    || throw "flags: ${drv.kixHelmSpec}";
+
+  # The refusal goes through the caller's `fail` and names the release.
+  helm-render-extra-flags-refusal-names-release =
+    let
+      refusal =
+        (specOf (
+          helm.helmTemplateDerivation {
+            inherit chart;
+            releaseName = "web";
+            failWith = e: e;
+            extraFlags = [ "--kube-version=1.30.0" ];
+          }
+        )).extraFlags;
+    in
+    (refusal.id == "K5336" && lib.hasInfix "chart release web" refusal.message)
+    || throw "refusal: ${builtins.toJSON refusal}";
 
   # A dependency's output changing must not re-render the chart.
   helm-render-values-carry-no-context =
@@ -351,6 +523,94 @@ in
     in
     (hasName "widgets.example.com" ms && !(hasName "stub-config" ms))
     || throw "imported: ${builtins.toJSON (map (m: m.metadata.name or null) ms)}";
+
+  helm-import-crd-handle-builds-a-cr =
+    let
+      widget = byName "chart-widget" (importedWith chartCrPackage);
+    in
+    (widget != null && widget.apiVersion == "example.com/v1" && widget.kind == "Widget")
+    || throw "widget: ${builtins.toJSON widget}";
+
+  helm-import-crd-handle-refuses-top-level-mkcr =
+    let
+      oldForm = chartCrPackage // {
+        build =
+          { scope, ... }:
+          let
+            resources = stubHelm.importChart {
+              inherit chart scope;
+              releaseName = "stub";
+            };
+          in
+          resources.mkParts {
+            root = resources.get "ConfigMap" "stub-config";
+            extraParts.widget = resources.crds.Widget.mkCR scope {
+              name = "chart-widget";
+              spec = { };
+            };
+          };
+      };
+      # The same call through a helm.nix whose `fail` returns the error,
+      # with the error's ids written to a ConfigMap the test reads.
+      caughtHelm = (import ../caught.nix { inherit lib; }).loadCaughtFull ../../helm.nix {
+        inherit lib;
+        readRender = _: stubResources;
+      };
+      recorded = chartCrPackage // {
+        build =
+          { scope, ... }:
+          let
+            resources = caughtHelm.importChart {
+              inherit chart scope;
+              releaseName = "stub";
+            };
+            refusal = resources.crds.Widget.mkCR scope {
+              name = "chart-widget";
+              spec = { };
+            };
+          in
+          resources.mkParts {
+            root = resources.get "ConfigMap" "stub-config";
+            extraParts.ids = scope.mkResource {
+              apiVersion = "v1";
+              kind = "ConfigMap";
+              name = "refusal-ids";
+              data.ids = builtins.toJSON (
+                map (e: e.id or null) ((import ../caught.nix { inherit lib; }).records refusal.thrown)
+              );
+            };
+          };
+      };
+      ids = (byName "refusal-ids" (importedWith recorded)).data.ids;
+    in
+    (!(builtins.tryEval (builtins.deepSeq (importedWith oldForm) true)).success && ids == ''["K5888"]'')
+    || throw "ids: ${ids}";
+
+  # The strip options apply to pod template annotations as they do to the
+  # object's own, and apart from the strategy option.
+  helm-import-template-annotations-follow-strip-options =
+    let
+      annotationsOf = d: d.spec.template.metadata.annotations or { };
+      stripped = annotatedDeployment { };
+      preserved = annotatedDeployment { preserveAnnotationPrefixes = [ "checksum/" ]; };
+      kept = annotatedDeployment { strip.helmAnnotations = false; };
+      strategyKept = annotatedDeployment { strip.defaultStrategy = false; };
+    in
+    (
+      !(annotationsOf stripped ? "checksum/config")
+      && (annotationsOf stripped) ? "example.com/keep"
+      && !(stripped.spec ? strategy)
+      && (annotationsOf preserved) ? "checksum/config"
+      && !(preserved.spec ? strategy)
+      && (annotationsOf kept) ? "checksum/config"
+      && strategyKept.spec.strategy.type == "RollingUpdate"
+      && !(annotationsOf strategyKept ? "checksum/config")
+    )
+    || throw "stripped ${builtins.toJSON stripped.spec}, preserved ${builtins.toJSON preserved.spec}, kept ${builtins.toJSON kept.spec}, strategyKept ${builtins.toJSON strategyKept.spec}";
+
+  helm-chart-forwards-render-arguments =
+    hasName "stub-config" (importedWith helmChartPackage)
+    || throw "kix.helmChart did not render stub-config";
 
   # Lists expand, and empty documents and test hooks drop out.
   helm-import-reads-the-render =

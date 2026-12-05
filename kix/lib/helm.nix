@@ -142,16 +142,21 @@ let
 
   stripHelmLabels = labels: lib.filterAttrs (k: _: !(builtins.elem k helmLabelKeys)) labels;
 
-  # Strip Helm-injected pod template annotations and server-default rollout
-  # strategies that Kubernetes does not persist.
+  # Filter pod template annotations through `stripAnnotations`, and drop
+  # server-default rollout strategies that Kubernetes does not persist when
+  # `stripStrategy` is true.
   cleanSpec =
+    {
+      stripAnnotations ? stripHelmAnnotations,
+      stripStrategy ? true,
+    }:
     spec:
     let
       tmpl = spec.template or null;
       tmplMeta = if tmpl != null then (tmpl.metadata or { }) else { };
       rawTmplAnnotations = tmplMeta.annotations or { };
       tmplAnnotations = if rawTmplAnnotations == null then { } else rawTmplAnnotations;
-      cleanedTmplAnnotations = stripHelmAnnotations tmplAnnotations;
+      cleanedTmplAnnotations = stripAnnotations tmplAnnotations;
       cleanedTmplMeta =
         if tmplAnnotations == { } then
           tmplMeta
@@ -177,12 +182,12 @@ let
       };
       specAfterTemplate = if tmpl == null then spec else spec // { template = cleanedTmpl; };
       specAfterStrategy =
-        if (specAfterTemplate.strategy or null) == defaultStrategy then
+        if stripStrategy && (specAfterTemplate.strategy or null) == defaultStrategy then
           builtins.removeAttrs specAfterTemplate [ "strategy" ]
         else
           specAfterTemplate;
       specAfterUpdateStrategy =
-        if (specAfterStrategy.updateStrategy or null) == defaultUpdateStrategy then
+        if stripStrategy && (specAfterStrategy.updateStrategy or null) == defaultUpdateStrategy then
           builtins.removeAttrs specAfterStrategy [ "updateStrategy" ]
         else
           specAfterStrategy;
@@ -339,6 +344,44 @@ rec {
         kixHelmSpec = builtins.toJSON spec;
       };
 
+  # Each `helm template` flag that Kix passes itself, with the argument that
+  # sets it. A second copy in `extraFlags` would change the render.
+  kixOwnedHelmFlags = {
+    "--values" = "values";
+    "-f" = "values";
+    "--namespace" = "namespace";
+    "-n" = "namespace";
+    "--include-crds" = "includeCrds";
+    "--no-hooks" = "includeHooks";
+    "--kube-version" = "kubeVersion";
+  };
+
+  # Return `extraFlags`, or fail when it repeats a flag Kix passes itself.
+  # `failWith` is the caller's `fail`, which names the instance, and
+  # `releaseName` names the chart.
+  checkExtraFlags =
+    {
+      failWith ? fail,
+      releaseName,
+    }:
+    extraFlags:
+    let
+      # An argument may carry string context, such as a dependency's
+      # `out.fqdn`, or be a path. Only the lookup key drops them.
+      flagOf =
+        arg: builtins.head (lib.splitString "=" (builtins.unsafeDiscardStringContext (toString arg)));
+      owned = builtins.filter (arg: kixOwnedHelmFlags ? ${flagOf arg}) extraFlags;
+      first = flagOf (builtins.head owned);
+    in
+    if owned == [ ] then
+      extraFlags
+    else
+      failWith {
+        id = "K5336";
+        message = "extraFlags for chart release ${releaseName} includes ${first}. Kix already manages that helm template flag, so Kix stopped the build.";
+        fix = "Remove ${first} from extraFlags and use ${kixOwnedHelmFlags.${first}} instead.";
+      };
+
   # Return the spec of a chart render. The placeholder route hands it to
   # `kix` as JSON, and the nix route turns it into a `helm template` command
   # line with `helmTemplateArgs`, so the two routes pass the same flags.
@@ -356,6 +399,8 @@ rec {
       extraFlags ? [ ],
       # The Helm major version to render with, as a string such as "3".
       helmVersion ? newestHelmMajor,
+      # The caller's `fail`, which names the instance.
+      failWith ? fail,
     }:
     {
       specVersion = 1;
@@ -367,8 +412,8 @@ rec {
         includeCrds
         includeHooks
         kubeVersion
-        extraFlags
         ;
+      extraFlags = checkExtraFlags { inherit failWith releaseName; } extraFlags;
       # Without the string context of dependency outputs in `values`, a
       # dependency's manifest change does not re-render the chart. `deps`
       # and `networkDeps` record those dependencies instead.
@@ -474,7 +519,7 @@ rec {
       }
       // lib.optionalAttrs (cleanedAnnotations != { }) { annotations = cleanedAnnotations; }
       // lib.optionalAttrs (cleanedLabels != { }) { labels = cleanedLabels; }
-      // lib.optionalAttrs (resource ? spec) { spec = stripJobTtl kind (cleanSpec resource.spec); }
+      // lib.optionalAttrs (resource ? spec) { spec = stripJobTtl kind (cleanSpec { } resource.spec); }
       // lib.optionalAttrs (resource ? data) { data = resource.data; }
       // lib.optionalAttrs (resource ? stringData) { stringData = resource.stringData; }
       // lib.optionalAttrs (extra != { }) { inherit extra; }
@@ -517,6 +562,11 @@ rec {
       # Cross-package DI dependencies referenced by the chart's manifests.
       # Context-carrying strings at `dep.out.*` are merged into `networkDeps`.
       deps ? [ ],
+
+      # Scorecard findings the package accepts on the chart's objects:
+      # `accept."<Kind>/<name>" = [ { rule; container; reason; } ]`. Each
+      # list is the `accept` argument of the builder that wraps the object.
+      accept ? { },
     }:
     let
       doStripAnnotations = strip.helmAnnotations or true;
@@ -535,7 +585,10 @@ rec {
 
       effectiveStripLabels = labels: if !doStripLabels then labels else stripHelmLabels labels;
 
-      effectiveCleanSpec = spec: if doStripStrategy then cleanSpec spec else spec;
+      effectiveCleanSpec = cleanSpec {
+        stripAnnotations = effectiveStripAnnotations;
+        stripStrategy = doStripStrategy;
+      };
 
       # Collect context-carrying strings from each dependency's top-level `out`
       # attributes so the network policy generator discovers cross-package
@@ -613,16 +666,25 @@ rec {
           // lib.optionalAttrs (resource ? stringData) { stringData = resource.stringData; }
           // lib.optionalAttrs (extra != { }) { inherit extra; };
         in
-        mkFn (
-          commonArgs
-          # Attach cross-package network dependencies so `edgeAnalysis.analyzeEdges`
-          # discovers their egress edges from the workload JSON.
-          // lib.optionalAttrs (isWorkload && effectiveNetworkDeps != [ ]) {
-            _helmNetworkDeps = effectiveNetworkDeps;
-          }
+        builtins.deepSeq absentAccept (
+          mkFn (
+            commonArgs
+            # Attach cross-package network dependencies so `edgeAnalysis.analyzeEdges`
+            # discovers their egress edges from the workload JSON.
+            // lib.optionalAttrs (isWorkload && effectiveNetworkDeps != [ ]) {
+              _helmNetworkDeps = effectiveNetworkDeps;
+            }
+            // lib.optionalAttrs (acceptByObject ? "${kind}/${name}") {
+              accept = acceptByObject."${kind}/${name}";
+            }
+          )
+          # Every object carries the entries for objects the chart did not
+          # render, so the instance sees them whichever objects it ships.
+          // lib.optionalAttrs (absentAccept != [ ]) { _acceptAbsent = absentAccept; }
         );
 
       templateDrv = helmTemplateDerivation {
+        failWith = scope.fail or fail;
         inherit
           chart
           releaseName
@@ -700,6 +762,40 @@ rec {
       rawEdges = inferredEdges ++ resolvedExtraEdges;
       rawDepsMap = helmDag.buildDepsMap rawEdges;
 
+      acceptByObject =
+        if builtins.isAttrs accept then
+          accept
+        else
+          (scope.fail or fail) {
+            message = "importChart (${releaseName}): `accept` must be an attribute set keyed by `<Kind>/<name>`, got ${builtins.typeOf accept}. Kix stopped evaluation.";
+            fix = "Key each list of accepted findings by resource, such as `accept.\"<Kind>/<name>\" = [ { rule = \"reliability.hasProbes\"; reason = \"...\"; } ];`.";
+          };
+
+      # The checked entries of `accept` for objects the chart did not
+      # render, as `{ kind; name; accept; absent = true; }`. The scorecard
+      # reports each as an unused acceptance.
+      absentAccept = map (
+        key:
+        let
+          parts = lib.splitString "/" key;
+          object = {
+            kind = builtins.head parts;
+            name = lib.concatStringsSep "/" (builtins.tail parts);
+          };
+        in
+        if builtins.length parts < 2 || object.kind == "" || object.name == "" then
+          (scope.fail or fail) {
+            message = "importChart (${releaseName}): invalid `accept` key `${key}`. Each key must identify a chart resource as `<Kind>/<name>`, so Kix stopped evaluation.";
+            fix = "Include the resource kind and name in the key, such as `accept.\"Deployment/${key}\"`.";
+          }
+        else
+          object
+          // {
+            absent = true;
+            accept = scope._checkAccept "importChart (${releaseName})" (object // { accept = accept.${key}; });
+          }
+      ) (builtins.filter (key: !(rawByKindName ? ${key})) (builtins.attrNames acceptByObject));
+
       indexByRawId = builtins.listToAttrs (
         lib.imap0 (i: raw: {
           name = helmDag.resourceId raw;
@@ -756,8 +852,26 @@ rec {
           isReplacedKey = key: replacements ? ${key};
           isReplaced = r: isReplacedKey "${r.kind}/${r.name}";
 
-          effectiveResources =
-            (builtins.filter (r: !(isReplaced r)) wrappedResources) ++ (builtins.attrValues replacements);
+          # The `accept` entries of chart objects the package replaced. An
+          # entry does not pass to the replacement, so the scorecard reports
+          # each as an unused acceptance.
+          replacedAccept = builtins.concatMap (
+            r:
+            lib.optional (isReplaced r && (r._accept or [ ]) != [ ]) {
+              inherit (r) kind name;
+              accept = r._accept;
+              absent = true;
+              replaced = true;
+            }
+          ) wrappedResources;
+
+          effectiveResources = map (
+            r:
+            r
+            // lib.optionalAttrs (replacedAccept != [ ]) {
+              _acceptAbsent = (r._acceptAbsent or [ ]) ++ replacedAccept;
+            }
+          ) ((builtins.filter (r: !(isReplaced r)) wrappedResources) ++ (builtins.attrValues replacements));
 
           # Drop edges touching a replaced resource. The caller wires the
           # replacement's `requires` directly.
@@ -774,9 +888,11 @@ rec {
 
           effectiveDepTargetIds = lib.unique (map (e: "${e.to.kind}/${e.to.name}") effectiveEdges);
 
-          # Build `{ cr, mkCR }` for every CRD the chart ships. Each builder
-          # adds the CRD and all chart workloads to `requires` so consumer CRs
-          # wait for the CRD and any admission or conversion webhook.
+          # Build a handle for every CRD the chart ships, shaped like the one
+          # `scope.mkCRD` returns: the CRD resource with `cr` and `mkCR` under
+          # `out`. Each builder adds the CRD and all chart workloads to
+          # `requires` so consumer CRs wait for the CRD and any admission or
+          # conversion webhook.
           chartCrds = builtins.filter (r: r.kind == "CustomResourceDefinition") effectiveResources;
 
           chartWorkloads = builtins.filter (r: builtins.elem r.kind helmDag.workloadKinds) effectiveResources;
@@ -803,13 +919,26 @@ rec {
             if group == null || crKind == null || version == null then
               null
             else
-              k8s.mkCRDBuilders {
-                crdOrRef = crdRes;
-                extraRequires = chartWorkloads;
-                kind = crKind;
-                servedVersions = map (v: v.name) (builtins.filter (v: v.served or true) versions);
-                declaredBy = "the chart's CustomResourceDefinition ${crdRes.name} in ${instanceLabel}";
-                inherit group version crdScope;
+              let
+                builders = k8s.mkCRDBuilders {
+                  crdOrRef = crdRes;
+                  extraRequires = chartWorkloads;
+                  kind = crKind;
+                  servedVersions = map (v: v.name) (builtins.filter (v: v.served or true) versions);
+                  declaredBy = "the chart's CustomResourceDefinition ${crdRes.name} in ${instanceLabel}";
+                  inherit group version crdScope;
+                };
+                movedUnderOut = name: {
+                  id = "K5888";
+                  message = "Chart CRD '${crdRes.name}' in ${instanceLabel} moved `${name}` to `out.${name}` to match scope.mkCRD, so Kix stopped the build.";
+                  fix = "Use `crds.${crKind}.out.${name}` instead, or pass the CRD directly to `scope.mkCR`.";
+                };
+              in
+              crdRes
+              // {
+                out = crdRes.out // builders;
+                mkCR = _: _: fail (movedUnderOut "mkCR");
+                cr = _: fail (movedUnderOut "cr");
               };
 
           crdBuilders = builtins.foldl' (
@@ -989,8 +1118,16 @@ rec {
       releaseName ? name,
       root ? null,
       includeCrds ? true,
+      includeHooks ? true,
+      kubeVersion ? null,
+      extraFlags ? [ ],
       strip ? { },
+      preserveAnnotationPrefixes ? [ ],
       patchResources ? lib.id,
+      extraEdges ? [ ],
+      # Scorecard findings accepted on the chart's objects, as `importChart`
+      # takes them.
+      accept ? { },
       # The Helm major version to render with, as a string such as "3".
       helmVersion ? newestHelmMajor,
       # Extra meta merged over the defaults, e.g. `metaExtra.unsafe =
@@ -1032,8 +1169,14 @@ rec {
               scope
               releaseName
               includeCrds
+              includeHooks
+              kubeVersion
+              extraFlags
               strip
+              preserveAnnotationPrefixes
               patchResources
+              extraEdges
+              accept
               helmVersion
               ;
             values = config.values or { };

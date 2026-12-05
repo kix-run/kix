@@ -18,7 +18,7 @@
 #                 merge base with origin/main.
 #
 # Exit status: 0 when every check passes, 1 when one fails, 2 on a usage
-# error.
+# error or when it cannot list the files the package reads.
 set -uo pipefail
 
 if [ $# -lt 2 ]; then
@@ -69,16 +69,35 @@ else
   fail=1
 fi
 
-if git diff --quiet "$base" HEAD -- "$pkgdir"; then
-  say FAIL "$pkgdir has not changed since $base"
+# A package can take its version from a file in another package's folder,
+# such as loki-logs from clickhouse-logs/vector-agent.nix. Those files
+# count as the package's own.
+if ! listed=$(python3 .github/bump/package_files.py "$pkgdir"); then
+  echo "check-bump: could not list the files '$pkgdir' reads from other packages." >&2
+  exit 2
+fi
+read_files=()
+[ -z "$listed" ] || mapfile -t read_files <<<"$listed"
+files=("$pkgdir" "${read_files[@]}")
+
+if git diff --quiet "$base" HEAD -- "${files[@]}"; then
+  if [ "${#read_files[@]}" -gt 0 ]; then
+    say FAIL "$pkgdir and the files it reads from other packages have not changed since $base:"
+    printf '         %s\n' "${read_files[@]}"
+  else
+    say FAIL "$pkgdir has not changed since $base"
+  fi
   fail=1
+elif git diff --quiet "$base" HEAD -- "$pkgdir"; then
+  say ok "package changed, in files it reads from other packages:"
+  git diff --name-only "$base" HEAD -- "${read_files[@]}" | sed 's/^/         /'
 else
   say ok "package changed"
 fi
 
 # An image digest that the package dropped must not remain anywhere.
-old_digests=$(git grep -hoE 'sha256:[0-9a-f]{64}' "$base" -- "$pkgdir" | sort -u)
-new_digests=$(git grep -hoE 'sha256:[0-9a-f]{64}' HEAD -- "$pkgdir" | sort -u)
+old_digests=$(git grep -hoE 'sha256:[0-9a-f]{64}' "$base" -- "${files[@]}" | sort -u)
+new_digests=$(git grep -hoE 'sha256:[0-9a-f]{64}' HEAD -- "${files[@]}" | sort -u)
 stale=0
 for digest in $old_digests; do
   grep -qxF "$digest" <<<"$new_digests" && continue
@@ -121,10 +140,14 @@ system=$("${nix[@]}" eval --impure --raw --expr builtins.currentSystem)
 run "library tests" "${nix[@]}" build ".#checks.$system.kix-lib-tests" --no-link
 
 # List the places that still name the old version. Each needs a decision,
-# so the list does not fail the check. Lock files and vendored CRDs name
-# versions of other software, and the CLI's snapshots hold no package.
-left=$(git grep -nF "$old" HEAD -- . "${history[@]}" \
-  ':!*.lock' ':!*/crds/*' ':!*.snap' | sed 's/^HEAD://' | cut -c1-160)
+# so the list does not fail the check. A digit or dot before the version, or
+# a digit after it, means a longer version, so 0.8.1 finds v0.8.1 and :0.8.1
+# but not 10.8.1 or 0.8.10. Lock files and vendored CRDs name versions of
+# other software. The CLI's sources and snapshots, and the CLAUDE*.md guides,
+# name versions of Kix and sample versions, never a package's pin.
+old_re=$(printf '%s' "$old" | sed 's/[][\\.*^$+?(){}|/]/\\&/g')
+left=$(git grep -nP "(?<![0-9.])${old_re}(?![0-9])" HEAD -- . "${history[@]}" \
+  ':!*.lock' ':!*/crds/*' ':!*.snap' ':!cli' ':!CLAUDE*.md' | sed 's/^HEAD://' | cut -c1-160)
 if [ -n "$left" ]; then
   say review "'$old' still appears in $(wc -l <<<"$left") place(s). Update each one, or say why it stays:"
   head -25 <<<"$left" | sed 's/^/         /'

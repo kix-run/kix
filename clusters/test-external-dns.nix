@@ -15,10 +15,7 @@
 #   ServiceMonitor, and alerts; test-external-dns.rules-test.yaml tests the
 #   rules of `nodes`.
 #
-# Bring up:  kind create cluster --name external-dns
-#            kubectl create namespace other
-#            kubectl -n other create secret generic other-dns-token --from-literal=x=unused
-# Deploy:    kix deploy external-dns --context kind-external-dns -y
+# Kind:      scripts/kind-for-test.sh external-dns
 { kix, packages }:
 
 kix.buildCluster {

@@ -311,7 +311,7 @@ in
           };
         }
       ];
-      findings = builtins.filter (f: lib.hasSuffix "annotationDomainOwnership" (f.rule or "")) (
+      findings = builtins.filter (f: lib.hasSuffix "annotationOwnerIsDependency" (f.rule or "")) (
         (cluster.scorecardReport or { findings = [ ]; }).findings
       );
       depIds = map (l: l.id) cluster.instances.appns.writer._depLinks;

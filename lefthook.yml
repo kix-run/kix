@@ -138,16 +138,12 @@ pre-commit:
     private-names:
       run: python3 scripts/private-names --staged
 
+    # `--inputs-from .` takes ruff from this flake's locked nixpkgs, the ruff
+    # the lint workflow and the dev shell use. A ruff from PATH could judge a
+    # file differently from CI.
     format-python:
       glob: "*.py"
-      run: |
-        if command -v devenv >/dev/null 2>&1; then
-          devenv shell -- treefmt {staged_files}
-        elif command -v ruff >/dev/null 2>&1; then
-          ruff check {staged_files} && ruff format --check {staged_files}
-        else
-          nix shell --inputs-from . nixpkgs#ruff -c sh -c 'ruff check "$@" && ruff format --check "$@"' ruff {staged_files}
-        fi
+      run: nix shell --inputs-from . nixpkgs#ruff -c sh -c 'ruff check "$@" && ruff format --check "$@"' ruff {staged_files}
 
     # Type-check the landing page. This is the check the Pages deploy runs
     # first (`npm run build` starts with `astro check`). The deploy runs only

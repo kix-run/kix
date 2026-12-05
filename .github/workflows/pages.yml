@@ -4,15 +4,18 @@ name: Deploy site to Cloudflare Pages
 # docs site (`nix build ./docs#site`), then merges them into one
 # directory uploaded to the Cloudflare Pages project `kix-run`:
 #
-#   kix.run/             ← web/ (Astro build)
-#   kix.run/docs/        ← docs at the latest release tag
-#   kix.run/docs/main/   ← docs at main
-#   kix.run/docs/vX.Y/   ← docs at each older minor release's newest tag
+#   kix.run/             <- web/ (Astro build from main)
+#   kix.run/docs/        <- docs at the newest version branch (such as `0.11`)
+#   kix.run/docs/main/   <- docs at main
+#   kix.run/docs/vX.Y/   <- docs at each older version branch (`0.10`, `0.9`, ...)
 #
-# Each version's docs are a separate build at that version's git revision,
-# so a release's pages, command output, and code snippets all match it.
-# The release job in cli-tests.yml starts this workflow after it tags a
-# release; a tag that job pushes starts no workflow by itself.
+# Each minor version's docs are built from its `<major>.<minor>` branch
+# (`0.11`, `0.10`, and so on), which the release job in cli-tests.yml creates
+# or updates automatically when tagging a release. Pushing doc fixes to a
+# version branch updates that version's live docs without cutting a Kix
+# release; `docs/scripts/check-version-branch.sh` refuses unpublished code or
+# package changes on version branches so generated reference pages stay in
+# sync with the released binary.
 #
 # web/public/ also carries the agent-facing surface, which Astro copies
 # into web/dist/ and the staging step merges into the site root:
@@ -51,7 +54,12 @@ name: Deploy site to Cloudflare Pages
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - '[0-9]*.[0-9]*'
+      - '!*-*'
+      - '!*/*'
+      - '!*.*.*'
     paths:
       - 'web/**'
       - 'docs/**'
@@ -110,6 +118,29 @@ jobs:
           # cleanly. Default fetch-depth=1 (shallow) breaks things.
           fetch-depth: 0
 
+      # A push to a version branch (`0.11`) triggers a production deploy of
+      # kix.run, while `web/`, `withdrawn.json`, the signing scripts, and
+      # `/docs/main/` always come from the tip of `main`. A manual
+      # `workflow_dispatch` run on a feature branch keeps that branch checked
+      # out and deploys an unsigned Cloudflare Pages preview instead.
+      - name: Select site revision
+        id: site
+        working-directory: kix
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$EVENT_NAME" = "schedule" ] || [ "$REF" = "refs/heads/main" ] || [[ "$REF" =~ ^refs/heads/[0-9]+\.[0-9]+$ ]]; then
+            git fetch --quiet origin main
+            git checkout --detach FETCH_HEAD
+            echo "prod=true" >> "$GITHUB_OUTPUT"
+            echo "pages_branch=main" >> "$GITHUB_OUTPUT"
+          else
+            echo "prod=false" >> "$GITHUB_OUTPUT"
+            echo "pages_branch=$REF_NAME" >> "$GITHUB_OUTPUT"
+          fi
+
       # Each release tag's SHA256SUMS and SHA256SUMS.sig, for the release
       # index. A tag whose release is not published yet, or was published
       # without a signature, has no file to fetch and is left out.
@@ -160,35 +191,44 @@ jobs:
           # OpenSSL 3, so the install script's signature check runs too.
           nix shell --inputs-from .. nixpkgs#openssl -c sh scripts/test-install.sh
 
-      # Which docs to build: main, the newest release tag, and the newest
-      # tag of each older minor release. Prerelease tags, such as
-      # v0.8.0-rc.1, get no docs of their own. The release builds are cached
-      # by the list of tags, since a tag's docs never change.
+      # Which docs to build: main, the newest `<major>.<minor>` branch at
+      # `/docs/`, and each older `<major>.<minor>` branch at `/docs/vX.Y/`.
+      # Every version branch is checked against its latest release tag so
+      # unpublished code or package edits cannot leak into generated reference
+      # pages. `restore-keys` reuses unchanged older version builds when only
+      # one version branch (such as `0.11`) receives a doc fix.
       - name: Plan docs builds
         id: docs
         working-directory: kix
         run: |
-          releases=$(git tag -l 'v[0-9]*' --sort=-v:refname | grep -v -- - || true)
-          latest=$(head -n1 <<<"$releases")
-          archived=""
-          seen=" $(cut -d. -f1-2 <<<"$latest") "
-          for tag in $releases; do
-            minor=$(cut -d. -f1-2 <<<"$tag")
-            case "$seen" in *" $minor "*) continue ;; esac
-            seen="$seen$minor "
-            archived="$archived $tag"
+          branches=$(
+            git for-each-ref --format='%(refname:lstrip=3)' 'refs/remotes/origin/[0-9]*.[0-9]*' \
+              | grep -E '^[0-9]+\.[0-9]+$' \
+              | sort -t. -k1,1nr -k2,2nr || true
+          )
+          latest=$(head -n1 <<<"$branches")
+          archived=$(tail -n +2 <<<"$branches" | tr '\n' ' ')
+          archived=${archived% }
+          revs_input=""
+          for branch in $latest $archived; do
+            [ -n "$branch" ] || continue
+            docs/scripts/check-version-branch.sh "$branch" "origin/$branch" --deploy
+            sha=$(git rev-parse "origin/$branch")
+            revs_input+="$branch:$sha "
           done
           echo "latest=$latest" >> "$GITHUB_OUTPUT"
-          echo "archived=${archived# }" >> "$GITHUB_OUTPUT"
+          echo "archived=$archived" >> "$GITHUB_OUTPUT"
           # The key also covers this workflow, which decides how the docs are
           # built, and the files that prepare-release-docs.sh copies into each
           # release. It is hashed here because `hashFiles()` starts a Node 20
           # the Spindle image does not have.
           mapfile -t copied < <(docs/scripts/prepare-release-docs.sh --list)
           workflow=$(cat .github/workflows/pages.yml docs/scripts/prepare-release-docs.sh \
-            "${copied[@]}" | sha256sum | cut -c1-16)
-          echo "key=docs-releases-$(sha256sum <<<"$latest $archived" | cut -c1-16)-$workflow" >> "$GITHUB_OUTPUT"
-          echo "Latest release: ${latest:-none}. Older minor releases: ${archived:-none}."
+            docs/scripts/check-version-branch.sh "${copied[@]}" | sha256sum | cut -c1-16)
+          revs=$(sha256sum <<<"$revs_input" | cut -c1-16)
+          echo "key=docs-branches-$workflow-$revs" >> "$GITHUB_OUTPUT"
+          echo "restore_key=docs-branches-$workflow-" >> "$GITHUB_OUTPUT"
+          echo "Latest version branch: ${latest:-none}. Older version branches: ${archived:-none}."
 
       - name: Restore release docs
         id: release-docs
@@ -197,9 +237,11 @@ jobs:
         with:
           path: docs-releases
           key: ${{ steps.docs.outputs.key }}
+          restore-keys: |
+            ${{ steps.docs.outputs.restore_key }}
 
-      # Each tag is built against the kix-examples commit its own
-      # docs/flake.lock names, so its snippets match it too. Each tag also
+      # Each version branch is built against the kix-examples commit its own
+      # docs/flake.lock names, so its snippets match it too. Each branch also
       # gets main's theme, so every version looks the same while keeping its
       # own pages, and any snippet its rewritten history lost
       # (docs/scripts/prepare-release-docs.sh).
@@ -210,22 +252,31 @@ jobs:
           LATEST: ${{ steps.docs.outputs.latest }}
           ARCHIVED: ${{ steps.docs.outputs.archived }}
         run: |
-          build_release_docs() {
-            local tag="$1" output="$2" dest="$3"
-            git worktree add "../kix-$tag" "$tag"
-            docs/scripts/prepare-release-docs.sh "../kix-$tag"
-            rev=$(nix run --inputs-from . nixpkgs#jq -- -r '.nodes["kix-examples"].locked.rev' "../kix-$tag/docs/flake.lock")
-            git -C ../kix-examples worktree add "../kix-examples-$tag" "$rev"
-            nix build "../kix-$tag/docs#$output" \
-              --override-input kix-examples "git+file://${{ github.workspace }}/kix-examples-$tag" \
-              --out-link "../docs-$tag" \
+          mkdir -p ../docs-releases/.commits
+          build_branch_docs() {
+            local branch="$1" output="$2" dest="$3" stamp="$4"
+            local sha
+            sha=$(git rev-parse "origin/$branch")
+            if [ -d "$dest" ] && [ "$(cat "../docs-releases/.commits/$stamp" 2>/dev/null || true)" = "$sha" ]; then
+              echo "Reusing cached docs build for $branch ($sha)."
+              return 0
+            fi
+            rm -rf "$dest"
+            git worktree add "../kix-$branch" "origin/$branch"
+            docs/scripts/prepare-release-docs.sh "../kix-$branch"
+            rev=$(nix run --inputs-from . nixpkgs#jq -- -r '.nodes["kix-examples"].locked.rev' "../kix-$branch/docs/flake.lock")
+            git -C ../kix-examples worktree add "../kix-examples-$branch" "$rev"
+            nix build "../kix-$branch/docs#$output" \
+              --override-input kix-examples "git+file://${{ github.workspace }}/kix-examples-$branch" \
+              --out-link "../docs-$branch" \
               --print-build-logs
             mkdir -p "$dest"
-            cp -r --no-preserve=mode "../docs-$tag/." "$dest/"
+            cp -r --no-preserve=mode "../docs-$branch/." "$dest/"
+            printf '%s\n' "$sha" > "../docs-releases/.commits/$stamp"
           }
-          build_release_docs "$LATEST" site ../docs-releases/latest
-          for tag in $ARCHIVED; do
-            build_release_docs "$tag" site-archived "../docs-releases/$(cut -d. -f1-2 <<<"$tag")"
+          build_branch_docs "$LATEST" site ../docs-releases/latest "latest-$LATEST"
+          for branch in $ARCHIVED; do
+            build_branch_docs "$branch" site-archived "../docs-releases/v$branch" "archived-$branch"
           done
 
       # main is built against the kix-examples checkout above, so in-PR
@@ -263,12 +314,12 @@ jobs:
             cp -r --no-preserve=mode kix/result/. _site/docs/main/
             # The version picker's list (docs/src/components/VersionSelect.astro),
             # newest first. Labels match each build's own.
-            minor=$(cut -d. -f1-2 <<<"$LATEST")
+            minor="v$LATEST"
             {
               echo "[{\"label\": \"$minor (latest)\", \"path\": \"/docs/\"}"
               echo ", {\"label\": \"main\", \"path\": \"/docs/main/\"}"
-              for tag in $ARCHIVED; do
-                minor=$(cut -d. -f1-2 <<<"$tag")
+              for branch in $ARCHIVED; do
+                minor="v$branch"
                 mkdir -p "_site/docs/$minor"
                 cp -r "docs-releases/$minor/." "_site/docs/$minor/"
                 echo ", {\"label\": \"$minor\", \"path\": \"/docs/$minor/\"}"
@@ -291,7 +342,7 @@ jobs:
       # with an older or different withdrawn.json. A preview deploys an
       # unsigned index, which Kix refuses.
       - name: Sign the release index
-        if: github.ref == 'refs/heads/main'
+        if: steps.site.outputs.prod == 'true'
         working-directory: kix
         env:
           KIX_INDEX_SIGNING_KEY: ${{ secrets.KIX_INDEX_SIGNING_KEY }}
@@ -309,8 +360,8 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           # --branch=main marks this a production deployment, so it
-          # serves on the custom domain. A manual run from any other branch
+          # serves on the custom domain. A manual run from a feature branch
           # deploys a preview at <branch>.kix-run.pages.dev instead, which is
           # how to check the Worker and the release files before they reach
           # kix.run.
-          command: pages deploy _site --project-name=kix-run --branch=${{ github.ref == 'refs/heads/main' && 'main' || github.ref_name }}
+          command: pages deploy _site --project-name=kix-run --branch=${{ steps.site.outputs.pages_branch }}

@@ -1119,6 +1119,10 @@
           "minimum": 0,
           "type": "integer"
         },
+        "declined": {
+          "description": "True when the user declined the confirmation prompt, so the\ndeploy wrote nothing. The log then holds no `plan` or `node`\nlines. Left out when false.",
+          "type": "boolean"
+        },
         "dry_run": {
           "type": "boolean"
         },
@@ -1167,6 +1171,7 @@
           "type": "integer"
         },
         "succeeded": {
+          "description": "Matches the exit status: true when the command exits 0. A deploy\nwith nothing to apply and a deploy whose prompt the user\ndeclined are both true.",
           "type": "boolean"
         },
         "type": {

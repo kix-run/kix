@@ -66,10 +66,11 @@ in
   # A domain-qualified annotation must use a reserved or configured domain, a
   # domain an import declares for the environment, or a domain declared by a
   # dependency. Only top-level `metadata.annotations` are inspected.
-  annotationDomainOwnership = {
+  annotationOwnerIsDependency = {
     description = "Annotations under an operator-managed domain require a DI dep on the declaring package";
     level = "package";
     severity = "warning";
+    dependsOnClusterSettings = true;
     tags = [
       "architecture"
       "di"
@@ -219,7 +220,7 @@ in
   # Report `kix.untrackedRef` references that do not name a creator. References
   # that set `by` to a resource (or `by = "self"` on a single resource) are
   # ordered and checked during deployment, so they are excluded here.
-  untrackedReferences = {
+  noUntrackedReferences = {
     description = "Audit: names declared external with kix.untrackedRef that do not name their creator";
     level = "cluster";
     severity = "info";
@@ -254,10 +255,13 @@ in
 
   # Report each meta.unsafe grant at info severity so exceptions remain visible
   # in the scorecard without producing a warning.
-  unsafeGrants = {
+  noUnsafeGrants = {
     description = "Audit: packages holding unsafe grants (meta.unsafe)";
     level = "package";
     severity = "info";
+    # The findings are the record of the package's grants, which an audit
+    # reads.
+    acceptable = false;
     tags = [
       "architecture"
       "unsafe"
@@ -309,7 +313,6 @@ in
             && labelSelector.matches selector (podLabels b);
         in
         map (b: {
-          id = labelSelector.recordId;
           message =
             "${rid a} selects on ${builtins.toJSON selector}, which also matches the pods of ${rid b}. "
             + "Both pod sets answer to that selector, so readiness, Services, PodDisruptionBudgets and "
@@ -468,7 +471,7 @@ in
   # dependency graph follows label changes. Literal selectors and rawSelector
   # lack this context and trigger the warning. Use kix.service.fromWorkload for
   # the normal case; rawSelector remains available to break evaluation cycles.
-  selectorCoherence = {
+  serviceSelectorFromWorkload = {
     description = "Service selector should be sourced from a workload (kix.service.fromWorkload), not a literal attrset";
     level = "manifest";
     severity = "warning";
@@ -694,12 +697,12 @@ in
           else
             [ ];
       in
-      map (f: f // { id = labelSelector.recordId; }) (builtins.concatMap checkMonitor monitors);
+      builtins.concatMap checkMonitor monitors;
   };
 
   # Report monitorsExternalService exemptions at info severity so reviewers
   # can remove them if Kix later starts rendering the target Service.
-  externalMonitorTargets = {
+  noExternalMonitorTargets = {
     description = "Audit: monitors claiming an external (non-kix-rendered) target Service";
     level = "manifest";
     severity = "info";
@@ -727,7 +730,7 @@ in
       ];
   };
 
-  fqdnWithoutContext = {
+  noLiteralServiceFqdn = {
     description = "Cluster-internal FQDNs (*.svc) in workloads should come from a ServiceRef/Service out.* value, not literals";
     level = "manifest";
     severity = "warning";
@@ -753,10 +756,11 @@ in
   # Reject hardcoded `cluster.local` domain references when the cluster uses a
   # custom `clusterDomain`. Skip CustomResourceDefinitions because upstream
   # schema descriptions often include example `cluster.local` FQDNs.
-  clusterDomainLiteral = {
+  noClusterDomainLiteral = {
     description = "Rendered strings must not name cluster.local when the cluster's clusterDomain is another domain";
     level = "cluster";
     severity = "error";
+    dependsOnClusterSettings = true;
     tags = [
       "architecture"
       "portability"
