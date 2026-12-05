@@ -32,7 +32,11 @@
 }:
 
 let
-  inherit (import ../core/error.nix { inherit lib; }) fail warning;
+  inherit (import ../core/error.nix { inherit lib; })
+    fail
+    warning
+    named
+    ;
   inherit (import ../core/util.nix { inherit lib; }) plain namespaceOf instanceLabel;
   versions = import ../core/version.nix { inherit lib; };
   kubernetes = import ../core/kubernetes.nix;
@@ -366,7 +370,7 @@ in
               null;
         in
         builtins.seq _shape (
-          builtins.seq (k8s.facts.validateBehavior "cluster.factBehavior" key
+          builtins.seq (k8s.facts.validateBehavior fail "cluster.factBehavior" key
             factBehaviorOverrides.${key}
           ) acc
         )
@@ -739,9 +743,7 @@ in
               resources = nsResources;
               namespaceName = nsName;
               inherit networkPolicyKinds;
-              ruleDefaults = scorecardConfig.ruleDefaults or { };
-              ruleOverrides = scorecardConfig.ruleOverrides or { };
-              maxSeverity = scorecardConfig.maxSeverity or "error";
+              settings = scorecardConfig;
             }
           ) realNsNames
         else
@@ -764,15 +766,33 @@ in
             ) allInstancesList;
             derivedResources = map (r: r.rawManifest or { }) clusterHookResources;
             clusterConfig = cfg;
-            ruleDefaults = scorecardConfig.ruleDefaults or { };
-            ruleOverrides = scorecardConfig.ruleOverrides or { };
-            maxSeverity = scorecardConfig.maxSeverity or "error";
+            settings = scorecardConfig;
+          }
+        else
+          [ ];
+
+      # The accepting entries of `scorecard.exceptions` that accepted
+      # nothing. No instance or namespace owns one.
+      unusedExceptionFindings =
+        if scorecardEnabled then
+          scorecard.unusedExceptions {
+            settings = scorecardConfig;
+            findings =
+              instanceScorecardFindings
+              ++ namespaceScorecardFindings
+              ++ clusterScorecardFindings
+              ++ resolvedWarnings.findings;
+            usedByWarnings = resolvedWarnings.usedExceptions;
           }
         else
           [ ];
 
       allScorecardFindings =
-        instanceScorecardFindings ++ namespaceScorecardFindings ++ clusterScorecardFindings;
+        instanceScorecardFindings
+        ++ namespaceScorecardFindings
+        ++ clusterScorecardFindings
+        ++ resolvedWarnings.findings
+        ++ unusedExceptionFindings;
 
       extraImages =
         let
@@ -840,7 +860,10 @@ in
 
       scorecardReport =
         if scorecardEnabled then
-          scorecard.buildScorecardReport { findings = allScorecardFindings; }
+          scorecard.buildScorecardReport {
+            findings = allScorecardFindings;
+            rulesOff = scorecard.rulesOff scorecardConfig;
+          }
         else
           null;
 
@@ -970,13 +993,43 @@ in
           warnings = jsonFile "kix-warnings.json" libraryWarnings;
         };
 
-      # The library's warnings that are not scorecard findings, as records
+      # The library's warnings that the build lists, as records
       # (`core/error.nix`). The CLI reads them from `kix-warnings.json`,
       # because it shows Nix's trace output only when an evaluation fails.
-      # The scorecard report carries the scorecard's own warnings.
-      libraryWarnings =
+      # The scorecard report carries the scorecard's own warnings, and the
+      # library warnings that the cluster's settings lowered to `info` or
+      # accepted.
+      libraryWarnings = resolvedWarnings.warnings;
+
+      # Every warning the library raised, before the cluster's settings.
+      raisedWarnings =
         clusterDiagnostics.warnings
-        ++ map (warning null) (clusterHookWarnings ++ dnsWarnings ++ windowWarnings);
+        ++ map (warning null) (
+          map (named "library.hookWarning") clusterHookWarnings ++ dnsWarnings ++ windowWarnings
+        );
+
+      # The library's warnings at the levels `scorecard.levels` and
+      # `scorecard.exceptions` give them. With the scorecard off, each keeps
+      # its built-in level.
+      resolvedWarnings =
+        if scorecardEnabled then
+          scorecard.resolveWarnings {
+            settings = scorecardConfig;
+            warnings = raisedWarnings;
+            ownerOf =
+              instance:
+              let
+                parts = lib.splitString "/" instance;
+              in
+              (peekedMetas.${builtins.elemAt parts 0}.${builtins.elemAt parts 1} or { }).owner or null;
+          }
+        else
+          {
+            warnings = raisedWarnings;
+            errors = [ ];
+            findings = [ ];
+            usedExceptions = [ ];
+          };
 
       # Report a `k8sVersion` outside the versions this Kix release supports.
       # A package refuses the cluster only where its own range says so.
@@ -988,6 +1041,7 @@ in
             && versions.atMost cfg.k8sVersion window.maxVersion != false;
         in
         lib.optional (cfg.k8sVersion != null && !inside) {
+          rule = "library.k8sVersionOutsideWindow";
           message = "cluster '${name}' sets k8sVersion to ${cfg.k8sVersion}. This version of Kix supports Kubernetes ${window.minVersion} to ${window.maxVersion} and has not been tested on Kubernetes ${cfg.k8sVersion}. The build continues and still checks each package's Kubernetes version range, and deploys may still work.";
           fix = "Review the `kix plan` output before deploying. To clear this warning, move the cluster to Kubernetes ${window.minVersion} to ${window.maxVersion} and update k8sVersion.";
         };
@@ -995,6 +1049,7 @@ in
       # Report missing DNS once for the cluster, however many instances
       # lack it.
       dnsWarnings = lib.optional (builtins.any (inst: inst._dnsMissing or false) allInstancesList) {
+        rule = "library.noDnsInstance";
         message = "cluster '${name}' has no DNS instance, so Kix will not wait for DNS to be ready before deploying workloads.";
         fix = "If the cluster already runs DNS, add a cluster flavor (kix.flavors.<name>) to modules, or import the DNS workload with kix.mkImport (setting kind, apiVersion, roles = [ \"dns\" ], out.name, and out.fqdn). To deploy CoreDNS with Kix, add a packages.experimental.coredns instance.";
       };
@@ -1044,7 +1099,7 @@ in
       # instance owns them. Warnings trace during evaluation; error findings
       # become build assertions.
       crossScorecardDiag = scorecard.scorecardToWarnings (
-        namespaceScorecardFindings ++ clusterScorecardFindings
+        namespaceScorecardFindings ++ clusterScorecardFindings ++ unusedExceptionFindings
       );
 
       # Run cross-resource checks on the finished manifest list and convert
@@ -1099,6 +1154,7 @@ in
               in
               lib.optional (found != [ ]) {
                 assertion = false;
+                rule = "podSecurity.level";
                 instance = owner;
                 message =
                   "${plain m.kind} ${plain m.metadata.name} breaks Pod Security level \"${level}\", "
@@ -1176,6 +1232,19 @@ in
           assertion = false;
           message = "kix: ${message}";
         }) (builtins.concatMap ofNamespace realNsNames);
+
+      # Fail the build on a `scorecard.levels` or `scorecard.exceptions`
+      # entry that cannot apply, such as one that names a rule a release
+      # removed or that lowers a level without a reason, and on a removed
+      # scorecard option. Both hold with the scorecard on or off, so that a
+      # cluster that turns it on later has settings that work.
+      scorecardSettingAssertions = map (problem: { assertion = false; } // problem) (
+        scorecard.removedOptionProblems scorecardConfig ++ scorecard.settingProblems scorecardConfig
+      );
+
+      # A library warning that the cluster raised to `error` fails the
+      # build with the warning's own text.
+      raisedWarningAssertions = map (w: { assertion = false; } // w) resolvedWarnings.errors;
 
       # Fail the build when a stateful package renders a custom resource
       # whose kind does not declare `holdsData`. Deploy reads the resulting
@@ -1391,6 +1460,8 @@ in
           ++ sharedClusterObjectAssertions
           ++ podSecurityAssertions
           ++ quotaAssertions
+          ++ scorecardSettingAssertions
+          ++ raisedWarningAssertions
           ++ holdsDataAssertions
           ++ crossResourceAssertions
           ++ (if consumerSide == null then [ ] else consumerSide.assertionsFor rawManifestList);

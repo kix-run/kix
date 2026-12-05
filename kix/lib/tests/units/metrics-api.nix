@@ -21,6 +21,25 @@ let
   kindFlavor = import ../../flavors/kind.nix;
   rke2Flavor = import ../../flavors/rke2.nix;
 
+  appDeployment =
+    scope:
+    scope.mkDeployment {
+      name = "app";
+      spec = {
+        replicas = 1;
+        selector.matchLabels = scope.selectorLabels;
+        template.spec.containers = [
+          (
+            containerBase
+            // {
+              name = "app";
+              image = "registry.example/app:1.0@sha256:0000000000000000000000000000000000000000000000000000000000000000";
+            }
+          )
+        ];
+      };
+    };
+
   # A Deployment and an HPA over it. `hpa` is merged over an autoscaling/v2
   # HPA with no `metrics`.
   hpaPackage =
@@ -35,22 +54,7 @@ let
       build =
         { self, ... }:
         {
-          deployment = scope.mkDeployment {
-            name = "app";
-            spec = {
-              replicas = 1;
-              selector.matchLabels = scope.selectorLabels;
-              template.spec.containers = [
-                (
-                  containerBase
-                  // {
-                    name = "app";
-                    image = "registry.example/app:1.0@sha256:0000000000000000000000000000000000000000000000000000000000000000";
-                  }
-                )
-              ];
-            };
-          };
+          deployment = appDeployment scope;
           hpa = scope.mkResource (
             lib.recursiveUpdate {
               apiVersion = "autoscaling/v2";
@@ -72,6 +76,57 @@ let
           };
         };
     };
+
+  # A Deployment and a KEDA ScaledObject over it with `trigger`.
+  scaledObjectPackage =
+    trigger:
+    { scope, ... }:
+    {
+      meta = {
+        version = "test";
+        description = "Deployment with a ScaledObject";
+        owner = "app-team";
+      };
+      build =
+        { self, ... }:
+        {
+          deployment = appDeployment scope;
+          scaledObjects = scope.mkCRDRef {
+            holdsData = false;
+            group = "keda.sh";
+            kind = "ScaledObject";
+            plural = "scaledobjects";
+            version = "v1alpha1";
+          };
+          scaler = scope.mkCR self.scaledObjects {
+            name = "app";
+            spec = {
+              scaleTargetRef.name = self.deployment.out.name;
+              triggers = [ trigger ];
+            };
+          };
+          root = {
+            resource = self.deployment;
+            requires = [ self.scaler ];
+          };
+        };
+    };
+
+  scaledObjectCluster =
+    {
+      trigger,
+      module ? { },
+    }:
+    kindCluster {
+      instances.app.app.package = scaledObjectPackage trigger;
+      inherit module;
+    };
+
+  cpuTrigger = {
+    type = "cpu";
+    metricType = "Utilization";
+    metadata.value = "80";
+  };
 
   cpuMetric = {
     type = "Resource";
@@ -209,6 +264,28 @@ in
       builds = true;
     };
   };
+
+  # A ScaledObject's cpu trigger reads metrics.k8s.io through the HPA KEDA
+  # makes, and a trigger on another source does not.
+  metrics-api-scaledobject-cpu-trigger =
+    evalFails (scaledObjectCluster {
+      trigger = cpuTrigger;
+    })
+    && builds (scaledObjectCluster {
+      trigger = cpuTrigger;
+      module.cluster.roles.metricsApi.binding = lib.mkForce "exclusive";
+    })
+    && builds (scaledObjectCluster {
+      trigger = {
+        type = "cron";
+        metadata = {
+          timezone = "UTC";
+          start = "0 * * * *";
+          end = "30 * * * *";
+          desiredReplicas = "1";
+        };
+      };
+    });
 
   # An HPA on custom metrics only does not read metrics.k8s.io.
   metrics-api-hpa-custom-metrics-unchecked =

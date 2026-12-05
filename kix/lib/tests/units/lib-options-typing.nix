@@ -1105,27 +1105,6 @@ in
     )
     || throw "argValues: ${builtins.toJSON got}";
 
-  # kix.guardArgs is refused with its change record id and names
-  # kix.mergeArgs, with the instance when the call passes `scope`.
-  lib-options-typing-guard-args-removed =
-    let
-      helpers = import ../caught.nix { inherit lib; };
-      got = builtins.head (
-        helpers.records
-          ((helpers.caught ../../vocab/compose.nix { inherit lib; }).guardArgs {
-            scope = caughtScope;
-            owned."--leader-elect" = "remove it.";
-          }).thrown
-      );
-    in
-    (
-      got.id or null == "K5396"
-      && got.instance or null == "ns/inst"
-      && lib.hasInfix "kix.mergeArgs" got.message
-      && throws (kixlib.guardArgs { owned = { }; } [ ])
-    )
-    || throw "guardArgs removed: ${builtins.toJSON got}";
-
   # The helpers' refusals name the instance and the package through
   # `scope.fail`, and the option the user set. A mergeEnv group with a
   # `reason` refuses a variable outright, and a group without `fix` tells

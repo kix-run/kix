@@ -35,6 +35,15 @@ Each result includes a rule ID, SARIF level, and message. Kix emits a valid
 empty SARIF run when the cluster has no scorecard findings, so the upload step
 can use the same path for clean and failing builds.
 
+By default, `-o sarif` omits
+[accepted findings](/docs/reference/scorecard-and-rules/#accepted-findings) so
+they do not open code-scanning alerts. Pass `-v` to include them with SARIF
+`suppressions` entries containing each acceptance reason.
+
+Pass `--fail-on warning` to make `kix check` exit 1 on warnings as well as
+errors. `--fail-on` affects only the exit status; the SARIF output is
+unchanged.
+
 Error-severity findings become failed assertions. Kix collects all failed
 assertions into a single evaluation error before a scorecard report is
 produced, and writes that evaluation error as one error-level SARIF result

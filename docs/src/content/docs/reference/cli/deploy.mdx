@@ -722,7 +722,11 @@ When the plan has nothing to apply or prune, Kix writes only the
 `"succeeded": true`, `unchanged` set to the number of unchanged objects, and
 all other counts set to `0`. If the build has no resources, Kix does not
 connect to the cluster and writes only that `summary` line, with
-`"unchanged": 0`. Every
+`"unchanged": 0`. When you decline the confirmation prompt, Kix writes the
+`kubernetes` line and a `summary` line with `"declined": true`,
+`"succeeded": true`, and all counts set to `0`, then exits `0`. With
+`--offline`, Kix has not connected to the cluster and writes only that
+`summary` line. Other `summary` lines omit `declined`. Every
 line includes `schema_version` (currently `"2026-11-27"`), the date of the
 latest breaking change to the log format. For a deleted object
 (`"kind": "delete"`), Kix emits the `ready` event only after the object is

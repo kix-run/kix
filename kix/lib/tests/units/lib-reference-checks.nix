@@ -41,6 +41,7 @@ let
         {
           widgetCrd = scope.mkCRDRef (
             {
+              holdsData = false;
               group = "example.com";
               kind = "Widget";
               plural = "widgets";
@@ -62,6 +63,7 @@ let
       { self, scope, ... }:
       {
         gadgetCrd = scope.mkCRD {
+          holdsData = false;
           spec = {
             group = "example.com";
             scope = "Namespaced";
@@ -244,7 +246,7 @@ let
 
   # Failures of `ms` (the Namespace objects are added). `owners` maps an
   # idOf to "<ns>/<instance>".
-  failuresOf =
+  recordsOf =
     {
       ms,
       owners ? { },
@@ -257,27 +259,31 @@ let
       ]
       ++ ms;
     in
-    map validate.failureText (
-      validate.crossResourceFailures {
-        manifests = all;
-        identityHashes = map idOf all;
-        owners = map (m: owners.${idOf m} or null) all;
-        inherit externalNames;
-      }
-    );
+    validate.crossResourceFailures {
+      manifests = all;
+      identityHashes = map idOf all;
+      owners = map (m: owners.${idOf m} or null) all;
+      inherit externalNames;
+    };
+  failuresOf = args: map validate.failureText (recordsOf args);
+
+  # Return the names of the checks that fail on `args`, one per failure.
+  rulesOf = args: map (f: f.rule) (recordsOf args);
 
   # Exactly one failure per needle, each containing its needle.
   expectFailures =
-    needles: args:
+    names: needles: args:
     let
       fs = failuresOf args;
+      rules = rulesOf args;
     in
     (
       builtins.length fs == builtins.length needles
       && builtins.all (n: builtins.any (lib.hasInfix n) fs) needles
+      && lib.sort (a: b: a < b) rules == lib.sort (a: b: a < b) (map (n: "validation.${n}") names)
     )
-    || throw "expected failures containing ${builtins.toJSON needles}, got: ${builtins.toJSON fs}";
-  expectClean = args: expectFailures [ ] args;
+    || throw "expected failures of ${builtins.toJSON names} containing ${builtins.toJSON needles}, got: ${builtins.toJSON rules} ${builtins.toJSON fs}";
+  expectClean = args: expectFailures [ ] [ ] args;
 
   # A Deployment in namespace a whose one container and pod spec take the
   # given extra fields.
@@ -601,25 +607,30 @@ in
     };
   });
 
-  # A mkImport crds entry takes servedVersions as mkCRDRef does.
+  # A mkImport crds entry takes servedVersions as mkCRDRef does, and must
+  # say whether the kind holds data.
   lib-reference-checks-import-crds-served-versions =
     let
-      cluster =
-        crArgs:
+      cluster = clusterWith { holdsData = false; };
+      clusterWith =
+        entry: crArgs:
         withApp {
           platform.widget-api = {
             package = eval.mkImport {
               crds = [
-                {
-                  group = "example.com";
-                  kind = "Widget";
-                  plural = "widgets";
-                  version = "v1";
-                  servedVersions = [
-                    "v1"
-                    "v1beta1"
-                  ];
-                }
+                (
+                  {
+                    group = "example.com";
+                    kind = "Widget";
+                    plural = "widgets";
+                    version = "v1";
+                    servedVersions = [
+                      "v1"
+                      "v1beta1"
+                    ];
+                  }
+                  // entry
+                )
               ];
             };
             aliases = [ "widgetApi" ];
@@ -651,8 +662,10 @@ in
       && evalFails (cluster {
         version = "v2";
       })
+      && evalFails (clusterWith { } { })
+      && !(evalFails (cluster { }))
     )
-    || throw "mkImport crds servedVersions: v1beta1 not built or v2 accepted";
+    || throw "mkImport crds: v1beta1 not built, v2 accepted, or an entry without holdsData built";
 
   lib-reference-checks-cr-at-served-crd-version-passes =
     let
@@ -875,9 +888,11 @@ in
 
   # --- 19. PersistentVolumeClaim references ---
 
-  lib-reference-checks-claim-missing = expectFailures [ "mounts PersistentVolumeClaim 'data'" ] {
-    ms = [ (podDeployment "app" { pod.volumes = [ claimVolume ]; }) ];
-  };
+  lib-reference-checks-claim-missing =
+    expectFailures [ "persistentVolumeClaimExists" ] [ "mounts PersistentVolumeClaim 'data'" ]
+      {
+        ms = [ (podDeployment "app" { pod.volumes = [ claimVolume ]; }) ];
+      };
 
   lib-reference-checks-claim-in-build = expectClean {
     ms = [
@@ -895,6 +910,7 @@ in
 
   lib-reference-checks-class-missing =
     expectFailures
+      [ "storageClassExists" "storageClassExists" ]
       [
         "PersistentVolumeClaim a/data requests StorageClass 'fast'"
         "StatefulSet a/db volumeClaimTemplate 'data' requests StorageClass 'fast'"
@@ -936,7 +952,7 @@ in
   # A namespaced kind's marker does not: a Service marker in kube-system
   # is no witness for namespace a (control for the case above).
   lib-reference-checks-namespaced-marker-stays-in-its-namespace =
-    expectFailures [ "routes to Service 'db'" ]
+    expectFailures [ "ingressBackendExists" ] [ "routes to Service 'db'" ]
       {
         ms = [
           (importMarkerOf "kube-system" "service-ref-x-db" "Service" "db" { })
@@ -970,9 +986,12 @@ in
         ];
       };
     in
-    expectFailures [ "Deployment a/app ephemeral volume 'scratch' requests StorageClass 'fast'" ] {
-      ms = [ app ];
-    }
+    expectFailures
+      [ "storageClassExists" ]
+      [ "Deployment a/app ephemeral volume 'scratch' requests StorageClass 'fast'" ]
+      {
+        ms = [ app ];
+      }
     && expectClean {
       ms = [
         app
@@ -983,7 +1002,9 @@ in
   # --- 21. Custom resources depend on a declaration of their kind ---
 
   lib-reference-checks-cr-without-declaration =
-    expectFailures [ "Widget a/w (example.com/v1, instance a/app) has no CustomResourceDefinition" ]
+    expectFailures
+      [ "customResourceHasDefinition" ]
+      [ "Widget a/w (example.com/v1, instance a/app) has no CustomResourceDefinition" ]
       {
         ms = [ (widget "v1" [ ]) ];
         owners.${idOf (widget "v1" [ ])} = "a/app";
@@ -995,6 +1016,7 @@ in
       crd = widgetCrd "Namespaced" [ { name = "v1"; } ];
     in
     expectFailures
+      [ "customResourceHasDefinition" ]
       [
         "Widget a/w (instance a/app) does not depend on CustomResourceDefinition widgets.example.com (instance op/operator)"
       ]
@@ -1016,6 +1038,7 @@ in
       crd = widgetCrd "Namespaced" [ { name = "v1"; } ];
     in
     expectFailures
+      [ "customResourceHasDefinition" ]
       [
         "Widget a/w (instance a/app) does not depend on CustomResourceDefinition widgets.example.com, which the same instance declares, so the deploy can apply it before the CRD is served. Build it with scope.mkCR from that declaration, or list the declaration in its requires."
       ]
@@ -1033,6 +1056,7 @@ in
   # A CRD ref is named once, with its provider in one parenthetical.
   lib-reference-checks-cr-outside-closure-on-ref =
     expectFailures
+      [ "customResourceHasDefinition" ]
       [
         "Widget a/w (instance a/app) does not depend on the CRD ref crd-ref-op-widgets-example-com for widgets.example.com (instance a/op), which declares its kind"
       ]
@@ -1110,6 +1134,7 @@ in
       ];
     in
     expectFailures
+      [ "customResourceHasDefinition" ]
       [
         "Widget a/w uses example.com/v1beta1, but CustomResourceDefinition widgets.example.com serves v1 for example.com/Widget"
       ]
@@ -1125,6 +1150,7 @@ in
       listed = widgetRefMarker { ${kixKeys.crdServedVersions} = "v1,v1beta1"; };
     in
     expectFailures
+      [ "customResourceHasDefinition" ]
       [
         "uses example.com/v1beta1, but the CRD ref crd-ref-op-widgets-example-com for widgets.example.com"
       ]
@@ -1158,7 +1184,7 @@ in
         ref:
         mf "Widget" null "w" (lib.recursiveUpdate { apiVersion = "example.com/v1"; } (dependsOn [ ref ]));
     in
-    expectFailures [ "Widget w (example.com/v1) is a namespaced kind" ] {
+    expectFailures [ "namespaceSet" ] [ "Widget w (example.com/v1) is a namespaced kind" ] {
       ms = [
         (widgetRefMarker { })
         (unnamespaced (widgetRefMarker { }))
@@ -1175,6 +1201,7 @@ in
 
   lib-reference-checks-key-env =
     expectFailures
+      [ "namedKeyExists" ]
       [ "Deployment a/app reads key 'c' of Secret 's' (env C of container c), which declares keys a, b" ]
       {
         ms = [
@@ -1192,7 +1219,7 @@ in
       };
 
   lib-reference-checks-key-subpath =
-    expectFailures [ "mounts subPath 'c/file' of Secret 's' at /etc/c" ]
+    expectFailures [ "namedKeyExists" ] [ "mounts subPath 'c/file' of Secret 's' at /etc/c" ]
       {
         ms = [
           (builtSecret "s" [ "a" ])
@@ -1215,7 +1242,9 @@ in
       };
 
   lib-reference-checks-key-configmap-item =
-    expectFailures [ "reads key 'y' of ConfigMap 'cm' (volume cm items), which declares keys x" ]
+    expectFailures
+      [ "namedKeyExists" ]
+      [ "reads key 'y' of ConfigMap 'cm' (volume cm items), which declares keys x" ]
       {
         ms = [
           (mf "ConfigMap" "a" "cm" { data.x = "1"; })
@@ -1244,7 +1273,9 @@ in
 
   # A chart may render `data: null`; the ConfigMap then declares no keys.
   lib-reference-checks-key-configmap-null-data =
-    expectFailures [ "reads key 'x' of ConfigMap 'cm' (env X of container c), which declares no keys" ]
+    expectFailures
+      [ "namedKeyExists" ]
+      [ "reads key 'x' of ConfigMap 'cm' (env X of container c), which declares no keys" ]
       {
         ms = [
           (mf "ConfigMap" "a" "cm" { data = null; })
@@ -1264,6 +1295,7 @@ in
 
   lib-reference-checks-key-ref-without-keys =
     expectFailures
+      [ "namedKeyExists" ]
       [
         "reads key 'token' of Secret 'ext' (env T of container c), whose scope.mkSecretRef declares no keys"
       ]
@@ -1275,17 +1307,19 @@ in
       };
 
   # A ref that lists its keys is checked like a built Secret.
-  lib-reference-checks-key-listed-ref = expectFailures [ "reads key 'other' of Secret 'ext'" ] {
-    ms = [
-      (importMarkerOf "a" "secret-ref-app-ext" "Secret" "ext" { ${kixKeys.importSecretKeys} = "token"; })
-      (podDeployment "app" {
-        container.env = [
-          (secretEnv "T" "ext" "token")
-          (secretEnv "O" "ext" "other")
+  lib-reference-checks-key-listed-ref =
+    expectFailures [ "namedKeyExists" ] [ "reads key 'other' of Secret 'ext'" ]
+      {
+        ms = [
+          (importMarkerOf "a" "secret-ref-app-ext" "Secret" "ext" { ${kixKeys.importSecretKeys} = "token"; })
+          (podDeployment "app" {
+            container.env = [
+              (secretEnv "T" "ext" "token")
+              (secretEnv "O" "ext" "other")
+            ];
+          })
         ];
-      })
-    ];
-  };
+      };
 
   # Whole use reads no named key: envFrom, and a volume without items.
   lib-reference-checks-key-whole-use = expectClean {
@@ -1339,6 +1373,27 @@ in
     ms = [
       (mf "ConfigMap" "a" "cm" {
         metadata.annotations.${kixKeys.cedeFields} = "data";
+        data.x = "1";
+      })
+      (podDeployment "app" {
+        container.env = [
+          {
+            name = "Y";
+            valueFrom.configMapKeyRef = {
+              name = "cm";
+              key = "y";
+            };
+          }
+        ];
+      })
+    ];
+  };
+
+  # A space after the comma between ceded paths still cedes the data.
+  lib-reference-checks-key-ceded-data-after-space = expectClean {
+    ms = [
+      (mf "ConfigMap" "a" "cm" {
+        metadata.annotations.${kixKeys.cedeFields} = "spec.x, data";
         data.x = "1";
       })
       (podDeployment "app" {
@@ -1494,6 +1549,7 @@ in
       ];
     in
     expectFailures
+      [ "singleDefaultClass" "singleDefaultClass" "singleDefaultClass" ]
       [
         "PriorityClasses p1 (instance x/one), p2 (instance y/two) all set globalDefault: true"
         "StorageClasses s1 (instance x/one), s2 (instance y/two) are all annotated as the default"
@@ -1508,7 +1564,7 @@ in
 
   # Kubernetes treats the beta StorageClass annotation as a default too.
   lib-reference-checks-two-defaults-beta =
-    expectFailures [ "StorageClasses s1, s2 are all annotated as the default" ]
+    expectFailures [ "singleDefaultClass" ] [ "StorageClasses s1, s2 are all annotated as the default" ]
       {
         ms = [
           (storageClass "s1" { "storageclass.beta.kubernetes.io/is-default-class" = "true"; })
@@ -1568,6 +1624,7 @@ in
     && !(evalFails (withDefaults false))
     &&
       expectFailures
+        [ "singleDefaultClass" ]
         [
           "PriorityClasses high (instance infra/high), low (instance infra/low) all set globalDefault: true. The apiserver accepts one; set it on one class."
         ]

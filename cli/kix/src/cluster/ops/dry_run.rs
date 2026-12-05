@@ -222,7 +222,7 @@ impl ResourceIo for DryRun {
                 ..DeleteWait::default()
             }),
             Ok(Pruned::Gone | Pruned::NotServed) => PruneAnswer::Deleted(DeleteWait::default()),
-            Ok(Pruned::Kept(shared)) => PruneAnswer::KeptShared(shared.describe()),
+            Ok(Pruned::Kept(shared)) => PruneAnswer::KeptShared(shared.why()),
             Ok(Pruned::Changed(_)) => PruneAnswer::KeptChanged,
             // Skip recording an answer when the delete never reached the
             // apiserver. The engine reports the failed node with this error.
@@ -279,6 +279,56 @@ mod tests {
             Default::default(),
             Default::default(),
         )
+    }
+
+    /// A dry-run prune of an object another Kix cluster still deploys keeps
+    /// it, and its answer says why without naming the object again, since
+    /// the plan's prune line names it already.
+    #[tokio::test]
+    async fn a_kept_shared_object_is_answered_without_its_name() {
+        use crate::manifest::keys;
+        let record = |cluster: &str, hash: &str| {
+            json!({
+                "apiVersion": keys::API_VERSION,
+                "kind": "Activation",
+                "metadata": {
+                    "name": format!("rec-{hash}"),
+                    "labels": { (keys::CLUSTER_LABEL): cluster },
+                    "annotations": { (keys::IDENTITY_HASH): hash },
+                },
+                "status": { "phase": crate::manifest::lifecycle::PHASE_ACTIVE },
+            })
+        };
+        let api = FakeApi::new([
+            record("a", "a1"),
+            record("b", "b1"),
+            json!({
+                "apiVersion": "rbac.authorization.k8s.io/v1",
+                "kind": "ClusterRole",
+                "metadata": {
+                    "name": "shared",
+                    "annotations": { (keys::ACTIVATIONS): "a1,b1" },
+                },
+            }),
+        ]);
+        let rid = ResourceId::new(
+            "rbac.authorization.k8s.io",
+            "ClusterRole",
+            CLUSTER_SCOPED,
+            "shared",
+        );
+        let dry = dry_run(&api).await;
+        let pruned = dry
+            .prune(&rid, kube::api::PropagationPolicy::Background)
+            .await
+            .unwrap();
+        assert!(matches!(pruned, Pruned::Kept(_)), "{pruned:?}");
+        let answers = dry.take_answers();
+        let DryRunOutcome::Pruned(PruneAnswer::KeptShared(why)) = &answers[0].outcome else {
+            panic!("{:?}", answers[0].outcome);
+        };
+        assert_eq!(why, "still deployed by Kix cluster b");
+        assert!(!why.contains(&rid.display_id()), "{why}");
     }
 
     /// An apply of a kind the cluster does not serve is refused, and the

@@ -197,6 +197,7 @@ in
         )
       ];
       expected = {
+        rule = "library.versionCheckSkipped";
         instance = "x/consumer";
         dependency = "dep";
         message = "cannot check meta.compatibleWith.dep: dependency 'dep' reports no version, so Kix skipped this version check.";

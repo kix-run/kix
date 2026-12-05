@@ -3,21 +3,62 @@
     "CheckResult": {
       "description": "One row of `kix check`.",
       "properties": {
+        "accepted": {
+          "description": "On the scorecard row, the findings that a package's `accept` entry,\na `meta.unsafe` grant, or an accepting entry of the cluster's\n`scorecard.exceptions` covers. They are not in `findings`. Each has\nthe fields of a finding and `accepted`, with `by` (`package`,\n`grant`, or `cluster`) and `reason`. Its `severity` is the level it\nwould have without the acceptance.",
+          "items": true,
+          "type": "array"
+        },
         "details": {
           "description": "One line, or the evaluation error.",
           "type": "string"
         },
         "findings": {
-          "description": "The scorecard's findings on the scorecard row. On the eval row, the\nKix library's errors when the evaluation failed, which its details\nalready show as text, or its warnings when it passed. Errors and\nwarnings have the same fields, and a warning also has `severity`.\nEach has `message`, and may have `id`, `instance`, `package`,\n`object`, and `fix`. `object` is the Kubernetes object it is about,\nwith `kind`, `name`, and an optional `namespace`. It names what to\nchange in one of three fields: `option` is a path in the instance's\n`config`, `dependency` is the name of one of the instance's `deps`,\nand `clusterOption` is a path in the cluster definition.",
+          "description": "The scorecard's findings on the scorecard row, and the SOPS file\nchecks' findings on the sops row. A scorecard finding has `rule`,\n`severity`, `defaultSeverity` (the rule's built-in level), `message`,\nand where it applies: `namespace`, `instance`, `kind`, `resource`,\nand `container`, each null when the finding names none. A library\nwarning that the cluster's settings lowered to `info` is listed here\ntoo. A finding that a package or the cluster accepts, or that a\n`meta.unsafe` grant covers, is in `accepted` and not here. On the eval row, the\nKix library's errors when the evaluation failed, which its details\nalready show as text, or its warnings when it passed. Errors and\nwarnings have the same fields, and a warning also has `severity`.\nEach has `message`, and may have `id`, `rule`, `instance`, `package`,\n`object`, and `fix`. `rule` is the name of the finding, such as\n`library.noDnsInstance`. `object` is the Kubernetes object it is about,\nwith `kind`, `name`, and an optional `namespace`. It names what to\nchange in one of three fields: `option` is a path in the instance's\n`config`, `dependency` is the name of one of the instance's `deps`,\nand `clusterOption` is a path in the cluster definition.",
           "items": true,
           "type": "array"
+        },
+        "not_read": {
+          "description": "On the sops row, how many SOPS files the build names that are not on\nthis machine, so Kix did not check them. Absent on other rows.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "result": {
           "description": "`pass`, `fail`, or `skip`.",
           "type": "string"
         },
+        "rules_off": {
+          "description": "On the scorecard row, the rules and library warnings that the\ncluster's `scorecard.levels` turns off.",
+          "items": {
+            "$ref": "#/$defs/RuleOff"
+          },
+          "type": "array"
+        },
+        "skipped": {
+          "description": "On the sops row, how many SOPS files Kix found but did not examine:\na format other than YAML or JSON, a file it could not parse, or one\nwith no `sops` block. Absent on other rows.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "summary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScorecardSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "On the scorecard row, how many findings the scorecard reports at\neach level, and how many are accepted. Absent on other rows."
+        },
         "tool": {
-          "description": "What ran: `eval` or `scorecard`.",
+          "description": "What ran: `eval`, `scorecard`, or `sops`. The `sops` row checks each\nSecret's SOPS file without decrypting it, and is left out when the\nbuild has no SOPS file.",
           "type": "string"
         }
       },
@@ -25,6 +66,59 @@
         "tool",
         "result",
         "details"
+      ],
+      "type": "object"
+    },
+    "RuleOff": {
+      "description": "A scorecard rule or library warning that the cluster definition turned\noff.",
+      "properties": {
+        "reason": {
+          "description": "The reason the cluster's setting gives. Absent in a report from a\nKix library whose setting took none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rule": {
+          "description": "Its name, such as `governance.hasOwner` or `library.noDnsInstance`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule"
+      ],
+      "type": "object"
+    },
+    "ScorecardSummary": {
+      "description": "The counts of the scorecard row. `errors`, `warnings`, and `info` count\nthe row's `findings`, and `accepted` counts its `accepted` list.",
+      "properties": {
+        "accepted": {
+          "description": "Findings that a package's `accept` entry, a `meta.unsafe` grant, or\nthe cluster's `scorecard.exceptions` covers.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "errors": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "info": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "warnings": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "errors",
+        "warnings",
+        "info",
+        "accepted"
       ],
       "type": "object"
     }

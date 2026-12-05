@@ -140,10 +140,12 @@ pub fn env_number(name: &str) -> Option<u64> {
 /// operator. Prefer it over `Client::try_from(config)`. The client asks for
 /// gzip answers. `ClientBuilder::try_from` adds the layer that decodes them,
 /// beneath the resilience layer added here. A kubeconfig cluster that sets
-/// `disable-compression: true` turns compression off.
+/// `disable-compression: true` turns compression off. `program` names the
+/// caller in the User-Agent, such as `kix` or `kix-operator`.
 pub async fn build_client(
     mut config: Config,
     policy: ResiliencePolicy,
+    program: &str,
 ) -> Result<Client, kube::Error> {
     config.connect_timeout = Some(policy.connect_timeout);
     // A read that stalls this long means a dead connection. The server ends
@@ -154,8 +156,27 @@ pub async fn build_client(
     // attempt up to 15 times, so the attempt cap and budget here would no
     // longer bound a request.
     config.default_retry = false;
+    set_user_agent(&mut config, program);
     let builder = ClientBuilder::try_from(config)?;
     Ok(builder.with_layer(&ResilienceLayer::new(policy)).build())
+}
+
+/// Send `<program>/<version>` as the User-Agent, such as `kix/0.12.0` or
+/// `kix-operator/0.12.0`, so an API server audit log or per-client metric
+/// can tell Kix's requests apart. A User-Agent already in the config's
+/// headers wins.
+fn set_user_agent(config: &mut Config, program: &str) {
+    if config
+        .headers
+        .iter()
+        .any(|(name, _)| name == http::header::USER_AGENT)
+    {
+        return;
+    }
+    let agent = format!("{program}/{}", crate::version::running().release());
+    if let Ok(value) = http::HeaderValue::from_str(&agent) {
+        config.headers.push((http::header::USER_AGENT, value));
+    }
 }
 
 /// Request counters maintained by the layer, read by its tests.
@@ -576,7 +597,7 @@ pub async fn make_client(
     let deadline = policy.connect_timeout + PROBE_GRACE;
     let preflight = policy.preflight;
 
-    let client = build_client(config, policy)
+    let client = build_client(config, policy, "kix")
         .await
         .map_err(|e| FetchError::ClientError(Box::new(e)))?;
 
@@ -669,6 +690,25 @@ mod tests {
             connect_timeout: Duration::from_secs(1),
             preflight: true,
         }
+    }
+
+    #[test]
+    fn user_agent_names_the_program_and_its_version() {
+        let mut config = Config::new("https://127.0.0.1:6443".parse().unwrap());
+        set_user_agent(&mut config, "kix-operator");
+        let expected = format!("kix-operator/{}", crate::version::running().release());
+        assert_eq!(
+            config.headers,
+            vec![(
+                http::header::USER_AGENT,
+                http::HeaderValue::from_str(&expected).unwrap()
+            )]
+        );
+
+        let custom = http::HeaderValue::from_static("mine/1");
+        config.headers = vec![(http::header::USER_AGENT, custom.clone())];
+        set_user_agent(&mut config, "kix");
+        assert_eq!(config.headers, vec![(http::header::USER_AGENT, custom)]);
     }
 
     fn empty_body() -> Box<DynBody> {
@@ -1296,7 +1336,7 @@ mod tests {
     /// Build a client for `endpoint` using the default resilience policy.
     async fn client_for(endpoint: &str) -> Client {
         let config = Config::new(endpoint.parse().unwrap());
-        build_client(config, ResiliencePolicy::default())
+        build_client(config, ResiliencePolicy::default(), "kix")
             .await
             .unwrap()
     }

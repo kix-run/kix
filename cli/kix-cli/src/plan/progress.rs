@@ -31,7 +31,7 @@ pub fn print(event: PlanEvent<'_>) {
             ));
             rollback_rewrites_everything();
             eprintln!(
-                "  This rollback leaves objects that exist only in {activation} on the cluster and records {activation} for cleanup. To delete them later, run {} on a machine that has {activation}'s build, or run `kix gc --full-scan {cluster}` from any machine.",
+                "  Objects from {activation} that are not in the target build stay on the cluster. After the rollback, run `kix gc --full-scan {cluster}` to delete them, or run {} on a machine that has {activation}'s build.",
                 super::kept_orphans_cleanup(cluster)
             );
         }
@@ -45,7 +45,7 @@ pub fn print(event: PlanEvent<'_>) {
             ));
             rollback_rewrites_everything();
             eprintln!(
-                "  Objects that exist only in {activation} are not deleted by this rollback and nothing names {activation} afterwards; run `kix gc --full-scan {cluster}` after the rollback to find and remove them."
+                "  Objects from {activation} that are not in the target build stay on the cluster, and `kix gc {cluster}` alone will not find them. After the rollback, run `kix gc --full-scan {cluster}` to delete them."
             );
         }
         PlanEvent::ActiveUnresolved { record, cluster } => {
@@ -56,7 +56,7 @@ pub fn print(event: PlanEvent<'_>) {
             ));
             rollback_rewrites_everything();
             eprintln!(
-                "  This rollback leaves objects that exist only in {current} on the cluster and records {current} for cleanup. To delete them later, run {} on a machine that has {current}'s build, or run `kix gc --full-scan {cluster}` from any machine.",
+                "  Objects from {current} that are not in the target build stay on the cluster. After the rollback, run `kix gc --full-scan {cluster}` to delete them, or run {} on a machine that has {current}'s build.",
                 super::kept_orphans_cleanup(cluster)
             );
         }

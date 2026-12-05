@@ -5,6 +5,8 @@ description: "Reapply a cluster's desired manifests to heal out-of-band changes.
 
 import Command from '/src/components/Command.astro';
 import reconcileApplication from '/src/command-output/how-to/application-reconcile/reconcile.json';
+import scaledDeployment from '/src/command-output/how-to/application-drift/scaled-deployment.json';
+import driftClean from '/src/command-output/how-to/application-reconcile/drift-clean.json';
 
 A standard `kix deploy` heals out-of-band changes automatically. It recreates
 any resource in the build that is missing from the cluster or being deleted,
@@ -14,26 +16,12 @@ as changed on the cluster before anything is applied. Pass `--reconcile` only
 when you want Kix to reapply every resource in the build regardless of whether
 it changed.
 
-{/* The `kix status` output below is maintained by hand until the live
-    captures how-to/application-drift/scaled-deployment and
-    how-to/application-reconcile/drift-clean in docs/nix/captures.nix are
-    regenerated. */}
-
 ## Review what changed
 
 Start by finding the objects that changed and the fields that changed on
 them:
 
-<Command commands={["kix status how-to-application --check drift"]} cwd="kix-examples/" />
-
-```text
-...
-how-to-app/production
-  Deployment.apps how-to-app/production  changed since deploy (spec.replicas by kubectl)
-
-12 resources: 11 ok, 1 changed.
-Next: run `kix deploy how-to-application` to restore what is missing or changed, or `kix plan how-to-application` to preview the changes first. The deploy takes back the fields that kubectl owns.
-```
+<Command {...scaledDeployment} />
 
 Run `kix plan how-to-application` to preview what the deploy will change. The
 plan counts drifted resources on a `↺` line and lists each modified field and
@@ -70,12 +58,7 @@ prompt.
 
 Run the drift check again:
 
-<Command commands={["kix status how-to-application --check drift"]} cwd="kix-examples/" />
-
-```text
-...
-12 resources: 12 ok.
-```
+<Command {...driftClean} />
 
 No object should be changed, and the command exits `0`. Run `kix status`
 without `--check` to also confirm that the reapplied workloads are ready. See

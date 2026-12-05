@@ -727,6 +727,7 @@ in
         cluster = scope.mkCR crds.Cluster {
           inherit name spec;
           outputs.port = toString postgresPort;
+          inherit (identityMetadata) requires;
         };
 
         objectStore =

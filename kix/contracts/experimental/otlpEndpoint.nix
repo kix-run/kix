@@ -12,8 +12,10 @@
 }:
 let
 
-  # Return true when `v` is an `http://` or `https://` base URL without a path,
-  # since gRPC exporters reject paths and HTTP exporters append `/v1/<signal>`.
+  # Return true when `v` is an `http://` or `https://` base URL without a path.
+  # The OpenTelemetry exporter specification appends `v1/<signal>` to an
+  # OTLP/HTTP base URL. It does not say what a gRPC exporter does with a path,
+  # so a gRPC endpoint stays at scheme, host, and port.
   isBaseUrl = v: builtins.isString v && builtins.match "https?://[^/]+" v != null;
 
   fields = {

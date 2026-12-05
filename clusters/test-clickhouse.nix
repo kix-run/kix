@@ -10,15 +10,8 @@
 # Keeper their scrape and their alert rules; test-clickhouse.rules-test.yaml
 # beside this file tests the rules.
 #
-# Bring up (three workers, no default CNI; Cilium comes from this cluster):
-#   kind create cluster --name kix-clickhouse --config - <<EOF
-#   kind: Cluster
-#   apiVersion: kind.x-k8s.io/v1alpha4
-#   networking: { disableDefaultCNI: true, podSubnet: "10.244.0.0/16" }
-#   nodes: [ { role: control-plane }, { role: worker }, { role: worker }, { role: worker } ]
-#   EOF
 # Build:   kix build clickhouse
-# Deploy:  kix deploy clickhouse --context kind-kix-clickhouse -y
+# Kind:    scripts/kind-for-test.sh clickhouse
 #
 { kix, packages }:
 
@@ -49,9 +42,27 @@ kix.buildCluster {
         scorecard = {
           enable = true;
           rules = kix.rules;
-          # The CNI is privileged, host-networked and root by nature. The
-          # rules stay errors everywhere the packages under test run.
-          ruleOverrides.byNamespace.kube-system."*".severity = "info";
+          # Cilium's findings are not what this cluster tests, so they are
+          # `info` here and stay errors everywhere the packages under test
+          # run. The entries name no rule that a `meta.unsafe` grant
+          # covers, because Cilium holds the grants for running as root,
+          # privileged, and on the host network, and a level set here would
+          # take those findings out of the accepted list. They name no
+          # `library.*` warning either, so the build still prints those.
+          exceptions =
+            map
+              (rule: {
+                inherit rule;
+                namespace = "kube-system";
+                level = "info";
+                reason = "Cilium is not under test in this cluster.";
+              })
+              [
+                "architecture.*"
+                "governance.*"
+                "reliability.*"
+                "security.readOnlyRootfs"
+              ];
         };
 
         instances.analytics = {

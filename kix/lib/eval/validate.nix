@@ -2,8 +2,9 @@
 # manifests.
 #
 # `crossResourceFailures { manifests, identityHashes, owners, externalNames }`
-# returns a list of failures. A failure is a message, or `{ message; fix; }`
-# when the check knows what to change. `identityHashes` and `owners` align with
+# returns a list of failures. A failure is `{ rule; message; fix ? ; id ? ; }`.
+# `rule` is the check's name in the registry of findings
+# (`rules/registry.nix`), and `fix` is set when the check knows what to change. `identityHashes` and `owners` align with
 # `manifests` and record the store hash used in `kix.run/depends-on` and the
 # `<namespace>/<instance>` owner of each resource. `externalNames` contains
 # `<namespace>/<name>` entries marked with `kix.untrackedRef` before string
@@ -479,6 +480,38 @@ rec {
           ]
       ) (builtins.filter (r: r.kind == "HorizontalPodAutoscaler") resources);
 
+      # --- 26. One autoscaler per workload ---
+      # A HorizontalPodAutoscaler and a KEDA ScaledObject (which makes its own
+      # HPA at runtime) on one target fight over spec.replicas. KEDA's webhook
+      # refuses the pair only while it answers.
+
+      autoscalers = builtins.filter (
+        r:
+        r.kind == "HorizontalPodAutoscaler"
+        || (r.kind == "ScaledObject" && lib.hasPrefix "keda.sh/" (r.apiVersion or ""))
+      ) resources;
+
+      autoscalerTarget =
+        r:
+        let
+          ref = r.spec.scaleTargetRef or { };
+        in
+        builtins.unsafeDiscardStringContext "${
+          r.metadata.namespace or "cluster-scoped"
+        }/${ref.kind or "Deployment"}/${ref.name or ""}";
+
+      autoscalerFailures = lib.mapAttrsToList (
+        target: rs:
+        let
+          names = map (r: "${r.kind} ${r.metadata.name}") rs;
+        in
+        {
+          id = "K9704";
+          message = "${builtins.concatStringsSep " and " names} target the same workload (${target}). Multiple autoscalers on one workload overwrite each other's replica count, so Kix stopped the build.";
+          fix = "Keep only one autoscaler for ${target}. If you use a KEDA ScaledObject, KEDA creates its own HorizontalPodAutoscaler at runtime, so put any CPU or memory rules into cpu or memory triggers on the ScaledObject instead of adding a separate HorizontalPodAutoscaler.";
+        }
+      ) (lib.filterAttrs (_: rs: builtins.length rs > 1) (builtins.groupBy autoscalerTarget autoscalers));
+
       # Validate StatefulSet serviceName against a headless Service.
       # spec.serviceName must match a headless Service (clusterIP: None) in the
       # same namespace. A mismatch silently breaks per-pod DNS identity.
@@ -551,13 +584,6 @@ rec {
         else
           [ "${r.kind} ${resourceId r} is missing app.kubernetes.io/managed-by=kix label" ]
       ) resources;
-
-      # Checks 9, 12, 14, and 25 read `matchExpressions`, so a selector that
-      # built before can fail them now. Their failures carry the id of the
-      # change record that tells users what to change, unless a failure
-      # already carries the id of a more specific record.
-      withSelectorRecord =
-        f: { id = labelSelector.recordId; } // (if builtins.isString f then { message = f; } else f);
 
       # --- 9. Selector consistency ---
       # A workload's spec.selector must match its pod template labels,
@@ -1092,32 +1118,44 @@ rec {
         }) (labelSelector.problems (r.spec.${field} or { }))
       ) (builtins.filter (r: selectorPaths ? ${r.kind or ""}) resources);
 
+      # Return the failures of one check, each with the check's name.
+      named =
+        check:
+        map (
+          f:
+          (if builtins.isString f then { message = f; } else f)
+          // {
+            rule = "validation.${check}";
+          }
+        );
+
       allFailures =
-        saFailures
-        ++ roleRefFailures
-        ++ volumeRefFailures
-        ++ serviceFailures
-        ++ hpaFailures
-        ++ serviceNameFailures
-        ++ duplicateFailures
-        ++ managedByFailures
-        ++ map withSelectorRecord selectorConsistencyFailures
-        ++ ingressFailures
-        ++ uniqueNamespaceFailures
-        ++ map withSelectorRecord networkPolicyFailures
-        ++ portNameFailures
-        ++ map withSelectorRecord pdbFailures
-        ++ jobEndpointFailures
-        ++ rerunFailures
-        ++ priorityClassFailures
-        ++ missingNamespaceFailures
-        ++ claimFailures
-        ++ storageClassFailures
-        ++ customResourceFailures
-        ++ keyFailures
-        ++ defaultFailures
-        ++ jobTtlFailures
-        ++ map withSelectorRecord selectorProblemFailures;
+        named "serviceAccountExists" saFailures
+        ++ named "roleRefExists" roleRefFailures
+        ++ named "configMapVolumeExists" volumeRefFailures
+        ++ named "serviceSelectsPods" serviceFailures
+        ++ named "autoscalerTargetExists" hpaFailures
+        ++ named "singleAutoscaler" autoscalerFailures
+        ++ named "statefulSetServiceExists" serviceNameFailures
+        ++ named "uniqueResources" duplicateFailures
+        ++ named "hasManagedByLabel" managedByFailures
+        ++ named "selectorMatchesTemplate" selectorConsistencyFailures
+        ++ named "ingressBackendExists" ingressFailures
+        ++ named "namespaceExists" uniqueNamespaceFailures
+        ++ named "networkPolicySelectsPods" networkPolicyFailures
+        ++ named "servicePortNameExists" portNameFailures
+        ++ named "disruptionBudgetSelectsPods" pdbFailures
+        ++ named "noServiceSelectsJob" jobEndpointFailures
+        ++ named "validRerunAnnotation" rerunFailures
+        ++ named "priorityClassExists" priorityClassFailures
+        ++ named "namespaceSet" missingNamespaceFailures
+        ++ named "persistentVolumeClaimExists" claimFailures
+        ++ named "storageClassExists" storageClassFailures
+        ++ named "customResourceHasDefinition" customResourceFailures
+        ++ named "namedKeyExists" keyFailures
+        ++ named "singleDefaultClass" defaultFailures
+        ++ named "noJobTtl" jobTtlFailures
+        ++ named "validLabelSelector" selectorProblemFailures;
     in
     allFailures;
 }

@@ -29,9 +29,32 @@ it, and make one config edit. The point is to feel the loop:
 ## Prerequisites
 
 - Read [Orientation: what Kix is and why it exists](/docs/tutorials/01-orientation/).
-- Have Docker, Colima, or OrbStack running.
-- Have `kind`, `kubectl`, and Kix available. The next section shows
-  how to install `kix`.
+- Have Docker, Colima, or OrbStack running so `kind` can create the local
+  cluster.
+- Have `kind` and `kubectl` installed.
+
+## Install Kix
+
+Run the install script on Linux (`x86_64-linux`, `aarch64-linux`) or Apple
+silicon macOS (`aarch64-darwin`):
+
+<Command commands={["curl -fsSL https://kix.run/install | sh"]} />
+
+The script downloads the release archive and checks it against the release's
+signed `SHA256SUMS`. It unpacks Kix into `~/.local/share/kix/<version>/` and
+links `~/.local/bin/kix` to that version. It never edits your shell startup
+files.
+
+If `~/.local/bin` is not on your `PATH`, add it with the `export PATH=...` line
+the script prints before continuing.
+
+Check that Kix runs:
+
+<Command commands={["kix --version"]} />
+
+To install a specific version, download a release archive yourself, or install
+with Nix, see
+[Install and run Kix](/docs/how-to/start-and-inspect/install-and-run-the-kix-cli/).
 
 ## Start From The Example Repo
 
@@ -60,15 +83,7 @@ You do not need to understand all of them yet. For now:
 - `tutorials/02-hello-world/cluster.nix` defines the first cluster;
 - `kind-config.yaml` creates a local kind cluster named `kix-demo`.
 
-## Enter A Shell With The Tools
-
-If your machine already has `kix`, `kind`, and `kubectl` on `PATH`, you can use
-your normal shell. If you have not installed `kix` yet, follow
-[Install and run Kix](/docs/how-to/start-and-inspect/install-and-run-the-kix-cli/)
-to download and unpack the release archive into `~/.local`.
-
-Keep Docker, Colima, or OrbStack running separately. kind needs a
-Docker-compatible daemon to create the local cluster.
+## List The Example Clusters
 
 Check that Kix can see the example clusters:
 

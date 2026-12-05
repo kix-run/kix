@@ -735,7 +735,10 @@ in
         kubeVirts = scope.mkCRD {
           spec = (readJSON ./crds/kubevirts.kubevirt.io.json).spec;
           controller = self.deployment;
-          holdsData = false;
+          # Deleting the KubeVirt resource uninstalls KubeVirt. With the
+          # default `uninstallStrategy` that removes every VirtualMachine,
+          # and the disks its `spec.dataVolumeTemplates` made.
+          holdsData = true;
           readiness = {
             path = "/status/phase";
             equals = "Deployed";

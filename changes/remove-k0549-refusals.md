@@ -1,0 +1,5 @@
++++
+kind = "changed"
+library = ["packages", "kix.contracts.oidcProvider", "kix.contracts.otlpEndpoint", "kix.modules.monitoring"]
++++
+Clusters and packages that already build on Kix 0.10 or later need no changes. If you are upgrading from Kix 0.9 or earlier, replace `packages.<name>` (for experimental packages), `kix.contracts.oidcProvider`, `kix.contracts.otlpEndpoint`, and `kix.modules.monitoring` with `packages.experimental.<name>`, `kix.contracts.experimental.oidcProvider`, `kix.contracts.experimental.otlpEndpoint`, and `kix.modules.experimental.monitoring`. Kix removed the `[K0549]` migration errors from Kix 0.10, so those old names now fail with `attribute '<name>' missing`. With `availablePackages = packages`, a dependency provided only by one of those experimental packages now fails as a missing dependency instead of `[K0549]`. Declare an instance with `packages.experimental.<name>` under `instances`, or add the package to `availablePackages`: `availablePackages = packages // { inherit (packages.experimental) <name>; };`.

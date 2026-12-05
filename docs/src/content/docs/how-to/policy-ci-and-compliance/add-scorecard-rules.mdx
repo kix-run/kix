@@ -76,10 +76,10 @@ Run the cluster checks after adding or changing a rule:
 <Command {...check} />
 
 Kix reports the number of scorecard errors, warnings, and informational
-findings. Every finding is capped at `scorecard.maxSeverity`, which defaults
-to `warning`, so a new cluster prints what the rules found and still builds.
-With the cap raised to `error`, an error-severity finding becomes a failed
-assertion. Kix collects the failed assertions, reports them together, and does
+findings. Each rule's built-in level is capped at `scorecard.maxDefaultLevel`
+(`warning` by default), so a new cluster prints findings without failing the
+build. Raising `scorecard.maxDefaultLevel` to `error` (or setting the rule to
+`error` in `scorecard.levels`) turns `error` findings into failed assertions. Kix collects the failed assertions, reports them together, and does
 not build the cluster. Because evaluation failed, `kix check` reports the
 failure in its `eval` step rather than producing a separate scorecard summary.
 Warnings and informational findings are collected across the cluster and

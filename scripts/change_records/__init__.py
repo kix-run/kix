@@ -39,8 +39,8 @@ KIND_NAMES = [kind for kind, _, _ in KINDS]
 BREAKING_KINDS = {kind for kind, _, breaking in KINDS if breaking}
 
 LIST_FIELDS = ("packages", "library", "cli", "cve")
-BOOL_FIELDS = ("state", "touches-data", "required-stop")
-STRING_FIELDS = ("kind", "id", "workaround")
+BOOL_FIELDS = ("state", "touches-data", "required-stop", "removed")
+STRING_FIELDS = ("kind", "id", "workaround", "remove-in")
 FIELDS = set(LIST_FIELDS) | set(BOOL_FIELDS) | set(STRING_FIELDS)
 
 # How a record names something experimental: a package as
@@ -50,6 +50,12 @@ EXPERIMENTAL_CONTRACT = "kix.contracts.experimental."
 EXPERIMENTAL_HEADING = "Breaking in experimental packages and contracts"
 
 ID_RE = re.compile(r"^K[0-9]{4}$")
+# `remove-in` names the minor release that removes the record's refusal or
+# compatibility code, such as `0.13`.
+REMOVE_IN_RE = re.compile(r"^[0-9]+\.[0-9]+$")
+# The fields that track that removal. They stay out of the JSON asset, so a
+# shipped record may still change them.
+REMOVAL_FIELDS = ("remove-in", "removed")
 HEADER_FENCE = "+++"
 
 
@@ -73,6 +79,8 @@ class Record:
     cve: list[str]
     workaround: str | None
     body: str
+    remove_in: str | None = None
+    removed: bool = False
 
     @property
     def experimental(self) -> bool:
@@ -103,6 +111,12 @@ class Record:
         if self.id:
             text += f" [{self.id}]"
         return f"- {text}"
+
+    def first_sentence(self) -> str:
+        """Return the body's first sentence on one line."""
+        text = " ".join(self.body.split())
+        match = re.match(r"(.+?[.!?])(\s|$)", text)
+        return match.group(1) if match else text
 
     def to_json(self) -> dict:
         return {
@@ -178,6 +192,13 @@ def parse_record(path: pathlib.Path, text: str, version: str | None = None) -> R
         problems.append('`touches-data` is only for `kind = "silent"`')
     if header.get("required-stop") is True and header.get("state") is not True:
         problems.append("`required-stop` needs `state = true`")
+    remove_in = header.get("remove-in")
+    if isinstance(remove_in, str) and not REMOVE_IN_RE.match(remove_in):
+        problems.append(
+            f'`remove-in = "{remove_in}"` must be a minor release, MAJOR.MINOR, such as "0.13"'
+        )
+    if header.get("removed") is True and remove_in is None:
+        problems.append("`removed` needs `remove-in`")
     if header.get("cve") and kind != "security":
         problems.append('`cve` is only for `kind = "security"`')
     if kind == "security":
@@ -223,6 +244,8 @@ def parse_record(path: pathlib.Path, text: str, version: str | None = None) -> R
         cve=strings("cve"),
         workaround=header.get("workaround"),
         body=body.strip() + "\n",
+        remove_in=remove_in,
+        removed=header.get("removed", False),
     )
 
 
@@ -319,6 +342,7 @@ def load(root: pathlib.Path) -> tuple[list[Record], list[str]]:
                     f"[{record.id}]. Give the error that refuses the old form the id: "
                     f'`kix.fail {{ id = "{record.id}"; ... }}`, or start its message with [{record.id}]'
                 )
+    problems += early_removal_problems(root, records)
     seen: dict[str, pathlib.Path] = {}
     for record in records:
         if record.id is None:
@@ -332,6 +356,44 @@ def load(root: pathlib.Path) -> tuple[list[Record], list[str]]:
         else:
             seen[record.id] = record.path
     return records, problems
+
+
+def cargo_version(root: pathlib.Path) -> str | None:
+    """Return the workspace version in cli/Cargo.toml, or None when there is none."""
+    path = root / "cli" / "Cargo.toml"
+    if not path.is_file():
+        return None
+    version = (
+        tomllib.loads(path.read_text())
+        .get("workspace", {})
+        .get("package", {})
+        .get("version")
+    )
+    return version if isinstance(version, str) else None
+
+
+def early_removal_problems(root: pathlib.Path, records: list[Record]) -> list[str]:
+    """Return a problem for each unreleased record whose `remove-in` is the next minor release or earlier.
+
+    Such a record ships in that release at the earliest, so `release` would
+    find its removal due in the same release that adds it.
+    """
+    current = cargo_version(root)
+    if current is None:
+        return []
+    major, minor = minor_of(current)
+    next_minor = f"{major}.{minor + 1}"
+    return [
+        f'{r.path.relative_to(root)}: `remove-in = "{r.remove_in}"` must be later than '
+        f"{next_minor}, the next minor release after {current} in cli/Cargo.toml. "
+        "A refusal stays for at least one minor release after the one that adds it"
+        for r in records
+        if r.version is None
+        and r.remove_in
+        and not r.removed
+        and REMOVE_IN_RE.match(r.remove_in)
+        and minor_of(r.remove_in) <= (major, minor + 1)
+    ]
 
 
 def load_valid(root: pathlib.Path) -> list[Record]:
@@ -357,6 +419,46 @@ def select(records: list[Record], version: str | None) -> list[Record]:
         if chosen:
             return chosen
     return unreleased(records)
+
+
+def minor_of(version: str) -> tuple[int, int]:
+    """Return the (major, minor) of a version such as 0.13, 0.13.0, or 0.13.0-rc.1."""
+    match = re.match(r"([0-9]+)\.([0-9]+)(\.|-|$)", version)
+    if not match:
+        raise RecordError(
+            f"`{version}` is not a version. Give it as X.Y or X.Y.Z, such as 0.13"
+        )
+    return int(match.group(1)), int(match.group(2))
+
+
+def due(records: list[Record], version: str) -> list[Record]:
+    """Return the records whose `remove-in` is `version`'s minor release or earlier and not yet `removed`."""
+    at = minor_of(version)
+    return sorted(
+        (
+            r
+            for r in records
+            if r.remove_in and not r.removed and minor_of(r.remove_in) <= at
+        ),
+        key=lambda r: (minor_of(r.remove_in), str(r.path)),
+    )
+
+
+def due_line(root: pathlib.Path, record: Record) -> str:
+    return (
+        f"{record.id or '-'}  {record.path.relative_to(root)}  "
+        f"(remove in {record.remove_in})  {record.first_sentence()}"
+    )
+
+
+def due_problems(root: pathlib.Path, records: list[Record], version: str) -> list[str]:
+    """Return one problem for each record whose removal is due by `version`."""
+    return [
+        f"{due_line(root, r)}\n  Due for removal by {version}. Remove its refusal or "
+        "compatibility code and set `removed = true`, or move `remove-in` to a later "
+        "release and give the reason in the pull request"
+        for r in due(records, version)
+    ]
 
 
 def next_id(records: list[Record]) -> str:
@@ -424,6 +526,9 @@ def release(root: pathlib.Path, version: str, date: str | None = None) -> list[R
             "A prerelease moves no records"
         )
     records = load_valid(root)
+    overdue = due_problems(root, records, version)
+    if overdue:
+        raise RecordError("\n".join(overdue))
     pending = unreleased(records)
     if not pending:
         raise RecordError(
@@ -481,22 +586,28 @@ def pr_problems(
     # Its records also went out as kix-<version>-changes.json, so they stay
     # as they are. A folder new in this pull request is the release itself.
     merge_base = git(root, "merge-base", base, head).strip()
+    # Only the removal fields of a shipped record may change, because the JSON
+    # asset leaves them out.
     shipped: set[str] = set()
     new_folders: set[str] = set()
-    for _, path in changes:
+    for status, path in changes:
         if released_re.match(path):
             folder = path.rsplit("/", 1)[0]
-            if git(root, "ls-tree", merge_base, f"{folder}/").strip():
-                shipped.add(folder)
-            else:
+            if not git(root, "ls-tree", merge_base, f"{folder}/").strip():
                 new_folders.add(folder)
+            elif not (
+                status[0] == "M"
+                and removal_only(show(root, merge_base, path), show(root, head, path))
+            ):
+                shipped.add(folder)
     is_release = bool(new_folders)
 
     problems: list[str] = []
     for folder in sorted(shipped):
         problems.append(
             f"This pull request changes records in {folder}/, a release that has shipped.\n"
-            "Released records do not change. Put a new record directly in changes/."
+            "Released records do not change, except for `remove-in` and `removed`.\n"
+            "Put a new record directly in changes/."
         )
     if record_required and touches_code and not adds_record and not is_release:
         problems.append(
@@ -518,6 +629,21 @@ def pr_problems(
                 "(changes/README.md has the format)."
             )
     return problems
+
+
+def removal_only(before: str, after: str) -> bool:
+    """Return whether two texts of a record differ only in `remove-in` and `removed`."""
+    try:
+        old_header, old_body = split_header(before)
+        new_header, new_body = split_header(after)
+        old = tomllib.loads(old_header)
+        new = tomllib.loads(new_header)
+    except (RecordError, tomllib.TOMLDecodeError):
+        return False
+    for key in REMOVAL_FIELDS:
+        old.pop(key, None)
+        new.pop(key, None)
+    return old == new and old_body == new_body
 
 
 def show(root: pathlib.Path, rev: str, path: str) -> str:

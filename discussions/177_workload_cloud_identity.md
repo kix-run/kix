@@ -1,7 +1,7 @@
 # 177: Workload cloud identity
 
 **Status:** Draft. Phases 0 and 1 of the recommended design (D) are built in #330.
-**Related:** `129_scaling_axes_fleet_and_linking.md` (names cloud identity as the first new role), `127_compiler_target_model.md`, `167_secrets_only_through_dependencies.md`, `103_permissioned_identity.md`, `archive/128_capability_ownership_decomposition.md`
+**Related:** `129_scaling_axes_fleet_and_linking.md` (names cloud identity as the first new role), `127_compiler_target_model.md`, `167_secrets_only_through_dependencies.md`, `interesting_thoughts/103_permissioned_identity.md`, `archive/128_capability_ownership_decomposition.md`
 
 ## 1. The request
 

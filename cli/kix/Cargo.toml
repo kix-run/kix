@@ -17,6 +17,8 @@ kix-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde-saphyr.workspace = true
+# Finds the first document of a YAML SOPS file, which serde-saphyr skips when it is empty.
+granit-parser.workspace = true
 # The plan document's JSON Schema
 schemars.workspace = true
 

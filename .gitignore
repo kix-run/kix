@@ -31,6 +31,8 @@ site/
 videos/
 charts-to-migrate/
 __pycache__/
+# The environment `uv run` creates for pyproject.toml outside devenv.
+.venv/
 
 # insta snapshot pending review files
 *.snap.new

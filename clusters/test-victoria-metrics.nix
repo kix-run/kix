@@ -23,8 +23,10 @@
 #    scrape object it selects, the operator's own VMServiceScrapes included.
 #
 # Build:  kix build victoria-metrics
-# Deploy: kix deploy victoria-metrics --context <kind context> --timeout 20m
-#         on a kind cluster created with `disableDefaultCNI: true`.
+# Kind:   scripts/kind-for-test.sh victoria-metrics
+#         Three vmstorage replicas at one CPU each do not fit one kind node
+#         on a 4-CPU host. Each node offers all the host's CPUs, so the kind
+#         data adds two workers.
 
 { kix, packages }:
 

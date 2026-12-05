@@ -1,0 +1,21 @@
+{
+  "config": {
+    "kind": "Cluster",
+    "apiVersion": "kind.x-k8s.io/v1alpha4",
+    "networking": {
+      "disableDefaultCNI": true
+    },
+    "nodes": [
+      {
+        "role": "control-plane"
+      }
+    ]
+  },
+  "env": {
+    "SOPS_AGE_KEY_FILE": "clusters/dev-secrets/age-key.txt"
+  },
+  "deployFlags": [
+    "--timeout",
+    "35m"
+  ]
+}

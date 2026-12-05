@@ -105,6 +105,26 @@ fn check_passes() {
         .stdout(predicate::str::contains("pass"));
 }
 
+/// `--fail-on` changes the exit status and nothing else. The fixture cluster
+/// passes every row and has a library warning, so the default exits 0 and
+/// `--fail-on warning` exits 1 with the same table and a line that says why.
+#[test]
+fn check_fail_on_sets_the_exit_status() {
+    kix()
+        .args(["check", "cli-fixture", "--fail-on", "error"])
+        .assert()
+        .success();
+    kix()
+        .args(["check", "cli-fixture", "--fail-on", "warning"])
+        .assert()
+        .code(1)
+        .stdout(predicate::str::contains("pass"))
+        .stdout(predicate::str::contains("fail").not())
+        .stderr(predicate::str::contains(
+            "finding(s) at `warning` or above (`--fail-on warning`).",
+        ));
+}
+
 /// The Kix library's warnings reach `kix check` when the evaluation passes.
 /// The fixture cluster asks for more availability than its `web` package
 /// supports, which the library reports only as a warning.
@@ -254,7 +274,8 @@ fn every_test_cluster_bundles() {
 
 /// Verify that the repository flake's evaluation-only checks pass when Kix
 /// renders their Helm charts: the `pi-wiring-cluster-<name>` check of each
-/// cluster and `every-package-evaluates`. Plain `nix flake check` stops at
+/// cluster and `every-package-evaluates`. Verify too that no package holds an
+/// `accept` entry that matches no finding. Plain `nix flake check` stops at
 /// the first chart, because only `kix` renders charts. Evaluates every
 /// cluster, so it runs only when asked: `cargo test -p kix-cli --test
 /// commands_test -- --ignored flake_checks_evaluate_with_helm`.
@@ -300,6 +321,26 @@ fn flake_checks_evaluate_with_helm() {
     }
     assert!(evaluated > 0);
     assert!(failed.is_empty(), "{}", failed.join("\n"));
+
+    // A cluster build skips an unused `accept` entry on a rule that depends
+    // on cluster settings, so this check is the one place every stale entry
+    // of a package in this repository fails.
+    let unused = kix::eval::nix::eval_with_helm(
+        repo,
+        &[
+            &format!("{checks}.every-package-evaluates.findingsOfRule"),
+            "--apply",
+            r#"f: builtins.concatStringsSep "\n" (builtins.concatLists (builtins.attrValues (builtins.mapAttrs (package: map (finding: "${package}: ${finding.message}")) (f "scorecard.unusedAcceptance"))))"#,
+        ],
+        &[],
+        &kix::version::policy::LibraryVersion::Unknown,
+        &|_| {},
+    )
+    .unwrap();
+    assert!(
+        unused.trim().is_empty(),
+        "a package accepts a finding that its rule does not report:\n{unused}"
+    );
 }
 
 /// Verify that an instance naming one resource under two parts still produces

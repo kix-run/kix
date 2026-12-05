@@ -29,6 +29,7 @@ let
     kindOf
     pluralOf
     isGenerator
+    holdsDataOf
     storeKinds
     readyKinds
     ;
@@ -234,6 +235,7 @@ in
             labels = doc.metadata.labels or { };
             # Every custom resource waits for the webhook check.
             crRequires = [ self.webhookCheck ];
+            holdsData = holdsDataOf.${kindOf doc.spec};
             # Stores, secrets, and generators are reconciled by the
             # controller pods; none of them runs pods of its own.
             usesAtLeast = _: { };
