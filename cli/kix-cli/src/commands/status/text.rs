@@ -28,6 +28,16 @@ pub fn render(doc: &StatusDocument, detail: Detail, age: &dyn Fn(&str) -> String
         }
         render_cluster(&mut out, doc, cluster, detail, age);
     }
+    if !doc.unavailable.is_empty() {
+        let _ = writeln!(
+            out,
+            "\n{}",
+            output::yellow(&format!(
+                "Warning: the Kubernetes API server cannot reach the API for {}, so Kix did not check objects of its kinds. `kubectl get apiservices` shows which add-on API is unavailable.",
+                doc.unavailable.join(", ")
+            ))
+        );
+    }
     if detail != Detail::Problems {
         if doc.clusters.len() > 1 {
             let _ = writeln!(out, "\nAll clusters: {}", summary_line(&doc.summary, true));

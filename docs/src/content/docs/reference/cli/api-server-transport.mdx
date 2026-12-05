@@ -13,8 +13,9 @@ Each command reads your kubeconfig once and reuses a single Kubernetes API
 client for all of its requests.
 
 This page is hand-maintained. Check `cli/kix/src/cluster/client.rs`,
-`cli/kix/src/cluster/session.rs`, `cli/kix/src/cluster/inventory.rs`, and
-`cli/kix/src/cluster/watchdog.rs` when in doubt.
+`cli/kix/src/cluster/session.rs`, `cli/kix/src/cluster/discovery.rs`,
+`cli/kix/src/cluster/inventory.rs`, and `cli/kix/src/cluster/watchdog.rs`
+when in doubt.
 
 ## Environment variables
 
@@ -28,7 +29,7 @@ warning and the default applies.
 | `KIX_CONNECT_TIMEOUT` | `15` | TCP connect timeout in seconds. `0` keeps the default. |
 | `KIX_PREFLIGHT` | on | `0` skips the reachability check before the first request. |
 | `KIX_API_COMPRESSION` | on | `0` stops requesting gzip-compressed responses from the API server. |
-| `KIX_SWEEP_CONCURRENCY` | `8` | Maximum parallel LIST requests when Kix lists every Kix-managed resource. Minimum `1`. |
+| `KIX_SWEEP_CONCURRENCY` | `8` | Maximum parallel LIST requests when Kix lists every Kix-managed resource, and maximum parallel discovery requests on a server without aggregated discovery. Minimum `1`. |
 | `KIX_STALL_TIMEOUT` | `600` | Seconds without progress after which `deploy`, `rollback`, or the operator cancels the run. `0` never cancels. |
 
 ## Retries
@@ -76,6 +77,35 @@ clusters:
 The Kix operator connects with its service account unless its container has a
 kubeconfig at `KUBECONFIG` or `~/.kube/config`. To turn off compression for
 the operator, set `KIX_API_COMPRESSION=0` in its container's environment.
+
+## Discovering resource types
+
+Before a command reads or writes objects, it asks the API server which
+resource types it serves. Kix asks `/api` and `/apis` for the aggregated
+discovery document, which Kubernetes 1.30 and later serve: two requests
+cover every type. An older server answers with its list of groups instead,
+and Kix then reads each group version's own document, at most
+`KIX_SWEEP_CONCURRENCY` at once.
+
+A new CustomResourceDefinition's group version can answer `404` for a moment
+after the definition is accepted. On a server without aggregated discovery,
+Kix reads only those group versions again, with backoff, for up to 30
+seconds. Then it fails with an error that names them.
+
+An add-on API, such as `metrics.k8s.io`, is served by its own APIService.
+When that APIService is unavailable, the API server lists its group version
+but cannot say which types it serves. Kix names such a group version and
+goes on, unless a command needs it:
+
+- `plan` and `deploy` stop only when the build, an object the plan would
+  delete, or a kept object has a type of that group. The error names the
+  group version.
+- `status` checks everything else and prints a warning that names the group
+  version. The warning does not change the exit code.
+- `gc`, `snapshot`, `diff`, `rollback`, and `plan --read-only` must see every
+  object, so they stop with an error that names the group version.
+
+`kubectl get apiservices` shows which APIService is unavailable.
 
 ## Listing managed resources
 

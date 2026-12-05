@@ -822,11 +822,14 @@ impl ResourceIo for KubeResources {
         .await
     }
 
+    /// Read discovery once and merge it into the cache. The CRDs behind the
+    /// barrier already waited, under their readiness deadline, until the
+    /// API server served their kinds ([`readiness::crd_kind_served`]), so a
+    /// group version that answers 404 or does not answer here belongs to
+    /// something else. Its kinds stay as the cache has them, and the run
+    /// does not wait for it.
     async fn rediscover(&self) -> Result<(), FetchError> {
-        let new = discovery::DiscoveryPass {
-            resources: discovery::discover_resources(&self.client).await?,
-            missing: Vec::new(),
-        };
+        let new = discovery::discover_resources_once(&self.client).await?;
         let mut d = self.discovery.write().await;
         *d = discovery::merge_discovery(&d, new);
         Ok(())
@@ -880,7 +883,7 @@ mod prune_tests {
         ]);
         let client = api.client();
         let discovery = discovery::discover_resources(&client).await.unwrap();
-        let ops = KubeResources::new(client, discovery, "a".into(), Force::None);
+        let ops = KubeResources::new(client, discovery.into_resources(), "a".into(), Force::None);
         let rid = |name: &str| ResourceId {
             group: "rbac.authorization.k8s.io".into(),
             kind: "ClusterRole".into(),
@@ -915,6 +918,7 @@ mod prune_tests {
         let discovery: Vec<_> = discovery::discover_resources(&client)
             .await
             .unwrap()
+            .into_resources()
             .into_iter()
             .filter(|(ar, _)| ar.kind != "ClusterRole")
             .collect();
@@ -969,7 +973,7 @@ mod prune_tests {
         api.serve_retired_records();
         let client = api.client();
         let discovery = discovery::discover_resources(&client).await.unwrap();
-        let ops = KubeResources::new(client, discovery, "a".into(), Force::None);
+        let ops = KubeResources::new(client, discovery.into_resources(), "a".into(), Force::None);
         let rid = ResourceId {
             group: "rbac.authorization.k8s.io".into(),
             kind: "ClusterRole".into(),
@@ -1018,7 +1022,7 @@ mod apply_tests {
     async fn ops(api: &FakeApi) -> KubeResources {
         let client = api.client();
         let discovery = discovery::discover_resources(&client).await.unwrap();
-        KubeResources::new(client, discovery, "a".into(), Force::None)
+        KubeResources::new(client, discovery.into_resources(), "a".into(), Force::None)
     }
 
     /// An apply onto an object being deleted waits for it to be gone, then
@@ -1057,7 +1061,7 @@ mod apply_tests {
             live: "\"yes\"".into(),
         };
         let force = Force::Only([(ResourceId::from_value(&desired()), vec![taken])].into());
-        let ops = KubeResources::new(client, discovery, "a".into(), force);
+        let ops = KubeResources::new(client, discovery.into_resources(), "a".into(), force);
         let remover = {
             let api = api.clone();
             async move {
@@ -1092,7 +1096,7 @@ mod apply_tests {
         let api = FakeApi::new([live]);
         let client = api.client();
         let discovery = discovery::discover_resources(&client).await.unwrap();
-        let ops = KubeResources::new(client, discovery, "a".into(), Force::All);
+        let ops = KubeResources::new(client, discovery.into_resources(), "a".into(), Force::All);
         api.fail_next("/api/v1/namespaces/app/configmaps/cm", 1, 403);
         let err = ops
             .apply(
@@ -1163,7 +1167,7 @@ mod group_tests {
         let api = FakeApi::new([job("batch/v1", "batch"), job(&other_version, "other")]);
         let client = api.client();
         let discovery = discovery::discover_resources(&client).await.unwrap();
-        let ops = KubeResources::new(client, discovery, "a".into(), Force::None);
+        let ops = KubeResources::new(client, discovery.into_resources(), "a".into(), Force::None);
         let rid = |group: &str| ResourceId::from_value(&job(group, ""));
 
         let note = |live: Option<Value>| live.unwrap()["spec"]["note"].clone();
@@ -1208,25 +1212,39 @@ mod discovery_tests {
         ops.cached(&rid).await.is_some()
     }
 
-    /// The CRD barrier's refresh succeeds when a listed group version
-    /// answers 404 a few times before it is served.
+    /// The CRD barrier's refresh reads discovery once and does not wait for
+    /// a group version that answers 404 or whose API does not answer. The
+    /// CRDs behind the barrier already waited for their own kinds. A kind
+    /// the cache holds stays, and every kind that answered is added.
     #[tokio::test(start_paused = true)]
-    async fn rediscover_waits_out_a_group_version_that_404s() {
-        let api = FakeApi::new([]);
-        api.fail_next(RBAC_V1, 3, 404);
-        let ops = ops(&api);
-        ops.rediscover().await.unwrap();
-        assert!(cached(&ops, "rbac.authorization.k8s.io", "ClusterRole").await);
-    }
-
-    /// A group version that keeps answering 404 fails the refresh, and the
-    /// error names it.
-    #[tokio::test(start_paused = true)]
-    async fn rediscover_that_never_settles_names_the_group_version() {
-        let api = FakeApi::new([]);
-        api.fail_next(RBAC_V1, u32::MAX, 404);
-        let err = ops(&api).rediscover().await.unwrap_err();
-        assert!(err.to_string().contains(RBAC_V1), "{err}");
+    async fn rediscover_reads_once_and_keeps_what_did_not_answer() {
+        for (legacy, status) in [(true, 404), (false, 503), (true, 503)] {
+            let api = FakeApi::new([]);
+            if legacy {
+                api.legacy_discovery();
+            }
+            let cluster_role: Vec<(ApiResource, Scope)> =
+                discovery::discover_resources(&api.client())
+                    .await
+                    .unwrap()
+                    .into_resources()
+                    .into_iter()
+                    .filter(|(ar, _)| ar.kind == "ClusterRole")
+                    .collect();
+            api.fail_next(RBAC_V1, u32::MAX, status);
+            let before = api.requests().len();
+            let ops = KubeResources::new(api.client(), cluster_role, String::new(), Force::None);
+            let start = tokio::time::Instant::now();
+            ops.rediscover().await.unwrap();
+            assert_eq!(start.elapsed(), std::time::Duration::ZERO, "{status}");
+            assert!(cached(&ops, "rbac.authorization.k8s.io", "ClusterRole").await);
+            assert!(cached(&ops, "", "ConfigMap").await);
+            let rbac_reads = api.requests()[before..]
+                .iter()
+                .filter(|r| r.ends_with(RBAC_V1))
+                .count();
+            assert_eq!(rbac_reads, usize::from(legacy), "{status}");
+        }
     }
 
     /// Kind resolution for an apply asks again while the kind's group
@@ -1300,7 +1318,7 @@ mod discovery_tests {
         let drifted = ResourceId::from_value(&config_map("drifted"));
         let ops = KubeResources::new(
             client,
-            discovery,
+            discovery.into_resources(),
             "a".into(),
             Force::Only([(drifted, Vec::new())].into()),
         );
@@ -1336,7 +1354,7 @@ mod discovery_tests {
         let discovery = discovery::discover_resources(&client).await.unwrap();
         let ops = KubeResources::new(
             client,
-            discovery,
+            discovery.into_resources(),
             "a".into(),
             Force::Only(Default::default()),
         );
@@ -1386,7 +1404,7 @@ mod discovery_tests {
         }];
         let ops = KubeResources::new(
             client,
-            discovery,
+            discovery.into_resources(),
             "a".into(),
             Force::Only([(rid.clone(), shown)].into()),
         );

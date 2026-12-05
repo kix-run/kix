@@ -210,6 +210,19 @@ pub enum FetchError {
         waited: Duration,
     },
 
+    /// The API server lists these group versions but could not serve
+    /// them, so Kix does not know which kinds they hold or which objects
+    /// exist behind them.
+    #[error(
+        "the Kubernetes API server cannot reach the API for {}, so Kix cannot tell which objects it holds ({}). \
+         `kubectl get apiservices` shows which add-on API is unavailable",
+        super::discovery::and_list(unavailable),
+        unavailable.iter().map(|u| format!("{u}: {}", u.reason)).collect::<Vec<_>>().join("; ")
+    )]
+    ApiUnavailable {
+        unavailable: Vec<super::discovery::Unavailable>,
+    },
+
     #[error("failed to list {resource}: {}", describe(source))]
     ListError {
         resource: String,

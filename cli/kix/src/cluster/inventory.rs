@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::activation::OpenedRecords;
-use super::discovery::api_for;
+use super::discovery::{Discovery, Unavailable, api_for};
 use super::errors::{FailureClass, FetchError, classify};
 use super::tenancy::{self, Tenancy};
 #[cfg(test)]
@@ -46,6 +46,10 @@ pub struct ManagedSweep {
     /// Resource types this account cannot list (403). Callers report these so a
     /// partial view of the cluster is not mistaken for a complete one.
     pub forbidden: Vec<String>,
+    /// Group versions whose API did not answer discovery, so the sweep
+    /// could not list their kinds. Callers report these as they do
+    /// `forbidden`.
+    pub unavailable: Vec<Unavailable>,
     /// Under [`SweepScope::Cluster`], objects omitted because they belong only
     /// to other Kix clusters.
     pub foreign: Foreign,
@@ -213,6 +217,7 @@ pub fn scope_sweep(sweep: ManagedSweep, scope: SweepScope<'_>, tenancy: Tenancy)
                 managed,
                 copies: sweep.copies,
                 forbidden: sweep.forbidden,
+                unavailable: sweep.unavailable,
                 foreign,
                 unattributed,
                 other_builds: 0,
@@ -258,7 +263,7 @@ fn narrow_to(
 /// an incomplete view.
 pub async fn fetch_managed_resources(
     client: &Client,
-    discovery: &[(ApiResource, Scope)],
+    discovery: &Discovery,
     records: &OpenedRecords,
     scope: SweepScope<'_>,
 ) -> Result<Vec<DynamicObject>, FetchError> {
@@ -276,7 +281,7 @@ pub async fn fetch_managed_resources(
 /// ([`crate::manifest::lifecycle::is_kix_crd`]).
 pub async fn sweep_managed(
     client: &Client,
-    discovery: &[(ApiResource, Scope)],
+    discovery: &Discovery,
     records: &OpenedRecords,
     scope: SweepScope<'_>,
 ) -> Result<ManagedSweep, FetchError> {
@@ -288,7 +293,7 @@ pub async fn sweep_managed(
 /// sweep is narrowed, so the objects such a revision names are attributed.
 pub async fn sweep_managed_with(
     client: &Client,
-    discovery: &[(ApiResource, Scope)],
+    discovery: &Discovery,
     records: &OpenedRecords,
     scope: SweepScope<'_>,
     builds: &[&crate::eval::store_graph::StoreGraph],
@@ -313,19 +318,22 @@ pub async fn sweep_managed_with(
 /// narrows with [`scope_sweep`].
 pub async fn list_managed(
     client: &Client,
-    discovery: &[(ApiResource, Scope)],
+    discovery: &Discovery,
 ) -> Result<ManagedSweep, FetchError> {
     Ok(managed_of(list_labelled(client, discovery).await?))
 }
 
 /// List every object of every kind in `discovery` that carries the
-/// `managed-by=kix` label, with one request per kind.
+/// `managed-by=kix` label, with one request per kind. The listing names
+/// the group versions `discovery` could not read ([`Listed::unavailable`]).
 pub(crate) async fn list_labelled(
     client: &Client,
-    discovery: &[(ApiResource, Scope)],
+    discovery: &Discovery,
 ) -> Result<Listed, FetchError> {
     let lp = ListParams::default().labels(MANAGED_BY_LABEL);
-    fetch_parallel(client, discovery, &lp).await
+    let mut listed = fetch_parallel(client, discovery, &lp).await?;
+    listed.unavailable = discovery.unavailable().to_vec();
+    Ok(listed)
 }
 
 /// Partition what [`list_labelled`] found ([`partition_sweep`]), without
@@ -343,6 +351,7 @@ pub(crate) fn managed_of(listed: Listed) -> ManagedSweep {
         .collect();
     let mut sweep = partition_sweep(objects);
     sweep.forbidden = listed.forbidden;
+    sweep.unavailable = listed.unavailable;
     sweep
 }
 
@@ -387,6 +396,7 @@ pub fn partition_sweep(objects: Vec<DynamicObject>) -> ManagedSweep {
         managed,
         copies,
         forbidden: Vec::new(),
+        unavailable: Vec::new(),
         foreign: Foreign::default(),
         unattributed: Vec::new(),
         other_builds: 0,
@@ -638,8 +648,9 @@ pub(crate) enum Live<'a> {
     /// The cluster serves its kind and holds no object of that name with the
     /// `managed-by=kix` label.
     Absent,
-    /// The cluster does not serve its kind. Its CustomResourceDefinition may
-    /// be missing, or the group's API may be down.
+    /// The cluster does not serve its kind, so its CustomResourceDefinition
+    /// is missing. A kind of a group whose API is down is refused when the
+    /// listing is made ([`Discovery::require_kinds_of`]), never unserved.
     Unserved,
     /// This account may neither list its kind nor get the object.
     Unread,
@@ -670,13 +681,16 @@ impl LiveObjects {
     /// with a GET, as an account whose roles are bound per namespace can. A
     /// GET the account may not make leaves its object unread. Any other
     /// failure returns an error, so no caller reads a missing listing as an
-    /// empty one.
+    /// empty one. Refuse when the kind of one of `ids` may be served by a
+    /// group version whose API did not answer
+    /// ([`Discovery::require_kinds_of`]).
     pub(crate) async fn list<'a>(
         client: &Client,
-        discovery: &[(ApiResource, Scope)],
+        discovery: &Discovery,
         ids: impl IntoIterator<Item = &'a ResourceId>,
     ) -> Result<LiveObjects, FetchError> {
         let ids: Vec<&ResourceId> = ids.into_iter().collect();
+        discovery.require_kinds_of(ids.iter().copied())?;
         let mut kinds: Vec<(ApiResource, Scope)> = Vec::new();
         for rid in &ids {
             let listed = kinds
@@ -694,15 +708,17 @@ impl LiveObjects {
     }
 
     /// Hold what `listed` found of the kinds of `ids`, and read each of
-    /// `ids` whose kind `listed` could not list with a GET.
+    /// `ids` whose kind `listed` could not list with a GET. Refuse as
+    /// [`LiveObjects::list`] does.
     pub(crate) async fn of_listing(
         client: &Client,
-        discovery: &[(ApiResource, Scope)],
+        discovery: &Discovery,
         listed: Listed,
         ids: Vec<&ResourceId>,
     ) -> Result<LiveObjects, FetchError> {
         use futures::{StreamExt, TryStreamExt};
 
+        discovery.require_kinds_of(ids.iter().copied())?;
         let mut out = LiveObjects::default();
         let mut gets = Vec::new();
         for rid in ids {
@@ -845,6 +861,9 @@ pub(crate) struct Listed {
     pub objects: Vec<DynamicObject>,
     /// Resource types that answered 403.
     pub forbidden: Vec<String>,
+    /// Group versions whose API did not answer discovery, so no LIST of
+    /// their kinds ran.
+    pub unavailable: Vec<Unavailable>,
 }
 
 /// One task's result inside [`fetch_parallel`].
@@ -863,7 +882,7 @@ pub(crate) const DEFAULT_SWEEP_CONCURRENCY: usize = 8;
 /// Env var for [`DEFAULT_SWEEP_CONCURRENCY`].
 pub(crate) const SWEEP_CONCURRENCY_ENV: &str = "KIX_SWEEP_CONCURRENCY";
 
-fn sweep_concurrency() -> usize {
+pub(crate) fn sweep_concurrency() -> usize {
     super::client::env_number(SWEEP_CONCURRENCY_ENV)
         .map(|n| n.max(1) as usize)
         .unwrap_or(DEFAULT_SWEEP_CONCURRENCY)
@@ -944,6 +963,7 @@ async fn fetch_parallel(
     Ok(Listed {
         objects: one_per_object(batches.into_iter().flat_map(|(_, items)| items)),
         forbidden,
+        unavailable: Vec::new(),
     })
 }
 
