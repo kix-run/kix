@@ -235,6 +235,57 @@ let
         resources.mkParts { root = resources.get "Deployment" "annotated"; };
     });
 
+  # A chart whose objects carry metadata fields the builders take no
+  # argument for, and fields only the API server sets.
+  finalizerHelm = import ../../helm.nix {
+    inherit lib;
+    readRender = _: [
+      {
+        apiVersion = "v1";
+        kind = "ServiceAccount";
+        metadata = {
+          name = "guarded";
+          finalizers = [ "example.com/cleanup-protection" ];
+          creationTimestamp = null;
+          uid = "0000";
+        };
+      }
+      {
+        apiVersion = "apps/v1";
+        kind = "Deployment";
+        metadata = {
+          name = "guarded-app";
+          finalizers = [ "example.com/cleanup-protection" ];
+        };
+        spec = {
+          selector.matchLabels.app = "guarded";
+          template = {
+            metadata.labels.app = "guarded";
+            spec.containers = [
+              {
+                name = "app";
+                image = "busybox:1.36";
+              }
+            ];
+          };
+        };
+      }
+    ];
+  };
+
+  finalizerManifests = importedWith {
+    meta.version = "test";
+    build =
+      { scope, ... }:
+      let
+        resources = finalizerHelm.importChart {
+          inherit chart scope;
+          releaseName = "guarded";
+        };
+      in
+      resources.mkParts { root = resources.get "Deployment" "guarded-app"; };
+  };
+
   # kix.helmChart passes its render arguments through to importChart. This
   # stub renders only when the spec carries them.
   forwardingHelm = import ../../helm.nix {
@@ -588,6 +639,26 @@ in
 
   # The strip options apply to pod template annotations as they do to the
   # object's own, and apart from the strategy option.
+  # An imported chart object keeps its finalizers, and drops the metadata
+  # fields only the API server sets.
+  helm-import-keeps-chart-finalizers =
+    let
+      sa = byName "guarded" finalizerManifests;
+      deployment = byName "guarded-app" finalizerManifests;
+    in
+    (
+      sa.metadata.finalizers == [ "example.com/cleanup-protection" ]
+      && deployment.metadata.finalizers == [ "example.com/cleanup-protection" ]
+      && !(sa.metadata ? creationTimestamp)
+      && !(sa.metadata ? uid)
+    )
+    || throw "chart metadata: ${
+      builtins.toJSON [
+        sa.metadata
+        deployment.metadata
+      ]
+    }";
+
   helm-import-template-annotations-follow-strip-options =
     let
       annotationsOf = d: d.spec.template.metadata.annotations or { };
