@@ -1,5 +1,6 @@
 # clusters/test-clickhouse-operator-upgrade.nix: the Altinity operator with
-# one Keeper quorum, one replicated installation, and one database on it,
+# one Keeper quorum, one replicated installation, one database on it, and
+# the single-node clickhouse package,
 # under Cilium default-deny, for testing an operator version change.
 #
 # A new operator version reconciles what the old one created. This cluster
@@ -58,6 +59,25 @@ kix.buildCluster {
             package = packages.secret;
             aliases = [ "credentials" ];
             config.stringData.password = "ha-dev-password";
+          };
+        };
+
+        # The single-node package, so that a ClickHouse version bump tests
+        # all four ClickHouse packages on one cluster.
+        instances.analytics = {
+          clickhouse = {
+            package = packages.experimental.clickhouse;
+            config.resources.requests.cpu = "100m";
+          };
+          clickhouse-data = {
+            package = packages.persistent-volume-claim;
+            aliases = [ "storage" ];
+            config.size = "2Gi";
+          };
+          clickhouse-credentials = {
+            package = packages.secret;
+            aliases = [ "credentials" ];
+            config.stringData.password = "clickhouse-dev-password";
           };
         };
 
