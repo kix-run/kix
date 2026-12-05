@@ -216,6 +216,7 @@ def package_page(package: dict, guides: list[tuple[str, str]]) -> str:
         "description": meta["description"],
         "tableOfContents": ["maxHeadingLevel: 2"],
     }
+
     facts = [
         (TEXT["field_stability"], TEXT[level]),
         (TEXT["field_spelling"], code(package["spelling"])),
