@@ -168,7 +168,7 @@ async fn main() -> anyhow::Result<()> {
     let activations = records.watcher(watcher::Config::default());
 
     let ctx = Arc::new(Context {
-        client: client.clone(),
+        session: session.clone(),
         records,
         required_stops: kix::cluster::stops::required_stops(),
         shutdown: CancelToken::new(),

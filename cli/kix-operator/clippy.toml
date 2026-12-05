@@ -1,6 +1,8 @@
 # Only `kix/src/cluster/session.rs` reads a kubeconfig or builds a
 # Kubernetes client, so each command and the operator connect once, with
 # one transport policy. Code that needs the cluster takes a session.
+# `Client::try_from` and `ClientBuilder::try_from` stay allowed because they
+# need a `Config`, and the constructors that make one are banned here.
 disallowed-methods = [
     { path = "kube_client::client::Client::new", reason = "open a kix::cluster::session::Session instead" },
     { path = "kube_client::client::Client::try_default", reason = "open a kix::cluster::session::Session instead" },

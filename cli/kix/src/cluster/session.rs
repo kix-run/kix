@@ -230,37 +230,138 @@ mod tests {
     use super::*;
     use crate::cluster::fake_api::FakeApi;
 
-    /// The client config and the description of where it connects come from
-    /// the same kubeconfig, for a named context and for the current one.
-    /// One test sets `KUBECONFIG`, so no other test races it.
-    #[tokio::test]
-    async fn the_config_and_its_description_come_from_one_kubeconfig() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config");
+    /// Write a kubeconfig with one cluster, context, and user named `name`
+    /// whose server is `server`.
+    fn write_kubeconfig(path: &std::path::Path, name: &str, server: &str, current: bool) {
+        let current = if current {
+            format!("current-context: {name}\n")
+        } else {
+            String::new()
+        };
         std::fs::write(
-            &path,
-            "apiVersion: v1\nkind: Config\ncurrent-context: a\n\
-             clusters:\n\
-             - name: a\n  cluster:\n    server: https://10.0.0.1:6443\n\
-             - name: b\n  cluster:\n    server: https://10.0.0.2:6443\n\
-             contexts:\n\
-             - name: a\n  context:\n    cluster: a\n    user: u\n\
-             - name: b\n  context:\n    cluster: b\n    user: u\n\
-             users:\n- name: u\n  user:\n    token: t\n",
+            path,
+            format!(
+                "apiVersion: v1\nkind: Config\n{current}\
+                 clusters:\n- name: {name}\n  cluster:\n    server: {server}\n\
+                 contexts:\n- name: {name}\n  context:\n    cluster: {name}\n    user: {name}\n\
+                 users:\n- name: {name}\n  user:\n    token: t\n"
+            ),
         )
         .unwrap();
-        // SAFETY: no other test in this crate reads or writes `KUBECONFIG`.
-        unsafe { std::env::set_var("KUBECONFIG", &path) };
+    }
+
+    /// Answer one HTTP request on `listener` with an empty JSON object.
+    async fn answer_once(listener: tokio::net::TcpListener) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let mut head = Vec::new();
+        let mut buf = [0u8; 1024];
+        while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = sock.read(&mut buf).await.unwrap();
+            assert!(n > 0, "the client closed before sending a request");
+            head.extend_from_slice(&buf[..n]);
+        }
+        sock.write_all(
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}",
+        )
+        .await
+        .unwrap();
+        sock.flush().await.unwrap();
+    }
+
+    /// Check every case that reads `KUBECONFIG` in one test, because tests
+    /// run in parallel and share the process environment.
+    ///
+    /// - The client config and the description of where it connects come
+    ///   from the same kubeconfig, for a named context and the current one.
+    /// - Two files in `KUBECONFIG` merge.
+    /// - With no kubeconfig and no in-cluster environment, the error says
+    ///   Kix does not know which cluster to use.
+    /// - A lazy session announces its target before the connection fails,
+    ///   does not keep the failure, and connects on the next `get`.
+    #[tokio::test]
+    async fn the_kubeconfig_is_read_once_per_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a");
+        let b = dir.path().join("b");
+        write_kubeconfig(&a, "a", "https://10.0.0.1:6443", true);
+        write_kubeconfig(&b, "b", "https://10.0.0.2:6443", false);
+
+        // SAFETY: no other test in this crate reads or writes `KUBECONFIG`
+        // or the in-cluster variables.
+        unsafe {
+            std::env::remove_var("KUBERNETES_SERVICE_HOST");
+            std::env::remove_var("KUBERNETES_SERVICE_PORT");
+            std::env::set_var("KUBECONFIG", &a);
+        }
         let current = configure(None).await;
-        let named = configure(Some("b")).await;
+
+        let merged = std::env::join_paths([&a, &b]).unwrap();
+        unsafe { std::env::set_var("KUBECONFIG", &merged) };
+        let merged_current = configure(None).await;
+        let merged_named = configure(Some("b")).await;
+
+        unsafe { std::env::set_var("KUBECONFIG", "/dev/null") };
+        let nothing = configure(None).await;
+
+        // A port that refuses connections, then answers on the second try.
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = closed.local_addr().unwrap().port();
+        drop(closed);
+        let c = dir.path().join("c");
+        write_kubeconfig(&c, "c", &format!("http://127.0.0.1:{port}"), true);
+        unsafe { std::env::set_var("KUBECONFIG", &c) };
+        let policy = ResiliencePolicy {
+            connect_timeout: std::time::Duration::from_secs(1),
+            ..ResiliencePolicy::default()
+        };
+        let lazy = LazySession::new(None, policy);
+        let mut announced = Vec::new();
+        let first = lazy.get_announced(|c| announced.push(c.describe())).await;
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
+            .await
+            .unwrap();
+        let server = tokio::spawn(answer_once(listener));
+        let second = lazy.get().await;
         unsafe { std::env::remove_var("KUBECONFIG") };
 
         let (config, connection) = current.unwrap();
         assert_eq!(config.cluster_url.to_string(), "https://10.0.0.1:6443/");
         assert_eq!(connection.describe(), "context a (https://10.0.0.1:6443)");
-        let (config, connection) = named.unwrap();
+
+        let (config, connection) = merged_current.unwrap();
+        assert_eq!(config.cluster_url.to_string(), "https://10.0.0.1:6443/");
+        assert_eq!(connection.describe(), "context a (https://10.0.0.1:6443)");
+        let (config, connection) = merged_named.unwrap();
         assert_eq!(config.cluster_url.to_string(), "https://10.0.0.2:6443/");
         assert_eq!(connection.describe(), "context b (https://10.0.0.2:6443)");
+
+        let Err(err) = nothing else {
+            panic!("an empty kubeconfig outside a Pod must not connect");
+        };
+        assert!(matches!(err, FetchError::NoCluster { .. }), "{err:?}");
+        let text = err.to_string();
+        assert!(
+            text.contains("Kix does not know which Kubernetes cluster to use"),
+            "{text}"
+        );
+        assert!(
+            text.contains("in-cluster: (") && text.contains("kubeconfig: ("),
+            "{text}"
+        );
+
+        let endpoint = format!("http://127.0.0.1:{port}");
+        assert_eq!(announced, vec![format!("context c ({endpoint})")]);
+        let Err(err) = first else {
+            panic!("a refused port must not connect");
+        };
+        assert!(matches!(err, FetchError::ConnectFailed { .. }), "{err:?}");
+        let session = second.expect("the next get must try again and connect");
+        assert_eq!(
+            session.connection().describe(),
+            format!("context c ({endpoint})")
+        );
+        server.await.unwrap();
     }
 
     /// Every clone of a lazy session hands out the session it already holds.
