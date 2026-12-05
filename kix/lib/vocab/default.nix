@@ -106,10 +106,12 @@ compose
     if errors.registry.renamed ? ${rule} then
       errors.fail {
         id = "K7580";
-        message = "`kix.scorecard.effectiveSeverity` was given the rule `${rule}`, which is now `${
+        message = "`kix.scorecard.effectiveSeverity` received `rule = \"${rule}\"`, which is now `${
           errors.registry.renamed.${rule}
-        }`.";
-        fix = "Pass `rule = \"${errors.registry.renamed.${rule}}\";`.";
+        }`. Kix stopped the build.";
+        fix = "Set `rule = \"${
+          errors.registry.renamed.${rule}
+        }\";` in the `kix.scorecard.effectiveSeverity` call.";
       }
     else if !(sc.enable or false) || ruleDef == null then
       null

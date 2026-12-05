@@ -247,7 +247,7 @@ kix.scorecard.effectiveSeverity {
 }
 ```
 
-It returns `"info"`, `"warning"`, `"error"`, or `null` (when the scorecard or rule is disabled). A name that an earlier release used for a rule stops evaluation with `[K7580]`, and the error gives the new name.
+It returns `"info"`, `"warning"`, `"error"`, or `null` (when the scorecard or rule is disabled). Passing a renamed or replaced rule name fails the build with `[K7580]` and gives the new name.
 
 :::tip[Use it in a task]
 See [Override scorecard severity](/docs/how-to/policy-ci-and-compliance/override-scorecard-severity/), [Disable scorecard rules](/docs/how-to/policy-ci-and-compliance/disable-scorecard-rules/), and [Fail the build on scorecard findings](/docs/how-to/policy-ci-and-compliance/fail-the-build-on-scorecard-findings/).
