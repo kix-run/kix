@@ -12,7 +12,7 @@ use kix::cluster::apply::ApplyError;
 use kix::cluster::binding::Connection;
 use kix::cluster::drift::{self, DriftReport, DriftVerdict};
 use kix::cluster::field_manager::FieldManager;
-use kix::cluster::migrate::{Instances, MigrationPair, detect_migration_pairs};
+use kix::cluster::migrate::{DataHeld, Instances, MigrationPair, detect_migration_pairs};
 use kix::cluster::owned_view::{self, Observed};
 use kix::cluster::revision::AppliedHashes;
 use kix::cluster::scheduler::PrunePolicy;
@@ -437,7 +437,9 @@ fn diff_graphs(old: &StoreGraph, new: &StoreGraph, side: &OldSide, detail: Detai
                         let mut entry = super::plan::prune_entry(rid, PrunePolicy::WarnOnly, None);
                         entry.left_behind = live.left_behind.get(rid).cloned();
                         entry.import_marker = live.markers.contains(rid);
-                        entry.holds_data = live.holding_data.contains(rid);
+                        entry.set_data_held(
+                            live.holding_data.get(rid).copied().unwrap_or(DataHeld::No),
+                        );
                         entry
                     })
                     .collect(),
@@ -556,10 +558,10 @@ struct LiveSide {
     /// the objects of that kind a `kix deploy --prune` would leave on the
     /// cluster.
     left_behind: HashMap<ResourceId, kix::plan::document::LeftBehind>,
-    /// The orphans that may hold data, judged by their live objects before
-    /// [`LiveSide::set_aside_left_earlier`] takes some of them out of
-    /// `manifests`.
-    holding_data: HashSet<ResourceId>,
+    /// The orphans that hold data or may hold data, judged by their live
+    /// objects before [`LiveSide::set_aside_left_earlier`] takes some of
+    /// them out of `manifests`.
+    holding_data: HashMap<ResourceId, DataHeld>,
 }
 
 impl LiveSide {
@@ -812,7 +814,7 @@ fn live_side(read: LiveRead, new_graph: &StoreGraph) -> LiveSide {
         markers: HashSet::new(),
         connection,
         left_behind: HashMap::new(),
-        holding_data: HashSet::new(),
+        holding_data: HashMap::new(),
     }
 }
 
@@ -898,19 +900,14 @@ fn text_output(result: &DiffResult) -> String {
     }
 
     if !result.orphans.is_empty() {
-        let holding_data: HashSet<ResourceId> = result
+        let holding_data: HashMap<ResourceId, DataHeld> = result
             .orphans
             .iter()
-            .filter(|rid| {
+            .filter_map(|rid| {
                 let id = rid.display_id();
-                result
-                    .doc
-                    .prune
-                    .items()
-                    .iter()
-                    .any(|p| p.holds_data && p.resource == id)
+                let entry = result.doc.prune.items().iter().find(|p| p.resource == id)?;
+                entry.holds_data.then(|| (rid.clone(), entry.data_held()))
             })
-            .cloned()
             .collect();
         out.push_str(&plan::render_plan_orphans(
             &result.orphans,
@@ -1101,7 +1098,7 @@ mod tests {
             markers: HashSet::new(),
             connection: Some(Connection::InCluster),
             left_behind: HashMap::new(),
-            holding_data: HashSet::new(),
+            holding_data: HashMap::new(),
         }));
         let result = diff_graphs(&old, &new, &side, Detail::Plain);
 
@@ -1178,7 +1175,7 @@ mod tests {
             markers: HashSet::new(),
             connection: Some(Connection::InCluster),
             left_behind: HashMap::new(),
-            holding_data: HashSet::new(),
+            holding_data: HashMap::new(),
         };
         live.set_aside_left_earlier(&new, Some(&deployed));
         let names = |ids: &[ResourceId]| ids.iter().map(|r| r.name.clone()).collect::<Vec<_>>();
@@ -1281,7 +1278,7 @@ mod tests {
             markers: HashSet::new(),
             connection: Some(Connection::InCluster),
             left_behind: HashMap::new(),
-            holding_data: HashSet::new(),
+            holding_data: HashMap::new(),
         };
         live.set_aside_left_earlier(&new, None);
         let old = StoreGraph::synthesize(&live.manifests, &new);
@@ -1883,7 +1880,7 @@ mod tests {
             markers: HashSet::new(),
             connection: Some(Connection::InCluster),
             left_behind: HashMap::new(),
-            holding_data: HashSet::new(),
+            holding_data: HashMap::new(),
         }
     }
 

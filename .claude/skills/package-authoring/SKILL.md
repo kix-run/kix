@@ -96,10 +96,13 @@ rewrites the later ones.
   (`discussions/148_clickhouse_packages_plan.md:39`).
 - CRDs: vendor or `mkCRDRef` markers (crd-vendoring skill §1). An operator
   with admission webhooks lists a webhook-check Job in `crRequires` on every
-  `scope.mkCRD` or `scope.mkCRDRef` call for the kinds those webhooks admit (C21). Every declaration sets `holdsData`: `true` when deleting a custom
-  resource of the kind loses data (a database, a storage pool, a backup),
-  `false` otherwise (C24). A stateful package that renders a custom resource
-  of a kind without it fails to build. When a workload reconciles the kind,
+  `scope.mkCRD` or `scope.mkCRDRef` call for the kinds those webhooks admit (C21). Every CRD declaration
+  must set `holdsData` (omitting it fails the build with `[K0951]`): use `true` when deleting a custom
+  resource loses data stored nowhere else (such as a database, storage pool, or volume), and `false`
+  otherwise (C24). Check what the operator's delete handler removes, and use `true` if you cannot tell.
+  When the resource spec determines whether data is lost (such as a `deletionPolicy`), set `holdsData`
+  to a function `cr: bool`. A stateful package fails to build if it renders a custom resource with
+  `scope.mkResource` instead of `scope.mkCR`. When a workload reconciles the kind,
   set `controller` on the declaration to that workload, usually
   `self.operator` (C27). Kix then creates custom resources after the operator,
   deletes them before the operator, and names the operator if a delete gets
@@ -645,7 +648,7 @@ Mandatory:
    also test it with standard `NetworkPolicy`: add it to
    `clusters/test-netpol-gke.nix` or `clusters/test-netpol-eks.nix`, run
    `kix check`, and inspect the generated policies and any
-   `security.networkPolicyWidened` findings.
+   `security.noWidenedNetworkPolicy` findings.
 4. Nothing in `flake.nix`: `clusters/test-<pkg>.nix` registers itself under
    the key `<pkg>`. A cluster kept in a directory, such as
    `clusters/test-<pkg>/kind.nix`, needs a line under `clusters` there.

@@ -136,7 +136,7 @@ in
     };
     # This package owns the operator.prometheus.io annotation domain (it
     # stamps its CRDs with it); declared for the
-    # architecture.annotationDomainOwnership lint.
+    # architecture.annotationOwnerIsDependency lint.
     annotationDomains = [ "operator.prometheus.io" ];
   };
 

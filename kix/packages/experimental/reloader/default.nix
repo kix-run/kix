@@ -484,7 +484,7 @@ in
                 # a standby takes over when the Lease expires
                 # (--leader-election-lease-duration, 15s by default). 30 is the
                 # Kubernetes default, written out because the
-                # reliability.gracefulShutdown scorecard rule reports a pod
+                # reliability.hasTerminationGracePeriod scorecard rule reports a pod
                 # spec without the field.
                 terminationGracePeriodSeconds = 30;
                 securityContext = {

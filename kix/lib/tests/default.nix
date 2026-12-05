@@ -633,6 +633,7 @@ let
             name = "test-operator";
           };
           crdRef = scope.mkCRDRef {
+            holdsData = false;
             group = "test.io";
             kind = "TestCluster";
             plural = "testclusters";
@@ -708,6 +709,7 @@ let
       }:
       {
         testClusterCrd = scope.mkCRDRef {
+          holdsData = false;
           group = "test.io";
           kind = "TestCluster";
           plural = "testclusters";
@@ -1303,7 +1305,7 @@ let
 
   domainFindings =
     cluster:
-    builtins.filter (f: lib.hasSuffix "annotationDomainOwnership" (f.rule or "")) (
+    builtins.filter (f: lib.hasSuffix "annotationOwnerIsDependency" (f.rule or "")) (
       (cluster.scorecardReport or { findings = [ ]; }).findings
     );
 
@@ -3305,7 +3307,7 @@ let
     # An untracked reference that names its creator and kind orders the
     # referring resource after the creator and stamps what it expects;
     # the bare string form stamps nothing, as before. Only the bare form
-    # is listed by the untrackedReferences audit.
+    # is listed by the noUntrackedReferences audit.
     t97-untracked-ref-with-creator =
       let
         pkg = {
@@ -3385,7 +3387,7 @@ let
           { instances.appns.a.package = pkg; }
         ];
         web = byName "web" (ofKind "Deployment" (manifests cluster));
-        untrackedFindings = builtins.filter (f: lib.hasSuffix "untrackedReferences" (f.rule or "")) (
+        untrackedFindings = builtins.filter (f: lib.hasSuffix "noUntrackedReferences" (f.rule or "")) (
           (cluster.scorecardReport or { findings = [ ]; }).findings
         );
         minterHash = k8s.extractStoreHash cluster.instances.appns.a.raw.minter.outPath;
@@ -3521,7 +3523,7 @@ let
             )
           )
         );
-        untrackedFindings = builtins.filter (f: lib.hasSuffix "untrackedReferences" (f.rule or "")) (
+        untrackedFindings = builtins.filter (f: lib.hasSuffix "noUntrackedReferences" (f.rule or "")) (
           (cluster.scorecardReport or { findings = [ ]; }).findings
         );
         selfWithKind = evalFails (
@@ -3593,6 +3595,7 @@ let
                 # A Knative Service is a custom resource, so its build needs
                 # a declaration of its kind (check 21).
                 knativeCrd = scope.mkCRDRef {
+                  holdsData = false;
                   group = "serving.knative.dev";
                   kind = "Service";
                   plural = "services";
@@ -3656,7 +3659,7 @@ let
 
     # A `by = "self"` reference names its creator only while one resource
     # carries it: a second Deployment mounting the same name puts it in the
-    # untrackedReferences audit. A workload that requires the object (a
+    # noUntrackedReferences audit. A workload that requires the object (a
     # Secret volume without `optional = true`, serviceAccountName) is
     # rejected. An optional secretKeyRef and a plain env value build.
     t125-untracked-ref-self-binds-to-one-carrier =
@@ -3731,7 +3734,7 @@ let
         auditOf =
           cluster:
           map (f: f.resource) (
-            builtins.filter (f: lib.hasSuffix "untrackedReferences" (f.rule or "")) (
+            builtins.filter (f: lib.hasSuffix "noUntrackedReferences" (f.rule or "")) (
               (cluster.scorecardReport or { findings = [ ]; }).findings
             )
           );

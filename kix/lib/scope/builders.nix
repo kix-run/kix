@@ -1122,6 +1122,13 @@ in
             attrs.controller or null
           );
 
+          holdsData = k8s.validateHoldsData {
+            inherit (scopeObj) fail;
+            inherit declaredBy group;
+            kind = crKind;
+            required = true;
+          } (attrs.holdsData or null);
+
           unknownArguments = k8s.refuseUnknownCrdArguments {
             site = "scope.mkCRD";
             declares = "${group}/${crKind}";
@@ -1130,21 +1137,23 @@ in
           };
 
           crdResource = builtins.seq unknownArguments (
-            builtins.seq readiness (
-              builtins.seq crRequires (
-                builtins.seq controllers (scopeMkClusterResource {
-                  apiVersion = "apiextensions.k8s.io/v1";
-                  kind = "CustomResourceDefinition";
-                  name = "${plural}.${group}";
-                  inherit labels;
-                  ownership = attrs.ownership or { };
-                  extra = {
-                    spec = crdSpec;
-                  }
-                  // lib.optionalAttrs (annotations != { }) {
-                    metadata = { inherit annotations; };
-                  };
-                })
+            builtins.seq holdsData (
+              builtins.seq readiness (
+                builtins.seq crRequires (
+                  builtins.seq controllers (scopeMkClusterResource {
+                    apiVersion = "apiextensions.k8s.io/v1";
+                    kind = "CustomResourceDefinition";
+                    name = "${plural}.${group}";
+                    inherit labels;
+                    ownership = attrs.ownership or { };
+                    extra = {
+                      spec = crdSpec;
+                    }
+                    // lib.optionalAttrs (annotations != { }) {
+                      metadata = { inherit annotations; };
+                    };
+                  })
+                )
               )
             )
           );
@@ -1162,7 +1171,7 @@ in
               readiness
               ;
             usesAtLeast = attrs.usesAtLeast or null;
-            holdsData = attrs.holdsData or null;
+            inherit holdsData;
           };
         in
         crdResource
@@ -1193,7 +1202,7 @@ in
           # Refused. Kix computes the SOPS file's digest itself.
           hash ? null,
           # Keys whose value is in the manifest and is not a credential (a
-          # username, a host). The security.secretSource rule accepts them
+          # username, a host). The security.secretSourceAccepted rule accepts them
           # whatever `cluster.secrets.accept` lists.
           plainKeys ? [ ],
           meta ? { },
@@ -1238,7 +1247,7 @@ in
               };
 
           # Every key with a value must be declared, or the stamp and the
-          # security.secretSource rule would miss it.
+          # security.secretSourceAccepted rule would miss it.
           undeclared = builtins.filter (k: !(builtins.elem k declaredKeys)) valuedKeys;
           _declaredCheck =
             if undeclared == [ ] then

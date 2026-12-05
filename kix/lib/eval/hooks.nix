@@ -52,7 +52,7 @@ rec {
   # packages declare the annotation domains they manage (for example,
   # `reflector.v1.k8s.emberstack.com`), and an import declares the domains
   # something in the environment reads (a flavour's `eks.amazonaws.com`).
-  # The scorecard's `architecture.annotationDomainOwnership` rule checks
+  # The scorecard's `architecture.annotationOwnerIsDependency` rule checks
   # consumers against this index. Because annotation domains are upstream
   # operator identifiers, the declarations themselves form the registry. A
   # managed instance takes precedence over an import, as it does for a role,

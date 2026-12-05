@@ -31,6 +31,7 @@ let
       { self, scope, ... }:
       {
         widgetCrd = scope.mkCRDRef {
+          holdsData = false;
           group = "example.com";
           kind = "Widget";
           plural = "widgets";

@@ -101,7 +101,7 @@ in
 {
   # Check Secret value sources when `cluster.secrets.accept` is configured.
   # Keys marked `plain` are non-credential values and are always allowed.
-  secretSource = {
+  secretSourceAccepted = {
     description = "Secret values come only from the sources the cluster accepts";
     level = "manifest";
     severity = "error";
@@ -427,7 +427,7 @@ in
   # a count, at the rule's severity when a cluster setting removes it
   # (`fixable` in widening.nix) and at info when it is a platform limit, and
   # each policy as an info detail that `kix check -v` lists.
-  networkPolicyWidened = {
+  noWidenedNetworkPolicy = {
     description = "Generated NetworkPolicy objects should allow only the intended traffic";
     level = "cluster";
     severity = "warning";

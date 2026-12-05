@@ -218,15 +218,15 @@ in
     || throw "two instances: ${show (map (m: m.metadata.name) (ofKind "Service" ms))}";
 
   # The governing Service selects pods no Kix workload renders; its
-  # operand-of annotation keeps the selectorCoherence rule quiet.
+  # operand-of annotation keeps the serviceSelectorFromWorkload rule quiet.
   monitoring-stack-operand-service-not-flagged =
     let
       cluster = clusterWith { instances = server { } // one "alertmanager" { }; };
-      findings = builtins.filter (f: lib.hasSuffix "selectorCoherence" (f.rule or "")) (
+      findings = builtins.filter (f: lib.hasSuffix "serviceSelectorFromWorkload" (f.rule or "")) (
         (cluster.scorecardReport or { findings = [ ]; }).findings
       );
     in
-    findings == [ ] || throw "selectorCoherence findings: ${show findings}";
+    findings == [ ] || throw "serviceSelectorFromWorkload findings: ${show findings}";
 
   # extraSpec reaches the resource; the paths the package sets are refused.
   monitoring-stack-prometheus-extra-spec =

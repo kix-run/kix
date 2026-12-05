@@ -141,7 +141,7 @@ apiVersion: kix.run/v1alpha1
 kind: Activation
 metadata:
   annotations:
-    kix.run/built-via: /nix/store/dimg8ccj1rznm9xclh3g2nicx21krjni-kix-activation-test-cli-fixture.json
+    kix.run/built-via: /nix/store/4apn9mdznndpb0w7mi6ayyja1371g2fa-kix-activation-test-cli-fixture.json
     kix.run/depends-on: 9byxj45p7jsrl920fdwpycfbxlq53kzq,z0ylnm92mivbskmi98kd3byr0if48rn5
     kix.run/identity-hash: phqz5fwmyhfsd9fbpc4zmvflkqx7i08b
     kix.run/package: _cluster

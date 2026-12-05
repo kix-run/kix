@@ -134,6 +134,58 @@ rec {
     "SecretStore"
   ];
 
+  # Whether deleting an object of each kind loses data. Every vendored kind
+  # has an entry, so a kind a new release adds fails the build until it
+  # gets one.
+  holdsDataOf =
+    let
+      # The controller deletes the Secret it made with its ExternalSecret
+      # (`creationPolicy` Owner, the default). When a generator such as
+      # Password made the value, that Secret is the only copy. A value read
+      # from a store stays in the provider.
+      generated =
+        spec:
+        (spec.target.creationPolicy or "Owner") == "Owner"
+        && builtins.any (entry: entry ? sourceRef.generatorRef) (
+          (spec.dataFrom or [ ]) ++ (spec.data or [ ])
+        );
+      # A push with `deletionPolicy = "Delete"` removes what it pushed from
+      # the provider. The default, `None`, leaves it there.
+      pushed = spec: (spec.deletionPolicy or "None") == "Delete";
+      # A generator kind describes how to make a value and keeps none.
+      generator = false;
+    in
+    {
+      ExternalSecret = cr: generated (cr.spec or { });
+      ClusterExternalSecret = cr: generated (cr.spec.externalSecretSpec or { });
+      PushSecret = cr: pushed (cr.spec or { });
+      ClusterPushSecret = cr: pushed (cr.spec.pushSecretSpec or { });
+      # A store names a provider and how to log in to it.
+      SecretStore = false;
+      ClusterSecretStore = false;
+      # The controller writes a GeneratorState to revoke a generated
+      # credential later. The credential is in the provider.
+      GeneratorState = false;
+      ACRAccessToken = generator;
+      BeyondtrustWorkloadCredentialsDynamicSecret = generator;
+      CloudsmithAccessToken = generator;
+      ClusterGenerator = generator;
+      ECRAuthorizationToken = generator;
+      Fake = generator;
+      GCRAccessToken = generator;
+      GithubAccessToken = generator;
+      GitlabDeployToken = generator;
+      Grafana = generator;
+      MFA = generator;
+      Password = generator;
+      QuayAccessToken = generator;
+      SSHKey = generator;
+      STSSessionToken = generator;
+      UUID = generator;
+      VaultDynamicSecret = generator;
+      Webhook = generator;
+    };
+
   # Kinds the builders cover, and the kind the controller writes itself.
   unexposedKinds = [
     "ClusterSecretStore"

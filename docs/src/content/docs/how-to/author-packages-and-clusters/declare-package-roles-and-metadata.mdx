@@ -25,8 +25,9 @@ Use these fields to describe the package:
   `ephemeral`. Kix records the value as `spec.lifecycle` on the instance's
   `PackageInstance` and `spec.slot.lifecycle` on its
   [`PackageInstanceRevision`](/docs/reference/annotations-crds-and-receipts/#packageinstancerevision).
-  Only `"stateful"` changes evaluation and deployment behavior: custom
-  resources in a `"stateful"` package must declare `holdsData`, and replacing a
+  Only `"stateful"` changes evaluation and deployment behavior: every custom
+  resource in a `"stateful"` package must be built with `scope.mkCR` from a
+  CRD declaration that sets `holdsData`, and replacing a
   data-holding resource in a `"stateful"` package triggers the deployment
   migration gate. Other values are descriptive only.
 - `scope` says which namespaces may use the package. A package argument is

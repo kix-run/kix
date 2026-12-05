@@ -352,7 +352,7 @@ conflictsWith = [
 
 Setting `meta.podSecurity` to `"restricted"`, `"baseline"`, or `"privileged"` applies the corresponding `pod-security.kubernetes.io/enforce` label to the generated `Namespace` resource. When multiple instances share a namespace, the least restrictive level wins (`privileged` > `baseline` > `restricted`).
 
-`meta.unsafe` acknowledges intentional security or isolation trade-offs so the scorecard records them as reviewed grants (`architecture.unsafeGrants`) rather than unexpected violations:
+`meta.unsafe` acknowledges intentional security or isolation trade-offs so the scorecard records them as reviewed grants (`architecture.noUnsafeGrants`) rather than unexpected violations:
 
 | `meta.unsafe` token | What it permits |
 | --- | --- |

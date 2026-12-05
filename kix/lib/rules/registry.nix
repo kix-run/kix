@@ -124,6 +124,17 @@ rec {
     "reliability.hasResourceLimits" = "reliability.boundedResources";
     "reliability.hasResourceRequests" = "reliability.boundedResources";
     "dependencies.optionalInOtherNamespace" = "library.optionalDependencyInOtherNamespace";
+    "reliability.gracefulShutdown" = "reliability.hasTerminationGracePeriod";
+    "governance.labelStandards" = "governance.hasStandardLabels";
+    "security.secretSource" = "security.secretSourceAccepted";
+    "security.networkPolicyWidened" = "security.noWidenedNetworkPolicy";
+    "architecture.selectorCoherence" = "architecture.serviceSelectorFromWorkload";
+    "architecture.fqdnWithoutContext" = "architecture.noLiteralServiceFqdn";
+    "architecture.clusterDomainLiteral" = "architecture.noClusterDomainLiteral";
+    "architecture.annotationDomainOwnership" = "architecture.annotationOwnerIsDependency";
+    "architecture.unsafeGrants" = "architecture.noUnsafeGrants";
+    "architecture.untrackedReferences" = "architecture.noUntrackedReferences";
+    "architecture.externalMonitorTargets" = "architecture.noExternalMonitorTargets";
   };
 
   # Return the name in `known` closest to `name`, or null when none is close

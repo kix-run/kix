@@ -360,7 +360,7 @@ let
   };
   domainFindings =
     cluster:
-    builtins.filter (f: lib.hasSuffix "annotationDomainOwnership" (f.rule or "")) (
+    builtins.filter (f: lib.hasSuffix "annotationOwnerIsDependency" (f.rule or "")) (
       (cluster.scorecardReport or { findings = [ ]; }).findings
     );
 

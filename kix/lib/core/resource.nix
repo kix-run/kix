@@ -311,7 +311,8 @@ rec {
       usesAtLeast ? null,
       # Set only by the typed CRD builders (`cr` and `mkCR`), not by packages:
       # `{ declaredBy; holdsData; controllers; }`, the declaration the kind
-      # comes from, its `holdsData` (a boolean or null), and the workloads
+      # comes from, its `holdsData` (a boolean, a function of the manifest, or
+      # null), and the workloads
       # that handle it. `holdsData` is written as `kix.run/holds-data` (see
       # `holdsDataOf`), and each controller as a `controller:` entry of
       # `kix.run/depends-on`.
@@ -323,14 +324,29 @@ rec {
       ownership ? { },
     }:
     let
-      holdsData = if _crd == null then null else _crd.holdsData;
+      kindHoldsData = if _crd == null then null else _crd.holdsData;
+      # A kind may answer per object, with a function of the manifest.
+      holdsData =
+        if !builtins.isFunction kindHoldsData then
+          kindHoldsData
+        else
+          let
+            answer = kindHoldsData rawManifest;
+          in
+          if builtins.isBool answer then
+            answer
+          else
+            fail {
+              message = "${kind} '${name}': the holdsData function on ${_crd.declaredBy} returned ${builtins.toJSON answer} instead of true or false, so Kix rejected this resource.";
+              fix = "Change the holdsData function to return true when deleting the resource loses data, or false when it does not.";
+            };
       cede = ownership.cede or [ ];
       _ownershipCheck =
         if builtins.attrNames ownership != (if ownership == { } then [ ] else [ "cede" ]) then
           fail "k8s-resource '${kind}/${name}': ownership takes only `cede`, got ${builtins.toJSON (builtins.attrNames ownership)}"
         else if !(builtins.isList cede) || !(builtins.all builtins.isString cede) then
           fail "k8s-resource '${kind}/${name}': ownership.cede must be a list of field paths, e.g. [ \"spec.versions\" ]"
-        else if holdsData != null && !(facts.isForeignGroup apiVersion) then
+        else if kindHoldsData != null && !(facts.isForeignGroup apiVersion) then
           fail {
             message = "k8s-resource '${kind}/${name}': ${_crd.declaredBy} declares holdsData for ${apiVersion}, a group whose kinds Kix treats as built-in. Kix decides whether those hold data from their shape.";
             fix = "Remove holdsData from that declaration.";
@@ -1138,6 +1154,47 @@ rec {
         fix = "Rename or remove the unknown argument(s). Accepted arguments: ${list accepted}.";
       };
 
+  # Return `holdsData` for the kind `group`/`kind`, and stop the build when
+  # it is neither a boolean nor a function from a custom resource's manifest
+  # to a boolean. A kind in a group Kix treats as built-in takes no
+  # `holdsData`, because Kix decides from each object's shape. With
+  # `required`, any other kind must set it. `scope.mkCRD` and `scope.mkCRDRef`
+  # require it when the kind is declared, so a missing answer fails even when
+  # no custom resource of the kind is built.
+  validateHoldsData =
+    {
+      fail,
+      declaredBy,
+      group,
+      kind,
+      required,
+    }:
+    holdsData:
+    let
+      isCustom = facts.isForeignGroup "${group}/v1";
+    in
+    if holdsData == null then
+      if required && isCustom then
+        fail {
+          id = "K0951";
+          message = "${declaredBy} does not set holdsData for ${group}/${kind}, so Kix rejected this CRD declaration. Kix uses holdsData to flag resources that store data before deleting or replacing them.";
+          fix = "Add holdsData = true when deleting a ${kind} loses data stored nowhere else, such as a database, volume, storage pool, or message queue. Add holdsData = false when it does not, such as monitoring rules, certificates, policies, routes, or configuration. If the answer depends on the resource spec, set holdsData to a function (cr: ...) that returns true or false.";
+        }
+      else
+        null
+    else if !builtins.isBool holdsData && !builtins.isFunction holdsData then
+      fail {
+        message = "${declaredBy}: holdsData for ${group}/${kind} must be true, false, or a function, got ${builtins.toJSON holdsData}. Kix rejected this CRD declaration.";
+        fix = "Set holdsData to true when deleting a ${kind} loses data (such as a database or storage pool), or false when it does not. If the answer depends on the resource spec, set holdsData to a function (cr: ...) that returns true or false.";
+      }
+    else if !isCustom then
+      fail {
+        message = "${declaredBy}: holdsData is not accepted for ${group}/${kind}, so Kix rejected this declaration. Kix treats ${group} as a built-in API group and determines automatically whether its resources hold data.";
+        fix = "Remove holdsData from this declaration.";
+      }
+    else
+      holdsData;
+
   # Return `controller` as a list of workloads, and stop the build when it is
   # anything other than null, a workload, or a list of workloads. A workload
   # is a Deployment, StatefulSet, or DaemonSet, or an import marker for one
@@ -1217,8 +1274,10 @@ rec {
       usesAtLeast ? null,
       # Whether each CR of the kind holds data that removing it can lose:
       # true for a database or storage pool, false for monitoring, policy,
-      # or configuration. Written on each CR as `kix.run/holds-data`. A
-      # stateful package's custom resources must have it.
+      # or configuration. A function `cr: bool` answers per object, for a
+      # kind whose spec decides it. Written on each CR as
+      # `kix.run/holds-data`. A stateful package's custom resources must
+      # have it.
       holdsData ? null,
       # Readiness check stamped as `kix.run/readiness` on each CR (`{ path; equals; }`,
       # `{ path; notEquals; }`, or `{ condition = { type; status; }; }`) for
@@ -1233,21 +1292,15 @@ rec {
 
       _validatedReadiness = validateReadiness fail "mkCRDBuilders" "${group}/${kind}" readiness;
 
-      _validatedHoldsData =
-        if holdsData == null then
-          null
-        else if !builtins.isBool holdsData then
-          fail {
-            message = "${declaredBy}: holdsData for ${group}/${kind} is ${builtins.toJSON holdsData}.";
-            fix = "Set it to true when a ${kind} keeps data that deleting it loses, such as a database or a storage pool, and to false otherwise.";
-          }
-        else if !(facts.isForeignGroup "${group}/${version}") then
-          fail {
-            message = "${declaredBy}: holdsData is not accepted for ${group}/${kind}. Kix treats the kinds of ${group} as built-in and decides whether they hold data from their shape.";
-            fix = "Remove holdsData.";
-          }
-        else
-          holdsData;
+      _validatedHoldsData = validateHoldsData {
+        inherit
+          fail
+          declaredBy
+          group
+          kind
+          ;
+        required = false;
+      } holdsData;
 
       _validatedCrRequires = validateCrRequires fail declaredBy "${group}/${kind}" crRequires;
 
@@ -1480,10 +1533,18 @@ rec {
         declares = "${group}/${kind}";
         accepted = mkCRDRefArguments;
       };
+      _validatedHoldsData = validateHoldsData {
+        fail = failHere;
+        declaredBy = declaration;
+        inherit group kind;
+        required = true;
+      } holdsData;
       _validated = builtins.seq _validatedArguments (
-        builtins.seq _validatedServed (
-          builtins.seq _validatedScope (
-            builtins.seq _validatedCrRequires (builtins.seq _validatedControllers _validatedReadiness)
+        builtins.seq _validatedHoldsData (
+          builtins.seq _validatedServed (
+            builtins.seq _validatedScope (
+              builtins.seq _validatedCrRequires (builtins.seq _validatedControllers _validatedReadiness)
+            )
           )
         )
       );
@@ -1508,7 +1569,8 @@ rec {
         crdOrRef = marker;
         factBehavior = _validatedBehavior;
         readiness = _validatedReadiness;
-        inherit usesAtLeast holdsData;
+        inherit usesAtLeast;
+        holdsData = _validatedHoldsData;
         crRequires = _validatedCrRequires;
         controllers = _validatedControllers;
         version = _validatedVersion;

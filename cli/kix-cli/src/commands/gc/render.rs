@@ -10,6 +10,7 @@ use crate::exit::{Exit, Stopped};
 use crate::output;
 use kix::cluster::activation::{Record, RetentionPolicy, RetireReason};
 use kix::cluster::inventory::HeldObject;
+use kix::cluster::migrate::DataHeld;
 use kix::manifest::types::{ResourceId, to_manifest_value};
 
 use super::plan::{GarbageEntry, RecordRetirement};
@@ -151,7 +152,7 @@ pub(super) fn print_garbage_plan(garbage: &[GarbageEntry], compared: &str) {
                     kind,
                     entry.id.name,
                     output::dim(&hash_short),
-                    crate::plan::holds_data_note(entry.holds_data),
+                    crate::plan::holds_data_note(entry.data_held),
                 );
 
                 let reason_line = format!("reason: {}", entry.reason.label(compared));
@@ -177,7 +178,7 @@ pub(super) fn print_garbage_plan(garbage: &[GarbageEntry], compared: &str) {
 /// deletes, sorted, each marked when it is in `holding_data`.
 pub(super) fn soft_delete_list(
     listed: &[&ResourceId],
-    holding_data: &std::collections::HashSet<ResourceId>,
+    holding_data: &std::collections::HashMap<ResourceId, DataHeld>,
 ) -> String {
     let mut listed = listed.to_vec();
     listed.sort();
@@ -186,7 +187,7 @@ pub(super) fn soft_delete_list(
         out.push_str(&format!(
             "  {} {rid}{}\n",
             output::red("-"),
-            crate::plan::holds_data_note(holding_data.contains(rid))
+            crate::plan::holds_data_note(holding_data.get(rid).copied().unwrap_or(DataHeld::No))
         ));
     }
     out

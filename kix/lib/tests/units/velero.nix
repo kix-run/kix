@@ -130,7 +130,7 @@ let
           inherit maxSeverity;
           rules = {
             security = { inherit (rules.security) noClusterAdmin; };
-            architecture = { inherit (rules.architecture) unsafeGrants; };
+            architecture = { inherit (rules.architecture) noUnsafeGrants; };
           };
         };
         instances.backup.backup.package = mkAdminPackage { inherit unsafe; };
@@ -275,12 +275,12 @@ in
     || throw "noClusterAdmin without the grant: ${builtins.toJSON found}";
 
   # With the grant, every finding of the rule is accepted by the grant, the
-  # cluster builds, and the grant is listed by architecture.unsafeGrants.
+  # cluster builds, and the grant is listed by architecture.noUnsafeGrants.
   velero-no-cluster-admin-with-grant =
     let
       cluster = mkAdminCluster "error" [ "cluster-admin" ];
       found = builtins.filter (f: f.rule == "security.noClusterAdmin") cluster.scorecardReport.accepted;
-      audit = findingsOf "architecture.unsafeGrants" cluster;
+      audit = findingsOf "architecture.noUnsafeGrants" cluster;
     in
     (
       builtins.length found == 2

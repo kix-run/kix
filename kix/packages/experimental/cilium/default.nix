@@ -137,7 +137,7 @@ in
     # network with a privileged mount. Declared here rather than
     # downgraded per namespace in every cluster that installs cilium:
     # the grant is scoped to this package and listed by
-    # `architecture.unsafeGrants` in every build. `meta` is static, so the
+    # `architecture.noUnsafeGrants` in every build. `meta` is static, so the
     # grant is listed in every delivery, although only the chart delivery
     # renders pods.
     unsafe = [
