@@ -3,6 +3,13 @@
     "PackageRow": {
       "description": "One package of `kix list packages`.",
       "properties": {
+        "active": {
+          "description": "With a cluster: whether the instance is active. An optional instance\nthat no active instance requires or names in `deps` is `false` and\ndeploys nothing.\nAn inactive import that provides the `dns` role still tells the\ngenerated network policies where pods send DNS queries. Absent for an\navailable package and without a cluster.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "isImport": {
           "description": "With a cluster: whether the instance is an import. Absent without a\ncluster.",
           "type": [
@@ -32,7 +39,7 @@
           ]
         },
         "status": {
-          "description": "With a cluster: `installed [<namespace>]`, `installed (auto)\n[<namespace>]`, `import [<namespace>]`, or `available`. Absent\nwithout a cluster.",
+          "description": "With a cluster: `installed [<namespace>]`, `installed (auto)\n[<namespace>]`, `import [<namespace>]`, `inactive (optional)\n[<namespace>]`, or `available`. Absent without a cluster.",
           "type": [
             "string",
             "null"

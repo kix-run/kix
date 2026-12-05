@@ -5,8 +5,9 @@
 pub mod images;
 pub mod resources;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
+use kix::eval::{InstanceInfo, PackageInfo};
 use miette::{IntoDiagnostic, Result};
 
 use crate::cli::{ListArgs, ListCommand};
@@ -104,14 +105,22 @@ pub(crate) struct PackageRow {
     /// project's own package, an inline package, or an import.
     package: Option<String>,
     /// With a cluster: `installed [<namespace>]`, `installed (auto)
-    /// [<namespace>]`, `import [<namespace>]`, or `available`. Absent
-    /// without a cluster.
+    /// [<namespace>]`, `import [<namespace>]`, `inactive (optional)
+    /// [<namespace>]`, or `available`. Absent without a cluster.
     #[serde(skip_serializing_if = "Option::is_none")]
     status: Option<String>,
     /// With a cluster: whether the instance is an import. Absent without a
     /// cluster.
     #[serde(rename = "isImport", skip_serializing_if = "Option::is_none")]
     is_import: Option<bool>,
+    /// With a cluster: whether the instance is active. An optional instance
+    /// that no active instance requires or names in `deps` is `false` and
+    /// deploys nothing.
+    /// An inactive import that provides the `dns` role still tells the
+    /// generated network policies where pods send DNS queries. Absent for an
+    /// available package and without a cluster.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    active: Option<bool>,
 }
 
 /// The packages of the project or of one cluster. JSON and YAML print the
@@ -196,7 +205,9 @@ fn run_packages(cluster: Option<&str>, ctx: &mut CommandContext) -> Result<()> {
 
         for (ns, ns_instances) in &cluster_info.instances {
             for (inst_name, inst_info) in ns_instances {
-                let status = if inst_info.is_import {
+                let status = if !inst_info.active {
+                    format!("inactive (optional) [{ns}]")
+                } else if inst_info.is_import {
                     format!("import [{ns}]")
                 } else if inst_info.auto {
                     format!("installed (auto) [{ns}]")
@@ -214,16 +225,22 @@ fn run_packages(cluster: Option<&str>, ctx: &mut CommandContext) -> Result<()> {
                         package: inst_info.package.clone(),
                         status: Some(status),
                         is_import: Some(inst_info.is_import),
+                        active: Some(inst_info.active),
                     },
                 );
             }
         }
 
-        // An available package that an instance is named after is listed as
-        // that instance.
-        let installed: BTreeSet<String> = rows.keys().map(|(name, _)| name.clone()).collect();
+        let instances: Vec<(&String, &InstanceInfo)> = cluster_info
+            .instances
+            .values()
+            .flat_map(|by_name| by_name.iter())
+            .collect();
         for (name, avail_info) in &cluster_info.available_packages {
-            if installed.contains(name) {
+            if instances
+                .iter()
+                .any(|(inst_name, inst)| runs(inst_name, inst, name, avail_info))
+            {
                 continue;
             }
             rows.insert(
@@ -236,6 +253,7 @@ fn run_packages(cluster: Option<&str>, ctx: &mut CommandContext) -> Result<()> {
                     package: avail_info.package.clone(),
                     status: Some("available".to_string()),
                     is_import: Some(false),
+                    active: None,
                 },
             );
         }
@@ -253,6 +271,7 @@ fn run_packages(cluster: Option<&str>, ctx: &mut CommandContext) -> Result<()> {
                     package: info.package.clone(),
                     status: None,
                     is_import: None,
+                    active: None,
                 },
             );
         }
@@ -269,6 +288,18 @@ fn run_packages(cluster: Option<&str>, ctx: &mut CommandContext) -> Result<()> {
     output::result(&response)
 }
 
+/// Return whether the instance `inst_name` runs the entry `entry` of
+/// `availablePackages`, so the entry is listed as that instance. One of Kix's
+/// own packages is known by its id. A project's own package has no id, and
+/// Kix cannot compare two package functions, so such an entry matches an
+/// instance of the same name.
+fn runs(inst_name: &str, inst: &InstanceInfo, entry: &str, entry_info: &PackageInfo) -> bool {
+    match &entry_info.package {
+        Some(id) => inst.package.as_ref() == Some(id),
+        None => inst_name == entry,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -282,7 +313,58 @@ mod tests {
             package: None,
             status: Some("available".into()),
             is_import: Some(false),
+            active: None,
         }
+    }
+
+    fn instance(package: Option<&str>, auto: bool) -> InstanceInfo {
+        InstanceInfo {
+            version: None,
+            owner: None,
+            package: package.map(str::to_string),
+            auto,
+            active: true,
+            is_import: false,
+        }
+    }
+
+    fn entry(package: Option<&str>) -> PackageInfo {
+        PackageInfo {
+            version: None,
+            owner: None,
+            package: package.map(str::to_string),
+        }
+    }
+
+    /// An entry of Kix's own set is listed as the instance that runs its
+    /// package, whatever the instance is called, and an instance that only
+    /// shares its name does not hide it.
+    #[test]
+    fn an_entry_matches_the_instance_that_runs_its_package() {
+        let valkey = entry(Some("valkey"));
+        assert!(runs(
+            "cache",
+            &instance(Some("valkey"), false),
+            "valkey",
+            &valkey
+        ));
+        assert!(!runs("valkey", &instance(None, false), "valkey", &valkey));
+        assert!(!runs(
+            "valkey",
+            &instance(Some("redis"), true),
+            "valkey",
+            &valkey
+        ));
+    }
+
+    /// A project's own entry has no id, so it matches an instance of its
+    /// name, declared or added by Kix.
+    #[test]
+    fn a_project_entry_matches_an_instance_of_its_name() {
+        let app = entry(None);
+        assert!(runs("app", &instance(None, true), "app", &app));
+        assert!(runs("app", &instance(None, false), "app", &app));
+        assert!(!runs("other", &instance(None, true), "app", &app));
     }
 
     /// An instance row names its namespace in JSON, and an available row

@@ -366,10 +366,11 @@ fn run_direct(args: &RollbackArgs, cluster: &str, ctx: &CommandContext) -> Resul
     if !super::deploy::migration_gate(&p, Command::Rollback, Runner::Cli) {
         return Ok(Exit::Failure);
     }
-    if !output::quiet() {
+    let skips_prompt = args.yes || args.dry_run;
+    if output::shows_prompt_subject(skips_prompt) {
         print_header(cluster, &target);
     }
-    let doc = super::deploy::preview(&mut p, ctx)?;
+    let doc = super::deploy::preview(&mut p, ctx, skips_prompt)?;
     if super::deploy::refused(&doc, Command::Rollback) {
         return Ok(Exit::Failure);
     }
@@ -542,7 +543,7 @@ async fn run_operator_async(
         flags(true, false, args.accept_migrations),
     )
     .await?;
-    if !output::quiet() {
+    if output::shows_prompt_subject(args.yes || args.dry_run) {
         print_header(cluster, &target_name);
         let fate = plan::orphans_fate(planned.checked.flags(), true, cluster);
         plan::print_checked(&planned.checked, &fate, ctx.global.verbose > 0);

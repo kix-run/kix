@@ -211,19 +211,23 @@ fn run_soft(args: &GcArgs, ctx: &mut CommandContext) -> Result<()> {
         .iter()
         .filter(|r| !shared.iter().any(|s| &s.rid == *r))
         .collect();
-    if !listed.is_empty() {
-        crate::say!();
-        crate::say!(
-            "{}",
-            output::bold(&format!(
-                "Objects that left the build in earlier deploys, still on the cluster ({} to delete):",
-                listed.len()
-            ))
-        );
-        crate::say!("{}", soft_delete_list(&listed, &holding_data).trim_end());
+    // The objects and records to delete are what the prompt below asks
+    // about, so they print under `-q` when it asks.
+    if output::shows_prompt_subject(args.yes || args.dry_run) {
+        if !listed.is_empty() {
+            println!();
+            println!(
+                "{}",
+                output::bold(&format!(
+                    "Objects that left the build in earlier deploys, still on the cluster ({} to delete):",
+                    listed.len()
+                ))
+            );
+            println!("{}", soft_delete_list(&listed, &holding_data).trim_end());
+        }
+        print_record_plan(&retirement, &policy);
     }
     if !output::quiet() {
-        print_record_plan(&retirement, &policy);
         print_never_pruned(&kept, KeptFrom::LeftTheBuild);
         print_shared(&shared);
         print_held(&held, &cluster);
@@ -932,11 +936,11 @@ async fn run_hard_async(
     }
     garbage.extend(record_garbage(&retirement.plan));
 
-    if !shared.is_empty() {
-        crate::say!();
-        print_shared(&shared);
-    }
     if !output::quiet() {
+        if !shared.is_empty() {
+            println!();
+            print_shared(&shared);
+        }
         print_held(&held, cluster_name);
     }
 
@@ -988,12 +992,15 @@ async fn run_hard_async(
     let (kept, resource_entries): (Vec<GarbageEntry>, Vec<GarbageEntry>) = resource_entries
         .into_iter()
         .partition(|g| lifecycle::never_pruned(g.id.group_kind()));
-    if !resource_entries.is_empty() {
+    let shows_subject = output::shows_prompt_subject(args.yes || args.dry_run);
+    if shows_subject && !resource_entries.is_empty() {
         print_garbage_plan(&resource_entries, compared);
     }
     if !output::quiet() {
         let kept: Vec<ResourceId> = kept.into_iter().map(|g| g.id).collect();
         print_never_pruned(&kept, KeptFrom::FullScan);
+    }
+    if shows_subject {
         print_record_plan(&retirement, &policy);
     }
     if resource_entries.is_empty() && record_entries.is_empty() {
@@ -1151,7 +1158,9 @@ async fn run_operator(args: &GcArgs, cluster: &str, ctx: &CommandContext) -> Res
         return Ok(());
     }
 
-    print_record_plan(&retirement, &policy);
+    if output::shows_prompt_subject(args.yes || args.dry_run) {
+        print_record_plan(&retirement, &policy);
+    }
     crate::say!(
         "  {}",
         output::dim(

@@ -72,14 +72,29 @@ install, with a `STATUS` column:
 | `installed [<namespace>]` | An instance declared in the cluster |
 | `installed (auto) [<namespace>]` | An instance added by auto-instantiation |
 | `import [<namespace>]` | An instance that stands for resources Kix does not manage |
-| `available` | A package the cluster can use but has not instantiated |
+| `inactive (optional) [<namespace>]` | An unused `optional = true` instance |
+| `available` | A package in `availablePackages` that no instance in the cluster uses |
+
+An `optional = true` instance shows `inactive (optional)` when no deployed
+instance requires it or references it in `deps`. Kix deploys nothing for it. If
+the cluster has no active DNS provider, an inactive DNS import (such as a
+cluster flavor's `platform-dns`) still tells generated network policies where
+pods send DNS queries.
+
+To decide whether a package in `availablePackages` is already in use, Kix
+checks package IDs for built-in Kix packages. An instance running
+`packages.valkey` under any name hides `valkey` from `available`, while an
+instance named `valkey` that runs another package does not. Custom packages
+have no package ID, so Kix hides a custom entry when any instance has the same
+name.
 
 Rows are sorted by name, then by namespace. Each cluster instance gets its own
 row, so two instances with the same name in different namespaces appear
 separately. An `OWNER` column appears when any package declares an owner; the
 rest show `-`. JSON entries have `name`, `version`, `owner`, and `package`,
-plus `status` and `isImport` with a cluster. With a cluster, installed and
-imported instances also include `namespace` (`available` packages omit it). For
+plus `status` and `isImport` with a cluster. Cluster instances also include
+`namespace` and `active` (`false` for `inactive (optional)` instances, `true`
+otherwise); `available` packages omit both. For
 built-in Kix packages,
 `package` is the package ID used in release notes, such as `harbor` or
 `experimental/coredns`. For custom packages and imports, `package` is `null`.
