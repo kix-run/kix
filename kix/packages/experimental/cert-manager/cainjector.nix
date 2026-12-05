@@ -172,6 +172,13 @@ in
       inherit labels;
       # cainjector watches Certificates, so it starts after the definitions.
       requires = builtins.attrValues self.crds;
+      accept = [
+        {
+          rule = "reliability.hasProbes";
+          container = "cert-manager-cainjector";
+          reason = "cainjector v1.21.3 serves metrics only and has no health endpoint.";
+        }
+      ];
       spec = {
         # Leader-elected: one replica serves; from `node` up a standby keeps
         # injecting when a node is lost.
