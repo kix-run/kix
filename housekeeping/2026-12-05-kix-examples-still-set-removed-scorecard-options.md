@@ -1,3 +1,0 @@
-# 2026-12-05 · `kix-examples` · Two example files set the scorecard options that `[K1113]` now refuses.
-
-`tutorials/19-scorecards/scorecard.nix` sets `ruleOverrides.byRule."reliability.hasProbes".severity = "error"` and `how-to/homelab/base.nix` sets `maxSeverity = "error"` (at the commit `docs/flake.lock` pins). Both clusters fail to build with this library, so the docs build that follows `kix` fails on them. The tutorial page and its README describe the old options too. The tutorial page in this repository already describes `levels` and `maxDefaultLevel`, so its snippet and its text disagree until the examples change.
