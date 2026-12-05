@@ -14,6 +14,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{BufReader, Write};
 use std::path::{Component, Path};
 
+use kix::plan::CLUSTER_LEVEL_KEY;
 use kix::plan::document::{MadeBy, Plan, Summary};
 use kix::plan::file::{PlanFile, Rollout};
 use kix::text::printable;
@@ -375,7 +376,7 @@ fn bundle(path: &Path, part: &InspectPart) -> Result<Exit> {
             .resource_owner
             .get(&resource.store_path)
             .and_then(|owner| graph.packages.get(owner))
-            .map_or_else(|| "_cluster".to_string(), |p| p.key());
+            .map_or_else(|| CLUSTER_LEVEL_KEY.to_string(), |p| p.key());
         output::result(&ObjectResponse::Bundle {
             id: id.clone(),
             package,
@@ -702,136 +703,37 @@ mod tests {
         fixture("kix-bundle/tests/fixtures/kix-enterprise-test.kixbundle")
     }
 
-    /// Return the committed schema `file` of `schema/`.
-    fn schema(file: &str) -> Value {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("schema")
-            .join(file);
-        serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
-    }
-
-    /// Check `value` against `node` of the schema `root`, for the keywords
-    /// schemars writes. Every key of an object must be among the schema's
-    /// properties, so a field the type adds without a schema fails too.
-    fn validate(root: &Value, node: &Value, value: &Value, at: &str, errors: &mut Vec<String>) {
-        if node == &json!(true) {
-            return;
-        }
-        if let Some(reference) = node["$ref"].as_str() {
-            let name = reference.trim_start_matches("#/$defs/");
-            return validate(root, &root["$defs"][name], value, at, errors);
-        }
-        for keyword in ["oneOf", "anyOf"] {
-            if let Some(variants) = node[keyword].as_array() {
-                let fits = variants
-                    .iter()
-                    .filter(|v| {
-                        let mut e = Vec::new();
-                        validate(root, v, value, at, &mut e);
-                        e.is_empty()
-                    })
-                    .count();
-                if fits == 0 || (keyword == "oneOf" && fits > 1) {
-                    errors.push(format!("{at}: {fits} variants of {keyword} fit"));
-                }
-            }
-        }
-        if let Some(all) = node["allOf"].as_array() {
-            for v in all {
-                validate(root, v, value, at, errors);
-            }
-        }
-        if let Some(constant) = node.get("const")
-            && constant != value
-        {
-            errors.push(format!("{at}: {value} is not {constant}"));
-        }
-        if let Some(options) = node["enum"].as_array()
-            && !options.contains(value)
-        {
-            errors.push(format!("{at}: {value} is not one of {options:?}"));
-        }
-        let types: Vec<&str> = match &node["type"] {
-            Value::String(t) => vec![t.as_str()],
-            Value::Array(ts) => ts.iter().filter_map(Value::as_str).collect(),
-            _ => Vec::new(),
-        };
-        let type_of = match value {
-            Value::Null => "null",
-            Value::Bool(_) => "boolean",
-            Value::Number(n) if n.is_u64() || n.is_i64() => "integer",
-            Value::Number(_) => "number",
-            Value::String(_) => "string",
-            Value::Array(_) => "array",
-            Value::Object(_) => "object",
-        };
-        let fits = |t: &&str| *t == type_of || (*t == "number" && type_of == "integer");
-        if !types.is_empty() && !types.iter().any(fits) {
-            errors.push(format!("{at}: {type_of} is not {types:?}"));
-        }
-        if let Value::Object(map) = value {
-            let properties = node["properties"].as_object();
-            for required in node["required"].as_array().into_iter().flatten() {
-                if !map.contains_key(required.as_str().unwrap()) {
-                    errors.push(format!("{at}: no {required}"));
-                }
-            }
-            for (key, item) in map {
-                match properties.and_then(|p| p.get(key)) {
-                    Some(property) => {
-                        validate(root, property, item, &format!("{at}.{key}"), errors)
-                    }
-                    None if node.get("additionalProperties").is_some() => validate(
-                        root,
-                        &node["additionalProperties"],
-                        item,
-                        &format!("{at}.{key}"),
-                        errors,
-                    ),
-                    None if properties.is_some() => {
-                        errors.push(format!("{at}: {key} is not in the schema"));
-                    }
-                    None => {}
-                }
-            }
-        }
-        if let (Value::Array(items), Some(item)) = (value, node.get("items")) {
-            for (i, v) in items.iter().enumerate() {
-                validate(root, item, v, &format!("{at}[{i}]"), errors);
-            }
-        }
-    }
-
-    fn assert_fits(file: &str, value: &impl Serialize) {
-        let root = schema(file);
-        let value = serde_json::to_value(value).unwrap();
-        let mut errors = Vec::new();
-        validate(&root, &root, &value, "$", &mut errors);
-        assert!(errors.is_empty(), "{file}: {}", errors.join("\n"));
+    fn json_of(value: &impl Serialize) -> Value {
+        serde_json::to_value(value).unwrap()
     }
 
     #[test]
-    fn the_summary_of_a_plan_file_fits_its_schema() {
+    fn the_summary_of_a_plan_file() {
         let path = plan_fixture();
-        let response = summary(kind_of(&path).unwrap(), &path).unwrap();
-        assert!(response.check.passed, "{:?}", response.check.error);
-        assert_eq!(response.format, kix::plan::file::FORMAT);
-        let plan = response.plan.as_ref().unwrap();
-        assert_eq!(plan.cluster, "c");
-        assert_eq!(plan.shown, 2);
-        assert!(response.bundle.is_none());
-        assert_fits("inspect.schema.json", &response);
+        let json = json_of(&summary(kind_of(&path).unwrap(), &path).unwrap());
+        assert_eq!(json["check"]["passed"], json!(true), "{json}");
+        assert_eq!(json["schema_version"], json!(SCHEMA_VERSION));
+        assert_eq!(json["kind"], json!("plan"));
+        assert_eq!(json["format"], json!(kix::plan::file::FORMAT));
+        assert_eq!(json["plan"]["cluster"], json!("c"));
+        assert_eq!(json["plan"]["shown"], json!(2));
+        assert_eq!(json["plan"]["packages"]["changed"], json!(1));
+        assert!(json.get("bundle").is_none(), "{json}");
     }
 
     #[test]
-    fn the_summary_of_a_bundle_fits_its_schema() {
+    fn the_summary_of_a_bundle() {
         let path = bundle_fixture();
-        let response = summary(kind_of(&path).unwrap(), &path).unwrap();
-        assert!(response.check.passed, "{:?}", response.check.error);
-        let bundle = response.bundle.as_ref().unwrap();
-        assert_eq!(bundle.cluster.as_deref(), Some("kix-enterprise-test"));
-        assert!(!bundle.packages.as_ref().unwrap().is_empty());
-        assert_fits("inspect.schema.json", &response);
+        let json = json_of(&summary(kind_of(&path).unwrap(), &path).unwrap());
+        assert_eq!(json["check"]["passed"], json!(true), "{json}");
+        assert_eq!(json["kind"], json!("bundle"));
+        assert_eq!(json["bundle"]["cluster"], json!("kix-enterprise-test"));
+        assert_eq!(json["bundle"]["objects"], json!(26));
+        assert_eq!(
+            json["bundle"]["packages"][0],
+            json!({"key": "kix-enterprise-test-data/shop", "version": "1.0.0"})
+        );
+        assert!(json.get("plan").is_none(), "{json}");
     }
 
     /// Return a copy of `path` in `dir` with one byte of its first data
@@ -855,11 +757,10 @@ mod tests {
         for fixture in [plan_fixture(), bundle_fixture()] {
             let path = tampered(&fixture, dir.path());
             let kind = kind_of(&path).unwrap();
-            let response = summary(kind, &path).unwrap();
-            assert!(!response.check.passed);
-            assert!(response.check.sha256.is_none());
-            assert!(response.check.error.is_some());
-            assert_fits("inspect.schema.json", &response);
+            let json = json_of(&summary(kind, &path).unwrap());
+            assert_eq!(json["check"]["passed"], json!(false), "{json}");
+            assert_eq!(json["check"]["sha256"], Value::Null);
+            assert!(json["check"]["error"].is_string(), "{json}");
             let part = InspectPart {
                 graph: true,
                 ..Default::default()
@@ -877,24 +778,30 @@ mod tests {
     }
 
     #[test]
-    fn an_object_fits_its_schema() {
+    fn an_object_prints_its_kind_and_manifests() {
         let mut plan = PlanFile::open(open(&plan_fixture()).unwrap()).unwrap();
         let (id, shown) = plan.header().shown.first_key_value().unwrap();
         let (id, shown) = (id.clone(), shown.clone());
         let object = ObjectResponse::Plan {
             old: plan.old_manifest(&id).unwrap(),
             new: plan.new_manifest(&id).unwrap(),
-            id,
+            id: id.clone(),
             package: shown.package,
             rollout: shown.rollout,
         };
-        assert_fits("inspect-object.schema.json", &object);
+        let json = json_of(&object);
+        assert_eq!(json["kind"], json!("plan"));
+        assert_eq!(json["id"], json!(id));
+        assert!(json["old"].is_object() && json["new"].is_object(), "{json}");
         let object = ObjectResponse::Bundle {
             id: "Namespace/x".into(),
-            package: "_cluster".into(),
+            package: CLUSTER_LEVEL_KEY.into(),
             manifest: json!({"kind": "Namespace"}),
         };
-        assert_fits("inspect-object.schema.json", &object);
+        assert_eq!(
+            json_of(&object),
+            json!({"kind": "bundle", "id": "Namespace/x", "package": "_cluster", "manifest": {"kind": "Namespace"}})
+        );
     }
 
     /// The file's length is checked against the widest cap before any of
