@@ -818,6 +818,14 @@ deploy is the slowest and most informative step.
    missing grant, a runtime OOM-killed by its own `nofile` sizing. Fix real
    bugs in the package.
 
+   When the behaviour under test depends on k3s, such as ServiceLB or a
+   component k3s bundles, deploy on k3s as well. Add
+   `clusters/test-<key>.k3s.json` and run `scripts/k3s-for-test.sh <key>`.
+   It works like `kind-for-test.sh`, creates the cluster in Docker with k3d,
+   and its header lists the fields (`k3sArgs` holds the k3s server flags).
+   `clusters/test-k3s-cilium.nix` shows the Cilium values that k3s in
+   Docker needs, and `scripts/k3s-cilium.sh` is a full example.
+
    While the deploy waits out a CrashLoopBackOff, read the failing
    container's logs (`kubectl logs <pod> -c <init container> --previous`)
    instead of waiting for the verdict. A change only to a dependency (a
