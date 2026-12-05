@@ -16,7 +16,7 @@ use serde_json::Value;
 use tokio::sync::RwLock;
 
 use crate::legacy_domain::LegacyDomainError;
-use crate::manifest::kinds::{self, GroupKind};
+use crate::manifest::fixed::Owned;
 use crate::manifest::types::ResourceId;
 
 use super::super::activation::{OpenedRecords, Records};
@@ -30,7 +30,7 @@ use super::super::prune_guard::{PruneGuard, Pruned};
 use super::super::readiness::{self, Deletion, ImportTarget, ReadinessError, ReadinessResult};
 use super::super::revision::{AppliedKey, RevisionObject};
 use super::{
-    DeleteError, Migrations, NotDiscovered, OnStatus, ReadError, RecreateError, ResourceIo,
+    DeleteError, Migrations, NotDiscovered, OnStatus, ReadError, ReplaceError, ResourceIo,
 };
 
 /// Shared discovery cache of every kind the cluster serves, refreshed after
@@ -48,14 +48,16 @@ type DiscoveryCache = Arc<RwLock<Vec<(ApiResource, Scope)>>>;
 /// readiness timeout.
 const EXPECTS_TIMEOUT: Duration = Duration::from_secs(180);
 
-/// Return the kind-aware propagation policy for in-place recreate. Jobs use
-/// `Foreground` so old pods are gone before re-applying, StatefulSets use
-/// `Orphan` so PVCs are retained, and all other kinds use `Background`.
-fn delete_propagation_for(kind: GroupKind<'_>) -> kube::api::PropagationPolicy {
-    match kind {
-        kinds::JOB => kube::api::PropagationPolicy::Foreground,
-        kinds::STATEFUL_SET => kube::api::PropagationPolicy::Orphan,
-        _ => kube::api::PropagationPolicy::Background,
+/// Return the propagation policy of the delete that starts a replace.
+/// `Foreground` keeps the object until everything it owns is gone, so the
+/// wait for the object covers its pods too. `Orphan` leaves what it owns on
+/// the cluster. A kind that owns neither pods nor claims may still own
+/// objects its controller makes, such as a Service's EndpointSlices, and
+/// those go with it.
+fn replace_propagation(owned: Owned) -> kube::api::PropagationPolicy {
+    match owned {
+        Owned::None | Owned::Deleted => kube::api::PropagationPolicy::Foreground,
+        Owned::Kept => kube::api::PropagationPolicy::Orphan,
     }
 }
 
@@ -95,6 +97,35 @@ impl Force {
             },
         }
     }
+}
+
+/// The part of a temporary name that follows the object's own name.
+const TEMPORARY_NAME_MARK: &str = "-kix-dry-run-";
+
+/// Return `manifest` under a name that no object on the cluster has: its
+/// own name, cut to leave room, then [`TEMPORARY_NAME_MARK`] and five
+/// characters that differ from run to run. The whole name stays within the
+/// 63 characters the strictest kinds allow. A refusal the server gives for
+/// the manifest shows this name, which says where it comes from.
+pub(super) fn under_temporary_name(manifest: &Value) -> Value {
+    let name = manifest
+        .pointer("/metadata/name")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let hash = crate::manifest::hash::hash_value(&Value::String(format!("{name}{nanos}")));
+    let unique: String = hash.chars().take(5).collect();
+    let room = 63 - TEMPORARY_NAME_MARK.len() - unique.len();
+    let kept: String = name.chars().take(room).collect();
+    let mut out = manifest.clone();
+    out["metadata"]["name"] = Value::String(format!(
+        "{}{TEMPORARY_NAME_MARK}{unique}",
+        kept.trim_end_matches(['-', '.'])
+    ));
+    out
 }
 
 /// Live cluster resource I/O for a single deploy run. Constructed with
@@ -466,13 +497,40 @@ impl KubeResources {
         Ok(result)
     }
 
-    /// Delete the live object as the first step of an in-place recreate.
+    /// Ask Kubernetes whether it would accept `manifest` as a new object,
+    /// with a dry-run create. The object a replace deletes still exists
+    /// when this is asked, and a create under its name would be answered
+    /// as a change to it, which Kubernetes refuses. So the manifest is sent
+    /// under a name no object has ([`under_temporary_name`]), and the
+    /// server checks its schema and runs admission on it. Every replace
+    /// asks this before it deletes, in a dry run and in a real run, so no
+    /// run deletes an object whose replacement Kubernetes refuses.
+    pub(super) async fn check_new(
+        &self,
+        ar: &ApiResource,
+        scope: Scope,
+        manifest: &Value,
+    ) -> Result<ApplyResult, ApplyError> {
+        apply::apply_resource(
+            &self.client,
+            ar,
+            scope,
+            &self.manager,
+            &under_temporary_name(manifest),
+            true,
+            apply::Takeover::No,
+        )
+        .await
+    }
+
+    /// Delete the live object as the first step of a replace.
     /// Returns the resolved kind, the API handle, and, when an object existed
     /// to delete, its uid. A 404 is treated as success because the object is
     /// already absent.
-    pub(super) async fn delete_for_recreate(
+    pub(super) async fn delete_for_replace(
         &self,
         rid: &ResourceId,
+        owned: Owned,
     ) -> Result<
         (
             ApiResource,
@@ -480,12 +538,12 @@ impl KubeResources {
             Api<DynamicObject>,
             Option<Option<String>>,
         ),
-        RecreateError,
+        ReplaceError,
     > {
         let (ar, scope) = self.cached(rid).await.ok_or_else(|| not_discovered(rid))?;
         let api = self.api_for(&ar, &scope, rid);
         let dp = DeleteParams {
-            propagation_policy: Some(delete_propagation_for(rid.group_kind())),
+            propagation_policy: Some(replace_propagation(owned)),
             dry_run: self.dry(),
             ..Default::default()
         };
@@ -497,7 +555,7 @@ impl KubeResources {
                 |status| status.details.map(|d| d.uid).filter(|uid| !uid.is_empty()),
             )),
             Err(kube::Error::Api(ae)) if ae.code == 404 => None,
-            Err(e) => return Err(RecreateError::Delete(e)),
+            Err(e) => return Err(ReplaceError::Delete(e)),
         };
         Ok((ar, scope, api, deleted))
     }
@@ -681,17 +739,25 @@ impl ResourceIo for KubeResources {
             .map_err(ReadError::Get)
     }
 
-    async fn recreate_in_place(
+    async fn replace(
         &self,
         manifest: &Value,
+        owned: Owned,
         timeout: Duration,
         cancel: &CancelToken,
-    ) -> Result<ApplyResult, RecreateError> {
+    ) -> Result<ApplyResult, ReplaceError> {
         let rid = ResourceId::from_value(manifest);
-        let (ar, scope, api, deleted) = self.delete_for_recreate(&rid).await?;
+        let (ar, scope) = self
+            .cached(&rid)
+            .await
+            .ok_or_else(|| not_discovered(&rid))?;
+        if let Err(source) = self.check_new(&ar, scope.clone(), manifest).await {
+            return Err(ReplaceError::Checked { rid, source });
+        }
+        let (ar, scope, api, deleted) = self.delete_for_replace(&rid, owned).await?;
 
         // An object still there after the wait is not applied again, because
-        // the apply would fail with the same immutable-field error.
+        // Kubernetes would refuse the change to its fixed fields.
         if let Some(uid) = deleted {
             let waited =
                 readiness::wait_gone(&api, &rid.name, uid.as_deref(), timeout, cancel, |_| {})
@@ -699,10 +765,10 @@ impl ResourceIo for KubeResources {
             match waited {
                 Ok(Deletion::Gone) => {}
                 Ok(Deletion::Stuck(stuck)) => {
-                    return Err(RecreateError::StillExists { rid, stuck });
+                    return Err(ReplaceError::StillExists { rid, stuck });
                 }
-                Ok(Deletion::Cancelled) => return Err(RecreateError::Cancelled(rid)),
-                Err(source) => return Err(RecreateError::WaitGone { rid, source }),
+                Ok(Deletion::Cancelled) => return Err(ReplaceError::Cancelled(rid)),
+                Err(source) => return Err(ReplaceError::WaitGone { rid, source }),
             }
         }
 
@@ -710,7 +776,7 @@ impl ResourceIo for KubeResources {
         // from another field manager.
         self.apply_as(&ar, scope, manifest, apply::Takeover::No)
             .await
-            .map_err(RecreateError::Reapply)
+            .map_err(|source| ReplaceError::Create { rid, source })
     }
 
     async fn wait_ready(
@@ -1255,6 +1321,49 @@ mod discovery_tests {
         assert!(applies[1].contains("/other?") && !applies[1].contains("force=true"));
     }
 
+    /// A replace whose new object Kubernetes refuses deletes nothing and
+    /// returns `ReplaceError::Checked`.
+    #[tokio::test]
+    async fn a_refused_new_object_stops_the_replace_before_the_delete() {
+        let config = json!({
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "metadata": { "name": "store", "namespace": "app" },
+            "data": { "k": "v1" },
+        });
+        let api = FakeApi::new([config.clone()]);
+        let client = api.client();
+        let discovery = discovery::discover_resources(&client).await.unwrap();
+        let ops = KubeResources::new(
+            client,
+            discovery,
+            "a".into(),
+            Force::Only(Default::default()),
+        );
+        api.refuse_names_with("-kix-dry-run-", 403);
+        let mut new = config.clone();
+        new["data"]["k"] = json!("v2");
+        let before = api.requests().len();
+        let result = ops
+            .replace(
+                &new,
+                Owned::None,
+                Duration::from_secs(5),
+                &CancelToken::new(),
+            )
+            .await;
+        assert!(
+            matches!(result, Err(ReplaceError::Checked { .. })),
+            "{result:?}"
+        );
+        let requests = &api.requests()[before..];
+        assert!(
+            !requests.iter().any(|r| r.starts_with("DELETE")),
+            "{requests:?}"
+        );
+        assert_eq!(api.object("ConfigMap", "store").unwrap()["data"]["k"], "v1");
+    }
+
     /// A Job the plan forces as reverting drift is recreated when its last
     /// run failed. Kix deletes it first, so the apply that follows creates
     /// it without force and takes nothing from another manager.
@@ -1283,7 +1392,12 @@ mod discovery_tests {
         );
         let before = api.requests().len();
         let result = ops
-            .recreate_in_place(&job, Duration::from_secs(5), &CancelToken::new())
+            .replace(
+                &job,
+                Owned::Deleted,
+                Duration::from_secs(5),
+                &CancelToken::new(),
+            )
             .await
             .unwrap();
         assert_eq!(result.action, apply::ApplyAction::Created);
@@ -1292,9 +1406,15 @@ mod discovery_tests {
             requests.iter().any(|r| r.starts_with("DELETE")),
             "{requests:?}"
         );
+        // The first apply is the dry-run create under a temporary name.
         let applies: Vec<&String> = requests.iter().filter(|r| r.starts_with("PATCH")).collect();
-        assert_eq!(applies.len(), 1, "{requests:?}");
-        assert!(!applies[0].contains("force=true"), "{requests:?}");
+        assert_eq!(applies.len(), 2, "{requests:?}");
+        assert!(applies[0].contains("-kix-dry-run-"), "{requests:?}");
+        assert!(applies[1].contains("/migrate?"), "{requests:?}");
+        assert!(
+            applies.iter().all(|r| !r.contains("force=true")),
+            "{requests:?}"
+        );
         assert!(api.object("Job", "migrate").is_some());
     }
 }

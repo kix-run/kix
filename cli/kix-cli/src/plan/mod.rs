@@ -26,7 +26,7 @@ use kix::eval::store_graph::StoreGraph;
 use kix::manifest::diff::DiffConfig;
 use kix::manifest::diff::display::format_diffs;
 use kix::manifest::types::ResourceId;
-use kix::plan::document::{Plan, PlanFlags};
+use kix::plan::document::{Plan, PlanFlags, Replaced};
 use kix::plan::file;
 use kix::plan::{
     CLUSTER_LEVEL_KEY, CheckedPlan, PackageChangeDiff, PackageDiff, PackageInfo,
@@ -198,11 +198,18 @@ pub fn render_package_diff_markdown(diff: &PackageDiff) -> String {
 
     let totals = diff.resource_totals();
 
+    let replaced = match diff.replaces.len() {
+        0 => String::new(),
+        n => format!(", {n} object(s) replaced"),
+    };
     let _ = writeln!(
         out,
-        "**Plan:** {changed} updated, {added} added, {removed} removed, {} unchanged",
+        "**Plan:** {changed} updated, {added} added, {removed} removed, {} unchanged{replaced}",
         diff.unchanged
     );
+    for r in &diff.replaces {
+        let _ = writeln!(out, "- ↻ {}", replace_line(r));
+    }
     if totals.any() {
         let kept = if totals.kept > 0 {
             format!(", {} kept (never deleted automatically)", totals.kept)
@@ -587,6 +594,7 @@ pub fn print_checked(checked: &CheckedPlan, fate: &str, verbose: bool) {
         checked.plan(),
         &[RerunReason::Changed, RerunReason::LastRunFailed],
     );
+    print_replaces(&checked.pkg_diff().replaces, true);
     output::progress_text(&render_plan_orphans(
         checked.orphans(),
         checked.orphan_markers(),
@@ -729,6 +737,71 @@ pub fn print_shared(shared: &[SharedOrphan]) {
     }
 }
 
+/// Print each object the deploy replaces because the build changes a field
+/// that Kubernetes does not let change on a live object: the fields, and
+/// what the replace does to the pods and claims it owns and to its data.
+/// `checked` says that a dry run checked the new objects.
+pub fn print_replaces(replaces: &[Replaced], checked: bool) {
+    let text = render_replaces(replaces, checked);
+    if !text.is_empty() {
+        crate::say!("{}", text.trim_end());
+    }
+}
+
+/// Render the lines [`print_replaces`] prints, or nothing when no object is
+/// replaced.
+pub fn render_replaces(replaces: &[Replaced], checked: bool) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    for replaced in replaces {
+        let _ = writeln!(out, "  {} {}", output::yellow("↻"), replace_line(replaced));
+    }
+    if checked && !replaces.is_empty() {
+        let _ = writeln!(out, "    {}", output::dim(TEMPORARY_NAME_NOTE));
+    }
+    out
+}
+
+/// What the dry run did not check of an object the deploy replaces.
+pub const TEMPORARY_NAME_NOTE: &str = "The dry run checked each replacement under a temporary `*-kix-dry-run-*` name while the old object remained on the cluster, so it could not check rules or conflicts on the real name. Any dry-run error below shows that temporary name; if Kubernetes rejected the new object only because the old one still exists (for example, a ResourceQuota limit, a `globalDefault: true` PriorityClass, or a fixed Service `nodePort`), delete the old object with `kubectl delete` first.";
+
+/// Return the line that says an object is replaced, and what goes with it.
+pub fn replace_line(replaced: &Replaced) -> String {
+    use kix::manifest::fixed::Owned;
+    let owned = match replaced.owned {
+        Owned::None => "",
+        Owned::Deleted => " Its pods are deleted before the new object is created.",
+        Owned::Kept => {
+            " Its pods and volume claims stay on the cluster for the new object to adopt."
+        }
+    };
+    let claims = if replaced.claims_unchanged {
+        " Existing volume claims keep their current settings; the new settings apply only to claims created later."
+    } else {
+        ""
+    };
+    let data = if replaced.loses_data {
+        " Replacing it deletes its stored data."
+    } else {
+        ""
+    };
+    format!(
+        "{} will be deleted and recreated because Kubernetes cannot change {} in place.{owned}{claims}{data}",
+        replaced.resource,
+        replaced.fields.join(", "),
+    )
+}
+
+/// Return what a deploy prints beside an object it replaced for `fields`.
+pub fn replaced_note(fields: &[String], claims_unchanged: bool) -> String {
+    let claims = if claims_unchanged {
+        "; existing volume claims unchanged"
+    } else {
+        ""
+    };
+    format!("replaced ({} changed{claims})", fields.join(", "))
+}
+
 /// Print the Jobs under `kix.run/rerun` that `plan` deletes and recreates so
 /// they run again for one of `reasons`, grouped by the reason.
 pub fn print_reruns(plan: &DeployPlan, reasons: &[RerunReason]) {
@@ -743,7 +816,9 @@ pub fn print_reruns(plan: &DeployPlan, reasons: &[RerunReason]) {
             .nodes()
             .iter()
             .filter_map(|n| match (&n.action, &n.id) {
-                (ChangeAction::Recreate(_, r), NodeId::Resource(rid)) if *r == reason => {
+                (ChangeAction::Replace(_, r), NodeId::Resource(rid))
+                    if r.rerun() == Some(reason) =>
+                {
                     Some(rid.to_string())
                 }
                 _ => None,
@@ -806,6 +881,10 @@ pub fn render_plan_summary(diff: &PackageDiff, reapplied: usize) -> String {
     }
     if reapplied > 0 {
         let s = format!("{reapplied} unchanged object(s) reapplied");
+        parts.push(output::yellow(&s).into_owned());
+    }
+    if !diff.replaces.is_empty() {
+        let s = format!("{} object(s) replaced", diff.replaces.len());
         parts.push(output::yellow(&s).into_owned());
     }
     let writes_objects = updated + added + removed + reapplied > 0 || diff.cluster_level.is_some();
@@ -1227,7 +1306,108 @@ mod never_pruned_tests {
             labelled: false,
             labels: Default::default(),
             shown: Default::default(),
+            replaces: Vec::new(),
         }
+    }
+
+    fn replaced(owned: kix::manifest::fixed::Owned) -> Replaced {
+        Replaced {
+            resource: "StatefulSet/db@app".into(),
+            fields: vec!["spec.selector".into()],
+            owned,
+            loses_data: false,
+            claims_unchanged: false,
+        }
+    }
+
+    /// The line says what happens to pods and claims only for a kind that
+    /// owns them, so a Service or a RoleBinding gets no such sentence.
+    #[test]
+    fn the_replace_line_words_owned_objects_from_the_record() {
+        use kix::manifest::fixed::Owned;
+        let line = |r: &Replaced| replace_line(r);
+        let none = line(&replaced(Owned::None));
+        assert_eq!(
+            none,
+            "StatefulSet/db@app will be deleted and recreated because Kubernetes cannot change spec.selector in place."
+        );
+        let deleted = line(&replaced(Owned::Deleted));
+        assert!(
+            deleted.ends_with(" Its pods are deleted before the new object is created."),
+            "{deleted}"
+        );
+        let kept = line(&replaced(Owned::Kept));
+        assert!(
+            kept.ends_with(
+                " Its pods and volume claims stay on the cluster for the new object to adopt."
+            ),
+            "{kept}"
+        );
+        assert!(!kept.contains("deleted before"), "{kept}");
+    }
+
+    /// A changed claim template says that the claims that exist stay as they
+    /// are, and a replace that loses data says so last.
+    #[test]
+    fn the_replace_line_names_unchanged_claims_and_lost_data() {
+        use kix::manifest::fixed::Owned;
+        let claims = Replaced {
+            fields: vec!["spec.volumeClaimTemplates".into()],
+            claims_unchanged: true,
+            ..replaced(Owned::Kept)
+        };
+        let line = replace_line(&claims);
+        assert!(
+            line.contains("Existing volume claims keep their current settings;"),
+            "{line}"
+        );
+        assert_eq!(
+            replaced_note(&claims.fields, true),
+            "replaced (spec.volumeClaimTemplates changed; existing volume claims unchanged)"
+        );
+        assert_eq!(
+            replaced_note(&claims.fields, false),
+            "replaced (spec.volumeClaimTemplates changed)"
+        );
+        let loses = Replaced {
+            loses_data: true,
+            ..replaced(Owned::Deleted)
+        };
+        assert!(replace_line(&loses).ends_with(" Replacing it deletes its stored data."));
+    }
+
+    /// A plan lists each replace, and a plan that a dry run checked says
+    /// what the dry run could not check. A plan with none prints nothing.
+    #[test]
+    fn replaces_are_listed_with_the_dry_run_note_only_when_checked() {
+        use kix::manifest::fixed::Owned;
+        let one = [replaced(Owned::Deleted)];
+        let checked = render_replaces(&one, true);
+        assert!(
+            checked.starts_with("  ↻ StatefulSet/db@app will be deleted"),
+            "{checked}"
+        );
+        assert!(checked.contains(TEMPORARY_NAME_NOTE), "{checked}");
+        assert!(!render_replaces(&one, false).contains(TEMPORARY_NAME_NOTE));
+        assert_eq!(render_replaces(&[], true), "");
+    }
+
+    /// The summary counts the replaced objects, in the text and in the
+    /// Markdown, which also lists them.
+    #[test]
+    fn the_summary_counts_replaced_objects() {
+        use kix::manifest::fixed::Owned;
+        let mut d = diff(2, true);
+        assert!(!render_plan_summary(&d, 0).contains("replaced"));
+        d.replaces = vec![replaced(Owned::Deleted)];
+        let text = render_plan_summary(&d, 0);
+        assert!(text.contains("1 object(s) replaced"), "{text}");
+        let markdown = render_package_diff_markdown(&d);
+        assert!(markdown.contains("1 object(s) replaced"), "{markdown}");
+        assert!(
+            markdown.contains("- ↻ StatefulSet/db@app will be deleted"),
+            "{markdown}"
+        );
     }
 
     /// The summary agrees with the plan's `Objects:` line: a new deployment

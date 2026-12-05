@@ -13,7 +13,9 @@
 //! The retired notes ([`is_retired_note`]) are the graph notes and the two
 //! notes an older Kix wrote after each apply. Kix never sends one, leaves
 //! them out of every hash it stores, and the migration write removes them
-//! from objects.
+//! from objects. The record of an object's fixed fields
+//! ([`keys::FIXED_FIELDS`]) is one of the graph notes, although no Kix ever
+//! sent it.
 
 use std::borrow::Cow;
 
@@ -22,16 +24,17 @@ use serde_json::Value;
 use super::keys;
 use super::lifecycle::is_record;
 
-/// The annotations [`of`] removes from a built manifest. Each describes one
-/// Kix cluster's graph: the object's build hash, the build hashes it depends
-/// on, and the package instance it belongs to. A revision records the same
-/// facts by name.
+/// The annotations [`of`] removes from a built manifest. Each holds
+/// something a revision records in its place: the object's build hash, the
+/// build hashes it depends on, the package instance it belongs to, and the
+/// hashes of its fixed fields.
 pub const GRAPH_NOTES: &[&str] = &[
     keys::IDENTITY_HASH,
     keys::DEPENDS_ON,
     keys::PACKAGE,
     keys::PACKAGE_NAMESPACE,
     keys::LIFECYCLE,
+    keys::FIXED_FIELDS,
 ];
 
 /// The annotations an older Kix wrote to an object after applying it, which
@@ -168,13 +171,14 @@ mod tests {
     }
 
     #[test]
-    fn the_retired_notes_are_seven_under_each_domain() {
+    fn the_retired_notes_are_eight_under_each_domain() {
         let notes = [
             keys::IDENTITY_HASH,
             keys::DEPENDS_ON,
             keys::PACKAGE,
             keys::PACKAGE_NAMESPACE,
             keys::LIFECYCLE,
+            keys::FIXED_FIELDS,
             keys::ACTIVATIONS,
             keys::APPLIED_HASH,
         ];

@@ -469,9 +469,11 @@ fn detail_message(detail: &Option<NodeDetail>) -> Option<String> {
         NodeDetail::AlreadyGone(why) => Some(why.clone()),
         NodeDetail::SecretHydrated { keys } => Some(format!("hydrated {keys} keys")),
         NodeDetail::SecretHydrationFailed(msg) => Some(msg.clone()),
-        NodeDetail::RecreatedInPlace { .. } => {
-            Some("recreated (immutable-field conflict)".to_string())
-        }
+        NodeDetail::Replaced {
+            fields,
+            claims_unchanged,
+            ..
+        } => Some(crate::plan::replaced_note(fields, *claims_unchanged)),
         NodeDetail::Rerun { reason } => Some(format!("ran again ({reason})")),
         NodeDetail::PendingRestart { .. } => Some("restart pending".to_string()),
     }

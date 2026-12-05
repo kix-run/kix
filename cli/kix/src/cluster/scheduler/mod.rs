@@ -21,7 +21,7 @@
 //! `run_deploy` is private to the library and accepts only plans constructed
 //! by library entry points.
 //!
-//! The planner produces `Apply`, `Skip`, and `Recreate` transitions.
+//! The planner produces `Apply`, `Skip`, and `Replace` transitions.
 
 #[cfg(test)]
 mod engine_tests;
@@ -115,6 +115,22 @@ const CHECKPOINT_BATCH: usize = 16;
 /// Timeout for best-effort writes awaited inline after the node phase (final
 /// checkpoint and finalization).
 const INLINE_BEST_EFFORT_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Write the applied hashes of the objects the run applied to the revisions
+/// that name them, and tell `observer` if the write fails. A later call
+/// writes only what the run applied since, and what a failed call left.
+async fn write_applied(record: &dyn DeployRecord, observer: &dyn DeployObserver) {
+    let failed =
+        match tokio::time::timeout(INLINE_BEST_EFFORT_TIMEOUT, record.write_applied()).await {
+            Ok(Ok(())) => return,
+            Ok(Err(e)) => e.to_string(),
+            Err(_) => format!("no answer within {}s", INLINE_BEST_EFFORT_TIMEOUT.as_secs()),
+        };
+    observer.on_event(&DeployEvent::BestEffortFailed {
+        what: "applied hashes".into(),
+        message: failed,
+    });
+}
 
 pub struct SchedulerConfig {
     pub timeout: Duration,
@@ -348,10 +364,6 @@ struct Run<'a> {
     // Unchanged resources get the migration write the plan lists for them in
     // a batch after all nodes terminate (see `Run::migrate_unchanged`).
     skipped: Vec<ResourceId>,
-    /// Orphans that were deleted and recreated during immutable-conflict
-    /// recovery. Excluded from post-deploy pruning because they now belong to
-    /// the new build.
-    consumed_orphans: HashSet<ResourceId>,
 }
 
 impl<'a> Run<'a> {
@@ -377,11 +389,10 @@ impl<'a> Run<'a> {
         let resources = cluster.resources().clone();
         let ctx = Arc::new(NodeCtx {
             resources: resources.clone(),
+            record: cluster.record().cloned(),
             secrets: cluster.secrets().clone(),
             cancel: config.cancel.clone(),
             timeout: config.timeout,
-            // Preauthorized delete set for immutable-conflict recovery.
-            orphan_set: orphan_rids.iter().cloned().collect(),
             controllers: plan.controllers.clone(),
             dry_run,
             progress: progress.clone(),
@@ -415,7 +426,6 @@ impl<'a> Run<'a> {
             halting_reason: None,
             discovery_failed: None,
             skipped: Vec::new(),
-            consumed_orphans: HashSet::new(),
         }
     }
 
@@ -702,14 +712,15 @@ impl<'a> Run<'a> {
                 let detail = NodeDetail::Rerun { reason };
                 self.node_ready(&node_id, &entry, &apply_action, detail);
             }
-            NodeOutcome::Recreated {
+            NodeOutcome::Replaced {
                 apply_action,
-                reason,
+                change,
             } => {
-                if let NodeId::Resource(rid) = &node_id {
-                    self.consumed_orphans.insert(rid.clone());
-                }
-                let detail = NodeDetail::RecreatedInPlace { reason };
+                let detail = NodeDetail::Replaced {
+                    fields: change.fields,
+                    owned: change.owned,
+                    claims_unchanged: change.claims_unchanged,
+                };
                 self.node_ready(&node_id, &entry, &apply_action, detail);
             }
             NodeOutcome::Failed { detail, message } => {
@@ -946,22 +957,11 @@ impl<'a> Run<'a> {
     }
 
     /// Write the applied hashes of the objects the run applied to the
-    /// revisions that name them, and emit an event if the write fails. A
-    /// later call writes only what the run applied since.
+    /// revisions that name them ([`write_applied`]).
     async fn write_applied(&self) {
-        let Some(record) = &self.record else {
-            return;
-        };
-        let failed =
-            match tokio::time::timeout(INLINE_BEST_EFFORT_TIMEOUT, record.write_applied()).await {
-                Ok(Ok(())) => return,
-                Ok(Err(e)) => e.to_string(),
-                Err(_) => format!("no answer within {}s", INLINE_BEST_EFFORT_TIMEOUT.as_secs()),
-            };
-        self.emit(DeployEvent::BestEffortFailed {
-            what: "applied hashes".into(),
-            message: failed,
-        });
+        if let Some(record) = &self.record {
+            write_applied(record.as_ref(), self.observer.as_ref()).await;
+        }
     }
 
     /// Finish the node phase by assigning a terminal verdict to every remaining
@@ -1207,12 +1207,7 @@ impl<'a> Run<'a> {
     /// fires during the prune, every orphan not deleted counts as cancelled.
     async fn prune(&mut self) -> Vec<ResourceId> {
         let prune = self.prune;
-        let effective_orphans: Vec<ResourceId> = self
-            .orphan_rids
-            .iter()
-            .filter(|rid| !self.consumed_orphans.contains(rid))
-            .cloned()
-            .collect();
+        let effective_orphans: Vec<ResourceId> = self.orphan_rids.to_vec();
         let mut left: Vec<ResourceId> = if prune == PrunePolicy::Delete {
             Vec::new()
         } else {
@@ -1510,7 +1505,7 @@ impl<'a> Run<'a> {
         let never_pruned: Vec<ResourceId> = self
             .orphan_rids
             .iter()
-            .filter(|rid| !self.consumed_orphans.contains(rid) && never_pruned(rid.group_kind()))
+            .filter(|rid| never_pruned(rid.group_kind()))
             .cloned()
             .collect();
         let r = &self.result;
@@ -1739,7 +1734,7 @@ impl Drop for AbortOnDrop {
 /// first: an apply or a recreate whose object then failed readiness. A
 /// readiness failure on an unchanged node wrote nothing.
 fn wrote_then_not_ready(entry: &PlanNodeEntry, detail: &NodeDetail) -> bool {
-    matches!(entry.kind, TransitionKind::Apply | TransitionKind::Recreate)
+    matches!(entry.kind, TransitionKind::Apply | TransitionKind::Replace)
         && matches!(
             detail,
             NodeDetail::ReadinessTimeout { .. } | NodeDetail::ReadinessFailed { .. }

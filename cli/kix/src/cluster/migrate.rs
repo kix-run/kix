@@ -55,11 +55,16 @@ use crate::manifest::keys;
 use crate::manifest::lifecycle::{Lifecycle, lifecycle_of};
 use crate::manifest::types::{self, ResourceId};
 
+use super::apply::ChangeAction;
+
 /// The lifecycle value for resources whose data requires migration.
 const LIFECYCLE_STATEFUL: &str = "stateful";
 
 /// A pairing of an about-to-be-removed stateful resource with an
-/// about-to-be-added replacement in the same logical slot.
+/// about-to-be-added replacement in the same logical slot. A deploy that
+/// replaces an object under its own name, and deletes its data with it, is
+/// a pair whose `source` and `target` are that one object
+/// ([`replaces_losing_data`]).
 #[derive(Debug, Clone)]
 pub struct MigrationPair {
     /// The logical slot (`namespace/instance`), stable across closures.
@@ -70,6 +75,9 @@ pub struct MigrationPair {
     pub target: ResourceId,
     /// Human-readable reason derived from what changed between source and target.
     pub reason: String,
+    /// The fixed fields whose change makes the deploy delete `source` and
+    /// create it again under the same name. Empty for a pair of two names.
+    pub replaced: Vec<String>,
 }
 
 impl MigrationPair {
@@ -405,16 +413,69 @@ pub fn detect_migration_pairs(
             source: rid,
             target: target_rid.clone(),
             reason,
+            replaced: Vec::new(),
         });
     }
 
     pairs
 }
 
+/// Return the pairs of `pairs` that stop a deploy: all of them, unless the
+/// person who runs the deploy accepted them. Every runner asks here whether
+/// it may make a stateful replacement. The CLI passes its
+/// `--accept-migrations` flag, and the operator passes what the Activation
+/// record says ([`crate::cluster::activation::migrations_accepted`]).
+pub fn refused(pairs: &[MigrationPair], accepted: bool) -> &[MigrationPair] {
+    if accepted { &[] } else { pairs }
+}
+
+/// Return a pair for each object `changes` replaces whose replace deletes
+/// the data it holds, such as a PersistentVolumeClaim whose storage class
+/// changed. The deploy stops on these as it stops on any other pair. The
+/// slot of an object no package instance owns is its namespace and name.
+pub fn replaces_losing_data<'a>(
+    changes: impl IntoIterator<Item = &'a ChangeAction>,
+) -> Vec<MigrationPair> {
+    changes
+        .into_iter()
+        .filter_map(|action| {
+            let ChangeAction::Replace(manifest, reason) = action else {
+                return None;
+            };
+            let change = reason.fixed().filter(|change| change.loses_data)?;
+            let rid = ResourceId::from_value(manifest);
+            Some(MigrationPair {
+                slot: slot_of(manifest, &Instances::default())
+                    .unwrap_or_else(|| format!("{}/{}", rid.namespace, rid.name)),
+                source: rid.clone(),
+                target: rid,
+                reason: format!("{} changed", change.fields.join(", ")),
+                replaced: change.fields.clone(),
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Every pair stops a deploy until the person who runs it accepts them.
+    #[test]
+    fn pairs_are_refused_until_they_are_accepted() {
+        let pair = MigrationPair {
+            slot: "app/store".into(),
+            source: ResourceId::new("", "PersistentVolumeClaim", "app", "store"),
+            target: ResourceId::new("", "PersistentVolumeClaim", "app", "store"),
+            reason: "spec.storageClassName changed".into(),
+            replaced: vec!["spec.storageClassName".into()],
+        };
+        let pairs = [pair];
+        assert_eq!(refused(&pairs, false).len(), 1);
+        assert!(refused(&pairs, true).is_empty());
+        assert!(refused(&[], false).is_empty());
+    }
 
     #[allow(clippy::too_many_arguments)]
     fn stamped(

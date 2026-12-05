@@ -9,7 +9,8 @@ expression: stable
     "metadata": {
       "annotations": {
         "kix.run/depends-on": "bfcarha5x1ni059z4y600221mwfb614l,lv7bvm9y8cc6a1ihdzwhwhsawdg7aj6k",
-        "kix.run/identity-hash": "dsilr8pcimkjj38niq57c5r26iw7frnc",
+        "kix.run/fixed-fields": "{\"fields\":{\"spec.selector\":{\"hash\":\"d8f000470f9a0423\",\"owned\":\"deleted\"}},\"version\":1}",
+        "kix.run/identity-hash": "hs032jxl24difxa08bar9dmzrzgcbq60",
         "kix.run/package": "store",
         "kix.run/package-namespace": "fixture"
       },
@@ -116,8 +117,9 @@ expression: stable
     "kind": "Deployment",
     "metadata": {
       "annotations": {
-        "kix.run/depends-on": "55j0yi92xf65kc7ksx8l81qklwn4vhfs,lv7bvm9y8cc6a1ihdzwhwhsawdg7aj6k",
-        "kix.run/identity-hash": "9g8h8z5j0r8nizncwjp6c7v9v43jwxz1",
+        "kix.run/depends-on": "lv7bvm9y8cc6a1ihdzwhwhsawdg7aj6k,qzmqxfd7df8nmpcw51p2ya0smxdww4yn",
+        "kix.run/fixed-fields": "{\"fields\":{\"spec.selector\":{\"hash\":\"f64f4eb37fbc5a69\",\"owned\":\"deleted\"}},\"version\":1}",
+        "kix.run/identity-hash": "m5936mh38ggqbfwn6k1vywmqbjp2j0sw",
         "kix.run/package": "web",
         "kix.run/package-namespace": "fixture"
       },
@@ -209,9 +211,9 @@ expression: stable
     "kind": "Activation",
     "metadata": {
       "annotations": {
-        "kix.run/built-via": "/nix/store/5xckp3yzsa0mrhqliph6c98y1170a7wd-kix-activation-test-cli-fixture.json",
-        "kix.run/depends-on": "9byxj45p7jsrl920fdwpycfbxlq53kzq,z0ylnm92mivbskmi98kd3byr0if48rn5",
-        "kix.run/identity-hash": "phqz5fwmyhfsd9fbpc4zmvflkqx7i08b",
+        "kix.run/built-via": "/nix/store/m20mcm5ys5x2ryrnrn3dimy111gwxbpz-kix-activation-test-cli-fixture.json",
+        "kix.run/depends-on": "3givj5ccishk31860h52vwhw72lchvrh,8p6lqy9ba7jhd7y9qnb4bx535b4mrc9h",
+        "kix.run/identity-hash": "l2rc1093cpas4wvygfmlkrcs16qs4r73",
         "kix.run/package": "_cluster",
         "kix.run/package-namespace": "_cluster"
       },
@@ -219,7 +221,7 @@ expression: stable
         "app.kubernetes.io/managed-by": "kix",
         "kix.run/cluster": "test-cli-fixture"
       },
-      "name": "test-cli-fixture-phqz5fwmyhfs"
+      "name": "test-cli-fixture-l2rc1093cpas"
     },
     "spec": {
       "instances": {
@@ -235,8 +237,8 @@ expression: stable
     "kind": "PackageInstance",
     "metadata": {
       "annotations": {
-        "kix.run/depends-on": "55j0yi92xf65kc7ksx8l81qklwn4vhfs,lv7bvm9y8cc6a1ihdzwhwhsawdg7aj6k,q6cwgfmnjbc5w3vzjmyg1jmhgx858y1j",
-        "kix.run/identity-hash": "9byxj45p7jsrl920fdwpycfbxlq53kzq",
+        "kix.run/depends-on": "lv7bvm9y8cc6a1ihdzwhwhsawdg7aj6k,q6cwgfmnjbc5w3vzjmyg1jmhgx858y1j,qzmqxfd7df8nmpcw51p2ya0smxdww4yn",
+        "kix.run/identity-hash": "8p6lqy9ba7jhd7y9qnb4bx535b4mrc9h",
         "kix.run/inverse-deps": "PodDisruptionBudget/store",
         "kix.run/package": "_cluster",
         "kix.run/package-namespace": "_cluster",
@@ -260,8 +262,8 @@ expression: stable
     "kind": "PackageInstance",
     "metadata": {
       "annotations": {
-        "kix.run/depends-on": "9g8h8z5j0r8nizncwjp6c7v9v43jwxz1,lv7bvm9y8cc6a1ihdzwhwhsawdg7aj6k",
-        "kix.run/identity-hash": "z0ylnm92mivbskmi98kd3byr0if48rn5",
+        "kix.run/depends-on": "lv7bvm9y8cc6a1ihdzwhwhsawdg7aj6k,m5936mh38ggqbfwn6k1vywmqbjp2j0sw",
+        "kix.run/identity-hash": "3givj5ccishk31860h52vwhw72lchvrh",
         "kix.run/package": "_cluster",
         "kix.run/package-namespace": "_cluster",
         "kix.run/root": "web"
@@ -348,8 +350,9 @@ expression: stable
     "kind": "Service",
     "metadata": {
       "annotations": {
-        "kix.run/depends-on": "dsilr8pcimkjj38niq57c5r26iw7frnc,lv7bvm9y8cc6a1ihdzwhwhsawdg7aj6k",
-        "kix.run/identity-hash": "55j0yi92xf65kc7ksx8l81qklwn4vhfs",
+        "kix.run/depends-on": "hs032jxl24difxa08bar9dmzrzgcbq60,lv7bvm9y8cc6a1ihdzwhwhsawdg7aj6k",
+        "kix.run/fixed-fields": "{\"fields\":{\"spec.clusterIP\":{\"hash\":\"74234e98afe7498f\",\"owned\":\"none\"}},\"version\":1}",
+        "kix.run/identity-hash": "qzmqxfd7df8nmpcw51p2ya0smxdww4yn",
         "kix.run/package": "store",
         "kix.run/package-namespace": "fixture"
       },

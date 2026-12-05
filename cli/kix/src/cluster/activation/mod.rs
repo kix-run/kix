@@ -309,6 +309,18 @@ pub struct CurrentDeploy {
     pub failed_since: Option<Record>,
 }
 
+/// Return whether `activation` carries [`keys::MIGRATIONS_ACCEPTED`]: the
+/// person who handed it to the operator accepted the stateful replacements
+/// of its plan.
+pub fn migrations_accepted(activation: &DynamicObject) -> bool {
+    activation
+        .metadata
+        .annotations
+        .as_ref()
+        .and_then(|a| a.get(keys::MIGRATIONS_ACCEPTED))
+        .is_some_and(|v| v == "true")
+}
+
 impl Records {
     /// Open records spelled from Kix's own constants, without discovery, for
     /// the deploy lock, which runs after the command opened its records
@@ -779,6 +791,12 @@ impl Records {
     /// and advances it through `Deploying` to `Active`. `kubernetes_uid` is
     /// the build's `cluster.kubernetes.uid`, written as the
     /// `kix.run/kubernetes-uid` label when the build names one.
+    ///
+    /// `migrations_accepted` says that the person who submits the record
+    /// accepted the stateful replacements of its plan. It is written as
+    /// [`keys::MIGRATIONS_ACCEPTED`], and a submit without it removes the
+    /// annotation an earlier submit of the same record set.
+    #[allow(clippy::too_many_arguments)]
     pub async fn submit(
         &self,
         name: &str,
@@ -787,8 +805,15 @@ impl Records {
         identity_hash: Option<&str>,
         kubernetes_uid: Option<&str>,
         request: &str,
+        migrations_accepted: bool,
     ) -> Result<(), RecordsError> {
         let mut annotations = serde_json::Map::new();
+        if migrations_accepted {
+            annotations.insert(
+                keys::MIGRATIONS_ACCEPTED.to_string(),
+                Value::String("true".to_string()),
+            );
+        }
         if let Some(hash) = identity_hash {
             annotations.insert(
                 keys::IDENTITY_HASH.to_string(),

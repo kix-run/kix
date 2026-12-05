@@ -857,7 +857,12 @@ deploy is the slowest and most informative step.
    installs lack (a Secret the new version reads), a data migration in a
    stateful package (an object renamed, or replaced by one of another kind
    when both hold data by their `kix.run/holds-data` annotation), renamed or
-   removed objects, and an immutable field that needs the object recreated. A
+   removed objects, and an immutable-field change that deletes data when Kix
+   replaces the object (such as changing `spec.storageClassName` on a
+   PersistentVolumeClaim). Also check the upgrade plan's `↻` lines:
+   replacements that keep data succeed without flags, even when deleting and
+   recreating the object causes downtime (such as changing `spec.selector` on
+   a Deployment) or leaves existing StatefulSet volume claims unchanged. A
    deliberate breaking change that cannot pass says in the header's
    `Upgrades:` paragraph what an operator does. A new package has nothing
    on main; skip this deploy.

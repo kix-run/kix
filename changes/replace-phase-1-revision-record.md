@@ -1,0 +1,5 @@
++++
+kind = "note"
+state = true
++++
+No action is needed. Starting on your first deploy after upgrading, Kix records immutable-field hashes in `status.fixed` on the build's `PackageInstanceRevision` objects. Each entry stores `version` (the hash format version), `fields` (a hash per field path, never the raw value), and optional `losesData: true` when deleting the object deletes its stored data. Built manifests carry the same metadata in a build-only `kix.run/fixed-fields` annotation that Kix strips before sending manifests to Kubernetes, so upgrading Kix does not reapply unchanged objects. Right after replacing an object, Kix records the new object's applied hash on its revision before waiting for readiness, so an interrupted deploy will not replace it again on the next run. Earlier versions of Kix still read these revisions. If you downgrade Kix after deploying, the older `kix plan` shows `kix.run/fixed-fields` as removed in the package diff, though it does not rewrite those objects on the cluster.

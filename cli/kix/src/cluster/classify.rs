@@ -33,8 +33,8 @@ use super::preview::{DryRunAnswer, DryRunOutcome, Refusal};
 /// What one object's dry-run answer means for the deploy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
-    /// The apiserver accepted the write, or the engine recreates the object
-    /// after an immutable-field refusal.
+    /// The apiserver accepted the write, or the deploy waits for the
+    /// object to be gone and then creates it.
     Accepted,
     /// The deploy would stop at this object.
     Refused(Refusal),
@@ -63,24 +63,17 @@ pub struct DeployScope<'a> {
 }
 
 /// Return the verdict for each object the dry run answered for, in the order
-/// of `answers`. Prune answers are not writes and get no verdict. An object
-/// answered twice, refused and then recreated, gets one verdict.
+/// of `answers`. Prune answers are not writes and get no verdict.
 pub fn classify(answers: &[DryRunAnswer], scope: &DeployScope) -> Vec<(ResourceId, Verdict)> {
     let ctx = Context::new(answers, scope);
-    let recreated: HashSet<&ResourceId> = answers
-        .iter()
-        .filter(|a| matches!(a.outcome, DryRunOutcome::Recreated { .. }))
-        .map(|a| &a.rid)
-        .collect();
     let mut seen = HashSet::new();
     let mut verdicts = Vec::new();
     for answer in answers {
         let verdict = match &answer.outcome {
             DryRunOutcome::Pruned(_) => continue,
-            DryRunOutcome::Applied(_) | DryRunOutcome::Recreated { .. } => Verdict::Accepted,
-            // An immutable-field refusal is followed by a recreate when the
-            // engine may delete the object, so the deploy does not stop.
-            DryRunOutcome::Refused(_) if recreated.contains(&answer.rid) => Verdict::Accepted,
+            DryRunOutcome::Applied(_)
+            | DryRunOutcome::BeingDeleted { .. }
+            | DryRunOutcome::Replaced { .. } => Verdict::Accepted,
             DryRunOutcome::Refused(refusal) => ctx.refusal(&answer.rid, refusal),
         };
         if seen.insert(&answer.rid) {
@@ -119,7 +112,7 @@ impl<'a> Context<'a> {
             .nodes()
             .iter()
             .filter_map(|n| match &n.action {
-                ChangeAction::Apply(m) | ChangeAction::Recreate(m, _) => Some(m),
+                ChangeAction::Apply(m) | ChangeAction::Replace(m, _) => Some(m),
                 ChangeAction::Skip(_) | ChangeAction::Orphan(_) => None,
             })
             .collect();
@@ -758,27 +751,33 @@ mod tests {
         );
     }
 
+    /// An object the plan replaces is not checked, and one that is being
+    /// deleted on the cluster is accepted.
     #[test]
-    fn an_immutable_refusal_the_engine_recreates_is_accepted_once() {
+    fn a_replaced_object_is_not_checked() {
         let op = operator();
         let build = [op.deployment.clone()];
-        let answers = [
-            refused(
-                &op.deployment,
-                422,
-                "Deployment.apps \"cnpg\" is invalid: spec.selector: Invalid value: field is immutable",
-            ),
-            DryRunAnswer {
+        let answer = |outcome| {
+            [DryRunAnswer {
                 rid: ResourceId::from_value(&op.deployment),
-                outcome: DryRunOutcome::Recreated {
-                    live: None,
-                    result: None,
-                    not_kept: Vec::new(),
-                },
-            },
-        ];
+                outcome,
+            }]
+        };
+        let replaced = run(
+            &build,
+            &[&op.deployment],
+            &answer(DryRunOutcome::Replaced {
+                live: None,
+                not_kept: Vec::new(),
+            }),
+        );
+        assert_eq!(replaced, vec![Verdict::Accepted]);
         assert_eq!(
-            run(&build, &[&op.deployment], &answers),
+            run(
+                &build,
+                &[&op.deployment],
+                &answer(DryRunOutcome::BeingDeleted { live: None }),
+            ),
             vec![Verdict::Accepted]
         );
     }

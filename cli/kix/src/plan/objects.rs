@@ -93,7 +93,7 @@ pub(crate) fn of<'a>(
     let mut writes = Vec::new();
     for node in &plan.nodes {
         let (id, certain) = match (&node.action, &node.rerun) {
-            (ChangeAction::Apply(m) | ChangeAction::Recreate(m, _), _) => {
+            (ChangeAction::Apply(m) | ChangeAction::Replace(m, _), _) => {
                 (ResourceId::from_value(m), true)
             }
             (ChangeAction::Skip(id), Some(_)) => (id.clone(), false),

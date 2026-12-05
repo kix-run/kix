@@ -1,6 +1,7 @@
 //! K8s manifest types, YAML serialization and structural diff.
 
 pub mod diff;
+pub mod fixed;
 pub mod hash;
 pub mod keys;
 pub mod kinds;

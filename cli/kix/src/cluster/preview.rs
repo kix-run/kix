@@ -11,7 +11,6 @@ use serde_json::Value;
 use crate::manifest::types::ResourceId;
 
 use super::apply::{ApplyError, ApplyPreview};
-use super::kept::NotKeptField;
 use super::readiness::Controller;
 use super::secrets::SecretError;
 
@@ -26,16 +25,18 @@ pub struct DryRunAnswer {
 pub enum DryRunOutcome {
     /// The apiserver accepted the apply.
     Applied(Box<ApplyPreview>),
-    /// The object would be deleted and recreated because an immutable field
-    /// changed (and the plan authorizes deletion) or because it is a Job with
-    /// `kix.run/rerun`. `result` is `None` when the dry-run create could not
-    /// run while the live object still exists.
-    Recreated {
+    /// The plan replaces the object. The apiserver accepted the delete, and
+    /// accepted the new object under a temporary name, because a create
+    /// under its own name cannot be checked while the live object exists.
+    /// `live` is the object as it is on the cluster, and `not_kept` the
+    /// fields of the new object that the server would not keep as sent.
+    Replaced {
         live: Option<Value>,
-        result: Option<Value>,
-        /// Fields of the manifest sent that `result` does not keep as sent.
-        not_kept: Vec<NotKeptField>,
+        not_kept: Vec<super::kept::NotKeptField>,
     },
+    /// The object is being deleted on the cluster. The deploy waits for it
+    /// to be gone and then creates it, so the create was not checked.
+    BeingDeleted { live: Option<Value> },
     /// The apiserver, or the engine before it, refused the write.
     Refused(Refusal),
     /// A prune delete under `--prune`.

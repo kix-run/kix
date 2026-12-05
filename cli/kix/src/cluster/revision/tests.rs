@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::cluster::fake_api::FakeApi;
 use crate::eval::store_graph::{PackageNode, ResourceNode, StoreGraph};
+use crate::manifest::fixed;
 use crate::manifest::keys;
 use crate::manifest::types::ResourceId;
 
@@ -429,6 +430,119 @@ async fn applied_hashes_round_trip_through_the_status() {
         "{:?}",
         api.requests()
     );
+}
+
+/// Return [`web`] with a record of the fixed field of its object `a`.
+fn web_with_fixed(selector: &str) -> Package {
+    let mut pkg = web("3");
+    let note = json!({ "version": 1, "fields": { "spec.selector": { "hash": selector, "owned": "deleted" } } });
+    pkg.resources[0].1["metadata"]["annotations"] =
+        json!({ (keys::FIXED_FIELDS): note.to_string() });
+    pkg
+}
+
+/// A revision holds the fixed field hashes of each manifest that records
+/// any, under the manifest's object hash. They are no part of its name.
+#[test]
+fn a_revision_holds_the_fixed_field_hashes_of_its_manifests() {
+    let of = |pkg| RevisionSet::of(CLUSTER, &graph(&[pkg, db()], &namespaces(), "8"));
+    let plain = of(web("3"));
+    let fixed = of(web_with_fixed("s1"));
+    let (plain, fixed) = (&plain.instances["apps/web"], &fixed.instances["apps/web"]);
+    assert_eq!(fixed.name, plain.name);
+    assert!(plain.fixed.is_empty());
+    let object = fixed.spec.objects.iter().find(|o| o.name == "a").unwrap();
+    let hashes = fixed::Stored {
+        version: 1,
+        fields: [("spec.selector".to_string(), "s1".to_string())].into(),
+        loses_data: false,
+    };
+    assert_eq!(fixed.fixed, [(object.hash.clone(), hashes)].into());
+    assert!(fixed.stored_bytes() > plain.stored_bytes());
+}
+
+/// The fixed field hashes are stored in the status beside the applied
+/// hashes, and neither write removes the other's entries.
+#[tokio::test]
+async fn fixed_field_hashes_round_trip_through_the_status() {
+    let api = FakeApi::new([]);
+    let store = Revisions::new(&api.client());
+    let rev = of_web_with_fixed();
+    assert_eq!(store.create(&rev).await.unwrap(), Created::Created);
+    let applied: BTreeMap<String, String> = [(rev.spec.objects[0].hash.clone(), "h0".to_string())]
+        .into_iter()
+        .collect();
+    store.write_applied(&rev.name, &applied).await.unwrap();
+    store
+        .write_fixed(&rev.name, &rev.fixed, &BTreeMap::new())
+        .await
+        .unwrap();
+    store.write_applied(&rev.name, &applied).await.unwrap();
+    let read = store.get(&rev.name).await.unwrap().unwrap();
+    assert_eq!(read.fixed, rev.fixed);
+    assert_eq!(read.applied, applied);
+    let stored = api.object(KIND, &rev.name).unwrap();
+    assert_eq!(stored["status"]["fixed"], json!(rev.fixed));
+}
+
+fn of_web_with_fixed() -> Revision {
+    let set = RevisionSet::of(
+        CLUSTER,
+        &graph(&[web_with_fixed("s1"), db()], &namespaces(), "8"),
+    );
+    set.instances["apps/web"].clone()
+}
+
+/// A Kix released before fixed fields reads `spec` and `status.applied` of
+/// a revision and nothing else. A revision with `status.fixed` has the
+/// same `spec`, name, and applied hashes as one without, so that reader
+/// reads it as it always did. The definition keeps status fields it does
+/// not name, so the server stores the entry under the definition an older
+/// Kix installed.
+#[tokio::test]
+async fn a_revision_with_fixed_field_hashes_reads_the_same_without_them() {
+    let api = FakeApi::new([]);
+    let store = Revisions::new(&api.client());
+    let rev = of_web_with_fixed();
+    store.create(&rev).await.unwrap();
+    store
+        .write_fixed(&rev.name, &rev.fixed, &BTreeMap::new())
+        .await
+        .unwrap();
+    let with = api.object(KIND, &rev.name).unwrap();
+    let mut without = with.clone();
+    without["status"].as_object_mut().unwrap().remove("fixed");
+    assert_eq!(with["spec"], without["spec"]);
+    let read = |value: &Value| {
+        Revision::from_object(&serde_json::from_value(value.clone()).unwrap()).unwrap()
+    };
+    let (new, old) = (read(&with), read(&without));
+    assert_eq!(
+        (&new.name, &new.spec, &new.applied),
+        (&old.name, &old.spec, &old.applied)
+    );
+    assert!(old.fixed.is_empty());
+    let status = &crd::definition()["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]
+        ["status"];
+    assert_eq!(status["x-kubernetes-preserve-unknown-fields"], json!(true));
+    assert!(status["properties"]["fixed"].is_null());
+}
+
+/// Fixed field hashes that cannot be read count as none, and the rest of
+/// the revision still reads.
+#[test]
+fn unreadable_fixed_field_hashes_read_as_none() {
+    let rev = of_web_with_fixed();
+    let obj = json!({
+        "apiVersion": keys::API_VERSION,
+        "kind": KIND,
+        "metadata": { "name": rev.name },
+        "spec": rev.spec,
+        "status": { "fixed": { "h": "not a map" } },
+    });
+    let read = Revision::from_object(&serde_json::from_value(obj).unwrap()).unwrap();
+    assert!(read.fixed.is_empty());
+    assert_eq!(read.spec, rev.spec);
 }
 
 #[tokio::test]

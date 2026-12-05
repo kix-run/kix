@@ -837,6 +837,25 @@ mod stop_advice_tests {
         assert!(!text.contains("--on-error"), "{text}");
     }
 
+    /// A refused replace is not something to go on past: the advice is to
+    /// fix it and deploy again.
+    #[test]
+    fn a_refused_replace_does_not_offer_on_error_continue() {
+        let invalid = refusal(RefusalReason::Invalid, None);
+        let mut doc = plan(Vec::new(), vec![invalid.clone()]);
+        doc.replaces = vec![kix::plan::document::Replaced {
+            resource: invalid.resource,
+            fields: vec!["spec.selector".into()],
+            owned: kix::manifest::fixed::Owned::Deleted,
+            loses_data: false,
+            claims_unchanged: false,
+        }];
+        let text = super::super::stop_advice(&doc, super::super::Command::Deploy).join("\n");
+        assert!(text.contains("Fix the refused writes."), "{text}");
+        assert!(text.contains("Then deploy again."), "{text}");
+        assert!(!text.contains("--on-error"), "{text}");
+    }
+
     #[test]
     fn a_refused_write_still_offers_on_error_continue() {
         let invalid = refusal(RefusalReason::Invalid, None);

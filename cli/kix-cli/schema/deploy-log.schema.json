@@ -246,13 +246,32 @@
         },
         {
           "additionalProperties": false,
+          "description": "The object was deleted and created again because the build changed\n`fields`, which Kubernetes does not let change on a live object.\n`owned` says what happened to the pods and volume claims it owned.\n`claims_unchanged` is set when the claims that exist stayed as they\nwere although the build changes the claims the object describes.",
           "properties": {
-            "recreated_in_place": {
-              "type": "string"
+            "replaced": {
+              "properties": {
+                "claims_unchanged": {
+                  "type": "boolean"
+                },
+                "fields": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "owned": {
+                  "$ref": "#/$defs/Owned"
+                }
+              },
+              "required": [
+                "fields",
+                "owned"
+              ],
+              "type": "object"
             }
           },
           "required": [
-            "recreated_in_place"
+            "replaced"
           ],
           "type": "object"
         },
@@ -522,6 +541,26 @@
         }
       ]
     },
+    "Owned": {
+      "description": "What a replace does to the pods and volume claims the replaced object\nowns.",
+      "oneOf": [
+        {
+          "const": "none",
+          "description": "The kind owns neither pods nor claims.",
+          "type": "string"
+        },
+        {
+          "const": "kept",
+          "description": "They stay, and the new object takes them over.",
+          "type": "string"
+        },
+        {
+          "const": "deleted",
+          "description": "They are deleted, and are gone before the new object is created.",
+          "type": "string"
+        }
+      ]
+    },
     "Phase": {
       "description": "What a node in flight is doing. Reported by the watchdog.",
       "oneOf": [
@@ -742,8 +781,8 @@
           "type": "string"
         },
         {
-          "const": "recreate",
-          "description": "Delete the live object, then apply. Tagged `recreate` because that\nis the act, whatever the trigger. The current producer is the\nrerun rule: a Job carrying the rerun annotation whose rerun hash\nchanged is run again, never patched, and the reason\nrides [`NodeDetail::Rerun`]. The executor applies plainly when\nnothing is live.",
+          "const": "replace",
+          "description": "Delete the live object, then create it again. The plan asks for it\nwhen the build changes a field Kubernetes does not let change on a\nlive object ([`NodeDetail::Replaced`] names the fields), or when a\nJob under the rerun rule runs again ([`NodeDetail::Rerun`] gives the\nreason). The executor applies plainly when nothing is live.",
           "type": "string"
         },
         {

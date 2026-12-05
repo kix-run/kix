@@ -1,0 +1,3 @@
+# 2026-12-05 · `cli/kix/src/cluster/revision/keep.rs` · After `--on-error continue` passes a failed replace, no later deploy can replace that object.
+
+A replace that fails before its delete leaves the old object in place. Under `--on-error continue` the new record still becomes current, the old record is superseded, and its revisions are cleaned. The live object then matches no revision's applied hash, so the next deploy applies the fixed-field change in place and Kubernetes refuses it. The way out today is to delete the object by hand. The cause is that a record that did not reach an object keeps nothing of the revision that last applied it. One fix is to keep that revision while a current record lists the object as not reached.

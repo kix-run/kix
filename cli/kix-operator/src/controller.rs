@@ -350,7 +350,8 @@ fn operator_error(e: LivePlanError) -> OperatorError {
         }
         LivePlanError::Tenancy(_)
         | LivePlanError::ReadForbidden(_)
-        | LivePlanError::Conversion(_) => OperatorError::ReconcileError(e.to_string()),
+        | LivePlanError::Conversion(_)
+        | LivePlanError::DataLoss(_) => OperatorError::ReconcileError(e.to_string()),
     }
 }
 

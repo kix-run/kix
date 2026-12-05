@@ -85,6 +85,8 @@ struct Rec {
     applied: Vec<(String, String)>,
     /// Each object its kept-orphans revision names, with its hash.
     kept: Vec<(ResourceId, String)>,
+    /// The hash of the fixed field `spec.x` recorded for each hash.
+    fixed: Vec<(String, String)>,
 }
 
 impl Rec {
@@ -96,7 +98,14 @@ impl Rec {
             objects: Vec::new(),
             applied: Vec::new(),
             kept: Vec::new(),
+            fixed: Vec::new(),
         }
+    }
+
+    /// Record `fixed` as the hash of the fixed field of `name` at `v`.
+    fn fixed(mut self, name: &str, v: &str, fixed: &str) -> Rec {
+        self.fixed.push((oh(name, v), fixed.into()));
+        self
     }
 
     /// Name `name` at `v`, with no applied hash.
@@ -160,6 +169,18 @@ fn tenancy(recs: &[Rec]) -> Tenancy {
         };
         let mut instance = revision(slot, &rec.objects);
         instance.applied = rec.applied.iter().cloned().collect();
+        instance.fixed = rec
+            .fixed
+            .iter()
+            .map(|(hash, fixed)| {
+                let stored = Stored {
+                    version: 1,
+                    fields: [(FIXED.to_string(), fixed.clone())].into(),
+                    loses_data: false,
+                };
+                (hash.clone(), stored)
+            })
+            .collect();
         let cluster_level = revision(Slot::ClusterLevel, &[]);
         let kept = (!rec.kept.is_empty()).then(|| revision(Slot::KeptOrphans, &rec.kept));
         let map = RevisionMap {
@@ -209,7 +230,7 @@ fn shown(decided: &Decided) -> Vec<String> {
         .map(|d| {
             let action = match &d.action {
                 ChangeAction::Apply(_) => "apply",
-                ChangeAction::Recreate(..) => "recreate",
+                ChangeAction::Replace(..) => "replace",
                 ChangeAction::Skip(_) => "skip",
                 ChangeAction::Orphan(_) => "orphan",
             };
@@ -246,6 +267,136 @@ fn forced(decided: &Decided, name: &str) -> bool {
         .iter()
         .find(|d| d.id.name == name)
         .is_some_and(|d| d.label.reverts_drift())
+}
+
+/// The one fixed field of [`fixed_manifest`].
+const FIXED: &str = "spec.x";
+
+/// Return [`manifest`] with a record of its fixed field, whose value has
+/// the hash `fixed`.
+fn fixed_manifest(name: &str, v: &str, fixed: &str) -> Value {
+    let mut m = manifest(name, v);
+    let note = json!({ "version": 1, "fields": { FIXED: { "hash": fixed, "owned": "deleted" } } });
+    m["metadata"]["annotations"][keys::FIXED_FIELDS] = json!(note.to_string());
+    m
+}
+
+/// Return the fixed fields a decision replaces `name` for.
+fn replaced_for(decided: &Decided, name: &str) -> Option<Vec<String>> {
+    let decision = decided.decisions.iter().find(|d| d.id.name == name)?;
+    Some(decision.action.replace_reason()?.fixed()?.fields.clone())
+}
+
+/// A build that changes a fixed field replaces the object. The record of
+/// what is on the cluster is the revision whose applied hash the live
+/// object matches.
+#[test]
+fn a_changed_fixed_field_replaces_the_object() {
+    let ledger = ledger(&[Rec::new("cur", PHASE_ACTIVE, true)
+        .applied("web", "1")
+        .fixed("web", "1", "f1")]);
+    let new = [fixed_manifest("web", "2", "f2")];
+    let decided = decide_cli(&new, vec![live("web", "1")], &ledger);
+    assert_eq!(shown(&decided), ["web: replace intended"]);
+    assert_eq!(replaced_for(&decided, "web"), Some(vec![FIXED.to_string()]));
+    assert!(!forced(&decided, "web"));
+}
+
+/// A build that changes other fields and leaves the fixed field alone
+/// applies the object in place.
+#[test]
+fn an_unchanged_fixed_field_is_applied_in_place() {
+    let ledger = ledger(&[Rec::new("cur", PHASE_ACTIVE, true)
+        .applied("web", "1")
+        .fixed("web", "1", "f1")]);
+    let new = [fixed_manifest("web", "2", "f1")];
+    let decided = decide_cli(&new, vec![live("web", "1")], &ledger);
+    assert_eq!(shown(&decided), ["web: apply intended"]);
+}
+
+/// A revision an older Kix wrote records no fixed field. The object is
+/// applied in place, and Kubernetes refuses the apply if a fixed field
+/// changed.
+#[test]
+fn an_object_with_no_record_of_its_fixed_fields_is_applied_in_place() {
+    let ledger = ledger(&[Rec::new("cur", PHASE_ACTIVE, true).applied("web", "1")]);
+    let new = [fixed_manifest("web", "2", "f2")];
+    let decided = decide_cli(&new, vec![live("web", "1")], &ledger);
+    assert_eq!(shown(&decided), ["web: apply intended"]);
+    assert_eq!(replaced_for(&decided, "web"), None);
+}
+
+/// A live object that matches no applied hash was made by hand, or by a
+/// deploy that stopped before it recorded the hash. No revision says which
+/// build it comes from, so the plan does not guess: it applies the object
+/// in place, and Kubernetes refuses the apply if a fixed field differs.
+#[test]
+fn an_object_no_revision_matches_is_never_replaced() {
+    let ledger = ledger(&[Rec::new("cur", PHASE_ACTIVE, true)
+        .applied("web", "1")
+        .fixed("web", "1", "f1")]);
+    let new = [fixed_manifest("web", "2", "f2")];
+    let decided = decide_cli(&new, vec![live("web", "9")], &ledger);
+    assert_eq!(replaced_for(&decided, "web"), None);
+    assert!(
+        shown(&decided)[0].starts_with("web: apply"),
+        "{:?}",
+        shown(&decided)
+    );
+}
+
+/// A plan that reads the cluster and sends nothing finds the same replaces
+/// as a deploy's plan, from the same revisions.
+#[test]
+fn a_read_only_plan_finds_the_replaces_a_deploy_makes() {
+    let recs = [Rec::new("cur", PHASE_ACTIVE, true)
+        .applied("web", "1")
+        .fixed("web", "1", "f1")
+        .applied("api", "1")
+        .fixed("api", "1", "g1")];
+    let tenancy = tenancy(&recs);
+    let new = [
+        fixed_manifest("web", "2", "f2"),
+        fixed_manifest("api", "2", "g1"),
+    ];
+    let (web, api, drifted) = (live("web", "1"), live("api", "1"), live("web", "9"));
+    let found = fixed_replaces(&new, &[&web, &api], &tenancy);
+    let names: Vec<String> = found
+        .iter()
+        .filter_map(|a| a.written().map(|m| ResourceId::from_value(m).name))
+        .collect();
+    assert_eq!(names, ["web"]);
+    assert!(fixed_replaces(&new, &[&drifted, &api], &tenancy).is_empty());
+    assert!(fixed_replaces(&new, &[], &tenancy).is_empty());
+}
+
+/// A deploy that stopped after it replaced an object recorded the new
+/// object's applied hash at once. The next plan finds the live object in
+/// the stopped deploy's revision, whose fixed field is the build's, and
+/// does not replace it again.
+#[test]
+fn an_object_a_stopped_deploy_replaced_is_not_replaced_again() {
+    let ledger = ledger(&[
+        Rec::new("cur", PHASE_ACTIVE, true)
+            .applied("web", "1")
+            .fixed("web", "1", "f1"),
+        Rec::new("stopped", PHASE_FAILED, false)
+            .applied("web", "2")
+            .fixed("web", "2", "f2"),
+    ]);
+    let new = [fixed_manifest("web", "2", "f2")];
+    let decided = decide_cli(&new, vec![live("web", "2")], &ledger);
+    assert_eq!(replaced_for(&decided, "web"), None);
+}
+
+/// A new object is applied, whatever fixed fields its build records.
+#[test]
+fn a_missing_object_with_fixed_fields_is_applied() {
+    let ledger = ledger(&[Rec::new("cur", PHASE_ACTIVE, true)
+        .applied("web", "1")
+        .fixed("web", "1", "f1")]);
+    let decided = decide_cli(&[fixed_manifest("web", "2", "f2")], vec![], &ledger);
+    assert_eq!(shown(&decided), ["web: apply intended"]);
 }
 
 // The eight cases of the one rule. The current record `cur` applied `web`

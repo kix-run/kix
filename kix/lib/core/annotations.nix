@@ -77,6 +77,13 @@ rec {
     # (`holdsDataOf`). Migration pair detection reads it.
     holdsData = key "holds-data";
 
+    # JSON: the value of each field of the object that Kubernetes does not
+    # let change on a live object, as a hash, with what a replace does to
+    # the objects it owns (`kindFacts.fixedFieldsOf`). Kix does not send it
+    # to the cluster. A deploy stores it in the object's revision and
+    # replaces the object when a later build records another value.
+    fixedFields = key "fixed-fields";
+
     # Graph and deploy behaviour.
     dependsOn = key "depends-on";
     readiness = key "readiness";

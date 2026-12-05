@@ -1,0 +1,5 @@
++++
+kind = "added"
+cli = ["kix plan", "kix deploy --dry-run"]
++++
+No changes are needed to existing plan parsers. JSON and YAML output from `kix plan`, `kix plan --read-only`, `kix deploy --dry-run`, and live `kix diff` now includes a top-level `replaces` list when a deploy will delete and recreate objects for changed immutable fields (omitted when empty). Each entry records `resource`, `fields` (the changed field paths), `owned` (`"none"`, `"deleted"`, or `"kept"` for owned pods and volume claims), `loses_data`, and optional `claims_unchanged: true` when a StatefulSet's `spec.volumeClaimTemplates` changes without updating existing volume claims. `packages.summary` adds a `replaced` count, and text and Markdown summaries add `N object(s) replaced`. When a replacement deletes stored data, its `migrations` entry sets both `source` and `target` to that object and lists the changed field paths in `replaced`. In server-side dry runs, Kix checks each new object under `<name>-kix-dry-run-<5 characters>` while the old object remains on the cluster, so dry-run errors show that temporary name and cannot check rules or conflicts on `<name>`.

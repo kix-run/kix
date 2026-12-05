@@ -3,9 +3,9 @@
 //! Uses server-side apply (`Patch::Apply`) under the Kix cluster's own field
 //! manager ([`super::field_manager`]).
 //! Change detection diffs two sets of stamped manifests locally by comparing
-//! object hashes, without querying the live cluster. A Job under the rerun
-//! rule is recreated only when its content hash changed or its last run
-//! failed (see [`changed`]).
+//! object hashes, without querying the live cluster. [`changed`] decides
+//! whether a changed object is applied in place or replaced: deleted and
+//! created again.
 
 mod ssa;
 #[cfg(test)]
@@ -13,6 +13,7 @@ mod tests;
 
 use std::collections::{HashMap, HashSet};
 
+use crate::manifest::fixed::{FixedChange, FixedFields, Stored};
 use crate::manifest::hash::object_hash;
 use crate::manifest::keys;
 use crate::manifest::kinds::{self, GroupKind};
@@ -71,15 +72,44 @@ impl RerunReason {
     }
 }
 
+/// Why a deploy replaces an object: deletes it and creates it again under
+/// the same name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReplaceReason {
+    /// A Job under the rerun rule runs again.
+    Rerun(RerunReason),
+    /// The build changes fields that Kubernetes does not let change on a
+    /// live object.
+    FixedFields(FixedChange),
+}
+
+impl ReplaceReason {
+    /// Return the reason a Job runs again, when that is why it is replaced.
+    pub fn rerun(&self) -> Option<RerunReason> {
+        match self {
+            ReplaceReason::Rerun(reason) => Some(*reason),
+            ReplaceReason::FixedFields(_) => None,
+        }
+    }
+
+    /// Return the fixed fields that changed, when that is why the object is
+    /// replaced.
+    pub fn fixed(&self) -> Option<&FixedChange> {
+        match self {
+            ReplaceReason::Rerun(_) => None,
+            ReplaceReason::FixedFields(change) => Some(change),
+        }
+    }
+}
+
 /// Change action determined by diffing the old and new activations.
 #[derive(Debug, Clone)]
 pub enum ChangeAction {
     /// Resource is new or changed and needs to be applied.
     Apply(Value),
-    /// Job under the rerun rule that is new, whose own content changed, or
-    /// whose last run failed. It is deleted and created again so that it
-    /// runs again.
-    Recreate(Value, RerunReason),
+    /// Resource is deleted and created again, because it cannot change in
+    /// place or because it is a Job that runs again.
+    Replace(Value, ReplaceReason),
     /// Resource is unchanged and can be skipped.
     Skip(ResourceId),
     /// Resource exists in the old activation but not the new one and is a
@@ -88,10 +118,18 @@ pub enum ChangeAction {
 }
 
 impl ChangeAction {
+    /// Return why this action replaces the object, if it does.
+    pub fn replace_reason(&self) -> Option<&ReplaceReason> {
+        match self {
+            ChangeAction::Replace(_, reason) => Some(reason),
+            _ => None,
+        }
+    }
+
     /// Return the manifest this action writes, if it writes one.
     pub fn written(&self) -> Option<&Value> {
         match self {
-            ChangeAction::Apply(m) | ChangeAction::Recreate(m, _) => Some(m),
+            ChangeAction::Apply(m) | ChangeAction::Replace(m, _) => Some(m),
             ChangeAction::Skip(_) | ChangeAction::Orphan(_) => None,
         }
     }
@@ -110,39 +148,74 @@ fn manifest_rerun_hash(manifest: &Value) -> Option<&str> {
 pub(crate) enum Deployed<'a> {
     /// Nothing: the object is new to the cluster.
     Nothing,
-    /// The object, with the `kix.run/rerun-hash` it was deployed with, or
-    /// `None` when that value is not known.
-    RerunHash(Option<&'a str>),
+    /// The object. `rerun_hash` is the `kix.run/rerun-hash` it was deployed
+    /// with, and `fixed` the hashes of its fixed fields. Each is `None`
+    /// when Kix has no record of it.
+    Object {
+        rerun_hash: Option<&'a str>,
+        fixed: Option<&'a Stored>,
+    },
+}
+
+impl<'a> Deployed<'a> {
+    /// Return an object deployed with `rerun_hash`, whose fixed fields Kix
+    /// has no record of.
+    pub(crate) fn rerun_hash(rerun_hash: Option<&'a str>) -> Deployed<'a> {
+        Deployed::Object {
+            rerun_hash,
+            fixed: None,
+        }
+    }
 }
 
 /// Return the action for `manifest`, which is new, differs from what was
 /// last deployed, or is a Job whose last run failed. This is the one place
-/// that decides whether a Job under the rerun rule runs again.
+/// that decides whether a changed object is applied in place or replaced.
 ///
-/// Such a Job is recreated when `last_run_failed` says its live object
-/// failed, which the plan reads from the cluster (see
+/// A Job under the rerun rule is replaced when `last_run_failed` says its
+/// live object failed, which the plan reads from the cluster (see
 /// `DeployPlan::rerun_failed`). A new Job takes the same path, so the
 /// engine replaces a Job of that name that no build recorded. Otherwise the
-/// Job is recreated when its `kix.run/rerun-hash` differs from the value
+/// Job is replaced when its `kix.run/rerun-hash` differs from the value
 /// `deployed` holds. A change that leaves its own content alone, such as a
 /// new label on its namespace, applies it in place. A Job that a release
-/// before 0.10 deployed has no old value and is recreated.
+/// before 0.10 deployed has no old value and is replaced.
+///
+/// Any other object is replaced when the build records another value for
+/// one of its fixed fields than `deployed` holds
+/// ([`FixedFields::changed_from`]). An object whose fixed fields Kix has no
+/// record of is applied in place, and Kubernetes refuses the apply if it
+/// changes one.
 pub(crate) fn changed(
     manifest: &Value,
     deployed: Deployed<'_>,
     last_run_failed: bool,
 ) -> ChangeAction {
     if !wants_rerun(manifest) {
-        return ChangeAction::Apply(manifest.clone());
+        let Deployed::Object {
+            fixed: Some(stored),
+            ..
+        } = deployed
+        else {
+            return ChangeAction::Apply(manifest.clone());
+        };
+        return match FixedFields::of(manifest).and_then(|new| new.changed_from(stored)) {
+            Some(change) => {
+                ChangeAction::Replace(manifest.clone(), ReplaceReason::FixedFields(change))
+            }
+            None => ChangeAction::Apply(manifest.clone()),
+        };
     }
     let content = manifest_rerun_hash(manifest);
     let reason = match deployed {
         _ if last_run_failed => RerunReason::LastRunFailed,
         Deployed::Nothing => RerunReason::New,
-        Deployed::RerunHash(old) if old.is_none() || content != old => RerunReason::Changed,
-        Deployed::RerunHash(_) => return ChangeAction::Apply(manifest.clone()),
+        Deployed::Object { rerun_hash, .. } if rerun_hash.is_none() || content != rerun_hash => {
+            RerunReason::Changed
+        }
+        Deployed::Object { .. } => return ChangeAction::Apply(manifest.clone()),
     };
-    ChangeAction::Recreate(manifest.clone(), reason)
+    ChangeAction::Replace(manifest.clone(), ReplaceReason::Rerun(reason))
 }
 
 /// Detect changes by diffing two sets of stamped manifests locally.
@@ -151,8 +224,9 @@ pub(crate) fn changed(
 /// their object hashes ([`crate::manifest::hash::object_hash`]), which a
 /// deploy compares too: an object whose dependencies changed and whose own
 /// manifest did not is skipped. An import marker is always skipped, because
-/// Kix writes nothing for it. Returns [`ChangeAction::Apply`] or
-/// [`ChangeAction::Skip`] for each manifest in `new_manifests`, followed by
+/// Kix writes nothing for it. Returns [`ChangeAction::Apply`],
+/// [`ChangeAction::Replace`], or [`ChangeAction::Skip`] for each manifest in
+/// `new_manifests` ([`changed`]), followed by
 /// [`ChangeAction::Orphan`] for prunable resources present in
 /// `old_manifests` but absent from `new_manifests`. Pass the manifests of
 /// builds only, as the offline plan does: the deployed build from this
@@ -187,11 +261,12 @@ pub(crate) fn detect_changes(
             }
             Some(old) => {
                 matched_old_ids.insert(rid);
-                actions.push(changed(
-                    manifest,
-                    Deployed::RerunHash(manifest_rerun_hash(old)),
-                    false,
-                ));
+                let fixed = FixedFields::of(old).map(|f| f.stored());
+                let deployed = Deployed::Object {
+                    rerun_hash: manifest_rerun_hash(old),
+                    fixed: fixed.as_ref(),
+                };
+                actions.push(changed(manifest, deployed, false));
             }
             None => {
                 actions.push(changed(manifest, Deployed::Nothing, false));

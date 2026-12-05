@@ -88,6 +88,35 @@ pub enum LivePlanError {
     /// The records an older Kix wrote cannot be given revisions.
     #[error("{0}. Nothing was applied or deleted")]
     Conversion(Box<crate::cluster::revision::convert::Refusal>),
+    /// The plan replaces objects in a way that deletes their data, and the
+    /// record does not say that this was accepted.
+    #[error("{0}")]
+    DataLoss(DataLoss),
+}
+
+/// The objects a plan replaces in a way that deletes their data, for a
+/// record that does not say this was accepted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DataLoss {
+    /// Each object with the fields that changed, sorted.
+    pub replaced: Vec<(ResourceId, Vec<String>)>,
+}
+
+impl std::fmt::Display for DataLoss {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let list: Vec<String> = self
+            .replaced
+            .iter()
+            .map(|(rid, fields)| format!("{rid} ({} changed)", fields.join(", ")))
+            .collect();
+        write!(
+            f,
+            "the Kix operator stopped because replacing {} object(s) would delete stored data: {}. The operator never deletes stored data during drift repair, and requires `--accept-migrations` (`{}: \"true\"` on the Activation) during a deploy or rollback. Back up or migrate your data first, then run `kix deploy --operator --accept-migrations` or `kix rollback --operator --accept-migrations`. Nothing was applied or deleted",
+            list.len(),
+            list.join(", "),
+            crate::manifest::keys::MIGRATIONS_ACCEPTED,
+        )
+    }
 }
 
 /// A drifted object the operator leaves as it is, because another field
@@ -159,7 +188,8 @@ impl LivePlan {
     ///
     /// `deploys` says that the run deploys the record, rather than repairing
     /// drift without writing it. A repair refuses on a Kix cluster an older
-    /// Kix deployed last.
+    /// Kix deployed last, and it never replaces an object with its data,
+    /// whatever the record's acceptance mark says.
     pub async fn sweep(
         client: &Client,
         activation: &DynamicObject,
@@ -240,6 +270,22 @@ impl LivePlan {
         live = crate::cluster::apply::baseline_manifests(&live, &[decided.orphan_manifests]);
         // Every manifest here is a live object, so the edges come from this
         // Kix cluster's revisions.
+        // The operator asks no one. It replaces an object with its data
+        // only while it deploys a record that the CLI marked as accepted.
+        // The mark stays on the record after that deploy, and a repair the
+        // operator starts itself, such as the one that restores the current
+        // record after a newer deploy failed, was accepted by nobody.
+        let losing = crate::cluster::migrate::replaces_losing_data(&decided.actions);
+        let accepted = deploys && crate::cluster::activation::migrations_accepted(activation);
+        let refused = crate::cluster::migrate::refused(&losing, accepted);
+        if !refused.is_empty() {
+            let mut replaced: Vec<(ResourceId, Vec<String>)> = refused
+                .iter()
+                .map(|pair| (pair.target.clone(), pair.replaced.clone()))
+                .collect();
+            replaced.sort();
+            return Err(LivePlanError::DataLoss(DataLoss { replaced }));
+        }
         let prior = ledger.prior(live);
         let drift_not_reverted = decided.drift_not_reverted;
         let unknown = decided.unknown;
@@ -710,7 +756,7 @@ mod tests {
         plan.nodes()
             .iter()
             .filter_map(|n| match &n.action {
-                ChangeAction::Recreate(_, reason) => Some(*reason),
+                ChangeAction::Replace(_, reason) => reason.rerun(),
                 _ => None,
             })
             .collect()
@@ -1678,6 +1724,179 @@ mod tests {
                 .collect()
         }
 
+        /// Return a ConfigMap that records one fixed field with hash
+        /// `fixed`, and that takes its data with it when it is deleted.
+        fn holding_data(name: &str, fixed: &str) -> Value {
+            let mut m = config_map(name, fixed);
+            let note = json!({
+                "version": 1,
+                "fields": { "data.k": { "hash": fixed, "owned": "none" } },
+                "losesData": true,
+            });
+            m["metadata"]["annotations"] = json!({ (keys::FIXED_FIELDS): note.to_string() });
+            m
+        }
+
+        /// A build that changes a fixed field of an object that holds data
+        /// is a replace that loses the data. The CLI's plan lists it, and
+        /// the operator plans it only for a record that says the person who
+        /// handed it over accepted that.
+        #[tokio::test]
+        async fn the_operator_replaces_an_object_with_its_data_only_when_accepted() {
+            let api = FakeApi::new([]);
+            api.track_owners();
+            let v1 = release("a-v1", &[holding_data("store", "f1")]);
+            let first = cli_deploy(&api, &v1).await.unwrap();
+            assert_eq!(first.failed, 0, "{first:?}");
+            assert!(cli_plan(&api, &v1).await.pkg_diff().replaces.is_empty());
+
+            let v2 = release("a-v2", &[holding_data("store", "f2")]);
+            let plan = cli_plan(&api, &v2).await;
+            let replaces = &plan.pkg_diff().replaces;
+            assert_eq!(replaces.len(), 1, "{replaces:?}");
+            assert!(replaces[0].loses_data);
+            assert_eq!(replaces[0].fields, ["data.k"]);
+
+            let client = api.client();
+            let name = current_baseline(&client).await.active.unwrap().name;
+            let desired: Vec<Value> = manifests(&v2)
+                .into_iter()
+                .filter(|m| !crate::manifest::lifecycle::is_record(m))
+                .collect();
+            let sweep_as = |record: DynamicObject, deploys: bool| {
+                let (client, desired, set) = (&client, &desired, RevisionSet::of("a", &v2));
+                async move { LivePlan::sweep(client, &record, desired, Some(set), deploys).await }
+            };
+            let sweep = |record: DynamicObject| sweep_as(record, true);
+            let read = || -> DynamicObject {
+                let record = api.object(crate::manifest::lifecycle::RECORD_KIND, &name);
+                serde_json::from_value(record.unwrap()).unwrap()
+            };
+            let writes_before = api.bodies().len();
+            let refused = match sweep(read()).await {
+                Err(LivePlanError::DataLoss(loss)) => loss,
+                Ok(_) => panic!("the operator planned a replace that loses data"),
+                Err(e) => panic!("{e}"),
+            };
+            assert_eq!(refused.replaced.len(), 1);
+            assert_eq!(refused.replaced[0].0.name, "store");
+            assert_eq!(refused.replaced[0].1, ["data.k"]);
+            let text = LivePlanError::DataLoss(refused).to_string();
+            assert!(text.contains("--accept-migrations"), "{text}");
+            assert!(text.ends_with("Nothing was applied or deleted"), "{text}");
+            assert_eq!(
+                api.bodies().len(),
+                writes_before,
+                "the refusal wrote something"
+            );
+
+            let mut accepted = read();
+            accepted
+                .metadata
+                .annotations
+                .get_or_insert_default()
+                .insert(keys::MIGRATIONS_ACCEPTED.to_string(), "true".to_string());
+            let planned = sweep(accepted.clone()).await.unwrap();
+            assert_eq!(planned.applies(), 1);
+            // The mark is for the deploy that was handed over. A repair of
+            // the same record later does not count as accepted.
+            assert!(matches!(
+                sweep_as(accepted, false).await,
+                Err(LivePlanError::DataLoss(_))
+            ));
+        }
+
+        /// A replace asks Kubernetes about the new object before it deletes
+        /// the old one. When Kubernetes refuses the new object, the plan
+        /// lists the refusal, and a run that goes on past failures fails
+        /// the object and deletes nothing.
+        #[tokio::test]
+        async fn a_replace_whose_new_object_is_refused_deletes_nothing() {
+            let api = FakeApi::new([]);
+            api.track_owners();
+            let v1 = release("a-v1", &[holding_data("store", "f1")]);
+            cli_deploy(&api, &v1).await.unwrap();
+            let v2 = release("a-v2", &[holding_data("store", "f2")]);
+            api.refuse_names_with("-kix-dry-run-", 403);
+            let plan = cli_plan_with(&api, "a", &v2, &["--accept-migrations"]).await;
+            assert_eq!(plan.pkg_diff().replaces.len(), 1);
+
+            let before = api.requests().len();
+            let config = SchedulerConfig {
+                on_error: crate::cluster::scheduler::OnErrorPolicy::Continue,
+                ..test_config()
+            };
+            let result = cli_run_with(&api, "a", plan, config).await.unwrap();
+            assert_eq!(result.failed, 1, "{result:?}");
+            let requests = api.requests();
+            let deletes: Vec<&String> = requests[before..]
+                .iter()
+                .filter(|line| line.starts_with("DELETE") && line.contains("/configmaps/"))
+                .collect();
+            assert!(deletes.is_empty(), "{deletes:?}");
+            assert_eq!(api.object("ConfigMap", "store").unwrap()["data"]["k"], "f1");
+            let message = &result.failures[0].message;
+            assert!(message.contains("was not deleted"), "{message}");
+            assert!(
+                message.contains("delete the old ConfigMap/store@app with `kubectl delete`"),
+                "{message}"
+            );
+        }
+
+        /// The operator makes no dry run before it deploys, so the replace
+        /// itself asks Kubernetes about the new object before the delete.
+        /// A refused new object fails the deploy and the old object stays.
+        #[tokio::test]
+        async fn the_operator_deletes_nothing_for_a_refused_new_object() {
+            let api = FakeApi::new([]);
+            api.track_owners();
+            let v1 = release("a-v1", &[holding_data("store", "f1")]);
+            cli_deploy(&api, &v1).await.unwrap();
+            let v2 = release("a-v2", &[holding_data("store", "f2")]);
+            let name = current_baseline(&api.client()).await.active.unwrap().name;
+            let mut record: DynamicObject = serde_json::from_value(
+                api.object(crate::manifest::lifecycle::RECORD_KIND, &name)
+                    .unwrap(),
+            )
+            .unwrap();
+            record
+                .metadata
+                .annotations
+                .get_or_insert_default()
+                .insert(keys::MIGRATIONS_ACCEPTED.to_string(), "true".to_string());
+            let desired: Vec<Value> = manifests(&v2)
+                .into_iter()
+                .filter(|m| !crate::manifest::lifecycle::is_record(m))
+                .collect();
+            let plan = LivePlan::sweep(
+                &api.client(),
+                &record,
+                &desired,
+                Some(RevisionSet::of("a", &v2)),
+                true,
+            )
+            .await
+            .unwrap();
+            assert_eq!(plan.applies(), 1);
+
+            api.refuse_names_with("-kix-dry-run-", 403);
+            let before = api.requests().len();
+            let result = operator_run(
+                &api,
+                plan,
+                crate::cluster::scheduler::OnErrorPolicy::Continue,
+            )
+            .await;
+            assert_eq!(result.failed, 1, "{result:?}");
+            let deletes: Vec<String> = api.requests()[before..]
+                .iter()
+                .filter(|line| line.starts_with("DELETE") && line.contains("/configmaps/"))
+                .cloned()
+                .collect();
+            assert!(deletes.is_empty(), "{deletes:?}");
+            assert_eq!(api.object("ConfigMap", "store").unwrap()["data"]["k"], "f1");
+        }
+
         /// Plan, run, and plan again: the second plan writes nothing, from
         /// the CLI and from the operator. An autoscaler that changes a ceded
         /// field leaves both plans with nothing to write. A field another
@@ -1784,14 +2003,15 @@ mod tests {
             );
         }
 
-        /// The seven retired notes, which no request may carry but the
+        /// The eight retired notes, which no request may carry but the
         /// Activation record's own.
-        const RETIRED: [&str; 7] = [
+        const RETIRED: [&str; 8] = [
             keys::IDENTITY_HASH,
             keys::DEPENDS_ON,
             keys::PACKAGE,
             keys::PACKAGE_NAMESPACE,
             keys::LIFECYCLE,
+            keys::FIXED_FIELDS,
             keys::ACTIVATIONS,
             keys::APPLIED_HASH,
         ];

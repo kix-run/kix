@@ -21,7 +21,7 @@ Resource kinds:
 
 Resources:
   (cluster-scoped):
-    Activation.kix.run/test-cli-fixture-phqz5fwmyhfs
+    Activation.kix.run/test-cli-fixture-l2rc1093cpas
     Namespace/fixture
   fixture:
     ConfigMap/store

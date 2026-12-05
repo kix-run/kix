@@ -24,6 +24,7 @@ use serde_json::Value;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+use crate::manifest::fixed::Owned;
 use crate::manifest::types::ResourceId;
 
 use super::super::apply::{ApplyAction, ApplyError, ApplyResult};
@@ -35,7 +36,7 @@ use super::super::readiness::{Deletion, ImportTarget, ReadinessError, ReadinessR
 use super::super::secrets::{HydrationResult, SecretError};
 pub use super::Finalized;
 use super::{
-    DeleteError, DeployRecord, OnStatus, ReadError, RecordWriteError, RecreateError, ResourceIo,
+    DeleteError, DeployRecord, OnStatus, ReadError, RecordWriteError, ReplaceError, ResourceIo,
     SecretHydrator,
 };
 
@@ -130,12 +131,12 @@ pub struct NodeScript {
 pub enum ApplyFailure {
     /// Any other error, rendered with this message.
     Other(String),
-    /// Immutable-field conflict, which triggers an in-place recreate when
-    /// pre-authorized.
+    /// Kubernetes refuses the change to a field it does not let change on a
+    /// live object.
     ImmutableConflict,
     /// The object is being deleted, and was still there when the wait ended:
     /// `ApplyError::StillBeingDeleted` from an apply,
-    /// `RecreateError::StillExists` from a recreate.
+    /// `ReplaceError::StillExists` from a replace.
     StillBeingDeleted(Stuck),
 }
 
@@ -187,7 +188,7 @@ pub enum Call {
     ApplyStart(ResourceId),
     ApplyEnd(ResourceId),
     GetLive(ResourceId),
-    RecreateStart(ResourceId),
+    ReplaceStart(ResourceId, Owned),
     ReadyStart(ResourceId),
     ReadyEnd(ResourceId),
     RediscoverStart,
@@ -508,14 +509,15 @@ impl ResourceIo for ScriptedOps {
         script.live.run().await.map_err(ReadError::Scripted)
     }
 
-    async fn recreate_in_place(
+    async fn replace(
         &self,
         manifest: &Value,
+        owned: Owned,
         _timeout: Duration,
         _cancel: &CancelToken,
-    ) -> Result<ApplyResult, RecreateError> {
+    ) -> Result<ApplyResult, ReplaceError> {
         let rid = ResourceId::from_value(manifest);
-        self.record(Call::RecreateStart(rid.clone()));
+        self.record(Call::ReplaceStart(rid.clone(), owned));
         let script = self.node_script(&rid);
         script
             .recreate
@@ -528,10 +530,10 @@ impl ResourceIo for ScriptedOps {
                 applied_hash: None,
             })
             .map_err(|failure| match failure {
-                ApplyFailure::StillBeingDeleted(stuck) => RecreateError::StillExists { rid, stuck },
-                ApplyFailure::Other(message) => RecreateError::Scripted(message),
+                ApplyFailure::StillBeingDeleted(stuck) => ReplaceError::StillExists { rid, stuck },
+                ApplyFailure::Other(message) => ReplaceError::Scripted(message),
                 ApplyFailure::ImmutableConflict => {
-                    RecreateError::Scripted("scripted immutable conflict".into())
+                    ReplaceError::Scripted("scripted immutable conflict".into())
                 }
             })
     }

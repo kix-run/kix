@@ -612,7 +612,7 @@ fn rerun_job_with_new_content_is_recreated() {
     let old = vec![rerun_job("id1", Some("c1"))];
     let new = vec![rerun_job("id2", Some("c2"))];
     let actions = detect_changes(&new, &old);
-    assert!(matches!(&actions[..], [ChangeAction::Recreate(..)]));
+    assert!(matches!(&actions[..], [ChangeAction::Replace(..)]));
 }
 
 /// A new Job, and a Job deployed by a release that wrote no rerun hash, have
@@ -622,12 +622,12 @@ fn rerun_job_without_an_old_rerun_hash_is_recreated() {
     let new = vec![rerun_job("id2", Some("c1"))];
     assert!(matches!(
         &detect_changes(&new, &[])[..],
-        [ChangeAction::Recreate(..)]
+        [ChangeAction::Replace(..)]
     ));
     let old = vec![rerun_job("id1", None)];
     assert!(matches!(
         &detect_changes(&new, &old)[..],
-        [ChangeAction::Recreate(..)]
+        [ChangeAction::Replace(..)]
     ));
 }
 
@@ -665,23 +665,23 @@ fn rerun_job_whose_last_run_failed_names_the_failed_run() {
         assert!(matches!(
             changed(
                 &rerun_job("id2", Some("c1")),
-                Deployed::RerunHash(old_content),
+                Deployed::rerun_hash(old_content),
                 true
             ),
-            ChangeAction::Recreate(_, RerunReason::LastRunFailed)
+            ChangeAction::Replace(_, ReplaceReason::Rerun(RerunReason::LastRunFailed))
         ));
     }
     assert!(matches!(
         changed(
             &rerun_job("id2", Some("c1")),
-            Deployed::RerunHash(Some("c0")),
+            Deployed::rerun_hash(Some("c0")),
             false
         ),
-        ChangeAction::Recreate(_, RerunReason::Changed)
+        ChangeAction::Replace(_, ReplaceReason::Rerun(RerunReason::Changed))
     ));
     assert!(matches!(
         changed(&rerun_job("id2", Some("c1")), Deployed::Nothing, false),
-        ChangeAction::Recreate(_, RerunReason::New)
+        ChangeAction::Replace(_, ReplaceReason::Rerun(RerunReason::New))
     ));
     let plain = manifest("Job", "bootstrap", "db", "id2", "");
     assert!(matches!(
@@ -1212,4 +1212,85 @@ async fn an_apply_reports_the_fields_the_server_did_not_keep() {
     .await
     .unwrap();
     assert!(result.not_kept.is_empty(), "{:?}", result.not_kept);
+}
+
+/// Return a Deployment whose build records `selector` as the hash of its
+/// fixed field `spec.selector`, or records nothing.
+fn with_fixed(selector: Option<&str>) -> Value {
+    let mut m = manifest("Deployment", "web", "app", "id2", "");
+    if let Some(hash) = selector {
+        let note = json!({ "version": 1, "fields": { "spec.selector": { "hash": hash, "owned": "deleted" } } });
+        m["metadata"]["annotations"][keys::FIXED_FIELDS] = json!(note.to_string());
+    }
+    m
+}
+
+fn stored(selector: &str) -> Stored {
+    Stored {
+        version: 1,
+        fields: [("spec.selector".to_string(), selector.to_string())].into(),
+        loses_data: false,
+    }
+}
+
+/// An object is replaced when its build records another value for a fixed
+/// field than the deployed object's record holds.
+#[test]
+fn a_changed_fixed_field_is_a_replace() {
+    let old = stored("s1");
+    let deployed = Deployed::Object {
+        rerun_hash: None,
+        fixed: Some(&old),
+    };
+    let ChangeAction::Replace(_, ReplaceReason::FixedFields(change)) =
+        changed(&with_fixed(Some("s2")), deployed, false)
+    else {
+        panic!("not a replace");
+    };
+    assert_eq!(change.fields, ["spec.selector"]);
+    assert!(matches!(
+        changed(&with_fixed(Some("s1")), deployed, false),
+        ChangeAction::Apply(_)
+    ));
+}
+
+/// Without a record on either side the object is applied in place: a
+/// deployed object Kix has no record of, a new object, and a build that
+/// records nothing.
+#[test]
+fn a_missing_record_of_fixed_fields_is_an_apply() {
+    let old = stored("s1");
+    for (manifest, deployed) in [
+        (with_fixed(Some("s2")), Deployed::rerun_hash(None)),
+        (with_fixed(Some("s2")), Deployed::Nothing),
+        (
+            with_fixed(None),
+            Deployed::Object {
+                rerun_hash: None,
+                fixed: Some(&old),
+            },
+        ),
+    ] {
+        assert!(matches!(
+            changed(&manifest, deployed, false),
+            ChangeAction::Apply(_)
+        ));
+    }
+}
+
+/// The offline comparison of two builds reads the old build's record from
+/// its manifest.
+#[test]
+fn detect_changes_replaces_for_a_fixed_field_the_old_build_records() {
+    let mut old = with_fixed(Some("s1"));
+    old["metadata"]["annotations"][keys::IDENTITY_HASH] = json!("id1");
+    old["spec"] = json!({ "replicas": 1 });
+    let actions = detect_changes(&[with_fixed(Some("s2"))], &[old]);
+    assert!(
+        matches!(
+            actions.as_slice(),
+            [ChangeAction::Replace(_, ReplaceReason::FixedFields(_))]
+        ),
+        "{actions:?}"
+    );
 }

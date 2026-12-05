@@ -39,6 +39,7 @@ use serde_json::Value;
 use thiserror::Error;
 
 use crate::legacy_domain::LegacyDomainError;
+use crate::manifest::fixed::Owned;
 use crate::manifest::types::ResourceId;
 
 use super::activation::RecordsError;
@@ -95,18 +96,35 @@ pub(crate) trait ResourceIo: Send + Sync + 'static {
     /// read even during a dry run.
     async fn get_live(&self, rid: &ResourceId) -> Result<Option<Value>, ReadError>;
 
-    /// Delete the live object, wait for it to be gone, and re-apply. Called
-    /// after an immutable-field conflict when the engine has pre-authorized the
-    /// delete (the resource is in the orphan set), and for a live resource that
-    /// carries `kix.run/rerun` and must run again. A missing object is not
-    /// an error, whereas an object still present after the wait is. The wait
-    /// is [`super::readiness::wait_gone`] with `timeout` as its budget.
-    async fn recreate_in_place(
+    /// Check the new object, delete the live object, wait for it to be gone,
+    /// and create it again from `manifest`. Called only for an object the
+    /// plan replaces.
+    ///
+    /// Every implementation that talks to a cluster first sends `manifest` as a dry-run create under
+    /// a temporary name, and deletes nothing when Kubernetes refuses it
+    /// ([`ReplaceError::Checked`]). This holds in a real run, under
+    /// `--on-error continue`, and in the operator, which makes no dry run
+    /// before it deploys. The check runs here rather than in the plan
+    /// because namespace state can change between the plan and the delete.
+    ///
+    /// `owned`
+    /// says what the delete does to the objects the live object owns.
+    /// [`Owned::Deleted`] deletes them first, so none is left when the new
+    /// object is created. [`Owned::Kept`] leaves them for the new object to
+    /// take over. A missing object is not an error, whereas an object still
+    /// present after the wait is. The wait is
+    /// [`super::readiness::wait_gone`] with `timeout` as its budget.
+    ///
+    /// A dry run sends the delete and the checked create, and records the
+    /// refusal for the plan. The create under the real name cannot be
+    /// checked while the live object exists.
+    async fn replace(
         &self,
         manifest: &Value,
+        owned: Owned,
         timeout: Duration,
         cancel: &CancelToken,
-    ) -> Result<ApplyResult, RecreateError>;
+    ) -> Result<ApplyResult, ReplaceError>;
 
     /// Wait for the object (or, for an import marker, the object it
     /// describes) to be ready. `applied_at` is when this deploy changed the
@@ -491,15 +509,15 @@ pub(crate) enum ReadError {
     Scripted(String),
 }
 
-/// Why [`ResourceIo::recreate_in_place`] did not recreate the object.
+/// Why [`ResourceIo::replace`] did not replace the object.
 #[derive(Debug, Error)]
-pub(crate) enum RecreateError {
+pub(crate) enum ReplaceError {
     #[error(transparent)]
     NotDiscovered(#[from] NotDiscovered),
     #[error("delete failed: {}", describe(.0))]
     Delete(kube::Error),
-    /// The object outlived the deletion wait and was not re-applied because the
-    /// apply would fail with the same immutable-field 422.
+    /// The object outlived the deletion wait, so the new object was not
+    /// created.
     #[error(
         "{}",
         super::readiness::stuck_message(.rid, .stuck)
@@ -514,10 +532,17 @@ pub(crate) enum RecreateError {
         rid: ResourceId,
         source: kube::Error,
     },
-    #[error("re-apply failed: {0}")]
-    Reapply(ApplyError),
-    #[error("dry-run re-apply failed: {0}")]
-    DryRunReapply(ApplyError),
+    /// A dry run found that Kubernetes would refuse the new object. Nothing
+    /// was deleted.
+    #[error(
+        "Kubernetes rejected the new {rid} in the dry-run check before deletion, so the old {rid} was not deleted. Fix the error and run the command again. Because this check uses a temporary `*-kix-dry-run-*` name while the old object is still on the cluster, Kubernetes also rejects valid replacements at a ResourceQuota limit, on a `globalDefault: true` PriorityClass, or on a fixed Service `nodePort`; in those cases, delete the old {rid} with `kubectl delete` first. Kubernetes reported: {source}"
+    )]
+    Checked { rid: ResourceId, source: ApplyError },
+    /// Kubernetes refused the new object after the old one was deleted.
+    #[error(
+        "Kubernetes rejected the new {rid} after Kix deleted the old one, so {rid} is no longer on the cluster. Fix the error and run `kix deploy` again to create it, or run `kix rollback` to restore the previous build. Kubernetes reported: {source}"
+    )]
+    Create { rid: ResourceId, source: ApplyError },
     /// A failure a test scripted, with its message.
     #[cfg(any(test, feature = "test-util"))]
     #[error("{0}")]

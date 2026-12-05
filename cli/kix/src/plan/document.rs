@@ -15,11 +15,13 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::cluster::apply::ChangeAction;
 pub use crate::cluster::kept::NotKept;
 use crate::cluster::migrate::{DataHeld, MigrationPair};
 use crate::cluster::scheduler::PrunePolicy;
 use crate::eval::store_graph::StoreGraph;
 use crate::manifest::diff::{DiffKind, Difference};
+use crate::manifest::fixed::Owned;
 use crate::manifest::types::ResourceId;
 use crate::manifest::{keys, lifecycle};
 use schemars::JsonSchema;
@@ -71,8 +73,16 @@ pub struct Plan {
     /// each of them but the re-applied ones; see [`super::objects`]. `null`
     /// from `kix diff`, which plans no deploy.
     pub objects: Option<Objects>,
-    /// Stateful resources the change removes and adds in the same slot. A
-    /// deploy stops on them unless run with `--accept-migrations`.
+    /// The objects a deploy replaces because the build changes a field that
+    /// Kubernetes does not let change on a live object. A dry run checks
+    /// each new object under a temporary name, so it does not find a clash
+    /// with another object of the same name. Empty when the plan compared
+    /// two builds, which have no record of what is on the cluster.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replaces: Vec<Replaced>,
+    /// Stateful resources the change removes and adds in the same slot, and
+    /// objects the deploy replaces under their own name with the data they
+    /// hold. A deploy stops on them unless run with `--accept-migrations`.
     pub migrations: Checked<Migration>,
     /// Fields another field manager owns that the apply would set.
     pub conflicts: Checked<Conflict>,
@@ -569,6 +579,11 @@ pub struct Summary {
     pub removed: usize,
     pub changed: usize,
     pub unchanged: usize,
+    /// How many objects the deploy replaces ([`Plan::replaces`]). The other
+    /// counts are of packages, and a package with a replaced object is among
+    /// `changed`.
+    #[serde(default)]
+    pub replaced: usize,
 }
 
 /// The objects a deploy writes and deletes, each list sorted.
@@ -603,6 +618,52 @@ pub struct ObjectWrite {
     /// new build makes, and for a plan that compared builds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<WriteReason>,
+}
+
+/// An object the deploy deletes, waits to be gone, and creates again,
+/// because the build changes a field that Kubernetes does not let change on
+/// a live object.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+pub struct Replaced {
+    pub resource: String,
+    /// The fields the build changes, such as `spec.selector`.
+    pub fields: Vec<String>,
+    /// What the replace does to the pods and volume claims the object owns.
+    /// `none` for a kind that owns neither.
+    pub owned: Owned,
+    /// Whether the replace deletes data the object holds. A deploy stops on
+    /// such a replace unless run with `--accept-migrations`, and
+    /// `migrations` lists it.
+    pub loses_data: bool,
+    /// Whether the volume claims that exist stay as they are although the
+    /// build changes the claims the object describes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub claims_unchanged: bool,
+}
+
+impl Replaced {
+    /// Return the objects `actions` replace for a fixed field, sorted. A Job
+    /// that runs again is not one of them.
+    pub fn of_changes<'a>(actions: impl IntoIterator<Item = &'a ChangeAction>) -> Vec<Replaced> {
+        let mut out: Vec<Replaced> = actions
+            .into_iter()
+            .filter_map(|action| {
+                let ChangeAction::Replace(manifest, reason) = action else {
+                    return None;
+                };
+                let change = reason.fixed()?;
+                Some(Replaced {
+                    resource: ResourceId::from_value(manifest).display_id(),
+                    fields: change.fields.clone(),
+                    owned: change.owned,
+                    loses_data: change.loses_data,
+                    claims_unchanged: change.claims_unchanged,
+                })
+            })
+            .collect();
+        out.sort();
+        out
+    }
 }
 
 /// Why a deploy writes an object, beyond the change its build makes. Kix
@@ -726,6 +787,12 @@ pub struct Migration {
     pub source: String,
     pub target: String,
     pub reason: String,
+    /// The fields whose change makes the deploy delete the object and
+    /// create it again under the same name, which deletes the data it
+    /// holds. `source` and `target` are then the same object. Left out for
+    /// a workload that the build gives another name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replaced: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -1064,6 +1131,7 @@ impl Plan {
             packages: Packages::of(packages, detail),
             objects_digest: None,
             objects: None,
+            replaces: packages.replaces.clone(),
             migrations: Checked::found(migrations.iter().map(Migration::from).collect()),
             conflicts: Checked::not_checked(reason),
             admission: Checked::not_checked(reason),
@@ -1132,6 +1200,7 @@ impl From<&MigrationPair> for Migration {
             source: p.source.display_id(),
             target: p.target.display_id(),
             reason: p.reason.clone(),
+            replaced: p.replaced.clone(),
         }
     }
 }
@@ -1168,6 +1237,7 @@ impl Packages {
                 removed: diff.removed.len(),
                 changed: diff.changed.len(),
                 unchanged: diff.unchanged,
+                replaced: diff.replaces.len(),
             },
         }
     }

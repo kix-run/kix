@@ -66,7 +66,9 @@ use crate::cluster::inventory;
 use crate::cluster::inventory::SharedOrphan;
 use crate::cluster::inventory::{Live, LiveObjects};
 use crate::cluster::kubernetes_version;
-use crate::cluster::migrate::{DataHeld, MigrationPair, detect_migration_pairs};
+use crate::cluster::migrate::{
+    DataHeld, MigrationPair, detect_migration_pairs, replaces_losing_data,
+};
 use crate::cluster::ops::ResourceIo;
 use crate::cluster::ops::{
     Cluster, DryRun, Force, KubeResources, RecordConfig, kept_orphans_revision,
@@ -608,7 +610,7 @@ impl CheckedPlan {
             .plan
             .nodes()
             .iter()
-            .filter(|n| matches!(n.action, ChangeAction::Recreate(..)))
+            .filter(|n| matches!(n.action, ChangeAction::Replace(..)))
             .filter_map(|n| match &n.id {
                 NodeId::Resource(rid) => Some(rid),
                 _ => None,
@@ -936,7 +938,7 @@ impl Planned {
         self.new_manifests.iter_mut().for_each(annotate);
         self.checked.record.iter_mut().for_each(annotate);
         for node in self.checked.plan.nodes.iter_mut() {
-            if let ChangeAction::Apply(manifest) | ChangeAction::Recreate(manifest, _) =
+            if let ChangeAction::Apply(manifest) | ChangeAction::Replace(manifest, _) =
                 &mut node.action
             {
                 annotate(manifest);
@@ -1341,6 +1343,9 @@ impl<'a> Planner<'a> {
                 .collect();
             migration_pairs.retain(|pair| written.contains(&pair.target));
         }
+        migration_pairs.extend(replaces_losing_data(
+            checked.plan.nodes().iter().map(|n| &n.action),
+        ));
         let connected = read.map(|(client, connection, live, head)| Connected {
             last_runs: checked.last_runs_from(&live),
             client,
@@ -1669,6 +1674,8 @@ impl<'a> Planner<'a> {
             &kept_orphans,
         )?;
 
+        pkg_diff.replaces =
+            super::document::Replaced::of_changes(plan.nodes().iter().map(|n| &n.action));
         Ok(CheckedPlan {
             flags: self.flags.clone(),
             build_hashes: crate::cluster::revision::convert::BuildHashes::of(new_manifests),

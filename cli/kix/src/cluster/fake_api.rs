@@ -165,6 +165,9 @@ struct State {
     /// `(path, remaining, status)`: answer that many requests for `path`
     /// with `status` and a plain-text body.
     failures: Vec<(String, u32, u16)>,
+    /// `(part, status)`: answer every request for an object whose name
+    /// contains `part` with `status` ([`FakeApi::refuse_names_with`]).
+    refused_names: Vec<(String, u16)>,
     /// Discovery also serves [`RETIRED_RECORDS`].
     retired_records: bool,
     /// Discovery leaves out the kinds of [`keys::DOMAIN`].
@@ -373,6 +376,17 @@ impl FakeApi {
             .push((path.to_string(), times, status));
     }
 
+    /// Answer every request for an object whose name contains `part` with
+    /// `status` and a plain-text body, as an admission check that refuses
+    /// such objects does.
+    pub fn refuse_names_with(&self, part: &str, status: u16) {
+        self.state
+            .lock()
+            .unwrap()
+            .refused_names
+            .push((part.to_string(), status));
+    }
+
     /// Let the next `requests` requests through, then answer every later
     /// one with 503 and leave the state alone, until [`FakeApi::restore`].
     /// A refused request is not listed in [`FakeApi::requests`].
@@ -570,6 +584,14 @@ impl FakeApi {
                     .push((line.clone(), String::from_utf8_lossy(body).into_owned()));
             }
             st.requests.push(line);
+            let name = path.rsplit('/').next().unwrap_or_default();
+            if let Some((_, code)) = st
+                .refused_names
+                .iter()
+                .find(|(part, _)| name.contains(part))
+            {
+                return (*code, "text/plain", format!("{code} refused\n"));
+            }
             if let Some(f) = st
                 .failures
                 .iter_mut()

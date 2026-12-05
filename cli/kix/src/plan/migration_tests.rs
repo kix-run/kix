@@ -1317,6 +1317,42 @@ async fn a_run_that_cannot_record_its_applied_hashes_stops_before_it_finalizes()
     assert!(written(&again).is_empty(), "{:?}", written(&again));
 }
 
+/// An object a failed deploy applied keeps its applied hash when the next
+/// deploy, of another build, leaves it alone. The plan left it alone on the
+/// word of the failed deploy's revision, so the new revision takes the hash
+/// from there.
+#[tokio::test]
+async fn a_deploy_after_a_failed_one_keeps_the_hashes_the_failed_one_recorded() {
+    let api = FakeApi::new([]);
+    api.track_owners();
+    let r1 = release("a", "a-r1", &[config_map("web", "1")]);
+    deploy(&api, "a", &r1).await.unwrap();
+    let stopping = release(
+        "a",
+        "a-r2",
+        &[config_map("web", "2"), config_map("broken", "1")],
+    );
+    api.fail_next("/api/v1/namespaces/app/configmaps/broken", 2, 500);
+    assert!(deploy(&api, "a", &stopping).await.is_err());
+
+    let r3 = release(
+        "a",
+        "a-r3",
+        &[config_map("web", "2"), config_map("broken", "2")],
+    );
+    let planned = plan(&api, "a", &r3).await;
+    assert!(!written(&planned).contains(&"web".to_string()));
+    deploy(&api, "a", &r3).await.unwrap();
+    let (built, _) = revisions_of(&api, "a", &r3).await;
+    let recorded = built.iter().any(|r| {
+        r.spec
+            .objects
+            .iter()
+            .any(|o| o.name == "web" && r.applied.contains_key(&o.hash))
+    });
+    assert!(recorded, "the new revision records no applied hash for web");
+}
+
 /// A deploy of the build an older Kix deployed last, under the same record
 /// name, replaces the map the conversion gave the record with the build's.
 /// The converted revision names one more object, found through its note,
