@@ -52,7 +52,8 @@ pub(super) async fn sweep_cluster(
 }
 
 pub fn run(args: &SnapshotArgs, ctx: &mut CommandContext) -> Result<()> {
-    let out_dir = Path::new(&args.out);
+    let out = args.out();
+    let out_dir = Path::new(&out);
 
     for component in out_dir.components() {
         if matches!(component, std::path::Component::ParentDir) {
@@ -60,6 +61,17 @@ pub fn run(args: &SnapshotArgs, ctx: &mut CommandContext) -> Result<()> {
                 "snapshot directory must not contain '..' components"
             ));
         }
+    }
+    // The snapshot replaces `out_dir` once it is written, so check before
+    // reading the cluster that the directory holds only an earlier snapshot.
+    if out_dir.exists()
+        && let Some(found) = super::out_dir::first_foreign_entry(out_dir, SNAPSHOT_TOP_FILES)?
+    {
+        return Err(miette!(
+            "cannot replace '{out}': it contains '{}', which a snapshot does not write. \
+             Nothing was read or written. Remove the directory yourself, or pass another `--out`.",
+            found.display()
+        ));
     }
 
     let global = ctx.global.clone();
@@ -102,7 +114,7 @@ pub fn run(args: &SnapshotArgs, ctx: &mut CommandContext) -> Result<()> {
              ```\nkix snapshot {key} --out {dir}\n```\n",
             key = args.cluster,
             context = global.context.as_deref().unwrap_or("(current)"),
-            dir = args.out,
+            dir = out,
         );
         std::fs::write(tmp_path.join("README.md"), &readme).into_diagnostic()?;
 
@@ -113,11 +125,15 @@ pub fn run(args: &SnapshotArgs, ctx: &mut CommandContext) -> Result<()> {
         let persist_path = tmp_dir.keep();
         std::fs::rename(&persist_path, out_dir).into_diagnostic()?;
 
-        crate::esay!("Saved {written} resources to {}/", args.out);
+        crate::esay!("Saved {written} resources to {out}/");
 
         Ok(())
     })
 }
+
+/// The files a snapshot writes at the top of its directory, beside the
+/// `.yaml` file of each object.
+const SNAPSHOT_TOP_FILES: &[&str] = &["README.md", kix::cluster::snapshot::STATE_FILE];
 
 /// Write the snapshot of Kix cluster `cluster` that `sweep` read into `dir`,
 /// and return how many resources it wrote.

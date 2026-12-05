@@ -15,13 +15,13 @@ This page is hand-maintained. Check `cli/kix-cli/src/cli.rs` and
 ## Synopsis
 
 ```text
-kix snapshot <CLUSTER> --out <DIR> [--context <CONTEXT>] [--quiet]
+kix snapshot <CLUSTER> [--out <DIR>] [--context <CONTEXT>] [--quiet]
 ```
 
 | Argument or flag | Meaning |
 | --- | --- |
 | `<CLUSTER>` | Kix cluster whose resources to save: either its key in `flake.nix` or the name on its Activation records (`kix.run/cluster`). Kix checks the Kubernetes cluster for Activation records labeled `<CLUSTER>` first. If none match, it evaluates `flake.nix` to look up the cluster's deployed `name`. Fails if the cluster has no records while other Kix clusters do. |
-| `--out <DIR>` | Directory to write. Required. Kix stages the complete snapshot beside this path before replacing an existing directory. Paths containing `..` are rejected. |
+| `--out <DIR>` | Directory to write. Defaults to `<CLUSTER>-snapshot`. Kix stages the complete snapshot beside this path before replacing an existing directory. It replaces only a directory that holds an earlier snapshot: `.yaml` files in any folder, plus `README.md` and `kix-snapshot.json` at the top. It refuses any other directory before it reads the cluster. Paths containing `..` are rejected. |
 | `--context <CONTEXT>` | Kubeconfig context to read. Defaults to the current context. |
 | `-q`, `--quiet` | Suppress the progress lines on stderr. |
 

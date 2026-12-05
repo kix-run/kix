@@ -521,3 +521,20 @@ fn kix_toml_chooses_the_builder() {
         .success()
         .stdout(predicate::str::contains("✓ Builder: kix (set in"));
 }
+
+/// `kix snapshot` refuses to replace a directory that holds a file a
+/// snapshot does not write, before it reads the cluster, and leaves the
+/// file in place.
+#[test]
+fn snapshot_refuses_to_replace_a_directory_it_did_not_write() {
+    let dir = common::tempdir();
+    let notes = dir.path().join("notes.txt");
+    std::fs::write(&notes, "mine\n").unwrap();
+    kix()
+        .args(["snapshot", "cli-fixture", "--out"])
+        .arg(dir.path())
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("which a snapshot does not write"));
+    assert!(notes.exists());
+}
