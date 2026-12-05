@@ -327,7 +327,7 @@ pub fn accepted_replaces(activation: &DynamicObject) -> BTreeSet<ResourceId> {
         tracing::warn!(
             activation = activation.metadata.name.as_deref().unwrap_or(""),
             error = %e,
-            "cannot read {}; accepting no replace that deletes data",
+            "could not parse the {} annotation on Activation; Kix ignored it and will refuse replacements that delete stored data. Run `kix deploy --operator` or `kix rollback --operator` again (with `--accept-migrations` if you accept those replacements) to rewrite or remove the annotation",
             keys::ACCEPTED_REPLACES,
         );
         BTreeSet::new()
@@ -888,7 +888,7 @@ impl Records {
                 Err(kube::Error::Api(e)) if e.code == 404 => {}
                 Err(e) => {
                     return Err(RecordsError::on(
-                        "remove the accepted-replaces annotation from",
+                        "remove the accepted-replaces annotation before submitting",
                         name,
                     )(e));
                 }
