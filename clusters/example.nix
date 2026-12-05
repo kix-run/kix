@@ -3,6 +3,9 @@
 # Namespace-scoped instances with DI resolution.
 #
 # Build:  kix build example
+# Kind:   scripts/kind-for-test.sh example
+#         The kind data skips kubeadm's CoreDNS addon, so this cluster's
+#         coredns can take kind's DNS address, 10.96.0.10.
 
 { kix, packages }:
 

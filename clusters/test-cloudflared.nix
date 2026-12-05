@@ -13,9 +13,7 @@
 # Services the tunnel serves, so the `tunnel` namespace opens both with a
 # plain NetworkPolicy.
 #
-# Bring-up, on a kind cluster created with `disableDefaultCNI: true` and
-# `podSubnet: "10.244.0.0/16"`:
-#   kix deploy cloudflared --context kind-<name> -y
+# After the deploy (scripts/kind-for-test.sh cloudflared):
 #   kubectl -n tunnel logs deploy/quick | grep trycloudflare.com
 #   curl https://<name>.trycloudflare.com/
 #

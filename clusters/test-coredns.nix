@@ -10,22 +10,10 @@
 # a query for it shows that the Corefile the package renders is the one
 # CoreDNS serves.
 #
-# Create the kind cluster without the default CNI and without CoreDNS:
-#
-#   kind: Cluster
-#   apiVersion: kind.x-k8s.io/v1alpha4
-#   networking:
-#     disableDefaultCNI: true
-#   nodes:
-#     - role: control-plane
-#     - role: worker
-#   kubeadmConfigPatches:
-#     - |
-#       kind: InitConfiguration
-#       skipPhases: [ addon/coredns ]
+# The kind data skips kubeadm's addon/coredns phase.
 #
 # Build:  kix build coredns
-# Deploy: kix deploy coredns --context kind-<name> -y
+# Kind:   scripts/kind-for-test.sh coredns
 # Check:  kubectl run dig --rm -i --restart=Never --image=busybox -- \
 #           nslookup kubernetes.default
 

@@ -21,7 +21,7 @@ const cards = [
     desc: 'Compare your build against the live cluster by package, output Markdown summaries for pull requests, and deploy in dependency order.',
     href: '/workflow',
     cta: 'See diff, deploy & receipts',
-    cmd: '$ kix diff shop',
+    cmd: '$ kix plan shop --read-only',
     lines: [
       { mark: '~', tone: 'text-t-yellow', text: 'shop/web 1.4.2 -> 1.5.0 (1 changed, 2 dep-affected)' },
       { mark: '+', tone: 'text-t-green', text: 'shop/valkey 8.0.2 (4 resources)' },

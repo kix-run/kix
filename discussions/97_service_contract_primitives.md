@@ -295,7 +295,7 @@ Emitted via doc 80's structured diagnostics with source attribution. One rule. N
 
 - `mkService` `autoOut` (line 334): expose `ports` alongside `selector`. Unifies the producer shape with `mkServiceRef`.
 
-### 7.3 `kix/lib/netpol.nix`, `kix/lib/meta.nix`
+### 7.3 `kix/lib/plugins/netpol/derive.nix`, `kix/lib/meta.nix`
 
 No change. The netpol registry already reads the ServiceRef annotations; the mechanism doesn't need enrichment. No `kind` tags, no typed `provides`.
 

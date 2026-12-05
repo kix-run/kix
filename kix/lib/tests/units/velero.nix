@@ -121,16 +121,16 @@ let
   # cluster whose cap lets an error through raises the error, so findings
   # are read at the `warning` cap and failure is checked at `error`.
   mkAdminCluster =
-    maxSeverity: unsafe:
+    maxDefaultLevel: unsafe:
     mkCluster [
       baseInstances
       {
         scorecard = {
           enable = true;
-          inherit maxSeverity;
+          inherit maxDefaultLevel;
           rules = {
             security = { inherit (rules.security) noClusterAdmin; };
-            architecture = { inherit (rules.architecture) unsafeGrants; };
+            architecture = { inherit (rules.architecture) noUnsafeGrants; };
           };
         };
         instances.backup.backup.package = mkAdminPackage { inherit unsafe; };
@@ -274,16 +274,19 @@ in
     )
     || throw "noClusterAdmin without the grant: ${builtins.toJSON found}";
 
-  # With the grant, the rule reports nothing, the cluster builds, and the
-  # grant is listed by architecture.unsafeGrants.
+  # With the grant, every finding of the rule is accepted by the grant, the
+  # cluster builds, and the grant is listed by architecture.noUnsafeGrants.
   velero-no-cluster-admin-with-grant =
     let
       cluster = mkAdminCluster "error" [ "cluster-admin" ];
-      found = findingsOf "security.noClusterAdmin" cluster;
-      audit = findingsOf "architecture.unsafeGrants" cluster;
+      found = builtins.filter (f: f.rule == "security.noClusterAdmin") cluster.scorecardReport.accepted;
+      audit = findingsOf "architecture.noUnsafeGrants" cluster;
     in
     (
-      found == [ ]
+      builtins.length found == 2
+      && findingsOf "security.noClusterAdmin" cluster == [ ]
+      && builtins.all (f: (f.accepted.by or null) == "grant") found
+      && cluster.scorecardReport.summary.errors == 0
       && builtins.any (f: f.severity == "info" && lib.hasInfix "'cluster-admin'" f.message) audit
       && builtins.length (manifests cluster) > 0
     )

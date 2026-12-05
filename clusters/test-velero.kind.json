@@ -1,0 +1,3 @@
+{
+  "script": "scripts/kind-velero.sh"
+}

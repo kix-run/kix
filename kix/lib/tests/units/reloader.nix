@@ -402,13 +402,13 @@ in
       scorecardOnly = {
         scorecard = {
           enable = true;
-          rules.architecture = { inherit (rules.architecture) annotationDomainOwnership; };
+          rules.architecture = { inherit (rules.architecture) annotationOwnerIsDependency; };
         };
       };
       findingsOf =
         cluster:
         builtins.filter (
-          f: f.rule == "architecture.annotationDomainOwnership"
+          f: f.rule == "architecture.annotationOwnerIsDependency"
         ) cluster.scorecardReport.findings;
       withDep = findingsOf (clusterWith {
         modules = [ scorecardOnly ];

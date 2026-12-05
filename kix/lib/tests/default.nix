@@ -633,6 +633,7 @@ let
             name = "test-operator";
           };
           crdRef = scope.mkCRDRef {
+            holdsData = false;
             group = "test.io";
             kind = "TestCluster";
             plural = "testclusters";
@@ -708,6 +709,7 @@ let
       }:
       {
         testClusterCrd = scope.mkCRDRef {
+          holdsData = false;
           group = "test.io";
           kind = "TestCluster";
           plural = "testclusters";
@@ -1303,7 +1305,7 @@ let
 
   domainFindings =
     cluster:
-    builtins.filter (f: lib.hasSuffix "annotationDomainOwnership" (f.rule or "")) (
+    builtins.filter (f: lib.hasSuffix "annotationOwnerIsDependency" (f.rule or "")) (
       (cluster.scorecardReport or { findings = [ ]; }).findings
     );
 
@@ -1889,16 +1891,81 @@ let
       }
     ]);
 
-    t27h-scorecard-unknown-override-severity-throws = evalFails (mkCluster [
+    t27h-scorecard-unknown-level-throws = evalFails (mkCluster [
       baseInstances
       {
         scorecard = {
           enable = true;
           rules.cat.r = _validScorecardRule;
-          ruleOverrides.byRule."cat.r".severity = "fatal";
+          levels."cat.r" = "fatal";
         };
       }
     ]);
+
+    # A cluster or namespace rule can key an attribute set by a manifest
+    # name, even when the package built the name from another resource's
+    # `out.name`.
+    t27j-scorecard-cluster-rule-indexes-by-name =
+      let
+        cluster = mkCluster [
+          baseInstances
+          {
+            instances.appns.named.package = {
+              meta.version = "test";
+              build =
+                { self, scope, ... }:
+                {
+                  first = scope.mkResource {
+                    apiVersion = "v1";
+                    kind = "ConfigMap";
+                    name = "first";
+                  };
+                  second = scope.mkResource {
+                    apiVersion = "v1";
+                    kind = "ConfigMap";
+                    name = "${self.first.out.name}-second";
+                  };
+                  root = self.second;
+                };
+            };
+            scorecard = {
+              enable = true;
+              rules.cat.byName = _validScorecardRule // {
+                level = "cluster";
+                check =
+                  { allResources, ... }:
+                  let
+                    byName = builtins.listToAttrs (
+                      map (r: lib.nameValuePair r.metadata.name r) (
+                        builtins.filter (r: (r.kind or "") == "ConfigMap") allResources
+                      )
+                    );
+                  in
+                  lib.optional (!(byName ? first-second)) { message = "first-second not found"; };
+              };
+              rules.cat.byNameInNamespace = _validScorecardRule // {
+                level = "namespace";
+                check =
+                  { resources, ... }:
+                  let
+                    byName = builtins.listToAttrs (
+                      map (r: lib.nameValuePair r.metadata.name r) (
+                        builtins.filter (r: (r.kind or "") == "ConfigMap") resources
+                      )
+                    );
+                  in
+                  lib.optional (byName ? first && !(byName ? first-second)) {
+                    message = "first-second not found";
+                  };
+              };
+            };
+          }
+        ];
+      in
+      (builtins.deepSeq (manifests cluster) true)
+      && builtins.all (
+        f: f.rule != "cat.byName" && f.rule != "cat.byNameInNamespace"
+      ) cluster.scorecardReport.findings;
 
     # The unsafe vocabulary is closed: a typo'd grant fails the cluster
     # even though the package never builds a PVC (mkCmPackage builds none).
@@ -2599,7 +2666,6 @@ let
       (
         good == [ ]
         && builtins.length bad == 1
-        && (builtins.head bad).id == "K1895"
         && lib.hasInfix "selects { app in (web) }" (builtins.head bad).message
       )
       || throw "monitor rule with matchExpressions: good=${builtins.toJSON good} bad=${builtins.toJSON bad}";
@@ -3067,7 +3133,7 @@ let
         strictFails = evalFails (mkCluster [
           baseInstances
           withProbe
-          { scorecard.maxSeverity = "error"; }
+          { scorecard.maxDefaultLevel = "error"; }
         ]);
       in
       (
@@ -3241,7 +3307,7 @@ let
     # An untracked reference that names its creator and kind orders the
     # referring resource after the creator and stamps what it expects;
     # the bare string form stamps nothing, as before. Only the bare form
-    # is listed by the untrackedReferences audit.
+    # is listed by the noUntrackedReferences audit.
     t97-untracked-ref-with-creator =
       let
         pkg = {
@@ -3321,7 +3387,7 @@ let
           { instances.appns.a.package = pkg; }
         ];
         web = byName "web" (ofKind "Deployment" (manifests cluster));
-        untrackedFindings = builtins.filter (f: lib.hasSuffix "untrackedReferences" (f.rule or "")) (
+        untrackedFindings = builtins.filter (f: lib.hasSuffix "noUntrackedReferences" (f.rule or "")) (
           (cluster.scorecardReport or { findings = [ ]; }).findings
         );
         minterHash = k8s.extractStoreHash cluster.instances.appns.a.raw.minter.outPath;
@@ -3457,7 +3523,7 @@ let
             )
           )
         );
-        untrackedFindings = builtins.filter (f: lib.hasSuffix "untrackedReferences" (f.rule or "")) (
+        untrackedFindings = builtins.filter (f: lib.hasSuffix "noUntrackedReferences" (f.rule or "")) (
           (cluster.scorecardReport or { findings = [ ]; }).findings
         );
         selfWithKind = evalFails (
@@ -3529,6 +3595,7 @@ let
                 # A Knative Service is a custom resource, so its build needs
                 # a declaration of its kind (check 21).
                 knativeCrd = scope.mkCRDRef {
+                  holdsData = false;
                   group = "serving.knative.dev";
                   kind = "Service";
                   plural = "services";
@@ -3592,7 +3659,7 @@ let
 
     # A `by = "self"` reference names its creator only while one resource
     # carries it: a second Deployment mounting the same name puts it in the
-    # untrackedReferences audit. A workload that requires the object (a
+    # noUntrackedReferences audit. A workload that requires the object (a
     # Secret volume without `optional = true`, serviceAccountName) is
     # rejected. An optional secretKeyRef and a plain env value build.
     t125-untracked-ref-self-binds-to-one-carrier =
@@ -3667,7 +3734,7 @@ let
         auditOf =
           cluster:
           map (f: f.resource) (
-            builtins.filter (f: lib.hasSuffix "untrackedReferences" (f.rule or "")) (
+            builtins.filter (f: lib.hasSuffix "noUntrackedReferences" (f.rule or "")) (
               (cluster.scorecardReport or { findings = [ ]; }).findings
             )
           );
@@ -3841,12 +3908,8 @@ let
           ];
         };
       in
-      (
-        builtins.length findings == 1
-        && lib.hasInfix "node-agent" (builtins.head findings).message
-        && (builtins.head findings).id == "K1895"
-      )
-      || throw "expected one selector-overlap finding with an id, got: ${builtins.toJSON findings}";
+      (builtins.length findings == 1 && lib.hasInfix "node-agent" (builtins.head findings).message)
+      || throw "expected one selector-overlap finding, got: ${builtins.toJSON findings}";
 
     # Each workload carrying its own label is the fix, and passes.
     t55c-distinct-workload-selectors-pass =

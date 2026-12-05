@@ -3,11 +3,12 @@
 # `stable/` holds packages that break only in a minor release.
 # `experimental/` holds packages that may break in any release. A cluster
 # reaches them as `packages.<name>` and `packages.experimental.<name>`.
+# `packages.<name>` for a package that is only experimental fails with an
+# error that gives the experimental spelling.
 # A package listed in `removed.toml` fails under both names.
 { lib }:
 let
   levels = import ../lib/core/levels.nix { inherit lib; };
-  wasStable = import ./was-stable.nix;
   removed = lib.mapAttrs' (
     key: error:
     assert lib.assertMsg (lib.hasPrefix "experimental/" key)
@@ -17,31 +18,19 @@ let
   inherit (import ../lib/core/error.nix { inherit lib; }) fail;
   byLevel = import ./by-level.nix { inherit lib; };
 
-  merged = levels.merge (
-    {
-      prefix = "packages";
-      # The old name of a package that moved to experimental is a marker
-      # rather than a throw, so that `availablePackages = packages` skips it.
-      # It has no `package` key, which would make the registry take it.
-      # An instance whose `package` is the marker fails with the message, and
-      # a dependency that only the marked package would answer from
-      # `availablePackages` fails with advice to add it.
-      demoted = name: error: {
-        _type = "kix-moved";
-        inherit name error;
-        spelled = "packages.${name}";
-        experimentalPackage = byLevel.experimental.${name};
-      };
-      demotedNames = wasStable.names;
-      demotedId = wasStable.id;
-    }
-    // {
-      inherit (byLevel) stable experimental;
-    }
-  );
+  merged = levels.merge {
+    prefix = "packages";
+    noun = "package";
+    inherit (byLevel) stable experimental;
+    # The name of an experimental package at the top is a marker rather than
+    # a throw, so that `availablePackages = packages` skips it. An instance
+    # whose `package` is the marker fails with the error.
+    refuse = error: {
+      _type = "kix-moved";
+      inherit error;
+    };
+  };
 
-  # `packages.stable.<name>` for an experimental package is the same kind of
-  # marker, so an instance that names it fails with the right spelling.
   # The name of a removed package at the top is a marker rather than a
   # throw, so that `availablePackages = packages` skips it. An instance whose
   # `package` is the marker fails with the entry's error.
@@ -50,12 +39,12 @@ let
     inherit name error;
   }) removed;
 
-  misplaced = lib.mapAttrs (name: package: {
+  # `packages.stable.<name>` for an experimental package is a marker too, so
+  # that an instance that names it fails with the right spelling.
+  misplaced = lib.mapAttrs (name: _: {
     _type = "kix-moved";
     inherit name;
     error.message = "`packages.stable.${name}` does not exist, because ${name} is an experimental package. Write `packages.experimental.${name}`.";
-    spelled = "packages.stable.${name}";
-    experimentalPackage = package;
   }) (removeAttrs byLevel.experimental (builtins.attrNames byLevel.stable));
 in
 removedMarkers

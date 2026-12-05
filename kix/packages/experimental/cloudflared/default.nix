@@ -36,8 +36,10 @@
 # Escape hatches: the instance's `partsOverlays`.
 #
 # Limits: the hostnames and target Services live in Cloudflare, so Kix
-# derives no dependency or network policy from them. The metrics port
-# (2000) serves the probes; the package renders no ServiceMonitor.
+# derives no dependency or network policy from them. Under a default-deny
+# policy the connector may reach any address on port 7844 (TCP and UDP),
+# where Cloudflare's network listens. The metrics port (2000) serves the
+# probes; the package renders no ServiceMonitor.
 #
 # Upgrades: cloudflared keeps no state, so a pod on 2026.11.2 starts from
 # nothing that 2026.11.1 left, and each pod is replaced once. Both versions
@@ -64,8 +66,26 @@ in
     version = release;
     description = "Cloudflare Tunnel connector (cloudflared)";
     owner = "platform";
-    lifecycle = "stateless";
     defaultAliases = [ "tunnel" ];
+    # cloudflared reaches Cloudflare's network on port 7844, over UDP for
+    # QUIC and TCP for HTTP/2 (Cloudflare's "Tunnel with firewall" page).
+    # Port 443 serves only optional features, such as update checks, which
+    # `--no-autoupdate` does not need.
+    network.intents.cloudflare.egress = [
+      {
+        to = "world";
+        ports = [
+          {
+            port = 7844;
+            protocol = "TCP";
+          }
+          {
+            port = 7844;
+            protocol = "UDP";
+          }
+        ];
+      }
+    ];
   };
 
   options = {

@@ -1115,4 +1115,39 @@ in
     in
     (says warned && !(says (clusterWith { })) && scrapeEgress warned != null)
     || throw "additionalScrapeConfigs warnings: ${show (warningsOf warned)}";
+
+  # A Probe the server selects gets no policy for its targets, and Kix
+  # names the Probe in a warning.
+  prometheus-scrape-warns-on-a-probe =
+    let
+      probeOnly = {
+        meta.version = "test";
+        build =
+          {
+            self,
+            scope,
+            prometheus,
+            ...
+          }:
+          {
+            probe = prometheus.out.mkProbe scope {
+              name = "site";
+              spec.targets.staticConfig.static = [ "example.com" ];
+            };
+            root = self.probe;
+          };
+      };
+      warned = clusterWith {
+        server.extraSpec = {
+          probeSelector = { };
+          probeNamespaceSelector = { };
+        };
+        extra.instances.watch.site.package = probeOnly;
+      };
+      found = builtins.filter (
+        w: lib.hasInfix "selects Probe watch/site, whose targets Kix does not read" w.message
+      ) warned.diagnostics.warnings;
+    in
+    map (w: w.rule) found == [ "library.scrapeTargetsUnread" ]
+    || throw "probe warnings: ${show (warningsOf warned)}";
 }

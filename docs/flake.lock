@@ -107,11 +107,11 @@
         "nixpkgs": "nixpkgs_3"
       },
       "locked": {
-        "lastModified": 1795045694,
-        "narHash": "sha256-WAWRVT5afB74zXfidWsXpffHsxrNv9Kf6Hp23Vx1NvI=",
+        "lastModified": 1796445668,
+        "narHash": "sha256-+iRJjIcReIJGRKILZcFj4Jln98HDF1tz3/RkA8uF7Eg=",
         "owner": "kix-run",
         "repo": "kix-examples",
-        "rev": "117b829f0f85a331e56e1c9f6b719b35f03b6001",
+        "rev": "2bcea9257cb15b7d025d593749e59514274ea873",
         "type": "github"
       },
       "original": {

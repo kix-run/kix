@@ -8,10 +8,7 @@
 # and worker still talk to each other. valkey arrives through
 # auto-instantiation and reads its password from `valkey-password`.
 #
-# Bring up: kind create cluster --name <name> --kubeconfig <file> --config <config>
-#           where the config sets networking.disableDefaultCNI = true
-# Deploy:   SOPS_AGE_KEY_FILE=clusters/dev-secrets/age-key.txt \
-#             kix deploy immich-upgrade --context kind-<name> -y
+# Kind:     scripts/kind-for-test.sh immich-upgrade
 # Reach:    kubectl -n immich port-forward svc/immich-server <port>:2283
 
 { kix, packages }:

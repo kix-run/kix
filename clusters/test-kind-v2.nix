@@ -5,6 +5,7 @@
 # deploy it over test-kind.nix to check a change to a deployed cluster.
 #
 # Build:  kix build kind-v2
+# Kind:   scripts/kind-for-test.sh kind-v2
 
 { kix, packages }:
 

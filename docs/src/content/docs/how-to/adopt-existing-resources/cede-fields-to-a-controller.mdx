@@ -20,6 +20,7 @@ Set `ownership.cede` on the resource that Kix renders:
 ```nix
 crd = scope.mkCRD {
   spec = upstream.spec;
+  holdsData = false;
   ownership.cede = [ "spec.versions" ];
 };
 ```

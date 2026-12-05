@@ -20,6 +20,7 @@
 # network path the request needs.
 #
 # Build:  kix build keycloak-oidc
+# Kind:   scripts/kind-for-test.sh keycloak-oidc
 
 { kix, packages }:
 
@@ -61,8 +62,8 @@ kix.buildCluster {
           keycloak-pg = {
             package = packages.experimental.stackgres-cluster;
             aliases = [ "postgres" ];
-            # kind has one node and the pods anti-affine, so a second
-            # instance never schedules.
+            # One instance. A kind cluster runs at availability `none`, where
+            # this is also the package's default.
             config.instances = 1;
           };
           keycloak-db = {

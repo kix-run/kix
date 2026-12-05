@@ -647,9 +647,10 @@ in
 
         operatorDeployment = scope.mkDeployment {
           inherit name;
-          # Each operator pod installs the certificates, webhooks, and
-          # definitions when it starts; upstream runs one.
-          availability.max = "none";
+          availability = {
+            max = "none";
+            reason = "Each StackGres operator pod writes the cluster-wide stackgres.io CRDs, webhook configurations, TLS certificate Secret, and SGConfig on startup, so multiple pods would overwrite the same resources.";
+          };
           requires = [
             self.validatingWebhook
             self.mutatingWebhook
@@ -662,7 +663,7 @@ in
               spec = {
                 serviceAccount = self.serviceAccount;
                 # The Kubernetes default, written out for the scorecard's
-                # gracefulShutdown rule.
+                # hasTerminationGracePeriod rule.
                 terminationGracePeriodSeconds = 30;
                 # The image's user: 185 in the JVM image, 1000 in the native one.
                 securityContext = {

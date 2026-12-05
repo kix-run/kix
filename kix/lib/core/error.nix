@@ -17,6 +17,7 @@ let
   # The fields a record may set. Only `message` is required.
   fields = [
     "id"
+    "rule"
     "instance"
     "package"
     "object"
@@ -29,10 +30,13 @@ let
 
   inherit (import ./util.nix { inherit lib; }) plain;
 
+  registry = import ../rules/registry.nix { inherit lib; };
+
   isPath = v: builtins.isString v && builtins.match ".*[[:space:]].*" v == null;
 
   # Return why `value` is not a valid `field`, or null. This function owns
-  # the form of every field. `id` is a change record id. `option` is a path
+  # the form of every field. `id` is a change record id. `rule` is a name
+  # in the registry of findings (`rules/registry.nix`). `option` is a path
   # in the instance's `config`, so it does not start with `config.`. A
   # dependency goes in `dependency`, and a package's `meta` is no setting of
   # the instance. `clusterOption` is a path in the cluster definition, and a
@@ -69,6 +73,12 @@ let
       "`${field}` has type `${builtins.typeOf value}`, expected a string."
     else if field == "id" && builtins.match "K[0-9]{4}" text == null then
       "`id` \"${text}\" is not a change ID. Write `K` followed by four digits, such as `\"K0001\"`."
+    else if field == "rule" && !(registry.entries ? ${text}) then
+      "`rule` \"${text}\" is not a known finding name. ${
+        lib.optionalString (
+          registry.suggest registry.names text != null
+        ) "${registry.suggest registry.names text} "
+      }Use a name from \"Names of findings\" in the scorecard reference, or omit `rule`."
     else if
       builtins.elem field [
         "option"
@@ -137,8 +147,8 @@ let
 
   objectText = o: "${o.kind} " + lib.optionalString (o ? namespace) "${o.namespace}/" + o.name;
 
-  # Return the first line of a record for a person: the id, where, and the
-  # message.
+  # Return the first line of a record for a person: the id, the name of the
+  # finding, where, and the message.
   headline =
     r:
     let
@@ -149,6 +159,7 @@ let
           r.package or null;
     in
     lib.optionalString (r ? id) "[${r.id}] "
+    + lib.optionalString (r ? rule) "${r.rule}: "
     + lib.optionalString (where != null) "${where}: "
     + r.message;
 
@@ -196,6 +207,9 @@ in
 rec {
   inherit marker fields describe;
 
+  # The registry of findings: every name a record's `rule` may hold.
+  inherit registry;
+
   # Return why `value` is not a valid `field` of a record, or null.
   inherit fieldProblem;
 
@@ -212,11 +226,13 @@ rec {
     };
 
   # Stop evaluation with an error for a person to fix. `e` is a message, or
-  # `{ message; fix ? null; id ? null; instance ? null; package ? null;
-  # object ? null; option ? null; dependency ? null; clusterOption ? null; }`,
-  # or a list of them to report several at once. `id` is the change record
-  # id, such as "K0001". `object` is the Kubernetes object at fault, as
-  # `{ kind; name; namespace ? null; }`. The last three name what to change.
+  # `{ message; fix ? null; id ? null; rule ? null; instance ? null;
+  # package ? null; object ? null; option ? null; dependency ? null;
+  # clusterOption ? null; }`, or a list of them to report several at once.
+  # `id` is the change record id, such as "K0001". `rule` is the name of the
+  # finding, such as "validation.serviceAccountExists". `object` is the Kubernetes
+  # object at fault, as `{ kind; name; namespace ? null; }`. The last three
+  # name what to change.
   # `option` is a path in the instance's `config`, such as "tls.secretName".
   # `dependency` is the name of one of the instance's `deps`. `clusterOption`
   # is a path in the cluster definition, such as "cluster.domain".
@@ -290,10 +306,36 @@ rec {
   # `assertion`, with `instance` set unless it sets one.
   fromAssertion = instance: a: withInstance instance (removeAttrs a [ "assertion" ]);
 
-  # Return warning `w` as a record. `w` is a message or takes the fields
-  # `kix.fail` takes. `instance` is set unless `w` sets one, and may be null
-  # for a warning about the whole cluster. A field in the wrong form stops
-  # evaluation with the same error `kix.fail` gives for it.
+  # Return warning `w` with `rule` set to `rule` unless it sets one. The
+  # code that takes warnings from a package or from a hook a cluster adds
+  # calls this, because their authors need not name a warning.
+  named =
+    rule: w:
+    let
+      r = if builtins.isString w then { message = w; } else w;
+    in
+    if builtins.isAttrs r && (r.rule or null) == null then r // { inherit rule; } else r;
+
+  # Return the library's own warnings `ws` unchanged. Each must set `rule`,
+  # so that no later default hides a warning the library forgot to name.
+  ownWarnings = map (
+    w:
+    if builtins.isAttrs w && (w.rule or null) != null then
+      w
+    else
+      fail {
+        message = "Internal error: Kix library warning is missing `rule`: ${
+          if builtins.isString w then w else w.message or "(no message)"
+        }";
+        fix = "Set `rule` to a `library.*` name registered in `kix/lib/rules/registry.nix`.";
+      }
+  );
+
+  # Return warning `w` as a record. `w` takes the fields `kix.fail` takes,
+  # and must set `rule` to the name of the warning, in the `library` group.
+  # `instance` is set unless `w` sets one, and may be null for a warning
+  # about the whole cluster. A field in the wrong form stops evaluation with
+  # the same error `kix.fail` gives for it.
   warning = instance: warningFor { inherit instance; };
 
   # Return warning `w` as a record, with `instance` and `package` set unless
@@ -308,5 +350,24 @@ rec {
       e = withDefaults { inherit instance package; } w;
       checked = check e;
     in
-    if checked.problems == [ ] then checked.record else fail e;
+    if (e.rule or null) == null then
+      fail (
+        e
+        // {
+          message = "Warning is missing `rule`: ${checked.record.message}";
+          fix = "Set `rule` on the warning to a `library.*` name from \"Names of findings\" in the scorecard reference.";
+        }
+      )
+    else if checked.record ? rule && !(lib.hasPrefix "library." checked.record.rule) then
+      fail (
+        e
+        // {
+          message = "Warning sets `rule = \"${checked.record.rule}\"`, which is not a `library.*` warning name. Kix stopped evaluation. Warning message: ${checked.record.message}";
+          fix = "Omit `rule` (so Kix uses the default warning name), or set `rule` to a `library.*` name from \"Names of findings\" in the scorecard reference.";
+        }
+      )
+    else if checked.problems == [ ] then
+      checked.record
+    else
+      fail e;
 }

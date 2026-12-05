@@ -1,7 +1,64 @@
 # Small value helpers shared across the library.
 { lib }:
 
-{
+rec {
+  # Return `value` with the string context of every string in it dropped.
+  discardContextDeep =
+    value:
+    if builtins.isString value then
+      builtins.unsafeDiscardStringContext value
+    else if builtins.isAttrs value then
+      lib.mapAttrs (_: discardContextDeep) value
+    else if builtins.isList value then
+      map discardContextDeep value
+    else
+      value;
+
+  # Split `s` at each comma outside brackets and double quotes, as the CLI
+  # splits `kix.run/cede-fields` (`split_outside` in
+  # cli/kix/src/cluster/apply/ssa.rs). A list selector such as
+  # `[port=53,protocol="UDP"]` stays in one piece.
+  splitOutsideBrackets =
+    s:
+    let
+      step =
+        acc: c:
+        if acc.quoted then
+          acc
+          // {
+            current = acc.current + c;
+            escaped = !acc.escaped && c == "\\";
+            quoted = acc.escaped || c != "\"";
+          }
+        else if c == "," && acc.depth == 0 then
+          acc
+          // {
+            pieces = acc.pieces ++ [ acc.current ];
+            current = "";
+          }
+        else
+          acc
+          // {
+            current = acc.current + c;
+            quoted = c == "\"";
+            depth =
+              if c == "[" then
+                acc.depth + 1
+              else if c == "]" && acc.depth > 0 then
+                acc.depth - 1
+              else
+                acc.depth;
+          };
+      end = builtins.foldl' step {
+        pieces = [ ];
+        current = "";
+        depth = 0;
+        quoted = false;
+        escaped = false;
+      } (lib.stringToCharacters s);
+    in
+    end.pieces ++ [ end.current ];
+
   # Return `v` as a string without its string context, for use in attribute
   # names, messages, and comparisons.
   plain = v: builtins.unsafeDiscardStringContext (toString v);

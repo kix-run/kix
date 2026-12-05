@@ -13,17 +13,8 @@
 #   kubectl -n arc-runners create secret generic github-config \
 #     --from-literal=github_token=not-a-real-token
 #
-# Create the kind cluster without the default CNI:
-#
-#   kind: Cluster
-#   apiVersion: kind.x-k8s.io/v1alpha4
-#   networking: { disableDefaultCNI: true, podSubnet: "10.244.0.0/16" }
-#   nodes:
-#     - role: control-plane
-#     - role: worker
-#
 # Build:  kix build arc
-# Deploy: kix deploy arc --context kind-<name> -y --on-error continue --timeout 5m
+# Kind:   scripts/kind-for-test.sh arc
 
 { kix, packages }:
 

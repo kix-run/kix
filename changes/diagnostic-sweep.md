@@ -1,0 +1,5 @@
++++
+kind = "changed"
+packages = ["experimental/cert-manager", "experimental/cilium", "experimental/coredns", "experimental/envoy-gateway-controller", "experimental/ingress-nginx", "experimental/mayastor"]
++++
+No configuration changes are needed. `cert-manager`, `cilium`, `coredns`, `envoy-gateway-controller`, `ingress-nginx`, and `mayastor` now mark scorecard warnings caused by upstream behavior or upstream manifests as accepted, so `kix check` omits those warnings and counts them as accepted instead (run `kix check -v` to list each finding and its reason). The accepted findings cover missing probes on containers that expose no matching health endpoint (`cert-manager`, `mayastor`), omitted CPU limits that match upstream manifests or charts (`coredns`, `envoy-gateway-controller`), the writable root filesystem required by the `ingress-nginx` controller, and the `health` port name that the `cilium` chart assigns to two different port numbers. Rendered manifests are unchanged except for the `Activation` resource's `kix.run/built-via` annotation.

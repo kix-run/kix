@@ -29,8 +29,7 @@
 #   kubectl -n apps logs deploy/psql-check
 #
 # Build:  kix build db-operator
-# Deploy: kix deploy db-operator --context <kind context>
-#         on a kind cluster created with `disableDefaultCNI: true`.
+# Kind:   scripts/kind-for-test.sh db-operator
 
 { kix, packages }:
 

@@ -46,6 +46,12 @@ kix.helmChart {
 | `helmVersion` | `"3"` or `"4"` | `"4"` | Major version of the Helm in the Kix runtime used to render the chart (`"4"` is `4.3.1`, `"3"` is `3.19.1`; see [Helm versions](#helm-versions)). |
 | `root` | `{ kind, name }` or `null` | `null` | Explicit root resource selector; when `null`, Kix selects the primary `Service` or workload automatically (`chart.autoRoot`). |
 | `includeCrds` | bool | `true` | Whether to pass `--include-crds` to `helm template`. |
+| `includeHooks` | bool | `true` | When `false`, passes `--no-hooks` to `helm template` (test hooks are always dropped). |
+| `kubeVersion` | string or `null` | `null` | Kubernetes version passed to `helm template --kube-version` to set `.Capabilities.KubeVersion`. |
+| `extraFlags` | list of strings | `[ ]` | Extra CLI arguments appended to `helm template`, one element per argument. Passing `--values` (`-f`), `--namespace` (`-n`), `--include-crds`, `--no-hooks`, or `--kube-version` fails the build (`[K5336]`) because Kix sets those flags itself. |
+| `extraEdges` | `list of { from = { kind; name; }; to = { kind; name; }; }` | `[ ]` | Extra dependency edges between chart resources (`from` depends on `to`), merged with Kix's inferred chart dependencies. |
+| `accept` | attrset of lists | `{ }` | Scorecard findings to accept on rendered chart resources, keyed by `"<Kind>/<name>"` (see [`accept`](#accept)). |
+| `preserveAnnotationPrefixes` | list of strings | `[ ]` | Annotation prefixes to keep on resources and pod templates when `strip.helmAnnotations` is `true`. |
 | `strip` | `{ helmAnnotations ? true; helmLabels ? true; defaultStrategy ? true; }` | `{ }` | Controls normalization of Helm metadata annotations (`helmAnnotations`), `app.kubernetes.io/managed-by` and `helm.sh/chart` labels (`helmLabels`), and default `RollingUpdate` strategy blocks (`defaultStrategy`). |
 | `patchResources` | `list -> list` | `lib.id` | Function transforming the list of parsed chart resource attribute sets before Kix reconstructs the DAG and wraps them. |
 | `metaExtra` | attrset | `{ }` | Additional fields merged into the package's `meta` block. |
@@ -120,14 +126,15 @@ in
 | `helmVersion` | `"3"` or `"4"` | `"4"` | Major version of the Helm in the Kix runtime used to render the chart (`"4"` is `4.3.1`, `"3"` is `3.19.1`; see [Helm versions](#helm-versions)). |
 | `includeCrds` | bool | `true` | Passes `--include-crds` and wraps rendered CRDs with `scope.mkCRD`. |
 | `includeHooks` | bool | `true` | When `false`, passes `--no-hooks` to `helm template`. Chart test hooks (`helm.sh/hook` containing `"test"`) are always dropped when wrapping resources. |
-| `extraFlags` | list of strings | `[ ]` | Extra CLI arguments appended to `helm template`, one argument per list element (for example, `[ "--api-versions" "monitoring.coreos.com/v1" ]`). Do not pass `--values`, `--namespace`, `--include-crds`, or `--no-hooks` here: Kix passes those flags itself and does not filter `extraFlags`. Set `--kube-version` with `kubeVersion` instead. |
+| `extraFlags` | list of strings | `[ ]` | Extra CLI arguments appended to `helm template`, one argument per list element (for example, `[ "--api-versions" "monitoring.coreos.com/v1" ]`). Passing `--values` (`-f`), `--namespace` (`-n`), `--include-crds`, `--no-hooks`, or `--kube-version` fails the build (`[K5336]`) because Kix sets those flags itself. Use `values`, `namespace`, `includeCrds`, `includeHooks`, or `kubeVersion` instead. |
 | `kubeVersion` | string or `null` | `null` | Kubernetes version passed to `helm template --kube-version` to set `.Capabilities.KubeVersion`. When `null`, Helm uses its built-in default (see [Helm versions](/docs/reference/helm-and-imports/#helm-versions)). |
 | `strip` | `{ helmAnnotations ? true; helmLabels ? true; defaultStrategy ? true; }` | `{ }` | Normalization booleans controlling whether Kix strips `meta.helm.sh/*`, `helm.sh/*`, and `checksum/*` annotations (`helmAnnotations`), `app.kubernetes.io/managed-by` and `helm.sh/chart` labels (`helmLabels`), and default `RollingUpdate` strategy blocks (`defaultStrategy`). To filter or modify rendered resources, use `patchResources`. |
-| `preserveAnnotationPrefixes` | list of strings | `[ ]` | Keeps matching annotation prefixes (such as `"argocd.argoproj.io/"`) when `strip.helmAnnotations` is enabled. |
+| `preserveAnnotationPrefixes` | list of strings | `[ ]` | Annotation prefixes (such as `"argocd.argoproj.io/"`) to keep when `strip.helmAnnotations` is `true`. Both `strip.helmAnnotations` and `preserveAnnotationPrefixes` apply to top-level `metadata.annotations` and workload pod template annotations. |
 | `patchResources` | `list -> list` | `lib.id` | Transforms the list of parsed chart resource attribute sets (after `List` expansion and test-hook filtering) before DAG reconstruction and `scope.mk*` wrapping. |
 | `extraEdges` | `list of { from = { kind; name; }; to = { kind; name; }; }` | `[ ]` | Additional intra-chart dependency edges (`from` depends on `to`) merged with Kix's automatic DAG reconstruction (for example, `[ { from = { kind = "Deployment"; name = "my-app"; }; to = { kind = "Job"; name = "my-migration"; }; } ]`). |
 | `networkDeps` | list of strings | `[ ]` | Additional context-carrying strings (such as nested `dep.out.byKind` outputs) attached to chart workloads for network-policy edge discovery. |
 | `deps` | list of dependency views | `[ ]` | Upstream Kix dependency views whose top-level context-carrying `out.*` strings are attached to chart workloads for network-policy edge discovery. |
+| `accept` | attrset of lists | `{ }` | Scorecard findings to accept on rendered chart resources, keyed by `"<Kind>/<name>"` (see [`accept`](#accept)). |
 
 ### Automatic intra-chart DAG reconstruction
 
@@ -139,6 +146,28 @@ Raw Helm YAML files have no deployment ordering between objects. When `scope.hel
 - `Ingress`, `HTTPRoute`, `ServiceMonitor`, and webhook configurations depend on their target `Service`.
 
 Use `extraEdges` when a chart has a runtime dependency that is not visible in standard Kubernetes reference fields (for example, an application `Deployment` that expects a chart `Job` to initialize an external schema).
+
+### `accept`
+
+Pass `accept` to `scope.helm.importChart` or `kix.helmChart` to accept scorecard findings on resources rendered by the chart. Each attribute key identifies a rendered resource as `"<Kind>/<name>"`, and its value uses the same entry format as a resource builder's [`accept` argument](/docs/reference/resources-and-out/#accept):
+
+```nix
+resources = scope.helm.importChart {
+  inherit chart scope;
+  releaseName = "agent";
+  accept."DaemonSet/agent" = [
+    {
+      rule = "security.readOnlyRootfs";
+      container = "agent";
+      reason = "agent 2.4 writes its socket under /run on the root filesystem.";
+    }
+  ];
+};
+```
+
+- If a key names a resource that the chart does not render, Kix reports `scorecard.unusedAcceptance` (provided the package ships at least one resource from the chart).
+- If you replace a chart resource with `replaceResource`, put `accept` on the replacement's builder call instead. Leaving `accept` for that resource on `importChart` triggers `scorecard.unusedAcceptance`.
+- Keys do not include a namespace. If a chart renders two resources with the same kind and name in different namespaces, one `"<Kind>/<name>"` key applies to both.
 
 ### Cross-package wiring and network policy
 
@@ -181,7 +210,7 @@ If a chart renders its own `NetworkPolicy` templates, Kix applies them alongside
 | --- | --- | --- |
 | `all` | list of resources | All wrapped Kix resources in the chart. |
 | `attrs` | attrset of resources | Map of `<partKey> = resource` (for example, `"deployment-cert-manager"`). |
-| `crds` | attrset of CRD handles | Map of `<Kind> = { cr; mkCR; }` CRD builder handles for all CRDs rendered by the chart. |
+| `crds` | attrset of CRD resources | Map of `<Kind> = crdResource` for each CRD rendered by the chart, in the same shape as `scope.mkCRD`. `cr` and `mkCR` live under `out`, so both `scope.mkCR rendered.crds.<Kind> args` and `rendered.crds.<Kind>.out.mkCR scope args` work. |
 | `get` | `kind -> name -> resource` | Looks up a single resource by `kind` and `metadata.name`. Throws an evaluation error listing available resources if not found. |
 | `find` | `kind -> name -> resource or null` | Same as `get`, but returns `null` if the resource is not present. |
 | `byKind` | `kind -> list of resources` | Returns the list of wrapped resources of the given `kind`. |
@@ -223,10 +252,10 @@ Kix passes `--include-crds` when `includeCrds = true` (the default), `--no-hooks
 
 | Chart feature | Behavior in Kix | How to configure |
 | --- | --- | --- |
-| Hooks | Kix renders hooks by default (`includeHooks = true`), drops test hooks (`helm.sh/hook` containing `test`), and strips `helm.sh/*` annotations (`strip.helmAnnotations = true`). Remaining hook objects are applied as ordinary resources: Kix ignores hook phases (`pre-install`, `post-upgrade`, and so on), weights, and delete policies, and chart workloads do not wait for hook Jobs automatically. Kix also strips `ttlSecondsAfterFinished` from Jobs and skips unchanged resources on later deploys, so finished hook Jobs stay on the cluster and do not rerun. | On `scope.helm.importChart`, pass `extraEdges = [ { from = { kind = "Deployment"; name = "my-app"; }; to = { kind = "Job"; name = "my-app-migrate"; }; } ];` to make a workload wait for a migration Job, or set `includeHooks = false` to omit hooks. On `kix.helmChart` (which lacks `includeHooks` and `extraEdges`), filter hooks out with `patchResources` or use `scope.helm.importChart`. |
+| Hooks | Kix renders hooks by default (`includeHooks = true`), drops test hooks (`helm.sh/hook` containing `test`), and strips `helm.sh/*` annotations (`strip.helmAnnotations = true`). Remaining hook objects are applied as ordinary resources: Kix ignores hook phases (`pre-install`, `post-upgrade`, and so on), weights, and delete policies, and chart workloads do not wait for hook Jobs automatically. Kix also strips `ttlSecondsAfterFinished` from Jobs and skips unchanged resources on later deploys, so finished hook Jobs stay on the cluster and do not rerun. | On `scope.helm.importChart` or `kix.helmChart`, pass `extraEdges = [ { from = { kind = "Deployment"; name = "my-app"; }; to = { kind = "Job"; name = "my-app-migrate"; }; } ];` to make a workload wait for a migration Job, or set `includeHooks = false` to omit hooks. |
 | `lookup` | Always returns an empty map (`{}`) in both Helm `3.19.1` and `4.3.1`. Templates that branch on `lookup` (for example, to reuse an existing generated password) take the empty branch on every build. | Not configurable; Kix cannot query cluster resources from `lookup` today. |
 | `.Release.IsInstall` / `.Release.IsUpgrade` | `.Release.IsInstall` is always `true`, and `.Release.IsUpgrade` is always `false`. | Not configurable. |
-| `.Capabilities.KubeVersion` | Uses Helm's compiled-in default (`v1.37.0` in Helm `4.3.1`, `v1.34.0` in Helm `3.19.1`) unless overridden, and does not track the cluster's Kubernetes version. `scope.helm.importChartCrds` always passes `--kube-version 1.32.0`. | Set `kubeVersion` on `scope.helm.importChart` (`kix.helmChart` has no `kubeVersion` argument). |
+| `.Capabilities.KubeVersion` | Uses Helm's compiled-in default (`v1.37.0` in Helm `4.3.1`, `v1.34.0` in Helm `3.19.1`) unless overridden, and does not track the cluster's Kubernetes version. `scope.helm.importChartCrds` always passes `--kube-version 1.32.0`. | Set `kubeVersion` on `scope.helm.importChart` or `kix.helmChart`. |
 | `.Capabilities.APIVersions` | Contains only built-in Kubernetes API groups (such as `apps/v1`). Custom resource groups (such as `monitoring.coreos.com/v1`) are absent, so `.Capabilities.APIVersions.Has` checks for CRDs evaluate to `false`. | Pass `extraFlags = [ "--api-versions" "monitoring.coreos.com/v1" ];` on `scope.helm.importChart`. When the CRD belongs to another Kix package, build the custom resource in Kix instead (for example, with `kix.monitor`), because a chart-rendered custom resource lacks a dependency link to the other package's CRD and fails [validation check 21](/docs/reference/validation-checks/#check-21-custom-resources-and-their-crd-declarations). |
 | CRDs in `crds/` | Helm never templates files in `crds/`. By default (`includeCrds = true`), Kix passes `--include-crds` and manages those CRDs like any other resource: creating them on first deploy and updating them via server-side apply when they change (unlike [upstream `helm install`](https://helm.sh/docs/chart_best_practices/custom_resource_definitions/), which skips existing CRDs and never upgrades or deletes them). Kix never deletes CRDs automatically during prune or `kix gc`. Templated CRDs under `templates/` are always included. | Set `includeCrds = false` to omit files in `crds/`. |
 
@@ -284,8 +313,8 @@ Clusters frequently rely on services or platform components that live outside th
 | `apiVersion` | string or `null` | Derived from `from`'s root resource, or `null` | API version stamped as `kix.run/import-apiversion` on the import marker when `kind` is present. Not inferred from `kind` when `from` is `null`. |
 | `namespace` | string or `null` | `null` | Namespace of the existing in-cluster resource. Defaults to the import instance's namespace when `null`. Set this when the cluster blocks writes to the resource's namespace (such as `kube-system` on GKE Autopilot) so the import instance can live in another namespace. When `namespace` differs from the instance's namespace, Kix stamps `kix.run/import-namespace` on the `PackageInstance` import marker so build validation and `kix deploy` look for the resource there. |
 | `roles` | list of strings | `[ ]` | Platform roles satisfied by this import (`"cni"`, `"dns"`, `"loadBalancer"`, `"metricsApi"`, `"storageClasses"`, etc.). Not inherited from `from.meta.roles`. |
-| `crds` | list of `{ group, kind, plural, version, servedVersions?, crdScope?, factBehavior?, readiness?, usesAtLeast?, holdsData? }` | `[ ]` | Pre-installed CRDs provided by this import (`version` is required on each entry). Wrapped as CRD reference handles, emitted as CRD ref markers while the import is active, and exposed to consumers at `dep.out.crds.<Kind>`. |
-| `annotationDomains` | list of strings | `[ ]` | Annotation domains read by controllers outside Kix (for example, `"eks.amazonaws.com"`). The `architecture.annotationDomainOwnership` rule allows annotations under these domains on any instance without requiring a dependency on this import. If a managed package also declares the domain in `meta.annotationDomains`, the managed package takes precedence and consumers must depend on it. Declaring the same domain on two imports fails evaluation. |
+| `crds` | list of `{ group, kind, plural, version, holdsData, servedVersions?, crdScope?, factBehavior?, readiness?, usesAtLeast? }` | `[ ]` | Pre-installed CRDs provided by this import. Each entry requires `version`, and requires [`holdsData`](/docs/reference/secrets-crds-and-rbac/#say-whether-a-kind-holds-data-holdsdata) unless `group` is a built-in API group (such as `*.k8s.io`). Wrapped as CRD reference handles, emitted as CRD ref markers while the import is active, and exposed to consumers at `dep.out.crds.<Kind>`. |
+| `annotationDomains` | list of strings | `[ ]` | Annotation domains read by controllers outside Kix (for example, `"eks.amazonaws.com"`). The `architecture.annotationOwnerIsDependency` rule allows annotations under these domains on any instance without requiring a dependency on this import. If a managed package also declares the domain in `meta.annotationDomains`, the managed package takes precedence and consumers must depend on it. Declaring the same domain on two imports fails evaluation. |
 | `dnsPeers` | list or `null` | `null` | DNS endpoints allowed on UDP and TCP port 53 by generated network policies when this import claims the `"dns"` role. Each entry is `{ namespace?; podSelector; }` (`namespace` defaults to the import's namespace) or `{ cidr; }` (rejected by the `cilium` enforcer). When `null`, policies allow pods labeled `k8s-app: kube-dns` in `kube-system`. See [DNS peers](/docs/reference/cluster-configuration/#dns-peers). |
 | `scope` | `"cluster"` \| `"namespace"` | `"cluster"` | Which namespaces resolve a dependency to this import by name. The default offers it to every namespace, unlike a managed package with `meta.scope` unset; `"namespace"` keeps it to its own namespace, even against `ref`. When several imports answer one name, name the one you mean with `deps.<arg> = ref.<namespace>.<instance>`. |
 

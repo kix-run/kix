@@ -133,6 +133,7 @@ let
       { self, scope, ... }:
       {
         widgets = scope.mkCRD {
+          holdsData = false;
           spec = {
             group = "example.test";
             names = {

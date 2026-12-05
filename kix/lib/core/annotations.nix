@@ -98,7 +98,7 @@ rec {
     sopsDigest = key "sops-digest";
     secretKeys = key "secret-keys";
     # Comma-separated `key=source` pairs (`*=controller` when a controller
-    # populates the whole Secret) read by the `security.secretSource` rule.
+    # populates the whole Secret) read by the `security.secretSourceAccepted` rule.
     secretSources = key "secret-sources";
     secretType = key "secret-type";
     classification = key "classification";
@@ -110,7 +110,7 @@ rec {
     operandOf = key "operand-of";
     # Comma-separated ids from `plugins/netpol/widening.nix` on a generated
     # NetworkPolicy that allows more traffic than the Cilium policy for the
-    # same rules. The `networkPolicyWidened` scorecard rule reads it.
+    # same rules. The `noWidenedNetworkPolicy` scorecard rule reads it.
     networkPolicyWidened = key "network-policy-widened";
     monitorsExternalService = key "monitors-external-service";
     role = key "role";

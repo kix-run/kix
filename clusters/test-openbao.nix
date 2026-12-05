@@ -31,6 +31,7 @@
 # covered by kix/lib/tests/units/openbao.nix.
 #
 # Build:  kix build openbao
+# Kind:   scripts/kind-for-test.sh openbao
 # Rules:  scripts/cluster-checks.sh . openbao clusters/test-openbao.rules-test.yaml
 
 { kix, packages }:

@@ -5,11 +5,8 @@
 # the user database that the old version left behind. The passwords are test
 # values.
 #
-# Bring-up, on a kind cluster created with `disableDefaultCNI: true` and
-# `podSubnet: "10.244.0.0/16"`:
-#   kix deploy filebrowser --context kind-<name> -y
-#
 # Build:  kix build filebrowser
+# Kind:   scripts/kind-for-test.sh filebrowser
 
 { kix, packages }:
 

@@ -1,0 +1,3 @@
+# 2026-12-04 · `changes/0.10.0/`, `changes/0.11.0/` · No released change record sets `remove-in`, so `change-records.py due` lists nothing.
+
+About 76 ids from released records still appear in error code under `kix/` and `cli/`: 75 from 0.10.0 and `K3665` from 0.11.0. Some are refusals of an old name, which should leave after one minor release. Many are permanent errors that carry the id of the change that added them, such as the `*-k8s-range` checks. Nobody has sorted one kind from the other, so the release check cannot name what is overdue. To list them, load the records with `change_records.load` and print each released record whose id is in `ids_in_source(root)`.

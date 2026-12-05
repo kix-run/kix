@@ -15,6 +15,7 @@
 #   kix deploy snapshot-controller --context kind-<name> -y
 #
 # Build:  kix build snapshot-controller
+# Kind:   scripts/kind-for-test.sh snapshot-controller
 
 { kix, packages }:
 

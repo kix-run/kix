@@ -17,7 +17,7 @@ Moved DNS dep injection from blanket per-instance to per-workload detection, sha
 
 | File | Change |
 |------|--------|
-| `kix/lib/netpol.nix` | `buildWorkloadCnps` always runs edge detection; returns `{ cnps; dnsDeps; }`. CNP generation gated on `networkPolicyEnforcer != null`. |
+| `kix/lib/plugins/netpol/derive.nix` | `buildWorkloadCnps` always runs edge detection; returns `{ cnps; dnsDeps; }`. CNP generation gated on `networkPolicyEnforcer != null`. |
 | `kix/lib/eval/scope.nix` | Replaced `dnsDeps` param / `_implicitWorkloadDeps` with `dnsRoot` param. `mkWorkload` and `mkHelmWorkload` always call `buildWorkloadCnps`, use both `cnps` and `dnsDeps` in `finalExtraDeps`. |
 | `kix/lib/eval/instance.nix` | `_dnsDeps` (list) → `_dnsRoot` (single resource or null). Passed to scope as `dnsRoot`. |
 

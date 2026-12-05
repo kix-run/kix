@@ -12,6 +12,7 @@
 # VolumeSnapshot API the operator needs to start.
 #
 # Build:  kix build volsync
+# Kind:   scripts/kind-for-test.sh volsync
 
 { kix, packages }:
 

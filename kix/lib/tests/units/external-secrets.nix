@@ -544,6 +544,111 @@ in
     )
     || throw "external-secrets assertions: latest ${builtins.toJSON latest}, generic ${builtins.toJSON generic}";
 
+  # Four kinds answer `holdsData` per object. An ExternalSecret or a
+  # ClusterExternalSecret holds data when it reads a generator and owns its
+  # Secret, which is then the only copy of the value. A PushSecret or a
+  # ClusterPushSecret holds data when `deletionPolicy = "Delete"` removes
+  # what it pushed from the provider.
+  external-secrets-hold-data-per-object =
+    let
+      generatorRef = {
+        apiVersion = "generators.external-secrets.io/v1alpha1";
+        kind = "Password";
+        name = "db";
+      };
+      fromGenerator =
+        extra:
+        {
+          refreshInterval = "0";
+          dataFrom = [ { sourceRef = { inherit generatorRef; }; } ];
+        }
+        // extra;
+      fromStore = {
+        secretStoreRef = {
+          name = "vault";
+          kind = "SecretStore";
+        };
+        data = [
+          {
+            secretKey = "API_KEY";
+            remoteRef.key = "billing";
+          }
+        ];
+      };
+      withParts = clusterWith {
+        consumer = mkConsumer {
+          extraParts =
+            { scope, externalSecrets, ... }:
+            let
+              external = name: spec: externalSecrets.out.mkExternalSecret scope { inherit name spec; };
+              clusterExternal =
+                name: externalSecretSpec:
+                scope.mkCR externalSecrets.out.crds.ClusterExternalSecret {
+                  inherit name;
+                  spec = {
+                    inherit externalSecretSpec;
+                    namespaceSelectors = [ { matchLabels.team = "billing"; } ];
+                  };
+                };
+              push = name: spec: scope.mkCR externalSecrets.out.crds.PushSecret { inherit name spec; };
+              clusterPush =
+                name: pushSecretSpec:
+                scope.mkCR externalSecrets.out.crds.ClusterPushSecret {
+                  inherit name;
+                  spec = { inherit pushSecretSpec; };
+                };
+            in
+            {
+              esOrphan = external "es-orphan" (fromGenerator {
+                target.creationPolicy = "Orphan";
+              });
+              cesGenerated = clusterExternal "ces-generated" (fromGenerator { });
+              cesOrphan = clusterExternal "ces-orphan" (fromGenerator {
+                target.creationPolicy = "Orphan";
+              });
+              cesStore = clusterExternal "ces-store" fromStore;
+              pushDeletes = push "push-deletes" { deletionPolicy = "Delete"; };
+              pushKeeps = push "push-keeps" { deletionPolicy = "None"; };
+              pushDefault = push "push-default" { };
+              clusterPushDeletes = clusterPush "cluster-push-deletes" { deletionPolicy = "Delete"; };
+              clusterPushDefault = clusterPush "cluster-push-default" { };
+            };
+        };
+      };
+      found = manifests withParts;
+      markOf =
+        kind: name: (byName name (ofKind kind found)).metadata.annotations.${kixKeys.holdsData} or null;
+      marks = {
+        # The fixture's ExternalSecret `db` reads a Password generator with
+        # the default creationPolicy, and `billing` reads a store.
+        es-generated = markOf "ExternalSecret" "db";
+        es-store = markOf "ExternalSecret" "billing";
+        es-orphan = markOf "ExternalSecret" "es-orphan";
+        ces-generated = markOf "ClusterExternalSecret" "ces-generated";
+        ces-orphan = markOf "ClusterExternalSecret" "ces-orphan";
+        ces-store = markOf "ClusterExternalSecret" "ces-store";
+        push-deletes = markOf "PushSecret" "push-deletes";
+        push-keeps = markOf "PushSecret" "push-keeps";
+        push-default = markOf "PushSecret" "push-default";
+        cluster-push-deletes = markOf "ClusterPushSecret" "cluster-push-deletes";
+        cluster-push-default = markOf "ClusterPushSecret" "cluster-push-default";
+      };
+    in
+    marks == {
+      es-generated = "true";
+      es-store = "false";
+      es-orphan = "false";
+      ces-generated = "true";
+      ces-orphan = "false";
+      ces-store = "false";
+      push-deletes = "true";
+      push-keeps = "false";
+      push-default = "false";
+      cluster-push-deletes = "true";
+      cluster-push-default = "false";
+    }
+    || throw "external-secrets kinds marked wrongly: ${builtins.toJSON marks}";
+
   # Each refused case fails and its corrected form builds, so a refusal
   # cannot pass on an unrelated failure in the fixture.
   external-secrets-refusals =

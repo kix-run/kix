@@ -142,6 +142,7 @@ async fn main() -> anyhow::Result<()> {
     let client = kix::cluster::client::build_client(
         kube::Config::infer().await?,
         kix::cluster::client::ResiliencePolicy::from_env(),
+        "kix-operator",
     )
     .await?;
     tracing::info!("Connected to Kubernetes API server");

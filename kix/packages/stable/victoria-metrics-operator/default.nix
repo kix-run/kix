@@ -84,7 +84,7 @@ in
     };
     # This package owns the operator.victoriametrics.com annotation domain
     # (it stamps its CRDs with it); declared for the
-    # architecture.annotationDomainOwnership lint.
+    # architecture.annotationOwnerIsDependency lint.
     annotationDomains = [ "operator.victoriametrics.com" ];
   };
 
@@ -218,14 +218,17 @@ in
     priorityClassName = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
+      description = "Name of the `PriorityClass` for the operator pods. When `null`, the field is omitted.";
     };
     imagePullSecrets = lib.mkOption {
       type = lib.types.listOf lib.types.anything;
       default = [ ];
+      description = "Image pull Secret references for the operator pods, such as `[ { name = \"registry-credentials\"; } ]`.";
     };
     serviceAccountAnnotations = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;
       default = { };
+      description = "Annotations on the operator's ServiceAccount.";
     };
     extraSpec = lib.mkOption {
       type = lib.types.attrsOf lib.types.anything;

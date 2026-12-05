@@ -14,7 +14,9 @@
 }:
 
 let
-  validate = k8s.validateReadiness "test" "example.com/Widget";
+  validate =
+    k8s.validateReadiness (import ../../core/error.nix { inherit lib; }).fail "test"
+      "example.com/Widget";
 
   running = {
     path = "/status/printableStatus";
@@ -29,6 +31,7 @@ let
       { self, scope, ... }:
       {
         widgetCrd = scope.mkCRDRef {
+          holdsData = false;
           group = "example.com";
           kind = "Widget";
           plural = "widgets";

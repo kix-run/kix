@@ -5,7 +5,7 @@
 #   2. A pod that reads credentials from the secret via env vars
 #
 # Build:  kix build secrets
-# Deploy: kix deploy secrets --yes
+# Deploy: scripts/kind-secrets.sh
 
 { kix, packages }:
 
