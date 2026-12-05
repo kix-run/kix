@@ -38,9 +38,10 @@
 //! StatefulSet with claim templates are marked `"true"`. Other built-in
 //! objects carry no mark. An object without one, such as chart output or an
 //! object built by an older Kix, falls back to its storage shape and API
-//! group, and a custom resource without a mark is assumed to hold data. A
-//! pair Kix cannot judge is reported, because a false alarm costs a flag and
-//! a missed migration costs the data.
+//! group, and a custom resource without a mark is assumed to hold data
+//! ([`DataHeld::NotDeclared`]). A pair Kix cannot judge is reported, because
+//! a false alarm costs a flag and a missed migration costs the data. Lists
+//! of deletes show the assumption in different words from a known answer.
 //!
 //! Detection does not select a migration strategy, schedule migration steps,
 //! or remove resources from the Apply and Orphan action sets.
@@ -199,26 +200,64 @@ fn marked_holds_data(manifest: &Value) -> Option<bool> {
     }
 }
 
-/// Return whether the manifest may hold data. The `kix.run/holds-data` mark
-/// answers when present. Without it, a known kind holds data only when it
-/// declares storage. Kix cannot see where an unmarked custom resource keeps
-/// its data, so it assumes that one may.
-pub fn may_hold_data(manifest: &Value) -> bool {
-    marked_holds_data(manifest)
-        .unwrap_or_else(|| holds_data(manifest) || !types::is_known_api(manifest))
+/// What Kix knows about whether an object holds data that deleting it loses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataHeld {
+    /// The object holds no data.
+    No,
+    /// The object holds data. Its `kix.run/holds-data` mark says so, or it
+    /// has no mark and declares storage.
+    Yes,
+    /// The object is a custom resource with no `kix.run/holds-data` mark
+    /// that declares no storage, such as chart output or an object an older
+    /// Kix built. Kix cannot see where it keeps its data, so it may hold
+    /// some.
+    NotDeclared,
 }
 
-/// Return the objects of `rids` that may hold data ([`may_hold_data`]),
-/// judged by the first manifest in `manifests` with the same id. An object
-/// with no manifest there is left out.
-pub fn holding_data(rids: &[ResourceId], manifests: &[Value]) -> HashSet<ResourceId> {
+impl DataHeld {
+    /// Return whether the object holds data or may hold data.
+    pub fn may_hold(self) -> bool {
+        self != DataHeld::No
+    }
+}
+
+/// Return what the manifest says about holding data. The
+/// `kix.run/holds-data` mark answers when present. Without it, an object
+/// that declares storage holds data, whatever its kind. Any other custom
+/// resource is [`DataHeld::NotDeclared`], and any other built-in kind holds
+/// none.
+pub fn data_held(manifest: &Value) -> DataHeld {
+    match marked_holds_data(manifest) {
+        Some(true) => DataHeld::Yes,
+        Some(false) => DataHeld::No,
+        None if holds_data(manifest) => DataHeld::Yes,
+        None if !types::is_known_api(manifest) => DataHeld::NotDeclared,
+        None => DataHeld::No,
+    }
+}
+
+/// Return whether the manifest holds data or may hold data ([`data_held`]).
+pub fn may_hold_data(manifest: &Value) -> bool {
+    data_held(manifest).may_hold()
+}
+
+/// Return the objects of `rids` that hold data or may hold data, each with
+/// which of the two it is ([`data_held`]), judged by the first manifest in
+/// `manifests` with the same id. An object with no manifest there is left
+/// out.
+pub fn holding_data(rids: &[ResourceId], manifests: &[Value]) -> HashMap<ResourceId, DataHeld> {
     let wanted: HashSet<&ResourceId> = rids.iter().collect();
     let mut seen = HashSet::new();
     manifests
         .iter()
         .filter_map(|m| {
             let rid = ResourceId::from_value(m);
-            (wanted.contains(&rid) && seen.insert(rid.clone()) && may_hold_data(m)).then_some(rid)
+            if !wanted.contains(&rid) || !seen.insert(rid.clone()) {
+                return None;
+            }
+            let held = data_held(m);
+            held.may_hold().then_some((rid, held))
         })
         .collect()
 }
@@ -877,7 +916,42 @@ mod tests {
             config,
         ];
         let held = holding_data(&rids, &manifests);
-        assert_eq!(held, HashSet::from([rid(&pvc)]));
+        assert_eq!(held, HashMap::from([(rid(&pvc), DataHeld::Yes)]));
+    }
+
+    /// A custom resource with no mark is told apart from one that says it
+    /// holds data. An object with no mark that declares storage holds data,
+    /// whether its kind is built in or custom.
+    #[test]
+    fn data_held_tells_an_unmarked_custom_resource_apart() {
+        let rule = || {
+            json!({
+                "apiVersion": "monitoring.coreos.com/v1", "kind": "PrometheusRule",
+                "metadata": {"name": "alerts", "namespace": "db"},
+            })
+        };
+        assert_eq!(data_held(&rule()), DataHeld::NotDeclared);
+        let database = json!({
+            "apiVersion": "db.example.com/v1", "kind": "Database",
+            "metadata": {"name": "main", "namespace": "db"},
+            "spec": {"storage": {"size": "1Gi"}},
+        });
+        assert_eq!(data_held(&database), DataHeld::Yes);
+        assert_eq!(data_held(&marked(database, "false")), DataHeld::No);
+        assert_eq!(data_held(&marked(rule(), "true")), DataHeld::Yes);
+        assert_eq!(data_held(&marked(rule(), "false")), DataHeld::No);
+        let claim = json!({
+            "apiVersion": "v1", "kind": "PersistentVolumeClaim",
+            "metadata": {"name": "data", "namespace": "db"},
+            "spec": {"resources": {"requests": {"storage": "1Gi"}}},
+        });
+        assert_eq!(data_held(&claim), DataHeld::Yes);
+        let config = json!({
+            "apiVersion": "v1", "kind": "ConfigMap",
+            "metadata": {"name": "settings", "namespace": "db"},
+        });
+        assert_eq!(data_held(&config), DataHeld::No);
+        assert!(may_hold_data(&rule()));
     }
 
     #[test]

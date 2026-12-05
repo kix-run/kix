@@ -16,7 +16,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 pub use crate::cluster::kept::NotKept;
-use crate::cluster::migrate::MigrationPair;
+use crate::cluster::migrate::{DataHeld, MigrationPair};
 use crate::cluster::scheduler::PrunePolicy;
 use crate::eval::store_graph::StoreGraph;
 use crate::manifest::diff::{DiffKind, Difference};
@@ -873,6 +873,11 @@ pub struct PruneEntry {
     /// storage or is a custom resource.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub holds_data: bool,
+    /// Whether `holds_data` is true only because nothing says otherwise: the
+    /// object is a custom resource with no holds-data annotation that
+    /// declares no storage.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub holds_data_not_declared: bool,
 }
 
 /// The objects of a kind that stay on the cluster after the definition of
@@ -917,7 +922,23 @@ impl PruneEntry {
             left_behind: None,
             import_marker: false,
             holds_data: false,
+            holds_data_not_declared: false,
         }
+    }
+
+    /// Return what the entry says about the object holding data.
+    pub fn data_held(&self) -> DataHeld {
+        match (self.holds_data, self.holds_data_not_declared) {
+            (false, _) => DataHeld::No,
+            (true, false) => DataHeld::Yes,
+            (true, true) => DataHeld::NotDeclared,
+        }
+    }
+
+    /// Record what is known about the object holding data.
+    pub fn set_data_held(&mut self, held: DataHeld) {
+        self.holds_data = held.may_hold();
+        self.holds_data_not_declared = held == DataHeld::NotDeclared;
     }
 }
 

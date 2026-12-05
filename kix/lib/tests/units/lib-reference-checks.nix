@@ -41,6 +41,7 @@ let
         {
           widgetCrd = scope.mkCRDRef (
             {
+              holdsData = false;
               group = "example.com";
               kind = "Widget";
               plural = "widgets";
@@ -62,6 +63,7 @@ let
       { self, scope, ... }:
       {
         gadgetCrd = scope.mkCRD {
+          holdsData = false;
           spec = {
             group = "example.com";
             scope = "Namespaced";
@@ -605,25 +607,30 @@ in
     };
   });
 
-  # A mkImport crds entry takes servedVersions as mkCRDRef does.
+  # A mkImport crds entry takes servedVersions as mkCRDRef does, and must
+  # say whether the kind holds data.
   lib-reference-checks-import-crds-served-versions =
     let
-      cluster =
-        crArgs:
+      cluster = clusterWith { holdsData = false; };
+      clusterWith =
+        entry: crArgs:
         withApp {
           platform.widget-api = {
             package = eval.mkImport {
               crds = [
-                {
-                  group = "example.com";
-                  kind = "Widget";
-                  plural = "widgets";
-                  version = "v1";
-                  servedVersions = [
-                    "v1"
-                    "v1beta1"
-                  ];
-                }
+                (
+                  {
+                    group = "example.com";
+                    kind = "Widget";
+                    plural = "widgets";
+                    version = "v1";
+                    servedVersions = [
+                      "v1"
+                      "v1beta1"
+                    ];
+                  }
+                  // entry
+                )
               ];
             };
             aliases = [ "widgetApi" ];
@@ -655,8 +662,10 @@ in
       && evalFails (cluster {
         version = "v2";
       })
+      && evalFails (clusterWith { } { })
+      && !(evalFails (cluster { }))
     )
-    || throw "mkImport crds servedVersions: v1beta1 not built or v2 accepted";
+    || throw "mkImport crds: v1beta1 not built, v2 accepted, or an entry without holdsData built";
 
   lib-reference-checks-cr-at-served-crd-version-passes =
     let

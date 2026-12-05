@@ -277,15 +277,22 @@ in
 {
   # Locations, schedules, repositories, and requests run no pods. A Backup,
   # Restore, DataUpload, DataDownload, PodVolumeBackup, or PodVolumeRestore
-  # may run a data mover pod, so those stay undeclared.
+  # may run a data mover pod, so those declare no `usesAtLeast`.
+  #
+  # No kind holds data. The backup files are in object storage, and deleting
+  # one of these objects leaves them there.
   crds = {
     backupRepositories = scope.mkCRD {
       spec = crdFile "backuprepositories.velero.io.json";
+      holdsData = false;
       controller = self.deployment;
       usesAtLeast = _: { };
     };
     backups = scope.mkCRD {
       spec = crdFile "backups.velero.io.json";
+      # The backup's files stay in object storage when the Backup is deleted,
+      # and Velero creates the Backup again from them.
+      holdsData = false;
       controller = self.deployment;
       readiness = oneShotReadiness "backup";
     };
@@ -293,6 +300,7 @@ in
     # (`s3Url`), not whoever creates the location.
     backupStorageLocations = scope.mkCRD {
       spec = crdFile "backupstoragelocations.velero.io.json";
+      holdsData = false;
       controller = self.deployment;
       readiness = phase "Available";
       usesAtLeast = _: { };
@@ -301,38 +309,56 @@ in
         podSelector = scope.selectorLabels;
       };
     };
-    dataDownloads = scope.mkCRD { spec = crdFile "datadownloads.velero.io.json"; };
-    dataUploads = scope.mkCRD { spec = crdFile "datauploads.velero.io.json"; };
+    dataDownloads = scope.mkCRD {
+      spec = crdFile "datadownloads.velero.io.json";
+      holdsData = false;
+    };
+    dataUploads = scope.mkCRD {
+      spec = crdFile "datauploads.velero.io.json";
+      holdsData = false;
+    };
     deleteBackupRequests = scope.mkCRD {
       spec = crdFile "deletebackuprequests.velero.io.json";
+      holdsData = false;
       controller = self.deployment;
       usesAtLeast = _: { };
     };
     downloadRequests = scope.mkCRD {
       spec = crdFile "downloadrequests.velero.io.json";
+      holdsData = false;
       controller = self.deployment;
       usesAtLeast = _: { };
     };
-    podVolumeBackups = scope.mkCRD { spec = crdFile "podvolumebackups.velero.io.json"; };
-    podVolumeRestores = scope.mkCRD { spec = crdFile "podvolumerestores.velero.io.json"; };
+    podVolumeBackups = scope.mkCRD {
+      spec = crdFile "podvolumebackups.velero.io.json";
+      holdsData = false;
+    };
+    podVolumeRestores = scope.mkCRD {
+      spec = crdFile "podvolumerestores.velero.io.json";
+      holdsData = false;
+    };
     restores = scope.mkCRD {
       spec = crdFile "restores.velero.io.json";
+      holdsData = false;
       controller = self.deployment;
       readiness = oneShotReadiness "restore";
     };
     schedules = scope.mkCRD {
       spec = crdFile "schedules.velero.io.json";
+      holdsData = false;
       controller = self.deployment;
       readiness = scheduleReadiness;
       usesAtLeast = _: { };
     };
     serverStatusRequests = scope.mkCRD {
       spec = crdFile "serverstatusrequests.velero.io.json";
+      holdsData = false;
       controller = self.deployment;
       usesAtLeast = _: { };
     };
     volumeSnapshotLocations = scope.mkCRD {
       spec = crdFile "volumesnapshotlocations.velero.io.json";
+      holdsData = false;
       usesAtLeast = _: { };
     };
   };

@@ -409,21 +409,25 @@ in
         crds = {
           connectors = scope.mkCRD {
             spec = vendored "connectors";
+            holdsData = false;
             controller = self.deployment;
             readiness = ready "ConnectorReady";
           };
           dnsConfigs = scope.mkCRD {
             spec = vendored "dnsconfigs";
+            holdsData = false;
             controller = self.deployment;
             readiness = ready "NameserverReady";
           };
           peerRelays = scope.mkCRD {
             spec = vendored "peerrelays";
+            holdsData = false;
             controller = self.deployment;
             readiness = ready "PeerRelayReady";
           };
           proxyClasses = scope.mkCRD {
             spec = vendored "proxyclasses";
+            holdsData = false;
             controller = self.deployment;
             readiness = ready "ProxyClassReady";
             # A class and a policy configure proxies; the ProxyGroup and
@@ -432,20 +436,26 @@ in
           };
           proxyGroupPolicies = scope.mkCRD {
             spec = vendored "proxygrouppolicies";
+            holdsData = false;
             usesAtLeast = _: { };
           };
           proxyGroups = scope.mkCRD {
             spec = vendored "proxygroups";
+            holdsData = false;
             controller = self.deployment;
             readiness = ready "ProxyGroupReady";
           };
           recorders = scope.mkCRD {
             spec = vendored "recorders";
+            # A Recorder sends recordings to object storage, or keeps them on a
+            # volume that lasts only as long as its pod.
+            holdsData = false;
             controller = self.deployment;
             readiness = ready "RecorderReady";
           };
           tailnets = scope.mkCRD {
             spec = vendored "tailnets";
+            holdsData = false;
             controller = self.deployment;
             readiness = ready "TailnetReady";
           };

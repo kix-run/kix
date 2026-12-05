@@ -1,6 +1,7 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use kix::cluster::activation::{Record, RetentionPolicy, RetireReason, retire_plan};
+use kix::cluster::migrate::DataHeld;
 use kix::manifest::types::CLUSTER_SCOPED;
 
 use super::*;
@@ -893,7 +894,7 @@ mod live_order_tests {
             package_namespace: None,
             reason: GarbageReason::NotInBuild,
             deleting: None,
-            holds_data: false,
+            data_held: DataHeld::No,
         }
     }
 
@@ -1178,7 +1179,7 @@ mod revision_tests {
             package_namespace: None,
             reason: GarbageReason::NotInBuild,
             deleting: None,
-            holds_data: false,
+            data_held: DataHeld::No,
         };
         let order = live_order(
             &live,
@@ -1614,15 +1615,22 @@ mod delete_list_tests {
     use super::*;
 
     /// The default mode lists what it deletes sorted, and marks each object
-    /// that may hold data.
+    /// that holds data or may hold data.
     #[test]
     fn the_delete_list_marks_objects_that_hold_data() {
         let pvc = ResourceId::new("", "PersistentVolumeClaim", "db", "data");
         let config = ResourceId::new("", "ConfigMap", "db", "settings");
-        let text = soft_delete_list(&[&pvc, &config], &HashSet::from([pvc.clone()]));
+        let rule = ResourceId::new("monitoring.coreos.com", "PrometheusRule", "db", "alerts");
+        let held = HashMap::from([
+            (pvc.clone(), DataHeld::Yes),
+            (rule.clone(), DataHeld::NotDeclared),
+        ]);
+        let text = soft_delete_list(&[&pvc, &rule, &config], &held);
         assert_eq!(
             text,
-            format!("  - {config}\n  - {pvc}  (holds data)\n"),
+            format!(
+                "  - {config}\n  - {pvc}  (holds data)\n  - {rule}  (may hold data: not declared)\n"
+            ),
             "{text}"
         );
     }

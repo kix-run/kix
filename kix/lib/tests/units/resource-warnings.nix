@@ -251,6 +251,7 @@ in
             };
           };
           widgetCrd = scope.mkCRDRef {
+            holdsData = false;
             group = "example.com";
             kind = "Widget";
             plural = "widgets";
@@ -311,6 +312,7 @@ in
               };
             };
             widgetCrd = scope.mkCRDRef {
+              holdsData = false;
               group = "example.com";
               kind = "Widget";
               plural = "widgets";

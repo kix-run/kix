@@ -633,6 +633,7 @@ let
             name = "test-operator";
           };
           crdRef = scope.mkCRDRef {
+            holdsData = false;
             group = "test.io";
             kind = "TestCluster";
             plural = "testclusters";
@@ -708,6 +709,7 @@ let
       }:
       {
         testClusterCrd = scope.mkCRDRef {
+          holdsData = false;
           group = "test.io";
           kind = "TestCluster";
           plural = "testclusters";
@@ -3593,6 +3595,7 @@ let
                 # A Knative Service is a custom resource, so its build needs
                 # a declaration of its kind (check 21).
                 knativeCrd = scope.mkCRDRef {
+                  holdsData = false;
                   group = "serving.knative.dev";
                   kind = "Service";
                   plural = "services";
