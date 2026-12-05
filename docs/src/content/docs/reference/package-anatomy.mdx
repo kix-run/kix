@@ -746,7 +746,7 @@ meta = {
 
 warnings =
   { config, ... }:
-  lib.optional (config.storage.size < 5) {
+  lib.optional (kix.parseQuantity "storage" config.storage.size < 5 * 1000 * 1000 * 1000) {
     rule = "diskTooSmall";
     option = "storage.size";
     message = "storage.size is under 5 GB, so the disk alarm can fire on an idle server.";
@@ -759,7 +759,7 @@ Kix expands this warning's name to `package.shop.diskTooSmall` (`package.<meta.n
 - Format `<shortName>` in `lowerCamelCase` using letters and digits only (starting with a lowercase letter), naming the condition detected (such as `diskTooSmall`).
 - Set `rule = "<shortName>"` on warnings returned from `warnings`, `deps.<name>.warnings`, or resource `_warnings`. Omit the `package.<meta.name>.` prefix in `rule`.
 - Evaluation stops if a warning sets an undeclared short name or a `package.*` prefix, if `meta.warnings` is non-empty without `meta.name`, or if a `meta.warnings` entry has an empty `description`, an invalid `level`, or unknown fields.
-- Two packages in the same cluster cannot declare the same `package.<meta.name>.<shortName>` with different descriptions or levels. Pick a `meta.name` specific to your package.
+- Two packages in the same cluster cannot declare the same `package.<meta.name>.<shortName>` with different levels (different descriptions are allowed). Pick a `meta.name` specific to your package.
 - Treat declared warning names as stable public identifiers; renaming one breaks `scorecard.levels` and `scorecard.exceptions` in clusters that reference it.
 
 ### Raising an error with `scope.fail`

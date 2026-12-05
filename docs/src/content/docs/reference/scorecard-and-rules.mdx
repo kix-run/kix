@@ -490,7 +490,7 @@ Every built-in finding Kix reports has a `<group>.<name>` identifier, listed in 
 Kix prints the finding name before each warning or failed check message. For example:
 
 ```text
-Warnings from the Kix library, 1:
+Warnings, 1:
   library.noDnsInstance: cluster 'shop' has no DNS instance, so Kix will not wait for DNS to be ready before deploying workloads.
 ```
 
@@ -560,7 +560,7 @@ Package warnings use `library.packageWarning` unless the package declares a name
 A package can [declare a name](/docs/reference/package-anatomy/#naming-a-warning) for each warning it returns. Each warning's full name is `package.<package>.<name>`, where `<package>` is the package's `meta.name` (for built-in packages, the directory name without `experimental/`). Kix prints the full name before the message. For example:
 
 ```text
-Warnings from the Kix library, 1:
+Warnings, 1:
   package.rabbitmq-cluster.storageTooSmall: shop/queue (experimental/rabbitmq-cluster): storage.size is 2Gi (under 5 GB). ...
 ```
 
@@ -582,4 +582,4 @@ scorecard.exceptions = [
 - The `level` declared in `meta.warnings` is the warning's built-in level (`"warning"` by default). `scorecard.maxDefaultLevel` caps that built-in level, but lowering a warning below its declared built-in level before `scorecard.maxDefaultLevel` caps it (or setting `"off"` or `accept = true`) requires a non-empty `reason`.
 - `scorecard.levels` and `scorecard.exceptions` only recognize `package.*` names declared by packages instantiated in the cluster. Referencing a warning from an unused package or a typo fails the build with `[K7580]` and suggests the closest known name.
 - Warnings without a declared `rule` continue to use `library.packageWarning`, so `package.<package>.*` wildcards do not match them.
-- Evaluation fails if two packages in the cluster declare the same `package.<package>.<name>` with different descriptions or levels.
+- Evaluation fails if two packages in the cluster declare the same `package.<package>.<name>` with different levels.

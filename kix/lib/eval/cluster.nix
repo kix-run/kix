@@ -1474,6 +1474,7 @@ in
       clusterDiagnostics = meta.collectClusterDiagnostics {
         clusterName = name;
         inherit allInstancesList;
+        declaredWarnings = declaredWarnings.names;
         scorecardWarnings = crossScorecardDiag.warnings;
         extraAssertions =
           crossScorecardDiag.assertions

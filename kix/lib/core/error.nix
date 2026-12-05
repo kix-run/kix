@@ -34,24 +34,18 @@ let
 
   isPath = v: builtins.isString v && builtins.match ".*[[:space:]].*" v == null;
 
-  # Return whether `name` has the form of a warning name that a package
-  # declares, `package.<meta.name>.<shortName>`. The code that takes a
-  # warning from a package checks that the package declares the name
-  # (`core/package-warnings.nix`).
-  isPackageWarningName =
-    name: builtins.match "package\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?\\.[a-z][A-Za-z0-9]*" name != null;
-
   # Return why `value` is not a valid `field`, or null. This function owns
   # the form of every field. `id` is a change record id. `rule` is a name
-  # in the registry of findings (`rules/registry.nix`), or the full name of
-  # a warning that a package declares. `option` is a path
+  # in the registry of findings (`rules/registry.nix`), or one of
+  # `declared`, the full names of the warnings that the packages at hand
+  # declare (`core/package-warnings.nix`). `option` is a path
   # in the instance's `config`, so it does not start with `config.`. A
   # dependency goes in `dependency`, and a package's `meta` is no setting of
   # the instance. `clusterOption` is a path in the cluster definition, and a
   # path into an instance goes in `option` or `dependency`. `object` names a
   # Kubernetes object by `kind`, `name`, and an optional `namespace`.
-  fieldProblem =
-    field: value:
+  fieldProblemWith =
+    declared: field: value:
     let
       text = plain value;
       prefix = lib.findFirst (p: lib.hasPrefix "${p}." text) null [
@@ -81,7 +75,7 @@ let
       "`${field}` has type `${builtins.typeOf value}`, expected a string."
     else if field == "id" && builtins.match "K[0-9]{4}" text == null then
       "`id` \"${text}\" is not a change ID. Write `K` followed by four digits, such as `\"K0001\"`."
-    else if field == "rule" && !(registry.entries ? ${text}) && !(isPackageWarningName text) then
+    else if field == "rule" && !(registry.entries ? ${text}) && !(declared ? ${text}) then
       "`rule` \"${text}\" is not a known finding name. ${
         lib.optionalString (
           registry.suggest registry.names text != null
@@ -112,11 +106,11 @@ let
   # keeps the fields that pass `fieldProblem`, with string values, and
   # `problems` says why each other field was left out.
   check =
-    e:
+    declared: e:
     let
       r = if builtins.isString e then { message = e; } else e;
       given = lib.filterAttrs (_: v: v != null) r;
-      problemOf = lib.mapAttrs fieldProblem given;
+      problemOf = lib.mapAttrs (fieldProblemWith declared) given;
       good = lib.filterAttrs (n: _: problemOf.${n} == null) given;
     in
     if !builtins.isAttrs r then
@@ -136,9 +130,9 @@ let
   # the message says why, so one badly written error does not hide the
   # others it is reported with. Every caller treats such a field the same way.
   toRecord =
-    e:
+    declared: e:
     let
-      checked = check e;
+      checked = check declared e;
     in
     if checked.problems == [ ] then
       checked.record
@@ -219,7 +213,7 @@ rec {
   inherit registry;
 
   # Return why `value` is not a valid `field` of a record, or null.
-  inherit fieldProblem;
+  fieldProblem = fieldProblemWith { };
 
   # Return the text `failAll` throws for `errors`, for tests and for code
   # that shows an error without stopping.
@@ -227,9 +221,12 @@ rec {
     {
       errors,
       cluster ? null,
+      # The warning names the cluster's packages declare, which an error
+      # made from a package's warning carries in `rule`.
+      packageWarnings ? { },
     }:
     render {
-      errors = map toRecord errors;
+      errors = map (toRecord packageWarnings) errors;
       cluster = if cluster == null then null else plain cluster;
     };
 
@@ -315,14 +312,33 @@ rec {
   fromAssertion = instance: a: withInstance instance (removeAttrs a [ "assertion" ]);
 
   # Return warning `w` with `rule` set to `rule` unless it sets one. The
-  # code that takes warnings from a package or from a hook a cluster adds
-  # calls this, because their authors need not name a warning.
+  # code that takes warnings from a hook a cluster adds calls this, because
+  # a hook's author need not name a warning. A hook may set only a
+  # `library.*` name. Any other name is refused here, so that no later step
+  # reads it as the short name of a warning a package declares.
   named =
     rule: w:
     let
       r = if builtins.isString w then { message = w; } else w;
+      given = if builtins.isAttrs r then r.rule or null else null;
     in
-    if builtins.isAttrs r && (r.rule or null) == null then r // { inherit rule; } else r;
+    if !builtins.isAttrs r then
+      r
+    else if given == null then
+      r // { inherit rule; }
+    else if builtins.isString given && !(lib.hasPrefix "library." given) then
+      fail (
+        r
+        // {
+          rule = null;
+          message = "Warning sets `rule = \"${given}\"`, which is not a `library.*` warning name. Kix stopped evaluation. Warning message: ${
+            if builtins.isString (r.message or null) then r.message else "(no message)"
+          }";
+          fix = "Omit `rule` (so Kix uses the default warning name), or set `rule` to a `library.*` name from \"Names of findings\" in the scorecard reference.";
+        }
+      )
+    else
+      r;
 
   # Return the library's own warnings `ws` unchanged. Each must set `rule`,
   # so that no later default hides a warning the library forgot to name.
@@ -341,7 +357,7 @@ rec {
 
   # Return warning `w` as a record. `w` takes the fields `kix.fail` takes,
   # and must set `rule` to the name of the warning: one in the `library`
-  # group, or the full name of a warning that a package declares.
+  # group, or one of the `packageWarnings` that `warningFor` takes.
   # `instance` is set unless `w` sets one, and may be null for a warning
   # about the whole cluster. A field in the wrong form stops evaluation with
   # the same error `kix.fail` gives for it.
@@ -353,11 +369,13 @@ rec {
     {
       instance,
       package ? null,
+      # The warning names the instance's package declares, by full name.
+      packageWarnings ? { },
     }:
     w:
     let
       e = withDefaults { inherit instance package; } w;
-      checked = check e;
+      checked = check packageWarnings e;
     in
     if (e.rule or null) == null then
       fail (
@@ -370,7 +388,7 @@ rec {
     else if
       checked.record ? rule
       && !(lib.hasPrefix "library." checked.record.rule)
-      && !(isPackageWarningName checked.record.rule)
+      && !(packageWarnings ? ${checked.record.rule})
     then
       fail (
         e

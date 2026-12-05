@@ -18,6 +18,8 @@ let
     inherit lib k8s;
     self = ../../../..;
   };
+  errors = import ../../core/error.nix { inherit lib; };
+  sourceLines = import ../source-lines.nix { inherit lib; };
   caughtNames = helpers.caughtSentences ../../core/package-warnings.nix { inherit lib; };
   metaLib = import ../../meta.nix { inherit lib; };
   packagesByLevel = import ../../../packages/by-level.nix { inherit lib; };
@@ -392,19 +394,21 @@ in
       "lowers `${full}` from its built-in level `warning` to `info` without a non-empty `reason`"
     ] (modulesOf shop { levels.${full} = "info"; });
 
-  # Two packages that declare one full name with another description or
-  # level fail the build. The same declaration twice is accepted.
+  # Two packages that declare one full name with another level fail the
+  # build. The same level twice is accepted, whatever the descriptions
+  # say, so a rework of a package may reword one.
   package-warning-names-conflicting-declarations-refused =
     let
-      other = package {
-        name = "other";
-        meta = declares // {
-          warnings.diskTooSmall = {
-            description = "Another thing";
-            level = "error";
+      redeclares =
+        entry:
+        package {
+          name = "other";
+          meta = declares // {
+            warnings = declares.warnings // {
+              diskTooSmall = entry;
+            };
           };
         };
-      };
       both = second: [
         {
           instances.a.shop.package = package { };
@@ -412,17 +416,178 @@ in
         }
       ];
     in
-    refuses [
-      "Two packages in this cluster declare warning `${full}` differently"
-      "a/shop declares it with level `warning`"
-      "b/shop declares it with level `error` and description \"Another thing\""
-    ] (both other)
+    refuses
+      [
+        "Two packages in this cluster declare warning `${full}` with different levels"
+        "a/shop declares level `warning`"
+        "b/shop declares level `error`"
+      ]
+      (
+        both (redeclares {
+          description = "Another thing";
+          level = "error";
+        })
+      )
     &&
       failedOf (
         both (package {
           name = "again";
         })
+      ) == [ ]
+    &&
+      failedOf (
+        both (redeclares {
+          description = "The same thing in other words";
+        })
       ) == [ ];
+
+  # A warning that a cluster hook returns, or attaches to a resource it
+  # builds, is not the package's. A short name the package declares is
+  # refused there, and a hook's warning without `rule` keeps the name it
+  # has for any package.
+  package-warning-names-hook-warnings-are-not-the-packages =
+    let
+      withHook =
+        hook:
+        mkCluster [
+          {
+            hooks.instanceProcessors.probe = hook;
+            instances.a.shop.package = package { };
+          }
+        ];
+      returning =
+        warnings:
+        withHook (_: {
+          inherit warnings;
+        });
+      attaching =
+        warnings:
+        withHook (ctx: {
+          resources = [
+            (
+              ctx.emit.mkResource {
+                apiVersion = "v1";
+                kind = "ConfigMap";
+                name = "processed";
+              }
+              // {
+                _warnings = warnings;
+              }
+            )
+          ];
+        });
+      fails = c: !(builtins.tryEval (builtins.deepSeq (rulesOf c) true)).success;
+      named = {
+        rule = full;
+        message = "m";
+      };
+      got = rulesOf (returning [ "from a hook" ]) ++ rulesOf (attaching [ "on a hook's resource" ]);
+    in
+    (
+      got == [
+        "library.hookWarning"
+        "library.packageWarning"
+      ]
+      && fails (returning [ small ])
+      && fails (returning [ named ])
+      && fails (attaching [ small ])
+      && fails (attaching [ named ])
+    )
+    || throw "hook warnings: ${builtins.toJSON got}";
+
+  # Only the code that names a package's warning gives a `package.*` name.
+  # An error, and a warning the library builds itself, refuse one. A
+  # package's warning that the cluster raised to an error keeps its name in
+  # the error.
+  package-warning-names-only-the-namer-gives-package-names =
+    let
+      fails = v: !(builtins.tryEval (builtins.deepSeq v v)).success;
+      inError = errors.text {
+        errors = [
+          {
+            rule = full;
+            message = "m";
+          }
+        ];
+      };
+      raised =
+        ((helpers.loadCaughtFull ../../meta.nix { inherit lib; }).collectClusterDiagnostics {
+          clusterName = "test";
+          allInstancesList = [ ];
+          declaredWarnings.${full} = { };
+          extraAssertions = [
+            (
+              small
+              // {
+                assertion = false;
+                rule = full;
+                instance = "a/shop";
+              }
+            )
+          ];
+        }).assertionCheck.thrown;
+    in
+    (
+      lib.hasInfix "`rule` \"${full}\" is not a known finding name" inError
+      && fails (
+        errors.warning null {
+          rule = full;
+          message = "m";
+        }
+      )
+      &&
+        errors.warningFor
+          {
+            instance = "a/shop";
+            packageWarnings.${full} = { };
+          }
+          {
+            rule = full;
+            message = "m";
+          } == {
+          instance = "a/shop";
+          rule = full;
+          message = "m";
+        }
+      && lib.hasInfix "${full}: a/shop: The disk is small." raised
+      && !(lib.hasInfix "omitted an invalid field" raised)
+    )
+    || throw "package names elsewhere: ${inError} / ${raised}";
+
+  # Every short name a package of Kix's own set declares is the `rule` of
+  # a warning in the package's source.
+  package-warning-names-in-repo-names-are-used =
+    let
+      unused =
+        lib.concatMap
+          (
+            level:
+            lib.concatLists (
+              lib.mapAttrsToList (
+                folder: pkg:
+                let
+                  meta = metaLib.peekPackageMeta {
+                    package = pkg;
+                    inherit kixlib;
+                  };
+                  source = lib.concatMapStrings builtins.readFile (
+                    sourceLines.nixFiles (../../../packages + "/${level}/${folder}")
+                  );
+                in
+                map (short: "${level}/${folder}: ${short}") (
+                  builtins.filter (short: !(lib.hasInfix "rule = \"${short}\";" source)) (
+                    builtins.attrNames (meta.warnings or { })
+                  )
+                )
+              ) packagesByLevel.${level}
+            )
+          )
+          [
+            "stable"
+            "experimental"
+          ];
+    in
+    unused == [ ] || throw "declared warning names no warning uses: ${builtins.toJSON unused}";
 
   # A package of Kix's own set that sets `meta.name` sets it to the name of
   # its folder, and every package that declares warning names sets one.

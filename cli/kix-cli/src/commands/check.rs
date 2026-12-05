@@ -766,9 +766,7 @@ mod sarif_tests {
         let text = passed_with(&["first", "second"]).text();
         assert!(text.contains("1 manifests evaluated, 2 warnings"), "{text}");
         assert!(
-            text.contains(
-                "Warnings from the Kix library, 2:\n  library.packageWarning: a/b: first"
-            ),
+            text.contains("Warnings, 2:\n  library.packageWarning: a/b: first"),
             "{text}"
         );
         assert!(!passed_with(&[]).text().contains("Warnings"));

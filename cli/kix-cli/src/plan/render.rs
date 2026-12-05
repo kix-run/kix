@@ -1151,11 +1151,7 @@ fn write_warnings_markdown(out: &mut String, plan: &Plan) -> fmt::Result {
     if plan.warnings.is_empty() {
         return Ok(());
     }
-    writeln!(
-        out,
-        "#### :warning: Warnings from the Kix library ({})",
-        plan.warnings.len()
-    )?;
+    writeln!(out, "#### :warning: Warnings ({})", plan.warnings.len())?;
     writeln!(out)?;
     let body: String = plan
         .warnings

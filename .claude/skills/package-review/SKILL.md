@@ -456,7 +456,7 @@ Check `df -BG --output=avail /` before a build. Redundant-requires and
 orphaned-part warnings do not fail the build, and appear only when the
 toggle that creates the part is on: run `kix check` on the test cluster that
 turns on every toggle and has each optional dependency present, and read the
-"Warnings from the Kix library" list under its table. Each warning names its
+"Warnings" list under its table. Each warning names its
 object.
 A test cluster that depends on a package from an unmerged change builds with
 a `kix.mkImport` stand-in; note the merge order.

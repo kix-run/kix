@@ -196,8 +196,9 @@ rec {
   #
   # Return `{ names; problems; }`. `names` maps each full name to its
   # declaration. `problems` holds one error record for each full name that
-  # two packages declare with another description or level, because a
-  # cluster's setting for the name would then cover two different warnings.
+  # two packages declare with different levels, because the name then has
+  # no one built-in level. Descriptions may differ, so that a rework of a
+  # package can reword one.
   collect =
     packages:
     let
@@ -205,7 +206,7 @@ rec {
         p: map (e: e // { inherit (p) instance; }) (builtins.attrValues (declarationsOf p.meta).names)
       ) packages;
       byName = builtins.groupBy (e: e.name) declared;
-      same = a: b: a.level == b.level && a.description == b.description;
+      same = a: b: a.level == b.level;
       conflicts = lib.filterAttrs (
         _: entries: builtins.any (e: !(same (builtins.head entries) e)) entries
       ) byName;
@@ -217,11 +218,11 @@ rec {
         let
           first = builtins.head entries;
           other = lib.findFirst (e: !(same first e)) first entries;
-          show = e: "${e.instance} declares it with level `${e.level}` and description \"${e.description}\"";
+          show = e: "${e.instance} declares level `${e.level}`";
         in
         {
-          message = "Two packages in this cluster declare warning `${name}` differently: ${show first}, while ${show other}. A setting for `${name}` in scorecard.levels or scorecard.exceptions would apply to both, so Kix stopped the build.";
-          fix = "Give one package a different meta.name, or give both declarations the same `level` and `description`.";
+          message = "Two packages in this cluster declare warning `${name}` with different levels: ${show first}, while ${show other}. A setting for `${name}` in `scorecard.levels` or `scorecard.exceptions` would apply to both, so Kix stopped the build.";
+          fix = "Give one package a different `meta.name`, or give both declarations the same `level`.";
         }
       ) conflicts;
     };

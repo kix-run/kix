@@ -524,15 +524,18 @@ rec {
       packageResult,
       structuralWarnings,
       scorecardWarnings ? [ ],
+      # The `meta` of the instance's package, whose declared warning names
+      # are the only `package.*` names a warning of the instance may hold.
+      packageMeta ? { },
     }:
     let
       where = {
         instance = "${namespaceName}/${instanceName}";
         package = packageId;
       };
-      allWarnings = map (errors.warningFor where) (
-        metaResult.warnings ++ structuralWarnings ++ packageResult.warnings
-      );
+      allWarnings = map (errors.warningFor (
+        where // { packageWarnings = (packageWarnings.declarationsOf packageMeta).names; }
+      )) (metaResult.warnings ++ structuralWarnings ++ packageResult.warnings);
       allAssertions = map (a: lib.filterAttrs (_: v: v != null) where // a) (
         metaResult.assertions ++ packageResult.assertions
       );
@@ -556,6 +559,9 @@ rec {
       scorecardWarnings ? [ ],
       extraAssertions ? [ ],
       extraWarnings ? [ ],
+      # The warning names the cluster's packages declare, by full name. A
+      # warning that the cluster raised to an error carries one in `rule`.
+      declaredWarnings ? { },
     }:
     let
       collect =
@@ -569,6 +575,7 @@ rec {
         else
           errors.failAll {
             cluster = clusterName;
+            packageWarnings = declaredWarnings;
             errors = map (errors.fromAssertion null) failedAssertions;
           };
     in

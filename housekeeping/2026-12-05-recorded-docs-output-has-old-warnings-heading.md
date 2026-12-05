@@ -1,0 +1,3 @@
+# 2026-12-05 · `docs/src/command-output/` · The recorded command output still shows the heading "Warnings from the Kix library".
+
+Kix now prints "Warnings, 3:" above a build's warnings, because the list holds package warnings as well as library ones. Sixteen recorded files under `docs/src/command-output/how-to/` (for example `package-cilium/components.json`) hold the old heading in `stderr` and `stdout`, so the how-to pages show output that Kix no longer prints. The recordings come from the examples repository and need a fresh capture. Find them with `grep -rl "Warnings from the Kix library" docs/src/command-output`.
