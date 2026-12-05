@@ -213,8 +213,7 @@ fn list_resources_text() {
 #[test]
 fn deploy_dry_run() {
     let cache = common::tempdir();
-    kix()
-        .env("XDG_CACHE_HOME", cache.path())
+    common::own_cache(&mut kix(), cache.path())
         .args(["deploy", "cli-fixture", "--dry-run", "--yes", "--offline"])
         .assert()
         .code(2)
