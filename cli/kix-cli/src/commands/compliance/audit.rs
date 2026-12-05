@@ -58,7 +58,12 @@ pub fn run(args: &ComplianceAuditArgs, ctx: &mut CommandContext) -> Result<()> {
         .as_ref()
         .and_then(|o| o.scorecard_report.as_ref())
         .and_then(|r| r.get("findings").and_then(|f| f.as_array()).cloned())
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .into_iter()
+        // An accepted finding keeps the level it would have had, and the
+        // audit counts and maps only findings that are reported.
+        .filter(|f| !f.get("accepted").is_some_and(|a| a.is_object()))
+        .collect();
 
     let sarif = build_sarif(&scorecard_findings);
     write_json(&out_dir.join("scorecard-results.sarif"), &sarif)?;
