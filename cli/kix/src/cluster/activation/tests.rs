@@ -1029,6 +1029,33 @@ mod revision_map_tests {
         assert_eq!(read.revisions, Some(Ok(map(None))));
     }
 
+    /// The replaces a handoff accepted belong to the deploy that was handed
+    /// over, so a finished deploy removes the list, and a later plan of the
+    /// record accepts none of them.
+    #[tokio::test]
+    async fn a_finished_deploy_removes_the_accepted_replaces() {
+        let store = ResourceId::new("", "PersistentVolumeClaim", "app", "store");
+        let mut marked = record("c-new");
+        marked["metadata"]["annotations"] = json!({
+            (keys::ACCEPTED_REPLACES): serde_json::to_string(&[&store]).unwrap(),
+        });
+        let api = FakeApi::new([marked]);
+        let records = records_with(&api).await;
+        let read = || -> DynamicObject {
+            serde_json::from_value(
+                api.object(crate::manifest::lifecycle::RECORD_KIND, "c-new")
+                    .unwrap(),
+            )
+            .unwrap()
+        };
+        assert_eq!(accepted_replaces(&read()), [store].into());
+        records
+            .record_finish("c", "c-new", None, None, None)
+            .await
+            .unwrap();
+        assert!(accepted_replaces(&read()).is_empty());
+    }
+
     /// A record an earlier Kix wrote has a package index and no map. The
     /// index still reads, and a map in a format this release does not know
     /// reads as unreadable, not as no map.

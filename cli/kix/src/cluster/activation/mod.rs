@@ -28,7 +28,7 @@ mod retention;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::cluster::revision::RevisionMap;
 use crate::legacy_domain::{self, LegacyDomainError};
@@ -37,6 +37,7 @@ use crate::manifest::lifecycle::{
     PHASE_ACTIVE, PHASE_DEGRADED, PHASE_DEPLOYING, PHASE_FAILED, PHASE_PARTIAL, PHASE_QUEUED,
     PHASE_SUPERSEDED,
 };
+use crate::manifest::types::ResourceId;
 use kube::{
     api::{Api, DeleteParams, DynamicObject, ListParams, Patch, PatchParams, Preconditions},
     client::Client,
@@ -309,16 +310,28 @@ pub struct CurrentDeploy {
     pub failed_since: Option<Record>,
 }
 
-/// Return whether `activation` carries [`keys::MIGRATIONS_ACCEPTED`]: the
-/// person who handed it to the operator accepted the stateful replacements
-/// of its plan.
-pub fn migrations_accepted(activation: &DynamicObject) -> bool {
-    activation
+/// Return the objects that [`keys::ACCEPTED_REPLACES`] on `activation`
+/// lists: the person who handed the record to the operator accepted that a
+/// replace of each one deletes its data. A list Kix cannot read accepts
+/// nothing.
+pub fn accepted_replaces(activation: &DynamicObject) -> BTreeSet<ResourceId> {
+    let Some(text) = activation
         .metadata
         .annotations
         .as_ref()
-        .and_then(|a| a.get(keys::MIGRATIONS_ACCEPTED))
-        .is_some_and(|v| v == "true")
+        .and_then(|a| a.get(keys::ACCEPTED_REPLACES))
+    else {
+        return BTreeSet::new();
+    };
+    serde_json::from_str(text).unwrap_or_else(|e| {
+        tracing::warn!(
+            activation = activation.metadata.name.as_deref().unwrap_or(""),
+            error = %e,
+            "cannot read {}; accepting no replace that deletes data",
+            keys::ACCEPTED_REPLACES,
+        );
+        BTreeSet::new()
+    })
 }
 
 impl Records {
@@ -792,10 +805,10 @@ impl Records {
     /// the build's `cluster.kubernetes.uid`, written as the
     /// `kix.run/kubernetes-uid` label when the build names one.
     ///
-    /// `migrations_accepted` says that the person who submits the record
-    /// accepted the stateful replacements of its plan. It is written as
-    /// [`keys::MIGRATIONS_ACCEPTED`], and a submit without it removes the
-    /// annotation, whoever wrote it.
+    /// `accepted` lists the objects whose replace deletes their data and
+    /// that the person who submits the record accepted. It is written as
+    /// [`keys::ACCEPTED_REPLACES`], and a submit that accepts none removes
+    /// the annotation, whoever wrote it.
     #[allow(clippy::too_many_arguments)]
     pub async fn submit(
         &self,
@@ -805,13 +818,13 @@ impl Records {
         identity_hash: Option<&str>,
         kubernetes_uid: Option<&str>,
         request: &str,
-        migrations_accepted: bool,
+        accepted: &BTreeSet<ResourceId>,
     ) -> Result<(), RecordsError> {
         let mut annotations = serde_json::Map::new();
-        if migrations_accepted {
+        if !accepted.is_empty() {
             annotations.insert(
-                keys::MIGRATIONS_ACCEPTED.to_string(),
-                Value::String("true".to_string()),
+                keys::ACCEPTED_REPLACES.to_string(),
+                Value::String(json!(accepted).to_string()),
             );
         }
         if let Some(hash) = identity_hash {
@@ -857,14 +870,14 @@ impl Records {
                 REQUEST_FIELD: request,
             },
         });
-        // The apply leaves alone a mark another field manager wrote, such
-        // as one added with kubectl, so a submit without acceptance removes
-        // the mark by name. It goes before the apply, because the apply's new
-        // request wakes the operator, which must not read an old mark. A
-        // record that does not exist yet has no mark to remove.
-        if !migrations_accepted {
+        // The apply leaves alone a list another field manager wrote, such
+        // as one added with kubectl, so a submit that accepts nothing removes
+        // the list by name. It goes before the apply, because the apply's new
+        // request wakes the operator, which must not read an old list. A
+        // record that does not exist yet has no list to remove.
+        if accepted.is_empty() {
             let remove = json!({
-                "metadata": { "annotations": { (keys::MIGRATIONS_ACCEPTED): null } },
+                "metadata": { "annotations": { (keys::ACCEPTED_REPLACES): null } },
             });
             match self
                 .api()
@@ -875,7 +888,7 @@ impl Records {
                 Err(kube::Error::Api(e)) if e.code == 404 => {}
                 Err(e) => {
                     return Err(RecordsError::on(
-                        "remove the migrations-accepted annotation from",
+                        "remove the accepted-replaces annotation from",
                         name,
                     )(e));
                 }
@@ -1022,7 +1035,7 @@ impl Records {
 
     /// Write what a finished deploy did onto its record, before the deploy
     /// becomes current: the predecessor link, deployment timestamp, cluster
-    /// label, and receipt. Clear `status.orphansKeptFrom`, which an earlier
+    /// label, and receipt. Remove [`keys::ACCEPTED_REPLACES`]. Clear `status.orphansKeptFrom`, which an earlier
     /// release wrote on a record deployed again under the same name.
     /// `revisions`, when given, replaces `status.revisions`, and a map that
     /// names no kept orphans clears an earlier `keptOrphans`.
@@ -1040,6 +1053,8 @@ impl Records {
         // and other annotations written during apply are preserved.
         let mut annotations = serde_json::Map::new();
         annotations.insert(keys::DEPLOYED_AT.to_string(), Value::String(now));
+        // The acceptance covered this deploy only.
+        annotations.insert(keys::ACCEPTED_REPLACES.to_string(), Value::Null);
         if let Some(old) = old_activation
             && let Some(ref hash) = old.identity_hash
         {

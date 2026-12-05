@@ -1733,15 +1733,18 @@ PersistentVolumeClaim, or a StatefulSet whose claims are deleted with it) and
 the replace does not keep the owned claims (`FixedFields::changed_from`). It
 then becomes a migration pair (`migrate::replaces_losing_data`,
 `MigrationPair::replaced`). `migrate::refused(pairs, accepted)` is the one
-place that says whether pairs stop a deploy. `kix deploy` and `kix rollback`
-ask it with `--accept-migrations`. `LivePlan::sweep` asks it with
-`deploys && activation::migrations_accepted(record)`, the
-`kix.run/migrations-accepted` annotation that `Records::submit` writes when
-a handoff to the operator passed the CLI's stop, and returns
-`LivePlanError::DataLoss` otherwise. The mark counts only for the deploy
-that was handed over: a repair, which is also how the operator restores the
-current record after a newer deploy failed, never replaces an object with
-its data. A
+place that says whether pairs stop a deploy, from a `migrate::Accepted`.
+`kix deploy` and `kix rollback` ask it with `Accepted::Shown` under
+`--accept-migrations`. `LivePlan::sweep` asks it with
+`Accepted::Objects(activation::accepted_replaces(record))` while it deploys
+the record, and `Accepted::Nothing` otherwise. `accepted_replaces` reads the
+`kix.run/accepted-replaces` annotation, a JSON list of resource ids that
+`Records::submit` writes from `migrate::replaced_objects` of the plan the
+person accepted, so the operator replaces with data loss only an object
+the person was shown. `Records::record_finish` removes the list. A sweep
+that finds another replace losing data returns `LivePlanError::DataLoss`. A
+repair, which is also how the operator restores the current record after a
+newer deploy failed, never replaces an object with its data. A
 create that Kubernetes refuses after the delete is `ReplaceError::Create`,
 whose text says the old object was deleted and is not on the cluster.
 
