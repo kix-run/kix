@@ -246,7 +246,7 @@ fn summary(kind: Kind, path: &Path) -> Result<InspectResponse> {
                         .packages
                         .values()
                         .map(|p| BundlePackage {
-                            key: format!("{}/{}", p.namespace, p.instance_name),
+                            key: p.key(),
                             version: p.version.clone(),
                         })
                         .collect()
@@ -375,10 +375,7 @@ fn bundle(path: &Path, part: &InspectPart) -> Result<Exit> {
             .resource_owner
             .get(&resource.store_path)
             .and_then(|owner| graph.packages.get(owner))
-            .map_or_else(
-                || "_cluster".to_string(),
-                |p| format!("{}/{}", p.namespace, p.instance_name),
-            );
+            .map_or_else(|| "_cluster".to_string(), |p| p.key());
         output::result(&ObjectResponse::Bundle {
             id: id.clone(),
             package,
