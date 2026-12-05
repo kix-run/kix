@@ -1,7 +1,8 @@
 # Tests for `kix.run/holds-data`: the `holdsData` declaration on
 # scope.mkCRD and scope.mkCRDRef, the mark built-in kinds get from their
-# shape (`holdsDataOf`), and the build check that refuses a stateful
-# package's custom resources whose kind declares no `holdsData`.
+# shape (`holdsDataOf`), the refusal of a kind declared without `holdsData`,
+# and the build check that refuses a stateful package's custom resources
+# that carry no declaration.
 
 {
   lib,
@@ -152,29 +153,82 @@ in
     )
     || throw "a built-in kind was marked wrongly";
 
-  # A stateful package that renders a custom resource of a kind without
-  # `holdsData` fails to build. The same package with both kinds declared
-  # builds, and so does an undeclared one that is not stateful.
-  holds-data-stateful-refuses-undeclared =
+  # A kind declared without `holdsData` fails to build, whatever the
+  # package's lifecycle and whether or not a custom resource of it is built.
+  # The same package with both kinds declared builds.
+  holds-data-declaration-requires-it =
+    let
+      declarationOnly =
+        part:
+        build {
+          meta.version = "test";
+          build =
+            { self, scope, ... }:
+            {
+              crd = part scope;
+              root = self.crd;
+            };
+        };
+      ref =
+        extra: scope:
+        scope.mkCRDRef (
+          {
+            group = "example.com";
+            kind = "Widget";
+            plural = "widgets";
+            version = "v1";
+          }
+          // extra
+        );
+    in
     (
-      evalFails (
+      evalFails (build (gadgetsPackage { }))
+      && evalFails (
         build (gadgetsPackage {
-          lifecycle = "stateful";
+          inherit (declared) gadget;
         })
       )
       && evalFails (
         build (gadgetsPackage {
-          lifecycle = "stateful";
-          inherit (declared) gadget;
+          inherit (declared) widget;
         })
       )
+      && evalFails (declarationOnly (ref { }))
+      && builds (
+        declarationOnly (ref {
+          holdsData = false;
+        })
+      )
+      && builds (build (gadgetsPackage declared))
       && builds (build (gadgetsPackage (declared // { lifecycle = "stateful"; })))
     )
-    || throw "a stateful package's undeclared custom resource was not refused, or a declared one was";
+    || throw "a kind declared without holdsData built, or a declared one was refused";
+
+  # The refusal carries its id, names the declaration and the kind, and says
+  # what each answer means.
+  holds-data-missing-message =
+    let
+      refusal = k8s.validateHoldsData {
+        fail = args: args;
+        declaredBy = "scope.mkCRD gadgets.example.com in app/gadgets";
+        group = "example.com";
+        kind = "Gadget";
+        required = true;
+      } null;
+    in
+    (
+      refusal.id == "K0951"
+      &&
+        refusal.message
+        == "scope.mkCRD gadgets.example.com in app/gadgets does not set holdsData for example.com/Gadget, so Kix rejected this CRD declaration. Kix uses holdsData to flag resources that store data before deleting or replacing them."
+      && lib.hasInfix "Add holdsData = true when deleting a Gadget loses data" refusal.fix
+      && lib.hasInfix "Add holdsData = false when it does not" refusal.fix
+    )
+    || throw "missing holdsData message: ${builtins.toJSON refusal}";
 
   # A custom resource built with scope.mkResource carries no declaration, even
   # when its kind's mkCRDRef has one, so a stateful package that renders one
-  # is refused.
+  # is refused. In any other package it builds and stays unmarked.
   holds-data-stateful-refuses-raw-custom-resource =
     let
       withRaw =
@@ -204,31 +258,59 @@ in
           )
         );
     in
-    (evalFails (withRaw "stateful") && builds (withRaw "ephemeral"))
-    || throw "a raw custom resource in a stateful package was not refused, or one in an ephemeral package was";
+    (
+      evalFails (withRaw "stateful")
+      && builds (withRaw "ephemeral")
+      && markOf "probe" (manifests (withRaw "ephemeral")) == null
+    )
+    || throw "a raw custom resource in a stateful package was not refused, or one in an ephemeral package was refused or marked";
 
-  # A non-stateful package needs no declaration, and its undeclared custom
-  # resources stay unmarked.
-  holds-data-non-stateful-not-refused =
+  # A kind may answer per object with a function of the custom resource. Each
+  # object carries its own answer, and a function that returns anything but
+  # a boolean fails the build.
+  holds-data-function-answers-per-object =
     let
-      ms = manifests (build (gadgetsPackage { }));
+      withGadgets =
+        holdsData:
+        build (gadgetsPackage {
+          gadget = { inherit holdsData; };
+          inherit (declared) widget;
+        });
+      perObject = build {
+        meta.version = "test";
+        build =
+          { self, scope, ... }:
+          {
+            crd = scope.mkCRDRef {
+              group = "example.com";
+              kind = "Widget";
+              plural = "widgets";
+              version = "v1";
+              holdsData = cr: (cr.spec.keep or false);
+            };
+            kept = scope.mkCR self.crd {
+              name = "kept";
+              spec.keep = true;
+            };
+            plain = scope.mkCR self.crd { name = "plain"; };
+            root = self.kept;
+          };
+      };
+      ms = manifests perObject;
     in
-    (markOf "g" ms == null && markOf "w" ms == null)
-    || throw "an undeclared custom resource in a non-stateful package was marked";
+    (
+      markOf "kept" ms == "true"
+      && markOf "plain" ms == "false"
+      && evalFails (withGadgets (_: "yes"))
+      && builds (withGadgets (_: true))
+    )
+    || throw "a holdsData function did not answer per object, or a non-boolean answer built";
 
-  # `holdsData` is a boolean.
+  # `holdsData` is a boolean or a function.
   holds-data-rejects-non-boolean =
     (
-      evalFails (
-        build (gadgetsPackage {
-          gadget.holdsData = "yes";
-        })
-      )
-      && evalFails (
-        build (gadgetsPackage {
-          widget.holdsData = 1;
-        })
-      )
+      evalFails (build (gadgetsPackage (declared // { gadget.holdsData = "yes"; })))
+      && evalFails (build (gadgetsPackage (declared // { widget.holdsData = 1; })))
       && builds (build (gadgetsPackage declared))
     )
     || throw "a non-boolean holdsData was accepted";

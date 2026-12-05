@@ -18,6 +18,7 @@ use serde_json::Value;
 use kix::build_source::InstallableBuild;
 use kix::build_source::SopsSources;
 use kix::cluster::classify::{ChangedCrds, DeployScope, Verdict as DryRunVerdict, classify};
+use kix::cluster::migrate::DataHeld;
 use kix::cluster::preview::{DryRunAnswer, DryRunOutcome, PruneAnswer, Refusal};
 use kix::cluster::readiness::{self, ControllerState};
 use kix::cluster::scheduler::{self, OnErrorPolicy, PrunePolicy, SchedulerConfig};
@@ -769,11 +770,11 @@ fn prune_entries(
 /// Return the [`PruneEntry`] of each of `orphans` under prune policy
 /// `policy`, with the dry run's `answers` and the objects `left_behind` that
 /// each orphan's kind leaves on the cluster. `markers` are the orphans that
-/// are import markers, and `holding_data` those that may hold data.
+/// are import markers, and `holding_data` those that hold data or may hold data.
 fn orphan_entries(
     orphans: &[ResourceId],
     markers: &HashSet<ResourceId>,
-    holding_data: &HashSet<ResourceId>,
+    holding_data: &HashMap<ResourceId, DataHeld>,
     policy: PrunePolicy,
     answers: &HashMap<ResourceId, PruneAnswer>,
     left_behind: Option<&HashMap<ResourceId, LeftBehind>>,
@@ -784,7 +785,7 @@ fn orphan_entries(
             let mut entry = prune_entry(rid, policy, answers.get(rid));
             entry.left_behind = left_behind.and_then(|l| l.get(rid)).cloned();
             entry.import_marker = markers.contains(rid);
-            entry.holds_data = holding_data.contains(rid);
+            entry.set_data_held(holding_data.get(rid).copied().unwrap_or(DataHeld::No));
             entry
         })
         .collect()
@@ -970,7 +971,7 @@ mod tests {
         let entries = orphan_entries(
             std::slice::from_ref(&crd),
             &HashSet::new(),
-            &HashSet::new(),
+            &HashMap::new(),
             PrunePolicy::Delete,
             &HashMap::new(),
             Some(&found),
@@ -1009,7 +1010,7 @@ mod tests {
         let none = orphan_entries(
             std::slice::from_ref(&crd),
             &HashSet::new(),
-            &HashSet::new(),
+            &HashMap::new(),
             PrunePolicy::Delete,
             &HashMap::new(),
             None,

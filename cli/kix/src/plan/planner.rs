@@ -66,7 +66,7 @@ use crate::cluster::inventory;
 use crate::cluster::inventory::SharedOrphan;
 use crate::cluster::inventory::{Live, LiveObjects};
 use crate::cluster::kubernetes_version;
-use crate::cluster::migrate::{MigrationPair, detect_migration_pairs};
+use crate::cluster::migrate::{DataHeld, MigrationPair, detect_migration_pairs};
 use crate::cluster::ops::ResourceIo;
 use crate::cluster::ops::{
     Cluster, DryRun, Force, KubeResources, RecordConfig, kept_orphans_revision,
@@ -475,10 +475,10 @@ impl CheckedPlan {
         &self.orphan_markers
     }
 
-    /// Return the orphans that may hold data, judged by
-    /// [`crate::cluster::migrate::may_hold_data`] on their manifest in an
+    /// Return the orphans that hold data or may hold data, judged by
+    /// [`crate::cluster::migrate::data_held`] on their manifest in an
     /// earlier build, or on their live object where no build has them.
-    pub fn orphans_holding_data(&self) -> HashSet<ResourceId> {
+    pub fn orphans_holding_data(&self) -> HashMap<ResourceId, DataHeld> {
         crate::cluster::migrate::holding_data(&self.orphans, &self.prior.manifests)
     }
 

@@ -423,6 +423,8 @@ in
         crds = {
           replicationSources = scope.mkCRD {
             spec = vendored "replicationsources.volsync.backube.json";
+            # A source copies a claim it does not own.
+            holdsData = false;
             inherit readiness;
             controller = self.deployment;
             factBehavior = {
@@ -432,6 +434,8 @@ in
           };
           replicationDestinations = scope.mkCRD {
             spec = vendored "replicationdestinations.volsync.backube.json";
+            # A destination owns the volume and the snapshots it restores into.
+            holdsData = true;
             inherit readiness;
             controller = self.deployment;
             factBehavior = {

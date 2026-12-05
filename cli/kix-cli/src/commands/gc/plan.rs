@@ -11,6 +11,7 @@ use crate::output;
 use kix::cluster::activation::{Record, Records, RetentionPolicy, Retirement, retire_plan};
 use kix::cluster::discovery;
 use kix::cluster::inventory;
+use kix::cluster::migrate::DataHeld;
 use kix::cluster::tenancy::Tenancy;
 use kix::manifest::keys;
 use kix::manifest::lifecycle;
@@ -49,9 +50,9 @@ pub(super) struct GarbageEntry {
     pub(super) reason: GarbageReason,
     /// What the object waits for when it is already being deleted.
     pub(super) deleting: Option<String>,
-    /// Whether the object may hold data
-    /// ([`kix::cluster::migrate::may_hold_data`]).
-    pub(super) holds_data: bool,
+    /// Whether the object holds data or may hold data
+    /// ([`kix::cluster::migrate::data_held`]).
+    pub(super) data_held: DataHeld,
 }
 
 /// Planned Activation record retirement paired with the [`Records`] handle used
@@ -249,7 +250,7 @@ pub(super) fn judge_hard(
             package_namespace,
             reason: GarbageReason::NotInBuild,
             deleting: kix::cluster::readiness::deletion_reason(obj),
-            holds_data: kix::cluster::migrate::may_hold_data(&to_manifest_value(obj)),
+            data_held: kix::cluster::migrate::data_held(&to_manifest_value(obj)),
         });
     }
     Judged {
@@ -435,7 +436,7 @@ pub(super) fn record_garbage(plan: &Retirement) -> Vec<GarbageEntry> {
             package_namespace: None,
             reason: GarbageReason::RetiredActivation,
             deleting: None,
-            holds_data: false,
+            data_held: DataHeld::No,
         })
         .collect()
 }

@@ -231,24 +231,33 @@ in
       crds = {
         zfsNodes = scope.mkCRD {
           spec = vendored "zfsnodes.zfs.openebs.io.json";
+          holdsData = false;
           usesAtLeast = _: { };
         };
         zfsVolumes = scope.mkCRD {
           spec = vendored "zfsvolumes.zfs.openebs.io.json";
+          # The node agent destroys the ZFS dataset when its ZFSVolume is deleted.
+          holdsData = true;
           controller = self.node;
           usesAtLeast = _: { };
         };
         zfsSnapshots = scope.mkCRD {
           spec = vendored "zfssnapshots.zfs.openebs.io.json";
+          # The node agent destroys the ZFS snapshot when its ZFSSnapshot is deleted.
+          holdsData = true;
           controller = self.node;
           usesAtLeast = _: { };
         };
         zfsBackups = scope.mkCRD {
           spec = vendored "zfsbackups.zfs.openebs.io.json";
+          # The node agent destroys the snapshot a ZFSBackup was sent from, which
+          # the next incremental backup needs.
+          holdsData = true;
           controller = self.node;
         };
         zfsRestores = scope.mkCRD {
           spec = vendored "zfsrestores.zfs.openebs.io.json";
+          holdsData = false;
           controller = self.node;
         };
       };

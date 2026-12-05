@@ -919,7 +919,7 @@ fn write_prune_waits(out: &mut String, plan: &Plan) -> fmt::Result {
             output::red("-"),
             p.resource,
             output::dim(&prune_wait_detail(p)),
-            crate::plan::holds_data_note(p.holds_data),
+            crate::plan::holds_data_note(p.data_held()),
         )?;
     }
     for p in &waits {
@@ -1586,6 +1586,14 @@ mod tests {
         assert!(
             !text.contains("waiting for finalizer.keda.sh  (holds data)"),
             "{text}"
+        );
+        if let Checked::Checked { items } = &mut plan.prune {
+            items[1].holds_data_not_declared = true;
+        }
+        let undeclared = render_text(&plan);
+        assert!(
+            undeclared.contains("waiting for db.app-db  (may hold data: not declared)"),
+            "{undeclared}"
         );
         assert!(!text.contains("ConfigMap/plain@app"), "{text}");
         assert!(

@@ -296,7 +296,7 @@ Fix all warnings before committing.
 | `scope.mkSecret`, `scope.mkSecretRef` | Secret primitives with enriched `out` API. **Read `SECRETS.md` for the full API, gotchas, and usage patterns.** |
 | `scope.forNamespace nsName` | Get a scope for a different namespace (cross-namespace resources) |
 | `scope.rbac` | RBAC DSL. **Read `docs/src/content/docs/reference/secrets-crds-and-rbac.mdx` (`#rbac-helpers`)** (`kix/lib/vocab/rbac.nix`) for the full API (`group`, `core`, intents like `watch`/`reconcile`/`own`/`full`, `grant`, `mkClusterRoleSet`/`mkRoleSet`). An operator whose upstream ships its RBAC vendors it instead (`kix/packages/stable/<pkg>/rbac/`, crd-vendoring skill) and passes each file's `rules` to `mkClusterRoleSet`/`mkRoleSet` (kubevirt, cdi). |
-| `scope.mkCRD`, `scope.mkCRDRef`, `scope.mkCR` | CRD resource builders. A package that wraps an upstream operator vendors the real CRDs under `<pkg>/crds/` from the URLs in `crds/sources.txt` and loads each with `scope.mkCRD { spec = (builtins.fromJSON (builtins.readFile ./crds/<name>.json)).spec; }`; use the `crd-vendoring` skill for that. `fromKind \|> clusterScoped \|> ...` (`kix/lib/vocab/crd.nix`) builds stubs for kinds Kix invents. |
+| `scope.mkCRD`, `scope.mkCRDRef`, `scope.mkCR` | CRD resource builders. A package that wraps an upstream operator vendors the real CRDs under `<pkg>/crds/` from the URLs in `crds/sources.txt` and loads each with `scope.mkCRD { spec = (builtins.fromJSON (builtins.readFile ./crds/<name>.json)).spec; holdsData = <bool>; }`; use the `crd-vendoring` skill for that. `fromKind \|> clusterScoped \|> ...` (`kix/lib/vocab/crd.nix`) builds stubs for kinds Kix invents. |
 | `scope.instanceName` | The instance name from the cluster definition |
 | `scope.namespaceName` | The namespace this instance lives in |
 | `scope.namespace` | The Namespace resource itself (for deps) |
@@ -307,7 +307,7 @@ Workload constructors (`mkDeployment`, `mkStatefulSet`, `mkDaemonSet`, `mkJob`) 
 
 `ownership.cede = [ "spec.versions" "webhooks[*].rules" ]` names fields an operator takes over after creation (also on `scope.mkCRD`): deploy applies without them when a 409 is confined to those paths, and fails any other conflict. cdi uses it; never reach for `--force-conflicts` in a package. When the operator writes every entry of an object (StackGres's webhook configurations), render the object as metadata only and order the operator after it instead of ceding.
 
-A CRD an operator installs at runtime is a `scope.mkCRDRef { group; kind; plural; version = "<served version>"; installedBy = self.operatorDeployment; }`; CRs of that kind are built with `scope.mkCR self.thatRef { ... }` (mayastor DiskPool). Read the served version off the operator's CRD (`kubectl get crd <plural>.<group> -o jsonpath='{.spec.versions[?(@.served==true)].name}'`); there is no default, and a missing `version` fails the build. Every CR must depend on its declaration; `scope.mkCR` adds it, and a raw `scope.mkResource` with a custom `apiVersion` fails cross-resource check 21. When a CR's readiness depends on its spec (a VirtualMachine is Running or Stopped by its runStrategy), declare no readiness on the marker and pass `readiness` to `scope.mkCR` per CR in an `out.mk<Kind>` builder that refuses specs a deploy cannot wait on (kubevirt `out.mkVirtualMachine`, cdi `out.mkDataVolume`). The CR's `readiness` replaces the kind's and is validated like it.
+A CRD an operator installs at runtime is a `scope.mkCRDRef { group; kind; plural; version = "<served version>"; holdsData = <bool>; installedBy = self.operatorDeployment; }`; CRs of that kind are built with `scope.mkCR self.thatRef { ... }` (mayastor DiskPool). Read the served version off the operator's CRD (`kubectl get crd <plural>.<group> -o jsonpath='{.spec.versions[?(@.served==true)].name}'`); there is no default, and a missing `version` fails the build. Every CR must depend on its declaration; `scope.mkCR` adds it, and a raw `scope.mkResource` with a custom `apiVersion` fails cross-resource check 21. When a CR's readiness depends on its spec (a VirtualMachine is Running or Stopped by its runStrategy), declare no readiness on the marker and pass `readiness` to `scope.mkCR` per CR in an `out.mk<Kind>` builder that refuses specs a deploy cannot wait on (kubevirt `out.mkVirtualMachine`, cdi `out.mkDataVolume`). The CR's `readiness` replaces the kind's and is validated like it.
 
 | Field | Description |
 |-------|-------------|
@@ -372,6 +372,7 @@ edge but NO netpol hole. Consequences when authoring:
   # in the CRD-owning package (mkCRD works the same way)
   crdRef = scope.mkCRDRef {
     group = "my.io"; kind = "MyCluster"; plural = "myclusters"; version = "v1";
+    holdsData = true;                  # required: deleting a MyCluster deletes its volumes
     factBehavior = {
       endpoint = "terminate";          # controller dials; "conduct" = CR merely carries
       podSelector = cr: { "my.io/cluster" = cr.metadata.name; };  # the OPERAND pods
@@ -495,13 +496,21 @@ edge but NO netpol hole. Consequences when authoring:
   Declare `usesAtLeast = _: { }` on a kind whose objects run no pods (rules, certificates, policies)
   to drop it from that list.
 
-- **Declare `holdsData` on every CRD.** On `scope.mkCRD` or `scope.mkCRDRef`, `holdsData = true`
-  when deleting a custom resource of the kind loses data (CNPG `Cluster`, `SGCluster`, mayastor's
-  `DiskPool`), `false` for monitoring, certificate, policy, and configuration kinds. Each custom
-  resource carries it as `kix.run/holds-data`, and `kix plan`, `kix diff`, and `kix deploy` read it to tell a data
-  migration from an object swap that moves none. A package with `meta.lifecycle = "stateful"` fails
-  to build when it renders a custom resource without it, including one built with `scope.mkResource`
-  instead of `scope.mkCR`. Built-in kinds need nothing: a PersistentVolumeClaim, a PersistentVolume,
+- **Declare `holdsData` on every CRD.** `scope.mkCRD`, `scope.mkCRDRef`, and each `crds` entry in
+  `kix.mkImport` require `holdsData` and fail the build with `[K0951]` if it is omitted. Set
+  `holdsData = true` when deleting a custom resource loses data stored nowhere else (CNPG `Cluster`,
+  `SGCluster`, mayastor `DiskPool`, CDI `DataVolume`). Set `holdsData = false` for monitoring,
+  certificate, policy, routing, and configuration kinds, or for backup records whose files remain in
+  object storage (Velero `Backup`). Check what the operator's delete handler removes; if you cannot
+  tell, use `true`. When the resource spec determines whether data is lost, pass a function `cr: bool`
+  (for example, in `external-secrets`: an `ExternalSecret` that reads from a generator and owns its
+  Secret, or a `PushSecret` with `deletionPolicy = "Delete"`). `scope.mkCR` stamps the result as
+  `kix.run/holds-data`. Delete and orphan lists (`kix plan`, `kix diff`, `kix deploy`, `kix rollback`,
+  and `kix gc`) mark `"true"` resources with `(holds data)`, and stateful migration checks use it to
+  distinguish data migrations from stateless replacements. Custom resources without `kix.run/holds-data`
+  (such as Helm chart output or resources built with `scope.mkResource` instead of `scope.mkCR`) are
+  marked `(may hold data: not declared)` unless they set a storage field such as `spec.storage`, and
+  packages with `meta.lifecycle = "stateful"` fail to build if they render one. Built-in kinds need nothing: a PersistentVolumeClaim, a PersistentVolume,
   and a StatefulSet with `volumeClaimTemplates` are marked `"true"` from their shape, and
   `holdsData` for a built-in group (`kix/lib/core/api-groups.json`, which includes every `*.k8s.io`
   group) is refused. `scope.mkResource` and `scope.mkCR` refuse a per-object `holdsData`.
