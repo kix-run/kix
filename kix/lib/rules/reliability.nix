@@ -62,7 +62,7 @@ let
         lib.optionals asked (
           map (c: {
             container = c.name or null;
-            message = "container '${c.name or "unnamed"}' has no ${what}. Set resources.${section}.${field}.${consequence}";
+            message = "container '${c.name or "unnamed"}' has no ${what}${consequence}. Set resources.${section}.${field}.";
           }) missing
         );
     };
@@ -103,14 +103,14 @@ in
   hasCpuLimit = resourceRule {
     section = "limits";
     field = "cpu";
-    description = "Every container should set a CPU limit, unless cluster.defaultLimits.cpu is \"none\"";
+    description = "Every container should set a CPU limit unless cluster.defaultLimits.cpu is \"none\"";
   };
 
   hasMemoryLimit = resourceRule {
     section = "limits";
     field = "memory";
-    description = "Every container should set a memory limit, unless cluster.defaultLimits.memory is \"none\"";
-    consequence = " Without a memory limit, a workload can exhaust the node's memory.";
+    description = "Every container should set a memory limit unless cluster.defaultLimits.memory is \"none\"";
+    consequence = ", so it can exhaust the node's memory";
   };
 
   hasLivenessProbe = probeRule {

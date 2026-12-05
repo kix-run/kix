@@ -744,7 +744,7 @@ rec {
               fix =
                 (
                   if registry.isSplit name then
-                    "${registry.renamedSentence name} Replace the entry with one entry for each of these rules that reports a finding you accept, with the same reason. "
+                    "${registry.renamedSentence name} Replace this entry with a separate `accept` entry for each new rule that reports a finding here, keeping `reason`. "
                   else if renamedTo != null then
                     "Replace `${name}` with `${renamedTo}`. "
                   else if near != null then
@@ -1098,13 +1098,16 @@ rec {
           id = "K1272";
           clusterOption = "scorecard.${option}";
           message = "In scorecard.${option}, ${quoted split} ${
-            if builtins.length split == 1 then "names a rule that was" else "name rules that were"
-          } replaced by several rules, one for each thing ${
-            if builtins.length split == 1 then "it" else "each"
-          } reported. Kix stopped the build.";
+            if builtins.length split == 1 then "was" else "were"
+          } split into separate rules. Kix stopped the build.";
           fix =
             lib.concatMapStrings (n: "${registry.renamedSentence n} ") split
-            + "Replace each old name with the new names, and give each new name the setting the old name had.";
+            + (
+              if option == "levels" then
+                "Replace each old rule in scorecard.levels with the new rules, using the same setting."
+              else
+                "Replace each old rule in scorecard.exceptions with entries for the new rules you want to match."
+            );
         };
 
       unknownNames =

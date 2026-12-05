@@ -114,7 +114,7 @@ compose
       errors.fail {
         id = "K1272";
         message = "`kix.scorecard.effectiveSeverity` received `rule = \"${rule}\"`. ${errors.registry.renamedSentence rule} Kix stopped the build.";
-        fix = "Call `kix.scorecard.effectiveSeverity` once for each new rule whose level you need.";
+        fix = "Call `kix.scorecard.effectiveSeverity` for each new rule whose severity you need.";
       }
     else if errors.registry.renamed ? ${rule} then
       errors.fail {

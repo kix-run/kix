@@ -551,8 +551,8 @@ in
           Whether packages apply their default CPU limits across the cluster.
           `"package"` keeps each package's default CPU limit. `"none"` drops
           default CPU limits declared with `kix.options.resources`, keeps all
-          CPU requests and any `limits.cpu` set on an instance, and stops the
-          `reliability.hasCpuLimit` scorecard rule from reporting. Many
+          CPU requests and any `limits.cpu` set on an instance, and skips the
+          `reliability.hasCpuLimit` scorecard rule. Many
           clusters set `"none"` because CPU limits throttle containers even
           when a node has idle CPU, while CPU requests still guarantee each
           container's share.
@@ -566,8 +566,8 @@ in
           cluster. `"package"` keeps each package's default memory limit.
           `"none"` drops default memory limits declared with
           `kix.options.resources`, keeps all memory requests and any
-          `limits.memory` set on an instance, and stops the
-          `reliability.hasMemoryLimit` scorecard rule from reporting. Keep
+          `limits.memory` set on an instance, and skips the
+          `reliability.hasMemoryLimit` scorecard rule. Keep
           this set to `"package"` unless you set `limits.memory` per
           instance or intend to run without memory limits.
           Kubernetes cannot throttle memory, so a container without a memory

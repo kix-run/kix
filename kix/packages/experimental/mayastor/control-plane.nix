@@ -337,12 +337,12 @@ in
       {
         rule = "reliability.hasLivenessProbe";
         container = "csi-controller";
-        reason = "Mayastor 2.12.2 csi-controller listens only on its CSI socket, and upstream's Helm chart includes no livenessprobe sidecar.";
+        reason = "Mayastor 2.12.2 csi-controller listens only on its CSI socket, and the Mayastor Helm chart includes no livenessprobe sidecar.";
       }
       {
         rule = "reliability.hasReadinessProbe";
         container = "csi-controller";
-        reason = "Mayastor 2.12.2 csi-controller listens only on its CSI socket, and upstream's Helm chart includes no livenessprobe sidecar.";
+        reason = "Mayastor 2.12.2 csi-controller listens only on its CSI socket, and the Mayastor Helm chart includes no livenessprobe sidecar.";
       }
     ];
     availability = {

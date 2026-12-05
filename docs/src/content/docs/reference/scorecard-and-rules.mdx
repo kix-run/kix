@@ -252,7 +252,7 @@ Packages can accept `manifest`- and `package`-level scorecard rules whose built-
 
 - omits `reason`, or sets `reason` to an empty or whitespace-only string;
 - repeats the same `rule` and `container` on one resource;
-- names an unknown rule (the error suggests the closest match, or the new names of a renamed rule; an old rule that several rules replaced fails with `[K1272]`);
+- names an unknown rule (the error suggests the closest match or gives the new name of a renamed rule; a rule split into multiple rules fails with `[K1272]` and lists the replacement rules);
 - names a rule whose built-in severity is `error` (when a `meta.unsafe` grant covers that rule, the error names the grant);
 - names a rule with `acceptable = false` (`architecture.noUnsafeGrants` or `scorecard.unusedAcceptance`);
 - names a `namespace`- or `cluster`-level rule, a `validation.*` or `podSecurity.*` check, or a `library.*` warning.
@@ -368,7 +368,7 @@ Accepted findings record the `severity` they would have without the acceptance (
 | Invalid setting | Build error |
 | --- | --- |
 | Unknown name or unmatched pattern in `scorecard.levels` or `scorecard.exceptions` | `[K7580]` suggesting the new name of a renamed rule or the closest match |
-| Name of a rule that several rules replaced in `scorecard.levels` or `scorecard.exceptions` | `[K1272]` listing the new names |
+| Rule split into multiple rules in `scorecard.levels` or `scorecard.exceptions` | `[K1272]` listing the replacement rules |
 | `validation.*` or `podSecurity.*` check name | Rejects the entry because guard checks cannot be modified |
 | Missing or blank `reason` when setting `"off"`, lowering a level, or setting `accept = true` | Prints the setting with `reason = "..."` |
 | `level = "off"` in `scorecard.exceptions` | Prints the entry rewritten with `accept = true` |
@@ -408,7 +408,7 @@ kix.scorecard.effectiveSeverity {
 }
 ```
 
-`effectiveSeverity` returns `"info"`, `"warning"`, `"error"`, or `null`. It returns `null` when the scorecard is disabled, the rule is `"off"`, or a `scorecard.exceptions` entry accepts the finding. Pass the optional `owner`, `instanceName`, `object` (`<Kind>/<name>`), and `container` fields so scoped `scorecard.exceptions` entries at those targets are included. Package `accept` entries and `meta.unsafe` grants are excluded from the return value. Passing a renamed rule name fails the build with `[K7580]` and gives the new name. Passing the name of a rule that several rules replaced fails with `[K1272]` and gives the new names.
+`effectiveSeverity` returns `"info"`, `"warning"`, `"error"`, or `null`. It returns `null` when the scorecard is disabled, the rule is `"off"`, or a `scorecard.exceptions` entry accepts the finding. Pass the optional `owner`, `instanceName`, `object` (`<Kind>/<name>`), and `container` fields so scoped `scorecard.exceptions` entries at those targets are included. Package `accept` entries and `meta.unsafe` grants are excluded from the return value. Passing a renamed rule name fails the build with `[K7580]` and gives the new name. Passing a rule that was split into multiple rules fails with `[K1272]` and lists the replacement rules.
 
 :::tip[Use it in a task]
 See [Override scorecard severity](/docs/how-to/policy-ci-and-compliance/override-scorecard-severity/), [Disable scorecard rules](/docs/how-to/policy-ci-and-compliance/disable-scorecard-rules/), and [Fail the build on scorecard findings](/docs/how-to/policy-ci-and-compliance/fail-the-build-on-scorecard-findings/).
@@ -441,8 +441,8 @@ Defined in `kix.rules.reliability` (`kix/lib/rules/reliability.nix`). All rules 
 | --- | --- | --- | --- |
 | `reliability.hasCpuRequest` | `manifest` | `warning` | Every regular and init container sets `resources.requests.cpu`. |
 | `reliability.hasMemoryRequest` | `manifest` | `warning` | Every regular and init container sets `resources.requests.memory`. |
-| `reliability.hasCpuLimit` | `manifest` | `warning` | Every regular and init container sets `resources.limits.cpu`. Reports nothing when [`cluster.defaultLimits.cpu`](/docs/reference/cluster-configuration/#default-resource-limits) is `"none"`. |
-| `reliability.hasMemoryLimit` | `manifest` | `warning` | Every regular and init container sets `resources.limits.memory`. Reports nothing when `cluster.defaultLimits.memory` is `"none"`. |
+| `reliability.hasCpuLimit` | `manifest` | `warning` | Every regular and init container sets `resources.limits.cpu`. Skipped when [`cluster.defaultLimits.cpu`](/docs/reference/cluster-configuration/#default-resource-limits) is `"none"`. |
+| `reliability.hasMemoryLimit` | `manifest` | `warning` | Every regular and init container sets `resources.limits.memory`. Skipped when `cluster.defaultLimits.memory` is `"none"`. |
 | `reliability.hasLivenessProbe` | `manifest` | `warning` | Every regular container (excluding init containers) defines `livenessProbe`. |
 | `reliability.hasReadinessProbe` | `manifest` | `warning` | Every regular container (excluding init containers) defines `readinessProbe`. |
 | `reliability.hasTerminationGracePeriod` | `manifest` | `info` | The pod spec sets `terminationGracePeriodSeconds` to a positive integer. |
@@ -500,7 +500,7 @@ Warnings from the Kix library, 1:
 
 In `kix check -o json` and in `warnings` in `kix plan -o json`, each record includes the name in its `rule` field.
 
-If `scorecard.levels` or `scorecard.exceptions` names an unknown rule, evaluation fails with `[K7580]`. When an earlier release renamed the rule, the error gives its new name; for a typo, it suggests the closest known rule name. When several rules replaced the rule, evaluation fails with `[K1272]` and the error gives the new names.
+If `scorecard.levels` or `scorecard.exceptions` names an unknown or renamed rule, evaluation fails with `[K7580]` and gives the renamed rule's new name or the closest match for a typo. If it names a rule that was split into multiple rules, evaluation fails with `[K1272]` and lists the replacement rules.
 
 ### How names are formed
 
@@ -509,7 +509,7 @@ If `scorecard.levels` or `scorecard.exceptions` names an unknown rule, evaluatio
 - Scorecard rules and `validation.*` checks state the requirement: `hasLivenessProbe`, `noHostNetwork`, `serviceAccountExists`, `singleAutoscaler`, `validLabelSelector`, `uniqueResources`.
 - `library.*` warnings state the condition Kix found: `noDnsInstance`, `availabilityCapped`. Names end in `Unverified` when Kix could not verify a cluster requirement, and in `Unset` when a cluster option is unset.
 - Give each distinct condition its own name. Two checks share a name only when you would always configure them together.
-- A scorecard rule reports one thing about a container or object, so one `accept` entry or exception covers one problem.
+- Each scorecard rule checks a single condition on a container or resource, so an `accept` entry or exception covers only that condition.
 - Treat names as stable public identifiers. Kix never reuses a name for a different meaning, and when a name changes, unknown-rule errors point to the replacement.
 - Spell out full Kubernetes resource kinds (for example, `persistentVolumeClaimExists` rather than `pvcExists`).
 

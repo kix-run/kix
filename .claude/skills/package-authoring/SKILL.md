@@ -527,14 +527,14 @@ or `kix.helmChart` (`docs/src/content/docs/reference/helm-and-imports.mdx`,
   `podSecurity.*` checks, and `library.*` warnings.
 - `accept` is omitted from rendered manifests and does not change resource
   identity hashes.
-- **Accept each rule that fires.** Each built-in rule reports one thing about
-  a container, so a container with neither probe needs one entry for
+- **Accept only the rules that report a finding.** Each built-in rule checks a
+  single container field, so a container with neither probe needs one entry for
   `reliability.hasLivenessProbe` and one for `reliability.hasReadinessProbe`,
-  each with its reason. Accept only the rules that report a finding:
-  verification step 3 fails on an entry that covers nothing. Never accept
-  `reliability.hasMemoryLimit`. An entry for a `package`-level rule covers every
-  finding from that rule in the instance, so guard it with a condition that
-  holds only when no other finding from that rule is present
+  each with its `reason`. Verification step 3 fails on any entry whose rule
+  reports no finding. Never accept `reliability.hasMemoryLimit`, so missing
+  memory limits stay visible to cluster operators. An entry for a `package`-level
+  rule covers every finding from that rule in the instance, so guard it with a
+  condition that holds only when no other finding from that rule is present
   (`cilium:426-444`).
 
 To inspect findings across packages, query `findings level name` or

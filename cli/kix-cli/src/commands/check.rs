@@ -897,7 +897,7 @@ mod sarif_tests {
                     "rule": "reliability.hasMemoryLimit", "severity": "warning",
                     "level": "manifest", "namespace": "apps", "instance": "web",
                     "kind": "Deployment", "resource": "web", "container": "web",
-                    "message": "container 'web' has no memory limit. Set resources.limits.memory."
+                    "message": "container 'web' has no memory limit, so it can exhaust the node's memory. Set resources.limits.memory."
                 },
                 {
                     "rule": "scorecard.unusedAcceptance", "severity": "warning",

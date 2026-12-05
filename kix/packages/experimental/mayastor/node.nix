@@ -286,12 +286,12 @@ in
       {
         rule = "reliability.hasLivenessProbe";
         container = "csi-node";
-        reason = "Mayastor 2.12.2 csi-node exposes only its CSI socket and gRPC without the gRPC health service, and upstream's Helm chart includes no livenessprobe sidecar.";
+        reason = "Mayastor 2.12.2 csi-node lacks the standard gRPC health service, Kubernetes cannot call its CSI socket Probe directly, and this package matches the Helm chart by running no livenessprobe sidecar to expose it over HTTP.";
       }
       {
         rule = "reliability.hasReadinessProbe";
         container = "csi-node";
-        reason = "Mayastor 2.12.2 csi-node exposes only its CSI socket and gRPC without the gRPC health service, and upstream's Helm chart includes no livenessprobe sidecar.";
+        reason = "Mayastor 2.12.2 csi-node lacks the standard gRPC health service, Kubernetes cannot call its CSI socket Probe directly, and this package matches the Helm chart by running no livenessprobe sidecar to expose it over HTTP.";
       }
     ];
     spec = {

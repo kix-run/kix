@@ -559,7 +559,7 @@ in
       refuses
         [
           "`accept` names unknown scorecard rule `reliability.hasProbes`."
-          "`reliability.hasProbes` is now `reliability.hasLivenessProbe` and `reliability.hasReadinessProbe`. Replace the entry with one entry for each of these rules that reports a finding you accept, with the same reason."
+          "`reliability.hasProbes` is now `reliability.hasLivenessProbe` and `reliability.hasReadinessProbe`. Replace this entry with a separate `accept` entry for each new rule that reports a finding here, keeping `reason`."
         ]
         [
           {

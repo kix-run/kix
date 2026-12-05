@@ -438,7 +438,7 @@ in
           )
         );
       cpuLimit = "container 'web' has no CPU limit. Set resources.limits.cpu.";
-      memoryLimit = "container 'web' has no memory limit. Set resources.limits.memory. Without a memory limit, a workload can exhaust the node's memory.";
+      memoryLimit = "container 'web' has no memory limit, so it can exhaust the node's memory. Set resources.limits.memory.";
       cases = {
         cpuOff = {
           got = messagesUnder { defaultLimits.cpu = "none"; } { };
