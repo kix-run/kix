@@ -218,7 +218,7 @@ is a finding from the upstream source, not a default.
 
 Lib: levels and `pick` in `kix/lib/core/availability.nix:17, 59`; `resolve`
 caps at the package ceiling with a warning (`:187-260`); builder ceilings in
-`kix/lib/scope/builders.nix:390-472, 558-606` (`sealWorkload`, `workloadCeilingOf`); the plugin derives spread and
+`kix/lib/scope/builders.nix:421-503, 589-637` (`sealWorkload`, `workloadCeilingOf`); the plugin derives spread and
 PDB from `replicas > 1`, warns on a one-replica root workload at `node` and
 above, and throws on `replicas > 1` under an effective `none`
 (`kix/lib/plugins/availability/module.nix:257-279, 297-333`). `every-package-evaluates`
@@ -441,6 +441,67 @@ a package's own warnings: Kix sets `rule` to `library.packageWarning` and
 prints that name before the message. Warnings returned by library helpers such
 as `scope.requireMetricsApi` already carry their own `rule`.
 
+### Accepting a scorecard finding
+
+`kix check` prints scorecard findings for a package's resources. Fix the
+underlying issue whenever the package can: configure probes, resource limits,
+`securityContext`, or explicit image tags. Use `accept` only when upstream
+software behavior prevents a fix, such as a binary that serves no health
+endpoint or writes to its root filesystem.
+
+Pass `accept` on the builder call that creates the resource, using the rule
+name from `kix check`:
+
+```nix
+accept = [
+  {
+    rule = "reliability.hasProbes";
+    container = "exporter";
+    reason = "exporter 0.9 serves /metrics only and has no health endpoint.";
+  }
+];
+```
+
+For Helm chart resources, set `accept."<Kind>/<name>"` on `scope.helm.importChart`
+or `kix.helmChart` (`docs/src/content/docs/reference/helm-and-imports.mdx`,
+"`accept`"). See `docs/src/content/docs/reference/resources-and-out.mdx`
+("`accept`") for all fields and validation rules.
+
+- **State the upstream fact and version in `reason`.** Reviewers and future
+  version upgrades verify this claim against upstream. `"exporter 0.9 serves
+  /metrics only"` is verifiable on upgrade; `"not needed"` and `"upstream
+  default"` are not.
+- **Set `container` on per-container rules.** Omitting `container` accepts the
+  rule across every container in the resource, including new containers added
+  in later upstream versions.
+- **Match option conditions.** If a package option removes the finding, guard
+  the `accept` entry with `lib.optionals` on the same condition. Unmatched
+  entries trigger `scorecard.unusedAcceptance`.
+- **Write entries for default cluster settings.** Cluster settings such as
+  `cluster.defaultLimits.cpu = "none"` can suppress findings from
+  `reliability.boundedResources`. Leave `accept` unconditional for those rules:
+  cluster builds skip `scorecard.unusedAcceptance` when a rule sets
+  `dependsOnClusterSettings = true`, while `every-package-evaluates` still
+  catches unused entries under default settings (inspect
+  `findingsOfRule "scorecard.unusedAcceptance"`).
+- **Do not duplicate entries.** Evaluation fails on duplicate `(rule,
+  container)` entries on the same resource or on empty/whitespace-only
+  reasons. For a `package`-level rule, one `accept` entry on any resource in
+  the package covers the whole instance.
+- **Namespace and owner overrides win.** Severity overrides in
+  `scorecard.ruleOverrides.byNamespace` and `byOwner` take precedence over
+  `accept`.
+- **Accept only `warning` and `info` scorecard rules.** Evaluation rejects
+  `accept` for `error`-severity rules (fix the resource or declare the matching
+  `meta.unsafe` grant), `architecture.noUnsafeGrants`, `validation.*` and
+  `podSecurity.*` checks, and `library.*` warnings.
+- `accept` is omitted from rendered manifests and does not change resource
+  identity hashes.
+
+To inspect findings across packages, query `findings level name` or
+`findingsOfRule rule` (`kix/package-eval.nix`), exposed as attributes of the
+same names on the `every-package-evaluates` flake check.
+
 ### Jobs
 
 Kubernetes may run a Job's pod more than once on its own: it retries a
@@ -659,7 +720,7 @@ nix run .#kix -- check homelab-kind                                       # 7. s
 ```
 
 `<cluster>` is the key under `clusters` in `flake.nix`. When `every-package-evaluates`
-fails, `evaluate level name` (`kix/package-eval.nix:950`) evaluates one
+fails, `evaluate level name` (`kix/package-eval.nix:967`) evaluates one
 package at one availability level, and `evaluateWithoutDefaultLimits name`
 evaluates it with both `cluster.defaultLimits` fields set to `"none"`. From
 the worktree root, with `$PWD` absolute:

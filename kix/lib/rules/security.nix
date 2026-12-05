@@ -46,9 +46,6 @@ let
     in
     (flag == true) || (flag == null && uid != null && uid != 0);
 
-  # Return true when the package declares `grant` in `meta.unsafe`.
-  holdsGrant = meta: grant: builtins.elem grant (meta.unsafe or [ ]);
-
   isWorkload = resource: builtins.elem (resource.kind or "") workloadKinds.builtKinds;
 
   # Return true when `resource` is an import marker produced by `scope.mkSecretRef`.
@@ -108,6 +105,7 @@ in
     description = "Secret values come only from the sources the cluster accepts";
     level = "manifest";
     severity = "error";
+    dependsOnClusterSettings = true;
     tags = [
       "security"
       "secrets"
@@ -165,13 +163,8 @@ in
       "security"
       "cis-benchmark"
     ];
-    appliesTo =
-      {
-        resource,
-        meta ? { },
-        ...
-      }:
-      isWorkload resource && !(holdsGrant meta "run-as-root");
+    grant = "run-as-root";
+    appliesTo = { resource, ... }: isWorkload resource;
     check =
       { resource, ... }:
       let
@@ -179,6 +172,7 @@ in
         failing = builtins.filter (c: !(runsAsNonRoot resource c)) containers;
       in
       map (c: {
+        container = c.name or null;
         message =
           "container '${c.name or "unnamed"}' may run as root: neither it nor the pod "
           + "sets securityContext.runAsNonRoot, and no non-zero runAsUser resolves for it";
@@ -193,13 +187,8 @@ in
       "security"
       "cis-benchmark"
     ];
-    appliesTo =
-      {
-        resource,
-        meta ? { },
-        ...
-      }:
-      isWorkload resource && !(holdsGrant meta "privileged");
+    grant = "privileged";
+    appliesTo = { resource, ... }: isWorkload resource;
     check =
       { resource, ... }:
       let
@@ -207,6 +196,7 @@ in
         failing = builtins.filter (c: c.securityContext.privileged or false) containers;
       in
       map (c: {
+        container = c.name or null;
         message = "container '${c.name or "unnamed"}' runs in privileged mode";
       }) failing;
   };
@@ -224,6 +214,7 @@ in
         failing = builtins.filter (c: !(c.securityContext.readOnlyRootFilesystem or false)) containers;
       in
       map (c: {
+        container = c.name or null;
         message = "container '${c.name or "unnamed"}' does not set readOnlyRootFilesystem";
       }) failing;
   };
@@ -236,13 +227,8 @@ in
       "security"
       "cis-benchmark"
     ];
-    appliesTo =
-      {
-        resource,
-        meta ? { },
-        ...
-      }:
-      isWorkload resource && !(holdsGrant meta "host-network");
+    grant = "host-network";
+    appliesTo = { resource, ... }: isWorkload resource;
     check =
       { resource, ... }:
       let
@@ -268,17 +254,13 @@ in
       "rbac"
       "cis-benchmark"
     ];
+    grant = "cluster-admin";
     appliesTo =
-      {
-        resource,
-        meta ? { },
-        ...
-      }:
+      { resource, ... }:
       builtins.elem (resource.kind or "") [
         "ClusterRoleBinding"
         "ClusterRole"
-      ]
-      && !(holdsGrant meta "cluster-admin");
+      ];
     check =
       { resource, ... }:
       let
@@ -340,6 +322,7 @@ in
         failing = builtins.filter hasLatestOrNoTag containers;
       in
       map (c: {
+        container = c.name or null;
         message = "container '${c.name or "unnamed"}' uses image '${c.image or ""}' with :latest or no tag";
       }) failing;
   };
@@ -407,6 +390,7 @@ in
         failing = builtins.filter (c: hit (c.image or "") != null) containers;
       in
       map (c: {
+        container = c.name or null;
         message = "container '${c.name or "unnamed"}' uses image '${c.image or ""}', which still contains ${hit (c.image or "")}. Resolve it before deploying: keep the reference in a pin file (kix.pins) and set it with `kix pin set <key> --tag <tag>`.";
       }) failing;
   };
@@ -448,6 +432,7 @@ in
     description = "Generated NetworkPolicy objects should allow only the intended traffic";
     level = "cluster";
     severity = "warning";
+    dependsOnClusterSettings = true;
     tags = [
       "security"
       "network"

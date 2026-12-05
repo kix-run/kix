@@ -19,7 +19,11 @@ pub(crate) struct CheckResult {
     /// One line, or the evaluation error.
     details: String,
     /// The scorecard's findings on the scorecard row, and the SOPS file
-    /// checks' findings on the sops row. On the eval row, the
+    /// checks' findings on the sops row. A scorecard finding has `rule`,
+    /// `severity`, `message`, and where it applies: `namespace`, `instance`,
+    /// `kind`, `resource`, and `container`, each null when the finding
+    /// names none. A finding that a package accepts or a `meta.unsafe`
+    /// grant covers is in `accepted` and not here. On the eval row, the
     /// Kix library's errors when the evaluation failed, which its details
     /// already show as text, or its warnings when it passed. Errors and
     /// warnings have the same fields, and a warning also has `severity`.
@@ -32,6 +36,13 @@ pub(crate) struct CheckResult {
     /// and `clusterOption` is a path in the cluster definition.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     findings: Vec<serde_json::Value>,
+    /// On the scorecard row, the findings that a package's `accept` entry
+    /// or a `meta.unsafe` grant covers. They are not in `findings`. Each has
+    /// the fields of a finding and `accepted`, with `by` (`package` or
+    /// `grant`) and `reason`. Its `severity` is the level it would have
+    /// without the acceptance.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    accepted: Vec<serde_json::Value>,
     /// On the sops row, how many SOPS files the build names that are not on
     /// this machine, so Kix did not check them. Absent on other rows.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -41,10 +52,63 @@ pub(crate) struct CheckResult {
     /// with no `sops` block. Absent on other rows.
     #[serde(skip_serializing_if = "Option::is_none")]
     skipped: Option<usize>,
+    /// On the scorecard row, how many findings the scorecard reports at
+    /// each level, and how many are accepted. Absent on other rows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    summary: Option<ScorecardSummary>,
+    /// On the scorecard row, the rules the cluster definition turned off.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    rules_off: Vec<RuleOff>,
     /// The library's warnings on the eval row, for the text output.
     #[serde(skip)]
     #[schemars(skip)]
     warnings: Vec<kix::eval::library_record::LibraryRecord>,
+}
+
+/// The counts of the scorecard row. `errors`, `warnings`, and `info` count
+/// the row's `findings`, and `accepted` counts its `accepted` list.
+#[derive(serde::Serialize, schemars::JsonSchema, Default, Debug, PartialEq)]
+pub(crate) struct ScorecardSummary {
+    errors: usize,
+    warnings: usize,
+    info: usize,
+    /// Findings that a package's `accept` entry or a `meta.unsafe` grant
+    /// covers.
+    accepted: usize,
+}
+
+/// A scorecard rule that the cluster definition turned off.
+#[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema, Debug, PartialEq)]
+pub(crate) struct RuleOff {
+    /// The rule's name, such as `governance.hasOwner`.
+    rule: String,
+    /// Why the cluster turned it off, when the setting gives a reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+}
+
+impl CheckResult {
+    /// Return the row with the scorecard's counts.
+    fn with_summary(mut self, summary: ScorecardSummary) -> Self {
+        self.summary = Some(summary);
+        self
+    }
+
+    /// Return a row with no findings.
+    fn row(tool: &str, result: &str, details: String) -> Self {
+        CheckResult {
+            tool: tool.into(),
+            result: result.into(),
+            details,
+            findings: Vec::new(),
+            accepted: Vec::new(),
+            not_read: None,
+            skipped: None,
+            summary: None,
+            rules_off: Vec::new(),
+            warnings: Vec::new(),
+        }
+    }
 }
 
 /// The rows of `kix check`. JSON and YAML print the bare list.
@@ -52,7 +116,8 @@ pub(crate) struct CheckResult {
 #[serde(transparent)]
 pub(crate) struct CheckResponse {
     results: Vec<CheckResult>,
-    /// Whether to list `info` findings too.
+    /// Whether to list `info` findings, accepted findings, and the rules
+    /// that are off.
     #[serde(skip)]
     #[schemars(skip)]
     verbose: bool,
@@ -87,7 +152,7 @@ impl CommandResponse for CheckResponse {
             let listed = match (r.tool.as_str(), r.result.as_str()) {
                 ("eval", "pass") => kix::eval::library_record::describe_warnings(&r.warnings),
                 ("eval", _) => String::new(),
-                _ => list_findings(&r.findings, self.verbose),
+                _ => list_findings(&r.findings, &r.accepted, &r.rules_off, self.verbose),
             };
             if !listed.is_empty() {
                 text.push_str("\n\n");
@@ -109,7 +174,9 @@ impl CommandResponse for CheckResponse {
 
 impl CheckResponse {
     /// Return the findings as SARIF. A failed evaluation becomes one finding,
-    /// attributed to the scorecard rule when the message names one.
+    /// attributed to the scorecard rule when the message names one. An
+    /// accepted finding is included only when `verbose`, because a reader
+    /// that ignores `suppressions` would show it as open.
     fn sarif(&self) -> serde_json::Value {
         if let Some(failed) = self
             .results
@@ -120,7 +187,8 @@ impl CheckResponse {
         }
         let mut findings = Vec::new();
         for r in &self.results {
-            for finding in &r.findings {
+            let accepted = r.accepted.iter().filter(|_| self.verbose);
+            for finding in r.findings.iter().chain(accepted) {
                 let mut finding = finding.clone();
                 if r.tool == "eval" {
                     finding["rule"] = LIBRARY_WARNING_RULE.into();
@@ -137,10 +205,30 @@ impl CheckResponse {
 const LIBRARY_WARNING_RULE: &str = "kix/library-warning";
 
 /// Return the scorecard findings as text, grouped by rule, errors first.
-/// `info` findings are listed only when `verbose`.
-fn list_findings(findings: &[serde_json::Value], verbose: bool) -> String {
+/// One line counts the accepted findings and the rules in `rules_off`.
+/// `info` findings, accepted findings, and the rules that are off are listed
+/// only when `verbose`.
+fn list_findings(
+    findings: &[serde_json::Value],
+    accepted: &[serde_json::Value],
+    rules_off: &[RuleOff],
+    verbose: bool,
+) -> String {
     let field =
         |f: &serde_json::Value, k: &str| f.get(k).and_then(|v| v.as_str()).map(str::to_string);
+    let place_and_message = |f: &serde_json::Value| {
+        let place = ["namespace", "instance", "resource"]
+            .iter()
+            .filter_map(|k| field(f, k))
+            .collect::<Vec<_>>()
+            .join("/");
+        let message = field(f, "message").unwrap_or_default();
+        if place.is_empty() {
+            message
+        } else {
+            format!("{place}: {message}")
+        }
+    };
     let mut groups: std::collections::BTreeMap<(u8, String), Vec<String>> = Default::default();
     let mut hidden = 0;
     for f in findings {
@@ -154,22 +242,11 @@ fn list_findings(findings: &[serde_json::Value], verbose: bool) -> String {
             hidden += 1;
             continue;
         }
-        let place = ["namespace", "instance", "resource"]
-            .iter()
-            .filter_map(|k| field(f, k))
-            .collect::<Vec<_>>()
-            .join("/");
-        let message = field(f, "message").unwrap_or_default();
-        let line = if place.is_empty() {
-            message
-        } else {
-            format!("{place}: {message}")
-        };
         let rule = field(f, "rule").unwrap_or_else(|| "unknown".into());
         groups
             .entry((rank, format!("{rule} ({severity})")))
             .or_default()
-            .push(line);
+            .push(place_and_message(f));
     }
     let mut out: Vec<String> = groups
         .into_iter()
@@ -187,7 +264,84 @@ fn list_findings(findings: &[serde_json::Value], verbose: bool) -> String {
             "{hidden} info finding(s) not listed; run with -v to list them."
         ));
     }
+    let by = |f: &serde_json::Value| field(&f["accepted"], "by").unwrap_or_default();
+    if let Some(mut line) = accepted_summary(
+        &accepted.iter().map(by).collect::<Vec<_>>(),
+        rules_off.len(),
+    ) {
+        if !verbose {
+            line.push_str(" Run with -v to list them.");
+        }
+        out.push(line);
+    }
+    if verbose && !accepted.is_empty() {
+        let mut block = format!("Accepted findings, {}:", accepted.len());
+        for f in accepted {
+            let rule = field(f, "rule").unwrap_or_else(|| "unknown".into());
+            let who = match by(f).as_str() {
+                "package" => "the package",
+                "grant" => "a grant",
+                "cluster" => "this cluster",
+                _ => "an unknown source",
+            };
+            let reason = field(&f["accepted"], "reason").unwrap_or_default();
+            block.push_str(&format!(
+                "\n  {rule}: {}\n    accepted by {who}: {reason}",
+                place_and_message(f)
+            ));
+        }
+        out.push(block);
+    }
+    if verbose && !rules_off.is_empty() {
+        let mut block = format!("Rules off, {}:", rules_off.len());
+        for off in rules_off {
+            block.push_str(&format!("\n  {}\n    turned off by this cluster", off.rule));
+            if let Some(reason) = &off.reason {
+                block.push_str(&format!(": {reason}"));
+            }
+        }
+        out.push(block);
+    }
     out.join("\n\n")
+}
+
+/// Return the line that counts accepted findings and rules that are off,
+/// such as "3 findings accepted (2 by packages, 1 by a grant), 1 rule off.",
+/// or `None` when there is neither. `accepted_by` holds the `by` of each
+/// accepted finding.
+fn accepted_summary(accepted_by: &[String], rules_off: usize) -> Option<String> {
+    let count = |by: &str| accepted_by.iter().filter(|b| b.as_str() == by).count();
+    let mut sources = Vec::new();
+    match count("package") {
+        0 => {}
+        1 => sources.push("1 by a package".to_string()),
+        n => sources.push(format!("{n} by packages")),
+    }
+    match count("grant") {
+        0 => {}
+        1 => sources.push("1 by a grant".to_string()),
+        n => sources.push(format!("{n} by grants")),
+    }
+    match count("cluster") {
+        0 => {}
+        n => sources.push(format!("{n} by this cluster")),
+    }
+    let mut parts = Vec::new();
+    match accepted_by.len() {
+        0 => {}
+        1 => parts.push(format!("1 finding accepted ({})", sources.join(", "))),
+        n => parts.push(format!("{n} findings accepted ({})", sources.join(", "))),
+    }
+    match rules_off {
+        0 => {}
+        1 => parts.push("1 rule off".to_string()),
+        n => parts.push(format!("{n} rules off")),
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(format!("{}.", parts.join(", ")))
+    }
 }
 
 /// Convert scorecard findings to SARIF 2.1.0 JSON.
@@ -270,6 +424,20 @@ fn to_sarif(scorecard_report: &serde_json::Value) -> serde_json::Value {
                 }]);
             }
 
+            if let Some(acceptance) = f.get("accepted").filter(|a| a.is_object()) {
+                // A package or a grant accepts in the definition of the
+                // object. A cluster accepts in its own settings.
+                let kind = match acceptance.get("by").and_then(|b| b.as_str()) {
+                    Some("cluster") => "external",
+                    _ => "inSource",
+                };
+                result["suppressions"] = serde_json::json!([{
+                    "kind": kind,
+                    "status": "accepted",
+                    "justification": acceptance.get("reason").and_then(|r| r.as_str()).unwrap_or("")
+                }]);
+            }
+
             result
         })
         .collect();
@@ -330,13 +498,9 @@ fn eval_passed(output: &kix::eval::ClusterOutput) -> CheckResult {
         details.push_str(&format!(", {} warnings", output.warnings.len()));
     }
     CheckResult {
-        tool: "eval".into(),
-        result: "pass".into(),
-        details,
         findings: output.warnings.iter().map(warning_finding).collect(),
         warnings: output.warnings.clone(),
-        not_read: None,
-        skipped: None,
+        ..CheckResult::row("eval", "pass", details)
     }
 }
 
@@ -384,15 +548,14 @@ fn sops_row(check: &kix::cluster::SopsCheck) -> Option<CheckResult> {
         })
         .collect();
     Some(CheckResult {
-        tool: "sops".into(),
-        result: if errors > 0 { "fail" } else { "pass" }.into(),
-        details: format!(
-            "{files} checked{not_read}{not_here}, {errors} errors, {warnings} warnings"
-        ),
         findings,
-        warnings: Vec::new(),
         not_read: Some(check.not_read),
         skipped: Some(check.skipped),
+        ..CheckResult::row(
+            "sops",
+            if errors > 0 { "fail" } else { "pass" },
+            format!("{files} checked{not_read}{not_here}, {errors} errors, {warnings} warnings"),
+        )
     })
 }
 
@@ -429,56 +592,22 @@ pub fn run(args: &CheckArgs, ctx: &mut CommandContext) -> Result<Exit> {
                 _ => Vec::new(),
             };
             results.push(CheckResult {
-                tool: "eval".into(),
-                result: "fail".into(),
-                details: e.to_string(),
                 findings,
-                warnings: Vec::new(),
-                not_read: None,
-                skipped: None,
+                ..CheckResult::row("eval", "fail", e.to_string())
             });
             None
         }
     };
 
     if let Some(output) = &cluster_output {
-        if let Some(report) = &output.scorecard_report {
-            if let Some(findings) = report.get("findings").and_then(|f| f.as_array()) {
-                let errors = findings
-                    .iter()
-                    .filter(|f| f.get("severity").and_then(|s| s.as_str()) == Some("error"))
-                    .count();
-                let warnings = findings
-                    .iter()
-                    .filter(|f| f.get("severity").and_then(|s| s.as_str()) == Some("warning"))
-                    .count();
-                let infos = findings
-                    .iter()
-                    .filter(|f| f.get("severity").and_then(|s| s.as_str()) == Some("info"))
-                    .count();
-
-                let result_str = if errors > 0 { "fail" } else { "pass" };
-                results.push(CheckResult {
-                    tool: "scorecard".into(),
-                    result: result_str.into(),
-                    details: format!("{} errors, {} warnings, {} info", errors, warnings, infos),
-                    findings: findings.clone(),
-                    warnings: Vec::new(),
-                    not_read: None,
-                    skipped: None,
-                });
-            }
-        } else {
-            results.push(CheckResult {
-                tool: "scorecard".into(),
-                result: "skip".into(),
-                details: "scorecard not enabled in cluster definition".into(),
-                findings: Vec::new(),
-                warnings: Vec::new(),
-                not_read: None,
-                skipped: None,
-            });
-        }
+        results.push(match &output.scorecard_report {
+            Some(report) => scorecard_row(report),
+            None => CheckResult::row(
+                "scorecard",
+                "skip",
+                "scorecard not enabled in cluster definition".into(),
+            ),
+        });
     }
 
     if let Some(output) = &cluster_output
@@ -488,13 +617,83 @@ pub fn run(args: &CheckArgs, ctx: &mut CommandContext) -> Result<Exit> {
     }
 
     let has_failure = results.iter().any(|r| r.result == "fail");
+    let at_level = findings_at(&results, args.fail_on);
 
     let response = CheckResponse {
         results,
         verbose: ctx.global.verbose > 0,
     };
     output::result(&response)?;
-    Ok(Exit::failure_if(has_failure))
+    if !has_failure && at_level > 0 {
+        // No row says `fail`, so say why the exit status is 1.
+        eprintln!(
+            "kix check failed: {at_level} finding(s) at `{level}` or above (`--fail-on {level}`).",
+            level = args.fail_on.name()
+        );
+    }
+    Ok(Exit::failure_if(has_failure || at_level > 0))
+}
+
+/// Return the scorecard row for the report in `kix-scorecard.json`. The
+/// row fails when `findings` holds one at `error`.
+fn scorecard_row(report: &serde_json::Value) -> CheckResult {
+    let list = |name: &str| {
+        report
+            .get(name)
+            .and_then(|f| f.as_array())
+            .cloned()
+            .unwrap_or_default()
+    };
+    let findings = list("findings");
+    let accepted = list("accepted");
+    let count = |severity: &str| {
+        findings
+            .iter()
+            .filter(|f| f.get("severity").and_then(|s| s.as_str()) == Some(severity))
+            .count()
+    };
+    let summary = ScorecardSummary {
+        errors: count("error"),
+        warnings: count("warning"),
+        info: count("info"),
+        accepted: accepted.len(),
+    };
+    let rules_off = report
+        .get("rulesOff")
+        .and_then(|r| serde_json::from_value(r.clone()).ok())
+        .unwrap_or_default();
+    CheckResult {
+        findings,
+        accepted,
+        rules_off,
+        ..CheckResult::row(
+            "scorecard",
+            if summary.errors > 0 { "fail" } else { "pass" },
+            format!(
+                "{} errors, {} warnings, {} info",
+                summary.errors, summary.warnings, summary.info
+            ),
+        )
+    }
+    .with_summary(summary)
+}
+
+/// Return how many of the `findings` in `results` are at `level` or above.
+/// The `accepted` list is not counted, and neither are the errors of a
+/// failed evaluation, whose row already fails.
+fn findings_at(results: &[CheckResult], level: crate::cli::FailOn) -> usize {
+    results
+        .iter()
+        .filter(|r| !(r.tool == "eval" && r.result == "fail"))
+        .flat_map(|r| &r.findings)
+        .filter(|f| {
+            level.reached_by(
+                f.get("severity")
+                    .and_then(|s| s.as_str())
+                    .unwrap_or("warning"),
+            )
+        })
+        .count()
 }
 
 #[cfg(test)]
@@ -681,6 +880,187 @@ mod sarif_tests {
             none.details,
             "0 files checked, 4 not on this machine, 0 errors, 0 warnings"
         );
+    }
+
+    /// A report with one warning, one finding a package accepts, one a grant
+    /// covers, one unused acceptance, and one rule off.
+    fn report_with_acceptances() -> serde_json::Value {
+        serde_json::json!({
+            "findings": [
+                {
+                    "rule": "reliability.boundedResources", "severity": "warning",
+                    "level": "manifest", "namespace": "apps", "instance": "web",
+                    "kind": "Deployment", "resource": "web", "container": "web",
+                    "message": "container 'web' is missing resource settings: limits.memory."
+                },
+                {
+                    "rule": "scorecard.unusedAcceptance", "severity": "warning",
+                    "level": "manifest", "namespace": "apps", "instance": "web",
+                    "kind": "Deployment", "resource": "web", "container": null,
+                    "message": "Deployment 'web' accepts security.noLatestTag, but that rule reported no matching finding. Remove the unused `accept` entry."
+                }
+            ],
+            "accepted": [
+                {
+                    "rule": "reliability.hasProbes", "severity": "warning",
+                    "level": "manifest", "namespace": "apps", "instance": "web",
+                    "kind": "Deployment", "resource": "web", "container": "web",
+                    "message": "container 'web' has no livenessProbe",
+                    "accepted": { "by": "package", "reason": "web v1 serves no health endpoint." }
+                },
+                {
+                    "rule": "security.nonRoot", "severity": "error",
+                    "level": "manifest", "namespace": "kube-system", "instance": "agent",
+                    "kind": "DaemonSet", "resource": "agent", "container": "agent",
+                    "message": "container 'agent' may run as root",
+                    "accepted": { "by": "grant", "reason": "The package declares the meta.unsafe grant \"run-as-root\", so it may run containers as root." }
+                }
+            ],
+            "rulesOff": [ { "rule": "governance.hasOwner", "reason": null } ]
+        })
+    }
+
+    fn scorecard_response(verbose: bool) -> CheckResponse {
+        CheckResponse {
+            results: vec![scorecard_row(&report_with_acceptances())],
+            verbose,
+        }
+    }
+
+    /// An accepted finding is counted apart, so an accepted `error` does not
+    /// fail the row, and JSON carries the counts and the rules that are off.
+    #[test]
+    fn the_scorecard_row_counts_accepted_findings_apart() {
+        let row = scorecard_row(&report_with_acceptances());
+        assert_eq!(row.result, "pass");
+        assert_eq!(row.details, "0 errors, 2 warnings, 0 info");
+        let json = serde_json::to_value(&row).unwrap();
+        assert_eq!(
+            json["summary"],
+            serde_json::json!({ "errors": 0, "warnings": 2, "info": 0, "accepted": 2 })
+        );
+        assert_eq!(
+            json["rules_off"],
+            serde_json::json!([{ "rule": "governance.hasOwner" }])
+        );
+        let findings = json["findings"].as_array().unwrap();
+        assert_eq!(findings.len(), 2);
+        assert!(findings.iter().all(|f| f.get("accepted").is_none()));
+        assert_eq!(json["accepted"].as_array().unwrap().len(), 2);
+        assert_eq!(json["accepted"][0]["accepted"]["by"], "package");
+    }
+
+    /// Without `-v`, one line counts the accepted findings and the rules
+    /// that are off, and none of them is listed.
+    #[test]
+    fn accepted_findings_are_one_line_by_default() {
+        let text = scorecard_response(false).text();
+        assert!(
+            text.ends_with(
+                "2 findings accepted (1 by a package, 1 by a grant), 1 rule off. \
+                 Run with -v to list them."
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("has no livenessProbe"), "{text}");
+        assert!(!text.contains("may run as root"), "{text}");
+        assert!(
+            text.contains(
+                "scorecard.unusedAcceptance (warning), 1:\n  apps/web/web: Deployment 'web' \
+                 accepts security.noLatestTag, but that rule reported no matching finding. Remove the unused `accept` entry."
+            ),
+            "{text}"
+        );
+    }
+
+    /// With `-v`, each accepted finding is listed with who accepted it and
+    /// why, and each rule that is off is listed.
+    #[test]
+    fn verbose_lists_accepted_findings_and_rules_off() {
+        let text = scorecard_response(true).text();
+        assert!(
+            text.contains("2 findings accepted (1 by a package, 1 by a grant), 1 rule off.\n\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "Accepted findings, 2:\n  reliability.hasProbes: apps/web/web: container 'web' \
+                 has no livenessProbe\n    accepted by the package: web v1 serves no health \
+                 endpoint.\n  security.nonRoot: kube-system/agent/agent: container 'agent' may \
+                 run as root\n    accepted by a grant: The package declares"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.ends_with("Rules off, 1:\n  governance.hasOwner\n    turned off by this cluster"),
+            "{text}"
+        );
+    }
+
+    /// The line names only what there is, and is left out when there is
+    /// nothing to count.
+    #[test]
+    fn the_accepted_line_names_only_what_there_is() {
+        let by = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(accepted_summary(&[], 0), None);
+        assert_eq!(accepted_summary(&[], 2).as_deref(), Some("2 rules off."));
+        assert_eq!(
+            accepted_summary(&by(&["package", "package", "cluster"]), 0).as_deref(),
+            Some("3 findings accepted (2 by packages, 1 by this cluster).")
+        );
+        assert_eq!(
+            accepted_summary(&by(&["grant"]), 0).as_deref(),
+            Some("1 finding accepted (1 by a grant).")
+        );
+    }
+
+    /// SARIF leaves accepted findings out by default. With `-v` it holds
+    /// them with a suppression that gives the reason.
+    #[test]
+    fn sarif_suppresses_accepted_findings() {
+        let default = scorecard_response(false).sarif();
+        let results = default["runs"][0]["results"].as_array().expect("results");
+        assert_eq!(results.len(), 2);
+        assert!(results.iter().all(|r| r.get("suppressions").is_none()));
+
+        let verbose = scorecard_response(true).sarif();
+        let results = verbose["runs"][0]["results"].as_array().expect("results");
+        assert_eq!(results.len(), 4);
+        assert_eq!(results[2]["ruleId"], "reliability.hasProbes");
+        assert_eq!(
+            results[2]["suppressions"],
+            serde_json::json!([{
+                "kind": "inSource",
+                "status": "accepted",
+                "justification": "web v1 serves no health endpoint."
+            }])
+        );
+        assert_eq!(results[3]["suppressions"][0]["kind"], "inSource");
+        assert!(results[0].get("suppressions").is_none());
+        assert!(results[1].get("suppressions").is_none());
+    }
+
+    /// `--fail-on` counts the findings at its level or above, and never an
+    /// accepted one.
+    #[test]
+    fn fail_on_counts_findings_at_or_above_its_level() {
+        use crate::cli::FailOn;
+        let results = vec![scorecard_row(&report_with_acceptances())];
+        // The accepted `error` finding does not count at any level.
+        assert_eq!(findings_at(&results, FailOn::Error), 0);
+        assert_eq!(findings_at(&results, FailOn::Warning), 2);
+        assert_eq!(findings_at(&results, FailOn::Info), 2);
+
+        let info_only = vec![scorecard_row(&serde_json::json!({
+            "findings": [{ "rule": "governance.hasDescription", "severity": "info", "message": "m" }]
+        }))];
+        assert_eq!(findings_at(&info_only, FailOn::Warning), 0);
+        assert_eq!(findings_at(&info_only, FailOn::Info), 1);
+
+        // A library warning on the eval row counts as a warning.
+        let warned = passed_with(&["first"]);
+        assert_eq!(findings_at(&warned.results, FailOn::Warning), 1);
+        assert_eq!(findings_at(&warned.results, FailOn::Error), 0);
     }
 
     /// Verify that a successful evaluation with the scorecard disabled emits an

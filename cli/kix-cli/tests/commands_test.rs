@@ -105,6 +105,26 @@ fn check_passes() {
         .stdout(predicate::str::contains("pass"));
 }
 
+/// `--fail-on` changes the exit status and nothing else. The fixture cluster
+/// passes every row and has a library warning, so the default exits 0 and
+/// `--fail-on warning` exits 1 with the same table and a line that says why.
+#[test]
+fn check_fail_on_sets_the_exit_status() {
+    kix()
+        .args(["check", "cli-fixture", "--fail-on", "error"])
+        .assert()
+        .success();
+    kix()
+        .args(["check", "cli-fixture", "--fail-on", "warning"])
+        .assert()
+        .code(1)
+        .stdout(predicate::str::contains("pass"))
+        .stdout(predicate::str::contains("fail").not())
+        .stderr(predicate::str::contains(
+            "finding(s) at `warning` or above (`--fail-on warning`).",
+        ));
+}
+
 /// The Kix library's warnings reach `kix check` when the evaluation passes.
 /// The fixture cluster asks for more availability than its `web` package
 /// supports, which the library reports only as a warning.

@@ -70,6 +70,7 @@ in
     description = "Annotations under an operator-managed domain require a DI dep on the declaring package";
     level = "package";
     severity = "warning";
+    dependsOnClusterSettings = true;
     tags = [
       "architecture"
       "di"
@@ -258,6 +259,9 @@ in
     description = "Audit: packages holding unsafe grants (meta.unsafe)";
     level = "package";
     severity = "info";
+    # The findings are the record of the package's grants, which an audit
+    # reads.
+    acceptable = false;
     tags = [
       "architecture"
       "unsafe"
@@ -756,6 +760,7 @@ in
     description = "Rendered strings must not name cluster.local when the cluster's clusterDomain is another domain";
     level = "cluster";
     severity = "error";
+    dependsOnClusterSettings = true;
     tags = [
       "architecture"
       "portability"

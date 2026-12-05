@@ -818,6 +818,17 @@ in
               byRule."ruleName" = { enabled = false; };
             '';
           };
+          reportEveryUnusedAcceptance = lib.mkOption {
+            type = lib.types.bool;
+            default = false;
+            internal = true;
+            description = ''
+              Report unused `accept` entries even for rules whose findings
+              depend on cluster settings (`dependsOnClusterSettings = true`).
+              Kix enables this when evaluating packages with default cluster
+              settings.
+            '';
+          };
           knownAnnotationDomains = lib.mkOption {
             type = lib.types.listOf lib.types.str;
             default = [ ];

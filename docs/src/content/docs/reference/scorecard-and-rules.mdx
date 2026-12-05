@@ -40,13 +40,16 @@ scorecard.rules.organization.requiresOwner = {
 | `severity` | `"info" \| "warning" \| "error"` | no | `scorecard.ruleDefaults.severity`, then `"warning"` | Declared severity of findings produced by the rule before overrides and `scorecard.maxSeverity` are applied. |
 | `tags` | `listOf str` | no | `[ ]` | Free-form labels copied onto every finding from this rule. |
 | `appliesTo` | `ctx -> bool` | no | `_: true` | Optional filter predicate receiving the level context. When it returns `false`, `check` is skipped. |
-| `check` | `ctx -> listOf { message, namespace?, resource?, detail? }` | yes | none | Evaluates the target and returns `[ ]` when it passes, or a list of finding attribute sets when it fails. Setting `detail = true` forces that finding's severity to `"info"` (even when the rule or an override sets `"warning"` or `"error"`), which is useful for per-resource breakdowns or informational notes alongside a rule's actionable findings. `kix check` shows `"info"` findings only with `-v`. |
+| `grant` | `str` | no | none | [`meta.unsafe` grant](/docs/reference/package-anatomy/) that covers this rule. When a package declares the grant, the rule still runs and marks its findings [accepted](#accepted-findings) with `by = "grant"`. |
+| `acceptable` | `bool` | no | `true` | When `false`, packages cannot [accept](#accepted-findings) findings from this rule. Used by `architecture.noUnsafeGrants` so grant audit findings remain visible. |
+| `dependsOnClusterSettings` | `bool` | no | `false` | When `true`, cluster builds skip [`scorecard.unusedAcceptance`](#unused-acceptances) for this rule, because cluster settings can suppress its findings. Built-in rules that set this: `reliability.boundedResources` (`cluster.defaultLimits`), `security.secretSourceAccepted` (`cluster.secrets.accept`), `security.noWidenedNetworkPolicy` (flavor network facts), `architecture.annotationOwnerIsDependency` (`scorecard.knownAnnotationDomains`), and `architecture.noClusterDomainLiteral` (`clusterDomain`). |
+| `check` | `ctx -> listOf { message, container?, namespace?, resource?, detail? }` | yes | none | Evaluates the target and returns `[ ]` when it passes, or a list of finding attribute sets when it fails. For per-container `manifest` checks, set `container` to the container name so packages can scope `accept` entries to a single container. Setting `detail = true` forces that finding's severity to `"info"` (even when the rule or an override sets `"warning"` or `"error"`), which is useful for per-resource breakdowns or informational notes alongside a rule's actionable findings. `kix check` shows `"info"` findings only with `-v`. |
 
 ### Evaluation context by level
 
 | Level | Runs once per | Context arguments passed to `appliesTo` and `check` | Location fields filled automatically |
 | --- | --- | --- | --- |
-| `manifest` | Emitted Kubernetes resource | `resource`, `meta`, `instanceName`, `namespaceName`, `acceptedSecretSources`, `defaultLimits` | `namespace`, `instance`, `resource` |
+| `manifest` | Emitted Kubernetes resource | `resource`, `meta`, `instanceName`, `namespaceName`, `acceptedSecretSources`, `defaultLimits` | `namespace`, `instance`, `kind`, `resource` |
 | `package` | Active package instance | `resources`, `parts`, `config`, `meta`, `instanceName`, `namespaceName` | `namespace`, `instance` |
 | `namespace` | Cluster namespace | `instances`, `resources`, `namespaceName`, `networkPolicyKinds` | `namespace` |
 | `cluster` | Cluster build | `allInstances`, `allResources`, `clusterConfig`, `externalNames`, `derivedResources` (manifests generated at the cluster level outside any package instance, such as default-deny, scrape, and `platformIntents` network policies; omitted from `allResources`) | none (the rule's finding may supply `namespace` and `resource`) |
@@ -162,16 +165,38 @@ When `scorecard.enable = true` and no error-severity finding aborts evaluation, 
       "level": "manifest",
       "namespace": "apps",
       "instance": "web",
+      "kind": "Deployment",
       "resource": "web",
+      "container": "web",
       "message": "container 'web' has no livenessProbe",
       "tags": ["reliability", "observability"]
     }
   ],
+  "accepted": [
+    {
+      "rule": "reliability.hasProbes",
+      "severity": "warning",
+      "level": "manifest",
+      "namespace": "apps",
+      "instance": "web",
+      "kind": "Deployment",
+      "resource": "web",
+      "container": "exporter",
+      "message": "container 'exporter' has no livenessProbe",
+      "tags": ["reliability", "observability"],
+      "accepted": {
+        "by": "package",
+        "reason": "exporter 0.9 serves /metrics only and has no health endpoint."
+      }
+    }
+  ],
+  "rulesOff": [],
   "summary": {
     "total": 1,
     "errors": 0,
     "warnings": 1,
     "info": 0,
+    "accepted": 1,
     "byNamespace": { "apps": 1 },
     "byRule": { "reliability.hasProbes": 1 }
   }
@@ -183,16 +208,80 @@ When `scorecard.enable = true` and no error-severity finding aborts evaluation, 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `rule` | `string` | Canonical `<category>.<ruleName>` identifier. |
-| `severity` | `"info" \| "warning" \| "error"` | Effective severity after defaults, overrides, and `scorecard.maxSeverity`. |
+| `severity` | `"info" \| "warning" \| "error"` | Effective severity after defaults, overrides, and `scorecard.maxSeverity`. On entries in `accepted`, the severity the finding would have if not accepted. |
 | `level` | `"manifest" \| "package" \| "namespace" \| "cluster"` | Rule evaluation level. |
 | `namespace` | `string \| null` | Target namespace (`null` for cluster-level findings that do not specify one; counted under `"unknown"` in `summary.byNamespace`). |
 | `instance` | `string \| null` | Package instance name for `manifest` and `package` findings. |
+| `kind` | `string \| null` | Kubernetes resource `kind` for `manifest` findings. |
 | `resource` | `string \| null` | Kubernetes object name for `manifest` findings or cluster rules that report a specific resource. |
+| `container` | `string \| null` | Container name for per-container `manifest` findings. |
 | `message` | `string` | Diagnostic message from `check` (defaults to `"check failed"` if omitted). |
 | `tags` | `array of string` | Tags copied from the rule definition. |
 | `id` | `string` | Optional change ID (such as `"K1895"`) that links the finding to a changelog entry. Present only when `check` sets `id` on the finding; Kix prints it in brackets before the message. |
+| `accepted` | `{ by, reason }` | Present only on entries in the report's `accepted` list (see [Accepted findings](#accepted-findings)). `by` is `"package"` or `"grant"`, and `reason` explains why the finding is accepted. |
+
+`findings` contains only unaccepted findings, and `summary.total`, `summary.errors`, `summary.warnings`, `summary.info`, `summary.byNamespace`, and `summary.byRule` count only `findings`. Accepted findings appear in `accepted` and are counted in `summary.accepted`. `rulesOff` lists each rule disabled via `ruleOverrides.byRule.<name>.enabled = false` as `{ rule, reason }` (`reason` is `null`).
 
 When a finding resolves to `"error"` (which requires `scorecard.maxSeverity = "error"`), Kix converts it into a failed cluster assertion and stops the build. `kix check -o sarif` exports the scorecard report (or the evaluation failure) in SARIF 2.1.0 format.
+
+## Accepted findings
+
+A package can accept a scorecard finding it cannot fix, such as a missing probe when the upstream software serves no health endpoint. Pass the [`accept` argument](/docs/reference/resources-and-out/#accept) to the resource or workload builder, or to [`scope.helm.importChart` or `kix.helmChart`](/docs/reference/helm-and-imports/#accept) for Helm chart resources.
+
+Accepted findings move from `findings` to `accepted` in the scorecard report:
+
+- They produce no warnings and do not fail the build, unless a namespace or owner override applies (see [Cluster overrides on accepted findings](#cluster-overrides-on-accepted-findings)).
+- `kix check` omits them from the findings list and prints a one-line summary; `kix check -v` lists each accepted finding and its reason.
+- `kix check -o json` and `kix-scorecard.json` include them in `accepted` (never in `findings`).
+- `kix check -o sarif` omits them by default; with `-v`, it includes each one with a `suppressions` entry (`kind: "inSource"`, `status: "accepted"`, and `justification` set to the reason).
+
+```text
+1 finding accepted (1 by a package). Run with -v to list them.
+```
+
+```text
+Accepted findings, 1:
+  reliability.hasProbes: apps/web/web: container 'exporter' has no livenessProbe
+    accepted by the package: exporter 0.9 serves /metrics only and has no health endpoint.
+```
+
+### Rules a package can accept
+
+Packages can accept `manifest`- and `package`-level scorecard rules whose built-in severity is `warning` or `info` (including custom rules in `scorecard.rules`). Evaluation fails if an `accept` entry:
+
+- omits `reason`, or sets `reason` to an empty or whitespace-only string;
+- repeats the same `rule` and `container` on one resource;
+- names an unknown rule (the error suggests the closest match, or the new name of a renamed rule);
+- names a rule whose built-in severity is `error` (when a `meta.unsafe` grant covers that rule, the error names the grant);
+- names a rule with `acceptable = false` (`architecture.noUnsafeGrants` or `scorecard.unusedAcceptance`);
+- names a `namespace`- or `cluster`-level rule, a `validation.*` or `podSecurity.*` check, or a `library.*` warning.
+
+Omitting `container` covers all containers in the resource, including containers added in later versions. An `accept` entry for a `package`-level rule covers every finding from that rule in the instance.
+
+### Unused acceptances
+
+When an `accept` entry matches no finding, Kix reports `scorecard.unusedAcceptance` (`warning`) on the resource so stale entries get cleaned up once the underlying issue is fixed:
+
+```text
+scorecard.unusedAcceptance (warning), 1:
+  apps/web/web: Deployment 'web' accepts reliability.hasProbes for container 'exporter', but that rule reported no matching finding. Remove the unused `accept` entry.
+```
+
+Kix skips `scorecard.unusedAcceptance` when the target rule is disabled in the cluster. If a finding depends on package `config`, guard the `accept` entry with the same condition.
+
+Some rules depend on cluster settings: for example, `reliability.boundedResources` reports no missing CPU limit when `cluster.defaultLimits.cpu = "none"`. Cluster builds skip `scorecard.unusedAcceptance` for rules that set `dependsOnClusterSettings = true`. (In the Kix repository, `every-package-evaluates` tests packages under default cluster settings with `scorecard.reportEveryUnusedAcceptance = true`, which does not fail on unused entries on those rules but still reports them as `scorecard.unusedAcceptance` warning findings in the package's findings, where a test can read them.)
+
+`scorecard.unusedAcceptance` honors `scorecard.ruleOverrides` and `scorecard.maxSeverity` like any other scorecard rule, and can be disabled with `scorecard.ruleOverrides.byRule."scorecard.unusedAcceptance".enabled = false`.
+
+### Cluster overrides on accepted findings
+
+Severity overrides in `scorecard.ruleOverrides.byNamespace` and `byOwner` take precedence over a package's `accept` (when `byRule.<rule>.severity` is unset): the finding stays in `findings` at the overridden severity, and Kix does not report the `accept` entry as unused. `meta.unsafe` grants are unaffected.
+
+Severity overrides in `scorecard.ruleOverrides.byRule` do not override a package's `accept`; the finding remains accepted.
+
+### `meta.unsafe` grants
+
+Four built-in `error` security rules have a matching `meta.unsafe` grant (see [Built-in security rules](#built-in-security-rules)). When a package declares one of those grants, the rule still runs and marks each matching finding as accepted with `by = "grant"` and a reason naming the grant.
 
 ## Severity override schema
 
@@ -270,7 +359,7 @@ Defined in `kix.rules.security` (`kix/lib/rules/security.nix`). Unless noted oth
 | `security.hasNetworkPolicy` | `namespace` | `warning` | none | Every namespace containing a `Deployment`, `StatefulSet`, or `DaemonSet` also contains at least one `NetworkPolicy` or enforcer policy kind (`out.netpol.policyKinds`). |
 | `security.noWidenedNetworkPolicy` | `cluster` | `warning` | none | Checks `NetworkPolicy` objects annotated with `kix.run/network-policy-widened`, which Kix sets when a standard `NetworkPolicy` allows broader traffic than intended (for example, CIDR rules matching in-cluster IPs or brief outbound traffic during pod startup on EKS). Reports one summary per reason code with the affected policy count: a warning when setting a `cluster.network` option narrows the rule, or `info` for a platform limit that no setting changes. Also records an `info` finding per affected policy. Run `kix check -v` to list `info` findings. Raising this rule to `error` (with `scorecard.maxSeverity = "error"`) fails the build only on reasons a `cluster.network` setting can fix. See [Standard NetworkPolicy](/docs/reference/cluster-configuration/#standard-networkpolicy). |
 
-When a package declares one of the four `meta.unsafe` grants above, the corresponding security rule is skipped for that package and [`architecture.noUnsafeGrants`](#built-in-architecture-rules) records an `info` finding so the exception stays visible in audits.
+When a package declares one of the four `meta.unsafe` grants above, findings from the corresponding security rule are [accepted](#accepted-findings) with `by = "grant"`, and [`architecture.noUnsafeGrants`](#built-in-architecture-rules) records an `info` finding for the grant.
 
 ## Built-in reliability rules
 
@@ -322,6 +411,7 @@ Every built-in finding Kix reports has a `<group>.<name>` identifier, listed in 
 | --- | --- | --- |
 | `security.*`, `reliability.*`, `governance.*`, `architecture.*` | Built-in scorecard rules (listed above) | `policy` |
 | `library.*` | Warnings from the Kix library (listed below) | `policy` |
+| `scorecard.unusedAcceptance` | [`accept` entries that match no finding](#unused-acceptances) | `policy` |
 | `validation.*` | Cross-resource [validation checks](/docs/reference/validation-checks/) | `guard` |
 | `podSecurity.level` | Workloads that violate their namespace's Pod Security Standard | `guard` |
 

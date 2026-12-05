@@ -8,6 +8,7 @@ let
   availabilityLib = import ../core/availability.nix { inherit lib; };
   workloadKinds = import ../core/workload-kinds.nix { inherit lib; };
   cloudIdentityLib = import ../vocab/cloud-identity.nix { inherit lib; };
+  scorecard = import ../scorecard.nix { inherit lib; };
   inherit (k8s) clusterScoped;
 in
 {
@@ -112,6 +113,21 @@ in
         else
           null;
 
+      # Check the `accept` argument of a call to `builder` and return its
+      # entries (`scorecard.checkAcceptances`).
+      checkAccept =
+        builder: args:
+        if !(args ? accept) then
+          [ ]
+        else
+          scorecard.checkAcceptances {
+            failWith = failure: fail ({ instance = builtBy; } // failure);
+            subject = "${builder} for ${args.kind or "?"} '${args.name or "?"}'";
+            inherit (args) accept;
+            clusterRules = clusterCtx.config.scorecard.rules or { };
+            ruleDefaults = clusterCtx.config.scorecard.ruleDefaults or { };
+          };
+
       # Seal `args` for `builder`, the builder the package called, such as
       # `scope.mkDeployment`.
       sealResource =
@@ -150,10 +166,12 @@ in
                 requires = (args.requires or [ ]) ++ [ identityProvider.root ];
               };
           sealedArgs = args // identityArgs;
+          accepted = checkAccept builder args;
           resourceArgs =
             removeAttrs sealedArgs [
               "labels"
               "_cloudIdentity"
+              "accept"
             ]
             // {
               namespace = namespaceResource;
@@ -165,7 +183,7 @@ in
         in
         builtins.seq (refuseOwnArguments builder placementFixes args) (
           builtins.seq (checkNoHoldsData args) (
-            builtins.seq (validators.checkResourceName args) (
+            builtins.seq (builtins.deepSeq accepted (validators.checkResourceName args)) (
               builtins.seq (validators.checkRawPvc args) (
                 builtins.seq loadBalancerWarnings (
                   builtins.seq metricsApiWarnings (
@@ -180,6 +198,10 @@ in
                       // {
                         packageLabels = labels;
                         _builtBy = builtBy;
+                        # The checked `accept` entries of the builder call,
+                        # outside the manifest. `eval/instance.nix` matches
+                        # them against the object's scorecard findings.
+                        _accept = accepted;
                         # The pod labels, restart stamp, credential egress,
                         # and the mechanism's facts about pods of a
                         # ServiceAccount bound with
@@ -233,24 +255,33 @@ in
         }@args:
         let
           builder = args._crd.builder or "scope.mkClusterResource";
-          resourceArgs = removeAttrs args [ "labels" ] // {
-            namespace = clusterScoped;
-            inherit clusterDomain;
-            labels = clusterLabels // instanceLabels // labels;
-            factBehavior = resolveFactBehavior args;
-          };
+          accepted = checkAccept builder args;
+          resourceArgs =
+            removeAttrs args [
+              "labels"
+              "accept"
+            ]
+            // {
+              namespace = clusterScoped;
+              inherit clusterDomain;
+              labels = clusterLabels // instanceLabels // labels;
+              factBehavior = resolveFactBehavior args;
+            };
         in
         builtins.seq (refuseOwnArguments builder clusterPlacementFixes args) (
           builtins.seq (checkNoHoldsData args) (
-            k8s.mkResourceFor {
-              inherit builder;
-              instance = builtBy;
-            } resourceArgs
+            builtins.deepSeq accepted (
+              k8s.mkResourceFor {
+                inherit builder;
+                instance = builtBy;
+              } resourceArgs
+            )
           )
         )
         // {
           packageLabels = labels;
           _builtBy = builtBy;
+          _accept = accepted;
         };
 
       _expandServiceAccount =

@@ -845,7 +845,13 @@ in
 
       scorecardReport =
         if scorecardEnabled then
-          scorecard.buildScorecardReport { findings = allScorecardFindings; }
+          scorecard.buildScorecardReport {
+            findings = allScorecardFindings;
+            rulesOff = scorecard.rulesOff {
+              inherit (scorecardConfig) rules;
+              ruleOverrides = scorecardConfig.ruleOverrides or { };
+            };
+          }
         else
           null;
 
@@ -1199,6 +1205,7 @@ in
             map (r: r.name) (
               scorecard.flattenRules (scorecardConfig.rules or { })
               ++ scorecard.flattenRules (import ../rules { inherit lib; })
+              ++ scorecard.flattenRules scorecard.reservedRules
             )
           );
           matchesKnown = pattern: builtins.any (scorecard.matchPattern pattern) known;

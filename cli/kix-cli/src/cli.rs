@@ -227,8 +227,9 @@ pub enum Command {
     ///
     /// Runs constructor validators, cross-resource checks, and error-severity
     /// scorecard rules; any failure marks the `eval` row as `fail`. The
-    /// `scorecard` row summarizes findings by severity. Exits 1 when any row
-    /// reports `fail`.
+    /// `scorecard` row summarizes findings by severity, and one line counts
+    /// the findings that packages accept. Exits 1 when any row reports
+    /// `fail`, or when a finding reaches the level of `--fail-on`.
     Check(CheckArgs),
 
     /// Apply the build to the cluster, in dependency order

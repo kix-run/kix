@@ -17,6 +17,10 @@
 # package is still checked, and the check fails when a listed rule produces
 # no finding, so an entry is removed once the package is fixed.
 #
+# `findings` and `findingsOfRule` return the scorecard findings as data. Read
+# them through `kix`, which renders the charts, from the flake check:
+# `checks.<system>.every-package-evaluates.findingsOfRule "<rule>"`.
+#
 # Each cluster uses a clusterDomain other than cluster.local, so the
 # `architecture.noClusterDomainLiteral` rule sees addresses a package spells
 # out instead of deriving. Two static checks cover what never renders: the package's source
@@ -821,6 +825,9 @@ let
     cpu = "none";
     memory = "none";
   };
+  # A rule that reads the limits reports less here, so an `accept` entry
+  # for it can cover nothing.
+  withoutDefaultLimits.scorecard.reportEveryUnusedAcceptance = false;
 
   # Packages that refuse to build with no memory limit, each with the reason.
   # The pass without default limits requires each listed package to stop
@@ -860,40 +867,50 @@ let
     else
       result;
 
+  # Build the synthetic cluster of one package, with `module` added after
+  # the kind flavour.
+  clusterOf =
+    module: name: package:
+    let
+      s = settings.${name} or { };
+      failures = knownFailures.${name} or [ ];
+    in
+    kix.buildCluster {
+      name = "package-${name}";
+      modules = [
+        kix.flavors.kind
+        module
+        {
+          clusterDomain = evalClusterDomain;
+          scorecard.maxSeverity = "error";
+          scorecard.reportEveryUnusedAcceptance = lib.mkDefault true;
+          # By rule rather than by namespace, because a cluster-level rule
+          # such as `architecture.monitorSelectorMatchesService` is not
+          # matched by a namespace override. The cluster holds only this
+          # package and the dependencies it auto-instantiates.
+          scorecard.ruleOverrides.byRule = lib.listToAttrs (
+            map (f: lib.nameValuePair f.rule { severity = "warning"; }) failures
+          );
+          inherit availablePackages;
+          namespaces.${name} = { };
+          instances.${name} = {
+            ${name} = {
+              inherit package;
+              config = s.config or { };
+            };
+          }
+          // s.instances or { };
+        }
+        ((s.module or (_: { })) name)
+      ];
+    };
+
   evaluatePackageIn =
     { module, where }:
     name: package:
     let
-      s = settings.${name} or { };
       failures = knownFailures.${name} or [ ];
-      cluster = kix.buildCluster {
-        name = "package-${name}";
-        modules = [
-          kix.flavors.kind
-          module
-          {
-            clusterDomain = evalClusterDomain;
-            scorecard.maxSeverity = "error";
-            # By rule rather than by namespace, because a cluster-level rule
-            # such as `architecture.monitorSelectorMatchesService` is not
-            # matched by a namespace override. The cluster holds only this
-            # package and the dependencies it auto-instantiates.
-            scorecard.ruleOverrides.byRule = lib.listToAttrs (
-              map (f: lib.nameValuePair f.rule { severity = "warning"; }) failures
-            );
-            inherit availablePackages;
-            namespaces.${name} = { };
-            instances.${name} = {
-              ${name} = {
-                inherit package;
-                config = s.config or { };
-              };
-            }
-            // s.instances or { };
-          }
-          ((s.module or (_: { })) name)
-        ];
-      };
+      cluster = clusterOf module name package;
     in
     assert checkSource name;
     assert checkVersion name package;
@@ -958,6 +975,26 @@ in
   checkOptionContract = name: checkOptions name packages.${name};
 
   inherit checkOptionContracts;
+
+  # The scorecard findings of one package's synthetic cluster at one level
+  # ("none" or "zone"), as the report lists them. Each finding names its
+  # `instance`, so the findings of the dependencies the cluster adds can be
+  # told apart. Accepted findings are left out.
+  findings =
+    level: name: (clusterOf levelModules.${level} name packages.${name}).scorecardReport.findings;
+
+  # The findings of one rule in every evaluated package at availability
+  # "none", as `{ <package> = [ <finding> ]; }`. A package with none is
+  # left out.
+  findingsOfRule =
+    rule:
+    lib.filterAttrs (_: found: found != [ ]) (
+      lib.mapAttrs (
+        name: package:
+        builtins.filter (f: f.rule == rule && f.instance == name)
+          (clusterOf levelModules.none name package).scorecardReport.findings
+      ) evaluatedPackages
+    );
 
   # Forcing this checks the option contract of every package, then
   # evaluates every package that is not skipped, at every level and once

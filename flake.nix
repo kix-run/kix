@@ -166,7 +166,9 @@
               kix = import ./kix/lib { inherit pkgs lib; };
             };
           in
-          pkgs.runCommand "every-package-evaluates" { } ''
+          # Expose the findings as attributes of the check. `kix` renders the
+          # charts, so it can read the findings of chart packages as data.
+          (pkgs.runCommand "every-package-evaluates" { } ''
             echo "${
               toString (builtins.length result.names / (builtins.length result.levels + 1))
             } kix packages evaluated at availability ${lib.concatStringsSep " and " result.levels}, and once more without default limits."
@@ -181,7 +183,10 @@
               )
             }"
             touch $out
-          '';
+          '')
+          // {
+            inherit (result) findings findingsOfRule;
+          };
       });
 
       # Provide a shell that can build and test the CLI.
