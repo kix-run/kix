@@ -551,11 +551,11 @@ in
           Whether packages apply their default CPU limits across the cluster.
           `"package"` keeps each package's default CPU limit. `"none"` drops
           default CPU limits declared with `kix.options.resources`, keeps all
-          CPU requests and any `limits.cpu` set on an instance, and tells the
-          `reliability.boundedResources` scorecard rule not to require
-          `limits.cpu`. Many clusters set `"none"` because CPU limits throttle
-          containers even when a node has idle CPU, while CPU requests still
-          guarantee each container's share.
+          CPU requests and any `limits.cpu` set on an instance, and skips the
+          `reliability.hasCpuLimit` scorecard rule. Many
+          clusters set `"none"` because CPU limits throttle containers even
+          when a node has idle CPU, while CPU requests still guarantee each
+          container's share.
         '';
       };
       memory = lib.mkOption {
@@ -566,10 +566,10 @@ in
           cluster. `"package"` keeps each package's default memory limit.
           `"none"` drops default memory limits declared with
           `kix.options.resources`, keeps all memory requests and any
-          `limits.memory` set on an instance, and tells the
-          `reliability.boundedResources` scorecard rule not to require
-          `limits.memory`. Keep this set to `"package"` unless you set
-          `limits.memory` per instance or intend to run without memory limits.
+          `limits.memory` set on an instance, and skips the
+          `reliability.hasMemoryLimit` scorecard rule. Keep
+          this set to `"package"` unless you set `limits.memory` per
+          instance or intend to run without memory limits.
           Kubernetes cannot throttle memory, so a container without a memory
           limit can exhaust a node's memory and cause the kernel to kill other
           pods on that node.
@@ -848,7 +848,7 @@ in
             default = { };
             example = lib.literalExpression ''
               {
-                "reliability.hasProbes" = "error";
+                "reliability.hasLivenessProbe" = "error";
                 "governance.hasOwner" = { level = "off"; reason = "One team runs this cluster."; };
               }
             '';

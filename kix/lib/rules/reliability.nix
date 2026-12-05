@@ -22,101 +22,105 @@ let
   getMainContainers = resource: listOr ((podSpecOf resource).containers or [ ]);
 
   isWorkload = resource: builtins.elem (resource.kind or "") workloadKinds.servingKinds;
+
+  # Return a rule that reports each container and init container that does
+  # not set `resources.<section>.<field>`. A limit rule reports nothing when
+  # the cluster sets that field of `cluster.defaultLimits` to "none".
+  resourceRule =
+    {
+      section,
+      field,
+      description,
+      consequence ? "",
+    }:
+    let
+      what = "${if field == "cpu" then "CPU" else field} ${lib.removeSuffix "s" section}";
+    in
+    {
+      inherit description;
+      level = "manifest";
+      severity = "warning";
+      dependsOnClusterSettings = section == "limits";
+      tags = [
+        "reliability"
+        "resources"
+        "capacity"
+      ];
+      appliesTo = { resource, ... }: isWorkload resource;
+      check =
+        {
+          resource,
+          defaultLimits ? (import ../core/default-limits.nix).default,
+          ...
+        }:
+        let
+          asked = section != "limits" || defaultLimits.${field} != "none";
+          missing = builtins.filter (c: !((c.resources or { }).${section} or { } ? ${field})) (
+            getContainers resource
+          );
+        in
+        lib.optionals asked (
+          map (c: {
+            container = c.name or null;
+            message = "container '${c.name or "unnamed"}' has no ${what}${consequence}. Set resources.${section}.${field}.";
+          }) missing
+        );
+    };
+
+  # Return a rule that reports each main container without `probe`.
+  probeRule =
+    { probe, description }:
+    {
+      inherit description;
+      level = "manifest";
+      severity = "warning";
+      tags = [
+        "reliability"
+        "observability"
+      ];
+      appliesTo = { resource, ... }: isWorkload resource;
+      check =
+        { resource, ... }:
+        map (c: {
+          container = c.name or null;
+          message = "container '${c.name or "unnamed"}' has no ${probe}. Set ${probe} on the container.";
+        }) (builtins.filter (c: !(c ? ${probe})) (getMainContainers resource));
+    };
 in
 {
-  # Require both CPU and memory in `requests` and `limits` on every container.
-  # Accept a missing CPU or memory limit when the cluster sets that field of
-  # `cluster.defaultLimits` to "none".
-  boundedResources = {
-    description = "Every container should set CPU and memory requests and any limits not turned off by cluster.defaultLimits";
-    level = "manifest";
-    severity = "warning";
-    dependsOnClusterSettings = true;
-    tags = [
-      "reliability"
-      "resources"
-      "capacity"
-    ];
-    appliesTo = { resource, ... }: isWorkload resource;
-    check =
-      {
-        resource,
-        defaultLimits ? (import ../core/default-limits.nix).default,
-        ...
-      }:
-      let
-        containers = getContainers resource;
-        asksCpu = defaultLimits.cpu != "none";
-        asksMemory = defaultLimits.memory != "none";
-        advice =
-          if asksCpu && asksMemory then
-            "Set CPU and memory requests and limits."
-          else if asksCpu then
-            "Set CPU and memory requests and a CPU limit."
-          else if asksMemory then
-            "Set CPU and memory requests and a memory limit."
-          else
-            "Set CPU and memory requests.";
-        missingFor =
-          c:
-          let
-            r = c.resources or { };
-            requests = r.requests or { };
-            limits = r.limits or { };
-            missing =
-              (lib.optional (!(requests ? cpu)) "requests.cpu")
-              ++ (lib.optional (!(requests ? memory)) "requests.memory")
-              ++ (lib.optional (asksCpu && !(limits ? cpu)) "limits.cpu")
-              ++ (lib.optional (asksMemory && !(limits ? memory)) "limits.memory");
-          in
-          missing;
-        findings = builtins.concatMap (
-          c:
-          let
-            missing = missingFor c;
-          in
-          if missing == [ ] then
-            [ ]
-          else
-            [
-              {
-                container = c.name or null;
-                message =
-                  "container '${c.name or "unnamed"}' is missing resource settings: "
-                  + builtins.concatStringsSep ", " missing
-                  + ". ${advice}"
-                  + lib.optionalString (builtins.elem "limits.memory" missing) " Without a memory limit, a workload can exhaust the node's memory.";
-              }
-            ]
-        ) containers;
-      in
-      findings;
+  hasCpuRequest = resourceRule {
+    section = "requests";
+    field = "cpu";
+    description = "Every container should set a CPU request";
   };
 
-  hasProbes = {
-    description = "Workload containers should have liveness and readiness probes";
-    level = "manifest";
-    severity = "warning";
-    tags = [
-      "reliability"
-      "observability"
-    ];
-    appliesTo = { resource, ... }: isWorkload resource;
-    check =
-      { resource, ... }:
-      let
-        containers = getMainContainers resource;
-        missingLiveness = builtins.filter (c: !(c ? livenessProbe)) containers;
-        missingReadiness = builtins.filter (c: !(c ? readinessProbe)) containers;
-      in
-      (map (c: {
-        container = c.name or null;
-        message = "container '${c.name or "unnamed"}' has no livenessProbe";
-      }) missingLiveness)
-      ++ (map (c: {
-        container = c.name or null;
-        message = "container '${c.name or "unnamed"}' has no readinessProbe";
-      }) missingReadiness);
+  hasMemoryRequest = resourceRule {
+    section = "requests";
+    field = "memory";
+    description = "Every container should set a memory request";
+  };
+
+  hasCpuLimit = resourceRule {
+    section = "limits";
+    field = "cpu";
+    description = "Every container should set a CPU limit unless cluster.defaultLimits.cpu is \"none\"";
+  };
+
+  hasMemoryLimit = resourceRule {
+    section = "limits";
+    field = "memory";
+    description = "Every container should set a memory limit unless cluster.defaultLimits.memory is \"none\"";
+    consequence = ", so it can exhaust the node's memory";
+  };
+
+  hasLivenessProbe = probeRule {
+    probe = "livenessProbe";
+    description = "Workload containers should have a liveness probe";
+  };
+
+  hasReadinessProbe = probeRule {
+    probe = "readinessProbe";
+    description = "Workload containers should have a readiness probe";
   };
 
   hasTerminationGracePeriod = {

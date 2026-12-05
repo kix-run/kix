@@ -894,10 +894,10 @@ mod sarif_tests {
         serde_json::json!({
             "findings": [
                 {
-                    "rule": "reliability.boundedResources", "severity": "warning",
+                    "rule": "reliability.hasMemoryLimit", "severity": "warning",
                     "level": "manifest", "namespace": "apps", "instance": "web",
                     "kind": "Deployment", "resource": "web", "container": "web",
-                    "message": "container 'web' is missing resource settings: limits.memory."
+                    "message": "container 'web' has no memory limit, so it can exhaust the node's memory. Set resources.limits.memory."
                 },
                 {
                     "rule": "scorecard.unusedAcceptance", "severity": "warning",
@@ -908,7 +908,7 @@ mod sarif_tests {
             ],
             "accepted": [
                 {
-                    "rule": "reliability.hasProbes", "severity": "warning",
+                    "rule": "reliability.hasLivenessProbe", "severity": "warning",
                     "level": "manifest", "namespace": "apps", "instance": "web",
                     "kind": "Deployment", "resource": "web", "container": "web",
                     "message": "container 'web' has no livenessProbe",
@@ -990,7 +990,7 @@ mod sarif_tests {
         );
         assert!(
             text.contains(
-                "Accepted findings, 2:\n  reliability.hasProbes: apps/web/web: container 'web' \
+                "Accepted findings, 2:\n  reliability.hasLivenessProbe: apps/web/web: container 'web' \
                  has no livenessProbe\n    accepted by the package: web v1 serves no health \
                  endpoint.\n  security.nonRoot: kube-system/agent/agent: container 'agent' may \
                  run as root\n    accepted by a grant: The package declares"
@@ -1097,7 +1097,7 @@ mod sarif_tests {
         let verbose = scorecard_response(true).sarif();
         let results = verbose["runs"][0]["results"].as_array().expect("results");
         assert_eq!(results.len(), 4);
-        assert_eq!(results[2]["ruleId"], "reliability.hasProbes");
+        assert_eq!(results[2]["ruleId"], "reliability.hasLivenessProbe");
         assert_eq!(
             results[2]["suppressions"],
             serde_json::json!([{

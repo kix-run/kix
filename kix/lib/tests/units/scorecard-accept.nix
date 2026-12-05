@@ -14,8 +14,11 @@
 
 let
   rules = import ../../rules { inherit lib; };
+  probe.exec.command = [ "true" ];
 
-  # A Deployment with two containers and no probes.
+  # A Deployment with two containers that have a readiness probe and no
+  # liveness probe, so each container has one `reliability.hasLivenessProbe`
+  # finding.
   web =
     {
       accept ? null,
@@ -49,6 +52,7 @@ let
                     // {
                       inherit name securityContext resources;
                       image = "example.test/web:1";
+                      readinessProbe = probe;
                     }
                   ) containers;
                 };
@@ -77,7 +81,7 @@ let
   accepted = builtins.filter (f: f ? accepted);
   listed = builtins.filter (f: !(f ? accepted));
 
-  probes = "reliability.hasProbes";
+  probes = "reliability.hasLivenessProbe";
   reason = "web v1 serves no health endpoint.";
 
   builds =
@@ -143,6 +147,7 @@ let
                 // {
                   name = "app";
                   image = "example.test/web:1";
+                  readinessProbe = probe;
                 }
               )
             ];
@@ -284,12 +289,12 @@ in
       warnings = cluster.instances.a.web._diagnostics.warnings;
     in
     (
-      builtins.length (ofRule probes plain.findings) == 4
+      builtins.length (ofRule probes plain.findings) == 2
       && plain.summary.accepted == 0
       && plain.accepted == [ ]
       && accepted report.findings == [ ]
       && listed report.accepted == [ ]
-      && builtins.length marked == 4
+      && builtins.length marked == 2
       && listed (ofRule probes report.findings) == [ ]
       && builtins.all (
         f:
@@ -301,9 +306,9 @@ in
         && f.kind == "Deployment"
         && f.resource == "web"
       ) marked
-      && report.summary.accepted == 4
-      && report.summary.warnings == plain.summary.warnings - 4
-      && report.summary.total == plain.summary.total - 4
+      && report.summary.accepted == 2
+      && report.summary.warnings == plain.summary.warnings - 2
+      && report.summary.total == plain.summary.total - 2
       && !(report.summary.byRule ? ${probes})
       && ofRule "scorecard.unusedAcceptance" report.findings == [ ]
       && !(builtins.any (w: lib.hasInfix probes (w.message or w)) warnings)
@@ -326,11 +331,9 @@ in
     (
       map (f: f.container) (ofRule probes report.accepted) == [
         "sidecar"
-        "sidecar"
       ]
       &&
         map (f: f.container) (ofRule probes report.findings) == [
-          "web"
           "web"
         ]
     )
@@ -381,7 +384,7 @@ in
     in
     (
       map (f: f.message) unused == [
-        "Deployment 'web' accepts reliability.hasProbes for container 'gone', but that rule reported no matching finding. Remove the unused `accept` entry."
+        "Deployment 'web' accepts reliability.hasLivenessProbe for container 'gone', but that rule reported no matching finding. Remove the unused `accept` entry."
         "Deployment 'web' accepts security.noLatestTag, but that rule reported no matching finding. Remove the unused `accept` entry."
       ]
       && builtins.all (
@@ -493,7 +496,7 @@ in
   scorecard-accept-requires-a-reason =
     refuses
       [
-        "scope.mkDeployment for Deployment 'web': the `accept` entry for `reliability.hasProbes` must set `reason` to a string containing text, not an empty or whitespace-only string. Kix stopped evaluation."
+        "scope.mkDeployment for Deployment 'web': the `accept` entry for `reliability.hasLivenessProbe` must set `reason` to a string containing text, not an empty or whitespace-only string. Kix stopped evaluation."
         "Set `reason = \"...\";`"
       ]
       [ { rule = probes; } ]
@@ -522,26 +525,120 @@ in
       }
     ];
 
+  # A probe rule reports its own probe on main containers and skips init
+  # containers. A resource rule reports its own field on every container.
+  scorecard-rules-report-one-thing-each =
+    let
+      deployment = {
+        kind = "Deployment";
+        spec.template.spec = {
+          containers = [
+            {
+              name = "web";
+              livenessProbe = probe;
+              resources = {
+                requests.cpu = "1";
+                limits = {
+                  cpu = "1";
+                  memory = "1Gi";
+                };
+              };
+            }
+          ];
+          initContainers = [
+            {
+              name = "init";
+              resources = {
+                requests.cpu = "1";
+                limits = {
+                  cpu = "1";
+                  memory = "1Gi";
+                };
+              };
+            }
+          ];
+        };
+      };
+      found = rule: map (f: f.container) (rules.reliability.${rule}.check { resource = deployment; });
+      got = lib.genAttrs [
+        "hasLivenessProbe"
+        "hasReadinessProbe"
+        "hasCpuRequest"
+        "hasMemoryRequest"
+        "hasCpuLimit"
+        "hasMemoryLimit"
+      ] found;
+    in
+    got == {
+      hasLivenessProbe = [ ];
+      hasReadinessProbe = [ "web" ];
+      hasCpuRequest = [ ];
+      hasMemoryRequest = [
+        "web"
+        "init"
+      ];
+      hasCpuLimit = [ ];
+      hasMemoryLimit = [ ];
+    }
+    || throw "one thing each: ${builtins.toJSON got}";
+
   # The build refuses a rule name the registry lacks, a renamed rule, and a
   # field an entry does not take.
   scorecard-accept-refuses-an-unknown-rule =
     refuses
       [
-        "`accept` names unknown scorecard rule `reliability.hasProbe`. Kix stopped evaluation."
-        "Did you mean `reliability.hasProbes`?"
+        "`accept` names unknown scorecard rule `reliability.hasLivenesProbe`. Kix stopped evaluation."
+        "Did you mean `reliability.hasLivenessProbe`?"
       ]
       [
         {
-          rule = "reliability.hasProbe";
+          rule = "reliability.hasLivenesProbe";
           inherit reason;
         }
       ]
     &&
       refuses
-        [ "Replace `reliability.hasResourceLimits` with `reliability.boundedResources`." ]
+        [ "Replace `reliability.gracefulShutdown` with `reliability.hasTerminationGracePeriod`." ]
         [
           {
-            rule = "reliability.hasResourceLimits";
+            rule = "reliability.gracefulShutdown";
+            inherit reason;
+          }
+        ]
+    &&
+      (refusal [
+        {
+          rule = "reliability.hasProbes";
+          inherit reason;
+        }
+      ]).id == "K1272"
+    &&
+      (refusal [
+        {
+          rule = "reliability.boundedResources";
+          inherit reason;
+        }
+      ]).id == "K1272"
+    &&
+      refuses
+        [
+          "`reliability.boundedResources` is now `reliability.hasCpuRequest`, `reliability.hasMemoryRequest`, `reliability.hasCpuLimit`, and `reliability.hasMemoryLimit`."
+        ]
+        [
+          {
+            rule = "reliability.boundedResources";
+            inherit reason;
+          }
+        ]
+    &&
+      refuses
+        [
+          "`accept` names unknown scorecard rule `reliability.hasProbes`."
+          "`reliability.hasProbes` is now `reliability.hasLivenessProbe` and `reliability.hasReadinessProbe`. Replace this entry with a separate `accept` entry for each new rule that reports a finding here, keeping `reason`."
+        ]
+        [
+          {
+            rule = "reliability.hasProbes";
             inherit reason;
           }
         ]
@@ -566,7 +663,7 @@ in
     }
     && builds [
       {
-        rule = "reliability.boundedResources";
+        rule = "reliability.hasCpuLimit";
         inherit reason;
       }
     ];
@@ -705,13 +802,13 @@ in
       unused = ofRule "scorecard.unusedAcceptance" stale.findings;
     in
     (
-      builtins.length (listed (ofRule probes plain.findings)) == 2
-      && builtins.length (ofRule probes report.accepted) == 2
+      builtins.length (listed (ofRule probes plain.findings)) == 1
+      && builtins.length (ofRule probes report.accepted) == 1
       && listed (ofRule probes report.findings) == [ ]
       && ofRule "scorecard.unusedAcceptance" report.findings == [ ]
       &&
         map (f: f.message) unused == [
-          "`accept` on `importChart` targets DaemonSet 'agent' for reliability.hasProbes, but the chart rendered no resource with that kind and name. Remove the entry or fix its `<Kind>/<name>` key."
+          "`accept` on `importChart` targets DaemonSet 'agent' for reliability.hasLivenessProbe, but the chart rendered no resource with that kind and name. Remove the entry or fix its `<Kind>/<name>` key."
         ]
       && (builtins.head unused).kind == "DaemonSet"
       && (builtins.head unused).resource == "agent"
@@ -761,7 +858,7 @@ in
     in
     refuses
       [
-        "`accept` has duplicate entries for `reliability.hasProbes` and container 'web'. Kix stopped evaluation."
+        "`accept` has duplicate entries for `reliability.hasLivenessProbe` and container 'web'. Kix stopped evaluation."
         "Remove the duplicate `accept` entry."
       ]
       [
@@ -771,7 +868,7 @@ in
     &&
       refuses
         [
-          "`accept` has duplicate entries for `reliability.hasProbes` that name no container. Kix stopped evaluation."
+          "`accept` has duplicate entries for `reliability.hasLivenessProbe` that name no container. Kix stopped evaluation."
         ]
         [
           (entry null)
@@ -847,7 +944,7 @@ in
           honorPackageAcceptances = false;
         };
       })
-      && builtins.length (ofRule probes lowered.findings) == 4
+      && builtins.length (ofRule probes lowered.findings) == 2
       && builtins.all (f: f.severity == "info") (ofRule probes lowered.findings)
       && lowered.accepted == [ ]
       && ofRule "scorecard.unusedAcceptance" lowered.findings == [ ]
@@ -908,14 +1005,14 @@ in
     )
     || throw "unused settings: ${builtins.toJSON off}";
 
-  # `reliability.boundedResources` sets `dependsOnClusterSettings`. A
+  # `reliability.hasCpuLimit` sets `dependsOnClusterSettings`. A
   # cluster that asks for no CPU limit gets no finding for a container
   # without one, and the entry that accepts that finding elsewhere is not
   # reported as unused there. The evaluation of every package still
   # reports an entry that covers nothing.
   scorecard-accept-is-quiet-where-a-cluster-setting-removes-the-finding =
     let
-      bounded = "reliability.boundedResources";
+      bounded = "reliability.hasCpuLimit";
       package =
         resources:
         web {
@@ -995,10 +1092,10 @@ in
     in
     (
       map (f: f.message) (ofRule "scorecard.unusedAcceptance" report.findings) == [
-        "`accept` on `importChart` targets Deployment 'chart-web' for reliability.hasProbes, but `replaceResource` replaced that chart resource, so this entry matched no finding. Move the `accept` entry to the replacement resource's builder call."
+        "`accept` on `importChart` targets Deployment 'chart-web' for reliability.hasLivenessProbe, but `replaceResource` replaced that chart resource, so this entry matched no finding. Move the `accept` entry to the replacement resource's builder call."
       ]
       && report.accepted == [ ]
-      && builtins.length (ofRule probes report.findings) == 2
+      && builtins.length (ofRule probes report.findings) == 1
     )
     || throw "replaced: ${builtins.toJSON report}";
 

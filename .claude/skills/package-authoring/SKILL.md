@@ -476,7 +476,7 @@ name from `kix check -v`:
 ```nix
 accept = [
   {
-    rule = "reliability.hasProbes";
+    rule = "reliability.hasLivenessProbe";
     container = "exporter";
     reason = "exporter 0.9 serves /metrics only and has no health endpoint.";
   }
@@ -505,7 +505,7 @@ or `kix.helmChart` (`docs/src/content/docs/reference/helm-and-imports.mdx`,
   entries trigger `scorecard.unusedAcceptance`.
 - **Write entries for default cluster settings.** Cluster settings such as
   `cluster.defaultLimits.cpu = "none"` can suppress findings from
-  `reliability.boundedResources`. Leave `accept` unconditional for those rules:
+  `reliability.hasCpuLimit`. Leave `accept` unconditional for those rules:
   cluster builds skip `scorecard.unusedAcceptance` when a rule sets
   `dependsOnClusterSettings = true`. Verification step 3 evaluates every
   package under default settings and fails on any unused entry, naming the
@@ -527,13 +527,14 @@ or `kix.helmChart` (`docs/src/content/docs/reference/helm-and-imports.mdx`,
   `podSecurity.*` checks, and `library.*` warnings.
 - `accept` is omitted from rendered manifests and does not change resource
   identity hashes.
-- **Do not let an entry hide extra findings.** One `accept` entry for
-  `reliability.boundedResources` covers every missing resource setting on that
-  container, so accept a missing CPU limit only when the package sets a memory
-  limit by default. Likewise, one entry for `reliability.hasProbes` covers both
-  probes on that container. An entry for a `package`-level rule covers every
-  finding from that rule in the instance, so guard it with a condition that
-  holds only when no other finding from that rule is present
+- **Accept only the rules that report a finding.** Each built-in rule checks a
+  single container field, so a container with neither probe needs one entry for
+  `reliability.hasLivenessProbe` and one for `reliability.hasReadinessProbe`,
+  each with its `reason`. Verification step 3 fails on any entry whose rule
+  reports no finding. Never accept `reliability.hasMemoryLimit`, so missing
+  memory limits stay visible to cluster operators. An entry for a `package`-level
+  rule covers every finding from that rule in the instance, so guard it with a
+  condition that holds only when no other finding from that rule is present
   (`cilium:426-444`).
 
 To inspect findings across packages, query `findings level name` or

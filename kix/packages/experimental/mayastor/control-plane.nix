@@ -55,12 +55,22 @@ in
     name = "${name}-agent-core";
     accept = [
       {
-        rule = "reliability.hasProbes";
+        rule = "reliability.hasLivenessProbe";
         container = "agent-core";
         reason = "agent-core 2.12.2 serves gRPC only and does not implement the gRPC health service.";
       }
       {
-        rule = "reliability.hasProbes";
+        rule = "reliability.hasReadinessProbe";
+        container = "agent-core";
+        reason = "agent-core 2.12.2 serves gRPC only and does not implement the gRPC health service.";
+      }
+      {
+        rule = "reliability.hasLivenessProbe";
+        container = "agent-ha-cluster";
+        reason = "agent-ha-cluster 2.12.2 serves gRPC only and does not implement the gRPC health service.";
+      }
+      {
+        rule = "reliability.hasReadinessProbe";
         container = "agent-ha-cluster";
         reason = "agent-ha-cluster 2.12.2 serves gRPC only and does not implement the gRPC health service.";
       }
@@ -261,7 +271,12 @@ in
     name = "${name}-operator-diskpool";
     accept = [
       {
-        rule = "reliability.hasProbes";
+        rule = "reliability.hasLivenessProbe";
+        container = "operator-diskpool";
+        reason = "operator-diskpool 2.12.2 does not listen on any port, so it has no health endpoint.";
+      }
+      {
+        rule = "reliability.hasReadinessProbe";
         container = "operator-diskpool";
         reason = "operator-diskpool 2.12.2 does not listen on any port, so it has no health endpoint.";
       }
@@ -320,9 +335,14 @@ in
     name = "${name}-csi-controller";
     accept = [
       {
-        rule = "reliability.hasProbes";
+        rule = "reliability.hasLivenessProbe";
         container = "csi-controller";
-        reason = "Mayastor 2.12.2 csi-controller listens only on its CSI socket, and upstream's Helm chart includes no livenessprobe sidecar.";
+        reason = "Mayastor 2.12.2 csi-controller listens only on its CSI socket, and the Mayastor Helm chart includes no livenessprobe sidecar.";
+      }
+      {
+        rule = "reliability.hasReadinessProbe";
+        container = "csi-controller";
+        reason = "Mayastor 2.12.2 csi-controller listens only on its CSI socket, and the Mayastor Helm chart includes no livenessprobe sidecar.";
       }
     ];
     availability = {

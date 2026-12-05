@@ -26,12 +26,12 @@ let
   scorecard = import ../../scorecard.nix { inherit lib; };
   rules = import ../../rules { inherit lib; };
 
-  probes = "reliability.hasProbes";
+  probes = "reliability.hasLivenessProbe";
   nonRoot = "security.nonRoot";
   why = "A test.";
 
-  # A Deployment with the containers `web` and `sidecar`, which have no
-  # probes and may run as root.
+  # A Deployment with the containers `web` and `sidecar`, which have a
+  # readiness probe, no liveness probe, and may run as root.
   web =
     {
       accept ? [ ],
@@ -61,6 +61,7 @@ let
                     // {
                       inherit name;
                       image = "example.test/web:1";
+                      readinessProbe.exec.command = [ "true" ];
                     }
                   )
                   [
@@ -699,35 +700,40 @@ in
     &&
       refuses
         [
-          "In scorecard.levels, `reliability.hasProbe` matches no rule"
-          "Did you mean `${probes}` instead of `reliability.hasProbe`? "
+          "In scorecard.levels, `reliability.hasLivenesProbe` matches no rule"
+          "Did you mean `${probes}` instead of `reliability.hasLivenesProbe`? "
         ]
         {
-          levels."reliability.hasProbe" = "error";
+          levels."reliability.hasLivenesProbe" = "error";
         }
     && refuses [
-      "In scorecard.exceptions, `library.noDnsInstanse`"
+      "In scorecard.exceptions entry 1 (rule = \"library.noDnsInstanse\"; namespace = \"a\"), `library.noDnsInstanse`"
       "Did you mean `library.noDnsInstance`"
     ] (at "library.noDnsInstanse")
     && refuses [ "Fix any typo" ] { levels."nothing.likeAnyRule" = "error"; };
 
   # A rule's earlier name is refused in both options, and the fix gives the
-  # name it has now. A pattern that matched only an earlier name is refused
+  # names it has now. A name that several rules replaced is refused with the
+  # id of that change. A pattern that matched only an earlier name is refused
   # too.
   scorecard-levels-renamed-rule-gives-the-new-name =
     let
-      renames = (import ../../rules/registry.nix { inherit lib; }).renamed;
-      fixOf = settings: (builtins.head (failed settings)).fix;
+      registry = import ../../rules/registry.nix { inherit lib; };
+      renames = registry.renamed;
+      refusalOf = settings: builtins.head (failed settings);
       wrong = lib.filterAttrs (
-        old: new:
+        old: _:
         let
-          says = lib.hasPrefix "`${old}` is now `${new}`. ";
+          says =
+            refusal:
+            lib.hasPrefix "${registry.renamedSentence old} " refusal.fix
+            && refusal.id == (if registry.isSplit old then "K1272" else "K7580");
         in
         !(
-          says (fixOf {
+          says (refusalOf {
             levels.${old} = "error";
           })
-          && says (fixOf {
+          && says (refusalOf {
             exceptions = [
               {
                 rule = old;
@@ -736,15 +742,18 @@ in
               }
             ];
           })
-          && !(builtins.elem "K7580" (ids {
-            levels.${new} = "error";
-          }))
+          && builtins.all (
+            new:
+            lib.intersectLists [ "K7580" "K1272" ] (ids {
+              levels.${new} = "error";
+            }) == [ ]
+          ) (registry.newNames old)
         )
       ) renames;
     in
     (
       wrong == { }
-      && builtins.length (builtins.attrNames renames) >= 14
+      && builtins.length (builtins.attrNames renames) >= 16
       && builtins.elem "K7580" (ids {
         exceptions = [
           {
@@ -795,8 +804,8 @@ in
     in
     (
       ofRule probes honored.findings == [ ]
-      && builtins.length (ofRule probes honored.accepted) == 4
-      && builtins.length (ofRule probes returned.findings) == 4
+      && builtins.length (ofRule probes honored.accepted) == 2
+      && builtins.length (ofRule probes returned.findings) == 2
       && returned.accepted == [ ]
       && ofRule "scorecard.unusedAcceptance" returned.findings == [ ]
       && ofRule nonRoot granted.findings == [ ]
@@ -829,7 +838,7 @@ in
       unused = ofRule "scorecard.unusedAcceptance" report.findings;
     in
     (
-      builtins.length report.accepted == 2
+      builtins.length report.accepted == 1
       && builtins.all (
         f:
         f.container == "sidecar"
@@ -840,7 +849,7 @@ in
             reason = why;
           }
       ) report.accepted
-      && report.summary.accepted == 2
+      && report.summary.accepted == 1
       && lib.unique (map (f: f.container) (ofRule probes report.findings)) == [ "web" ]
       && builtins.length unused == 1
       && lib.hasInfix "entry 2 (rule = \"${probes}\"; namespace = \"elsewhere\")" (builtins.head unused)
@@ -1092,6 +1101,30 @@ in
       && builtins.elem own (rulesOf disabled)
     )
     || throw "library warnings: ${builtins.toJSON (rulesOf default)} ${builtins.toJSON (inReport info)} ${builtins.toJSON raised}";
+
+  # The `[K1113]` rewrite gives the setting of an earlier rule name to the
+  # names that replaced it, so the printed settings build as they are.
+  scorecard-levels-removed-options-use-the-new-names =
+    let
+      byRule.ruleOverrides.byRule."reliability.hasProbes".severity = "info";
+      byNamespace.ruleOverrides.byNamespace.a."reliability.hasProbes".severity = "error";
+      renamed.ruleOverrides.byRule."reliability.gracefulShutdown".severity = "warning";
+    in
+    rewrites [
+      "scorecard.levels.\"reliability.hasLivenessProbe\" = { level = \"info\"; reason = \"...\"; };"
+      "scorecard.levels.\"reliability.hasReadinessProbe\" = { level = \"info\"; reason = \"...\"; };"
+      "`reliability.hasProbes` is now `reliability.hasLivenessProbe` and `reliability.hasReadinessProbe`."
+    ] byRule
+    && passes (pasted (web { }) byRule)
+    && rewrites [
+      "{ rule = \"reliability.hasLivenessProbe\"; namespace = \"a\"; level = \"error\"; }"
+      "{ rule = \"reliability.hasReadinessProbe\"; namespace = \"a\"; level = \"error\"; }"
+    ] byNamespace
+    && passes (pasted (web { }) byNamespace)
+    && rewrites [
+      "scorecard.levels.\"reliability.hasTerminationGracePeriod\" = \"warning\";"
+    ] renamed
+    && passes (pasted (web { }) renamed);
 
   # Each form of the two removed options fails with `[K1113]`, and the fix
   # shows the cluster's own setting in the new form.
@@ -1423,7 +1456,8 @@ in
     );
 
   # `kix.scorecard.effectiveSeverity` reads the new options, down to the
-  # place the caller names, and refuses the earlier name of a rule.
+  # place the caller names, and refuses the earlier name of a rule and the
+  # name of a rule that several rules replaced.
   scorecard-levels-effective-severity-reads-the-settings =
     let
       severityOf =
@@ -1457,6 +1491,14 @@ in
         reason = why;
       };
       old = builtins.tryEval (severityOf { } { rule = "reliability.gracefulShutdown"; });
+      split =
+        (helpers.loadCaughtFull ../../vocab/default.nix { inherit lib; }).scorecard.effectiveSeverity
+          {
+            rule = "reliability.hasProbes";
+            namespaceName = "a";
+            clusterConfig.scorecard.enable = true;
+          };
+      splitRecord = builtins.head (helpers.records split.thrown);
     in
     (
       severityOf { } { } == "error"
@@ -1478,7 +1520,10 @@ in
         } == null
       && severityOf { exceptions = [ accepted ]; } { instanceName = "web"; } == "error"
       && !old.success
+      && splitRecord.id == "K1272"
+      && lib.hasInfix "`reliability.hasProbes` is now `reliability.hasLivenessProbe` and `reliability.hasReadinessProbe`." splitRecord.message
       && severityOf { } { rule = "reliability.hasTerminationGracePeriod"; } == "info"
+      && severityOf { } { rule = "reliability.hasReadinessProbe"; } == "warning"
     )
     || throw "effectiveSeverity: ${builtins.toJSON old}";
 

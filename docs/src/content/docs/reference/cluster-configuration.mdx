@@ -150,7 +150,7 @@ Many operators disable default CPU limits because CPU limits throttle containers
 cluster.defaultLimits.cpu = "none";
 ```
 
-Setting a field to `"none"` drops that default limit while keeping all resource requests and any limits set on an instance (for example, `instances.web.app.config.resources.limits.cpu = "2";`). The [`reliability.boundedResources`](/docs/reference/scorecard-and-rules/#built-in-reliability-rules) scorecard rule also skips `limits.cpu` or `limits.memory` when the corresponding field is `"none"`.
+Setting a field to `"none"` drops that default limit while keeping all resource requests and any limits set on an instance (for example, `instances.web.app.config.resources.limits.cpu = "2";`). It also skips the corresponding [`reliability.hasCpuLimit` or `reliability.hasMemoryLimit`](/docs/reference/scorecard-and-rules/#built-in-reliability-rules) scorecard rule.
 
 :::caution[Keep memory limits enabled]
 Kubernetes cannot throttle memory. Without a memory limit, a container can exhaust a node's memory and cause the kernel to kill other pods on that node. Keep `cluster.defaultLimits.memory` set to `"package"` unless you set `resources.limits.memory` per instance or intend to run without memory limits.
@@ -511,7 +511,7 @@ See [Network policy](/docs/concepts/network-policy/) for how Kix discovers traff
 scorecard = {
   enable = true;
   maxDefaultLevel = "error";
-  levels."reliability.hasProbes" = "error";
+  levels."reliability.hasLivenessProbe" = "error";
   exceptions = [
     {
       rule = "security.*";
