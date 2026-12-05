@@ -1,7 +1,7 @@
 # 186: Network policies for pods an operator creates
 
-**Status:** Decided, built
-**Related:** `181_network_policy_on_managed_clouds.md`, `131_fact_kinds_and_operand_attribution.md`
+**Status:** Implemented (kix#491, 2026-12-05)
+**Related:** `../181_network_policy_on_managed_clouds.md`, `../131_fact_kinds_and_operand_attribution.md`
 
 ## The problem
 

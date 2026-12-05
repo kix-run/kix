@@ -1,6 +1,6 @@
 # 187: One cluster session per command
 
-**Status:** Accepted 2026-12-05. Answers to section 10 are recorded there. Phase 0 is built.
+**Status:** Accepted 2026-12-05. Answers to section 10 are recorded there. Phase 0 shipped (kix#490, 2026-12-05). Phases 1 onward are open.
 **Related:** `housekeeping/reviews/2026-12-04.md` (theme 5), `cli/README.md` ("Transport", "Binding", "Deploy lock" sections), `178_deletion_has_a_lifecycle.md` (the prune guard reads)
 **Housekeeping it would close:** `discovery-runs-in-series-and-repeats`, `plan-discovers-the-api-several-times`, `discovery-settle-rewalks-every-group-serially`, `deploy-opens-many-connections-and-relists-records`, `soft-gc-connects-twice`, `soft-gc-reads-tenancy-three-times`, `connection-and-client-read-kubeconfig-apart`, `reqwest-clients-have-no-shared-constructor`, `release-text-files-download-uncompressed`, `operator-cannot-turn-off-compression`, `crd-discovery-lag-handled-in-three-places`, `deploy-discovery-fails-on-one-unavailable-apiservice`, `stall-warning-ties-with-discovery-settle`. The review also lists `kix-client-sends-no-user-agent`: commit 657d10c9a fixed it, and the entry is gone.
 
@@ -159,7 +159,7 @@ Live acceptance: repeat the table in section 1 on kind and `homelab-kind` with t
 
 ## 8. Build plan
 
-**Phase 0 (small, first).** `Session` with connection and client from one kubeconfig read, `CommandContext::session()`, and the dozen places that build a client today moved to it. `make_client` and `build_client` private, the `clippy` list, and `KIX_API_COMPRESSION`. Discovery and records unchanged. Result: one client and one kubeconfig read per command (`kix status` builds 3 clients today, `kix gc` 2). Closes `connection-and-client-read-kubeconfig-apart`, `soft-gc-connects-twice`, `operator-cannot-turn-off-compression`.
+**Phase 0 (small, first). Shipped in kix#490, 2026-12-05.** `Session` with connection and client from one kubeconfig read, `CommandContext::session()`, and the dozen places that build a client today moved to it. `make_client` and `build_client` private, the `clippy` list, and `KIX_API_COMPRESSION`. Discovery and records unchanged. Result: one client and one kubeconfig read per command (`kix status` builds 3 clients today, `kix gc` 2). Closes `connection-and-client-read-kubeconfig-apart`, `soft-gc-connects-twice`, `operator-cannot-turn-off-compression`.
 
 **Phase 1.** Aggregated discovery with the parallel fallback walk, D2, and D9. Every call site still calls discovery, but a round costs 2 requests instead of 26 to 60. Nothing changes about when state goes stale. Closes `discovery-runs-in-series-and-repeats`, `discovery-settle-rewalks-every-group-serially`, `deploy-discovery-fails-on-one-unavailable-apiservice`, `stall-warning-ties-with-discovery-settle`.
 
