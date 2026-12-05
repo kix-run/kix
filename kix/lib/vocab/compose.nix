@@ -179,8 +179,8 @@ rec {
   keys = kixKeys // {
     derived = fail {
       id = "K7220";
-      message = "`kix.keys.derived` was removed because Kix no longer adds the `kix.run/derived` label to generated network policies. Kix stopped the build.";
-      fix = "Remove `kix.keys.derived`. To read or set the `kix.run/policy-type` label key, use `kix.keys.policyType` instead (basic per-workload ingress and egress policies do not carry `kix.run/policy-type`).";
+      message = "`kix.keys.derived` was removed because Kix no longer adds the `${kixAnnotations.key "derived"}` label to generated network policies. Kix stopped the build.";
+      fix = "Remove `kix.keys.derived`. To read or set the `${kixKeys.policyType}` label key, use `kix.keys.policyType` instead (basic per-workload ingress and egress policies do not carry `${kixKeys.policyType}`).";
     };
   };
 
