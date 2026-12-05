@@ -125,7 +125,7 @@ fn require_supported(info: Option<VersionInfo>) -> Result<(), FetchError> {
     match LiveVersion::of(info) {
         Ok(live) => Ok(kubernetes_version::require_supported(&live)?),
         Err(e) => {
-            tracing::debug!(error = %e, "could not read the Kubernetes version");
+            tracing::debug!(error = %e, "could not parse Kubernetes version from /version");
             Ok(())
         }
     }

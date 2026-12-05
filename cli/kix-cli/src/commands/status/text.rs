@@ -33,7 +33,7 @@ pub fn render(doc: &StatusDocument, detail: Detail, age: &dyn Fn(&str) -> String
             out,
             "\n{}",
             output::yellow(&format!(
-                "Warning: the Kubernetes API server cannot reach {}. Kix checked the rest of the cluster and marked any objects served by an unreachable API as not checked. Run `kubectl get apiservices` to see which APIService is unavailable.",
+                "Warning: the Kubernetes API server cannot reach {}. Kix checked the rest of the cluster and marked any objects in an unreachable API group as not checked. Run `kubectl get apiservices` to see which APIService is unavailable.",
                 doc.unavailable.join(", ")
             ))
         );
@@ -489,7 +489,7 @@ fn resource_state(
     if parts.is_empty() {
         let not_checked = match (r.present, r.drift.as_ref().map(|d| d.verdict)) {
             (Present::Unknown, _) if behind_unavailable_api(doc, r) => {
-                Some("not checked: the Kubernetes API server cannot reach the API for this kind")
+                Some("not checked: the Kubernetes API server cannot reach this object's API group")
             }
             (Present::Unknown, _) => Some("not checked: this account may not list its kind"),
             (Present::Ambiguous, _) => Some(

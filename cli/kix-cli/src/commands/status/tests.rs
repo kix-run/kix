@@ -573,8 +573,9 @@ fn an_unavailable_api_is_named() {
     }
     let everything = text::render(&doc, text::Detail::Everything, &two_days_ago);
     assert!(
-        everything
-            .contains("not checked: the Kubernetes API server cannot reach the API for this kind"),
+        everything.contains(
+            "not checked: the Kubernetes API server cannot reach this object's API group"
+        ),
         "{everything}"
     );
     assert!(

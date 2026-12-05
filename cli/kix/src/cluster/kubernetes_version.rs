@@ -45,14 +45,14 @@ pub const MINIMUM: (u64, u64) = (1, 30);
 pub enum Unsupported {
     /// `/version` reports a version older than [`MINIMUM`].
     #[error(
-        "[K7858] Kix requires Kubernetes {}.{} or newer, but the API server reports {}. Upgrade the cluster to Kubernetes {}.{} or newer, or use Kix 0.11 or older with this cluster",
+        "[K7858] Kix requires Kubernetes {}.{} or newer, and this cluster runs {}. Nothing was changed on the cluster. Upgrade the cluster to Kubernetes {}.{} or newer, or use Kix 0.11 or older with it",
         MINIMUM.0, MINIMUM.1, .0.git_version, MINIMUM.0, MINIMUM.1
     )]
     Older(LiveVersion),
     /// `/api` or `/apis` answered with the plain document instead of the
     /// aggregated one.
     #[error(
-        "[K7858] Kix requires an API server that serves aggregated discovery, as Kubernetes {}.{} and newer do, but `{path}` answered with the older `{kind}` document. The API server may be older than {}.{}, or a proxy in front of it may drop the `Accept` header",
+        "[K7858] `{path}` returned `{kind}` instead of aggregated API discovery (standard in Kubernetes {}.{} and newer), so Kix stopped. Upgrade the cluster to Kubernetes {}.{} or newer (or use Kix 0.11 or older), and check that any proxy in front of the API server forwards the `Accept` header",
         MINIMUM.0, MINIMUM.1, MINIMUM.0, MINIMUM.1
     )]
     NoAggregatedDiscovery { path: String, kind: String },
