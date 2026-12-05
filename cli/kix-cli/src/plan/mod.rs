@@ -83,12 +83,11 @@ pub(crate) fn save(doc: Plan, build: &StoreGraph, path: &Path) -> miette::Result
 
 fn render_change_markdown(out: &mut String, c: &PackageChangeDiff) {
     use std::fmt::Write;
-    let old_ver = c.old_version.as_deref().unwrap_or("?");
-    let new_ver = c.new_version.as_deref().unwrap_or("?");
-    let ver_str = if old_ver != new_ver {
-        format!("{old_ver} → {new_ver}")
-    } else {
-        new_ver.to_string()
+    // The cluster-level group has no version on either side.
+    let ver_str = match (c.old_version.as_deref(), c.new_version.as_deref()) {
+        (None, None) => String::new(),
+        (old, new) if old == new => format!(" {}", new.unwrap_or_default()),
+        (old, new) => format!(" {} → {}", old.unwrap_or("?"), new.unwrap_or("?")),
     };
 
     let mut parts = Vec::new();
@@ -120,7 +119,7 @@ fn render_change_markdown(out: &mut String, c: &PackageChangeDiff) {
     let _ = writeln!(out, "<details>");
     let _ = writeln!(
         out,
-        "<summary><code>{}</code> {}{detail}</summary>",
+        "<summary><code>{}</code>{}{detail}</summary>",
         output::printable(&c.key),
         output::printable(&ver_str)
     );
@@ -984,6 +983,28 @@ mod render_tests {
             "{text}"
         );
         assert!(!text.contains("- CustomResourceDefinition"), "{text}");
+    }
+
+    /// The cluster-level group has no version, so its Markdown summary
+    /// shows none.
+    #[test]
+    fn markdown_cluster_level_summary_has_no_version() {
+        let change = PackageChangeDiff {
+            key: CLUSTER_LEVEL_KEY.to_string(),
+            old_version: None,
+            new_version: None,
+            resource_diffs: Vec::new(),
+            dep_affected_resources: vec![ResourceId::new("", "Namespace", "", "app")],
+            added_resources: Vec::new(),
+            removed_resources: Vec::new(),
+            shared_kept: Vec::new(),
+        };
+        let mut out = String::new();
+        render_change_markdown(&mut out, &change);
+        assert!(
+            out.contains("<summary><code>_cluster</code> (1 tracking annotation only)</summary>"),
+            "{out}"
+        );
     }
 
     /// `kix diff` renders the same removal the same way in every format.

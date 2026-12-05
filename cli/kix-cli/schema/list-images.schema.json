@@ -4,7 +4,7 @@
       "description": "A single container image reference found in the cluster manifests.",
       "properties": {
         "image": {
-          "description": "Full image reference (for example, `\"quay.io/jetstack/cert-manager-controller:v1.21.2\"`).",
+          "description": "Full image reference (for example, `\"registry.example.com/shop/api:1.4.2\"`).",
           "type": "string"
         },
         "sources": {

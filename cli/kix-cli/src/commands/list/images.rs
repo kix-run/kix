@@ -11,7 +11,7 @@ use crate::commands::CommandContext;
 /// A single container image reference found in the cluster manifests.
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ImageEntry {
-    /// Full image reference (for example, `"quay.io/jetstack/cert-manager-controller:v1.21.2"`).
+    /// Full image reference (for example, `"registry.example.com/shop/api:1.4.2"`).
     image: String,
     /// Workload containers that reference this image.
     sources: Vec<ImageSource>,

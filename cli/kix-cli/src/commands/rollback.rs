@@ -747,7 +747,7 @@ fn same_cluster(record: &str, build_cluster: &str, cluster: &str) -> Result<()> 
         return Ok(());
     }
     Err(miette!(
-        "activation '{record}' is a build of Kix cluster '{build_cluster}', not '{cluster}'. Nothing was applied."
+        "deploy record '{record}' is a build of Kix cluster '{build_cluster}', not '{cluster}'. Nothing was applied."
     ))
 }
 

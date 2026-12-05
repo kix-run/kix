@@ -785,7 +785,7 @@ mod listing_tests {
         records.get("c-old").await.unwrap();
         let err = records.retire(&read).await.unwrap_err().to_string();
         assert!(
-            err.starts_with("failed to delete activation 'c-old': "),
+            err.starts_with("failed to delete deploy record 'c-old': "),
             "{err}"
         );
         assert_eq!(
