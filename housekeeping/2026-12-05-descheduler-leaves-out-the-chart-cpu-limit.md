@@ -1,4 +1,4 @@
-# 2026-12-05 · `kix/packages/experimental/descheduler` · The descheduler package copies the memory limit of upstream's chart and leaves out its CPU limit, so `reliability.boundedResources` warns.
+# 2026-12-05 · `kix/packages/experimental/descheduler` · The descheduler package copies the memory limit of upstream's chart and leaves out its CPU limit, so `reliability.hasCpuLimit` warns.
 
 The chart of descheduler v0.37.0 sets `limits: cpu: 500m, memory: 256Mi`
 (`charts/descheduler/values.yaml`). Upstream's plain Deployment

@@ -485,7 +485,7 @@ name from `kix check -v`:
 ```nix
 accept = [
   {
-    rule = "reliability.hasProbes";
+    rule = "reliability.hasLivenessProbe";
     container = "exporter";
     reason = "exporter 0.9 serves /metrics only and has no health endpoint.";
   }
@@ -514,7 +514,7 @@ or `kix.helmChart` (`docs/src/content/docs/reference/helm-and-imports.mdx`,
   entries trigger `scorecard.unusedAcceptance`.
 - **Write entries for default cluster settings.** Cluster settings such as
   `cluster.defaultLimits.cpu = "none"` can suppress findings from
-  `reliability.boundedResources`. Leave `accept` unconditional for those rules:
+  `reliability.hasCpuLimit`. Leave `accept` unconditional for those rules:
   cluster builds skip `scorecard.unusedAcceptance` when a rule sets
   `dependsOnClusterSettings = true`. Verification step 3 evaluates every
   package under default settings and fails on any unused entry, naming the
@@ -536,13 +536,14 @@ or `kix.helmChart` (`docs/src/content/docs/reference/helm-and-imports.mdx`,
   `podSecurity.*` checks, and `library.*` warnings.
 - `accept` is omitted from rendered manifests and does not change resource
   identity hashes.
-- **Do not let an entry hide extra findings.** One `accept` entry for
-  `reliability.boundedResources` covers every missing resource setting on that
-  container, so accept a missing CPU limit only when the package sets a memory
-  limit by default. Likewise, one entry for `reliability.hasProbes` covers both
-  probes on that container. An entry for a `package`-level rule covers every
-  finding from that rule in the instance, so guard it with a condition that
-  holds only when no other finding from that rule is present
+- **Accept only the rules that report a finding.** Each built-in rule checks a
+  single container field, so a container with neither probe needs one entry for
+  `reliability.hasLivenessProbe` and one for `reliability.hasReadinessProbe`,
+  each with its `reason`. Verification step 3 fails on any entry whose rule
+  reports no finding. Never accept `reliability.hasMemoryLimit`, so missing
+  memory limits stay visible to cluster operators. An entry for a `package`-level
+  rule covers every finding from that rule in the instance, so guard it with a
+  condition that holds only when no other finding from that rule is present
   (`cilium:426-444`).
 
 To inspect findings across packages, query `findings level name` or
@@ -976,7 +977,16 @@ prints `check-bump: PASS` and the upgrade deploy below has run.
   works, and what an operator does to go back.
 - Add a change record. Its text tells the user what changes for them and
   what to do. Choose the kind from what a user who upgrades gets, and name
-  the other kind you considered in the pull request.
+  the other kind you considered in the pull request. If the old version
+  cannot read data the new version writes, list the steps in order: what to
+  check before upgrading, what to back up, what cannot be undone, and how
+  to go back. Include only steps you ran yourself or steps upstream
+  documents for the version users are upgrading from. Refer to resources
+  (such as Deployments or pods) so the steps work for any instance name.
+  Cover every upstream breaking change that requires users to act or
+  changes where their data goes. For updates not reported as routine, the
+  bump workflow runs a second agent to check and correct records against
+  upstream (`.github/bump/review.md`).
 
 ### Files outside the package
 
@@ -999,7 +1009,9 @@ Use the package's test cluster (file list, item 3) and the kind deploy in
    pod status alone.
 2. Write state that exercises what the package stores or manages: data in a
    volume, objects it reconciles, records it keeps. A package with
-   dependents in the repository has one in the test cluster.
+   dependents in the repository has one in the test cluster. If the upgrade
+   crosses a major version or migrates data, create each kind of data or
+   resource the new version migrates and use the features upstream changed.
 3. Deploy the new version with the same command and no extra flag. The plan
    names the old and the new version.
 4. Check what the software itself reports. A deploy can return before an

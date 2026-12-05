@@ -65,7 +65,7 @@ Open `tutorials/19-scorecards/scorecard.nix`. At the top of the file, `enable`, 
 Here is what each field controls:
 
 - **`enable = true`**: Turns on scorecard evaluation during `kix check` and `kix build`.
-- **`levels."reliability.hasProbes" = "error"`**: Sets `reliability.hasProbes` from `"warning"` to `"error"` across the cluster, failing the build if a workload lacks probes.
+- **`levels."reliability.hasLivenessProbe" = "error"`**: Sets `reliability.hasLivenessProbe` from `"warning"` to `"error"` across the cluster, failing the build if a workload container lacks a liveness probe.
 - **`rules = { reliability = kix.rules.reliability; ... }`**: Selects Kix's built-in `reliability` rule category (`kix.rules.reliability`, alongside `kix.rules.security`, `kix.rules.governance`, and `kix.rules.architecture`) and adds custom rules for this cluster.
 - **`maxDefaultLevel`** (optional, defaults to `"warning"`): Caps the built-in level of every rule at `"info"`, `"warning"`, or `"error"`. Because the default is `"warning"`, findings from rules with `severity = "error"` are reported as warnings unless the cluster sets `maxDefaultLevel = "error"`. Explicit levels in `levels` and `exceptions` are not capped.
 

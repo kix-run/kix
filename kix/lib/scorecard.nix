@@ -701,7 +701,7 @@ rec {
       ruleDefaults ? { },
     }:
     let
-      example = "accept = [ { rule = \"reliability.hasProbes\"; reason = \"...\"; } ];";
+      example = "accept = [ { rule = \"reliability.hasLivenessProbe\"; reason = \"...\"; } ];";
       quoted = names: lib.concatMapStringsSep ", " (n: "`${n}`") names;
 
       definitionIn =
@@ -738,19 +738,24 @@ rec {
           scope = definition.level or null;
         in
         if entry == null && definition == null then
-          failWith {
-            message = "${subject}: `accept` names unknown scorecard rule `${name}`. Kix stopped evaluation.";
-            fix =
-              (
-                if renamedTo != null then
-                  "Replace `${name}` with `${renamedTo}`. "
-                else if near != null then
-                  "Did you mean `${near}`? "
-                else
-                  ""
-              )
-              + "Use a rule name from `kix check` or the \"Scorecard and rules\" reference page.";
-          }
+          failWith (
+            {
+              message = "${subject}: `accept` names unknown scorecard rule `${name}`. Kix stopped evaluation.";
+              fix =
+                (
+                  if registry.isSplit name then
+                    "${registry.renamedSentence name} Replace this entry with a separate `accept` entry for each new rule that reports a finding here, keeping `reason`. "
+                  else if renamedTo != null then
+                    "Replace `${name}` with `${renamedTo}`. "
+                  else if near != null then
+                    "Did you mean `${near}`? "
+                  else
+                    ""
+                )
+                + "Use a rule name from `kix check` or the \"Scorecard and rules\" reference page.";
+            }
+            // lib.optionalAttrs (registry.isSplit name) { id = "K1272"; }
+          )
         else if entry != null && entry.class == "guard" then
           failWith {
             message = "${subject}: `accept` cannot suppress `${name}`. Validation and Pod Security checks report objects that would be rejected by Kubernetes, would do nothing, or break a rule Kix depends on, and no package or setting can waive one, so Kix stopped evaluation.";
@@ -804,7 +809,7 @@ rec {
         else if !builtins.isString rule then
           failWith {
             message = "${subject}: an `accept` entry is missing a string `rule` name. Kix stopped evaluation.";
-            fix = "Set `rule = \"<name>\";` to the scorecard rule name from `kix check`, such as `reliability.hasProbes`.";
+            fix = "Set `rule = \"<name>\";` to the scorecard rule name from `kix check`, such as `reliability.hasLivenessProbe`.";
           }
         else if !builtins.isString reason || builtins.match "[[:space:]]*" reason != null then
           builtins.seq (checkRule rule) (failWith {
@@ -1094,12 +1099,37 @@ rec {
       quoted = lib.concatMapStringsSep ", " (n: "`${n}`");
       nix = lib.strings.escapeNixString;
 
+      # A name that several rules replaced gets its own record, with the id
+      # of that change. `place` names the option, or the entry of
+      # `scorecard.exceptions`, that holds `names`.
       unknown =
-        option: names:
+        option: place: names:
+        let
+          split = builtins.filter registry.isSplit names;
+        in
+        unknownNames option place (lib.subtractLists split names)
+        ++ lib.optional (split != [ ]) {
+          id = "K1272";
+          clusterOption = "scorecard.${option}";
+          message = "In ${place}, ${quoted split} ${
+            if builtins.length split == 1 then "was" else "were"
+          } split into separate rules. Kix stopped the build.";
+          fix =
+            lib.concatMapStrings (n: "${registry.renamedSentence n} ") split
+            + (
+              if option == "levels" then
+                "Replace each old rule in scorecard.levels with the new rules, using the same setting."
+              else
+                "Replace each old rule in scorecard.exceptions with entries for the new rules you want to match."
+            );
+        };
+
+      unknownNames =
+        option: place: names:
         lib.optional (names != [ ]) {
           id = "K7580";
           clusterOption = "scorecard.${option}";
-          message = "In scorecard.${option}, ${quoted names} ${
+          message = "In ${place}, ${quoted names} ${
             if builtins.length names == 1 then "matches" else "match"
           } no rule in scorecard.rules or kix.rules, no library warning, and no warning declared by a package in this cluster. Kix stopped the build.";
           fix =
@@ -1127,7 +1157,7 @@ rec {
       isLevelPattern = n: isPattern n && builtins.any (matchPattern n) known;
 
       levelProblems =
-        unknown "levels" (
+        unknown "levels" "scorecard.levels" (
           builtins.filter (n: !(isKnown n) && !(isGuard n) && !(isLevelPattern n)) levelNames
         )
         ++ guarded "levels" (builtins.filter isGuard levelNames)
@@ -1195,7 +1225,7 @@ rec {
           if builtins.any (matchPattern e.rule) guardNames then
             guarded "exceptions" [ e.rule ]
           else
-            unknown "exceptions" [ e.rule ]
+            unknown "exceptions" here [ e.rule ]
         else if level == "off" then
           [
             (problem "sets `level = \"off\"`, which is not allowed in scorecard.exceptions." "Use `accept = true` so `kix check` still counts the suppressed findings (and lists them under `-v`): `${
@@ -1255,6 +1285,33 @@ rec {
       nix = lib.strings.escapeNixString;
       quoted = lib.concatMapStringsSep ", " (n: "`${n}`");
       present = builtins.filter (e: e != null);
+
+      # Give the setting of each earlier rule name in `rules` to the names
+      # that replaced it, so the rewritten settings name current rules. A
+      # setting that names a current rule itself wins.
+      currentNames =
+        rules:
+        let
+          old = builtins.filter (n: registry.newNames n != [ ]) (builtins.attrNames rules);
+        in
+        builtins.foldl' (acc: name: acc // lib.genAttrs (registry.newNames name) (_: rules.${name})) { } old
+        // removeAttrs rules old;
+      renamedIn = rules: builtins.filter (n: registry.newNames n != [ ]) (builtins.attrNames rules);
+      oldNames = lib.unique (
+        renamedIn (section "byRule")
+        ++
+          builtins.concatMap
+            (
+              name:
+              builtins.concatMap (rules: lib.optionals (builtins.isAttrs rules) (renamedIn rules)) (
+                builtins.attrValues (section name)
+              )
+            )
+            [
+              "byNamespace"
+              "byOwner"
+            ]
+      );
       capBefore = if validLevel oldCap then oldCap else "warning";
       aboveCap = level: levelRank.${level} > levelRank.${capBefore};
 
@@ -1334,9 +1391,9 @@ rec {
             }
           else
             null
-        ) (if builtins.isAttrs rules then rules else { });
+        ) (if builtins.isAttrs rules then currentNames rules else { });
 
-      levelEntries = present (lib.mapAttrsToList ofRule (section "byRule"));
+      levelEntries = present (lib.mapAttrsToList ofRule (currentNames (section "byRule")));
       ofSection =
         target: name: present (lib.concatLists (lib.mapAttrsToList (ofTarget target) (section name)));
       namespaceEntries = ofSection "namespace" "byNamespace";
@@ -1419,8 +1476,13 @@ rec {
       nowConflict = map (p: "${p.a.what} and ${p.b.what}") (builtins.filter (p: !(exactWins p)) clashes);
 
       notes =
-        lib.optional (builtins.any (e: e.reason) entries)
-          "Replace each \"...\" with your reason (required whenever you turn a rule off or lower its level)."
+        lib.optional (oldNames != [ ]) (
+          lib.concatMapStringsSep " " registry.renamedSentence oldNames
+          + " The settings above use the new names."
+        )
+        ++
+          lib.optional (builtins.any (e: e.reason) entries)
+            "Replace each \"...\" with your reason (required whenever you turn a rule off or lower its level)."
         ++
           lib.optional (raised != [ ])
             "Previously, scorecard.maxSeverity (\"${capBefore}\"${

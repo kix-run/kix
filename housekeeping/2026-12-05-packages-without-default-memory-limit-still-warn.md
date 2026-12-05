@@ -1,4 +1,4 @@
-# 2026-12-05 · `kix/packages/experimental` · Six packages leave out a default limit on purpose, and `reliability.boundedResources` still warns for each.
+# 2026-12-05 · `kix/packages/experimental` · Six packages leave out a default limit on purpose, and `reliability.hasMemoryLimit` or `reliability.hasCpuLimit` still warns for each.
 
 ingress-nginx, metrics-server, traefik, and velero's node-agent set no
 default memory limit, and each says why in a comment or an option

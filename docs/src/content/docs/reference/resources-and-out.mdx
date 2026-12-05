@@ -93,7 +93,7 @@ controller = scope.mkDeployment {
   name = "controller";
   accept = [
     {
-      rule = "reliability.hasProbes";
+      rule = "reliability.hasLivenessProbe";
       container = "exporter";
       reason = "exporter 0.9 serves /metrics only and has no health endpoint.";
     }
@@ -104,7 +104,7 @@ controller = scope.mkDeployment {
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `rule` | string | yes | Scorecard rule name printed by `kix check`, such as `reliability.hasProbes`. |
+| `rule` | string | yes | Scorecard rule name printed by `kix check`, such as `reliability.hasLivenessProbe`. |
 | `container` | string | no | Container name to match. When omitted, the entry covers all containers in the resource, including containers added in later versions. |
 | `reason` | string | yes | Non-empty explanation of why the finding cannot be fixed. For an upstream package, state the upstream behavior and version. |
 
@@ -112,7 +112,7 @@ controller = scope.mkDeployment {
 - `accept` is omitted from the rendered manifest and does not change the resource's identity hash.
 - Evaluation fails if an entry omits `reason` (or sets a whitespace-only `reason`), repeats the same `rule` and `container` on one resource, or names an unknown or disallowed rule (see [Rules a package can accept](/docs/reference/scorecard-and-rules/#rules-a-package-can-accept)).
 - If an entry matches no finding, Kix reports `scorecard.unusedAcceptance`. When a finding depends on package `config`, guard the `accept` entry with the same condition (for example, `lib.optionals`).
-- For rules whose findings depend on cluster settings (such as `reliability.boundedResources` when `cluster.defaultLimits.cpu = "none"`), write `accept` for the default cluster settings. Kix skips `scorecard.unusedAcceptance` when cluster settings remove those findings (see [Unused acceptances](/docs/reference/scorecard-and-rules/#unused-acceptances)).
+- For rules whose findings depend on cluster settings (such as `reliability.hasCpuLimit` when `cluster.defaultLimits.cpu = "none"`), write `accept` for the default cluster settings. Kix skips `scorecard.unusedAcceptance` when cluster settings remove those findings (see [Unused acceptances](/docs/reference/scorecard-and-rules/#unused-acceptances)).
 - For a `package`-level rule (such as `architecture.consistentPortNames`), place the `accept` entry on any resource in the package to cover all findings from that rule in the instance.
 - A `scorecard.exceptions` entry that sets `level` overrides `accept`, and a cluster can ignore `accept` for a rule across the cluster with `scorecard.levels."<rule>".honorPackageAcceptances = false` (see [Cluster settings on accepted findings](/docs/reference/scorecard-and-rules/#cluster-settings-on-accepted-findings)).
 

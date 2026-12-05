@@ -18,7 +18,7 @@ Use the rule's full `<category>.<rule>` name, set `level = "off"`, and include
 a `reason`:
 
 ```nix title="cluster.nix"
-scorecard.levels."reliability.hasProbes" = {
+scorecard.levels."reliability.hasLivenessProbe" = {
   level = "off";
   reason = "Probes are checked by the admission controller.";
 };
@@ -34,7 +34,7 @@ in only part of the cluster, accept them in `scorecard.exceptions`:
 ```nix title="cluster.nix"
 scorecard.exceptions = [
   {
-    rule = "reliability.hasProbes";
+    rule = "reliability.hasLivenessProbe";
     namespace = "kube-system";
     accept = true;
     reason = "System components come from upstream charts.";

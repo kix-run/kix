@@ -79,12 +79,22 @@ in
     name = "${name}-io-engine";
     accept = [
       {
-        rule = "reliability.hasProbes";
+        rule = "reliability.hasLivenessProbe";
         container = "io-engine";
         reason = "io-engine 2.12.2 does not implement the gRPC health service and exposes no other health endpoint.";
       }
       {
-        rule = "reliability.hasProbes";
+        rule = "reliability.hasReadinessProbe";
+        container = "io-engine";
+        reason = "io-engine 2.12.2 does not implement the gRPC health service and exposes no other health endpoint.";
+      }
+      {
+        rule = "reliability.hasLivenessProbe";
+        container = "metrics-exporter-io-engine";
+        reason = "The Mayastor 2.12.2 io-engine metrics exporter serves /metrics only and has no health endpoint.";
+      }
+      {
+        rule = "reliability.hasReadinessProbe";
         container = "metrics-exporter-io-engine";
         reason = "The Mayastor 2.12.2 io-engine metrics exporter serves /metrics only and has no health endpoint.";
       }
@@ -274,9 +284,14 @@ in
     name = "${name}-csi-node";
     accept = [
       {
-        rule = "reliability.hasProbes";
+        rule = "reliability.hasLivenessProbe";
         container = "csi-node";
-        reason = "Mayastor 2.12.2 csi-node exposes only its CSI socket and gRPC without the gRPC health service, and upstream's Helm chart includes no livenessprobe sidecar.";
+        reason = "Mayastor 2.12.2 csi-node lacks the standard gRPC health service, Kubernetes cannot call its CSI socket Probe directly, and this package matches the Helm chart by running no livenessprobe sidecar to expose it over HTTP.";
+      }
+      {
+        rule = "reliability.hasReadinessProbe";
+        container = "csi-node";
+        reason = "Mayastor 2.12.2 csi-node lacks the standard gRPC health service, Kubernetes cannot call its CSI socket Probe directly, and this package matches the Helm chart by running no livenessprobe sidecar to expose it over HTTP.";
       }
     ];
     spec = {
@@ -431,7 +446,12 @@ in
     name = "${name}-agent-ha-node";
     accept = [
       {
-        rule = "reliability.hasProbes";
+        rule = "reliability.hasLivenessProbe";
+        container = "agent-ha-node";
+        reason = "agent-ha-node 2.12.2 serves gRPC only and does not implement the gRPC health service.";
+      }
+      {
+        rule = "reliability.hasReadinessProbe";
         container = "agent-ha-node";
         reason = "agent-ha-node 2.12.2 serves gRPC only and does not implement the gRPC health service.";
       }

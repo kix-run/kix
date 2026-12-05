@@ -365,7 +365,7 @@ in
       # readiness probe only.
       accept = [
         {
-          rule = "reliability.hasProbes";
+          rule = "reliability.hasReadinessProbe";
           container = "cert-manager-controller";
           reason = "The cert-manager v1.21.3 controller serves /livez on its health port and has no readiness endpoint.";
         }

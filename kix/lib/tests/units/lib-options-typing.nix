@@ -17,6 +17,12 @@
 
 let
   throws = v: !(builtins.tryEval (builtins.deepSeq v v)).success;
+  resourceRules = [
+    "reliability.hasCpuRequest"
+    "reliability.hasMemoryRequest"
+    "reliability.hasCpuLimit"
+    "reliability.hasMemoryLimit"
+  ];
   evalFails' = ms: throws ms;
 
   # The sentence every mergeArgs refusal ends with.
@@ -295,13 +301,15 @@ in
           };
         }
       ];
-      findings = builtins.filter (f: lib.hasSuffix "boundedResources" (f.rule or "")) (
+      findings = builtins.filter (f: builtins.elem (f.rule or "") resourceRules) (
         (cluster.scorecardReport or { findings = [ ]; }).findings
       );
-      message = (builtins.head findings).message;
     in
-    (builtins.length findings == 1 && lib.hasInfix "missing resource settings: limits.cpu." message)
-    || throw "boundedResources findings: ${builtins.toJSON findings}";
+    (
+      map (f: f.rule) findings == [ "reliability.hasCpuLimit" ]
+      && (builtins.head findings).message == "container 'web' has no CPU limit. Set resources.limits.cpu."
+    )
+    || throw "resource findings: ${builtins.toJSON findings}";
 
   # A `cluster.defaultLimits` field set to "none" drops that default limit,
   # keeps the other limit and both requests, and keeps a limit the instance
@@ -406,14 +414,14 @@ in
     ])
   );
 
-  # The boundedResources rule accepts a missing limit that the cluster turned
-  # off, and still reports the other one.
+  # The limit rules report no missing limit that the cluster turned off, and
+  # still report the other one.
   lib-options-typing-default-limits-scorecard =
     let
       messagesUnder =
         cluster: config:
         map (f: f.message) (
-          builtins.filter (f: lib.hasSuffix "boundedResources" (f.rule or "")) (
+          builtins.filter (f: builtins.elem (f.rule or "") resourceRules) (
             (mkCluster [
               {
                 inherit cluster;
@@ -429,8 +437,8 @@ in
             ]).scorecardReport.findings
           )
         );
-      missing = what: advice: "container 'web' is missing resource settings: ${what}. ${advice}";
-      memoryWarning = " Without a memory limit, a workload can exhaust the node's memory.";
+      cpuLimit = "container 'web' has no CPU limit. Set resources.limits.cpu.";
+      memoryLimit = "container 'web' has no memory limit, so it can exhaust the node's memory. Set resources.limits.memory.";
       cases = {
         cpuOff = {
           got = messagesUnder { defaultLimits.cpu = "none"; } { };
@@ -438,9 +446,7 @@ in
         };
         cpuOffNoMemory = {
           got = messagesUnder { defaultLimits.cpu = "none"; } { resources.limits.memory = null; };
-          want = [
-            (missing "limits.memory" "Set CPU and memory requests and a memory limit." + memoryWarning)
-          ];
+          want = [ memoryLimit ];
         };
         memoryOff = {
           got = messagesUnder { defaultLimits.memory = "none"; } { };
@@ -448,7 +454,7 @@ in
         };
         memoryOffNoCpu = {
           got = messagesUnder { defaultLimits.memory = "none"; } { resources.limits.cpu = null; };
-          want = [ (missing "limits.cpu" "Set CPU and memory requests and a CPU limit.") ];
+          want = [ cpuLimit ];
         };
         bothOffNoRequest = {
           got =
@@ -462,7 +468,7 @@ in
               {
                 resources.requests.cpu = null;
               };
-          want = [ (missing "requests.cpu" "Set CPU and memory requests.") ];
+          want = [ "container 'web' has no CPU request. Set resources.requests.cpu." ];
         };
         bothOn = {
           got = messagesUnder { } {
@@ -472,13 +478,14 @@ in
             };
           };
           want = [
-            (missing "limits.cpu, limits.memory" "Set CPU and memory requests and limits." + memoryWarning)
+            cpuLimit
+            memoryLimit
           ];
         };
       };
-      wrong = lib.filterAttrs (_: c: c.got != c.want) cases;
+      wrong = lib.filterAttrs (_: c: lib.sort lib.lessThan c.got != c.want) cases;
     in
-    wrong == { } || throw "boundedResources under default limits: ${builtins.toJSON wrong}";
+    wrong == { } || throw "resource findings under default limits: ${builtins.toJSON wrong}";
 
   lib-options-typing-env-type =
     let
