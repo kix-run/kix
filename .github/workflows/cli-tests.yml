@@ -139,9 +139,9 @@ jobs:
   # how kix runs Nix or Helm without a Nix install. Only `publish` makes a
   # release public, and only for a push to main.
   version:
-    # A Linux VM on the Mac Studio. It boots in seconds and has python3 but
-    # no Rust, so the version comes from cli/Cargo.toml directly.
-    runs-on: kix-linux-nonix
+    # GitHub's hosted image has python3 but no Rust, so the version comes
+    # from cli/Cargo.toml directly.
+    runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
       release: ${{ steps.version.outputs.release }}
