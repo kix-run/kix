@@ -1231,7 +1231,7 @@ rec {
         "byOwner"
         "byNamespace"
       ];
-      rewritten = lib.concatStringsSep "\n" (
+      rewritten = lib.concatMapStringsSep "\n" (line: "  ${line}") (
         map (e: e.line) levelEntries
         ++ lib.optionals (exceptionEntries != [ ]) (
           [ "scorecard.exceptions = [" ] ++ map (e: e.line) exceptionEntries ++ [ "];" ]
@@ -1262,15 +1262,15 @@ rec {
             "Remove scorecard.ruleOverrides and write:\n${rewritten}"
         )
         + "\n"
-        + lib.concatStringsSep " " notes;
+        + lib.concatStringsSep "\n" notes;
     }
     ++ lib.optional (oldCap != null) {
       inherit id;
       clusterOption = "scorecard.maxSeverity";
       message = "scorecard.maxSeverity was replaced by scorecard.maxDefaultLevel. Kix stopped the build.";
-      fix = "Remove scorecard.maxSeverity and write:\nscorecard.maxDefaultLevel = ${
+      fix = "Remove scorecard.maxSeverity and write:\n  scorecard.maxDefaultLevel = ${
         if builtins.isString oldCap then "\"${oldCap}\"" else "\"<level>\""
-      };\nThe new option caps only the built-in level of each rule and library warning. A level written in scorecard.levels or scorecard.exceptions is used as written. The entry for [${id}] in CHANGELOG.md lists every form.";
+      };\nThe new option caps only the built-in level of each rule and library warning. A level written in scorecard.levels or scorecard.exceptions is used as written.\nThe entry for [${id}] in CHANGELOG.md lists every form.";
     };
 
   # Build the report written to `kix-scorecard.json`. `findings` and the

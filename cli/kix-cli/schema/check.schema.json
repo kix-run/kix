@@ -4,7 +4,7 @@
       "description": "One row of `kix check`.",
       "properties": {
         "accepted": {
-          "description": "On the scorecard row, the findings that a package's `accept` entry\nor a `meta.unsafe` grant covers. They are not in `findings`. Each has\nthe fields of a finding and `accepted`, with `by` (`package` or\n`grant`) and `reason`. Its `severity` is the level it would have\nwithout the acceptance.",
+          "description": "On the scorecard row, the findings that a package's `accept` entry,\na `meta.unsafe` grant, or an accepting entry of the cluster's\n`scorecard.exceptions` covers. They are not in `findings`. Each has\nthe fields of a finding and `accepted`, with `by` (`package`,\n`grant`, or `cluster`) and `reason`. Its `severity` is the level it\nwould have without the acceptance.",
           "items": true,
           "type": "array"
         },
@@ -13,7 +13,7 @@
           "type": "string"
         },
         "findings": {
-          "description": "The scorecard's findings on the scorecard row, and the SOPS file\nchecks' findings on the sops row. A scorecard finding has `rule`,\n`severity`, `message`, and where it applies: `namespace`, `instance`,\n`kind`, `resource`, and `container`, each null when the finding\nnames none. A finding that a package accepts or a `meta.unsafe`\ngrant covers is in `accepted` and not here. On the eval row, the\nKix library's errors when the evaluation failed, which its details\nalready show as text, or its warnings when it passed. Errors and\nwarnings have the same fields, and a warning also has `severity`.\nEach has `message`, and may have `id`, `rule`, `instance`, `package`,\n`object`, and `fix`. `rule` is the name of the finding, such as\n`library.noDnsInstance`. `object` is the Kubernetes object it is about,\nwith `kind`, `name`, and an optional `namespace`. It names what to\nchange in one of three fields: `option` is a path in the instance's\n`config`, `dependency` is the name of one of the instance's `deps`,\nand `clusterOption` is a path in the cluster definition.",
+          "description": "The scorecard's findings on the scorecard row, and the SOPS file\nchecks' findings on the sops row. A scorecard finding has `rule`,\n`severity`, `defaultSeverity` (the rule's built-in level), `message`,\nand where it applies: `namespace`, `instance`, `kind`, `resource`,\nand `container`, each null when the finding names none. A library\nwarning that the cluster's settings lowered to `info` is listed here\ntoo. A finding that a package or the cluster accepts, or that a\n`meta.unsafe` grant covers, is in `accepted` and not here. On the eval row, the\nKix library's errors when the evaluation failed, which its details\nalready show as text, or its warnings when it passed. Errors and\nwarnings have the same fields, and a warning also has `severity`.\nEach has `message`, and may have `id`, `rule`, `instance`, `package`,\n`object`, and `fix`. `rule` is the name of the finding, such as\n`library.noDnsInstance`. `object` is the Kubernetes object it is about,\nwith `kind`, `name`, and an optional `namespace`. It names what to\nchange in one of three fields: `option` is a path in the instance's\n`config`, `dependency` is the name of one of the instance's `deps`,\nand `clusterOption` is a path in the cluster definition.",
           "items": true,
           "type": "array"
         },
@@ -31,7 +31,7 @@
           "type": "string"
         },
         "rules_off": {
-          "description": "On the scorecard row, the rules the cluster definition turned off.",
+          "description": "On the scorecard row, the rules and library warnings that the\ncluster's `scorecard.levels` turns off.",
           "items": {
             "$ref": "#/$defs/RuleOff"
           },
@@ -70,17 +70,17 @@
       "type": "object"
     },
     "RuleOff": {
-      "description": "A scorecard rule that the cluster definition turned off.",
+      "description": "A scorecard rule or library warning that the cluster definition turned\noff.",
       "properties": {
         "reason": {
-          "description": "Why the cluster turned it off, when the setting gives a reason.",
+          "description": "The reason the cluster's setting gives. Absent in a report from a\nKix library whose setting took none.",
           "type": [
             "string",
             "null"
           ]
         },
         "rule": {
-          "description": "The rule's name, such as `governance.hasOwner`.",
+          "description": "Its name, such as `governance.hasOwner` or `library.noDnsInstance`.",
           "type": "string"
         }
       },
@@ -93,7 +93,7 @@
       "description": "The counts of the scorecard row. `errors`, `warnings`, and `info` count\nthe row's `findings`, and `accepted` counts its `accepted` list.",
       "properties": {
         "accepted": {
-          "description": "Findings that a package's `accept` entry or a `meta.unsafe` grant\ncovers.",
+          "description": "Findings that a package's `accept` entry, a `meta.unsafe` grant, or\nthe cluster's `scorecard.exceptions` covers.",
           "format": "uint",
           "minimum": 0,
           "type": "integer"
