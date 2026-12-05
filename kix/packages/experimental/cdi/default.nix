@@ -34,10 +34,15 @@
 #
 # A DataVolume's `storage` form takes the access and volume modes it omits
 # from the StorageClass's StorageProfile. CDI fills a StorageProfile only for
-# provisioners it recognises; for others, such as kind's
-# rancher.io/local-path, the DataVolume stays unbound with ErrClaimNotValid
-# unless it sets `storage.accessModes` or the StorageProfile's
-# `spec.claimPropertySets` is set.
+# provisioners it recognises, which include kind's rancher.io/local-path. For
+# others, the DataVolume stays unbound with ErrClaimNotValid unless it sets
+# `storage.accessModes` or the StorageProfile's `spec.claimPropertySets` is
+# set.
+#
+# An import with `pullMethod = "node"` mounts the registry image into the
+# importer pod as an image volume, so the cluster must serve image volumes
+# (on by default from Kubernetes 1.35). Imports with `pullMethod = "pod"`
+# do not need them.
 #
 # Network policy: with an enforcer, the API server reaches cdi-apiserver (an
 # aggregated API and the admission webhooks) and the operands reach DNS and
@@ -70,7 +75,8 @@
 # DataVolumes and their claims stay as they are. Upstream documents no
 # limit on skipping minor releases, and its upgrade lane moves through
 # v1.35.0, v1.37.0, v1.40.0, and v1.49.0 to the release, skipping many. A
-# deploy from v1.62.0 to v1.66.1 succeeded on kind. The CDI resource keeps phase
+# deploy from v1.66.1 to v1.67.0 succeeded on kind and kept existing
+# DataVolumes and their data. The CDI resource keeps phase
 # Deployed from the old release until the new cdi-operator starts the
 # upgrade, so the deploy can finish before the operands move. Read
 # `status.observedVersion` to see when they have. cdi-operator refuses to
@@ -132,7 +138,7 @@ let
   # The upstream release: meta.version, the default image.tag, and the tag
   # in crds/sources.txt and rbac/sources.txt (kix-lib test
   # kubevirt-cdi-sources-match-release).
-  release = "v1.66.1";
+  release = "v1.67.0";
 
   name = scope.instanceName;
   ns = scope.namespaceName;
@@ -145,30 +151,30 @@ let
   # upstream's bundle sets it.
   operands = {
     cdi-apiserver = {
-      digest = "sha256:98b71040e0e8de9397b57b4998641d4d3ea248fc300253b23085838990c4d241";
+      digest = "sha256:0f9c2a22bbcc3695b30d9d03db0fa4453a401998fe834f779e87a1419fa1dcef";
       env = [ "APISERVER_IMAGE" ];
     };
     cdi-cloner = {
-      digest = "sha256:febbe8b265bb6fcf7ab743b780069fbae4a0531119933026de59545ad1bfc7a3";
+      digest = "sha256:9ead98936dcc5c63dccb8715bedd4fdcbe20f5b49c389dbeffc4777446713724";
       env = [ "CLONER_IMAGE" ];
     };
     cdi-controller = {
-      digest = "sha256:0cbf467d04febc5d63b7682524e87be7d775b488cb8b5963706d2ebc3465a72f";
+      digest = "sha256:24f52839a0eac48162dac2eda0d217f0cd2e6a23217cab400eb3e29f25c6c4f1";
       env = [ "CONTROLLER_IMAGE" ];
     };
     cdi-importer = {
-      digest = "sha256:e22b63872cd04da43c62ad8ebb73cac46958b6e759fcc347752ec2ace1df75f4";
+      digest = "sha256:9d49a41d918702dc43b407d48a8f4b9ee3c1c1f7c26912b8985c44e6685df162";
       env = [
         "IMPORTER_IMAGE"
         "OVIRT_POPULATOR_IMAGE"
       ];
     };
     cdi-uploadproxy = {
-      digest = "sha256:f2493c0b33140167135110561ff415b8344f33dd53e20b9c8fbdb288e43326c9";
+      digest = "sha256:52083d07b06c06d4bbf9560092ddbd957bea9d59d826f54d10d63492b2716bb3";
       env = [ "UPLOAD_PROXY_IMAGE" ];
     };
     cdi-uploadserver = {
-      digest = "sha256:d3a6b735efcc914a0c9679fa8f64ab3dda764f7997d53bcafa6e2944f123420a";
+      digest = "sha256:a135ca51c919583233615e7b602d1ad377215719508c1e24fadd3e9859ddaed6";
       env = [ "UPLOAD_SERVER_IMAGE" ];
     };
   };
@@ -177,7 +183,7 @@ let
   # (pkg/operator/resources/namespaced, pkg/controller/import-controller.go,
   # upload-controller.go, and clone-controller.go at the release).
   # cdi-operator labels each operand pod with `cdi.kubevirt.io=<deployment
-  # name>`, read from a running v1.66.1 install.
+  # name>`, read from a running v1.67.0 install.
   operandSelectors = {
     importer = {
       app = "containerized-data-importer";
@@ -218,8 +224,8 @@ in
     # RBAC v1, and the CDI CRD, whose schema has no CEL validation, so
     # nothing is refused. Move `supported` with `release`.
     k8s.supported = {
-      minVersion = "1.35";
-      maxVersion = "1.36";
+      minVersion = "1.36";
+      maxVersion = "1.37";
       source = "CDI's end-to-end test lanes";
     };
   };
@@ -245,7 +251,7 @@ in
     image = kix.options.image {
       repository = "quay.io/kubevirt/cdi-operator";
       tag = release;
-      digest = "sha256:470b2997b87c152b2573cdb4a3feb2a7925f60602e16c052de94e8d765b97357";
+      digest = "sha256:9341a4f3651429063b1206821bc94f86335f424a7fa228c26d2f59d0b1245f94";
       description = "Image of cdi-operator. Its major.minor must match the vendored CRD and roles. Each operand image defaults to this repository's registry and path with its own name (quay.io/kubevirt/<name>) and to this tag, and every operand uses this image's pullPolicy.";
     };
 
@@ -621,7 +627,6 @@ in
           ]
           ++ lib.optional (priorityClass != null) [ "priorityClass" ];
         } baseSpec config.extraSpec;
-        requires = [ self.deployment ];
       };
 
       crds = {

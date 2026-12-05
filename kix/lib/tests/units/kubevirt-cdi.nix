@@ -581,7 +581,7 @@ in
         older = refusedWith releaseMessage "kubevirt" { image.tag = "v1.4.1"; };
         newer = refusedWith releaseMessage "kubevirt" { image.tag = "v1.11.0"; };
         latest = refusedWith releaseMessage "kubevirt" { image.tag = "latest"; };
-        cdiMinor = refusedWith "is not a v1.66 release" "cdi" { image.tag = "v1.67.0"; };
+        cdiMinor = refusedWith "is not a v1.67 release" "cdi" { image.tag = "v1.68.0"; };
         operandPullPolicy = refusedWith "operandImages.cdi-importer.pullPolicy" "cdi" {
           operandImages.cdi-importer.pullPolicy = "Always";
         };
@@ -592,7 +592,7 @@ in
       builtins.length (builtins.attrNames kvOperands) == 12
       && lib.all pinned (builtins.attrValues (removeAttrs kvOperands templateVars))
       && lib.all (lib.hasInfix ":v0.3.0@sha256:") (map (n: kvOperands.${n}) templateVars)
-      && lib.all (lib.hasInfix ":v1.66.1@sha256:") (builtins.attrValues (imageVars cdiEnv))
+      && lib.all (lib.hasInfix ":v1.67.0@sha256:") (builtins.attrValues (imageVars cdiEnv))
       && builtins.length extraImages == 18
       && lib.all (lib.hasInfix "@sha256:") extraImages
       &&
