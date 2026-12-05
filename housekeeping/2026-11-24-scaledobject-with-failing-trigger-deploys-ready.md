@@ -1,3 +1,5 @@
 # 2026-11-24 · `kix/packages/experimental/keda` · A ScaledObject whose trigger fails on every poll deploys as ready.
 
 The keda package judges a ScaledObject by its `Ready` condition, and KEDA kept `Ready=True` on a ScaledObject whose trigger never read its source. On kind, a nats-jetstream trigger failed every poll with "no such host" while `kix deploy keda` reported `ScaledObject.keda.sh/worker@app> ready` and the HPA showed `<unknown>/5`. Only the KedaScalerErrors alert, after 15 minutes, would report it. KEDA records each trigger's failures under `status.health.<metric>` (`status: Failing`, `numberOfFailures`), keyed by a metric name the package does not know ahead, so a readiness rule on it is not a plain condition or path check.
+
+Confirmed on kind, 2026-12-05, with KEDA 2.21.1: I created the ScaledObject `worker` with its nats-jetstream trigger pointed at a host that does not exist. `Ready` read `True` (`ScaledObjectReady`) at once and for about 30 seconds, then `Unknown` with `PartialTriggerError`. So KEDA now reports the failure in `Ready`, but a readiness check that passes on the first `Ready=True` still passes before the first poll fails.
