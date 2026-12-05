@@ -1,6 +1,6 @@
 # 187: One cluster session per command
 
-**Status:** Accepted 2026-12-05. Answers to section 10 are recorded there. Phase 0 shipped (kix#490, 2026-12-05). Phases 1 onward are open.
+**Status:** Accepted 2026-12-05. Answers to section 10 are recorded there. Phase 0 shipped (kix#490, 2026-12-05); phases 1 to 6 remain open.
 **Related:** `housekeeping/reviews/2026-12-04.md` (theme 5), `cli/README.md` ("Transport", "Binding", "Deploy lock" sections), `178_deletion_has_a_lifecycle.md` (the prune guard reads)
 **Housekeeping it would close:** `discovery-runs-in-series-and-repeats`, `plan-discovers-the-api-several-times`, `discovery-settle-rewalks-every-group-serially`, `deploy-opens-many-connections-and-relists-records`, `soft-gc-connects-twice`, `soft-gc-reads-tenancy-three-times`, `connection-and-client-read-kubeconfig-apart`, `reqwest-clients-have-no-shared-constructor`, `release-text-files-download-uncompressed`, `operator-cannot-turn-off-compression`, `crd-discovery-lag-handled-in-three-places`, `deploy-discovery-fails-on-one-unavailable-apiservice`, `stall-warning-ties-with-discovery-settle`. The review also lists `kix-client-sends-no-user-agent`: commit 657d10c9a fixed it, and the entry is gone.
 
