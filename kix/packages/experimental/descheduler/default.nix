@@ -181,14 +181,18 @@ in
       description = "Flags appended after the package's own, which include `--v=3` (a later `--v` wins). `--dry-run` also turns leader election off in the binary. Flags the package sets from other options are refused.";
     };
 
-    # No CPU limit, as in upstream's own Deployment
-    # (kubernetes/deployment/deployment.yaml).
+    # The limits of upstream's chart at v0.37.0
+    # (charts/descheduler/values.yaml). Upstream's plain Deployment sets
+    # requests only.
     resources = kix.options.resources {
       requests = {
         cpu = "500m";
         memory = "256Mi";
       };
-      limits.memory = "256Mi";
+      limits = {
+        cpu = "500m";
+        memory = "256Mi";
+      };
     };
 
     metrics = kix.options.monitor;
