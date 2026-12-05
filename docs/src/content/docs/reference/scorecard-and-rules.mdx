@@ -378,7 +378,7 @@ Accepted findings record the `severity` they would have without the acceptance (
 | Unknown option field name | Module option validation error naming the unknown field |
 | Removed `scorecard.ruleOverrides` or `scorecard.maxSeverity` option | `[K1113]` printing the cluster's settings in the new syntax |
 
-When `scorecard.enable = false`, Kix runs no scorecard rules and leaves `library.*` warnings at their built-in level, while still validating `scorecard.levels`, `scorecard.exceptions`, and removed options. It then lists every [package warning](#package-warnings) as a warning, whatever level its package declares.
+When `scorecard.enable = false`, Kix runs no scorecard rules and reports `library.*` warnings and [package warnings](#package-warnings) as warnings (ignoring any level declared by the package or set in `scorecard`), while still validating `scorecard.levels`, `scorecard.exceptions`, and removed options.
 
 Setting `scorecard.maxDefaultLevel = "info"` also lowers `library.*` warnings to `info`, hiding them from `kix build`, `kix plan`, `kix diff`, and `kix deploy` while listing them in `kix check -v`.
 
@@ -482,7 +482,7 @@ Every built-in finding Kix reports has a `<group>.<name>` identifier, listed in 
 | --- | --- | --- |
 | `security.*`, `reliability.*`, `governance.*`, `architecture.*` | Built-in scorecard rules (listed above) | `policy` |
 | `library.*` | Warnings from the Kix library (listed below) | `policy` |
-| `package.<package name>.*` | [Warnings a package declares](#package-warnings) | `policy` |
+| `package.<package>.*` | [Warnings declared by packages](#package-warnings) | `policy` |
 | `scorecard.unusedAcceptance` | [`accept` entries that match no finding](#unused-acceptances) | `policy` |
 | `validation.*` | Cross-resource [validation checks](/docs/reference/validation-checks/) | `guard` |
 | `podSecurity.level` | Workloads that violate their namespace's Pod Security Standard | `guard` |
@@ -501,7 +501,7 @@ If `scorecard.levels` or `scorecard.exceptions` names an unknown rule, evaluatio
 ### How names are formed
 
 - Format each name as `<group>.<name>`, using `lowerCamelCase` letters and digits joined by a single dot.
-- A warning that a package declares is named `package.<package name>.<name>`, such as `package.spegel.multiNodeUnset`. See [Package warnings](#package-warnings).
+- Format [package-declared warnings](#package-warnings) as `package.<package>.<name>`, where `<package>` is the package's `meta.name` (lowercase letters, digits, and hyphens) and `<name>` is `lowerCamelCase`, such as `package.spegel.multiNodeUnset`.
 - Describe what was checked or found, leaving out the severity (`warn`, `error`), message, or fix.
 - Scorecard rules and `validation.*` checks state the requirement: `hasProbes`, `noHostNetwork`, `serviceAccountExists`, `singleAutoscaler`, `validLabelSelector`, `uniqueResources`.
 - `library.*` warnings state the condition Kix found: `noDnsInstance`, `availabilityCapped`. Names end in `Unverified` when Kix could not verify a cluster requirement, and in `Unset` when a cluster option is unset.
@@ -518,7 +518,7 @@ Every `library.*` warning has a built-in level of `warning` and allows the build
 - **`"error"`**: Evaluation fails with the warning's message.
 - **`accept = true` in `scorecard.exceptions`**: Moves matching warnings to `accepted`.
 
-A package's warning uses `library.packageWarning` unless the package declares a name for it (see [Package warnings](#package-warnings)) or sets a dedicated `library.*` name. Scope a `scorecard.exceptions` entry with `instance`, `namespace`, or `owner` to target the unnamed warnings of one package without affecting others (matching every warning with that rule name on the targeted instance).
+Package warnings use `library.packageWarning` unless the package declares a name in `meta.warnings` (see [Package warnings](#package-warnings)) or uses a `library.*` name. Scope a `scorecard.exceptions` entry with `instance`, `namespace`, or `owner` to target unnamed warnings on one instance, namespace, or owner without affecting others (matching all `library.packageWarning` warnings on that target).
 
 | Name | Raised when |
 | --- | --- |
@@ -557,14 +557,14 @@ A package's warning uses `library.packageWarning` unless the package declares a 
 
 ### Package warnings
 
-A package can [declare a name](/docs/reference/package-anatomy/#naming-a-warning) for each warning it returns. The full name is `package.<package name>.<name>`, where the package name is the package's `meta.name`. For a package in Kix's own set, that is its folder name, without `experimental/`. `kix check` prints the name before the message:
+A package can [declare a name](/docs/reference/package-anatomy/#naming-a-warning) for each warning it returns. Each warning's full name is `package.<package>.<name>`, where `<package>` is the package's `meta.name` (for built-in packages, the directory name without `experimental/`). Kix prints the full name before the message. For example:
 
 ```text
 Warnings from the Kix library, 1:
   package.rabbitmq-cluster.storageTooSmall: shop/queue (experimental/rabbitmq-cluster): storage.size is 2Gi (under 5 GB). ...
 ```
 
-Use the name in `scorecard.levels` and `scorecard.exceptions` as you use the name of a library warning. A pattern such as `package.rabbitmq-cluster.*` in `scorecard.exceptions` matches every declared warning of one package:
+Configure package warnings in `scorecard.levels` and `scorecard.exceptions` just like `library.*` warnings. In `scorecard.exceptions`, a wildcard such as `package.rabbitmq-cluster.*` matches every declared warning from that package:
 
 ```nix
 scorecard.levels."package.rabbitmq-cluster.storageTooSmall" = "error";
@@ -579,7 +579,7 @@ scorecard.exceptions = [
 ];
 ```
 
-- The level a package declares is the warning's built-in level. `scorecard.maxDefaultLevel` caps it, and a lower level in `scorecard.levels` or `scorecard.exceptions` needs a `reason`.
-- A name is known when the package of at least one instance in the cluster declares it. Any other `package.*` name fails with `[K7580]`, which suggests the closest known name.
-- A warning the package gave no name stays `library.packageWarning`.
-- The build fails when two packages in the cluster declare the same full name with a different description or level.
+- The `level` declared in `meta.warnings` is the warning's built-in level (`"warning"` by default). `scorecard.maxDefaultLevel` caps that built-in level, but lowering a warning below its declared built-in level before `scorecard.maxDefaultLevel` caps it (or setting `"off"` or `accept = true`) requires a non-empty `reason`.
+- `scorecard.levels` and `scorecard.exceptions` only recognize `package.*` names declared by packages instantiated in the cluster. Referencing a warning from an unused package or a typo fails the build with `[K7580]` and suggests the closest known name.
+- Warnings without a declared `rule` continue to use `library.packageWarning`, so `package.<package>.*` wildcards do not match them.
+- Evaluation fails if two packages in the cluster declare the same `package.<package>.<name>` with different descriptions or levels.

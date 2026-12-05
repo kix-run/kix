@@ -436,18 +436,19 @@ stack trace (`docs/src/content/docs/reference/package-anatomy.mdx`,
 `_passwordCheck` is the model (cnpg-database).
 
 Return warnings from `warnings` or `deps.<arg>.warnings` as a message string
-or a record with `message` and the same optional fields. Kix prints the
-warning's name before the message, and a cluster sets its level by that name.
-Give each warning an admin might treat separately a name of its own: declare
-it as `meta.warnings.<shortName> = { description = "..."; }` (with an optional
-`level` of `"info"`, `"warning"`, or `"error"`), set `meta.name` to the
-package's folder name without `experimental/`, and set `rule = "<shortName>"`
-on the warning. Its full name is `package.<meta.name>.<shortName>`
-(rabbitmq-cluster's `storageTooSmall` is the model). The same short names work
-in `deps.<arg>.warnings` and in a resource's `_warnings`. A warning with no
-`rule` is `library.packageWarning`. A short name the package does not declare
-stops evaluation. Warnings returned by library helpers such as
-`scope.requireMetricsApi` already carry their own `rule`.
+or a record with `message` and the same optional fields. Kix prints each
+warning's name before the message, and clusters configure or accept warnings
+by name in `scorecard.levels` and `scorecard.exceptions`. Give each distinct
+warning its own name (`rabbitmq-cluster`'s `storageTooSmall` is the model):
+set `meta.name` to the package's directory name without `experimental/`,
+declare `meta.warnings.<shortName> = { description = "..."; }` in
+`lowerCamelCase` (with optional `level` of `"info"`, `"warning"`, or
+`"error"`), and set `rule = "<shortName>"` on the warning in `warnings`,
+`deps.<arg>.warnings`, or resource `_warnings`. Kix expands the name to
+`package.<meta.name>.<shortName>`. Warnings that omit `rule` use
+`library.packageWarning`, and warnings from library helpers such as
+`scope.requireMetricsApi` keep their own `library.*` `rule`. An undeclared
+short name or a `package.*` prefix in `rule` stops evaluation.
 
 ### Accepting a scorecard finding
 

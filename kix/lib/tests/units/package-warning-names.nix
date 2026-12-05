@@ -198,10 +198,10 @@ in
       fails = v: !(builtins.tryEval (builtins.deepSeq v v)).success;
     in
     (
-      lib.hasInfix "Warning sets `rule = \"diskToSmall\"`, which the package does not declare in meta.warnings." misspelt
+      lib.hasInfix "Warning sets `rule = \"diskToSmall\"`, which is not declared in meta.warnings." misspelt
       && lib.hasInfix "Did you mean `diskTooSmall`? " misspelt
       && lib.hasInfix "and set meta.name, or omit `rule`." none
-      && lib.hasInfix "A package names its own warning by the short name" written
+      && lib.hasInfix "Package warnings take the short name from meta.warnings" written
       && fails (
         rulesOf (
           clusterOf (returns [
@@ -239,11 +239,11 @@ in
       };
     in
     bad { inherit (declares) warnings; } [
-      "the package sets no meta.name"
+      "but meta.name is not set"
       "Set meta.name to the package's name"
     ]
     && bad (declares // { name = "experimental/shop"; }) [
-      "meta.name is \"experimental/shop\", which is not a valid package name."
+      "meta.name is \"experimental/shop\", which is not a valid package name. Kix stopped the build."
     ]
     && bad (declares // { name = "my.shop"; }) [ "is not a valid package name" ]
     && bad (declares // { name = "Shop"; }) [ "is not a valid package name" ]
@@ -251,7 +251,7 @@ in
       "`disk.small`, which is not a valid warning name"
     ]
     && bad (entry { DiskSmall.description = "d"; }) [ "which is not a valid warning name" ]
-    && bad (entry { diskTooSmall = { }; }) [ "meta.warnings.diskTooSmall has no `description`." ]
+    && bad (entry { diskTooSmall = { }; }) [ "meta.warnings.diskTooSmall is missing `description`." ]
     &&
       bad
         (entry {
@@ -261,8 +261,8 @@ in
           };
         })
         [
-          "meta.warnings.diskTooSmall.level is \"off\"."
-          "Set `level` to \"info\", \"warning\", \"error\""
+          "meta.warnings.diskTooSmall.level is \"off\", which is not a valid built-in warning level."
+          "Set meta.warnings.diskTooSmall.level to \"info\", \"warning\", or \"error\""
         ]
     &&
       bad
@@ -273,7 +273,7 @@ in
           };
         })
         [
-          "meta.warnings.diskTooSmall sets `severity`, which Kix does not read."
+          "meta.warnings.diskTooSmall sets unknown field `severity`. Allowed fields are `description` and `level`"
         ]
     && failedOf (modulesOf (package { meta.name = "shop"; }) { }) == [ ];
 
@@ -366,7 +366,7 @@ in
     refuses
       [
         "In scorecard.levels, `package.shop.diskToSmall` matches no rule"
-        "no warning that a package in this cluster declares"
+        "no warning declared by a package in this cluster"
         "Did you mean `${full}` instead of `package.shop.diskToSmall`? "
       ]
       (
@@ -413,9 +413,9 @@ in
       ];
     in
     refuses [
-      "Two packages declare the warning `${full}` differently"
-      "a/shop declares it at level `warning`"
-      "b/shop declares it at level `error` as \"Another thing\""
+      "Two packages in this cluster declare warning `${full}` differently"
+      "a/shop declares it with level `warning`"
+      "b/shop declares it with level `error` and description \"Another thing\""
     ] (both other)
     &&
       failedOf (

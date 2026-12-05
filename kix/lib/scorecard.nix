@@ -1101,7 +1101,7 @@ rec {
           clusterOption = "scorecard.${option}";
           message = "In scorecard.${option}, ${quoted names} ${
             if builtins.length names == 1 then "matches" else "match"
-          } no rule in scorecard.rules or kix.rules, no library warning, and no warning that a package in this cluster declares. Kix stopped the build.";
+          } no rule in scorecard.rules or kix.rules, no library warning, and no warning declared by a package in this cluster. Kix stopped the build.";
           fix =
             lib.concatMapStrings (n: "${n} ") (
               builtins.filter (n: n != null) (map (registry.suggest known) names)
