@@ -149,10 +149,19 @@ impl DeployObserver for OperatorObserver {
                 resources,
                 kept,
                 delete,
+                holding_data,
             } => {
                 let names: Vec<String> = resources.iter().map(|r| r.display_id()).collect();
                 let kept: Vec<String> = kept.iter().map(|r| r.display_id()).collect();
                 tracing::info!(activation, count = *count, delete = *delete, resources = ?names, kept = ?kept, "Starting prune");
+                if *delete && !holding_data.is_empty() {
+                    let names: Vec<String> = holding_data.iter().map(|r| r.display_id()).collect();
+                    tracing::warn!(
+                        activation,
+                        "This deploy deletes data: {}.",
+                        names.join(", ")
+                    );
+                }
             }
             DeployEvent::PruneKept { resource, reason } => {
                 tracing::info!(activation, resource = %resource, "prune: {reason}");

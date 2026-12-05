@@ -406,7 +406,7 @@ fn run_direct(args: &RollbackArgs, cluster: &str, ctx: &CommandContext) -> Resul
         return Ok(Exit::Success);
     }
 
-    if !super::deploy::confirm(Command::Rollback, cluster, args.yes)? {
+    if !super::deploy::confirm(Command::Rollback, cluster, args.yes, &doc)? {
         return Ok(Exit::Success);
     }
 

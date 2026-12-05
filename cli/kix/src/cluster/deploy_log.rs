@@ -177,6 +177,9 @@ pub enum Event {
         delete: bool,
         resources: Vec<String>,
         kept: Vec<String>,
+        /// The ones of `resources` that hold data or may hold data.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        holding_data: Vec<String>,
     },
     /// The prune left `resource` in place when it came to delete it.
     PruneKept { resource: String, reason: String },
@@ -500,11 +503,13 @@ impl Event {
                 resources,
                 kept,
                 delete,
+                holding_data,
             } => Event::PruneStart {
                 count: *count,
                 delete: *delete,
                 resources: resources.iter().map(ResourceId::display_id).collect(),
                 kept: kept.iter().map(ResourceId::display_id).collect(),
+                holding_data: holding_data.iter().map(ResourceId::display_id).collect(),
             },
             DeployEvent::PruneKept { resource, reason } => Event::PruneKept {
                 resource: resource.display_id(),

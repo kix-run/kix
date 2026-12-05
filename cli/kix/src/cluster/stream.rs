@@ -293,11 +293,14 @@ pub enum DeployEvent {
     /// whether this run deletes them (`--prune`) or only reports them (the
     /// default, warn-only). `kept` names the orphans whose kind
     /// `lifecycle::never_pruned` protects so no prune policy deletes them.
+    /// `holding_data` names the ones of `resources` that hold data or may
+    /// hold data ([`crate::cluster::migrate::holding_data`]).
     PruneStart {
         count: usize,
         resources: Vec<ResourceId>,
         kept: Vec<ResourceId>,
         delete: bool,
+        holding_data: Vec<ResourceId>,
     },
     /// Prune left an orphan in place because another Kix cluster's current
     /// build contains it or it changed since it was read. `reason` is the line

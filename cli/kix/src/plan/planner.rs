@@ -480,6 +480,13 @@ impl CheckedPlan {
         crate::cluster::migrate::holding_data(&self.orphans, &self.prior.manifests)
     }
 
+    /// Return what Kix knows about the data of each orphan
+    /// ([`crate::cluster::migrate::judge_deletes`]), from the same manifests
+    /// as [`CheckedPlan::orphans_holding_data`].
+    pub fn orphan_data(&self) -> HashMap<ResourceId, crate::cluster::migrate::Judged> {
+        crate::cluster::migrate::judge_deletes(&self.orphans, &self.prior.manifests)
+    }
+
     /// Return the package-grouped comparison of the old side with the new build.
     pub fn pkg_diff(&self) -> &PackageDiff {
         &self.pkg_diff
@@ -682,6 +689,7 @@ impl CheckedPlan {
         .await;
         let mut answers = dry.take_answers();
         read_prune_controllers(&mut answers, &self.prune_order(), &*dry).await;
+        read_prune_volumes(&mut answers, &*dry).await;
         (result, answers)
     }
 
@@ -823,6 +831,43 @@ async fn read_prune_controllers(
             wait.controllers
                 .push(scheduler::read_controller(resources, id).await);
         }
+    }
+}
+
+/// Read the volume of each PersistentVolumeClaim the prune deletes, so the
+/// plan can say whether its data goes with it. A claim or volume Kix cannot
+/// read is left without one.
+async fn read_prune_volumes(answers: &mut [DryRunAnswer], resources: &dyn ResourceIo) {
+    for answer in answers {
+        let DryRunOutcome::Pruned(PruneAnswer::Deleted(wait)) = &mut answer.outcome else {
+            continue;
+        };
+        if !answer.rid.group.is_empty() || answer.rid.kind != "PersistentVolumeClaim" {
+            continue;
+        }
+        let Ok(Some(claim)) = resources.get_live(&answer.rid).await else {
+            continue;
+        };
+        let Some(name) = claim.pointer("/spec/volumeName").and_then(Value::as_str) else {
+            continue;
+        };
+        let volume = ResourceId::new(
+            "",
+            "PersistentVolume",
+            crate::manifest::types::CLUSTER_SCOPED,
+            name,
+        );
+        let reclaim_policy = match resources.get_live(&volume).await {
+            Ok(Some(pv)) => pv
+                .pointer("/spec/persistentVolumeReclaimPolicy")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            _ => None,
+        };
+        wait.volume = Some(crate::cluster::migrate::ClaimVolume {
+            name: name.to_string(),
+            reclaim_policy,
+        });
     }
 }
 

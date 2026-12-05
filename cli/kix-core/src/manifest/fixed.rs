@@ -92,6 +92,11 @@ impl FixedFields {
         serde_json::from_str(keys::get(manifest, keys::FIXED_FIELDS)?).ok()
     }
 
+    /// Return whether deleting the object deletes the data it holds.
+    pub fn loses_data(&self) -> bool {
+        self.loses_data
+    }
+
     /// Return what a revision stores for the object.
     pub fn stored(&self) -> Stored {
         Stored {

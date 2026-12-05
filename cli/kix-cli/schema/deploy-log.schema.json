@@ -924,6 +924,13 @@
         "delete": {
           "type": "boolean"
         },
+        "holding_data": {
+          "description": "The ones of `resources` that hold data or may hold data.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "kept": {
           "items": {
             "type": "string"

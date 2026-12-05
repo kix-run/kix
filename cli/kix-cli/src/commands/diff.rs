@@ -34,7 +34,7 @@ use crate::cli::{Detail as DetailArg, DiffArgs, OutputFormat};
 use crate::output::{self, CommandResponse};
 use crate::plan::{self, render};
 use kix::plan::document::{
-    Build, Checked, DeployedBuild, Detail, MadeBy, NotCheckedReason, Plan, Replaced,
+    Build, Checked, DataJudgement, DeployedBuild, Detail, MadeBy, NotCheckedReason, Plan, Replaced,
 };
 use kix::plan::origin::{self, Sides};
 use kix::plan::{ManifestIndex, PackageDiff};
@@ -452,9 +452,9 @@ fn diff_graphs(old: &StoreGraph, new: &StoreGraph, side: &OldSide, detail: Detai
                         let mut entry = super::plan::prune_entry(rid, PrunePolicy::WarnOnly, None);
                         entry.left_behind = live.left_behind.get(rid).cloned();
                         entry.import_marker = live.markers.contains(rid);
-                        entry.set_data_held(
-                            live.holding_data.get(rid).copied().unwrap_or(DataHeld::No),
-                        );
+                        if let Some(judged) = live.data.get(rid) {
+                            entry.set_data(DataJudgement::of(judged, None));
+                        }
                         entry
                     })
                     .collect(),
@@ -573,10 +573,10 @@ struct LiveSide {
     /// the objects of that kind a `kix deploy --prune` would leave on the
     /// cluster.
     left_behind: HashMap<ResourceId, kix::plan::document::LeftBehind>,
-    /// The orphans that hold data or may hold data, judged by their live
-    /// objects before [`LiveSide::set_aside_left_earlier`] takes some of
+    /// What Kix knows about the data of each orphan, judged by its live
+    /// object before [`LiveSide::set_aside_left_earlier`] takes some of
     /// them out of `manifests`.
-    holding_data: HashMap<ResourceId, DataHeld>,
+    data: HashMap<ResourceId, kix::cluster::migrate::Judged>,
     /// The replaces a deploy of the new build would make for a fixed field
     /// ([`kix::plan::fixed_replaces`]).
     replaces: Vec<kix::cluster::apply::ChangeAction>,
@@ -603,7 +603,7 @@ impl LiveSide {
             .collect();
         self.orphans.sort();
         self.markers = kix::plan::import_markers(&[&self.manifests], &self.orphans);
-        self.holding_data = kix::cluster::migrate::holding_data(&self.orphans, &self.manifests);
+        self.data = kix::cluster::migrate::judge_deletes(&self.orphans, &self.manifests);
         let Some(deployed) = deployed else {
             // No build makes an import marker, so a marker on the cluster is
             // an orphan that belongs to no package. The orphan list names it.
@@ -832,7 +832,7 @@ fn live_side(read: LiveRead, new_graph: &StoreGraph) -> LiveSide {
         markers: HashSet::new(),
         connection,
         left_behind: HashMap::new(),
-        holding_data: HashMap::new(),
+        data: HashMap::new(),
         replaces,
     }
 }
@@ -1123,7 +1123,7 @@ mod tests {
             markers: HashSet::new(),
             connection: Some(Connection::InCluster),
             left_behind: HashMap::new(),
-            holding_data: HashMap::new(),
+            data: HashMap::new(),
             replaces: Vec::new(),
         }));
         let result = diff_graphs(&old, &new, &side, Detail::Plain);
@@ -1201,7 +1201,7 @@ mod tests {
             markers: HashSet::new(),
             connection: Some(Connection::InCluster),
             left_behind: HashMap::new(),
-            holding_data: HashMap::new(),
+            data: HashMap::new(),
             replaces: Vec::new(),
         };
         live.set_aside_left_earlier(&new, Some(&deployed));
@@ -1305,7 +1305,7 @@ mod tests {
             markers: HashSet::new(),
             connection: Some(Connection::InCluster),
             left_behind: HashMap::new(),
-            holding_data: HashMap::new(),
+            data: HashMap::new(),
             replaces: Vec::new(),
         };
         live.set_aside_left_earlier(&new, None);
@@ -1908,7 +1908,7 @@ mod tests {
             markers: HashSet::new(),
             connection: Some(Connection::InCluster),
             left_behind: HashMap::new(),
-            holding_data: HashMap::new(),
+            data: HashMap::new(),
             replaces: Vec::new(),
         }
     }

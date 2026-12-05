@@ -18,7 +18,7 @@ use serde_json::Value;
 use kix::build_source::InstallableBuild;
 use kix::build_source::SopsSources;
 use kix::cluster::classify::{ChangedCrds, DeployScope, Verdict as DryRunVerdict, classify};
-use kix::cluster::migrate::DataHeld;
+use kix::cluster::migrate::{DataHeld, Judged};
 use kix::cluster::preview::{DryRunAnswer, DryRunOutcome, PruneAnswer, Refusal};
 use kix::cluster::readiness::{self, ControllerState};
 use kix::cluster::scheduler::{self, OnErrorPolicy, PrunePolicy, SchedulerConfig};
@@ -30,9 +30,9 @@ use kix::eval::store_graph::StoreGraph;
 use kix::manifest::lifecycle;
 use kix::manifest::types::ResourceId;
 use kix::plan::document::{
-    AdmissionRefusal, Build, Checked, Conflict, ConflictOwner, DeployedBuild, Detail, LeftBehind,
-    MadeBy, NotCheckedReason, ObjectWrite, Plan, PlanFlags, PruneController, PruneControllerState,
-    PruneEntry, PruneFate, RefusalReason, UncheckedObject, UncheckedReason,
+    AdmissionRefusal, Build, Checked, Conflict, ConflictOwner, DataJudgement, DeployedBuild,
+    Detail, LeftBehind, MadeBy, NotCheckedReason, ObjectWrite, Plan, PlanFlags, PruneController,
+    PruneControllerState, PruneEntry, PruneFate, RefusalReason, UncheckedObject, UncheckedReason,
 };
 use kix::plan::server::comparable;
 use kix::plan::{CheckedPlan, ManifestIndex, OldSide, PlanEvent, Planned, Planner, Target};
@@ -706,6 +706,7 @@ pub(crate) fn fill_checks(
     });
     let left_behind = report.map(|r| &r.left_behind);
     doc.prune = Checked::found(prune_entries(checked, &prune_answers, left_behind));
+    doc.count_deleted_with_data();
 }
 
 /// Return the reason the plan document gives for a refused write, and the
@@ -744,7 +745,7 @@ fn prune_entries(
     let mut entries = orphan_entries(
         checked.orphans(),
         checked.orphan_markers(),
-        &checked.orphans_holding_data(),
+        &checked.orphan_data(),
         checked.flags().prune,
         answers,
         left_behind,
@@ -762,11 +763,12 @@ fn prune_entries(
 /// Return the [`PruneEntry`] of each of `orphans` under prune policy
 /// `policy`, with the dry run's `answers` and the objects `left_behind` that
 /// each orphan's kind leaves on the cluster. `markers` are the orphans that
-/// are import markers, and `holding_data` those that hold data or may hold data.
+/// are import markers, and `data` says what Kix knows about each orphan's
+/// data.
 fn orphan_entries(
     orphans: &[ResourceId],
     markers: &HashSet<ResourceId>,
-    holding_data: &HashMap<ResourceId, DataHeld>,
+    data: &HashMap<ResourceId, Judged>,
     policy: PrunePolicy,
     answers: &HashMap<ResourceId, PruneAnswer>,
     left_behind: Option<&HashMap<ResourceId, LeftBehind>>,
@@ -774,10 +776,19 @@ fn orphan_entries(
     orphans
         .iter()
         .map(|rid| {
-            let mut entry = prune_entry(rid, policy, answers.get(rid));
+            let answer = answers.get(rid);
+            let mut entry = prune_entry(rid, policy, answer);
             entry.left_behind = left_behind.and_then(|l| l.get(rid)).cloned();
             entry.import_marker = markers.contains(rid);
-            entry.set_data_held(holding_data.get(rid).copied().unwrap_or(DataHeld::No));
+            let volume = match answer {
+                Some(PruneAnswer::Deleted(wait)) => wait.volume.as_ref(),
+                _ => None,
+            };
+            let judged = data.get(rid).copied().unwrap_or(Judged {
+                held: DataHeld::NotRead,
+                loses: None,
+            });
+            entry.set_data(DataJudgement::of(&judged, volume));
             entry
         })
         .collect()
@@ -803,7 +814,8 @@ pub(crate) fn prune_entry(
                     Some("changed since it was read; the next prune checks it again".into()),
                 ),
                 Some(PruneAnswer::Refused(why)) => (PruneFate::DeleteRefused, Some(why.clone())),
-                Some(PruneAnswer::Deleted(_)) | None => (PruneFate::Delete, None),
+                Some(PruneAnswer::Deleted(_)) => (PruneFate::Delete, None),
+                None => (PruneFate::DeleteNotChecked, None),
             },
         }
     };
@@ -852,6 +864,7 @@ fn print_migrations(doc: &Plan, accepted: bool) {
 ///
 /// When `verbose` is `true`, lists each changed resource and field.
 pub(crate) fn print_text(p: &Planned, doc: &Plan, verbose: bool) {
+    output::progress_text(&render::render_data_loss(doc));
     let fate = plan::orphans_fate(
         p.checked.flags(),
         p.client().is_some(),
@@ -909,8 +922,8 @@ pub(crate) fn print_text(p: &Planned, doc: &Plan, verbose: bool) {
 
 fn markdown(p: &Planned, doc: &Plan) -> String {
     let mut out = plan::render_package_diff_markdown(p.checked.pkg_diff()).replacen(
-        "### kix diff",
-        "### kix plan",
+        "### kix diff\n\n",
+        &format!("### kix plan\n\n{}", render::render_data_loss_markdown(doc)),
         1,
     );
     if !doc.migrations.items().is_empty() {
@@ -1035,6 +1048,7 @@ mod tests {
                 id: ResourceId::new("apps", "Deployment", "keda", "keda-operator"),
                 state: ControllerState::NotReady("0/1 ready".into()),
             }],
+            volume: None,
         });
         let entry = prune_entry(&rid, PrunePolicy::Delete, Some(&answer));
         assert_eq!(entry.fate, PruneFate::Delete);
@@ -1058,5 +1072,75 @@ mod tests {
         assert_eq!(kept.deleting_since, None);
         let plain = prune_entry(&rid, PrunePolicy::Delete, None);
         assert!(plain.finalizers.is_empty() && plain.controllers.is_empty());
+    }
+
+    /// An orphan the dry run did not try to delete is not marked as an
+    /// accepted delete, and the run still deletes it.
+    #[test]
+    fn an_orphan_without_a_dry_run_answer_is_not_checked() {
+        let rid = ResourceId::new("", "ConfigMap", "app", "old");
+        let entry = prune_entry(&rid, PrunePolicy::Delete, None);
+        assert_eq!(entry.fate, PruneFate::DeleteNotChecked);
+        assert!(entry.deleted());
+    }
+
+    /// Every orphan is judged for data. A claim whose volume the dry run
+    /// read says what happens to that volume, and an orphan Kix has no
+    /// manifest of is one Kix cannot judge.
+    #[test]
+    fn every_orphan_is_judged_for_data() {
+        use kix::cluster::migrate::{ClaimVolume, DataFate};
+        use kix::plan::document::DataAnswer;
+        let claim = ResourceId::new("", "PersistentVolumeClaim", "app", "uploads");
+        let unread = ResourceId::new("example.com", "Database", "app", "orders");
+        let config = ResourceId::new("", "ConfigMap", "app", "settings");
+        let answers = HashMap::from([(
+            claim.clone(),
+            PruneAnswer::Deleted(DeleteWait {
+                volume: Some(ClaimVolume {
+                    name: "pvc-1".into(),
+                    reclaim_policy: Some("Delete".into()),
+                }),
+                ..DeleteWait::default()
+            }),
+        )]);
+        let data = HashMap::from([
+            (
+                claim.clone(),
+                Judged {
+                    held: DataHeld::Yes,
+                    loses: Some(true),
+                },
+            ),
+            (
+                config.clone(),
+                Judged {
+                    held: DataHeld::No,
+                    loses: None,
+                },
+            ),
+        ]);
+        let entries = orphan_entries(
+            &[claim, unread, config],
+            &HashSet::new(),
+            &data,
+            PrunePolicy::Delete,
+            &answers,
+            None,
+        );
+        let claim = entries[0].data.as_ref().unwrap();
+        assert_eq!(claim.answer, DataAnswer::Yes);
+        assert_eq!(
+            claim.outcome.as_ref().map(|o| o.fate),
+            Some(DataFate::Deleted)
+        );
+        assert!(entries[0].deletes_data());
+        assert_eq!(
+            entries[1].data.as_ref().unwrap().answer,
+            DataAnswer::NotKnown
+        );
+        assert!(entries[1].deletes_data() && entries[1].holds_data_not_declared);
+        assert_eq!(entries[2].data.as_ref().unwrap().answer, DataAnswer::No);
+        assert!(!entries[2].deletes_data());
     }
 }

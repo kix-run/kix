@@ -146,6 +146,7 @@ impl Recorder {
                     resources,
                     kept,
                     delete,
+                    ..
                 } => Some((*count, resources.clone(), kept.clone(), *delete)),
                 _ => None,
             })

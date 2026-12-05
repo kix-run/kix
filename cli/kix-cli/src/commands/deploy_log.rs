@@ -123,9 +123,10 @@ impl DeployObserver for LineObserver {
                 resources,
                 kept,
                 delete,
+                holding_data,
                 ..
             } => {
-                for line in prune_lines(resources, kept, *delete, &self.cluster) {
+                for line in prune_lines(resources, kept, *delete, holding_data, &self.cluster) {
                     println!("{line}");
                 }
             }
@@ -285,9 +286,17 @@ fn prune_lines(
     resources: &[ResourceId],
     kept: &[ResourceId],
     delete: bool,
+    holding_data: &[ResourceId],
     cluster: &str,
 ) -> Vec<String> {
     let mut lines = Vec::new();
+    if delete && !holding_data.is_empty() {
+        let names: Vec<String> = holding_data.iter().map(ResourceId::display_id).collect();
+        lines.push(format!(
+            "prune> This deploy deletes data: {}.",
+            names.join(", ")
+        ));
+    }
     if !resources.is_empty() {
         let count = resources.len();
         lines.push(if delete {
@@ -604,6 +613,7 @@ mod tests {
                 resources: vec![rid("ConfigMap", "old")],
                 kept: vec![rid("Namespace", "gone")],
                 delete: true,
+                holding_data: Vec::new(),
             },
             DeployEvent::PruneKept {
                 resource: rid("ConfigMap", "shared"),
@@ -836,7 +846,7 @@ mod tests {
     /// Under `--prune`, each object is listed as one Kix will delete.
     #[test]
     fn prune_lines_say_what_will_be_deleted() {
-        let lines = prune_lines(&[rid("ConfigMap", "old")], &[], true, "app");
+        let lines = prune_lines(&[rid("ConfigMap", "old")], &[], true, &[], "app");
         assert_eq!(
             lines,
             vec![
@@ -890,6 +900,7 @@ mod tests {
             &[rid("ConfigMap", "old")],
             &[rid("Namespace", "gone")],
             false,
+            &[],
             "app",
         );
         assert_eq!(

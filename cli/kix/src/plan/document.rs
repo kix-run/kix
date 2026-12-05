@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::cluster::apply::ChangeAction;
 pub use crate::cluster::kept::NotKept;
-use crate::cluster::migrate::{DataHeld, MigrationPair};
+use crate::cluster::migrate::{DataFate, DataHeld, DataOutcome, Judged, MigrationPair};
 use crate::cluster::scheduler::PrunePolicy;
 use crate::eval::store_graph::StoreGraph;
 use crate::manifest::diff::{DiffKind, Difference};
@@ -584,6 +584,11 @@ pub struct Summary {
     /// `changed`.
     #[serde(default)]
     pub replaced: usize,
+    /// How many objects the prune deletes that hold data whose data goes
+    /// with them ([`Plan::deletes_data`]). Zero when the plan did not judge
+    /// the prune.
+    #[serde(default)]
+    pub deleted_with_data: usize,
 }
 
 /// The objects a deploy writes and deletes, each list sorted.
@@ -951,6 +956,58 @@ pub struct PruneEntry {
     /// declares no storage.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub holds_data_not_declared: bool,
+    /// What Kix knows about the data the object holds, and what deleting it
+    /// does to that data. `holds_data` and `holds_data_not_declared` say
+    /// the same in less detail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<DataJudgement>,
+}
+
+/// What Kix knows about the data an object it deletes holds.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct DataJudgement {
+    pub answer: DataAnswer,
+    /// Why Kix gives this answer.
+    pub why: String,
+    /// What happens to the data when the object is deleted. Absent when the
+    /// object holds none or Kix cannot tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<DataOutcome>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DataAnswer {
+    Yes,
+    No,
+    /// Kix cannot tell; `why` says what it is missing.
+    NotKnown,
+}
+
+impl DataJudgement {
+    /// Return the judgement for `judged`, with what deleting the object does
+    /// to its data when `volume` or the Kix library's record says.
+    pub fn of(judged: &Judged, volume: Option<&crate::cluster::migrate::ClaimVolume>) -> Self {
+        DataJudgement {
+            answer: match judged.held {
+                DataHeld::No => DataAnswer::No,
+                DataHeld::Yes => DataAnswer::Yes,
+                DataHeld::NotDeclared | DataHeld::NotRead => DataAnswer::NotKnown,
+            },
+            why: judged.held.why().to_string(),
+            outcome: crate::cluster::migrate::data_outcome(judged, volume),
+        }
+    }
+
+    /// Return whether deleting the object deletes data, or may: it holds
+    /// data or Kix cannot tell, and nothing says the data stays.
+    pub fn deletes_data(&self) -> bool {
+        self.answer != DataAnswer::No
+            && self
+                .outcome
+                .as_ref()
+                .is_none_or(|o| o.fate == DataFate::Deleted)
+    }
 }
 
 /// The objects of a kind that stay on the cluster after the definition of
@@ -996,6 +1053,7 @@ impl PruneEntry {
             import_marker: false,
             holds_data: false,
             holds_data_not_declared: false,
+            data: None,
         }
     }
 
@@ -1008,10 +1066,23 @@ impl PruneEntry {
         }
     }
 
-    /// Record what is known about the object holding data.
-    pub fn set_data_held(&mut self, held: DataHeld) {
-        self.holds_data = held.may_hold();
-        self.holds_data_not_declared = held == DataHeld::NotDeclared;
+    /// Record what is known about the object's data.
+    pub fn set_data(&mut self, data: DataJudgement) {
+        self.holds_data = data.answer != DataAnswer::No;
+        self.holds_data_not_declared = data.answer == DataAnswer::NotKnown;
+        self.data = Some(data);
+    }
+
+    /// Return whether the run deletes the object: `--prune` deletes it,
+    /// whether or not the dry run checked the delete.
+    pub fn deleted(&self) -> bool {
+        matches!(self.fate, PruneFate::Delete | PruneFate::DeleteNotChecked)
+    }
+
+    /// Return whether the run deletes the object and, with it, data it
+    /// holds or may hold ([`DataJudgement::deletes_data`]).
+    pub fn deletes_data(&self) -> bool {
+        self.deleted() && self.data.as_ref().is_some_and(DataJudgement::deletes_data)
     }
 }
 
@@ -1044,6 +1115,9 @@ pub enum PruneControllerState {
 pub enum PruneFate {
     /// Deleted (`--prune`); the dry-run delete was accepted.
     Delete,
+    /// `--prune` deletes it, and no dry run tried the delete: the plan did
+    /// not read the cluster, or the dry run stopped before its prune.
+    DeleteNotChecked,
     /// `--prune` would delete it, but the dry-run delete was refused.
     DeleteRefused,
     /// Kept by a deploy without `--prune`, and recorded on the new
@@ -1169,12 +1243,28 @@ impl Plan {
             || !self.migrations.items().is_empty()
             || !self.being_deleted.is_empty()
             || self.metadata_rewrites > 0
-            || self
-                .prune
-                .items()
-                .iter()
-                .any(|p| p.fate == PruneFate::Delete)
+            || self.prune.items().iter().any(PruneEntry::deleted)
             || self.stops()
+    }
+
+    /// Return the prune entries whose delete deletes data, or may
+    /// ([`PruneEntry::deletes_data`]), in the order of [`Plan::prune`].
+    /// Every view of a plan lists these first.
+    pub fn deletes_data(&self) -> Vec<&PruneEntry> {
+        self.prune
+            .items()
+            .iter()
+            .filter(|p| p.deletes_data())
+            .collect()
+    }
+
+    /// Set `summary.deleted_with_data` from the prune entries.
+    pub fn count_deleted_with_data(&mut self) {
+        self.packages.summary.deleted_with_data = self
+            .deletes_data()
+            .iter()
+            .filter(|p| p.data.as_ref().is_some_and(|d| d.answer == DataAnswer::Yes))
+            .count();
     }
 
     /// Return true when a deploy would stop on a conflict, a refused write, or
@@ -1244,6 +1334,7 @@ impl Packages {
                 changed: diff.changed.len(),
                 unchanged: diff.unchanged,
                 replaced: diff.replaces.len(),
+                deleted_with_data: 0,
             },
         }
     }

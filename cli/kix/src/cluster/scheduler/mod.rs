@@ -1234,11 +1234,18 @@ impl<'a> Run<'a> {
             .iter()
             .cloned()
             .partition(|r| never_pruned(r.group_kind()));
+        let held = crate::cluster::migrate::holding_data(&prunable, &self.prior.manifests);
+        let holding_data = prunable
+            .iter()
+            .filter(|rid| held.contains_key(*rid))
+            .cloned()
+            .collect();
         self.emit(DeployEvent::PruneStart {
             count: prunable.len(),
             resources: prunable,
             kept,
             delete,
+            holding_data,
         });
         if prune == PrunePolicy::WarnOnly {
             return left;
