@@ -12,3 +12,5 @@ Cargo runs test binaries one after another, never at the same time. So a workspa
 The likely cause is outside the tests. During the failed run, other agents ran Nix and cargo on the same machine, and that run printed `SQLite database '.../eval-cache-v6/....sqlite' is busy`. Nix reported that error and went on. Contention on the shared Nix evaluation cache, or on the Nix store, may have made an evaluation fail.
 
 To confirm it next time, keep the full log of a failing run, with the stderr of the `kix` commands. Then try to cause the failure: run `cargo test --workspace` in two worktrees at the same time, so that both evaluate with Nix together.
+
+Another case on 2026-12-05, on branch `session-phase-0`: `commands_test::deploy_dry_run` (`cli/kix-cli/tests/commands_test.rs`) failed once in `cargo test --workspace` at its first `.assert()`, with `kix deploy cli-fixture --dry-run --yes --offline`. The same machine was building Kix and running Nix commands against a kind cluster at the time. It passed alone, and in a full `cargo test --workspace --no-fail-fast` run straight after. The stderr of the failed command was not kept.

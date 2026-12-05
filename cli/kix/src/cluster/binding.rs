@@ -82,15 +82,17 @@ pub enum Connection {
 
 impl Connection {
     /// Describe the context `context` (`None` for the kubeconfig's current
-    /// one) from the kubeconfig of this machine, without connecting. A
-    /// kubeconfig that cannot be read leaves both parts unknown.
-    pub fn of_context(context: Option<&str>) -> Connection {
-        let kubeconfig = Kubeconfig::read().ok();
+    /// one) from `kubeconfig`, as [`super::session`] read it. A kubeconfig
+    /// that could not be read leaves both parts unknown.
+    pub(crate) fn of_kubeconfig(
+        kubeconfig: Option<&Kubeconfig>,
+        context: Option<&str>,
+    ) -> Connection {
         let name = context
             .map(str::to_string)
-            .or_else(|| kubeconfig.as_ref()?.current_context.clone());
+            .or_else(|| kubeconfig?.current_context.clone());
         let server = (|| {
-            let kubeconfig = kubeconfig.as_ref()?;
+            let kubeconfig = kubeconfig?;
             let name = name.as_deref()?;
             let context = kubeconfig.contexts.iter().find(|c| c.name == name)?;
             let cluster = &context.context.as_ref()?.cluster;

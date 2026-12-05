@@ -43,7 +43,7 @@ use thiserror::Error;
 
 use kix::build_source::Build;
 use kix::cluster::activation::{Record, Records};
-use kix::cluster::binding::{self, BindingError, Connection};
+use kix::cluster::binding::{self, BindingError};
 use kix::cluster::cancel::CancelToken;
 use kix::cluster::graph::DeleteOrder;
 use kix::cluster::head::{self, Holder, Lock, Purpose, TakeError, WritesStopped};
@@ -52,6 +52,7 @@ use kix::cluster::prune_guard::{self, Pruned, Removal, Step};
 use kix::cluster::readiness::{self, DeletePath};
 use kix::cluster::revision::RevisionSet;
 use kix::cluster::scheduler::{self, DeployError, OnErrorPolicy, SchedulerConfig};
+use kix::cluster::session::Session;
 use kix::cluster::stops;
 use kix::cluster::stream::{DeployObserver, DeployResult};
 use kix::cluster::watchdog::StallPolicy;
@@ -117,7 +118,8 @@ pub fn deploy_retries() -> u32 {
 
 /// Shared context for the controller.
 pub struct Context {
-    pub client: Client,
+    /// The operator's one session ([`Session::for_operator`]).
+    pub session: Session,
     pub records: Records,
     /// The required stops a Queued record must not skip, normally
     /// [`stops::required_stops`].
@@ -172,7 +174,14 @@ impl Context {
         let on_watch = |other: &head::LockState| {
             tracing::info!(cluster, holder = %other.holder, hint = %other.hint, purpose = other.purpose.as_str(), "another run holds the deploy lock; watching it");
         };
-        match head::take(&self.client, request, head::system_clock(), &on_watch).await {
+        match head::take(
+            self.session.client(),
+            request,
+            head::system_clock(),
+            &on_watch,
+        )
+        .await
+        {
             Ok(lock) => Ok(Some(lock)),
             Err(TakeError::Held(held)) => {
                 tracing::info!(cluster, activation, "{held}");
@@ -289,10 +298,13 @@ fn index_of(activation: &DynamicObject) -> Result<KixPackageIndex, OperatorError
 /// Check that the build `index` describes belongs to the Kubernetes cluster
 /// the operator runs on ([`binding::check`]). An error means the check could
 /// not run, so the reconcile is retried.
-async fn check_binding(client: &Client, index: &KixPackageIndex) -> Result<Binding, OperatorError> {
+async fn check_binding(
+    session: &Session,
+    index: &KixPackageIndex,
+) -> Result<Binding, OperatorError> {
     match binding::check(
-        client,
-        &Connection::InCluster,
+        session.client(),
+        session.connection(),
         binding::Action::Deploy,
         &index.cluster,
         index.kubernetes.uid.as_deref(),
@@ -323,10 +335,10 @@ enum VersionCheck {
 
 /// Check that the build `index` describes was checked against the
 /// Kubernetes version this cluster runs ([`kubernetes_version::check`]).
-async fn check_version(client: &Client, index: &KixPackageIndex) -> VersionCheck {
+async fn check_version(session: &Session, index: &KixPackageIndex) -> VersionCheck {
     match kubernetes_version::check(
-        client,
-        &Connection::InCluster,
+        session.client(),
+        session.connection(),
         &index.cluster,
         index.kubernetes.version.as_deref(),
         index.kubernetes.version_from.as_deref(),
@@ -563,7 +575,7 @@ async fn start_queued(
             return Ok(action);
         }
     };
-    match check_binding(&ctx.client, &index).await? {
+    match check_binding(&ctx.session, &index).await? {
         Binding::Accepted => {}
         Binding::Refused(reason) => {
             tracing::warn!(name, %reason, "Refusing the Queued activation");
@@ -580,7 +592,7 @@ async fn start_queued(
             return Err(OperatorError::DiscoveryError(reason));
         }
     }
-    match check_version(&ctx.client, &index).await {
+    match check_version(&ctx.session, &index).await {
         VersionCheck::Accepted => {}
         VersionCheck::Refused(reason) => {
             tracing::warn!(name, %reason, "Refusing the Queued activation");
@@ -608,7 +620,7 @@ async fn start_queued(
         .active(cluster)
         .await
         .map_err(|e| OperatorError::LifecycleError(e.to_string()))?;
-    let head = head::read(&ctx.client, cluster).await?;
+    let head = head::read(ctx.session.client(), cluster).await?;
     let last = stops::LastWrite::of(head.as_ref().and_then(|h| h.writer()), old_active.as_ref());
     if let Err(refusal) = stops::check(&last, kix::version::running(), &ctx.required_stops) {
         let reason = refusal.to_string();
@@ -845,7 +857,7 @@ async fn run_locked(
     reconcile: Reconcile,
     lock: &Arc<Lock>,
 ) -> Result<Action, OperatorError> {
-    let client = lock.guarded(&ctx.client);
+    let client = lock.guarded(ctx.session.client());
     let records = ctx.records.through(&client);
     let manage_lifecycle = reconcile.manages_lifecycle();
     let mut plan = match sweep(activation, &client, name, manage_lifecycle).await {
@@ -1187,7 +1199,7 @@ async fn handle_delete(
                 return Ok(Action::requeue(QUEUED_REQUEUE_INTERVAL));
             };
             let deleted = delete_closure(
-                &lock.guarded(&ctx.client),
+                &lock.guarded(ctx.session.client()),
                 cluster,
                 name,
                 order,
@@ -1384,6 +1396,7 @@ pub fn error_policy(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kix::cluster::binding::Connection;
     use kix::cluster::discovery;
 
     /// Only the start of a submitted deploy reruns a failed Job, once. The
@@ -1455,7 +1468,7 @@ mod tests {
         let records = Records::open_installed(&client, &discovery).unwrap();
         let resource = records.watch_resource().clone();
         let ctx = Arc::new(Context {
-            client,
+            session: Session::of_client(client, Connection::InCluster),
             records,
             required_stops: stops::required_stops(),
             shutdown: CancelToken::new(),
@@ -1468,7 +1481,7 @@ mod tests {
         reconcile_activation(Arc::new(activation), ctx.clone())
             .await
             .unwrap();
-        let after = kube::Api::<DynamicObject>::all_with(ctx.client.clone(), &resource)
+        let after = kube::Api::<DynamicObject>::all_with(ctx.session.client().clone(), &resource)
             .get("a-new")
             .await
             .unwrap();
@@ -1549,7 +1562,7 @@ mod tests {
         let records = Records::open_installed(&client, &discovery).unwrap();
         let resource = records.watch_resource().clone();
         let ctx = Arc::new(Context {
-            client,
+            session: Session::of_client(client, Connection::InCluster),
             records,
             required_stops: stops::required_stops(),
             shutdown: CancelToken::new(),
@@ -1567,7 +1580,7 @@ mod tests {
                 .contains("to the operator's service account; the operator will retry"),
             "{err}"
         );
-        let after = kube::Api::<DynamicObject>::all_with(ctx.client.clone(), &resource)
+        let after = kube::Api::<DynamicObject>::all_with(ctx.session.client().clone(), &resource)
             .get("a-new")
             .await
             .unwrap();
@@ -1592,7 +1605,7 @@ mod tests {
         let records = Records::open_installed(&client, &discovery).unwrap();
         let resource = records.watch_resource().clone();
         let ctx = Arc::new(Context {
-            client,
+            session: Session::of_client(client, Connection::InCluster),
             records,
             required_stops,
             shutdown: CancelToken::new(),
@@ -1604,7 +1617,7 @@ mod tests {
         let name = record["metadata"]["name"].as_str().unwrap().to_string();
         let activation: DynamicObject = serde_json::from_value(record).unwrap();
         let result = reconcile_activation(Arc::new(activation), ctx.clone()).await;
-        let after = kube::Api::<DynamicObject>::all_with(ctx.client.clone(), &resource)
+        let after = kube::Api::<DynamicObject>::all_with(ctx.session.client().clone(), &resource)
             .get(&name)
             .await
             .unwrap();
@@ -2188,7 +2201,7 @@ mod tests {
                 .unwrap();
             Arc::new(Context {
                 records: Records::open_installed(&client, &discovery).unwrap(),
-                client,
+                session: Session::of_client(client, Connection::InCluster),
                 required_stops: Vec::new(),
                 shutdown: CancelToken::new(),
                 events: crate::k8s_events::recorder(api.client(), None),
@@ -2250,7 +2263,7 @@ mod tests {
         let discovery = discovery::discover_resources(&client).await.unwrap();
         Context {
             records: Records::open_installed(&client, &discovery).unwrap(),
-            client,
+            session: Session::of_client(client, Connection::InCluster),
             required_stops: Vec::new(),
             shutdown: CancelToken::new(),
             events: crate::k8s_events::recorder(api.client(), None),
@@ -2269,7 +2282,7 @@ mod tests {
         let api = FakeApi::new([]);
         let ctx = operator(&api, DEFAULT_DEPLOY_RETRIES).await;
         let cli = head::take(
-            &ctx.client,
+            ctx.session.client(),
             head::Request {
                 cluster: "a".into(),
                 holder: Holder::cli("kix deploy"),

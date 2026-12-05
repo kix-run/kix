@@ -2,4 +2,23 @@
 # `Exit` variant (src/exit.rs) and destructors run.
 disallowed-methods = [
     { path = "std::process::exit", reason = "return an `Exit` from the command, or `Err(Stopped(exit).into())` from a helper" },
+
+    # Only `kix/src/cluster/session.rs` reads a kubeconfig or builds a
+    # Kubernetes client, so each command and the operator connect once, with
+    # one transport policy. Code that needs the cluster takes a session.
+    # `Client::try_from` and `ClientBuilder::try_from` stay allowed because they
+    # need a `Config`, and the constructors that make one are banned here.
+    { path = "kube_client::client::Client::new", reason = "open a kix::cluster::session::Session instead" },
+    { path = "kube_client::client::Client::try_default", reason = "open a kix::cluster::session::Session instead" },
+    { path = "kube_client::client::builder::ClientBuilder::new", reason = "open a kix::cluster::session::Session instead" },
+    { path = "kube_client::config::Config::new", reason = "open a kix::cluster::session::Session instead" },
+    { path = "kube_client::config::Config::infer", reason = "open a kix::cluster::session::Session instead" },
+    { path = "kube_client::config::Config::from_kubeconfig", reason = "open a kix::cluster::session::Session instead" },
+    { path = "kube_client::config::Config::from_custom_kubeconfig", reason = "open a kix::cluster::session::Session instead" },
+    { path = "kube_client::config::Config::incluster", reason = "open a kix::cluster::session::Session instead" },
+    { path = "kube_client::config::Config::incluster_env", reason = "open a kix::cluster::session::Session instead" },
+    { path = "kube_client::config::Config::incluster_dns", reason = "open a kix::cluster::session::Session instead" },
+    { path = "kube_client::config::file_config::Kubeconfig::read", reason = "open a kix::cluster::session::Session instead" },
+    { path = "kube_client::config::file_config::Kubeconfig::read_from", reason = "open a kix::cluster::session::Session instead" },
+    { path = "kube_client::config::file_config::Kubeconfig::from_env", reason = "open a kix::cluster::session::Session instead" },
 ]

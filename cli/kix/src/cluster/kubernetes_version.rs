@@ -466,7 +466,7 @@ mod tests {
     async fn a_matching_cluster_passes() {
         let api = FakeApi::new([]);
         api.serve_version("v1.31.4+k3s1", "1", "31");
-        let connection = Connection::of_context(Some("prod"));
+        let connection = Connection::of_kubeconfig(None, Some("prod"));
         check(&api.client(), &connection, "cluster-a", Some("1.31"), None)
             .await
             .unwrap();
@@ -477,7 +477,7 @@ mod tests {
     #[tokio::test]
     async fn an_unset_version_is_not_checked() {
         let api = FakeApi::new([]);
-        let connection = Connection::of_context(Some("prod"));
+        let connection = Connection::of_kubeconfig(None, Some("prod"));
         check(&api.client(), &connection, "cluster-a", None, None)
             .await
             .unwrap();
@@ -598,7 +598,7 @@ mod tests {
         api.fail_next("/version", 1, 503);
         let err = check(
             &api.client(),
-            &Connection::of_context(Some("prod")),
+            &Connection::of_kubeconfig(None, Some("prod")),
             "cluster-a",
             Some("1.31"),
             None,
@@ -625,7 +625,7 @@ mod tests {
     async fn a_rollback_gets_one_line_on_a_mismatch_only() {
         let api = FakeApi::new([]);
         api.serve_version("v1.31.4+k3s1", "1", "31");
-        let prod = Connection::of_context(Some("prod"));
+        let prod = Connection::of_kubeconfig(None, Some("prod"));
         let line = note(&api.client(), &prod, "cluster-a", Some("1.30"))
             .await
             .unwrap();
