@@ -23,6 +23,9 @@
 # The chart delivery uses Cilium's cluster-pool IPAM unless
 # values.ipam.mode selects another mode, and then takes the pool from
 # cluster.network.podCidr, which the kind, k3s, and rke2 flavours default.
+# Where cluster.network.loadBalancerForwardsFromPods is true (the k3s
+# flavour with ServiceLB), the instance sets socketLB.hostNamespaceOnly so
+# the load balancer's pods can reach Services.
 # On RKE2 with `cni: cilium` in the server config, set
 # cluster.flavor.rke2.cni = [ "cilium" ] and declare the instance in
 # kube-system; the flavour then declares kube-system/platform-cilium. Where
@@ -275,6 +278,7 @@ in
     let
       binding = (clusterConfig.cluster.roles.cni or { }).binding or null;
       podCidr = clusterConfig.cluster.network.podCidr;
+      forwardsFromPods = clusterConfig.cluster.network.loadBalancerForwardsFromPods;
       netpolEnabled = (clusterConfig.networkPolicy or { }).enable or false;
 
       environmentOut = if platform-cilium == null then { } else platform-cilium.out or { };
@@ -321,6 +325,15 @@ in
           rollOutPods = true;
         };
         rollOutCiliumPods = true;
+      }
+      # With socket-level load balancing on in pods (kube-proxy
+      # replacement), Cilium translates a Service address only at
+      # `connect()` and does not translate pod packets one by one. A load
+      # balancer pod that rewrites packets to a cluster IP itself then
+      # reaches no backend. Restricting the socket-level load balancer to
+      # the host turns the per-packet translation on for pods.
+      // lib.optionalAttrs forwardsFromPods {
+        socketLB.hostNamespaceOnly = true;
       };
 
       chartValues = lib.recursiveUpdate configureValues (

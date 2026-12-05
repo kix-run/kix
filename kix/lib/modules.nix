@@ -755,6 +755,24 @@ in
         default = [ ];
         description = "Upstream DNS resolvers. The coredns package's forward plugin reads them; empty means /etc/resolv.conf.";
       };
+      loadBalancerForwardsFromPods = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Whether the cluster's load balancer forwards traffic from pods that
+          rewrite packet destinations to a Service's cluster IP inside their
+          own network namespace. k3s ServiceLB (klipper) works this way: a pod
+          on each node accepts traffic on a host port and rewrites it to the
+          cluster IP with iptables, bypassing `connect()` where a socket-level
+          load balancer translates Service addresses.
+
+          Defaults to `true` on `kix.flavors.k3s` while
+          `cluster.roles.loadBalancer.binding` is `"exclusive"` (ServiceLB).
+          When `true`, the `cilium` package sets
+          `socketLB.hostNamespaceOnly = true` so Cilium translates Service IPs
+          per packet for pod traffic.
+        '';
+      };
     };
 
     cluster.nodes = lib.mkOption {

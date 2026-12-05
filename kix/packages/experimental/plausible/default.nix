@@ -30,9 +30,10 @@
 #                                  the two-factor vault key. Plausible
 #                                  starts with 32 bytes, but every page
 #                                  that sets a session cookie then fails
-#                                  with a 500. A `secret`, or a
-#                                  `secret-ref` for a Secret that ESO, Vault,
-#                                  or Infisical writes.
+#                                  with a 500, so the migrate init
+#                                  container refuses a shorter key. A
+#                                  `secret`, or a `secret-ref` for a Secret
+#                                  that ESO, Vault, or Infisical writes.
 #   smtp (optional)                a mail server honouring the SMTP
 #                                  contract (kix.contracts.smtp), usually a
 #                                  kix.mkImport. See "Mail" below.
@@ -229,6 +230,8 @@ in
   };
 
   deps = {
+    secretKeyBase.description = "Secret (`secret` or `secret-ref`) with key `key` holding at least 64 bytes (for example, from `openssl rand -base64 48`). Plausible uses it to sign session cookies and derive the two-factor authentication vault key; the `migrate` init container rejects shorter keys before Plausible starts.";
+
     database = {
       # Plausible's first PostgreSQL migration runs CREATE EXTENSION citext.
       config.extensions = [ "citext" ];
@@ -418,6 +421,19 @@ in
         replicaHostFile = "${replicaDir}/host";
         # PLAUSIBLE_CH_USERNAME and PLAUSIBLE_CH_PASSWORD come from
         # credentialEnv. The image's entrypoint is /entrypoint.sh.
+        # Plausible starts with a 32-byte SECRET_KEY_BASE, but Plug's cookie
+        # store needs 64 bytes, so every page that sets a session cookie
+        # fails while /api/event and the probes keep working. The package
+        # cannot read a Secret's value at build time, so the migrate
+        # container refuses a short key before Plausible starts.
+        keyCheck = ''
+          key_bytes=$(printf %s "$SECRET_KEY_BASE" | wc -c)
+          if [ "$key_bytes" -lt 64 ]; then
+            echo "[K6552] SECRET_KEY_BASE from the secretKeyBase dependency is $key_bytes bytes, but Plausible requires at least 64 bytes. The migrate init container stopped before starting Plausible because a shorter key causes HTTP 500 errors on /login and other pages that set a session cookie. Generate a new key with 'openssl rand -base64 48', store it under 'key' in the Secret for deps.secretKeyBase, and redeploy. Existing users must sign in again after the key changes." >&2
+            exit 1
+          fi
+        '';
+
         chooseAndMigrate = ''
           for host in $CLICKHOUSE_REPLICA_HOSTS; do
             if wget -q -T 5 -O /dev/null "http://$host:${ch.ports.http}/ping"; then
@@ -678,15 +694,16 @@ in
                             command = [
                               "/bin/sh"
                               "-c"
-                              chooseAndMigrate
+                              (keyCheck + chooseAndMigrate)
                             ];
                             env = env ++ kix.mkEnvVars { CLICKHOUSE_REPLICA_HOSTS = lib.concatStringsSep " " ch.replicaHosts; };
                           }
                         else
                           {
-                            args = [
-                              "db"
-                              "migrate"
+                            command = [
+                              "/bin/sh"
+                              "-c"
+                              (keyCheck + "exec /entrypoint.sh db migrate\n")
                             ];
                           }
                       )

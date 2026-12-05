@@ -700,19 +700,35 @@ rec {
   # flag that takes a value, because the next word after a flag that takes
   # none is not its value. For an attribute set of flags, return the values
   # of the keys that name `flag`.
+  #
+  # Set `boolean = true` for a flag that takes no value, such as Go's
+  # `flag.Bool`. A word that sets it with `=` gives the text after `=`, a
+  # word without `=` gives "true", and the next word is never its value.
+  # The last value is the one the program uses.
   argValues =
-    { parser }:
+    {
+      parser,
+      boolean ? false,
+    }:
     flag: args:
     let
       isAttrs = builtins.isAttrs args;
       matcher = flagMatcher { inherit parser isAttrs; };
       name = matcher.declaredName flag;
+      afterEquals =
+        word:
+        let
+          m = builtins.match "[^=]*=(.*)" word;
+        in
+        if m == null then "true" else builtins.head m;
       step =
         acc: word:
         let
           value = matcher.attachedValue name word;
         in
-        if acc.takesNext then
+        if boolean then
+          if matcher.sets name word then acc // { values = acc.values ++ [ (afterEquals word) ]; } else acc
+        else if acc.takesNext then
           {
             takesNext = false;
             values = acc.values ++ [ word ];
