@@ -1,3 +1,0 @@
-# 2026-12-04 · `kix/lib/eval/validate-keys.nix` · `cedesData` misses a ceded path written with a leading dot.
-
-`cedesData` tests each path in `kix.run/cede-fields` with `lib.hasPrefix "data"`, so `.data` or `.stringData.x` does not count as ceding the Secret's data. The CLI reads the same annotation with `apply::ceded_fields`, which strips a leading dot, and other code and tests write ceded paths with one (`.spec.replicas`). A Secret that cedes `.data` therefore still gets the library's key check, while `kix check`'s `[K4586]` skips it. `cedesData` should strip a leading dot before it compares, or the library should refuse that spelling in `ownership.cede`.
