@@ -46,9 +46,9 @@ Every step ends with the same three checks, called "the usual checks" below:
 - `kix/package-eval.nix`: expose each package's findings as data, so that a test can read them.
 - `cli/kix-cli/src/commands/check.rs`: `list_findings` prints the summary line and the `-v` list; `to_sarif` writes `suppressions`; the JSON response carries the new fields. New flag `--fail-on <info|warning|error>` in `cli/kix-cli/src/cli.rs`. Regenerate `check.schema.json` and `cli_surface.snap`.
 
-**A user sees** `accept` available on builders, one new summary line, accepted findings under `-v`, and `kix check --fail-on warning`. No object changes.
+**A user sees** `accept` available on builders, one new summary line, accepted findings under `-v`, and `kix check --fail-on warning`. No object changes, except one annotation: the Activation's `kix.run/built-via` names the build index, which names the scorecard report, so its value changes whenever the report does.
 
-**Change record:** `added`, with `library` and `cli` fields. No id. The Change kind check must report no changed manifest. If it reports one, `accept` leaked into an object.
+**Change record:** `added`, with `library` and `cli` fields. No id. The Change kind check reports the Activation, for its `kix.run/built-via` value alone. If it reports any other object, `accept` leaked into it.
 
 **Tests**
 - New `kix/lib/tests/units/scorecard-accept.nix`: an accepted finding is marked and counted; an entry without a reason, with an unknown rule, with a guard, or with an `error`-level rule fails the build, each with a control that passes; an unused entry yields `scorecard.unusedAcceptance`; a chart entry matches by `Kind/name`; the manifest with and without `accept` is identical.
