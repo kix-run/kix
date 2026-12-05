@@ -90,6 +90,11 @@ env:
   MINUTES: ${{ inputs.minutes }}
   REVIEW_MINUTES: '20'
   BRANCH: bump/${{ inputs.package }}-${{ inputs.target }}
+  # A jq function that prints a cost in US dollars to the cent, such as
+  # `$1.90`, or `unknown` when Claude Code reported none.
+  DOLLARS: >-
+    def dollars: if type == "number" then (. * 100 | round) as $c
+    | "$\($c / 100 | floor).\($c % 100 + 100 | tostring | .[1:])" else "unknown" end;
 
 jobs:
   agent:
@@ -283,7 +288,7 @@ jobs:
               < "$RUNNER_TEMP/brief.md" > "$RUNNER_TEMP/transcript.jsonl"
           status=$?
           echo "Claude Code exited with $status"
-          tail -n1 "$RUNNER_TEMP/transcript.jsonl" | jq -r '"cost: $\(.total_cost_usd // "unknown"), turns: \(.num_turns // "unknown")"' || true
+          tail -n1 "$RUNNER_TEMP/transcript.jsonl" | jq -r "$DOLLARS"'"cost: \(.total_cost_usd | dollars), turns: \(.num_turns // "unknown")"' || true
           # The first agent's report has a line that starts "Risk:" and
           # says "routine" or "risky". An upgrade that does not
           # say "routine" gets the second agent, which corrects the change
@@ -300,7 +305,7 @@ jobs:
                 < "$RUNNER_TEMP/review.md" > "$RUNNER_TEMP/review-transcript.jsonl"
             review=$?
             echo "The second review exited with $review"
-            tail -n1 "$RUNNER_TEMP/review-transcript.jsonl" | jq -r '"cost: $\(.total_cost_usd // "unknown"), turns: \(.num_turns // "unknown")"' || true
+            tail -n1 "$RUNNER_TEMP/review-transcript.jsonl" | jq -r "$DOLLARS"'"cost: \(.total_cost_usd | dollars), turns: \(.num_turns // "unknown")"' || true
             if [ "$review" != 0 ]; then
               echo needs-decision > "$RUNNER_TEMP/outcome"
               # The backticks are literal text.
@@ -335,7 +340,7 @@ jobs:
           {
             cat "$out/report.md"
             echo
-            jq -r '"Agent cost: $\((.cost // 0) * 100 | round / 100) (\(.turns // "unknown") turns)."' "$out/usage.json"
+            jq -r "$DOLLARS"'"Agent cost: \(.cost | dollars) (\(.turns // "unknown") turns)."' "$out/usage.json"
           } >> "$GITHUB_STEP_SUMMARY"
           outcome=$(tr -d '[:space:]' < "$RUNNER_TEMP/outcome" 2>/dev/null || true)
           case "$outcome" in
