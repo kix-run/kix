@@ -452,6 +452,7 @@ in
             vmalert = kix.operandPolicy {
               inherit scope;
               name = "${name}-vmalert";
+              operandOf = self.vmAlert;
               selector = alertSelector;
               egress = [
                 netpol.dnsEgressRule
@@ -467,6 +468,7 @@ in
             alertmanager = kix.operandPolicy {
               inherit scope;
               name = "${name}-vmalertmanager";
+              operandOf = self.vmAlertmanager;
               selector = amSelector;
               egress = [
                 netpol.dnsEgressRule

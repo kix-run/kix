@@ -86,7 +86,7 @@ let
     (check "selectorMatchesTemplate" "A workload's selector matches its pod template labels")
     (check "ingressBackendExists" "An Ingress backend names a Service in its namespace")
     (check "namespaceExists" "Every namespace in use has a Namespace resource")
-    (check "networkPolicySelectsPods" "Every NetworkPolicy `podSelector` matches at least one pod template in its namespace")
+    (check "networkPolicySelectsPods" "Every NetworkPolicy and CiliumNetworkPolicy pod selector matches at least one pod template in its namespace")
     (check "servicePortNameExists" "A named Service `targetPort` exists on a selected container")
     (check "disruptionBudgetSelectsPods" "Every PodDisruptionBudget selector matches at least one pod template in its namespace")
     (check "noServiceSelectsJob" "No Service selects a Job's pods")

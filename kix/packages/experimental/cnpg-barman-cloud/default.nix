@@ -548,6 +548,7 @@ in
       operatorIngress = kix.operandPolicy {
         inherit scope;
         name = "${name}-operator-ingress";
+        operandOf = null;
         selector = self.deployment.out.selector;
         ingress = [
           (netpol.mkCallerIngressRule {
@@ -560,6 +561,7 @@ in
       operatorEgress = kix.operandPolicy {
         inherit scope;
         name = "${name}-operator-egress";
+        operandOf = null;
         selector = operator.podSelector;
         egress = [
           (netpol.mkServiceEgressRule {

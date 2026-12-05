@@ -98,25 +98,32 @@
 #       A DataVolume that binds its claim at once, so it completes on a
 #       WaitForFirstConsumer StorageClass without a consumer pod, and that
 #       the deploy waits on until its phase is Succeeded.
-#   out.mkImporterPolicy scope { name ? "<instance>-cdi-importer"; egress; }
+#   out.mkImporterPolicy scope { name ? "<instance>-cdi-importer"; egress;
+#                                operandOf; }
 #       A policy in the caller's namespace for the importer pods CDI starts
 #       there: DNS, the `egress` intent rules (for example
 #       `[ { to = "world"; ports = [ { port = 443; protocol = "TCP"; } ]; } ]`
 #       for a public registry), and ingress from cdi-deployment on 8443. The
 #       default name carries the calling instance's name. Null when the
-#       namespace has no enforcer.
+#       namespace has no enforcer. `operandOf` is the DataVolume in the
+#       caller's namespace that CDI starts the pods for, as
+#       kix.operandPolicy takes it. All three policy builders need it.
 #   out.mkUploadServerPolicy scope { name ? "<instance>-cdi-upload-server";
-#                                    cloneSourceNamespaces ? [ ]; }
+#                                    cloneSourceNamespaces ? [ ]; operandOf; }
 #       A policy in the caller's namespace for the upload server pods CDI
 #       starts there: ingress on 8443 from cdi-uploadproxy and from the
 #       cloner pods in each of `cloneSourceNamespaces`. Null without an
 #       enforcer.
 #   out.mkClonerPolicy scope { name ? "<instance>-cdi-cloner";
-#                              targetNamespaces ? [ <caller's namespace> ]; }
+#                              targetNamespaces ? [ <caller's namespace> ];
+#                              operandOf; }
 #       A policy in the caller's namespace, the clone source's, for the
 #       cloner pods CDI starts there: DNS, egress on 8443 to the upload
 #       server pods in each of `targetNamespaces`, and ingress on 8443 from
-#       cdi-deployment. Null without an enforcer.
+#       cdi-deployment. Null without an enforcer. `operandOf` is the
+#       DataVolume in the target namespace that CDI clones into. It is in
+#       another namespace, so pass it as
+#       "cdi.kubevirt.io/DataVolume/<namespace>/<name>".
 #   out.operandSelectors.{importer, uploadServer, cloner, deployment, uploadProxy}
 #       Pod labels of the importer, upload server, and cloner pods, and of
 #       the cdi-deployment and cdi-uploadproxy pods.
@@ -352,35 +359,51 @@ in
         kix.operandPolicy {
           inherit scope selector;
           name = "${name}-${suffix}";
+          operandOf = self.deployment;
           egress = translated.egressRules;
           ingress = translated.ingressRules;
         };
+
+      # Return the arguments kix.operandPolicy takes from the caller of the
+      # builder `caller`: `operandOf` when the caller passed it, because
+      # kix.operandPolicy refuses a call without it, and the builder's name
+      # for its errors.
+      operandArgs =
+        caller: args:
+        {
+          caller = "out.${caller}";
+        }
+        // lib.optionalAttrs (args ? operandOf) { inherit (args) operandOf; };
 
       mkImporterPolicy =
         consumerScope:
         {
           name ? "${consumerScope.instanceName}-cdi-importer",
           egress,
-        }:
+          operandOf ? null,
+        }@args:
         let
           netpol = consumerScope.networkPolicyEnforcer.netpol;
           translated = netpol.translateIntentRules {
             intents.importer.egress = [ { to = "dns"; } ] ++ egress;
           };
         in
-        kix.operandPolicy {
-          scope = consumerScope;
-          inherit name;
-          selector = operandSelectors.importer;
-          egress = translated.egressRules;
-          ingress = [
-            (netpol.mkCallerIngressRule {
-              callerSelector = operandSelectors.deployment;
-              callerNamespace = ns;
-              ports = [ (tcp 8443) ];
-            })
-          ];
-        };
+        kix.operandPolicy (
+          operandArgs "mkImporterPolicy" args
+          // {
+            scope = consumerScope;
+            inherit name;
+            selector = operandSelectors.importer;
+            egress = translated.egressRules;
+            ingress = [
+              (netpol.mkCallerIngressRule {
+                callerSelector = operandSelectors.deployment;
+                callerNamespace = ns;
+                ports = [ (tcp 8443) ];
+              })
+            ];
+          }
+        );
 
       # Upload server pods receive an upload from cdi-uploadproxy, or a
       # host-assisted clone from a cloner pod in each source namespace.
@@ -389,7 +412,8 @@ in
         {
           name ? "${consumerScope.instanceName}-cdi-upload-server",
           cloneSourceNamespaces ? [ ],
-        }:
+          operandOf ? null,
+        }@args:
         let
           from =
             callerSelector: callerNamespace:
@@ -398,15 +422,18 @@ in
               ports = [ (tcp 8443) ];
             };
         in
-        kix.operandPolicy {
-          scope = consumerScope;
-          inherit name;
-          selector = operandSelectors.uploadServer;
-          ingress = [
-            (from operandSelectors.uploadProxy ns)
-          ]
-          ++ map (from operandSelectors.cloner) cloneSourceNamespaces;
-        };
+        kix.operandPolicy (
+          operandArgs "mkUploadServerPolicy" args
+          // {
+            scope = consumerScope;
+            inherit name;
+            selector = operandSelectors.uploadServer;
+            ingress = [
+              (from operandSelectors.uploadProxy ns)
+            ]
+            ++ map (from operandSelectors.cloner) cloneSourceNamespaces;
+          }
+        );
 
       # A cloner pod streams the source volume to the upload server pod in
       # each target namespace, and cdi-deployment polls it for progress.
@@ -415,34 +442,38 @@ in
         {
           name ? "${consumerScope.instanceName}-cdi-cloner",
           targetNamespaces ? [ consumerScope.namespaceName ],
-        }:
+          operandOf ? null,
+        }@args:
         let
           netpol = consumerScope.networkPolicyEnforcer.netpol;
         in
-        kix.operandPolicy {
-          scope = consumerScope;
-          inherit name;
-          selector = operandSelectors.cloner;
-          egress = [
-            netpol.dnsEgressRule
-          ]
-          ++ map (
-            namespace:
-            netpol.mkServiceEgressRule {
-              selector = operandSelectors.uploadServer;
-              inherit namespace;
-              sourceNamespace = consumerScope.namespaceName;
-              ports = [ (tcp 8443) ];
-            }
-          ) targetNamespaces;
-          ingress = [
-            (netpol.mkCallerIngressRule {
-              callerSelector = operandSelectors.deployment;
-              callerNamespace = ns;
-              ports = [ (tcp 8443) ];
-            })
-          ];
-        };
+        kix.operandPolicy (
+          operandArgs "mkClonerPolicy" args
+          // {
+            scope = consumerScope;
+            inherit name;
+            selector = operandSelectors.cloner;
+            egress = [
+              netpol.dnsEgressRule
+            ]
+            ++ map (
+              namespace:
+              netpol.mkServiceEgressRule {
+                selector = operandSelectors.uploadServer;
+                inherit namespace;
+                sourceNamespace = consumerScope.namespaceName;
+                ports = [ (tcp 8443) ];
+              }
+            ) targetNamespaces;
+            ingress = [
+              (netpol.mkCallerIngressRule {
+                callerSelector = operandSelectors.deployment;
+                callerNamespace = ns;
+                ports = [ (tcp 8443) ];
+              })
+            ];
+          }
+        );
 
       # A DataVolume binds its claim once a pod consumes it when the
       # StorageClass is WaitForFirstConsumer. CDI binds at once when the

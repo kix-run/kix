@@ -252,6 +252,30 @@ let
         };
     };
 
+  # Build a Deployment named "operator", for a fixture whose operand policy
+  # names the workload that creates its pods
+  # (`operandOf = "apps/Deployment/operator"`).
+  operatorDeployment =
+    scope:
+    scope.mkDeployment {
+      name = "operator";
+      spec = {
+        selector.matchLabels = scope.selectorLabels;
+        template = {
+          metadata.labels = scope.selectorLabels;
+          spec.containers = [
+            (
+              {
+                name = "operator";
+                image = "example/operator:1";
+              }
+              // containerBase
+            )
+          ];
+        };
+      };
+    };
+
   # Availability fixtures: a dep-free multi-replica Deployment, with
   # optional pod-spec extras (explicit placement rules) and an optional
   # author-written PDB over the same selector.
@@ -1346,6 +1370,7 @@ let
       storageClassImport
       requiredScConsumer
       containerBase
+      operatorDeployment
       mkReplicatedPackage
       mkLevelPackage
       levelSeenBy

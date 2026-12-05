@@ -515,9 +515,6 @@ in
         if config.clusterDnsEgress && delivery != "none" && effectiveEnforcement == "always" then
           scope.mkCR ccnpCrd {
             name = "cilium-cluster-dns-egress";
-            labels = {
-              ${kix.keys.derived} = "true";
-            };
             spec = {
               endpointSelector = { };
               egress = [ (rules.mkRules scope.dnsPeers).dnsEgressRule ];
@@ -533,9 +530,6 @@ in
         if delivery != "none" && effectiveEnforcement == "always" then
           scope.mkCR ccnpCrd {
             name = "cilium-health-probes";
-            labels = {
-              ${kix.keys.derived} = "true";
-            };
             spec = {
               endpointSelector.matchLabels."reserved:health" = "";
               ingress = [

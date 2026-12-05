@@ -638,6 +638,10 @@ in
       kix.operandPolicy {
         inherit scope;
         name = "${name}-data-path";
+        # The pods belong to Backup, Restore, and repository resources
+        # created at runtime, which are not in the build. The velero
+        # Deployment stands for them.
+        operandOf = self.deployment;
         selector = dataPathLabels;
         egress =
           let
@@ -660,6 +664,7 @@ in
       kix.operandPolicy {
         inherit scope;
         name = "${name}-external-store";
+        operandOf = null;
         selector = scope.selectorLabels;
         egress =
           (scope.networkPolicyEnforcer.netpol.translateIntentRules {

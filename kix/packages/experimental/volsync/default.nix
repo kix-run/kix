@@ -397,6 +397,7 @@ in
                 kix.operandPolicy {
                   scope = consumerScope;
                   name = "${name}-restic-egress";
+                  operandOf = "volsync.backube/ReplicationSource/${name}";
                   selector = moverSelector "src" name;
                   egress = [
                     netpol.dnsEgressRule

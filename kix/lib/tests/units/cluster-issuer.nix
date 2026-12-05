@@ -381,7 +381,8 @@ in
 
   # kix.expose admits the ingress controller to the solver pods on 8089 in
   # the Ingress's namespace when the issuer solves HTTP-01, and writes
-  # nothing for a DNS-01 issuer or where ingress is not enforced.
+  # nothing for a DNS-01 issuer or where ingress is not enforced. The policy
+  # names an Ingress as the resource cert-manager starts the pods for.
   cluster-issuer-expose-admits-http01-solver =
     let
       policy = solverPolicyWith http01Issuer { };
@@ -389,6 +390,9 @@ in
     in
     (
       policy.metadata.namespace == "appns"
+      && lib.hasPrefix "networking.k8s.io/Ingress/" (
+        policy.metadata.annotations.${kixKeys.operandOf} or ""
+      )
       && policy.spec.endpointSelector.matchLabels == { "acme.cert-manager.io/http01-solver" = "true"; }
       && rule.callerNamespace == "ingress"
       &&

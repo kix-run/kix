@@ -122,9 +122,6 @@ in
                   egress = egressRules;
                   extraArgs = {
                     name = "${instanceName}-${lib.toLower workloadKind}-${wName}-egress";
-                    labels = {
-                      ${kixKeys.derived} = "true";
-                    };
                     extraDeps = serviceDeps;
                   };
                 };
@@ -139,9 +136,6 @@ in
                   ingress = ingressRules;
                   extraArgs = {
                     name = "${instanceName}-${lib.toLower workloadKind}-${wName}-ingress";
-                    labels = {
-                      ${kixKeys.derived} = "true";
-                    };
                     extraDeps = [ ];
                   };
                 };
@@ -167,7 +161,6 @@ in
                     extraArgs = {
                       name = "${instanceName}-${lib.toLower workloadKind}-${wName}-to-${edge.name}-ingress";
                       labels = {
-                        ${kixKeys.derived} = "true";
                         ${kixKeys.policyType} = "caller-ingress";
                       };
                       extraDeps = lib.optional (edge.service != null) edge.service;
@@ -301,7 +294,6 @@ in
                   extraArgs = {
                     name = "${instanceName}-${lib.toLower w.kind}-${w.name}-apiserver-egress";
                     labels = {
-                      ${kixKeys.derived} = "true";
                       ${kixKeys.policyType} = "apiserver-supplement";
                     };
                     extraDeps = [ ];
@@ -339,7 +331,6 @@ in
                   extraArgs = {
                     name = "${instanceName}-${lib.toLower w.kind}-${w.name}-external-ingress";
                     labels = {
-                      ${kixKeys.derived} = "true";
                       ${kixKeys.policyType} = "external-ingress-supplement";
                     };
                     extraDeps = [ ];
@@ -421,7 +412,6 @@ in
                   extraArgs = {
                     name = "${policyPrefix}-${lib.toLower r.kind}-${r.name}-egress";
                     labels = {
-                      ${kixKeys.derived} = "true";
                       ${kixKeys.policyType} = "cr-operand";
                     };
                     extraDeps = [ ];
@@ -448,7 +438,6 @@ in
                   extraArgs = {
                     name = "${policyPrefix}-${lib.toLower r.kind}-${r.name}-to-${edge.name}-ingress";
                     labels = {
-                      ${kixKeys.derived} = "true";
                       ${kixKeys.policyType} = "caller-ingress";
                     };
                     extraDeps = [ ];
@@ -493,7 +482,6 @@ in
         name = "${namespaceName}-default-deny";
         namespace = nsResource;
         labels = {
-          ${kixKeys.derived} = "true";
           ${kixKeys.policyType} = "default-deny";
           "app.kubernetes.io/managed-by" = "kix";
         };

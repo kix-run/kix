@@ -676,7 +676,6 @@ let
               inherit (intent) name;
               namespace = namespaceResource;
               labels = {
-                ${kixKeys.derived} = "true";
                 ${kixKeys.policyType} = "platform-intent";
               };
             };

@@ -371,6 +371,7 @@ in
           kix.operandPolicy {
             inherit scope;
             name = "${name}-${suffix}";
+            operandOf = self.deployment;
             selector = labels;
             egress = translated.egressRules;
             ingress = translated.ingressRules;
