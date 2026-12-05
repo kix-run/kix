@@ -231,6 +231,19 @@ pub fn is_interactive() -> bool {
     std::env::var_os("KIX_NO_INTERACTIVE").is_none() && std::io::stdin().is_terminal()
 }
 
+/// Return whether a command prints what its confirmation prompt asks about.
+/// `-q` hides progress output, but no one can answer a prompt without seeing
+/// what it is about, so a command that is going to ask prints its plan even
+/// under `-q`. `skips_prompt` is true when a flag such as `--yes` or
+/// `--dry-run` means the command does not ask.
+pub fn shows_prompt_subject(skips_prompt: bool) -> bool {
+    prompt_subject_shown(quiet(), skips_prompt, is_interactive())
+}
+
+fn prompt_subject_shown(quiet: bool, skips_prompt: bool, interactive: bool) -> bool {
+    !quiet || (!skips_prompt && interactive)
+}
+
 /// What a command was about to do when it stopped for want of a confirmation,
 /// for [`refuse_unconfirmed`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -410,6 +423,15 @@ pub fn unsupported_format(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `-q` hides a plan only when no prompt follows it.
+    #[test]
+    fn quiet_shows_the_plan_a_prompt_asks_about() {
+        assert!(prompt_subject_shown(false, true, false));
+        assert!(prompt_subject_shown(true, false, true));
+        assert!(!prompt_subject_shown(true, true, true));
+        assert!(!prompt_subject_shown(true, false, false));
+    }
 
     /// The suggested command keeps the user's arguments and quotes the ones
     /// a shell would split.

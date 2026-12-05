@@ -741,6 +741,27 @@ in
     (whoOf ms == "none" && importMarker ms == null)
     || throw "optional dependency: ${whoOf ms}, import marker ${builtins.toJSON (importMarker ms)}";
 
+  # The cluster's instance info says whether each optional instance is
+  # active, so `kix list packages` does not show an inactive one as
+  # installed.
+  lib-reference-checks-instance-info-says-active =
+    let
+      activeOf =
+        modules:
+        (mkCluster (
+          [
+            baseInstances
+            optionalImport
+          ]
+          ++ modules
+        )).info.instances.platform.x.active;
+    in
+    (
+      activeOf [ { instances.appns.consumer.package = xConsumer { optional = false; }; } ]
+      && !activeOf [ { instances.appns.consumer.package = xConsumer { optional = true; }; } ]
+    )
+    || throw "instance info does not say whether the optional import is active";
+
   # Nothing resolves to the import, so it stays inactive.
   lib-reference-checks-unused-import-stays-inactive =
     importMarker (activationCluster [ ]) == null

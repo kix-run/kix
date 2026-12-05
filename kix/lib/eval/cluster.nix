@@ -1501,6 +1501,9 @@ in
             owner = pkgMeta.owner or null;
             package = packageLib.idOf instCfg.package;
             auto = instCfg._autoInstantiated or false;
+            # An optional instance that no demand activated is false and
+            # deploys nothing.
+            active = isActive nsName instName;
             isImport = (instCfg.package._type or "") == "kix-import";
           }
         ) nsInsts
