@@ -212,12 +212,6 @@ def package_page(package: dict, guides: list[tuple[str, str]]) -> str:
         "description": meta["description"],
         "tableOfContents": ["maxHeadingLevel: 2"],
     }
-    if level == "experimental":
-        fields["sidebar"] = [
-            "badge:",
-            f"  text: {TEXT['experimental']}",
-            "  variant: caution",
-        ]
 
     facts = [
         (TEXT["field_stability"], TEXT[level]),
