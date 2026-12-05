@@ -37,7 +37,7 @@ jobs:
     concurrency:
       group: bump-merge
       cancel-in-progress: false
-    runs-on: [self-hosted, spindle-2c-4g, access=isolated]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Get a token for the bump app

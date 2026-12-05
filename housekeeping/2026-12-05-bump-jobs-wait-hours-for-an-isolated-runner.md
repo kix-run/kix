@@ -1,3 +1,5 @@
 # 2026-12-05 · `.github/workflows/bump-batch.yml`, `bump-merge.yml` · Bump jobs on the isolated runners sometimes wait for hours and never start.
 
 On 2026-12-04 the `publish` job of a Bump batch run queued at 22:43 UTC for a `[self-hosted, spindle-2c-4g, access=isolated]` runner and was still queued ten hours later; the `list` job of the same run got one of these runners at 22:40. The next run waited behind it, so the combined bump pull request was not rebuilt overnight. It had to be force-cancelled (`gh run cancel` was not enough). On 2026-12-05 a Bump merge run queued at 10:49 UTC and had no runner after 19 minutes, while other jobs with the same labels started within a minute that morning. The combined pull request had to be merged by running `.github/bump/batch.py merge` by hand. Nothing in the workflows notices a job that waits for a runner, and `timeout-minutes` counts only from when a job starts.
+
+Since 2026-12-05 the `list`, `publish`, `escalate` and `merge` jobs run on GitHub's hosted runners. The `verify` job of `bump-agent.yml` still needs an isolated runner and can still wait in the same way.

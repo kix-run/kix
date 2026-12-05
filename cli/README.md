@@ -215,9 +215,9 @@ through a manual run.
 Almost every job runs on self-hosted runners. The x86_64 Linux jobs run on
 Spindle. The arm64 Linux and macOS jobs run in VMs on the Mac Studio:
 `kix-linux-nix` and `kix-macos-nix` have Nix, and `kix-linux-nonix` and
-`kix-macos-nonix` do not. `version`, `build`, and `release` run on `kix-linux-nonix`.
-Only `publish` runs on a GitHub-hosted runner, because it needs the `gh`
-CLI.
+`kix-macos-nonix` do not. `build` and `release` run on `kix-linux-nonix`.
+`version` and `publish` run on GitHub-hosted runners: `version` needs only
+python3, and `publish` needs the `gh` CLI.
 
 The version reaches the build as `KIX_VERSION`. `kix::version::running()`
 parses it at compile time and falls back to the crate version, and
