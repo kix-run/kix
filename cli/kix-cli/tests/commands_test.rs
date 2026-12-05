@@ -121,7 +121,7 @@ fn check_fail_on_sets_the_exit_status() {
         .stdout(predicate::str::contains("pass"))
         .stdout(predicate::str::contains("fail").not())
         .stderr(predicate::str::contains(
-            "finding(s) at `warning` or above, and --fail-on is `warning`.",
+            "finding(s) at `warning` or above (`--fail-on warning`).",
         ));
 }
 

@@ -823,9 +823,10 @@ in
             default = false;
             internal = true;
             description = ''
-              Report an unused `accept` entry also for a rule whose result
-              depends on cluster settings. Kix sets this where it evaluates
-              each package under default settings.
+              Report unused `accept` entries even for rules whose findings
+              depend on cluster settings (`dependsOnClusterSettings = true`).
+              Kix enables this when evaluating packages with default cluster
+              settings.
             '';
           };
           knownAnnotationDomains = lib.mkOption {

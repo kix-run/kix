@@ -87,11 +87,11 @@ The directory contains:
 | `assessment-results.json` | OSCAL assessment results. A control is `not-satisfied` when an error-level scorecard finding matches one of the rules it requires. |
 | `audit-report.md` | A Markdown summary suitable for a pull request comment |
 
-The bundle holds the report's `findings` only. A finding that a package
-[accepts](/docs/reference/scorecard-and-rules/#accepted-findings) or that a
-`meta.unsafe` grant covers is in none of these files. Each grant is still
-listed as an `architecture.noUnsafeGrants` finding, which no package can
-accept.
+The audit bundle includes only unaccepted scorecard findings (`findings` in
+`kix-scorecard.json`); [accepted findings](/docs/reference/scorecard-and-rules/#accepted-findings)
+from package `accept` entries or `meta.unsafe` grants are omitted. Every
+`meta.unsafe` grant still appears as an `info` finding from
+`architecture.noUnsafeGrants`, which packages cannot accept.
 
 ## Exit status
 

@@ -767,8 +767,8 @@ rec {
           accept
         else
           (scope.fail or fail) {
-            message = "importChart (${releaseName}): `accept` is a ${builtins.typeOf accept}, and it takes a set keyed by object.";
-            fix = "Write `accept.\"<Kind>/<name>\" = [ { rule = \"reliability.hasProbes\"; reason = \"...\"; } ];`.";
+            message = "importChart (${releaseName}): `accept` must be an attribute set keyed by `<Kind>/<name>`, got ${builtins.typeOf accept}. Kix stopped evaluation.";
+            fix = "Key each list of accepted findings by resource, such as `accept.\"<Kind>/<name>\" = [ { rule = \"reliability.hasProbes\"; reason = \"...\"; } ];`.";
           };
 
       # The checked entries of `accept` for objects the chart did not
@@ -785,8 +785,8 @@ rec {
         in
         if builtins.length parts < 2 || object.kind == "" || object.name == "" then
           (scope.fail or fail) {
-            message = "importChart (${releaseName}): `accept` has the key `${key}`, and a key names one object as `<Kind>/<name>`.";
-            fix = "Write the key as, for example, `accept.\"Deployment/${key}\"`.";
+            message = "importChart (${releaseName}): invalid `accept` key `${key}`. Each key must identify a chart resource as `<Kind>/<name>`, so Kix stopped evaluation.";
+            fix = "Include the resource kind and name in the key, such as `accept.\"Deployment/${key}\"`.";
           }
         else
           object

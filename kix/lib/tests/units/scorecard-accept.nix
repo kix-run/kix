@@ -381,8 +381,8 @@ in
     in
     (
       map (f: f.message) unused == [
-        "Deployment 'web' accepts reliability.hasProbes for container 'gone', and that rule reports nothing there. Remove the entry."
-        "Deployment 'web' accepts security.noLatestTag, and that rule reports nothing there. Remove the entry."
+        "Deployment 'web' accepts reliability.hasProbes for container 'gone', but that rule reported no matching finding. Remove the unused `accept` entry."
+        "Deployment 'web' accepts security.noLatestTag, but that rule reported no matching finding. Remove the unused `accept` entry."
       ]
       && builtins.all (
         f: f.severity == "warning" && f.kind == "Deployment" && f.resource == "web" && f.instance == "web"
@@ -485,13 +485,13 @@ in
   scorecard-accept-requires-a-reason =
     refuses
       [
-        "scope.mkDeployment for Deployment 'web': the `accept` entry for `reliability.hasProbes` gives no reason."
-        "Add `reason = \"...\";`."
+        "scope.mkDeployment for Deployment 'web': the `accept` entry for `reliability.hasProbes` must set `reason` to a string containing text, not an empty or whitespace-only string. Kix stopped evaluation."
+        "Set `reason = \"...\";`"
       ]
       [ { rule = probes; } ]
     &&
       refuses
-        [ "gives no reason" ]
+        [ "must set `reason` to a string containing text, not an empty or whitespace-only string" ]
         [
           {
             rule = probes;
@@ -500,7 +500,7 @@ in
         ]
     &&
       refuses
-        [ "gives no reason" ]
+        [ "must set `reason` to a string containing text, not an empty or whitespace-only string" ]
         [
           {
             rule = probes;
@@ -519,7 +519,7 @@ in
   scorecard-accept-refuses-an-unknown-rule =
     refuses
       [
-        "`accept` names the rule `reliability.hasProbe`, and no scorecard rule has that name."
+        "`accept` names unknown scorecard rule `reliability.hasProbe`. Kix stopped evaluation."
         "Did you mean `reliability.hasProbes`?"
       ]
       [
@@ -530,7 +530,7 @@ in
       ]
     &&
       refuses
-        [ "`reliability.hasResourceLimits` is now `reliability.boundedResources`." ]
+        [ "Replace `reliability.hasResourceLimits` with `reliability.boundedResources`." ]
         [
           {
             rule = "reliability.hasResourceLimits";
@@ -539,7 +539,9 @@ in
         ]
     &&
       refuses
-        [ "sets `containers`. An entry takes only `rule`, `container`, and `reason`." ]
+        [
+          "unknown field `containers` in `accept` entry. Allowed fields are `rule`, `container`, and `reason`, so Kix stopped evaluation."
+        ]
         [
           {
             rule = probes;
@@ -547,8 +549,13 @@ in
             containers = [ "web" ];
           }
         ]
-    && refuses [ "an `accept` entry names no rule." ] [ { inherit reason; } ]
-    && refuses [ "`accept` is a set, and it takes a list of entries." ] { ${probes} = reason; }
+    &&
+      refuses
+        [ "an `accept` entry is missing a string `rule` name. Kix stopped evaluation." ]
+        [ { inherit reason; } ]
+    && refuses [ "`accept` must be a list of attribute sets, got set. Kix stopped evaluation." ] {
+      ${probes} = reason;
+    }
     && builds [
       {
         rule = "reliability.boundedResources";
@@ -561,8 +568,8 @@ in
   scorecard-accept-refuses-a-guard =
     refuses
       [
-        "`accept` names `validation.serviceSelectsPods`, a check that cannot be accepted."
-        "Remove the entry and fix what the check reports."
+        "`accept` cannot suppress `validation.serviceSelectsPods`. Validation and Pod Security checks report objects that would be rejected by Kubernetes, would do nothing, or break a rule Kix depends on, and no package or setting can waive one, so Kix stopped evaluation."
+        "Remove this `accept` entry and fix the resource."
       ]
       [
         {
@@ -572,7 +579,7 @@ in
       ]
     &&
       refuses
-        [ "`podSecurity.level`, a check that cannot be accepted" ]
+        [ "`accept` cannot suppress `podSecurity.level`." ]
         [
           {
             rule = "podSecurity.level";
@@ -590,7 +597,7 @@ in
         ]
     &&
       refuses
-        [ "a rule that no package can accept" ]
+        [ "packages cannot accept `scorecard.unusedAcceptance`, so Kix stopped evaluation." ]
         [
           {
             rule = "scorecard.unusedAcceptance";
@@ -603,7 +610,7 @@ in
   scorecard-accept-refuses-an-error-level-rule =
     refuses
       [
-        "`accept` names `security.nonRoot`, whose level is `error`. A package can accept only a rule whose built-in level is `warning` or `info`."
+        "`accept` cannot suppress `security.nonRoot` because its default severity is `error`. Packages can accept only `warning` and `info` scorecard rules, so Kix stopped evaluation."
         "add \"run-as-root\" to the package's `meta.unsafe`"
       ]
       [
@@ -614,7 +621,7 @@ in
       ]
     &&
       refuses
-        [ "whose level is `error`" "Remove the entry and fix what the rule reports." ]
+        [ "default severity is `error`" "Remove this `accept` entry and fix the resource." ]
         [
           {
             rule = "reliability.volumeHasSource";
@@ -623,7 +630,7 @@ in
         ]
     &&
       refuses
-        [ "which Kix judges for a whole namespace" ]
+        [ "which checks a whole namespace" ]
         [
           {
             rule = "security.hasNetworkPolicy";
@@ -696,7 +703,7 @@ in
       && ofRule "scorecard.unusedAcceptance" report.findings == [ ]
       &&
         map (f: f.message) unused == [
-          "`accept` names DaemonSet 'agent' for reliability.hasProbes, and the chart renders no such object. Remove the entry, or correct its key."
+          "`accept` on `importChart` targets DaemonSet 'agent' for reliability.hasProbes, but the chart rendered no resource with that kind and name. Remove the entry or fix its `<Kind>/<name>` key."
         ]
       && (builtins.head unused).kind == "DaemonSet"
       && (builtins.head unused).resource == "agent"
@@ -745,14 +752,19 @@ in
         // lib.optionalAttrs (container != null) { inherit container; };
     in
     refuses
-      [ "`accept` has two entries for `reliability.hasProbes` and container 'web'." "Keep one of them." ]
+      [
+        "`accept` has duplicate entries for `reliability.hasProbes` and container 'web'. Kix stopped evaluation."
+        "Remove the duplicate `accept` entry."
+      ]
       [
         (entry "web")
         (entry "web")
       ]
     &&
       refuses
-        [ "`accept` has two entries for `reliability.hasProbes` that name no container." ]
+        [
+          "`accept` has duplicate entries for `reliability.hasProbes` that name no container. Kix stopped evaluation."
+        ]
         [
           (entry null)
           (entry null)
@@ -766,7 +778,7 @@ in
   # of its own grants, and the report of its own unused entries.
   scorecard-accept-refuses-a-rule-that-is-not-acceptable =
     refuses
-      [ "`accept` names `architecture.noUnsafeGrants`, a rule that no package can accept." ]
+      [ "packages cannot accept `architecture.noUnsafeGrants`, so Kix stopped evaluation." ]
       [
         {
           rule = "architecture.noUnsafeGrants";
@@ -775,7 +787,7 @@ in
       ]
     &&
       refuses
-        [ "`accept` names `scorecard.unusedAcceptance`, a rule that no package can accept." ]
+        [ "packages cannot accept `scorecard.unusedAcceptance`, so Kix stopped evaluation." ]
         [
           {
             rule = "scorecard.unusedAcceptance";
@@ -958,7 +970,7 @@ in
     in
     (
       map (f: f.message) (ofRule "scorecard.unusedAcceptance" report.findings) == [
-        "`accept` names Deployment 'chart-web' for reliability.hasProbes, and the package replaced that chart object with one it builds. Move the entry to the call that builds the replacement."
+        "`accept` on `importChart` targets Deployment 'chart-web' for reliability.hasProbes, but `replaceResource` replaced that chart resource, so this entry matched no finding. Move the `accept` entry to the replacement resource's builder call."
       ]
       && report.accepted == [ ]
       && builtins.length (ofRule probes report.findings) == 2
@@ -976,7 +988,7 @@ in
           .scorecardReport.accepted
       )).accepted == {
         by = "grant";
-        reason = "The package holds the meta.unsafe grant \"run-as-root\": it may run containers as root.";
+        reason = "The package declares the meta.unsafe grant \"run-as-root\", so it may run containers as root.";
       };
 
   scorecard-grant-privileged-accepts-the-finding = grantAccepts "privileged";

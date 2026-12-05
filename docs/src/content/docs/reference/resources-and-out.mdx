@@ -51,7 +51,7 @@ configMap = scope.mkResource {
 | `extra` | attrset | `{ }` | Top-level manifest fields for kinds that place configuration outside `spec` (such as `rules`, `roleRef`, `subjects`, `webhooks`, or `provisioner`). |
 | `ownership.cede` | list of strings | `[ ]` | Field paths ceded to in-cluster controllers during Server-Side Apply. Paths are dot-separated and can select list items with `[*]`, `[<index>]`, or `[<key>=<value>, ...]` (see [`kix.run/cede-fields`](/docs/reference/annotations-crds-and-receipts/#kixruncede-fields)). |
 | `factBehavior` | `{ endpoint?: "conduct" \| "terminate" }` | `{ }` | Overrides how the network-policy engine treats endpoints on custom resources (`"conduct"` forwards traffic to backing pods; `"terminate"` stops at the resource). |
-| `accept` | list of `{ rule; container?; reason; }` | `[ ]` | Scorecard findings on this object that are expected, each with its reason (see [`accept`](#accept)). Kix keeps the list out of the manifest. |
+| `accept` | list of `{ rule; container?; reason; }` | `[ ]` | Scorecard findings to accept on this resource, each with a `reason` (see [`accept`](#accept)). Omitted from the rendered manifest. |
 
 ### Rules on `extra`
 
@@ -86,7 +86,7 @@ Resource and workload builders reject arguments they set themselves (`[K5421]`):
 
 ### `accept`
 
-`accept` marks scorecard findings on one object as expected. Use it when the package cannot remove the cause, for example when the upstream software serves no health endpoint. `scope.mkResource`, `scope.mkClusterResource`, `scope.mkCR`, and every workload builder take it.
+`accept` marks scorecard findings on a resource as expected. Use it when the package cannot fix the underlying cause, such as when the upstream software serves no health endpoint. `scope.mkResource`, `scope.mkClusterResource`, `scope.mkCR`, and all workload builders accept this argument.
 
 ```nix
 controller = scope.mkDeployment {
@@ -95,7 +95,7 @@ controller = scope.mkDeployment {
     {
       rule = "reliability.hasProbes";
       container = "exporter";
-      reason = "exporter 0.9 serves /metrics only, and no health endpoint.";
+      reason = "exporter 0.9 serves /metrics only and has no health endpoint.";
     }
   ];
   spec = { /* ... */ };
@@ -104,18 +104,17 @@ controller = scope.mkDeployment {
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `rule` | string | yes | The name `kix check` prints for the finding, such as `reliability.hasProbes`. |
-| `container` | string | no | The name of one container. Without it, the entry covers every container of the object, including one that a later version adds. |
-| `reason` | string | yes | Why the finding is expected. State the fact about the upstream software and name its version. |
+| `rule` | string | yes | Scorecard rule name printed by `kix check`, such as `reliability.hasProbes`. |
+| `container` | string | no | Container name to match. When omitted, the entry covers all containers in the resource, including containers added in later versions. |
+| `reason` | string | yes | Non-empty explanation of why the finding cannot be fixed. For an upstream package, state the upstream behavior and version. |
 
-- A covered finding raises no warning. `kix check` counts it and lists it with `-v` (see [Accepted findings](/docs/reference/scorecard-and-rules/#accepted-findings)).
-- `accept` changes no object: it is not written to the manifest and does not change the object's identity hash.
-- The build fails on an entry with no `reason`, with an unknown rule, or with a rule that a package may not accept (see [What a package may accept](/docs/reference/scorecard-and-rules/#what-a-package-may-accept)).
-- The build also fails on a `reason` of only white space, and on two entries for the same rule and container on one object.
-- An entry that covers no finding is reported as `scorecard.unusedAcceptance`. When the finding depends on config, write the entry under the same condition, for example with `lib.optionals`.
-- Some findings depend on a cluster setting. `reliability.boundedResources` reports no missing CPU limit in a cluster that sets `cluster.defaultLimits.cpu = "none"`. Write the entry for the default settings. Kix does not report it as unused in a cluster whose settings remove the finding (see [An acceptance that matches nothing](/docs/reference/scorecard-and-rules/#an-acceptance-that-matches-nothing)).
-- An entry for a rule that judges the whole package, such as `architecture.consistentPortNames`, goes on any one object of the package and covers every finding of that rule in the instance.
-- A cluster that sets the rule's level for the package's namespace or owner overrides the entry (see [What a cluster's overrides do to an acceptance](/docs/reference/scorecard-and-rules/#what-a-clusters-overrides-do-to-an-acceptance)).
+- Accepted findings produce no warnings. `kix check` summarizes their count by default and lists each finding with `-v` (see [Accepted findings](/docs/reference/scorecard-and-rules/#accepted-findings)).
+- `accept` is omitted from the rendered manifest and does not change the resource's identity hash.
+- Evaluation fails if an entry omits `reason` (or sets a whitespace-only `reason`), repeats the same `rule` and `container` on one resource, or names an unknown or disallowed rule (see [Rules a package can accept](/docs/reference/scorecard-and-rules/#rules-a-package-can-accept)).
+- If an entry matches no finding, Kix reports `scorecard.unusedAcceptance`. When a finding depends on package `config`, guard the `accept` entry with the same condition (for example, `lib.optionals`).
+- For rules whose findings depend on cluster settings (such as `reliability.boundedResources` when `cluster.defaultLimits.cpu = "none"`), write `accept` for the default cluster settings. Kix skips `scorecard.unusedAcceptance` when cluster settings remove those findings (see [Unused acceptances](/docs/reference/scorecard-and-rules/#unused-acceptances)).
+- For a `package`-level rule (such as `architecture.consistentPortNames`), place the `accept` entry on any resource in the package to cover all findings from that rule in the instance.
+- Severity overrides in `scorecard.ruleOverrides.byNamespace` and `byOwner` take precedence over `accept` (see [Cluster overrides on accepted findings](/docs/reference/scorecard-and-rules/#cluster-overrides-on-accepted-findings)).
 
 ### `ownership.cede`, `factBehavior`, and custom resource `readiness`
 

@@ -443,64 +443,64 @@ as `scope.requireMetricsApi` already carry their own `rule`.
 
 ### Accepting a scorecard finding
 
-`kix check` prints the scorecard's findings for the package's objects. Fix
-the cause when the package can: set the probe, the limit, the security
-context, or the image tag. Accept a finding only when the cause is a fact of
-the upstream software that the package cannot change, such as a program that
-serves no health endpoint or writes to its root filesystem.
+`kix check` prints scorecard findings for a package's resources. Fix the
+underlying issue whenever the package can: configure probes, resource limits,
+`securityContext`, or explicit image tags. Use `accept` only when upstream
+software behavior prevents a fix, such as a binary that serves no health
+endpoint or writes to its root filesystem.
 
-Write the acceptance on the call that builds the object, with the rule's
-name as `kix check` prints it:
+Pass `accept` on the builder call that creates the resource, using the rule
+name from `kix check`:
 
 ```nix
 accept = [
   {
     rule = "reliability.hasProbes";
     container = "exporter";
-    reason = "exporter 0.9 serves /metrics only, and no health endpoint.";
+    reason = "exporter 0.9 serves /metrics only and has no health endpoint.";
   }
 ];
 ```
 
-For a chart object, put it on `importChart`, keyed by `"<Kind>/<name>"`
-(`docs/src/content/docs/reference/helm-and-imports.mdx`, "`accept`"). The
-fields and the refusals are in
-`docs/src/content/docs/reference/resources-and-out.mdx`, "`accept`".
+For Helm chart resources, set `accept."<Kind>/<name>"` on `scope.helm.importChart`
+or `kix.helmChart` (`docs/src/content/docs/reference/helm-and-imports.mdx`,
+"`accept`"). See `docs/src/content/docs/reference/resources-and-out.mdx`
+("`accept`") for all fields and validation rules.
 
-- **The reason states an upstream fact and names the version.** A reviewer
-  and the next upgrade both read it. "exporter 0.9 serves /metrics only" can
-  be checked against upstream at the next bump. "not needed" and "upstream
-  default" cannot.
-- **Name the container** when the rule judges containers. An entry
-  without `container` covers every container of the object, including one
-  a later version adds, so that one is then never checked.
-- **Write the entry under the same condition as its cause.** When an option
-  removes the cause, wrap the entry in `lib.optionals` on that option. An
-  entry that covers nothing is reported as `scorecard.unusedAcceptance`.
-- **Write the entry for default cluster settings.** A cluster setting can
-  remove a finding: with `cluster.defaultLimits.cpu = "none"`,
-  `reliability.boundedResources` reports no missing CPU limit. Keep the
-  entry unconditional in that case. A rule that sets
-  `dependsOnClusterSettings` is not reported as unused in such a cluster.
-  `every-package-evaluates` uses default settings and does report an entry
-  that covers nothing there: read
-  `findingsOfRule "scorecard.unusedAcceptance"`.
-- **One entry for each rule and container on an object.** The build refuses
-  a repeated entry and a reason of only white space. An entry for a
-  package-level rule covers every finding of that rule in the instance.
-- **A cluster can overrule the entry.** A level the cluster sets for the
-  rule in the package's namespace or for its owner wins over `accept`.
-- **Only advice can be accepted**: a scorecard rule whose built-in level is
-  `warning` or `info`. An `error` rule needs its `meta.unsafe` grant or a
-  fix, and a `validation.*` or `podSecurity.*` check needs a fix.
-  `architecture.noUnsafeGrants`, the audit line for a grant, cannot be
-  accepted.
-- `accept` changes no object, so adding one needs no deploy.
+- **State the upstream fact and version in `reason`.** Reviewers and future
+  version upgrades verify this claim against upstream. `"exporter 0.9 serves
+  /metrics only"` is verifiable on upgrade; `"not needed"` and `"upstream
+  default"` are not.
+- **Set `container` on per-container rules.** Omitting `container` accepts the
+  rule across every container in the resource, including new containers added
+  in later upstream versions.
+- **Match option conditions.** If a package option removes the finding, guard
+  the `accept` entry with `lib.optionals` on the same condition. Unmatched
+  entries trigger `scorecard.unusedAcceptance`.
+- **Write entries for default cluster settings.** Cluster settings such as
+  `cluster.defaultLimits.cpu = "none"` can suppress findings from
+  `reliability.boundedResources`. Leave `accept` unconditional for those rules:
+  cluster builds skip `scorecard.unusedAcceptance` when a rule sets
+  `dependsOnClusterSettings = true`, while `every-package-evaluates` still
+  catches unused entries under default settings (inspect
+  `findingsOfRule "scorecard.unusedAcceptance"`).
+- **Do not duplicate entries.** Evaluation fails on duplicate `(rule,
+  container)` entries on the same resource or on empty/whitespace-only
+  reasons. For a `package`-level rule, one `accept` entry on any resource in
+  the package covers the whole instance.
+- **Namespace and owner overrides win.** Severity overrides in
+  `scorecard.ruleOverrides.byNamespace` and `byOwner` take precedence over
+  `accept`.
+- **Accept only `warning` and `info` scorecard rules.** Evaluation rejects
+  `accept` for `error`-severity rules (fix the resource or declare the matching
+  `meta.unsafe` grant), `architecture.noUnsafeGrants`, `validation.*` and
+  `podSecurity.*` checks, and `library.*` warnings.
+- `accept` is omitted from rendered manifests and does not change resource
+  identity hashes.
 
-To see which packages a rule reports on, read the findings of
-`every-package-evaluates` as data: `findings level name` and
-`findingsOfRule rule` in `kix/package-eval.nix`, which the flake check
-carries as attributes of the same names.
+To inspect findings across packages, query `findings level name` or
+`findingsOfRule rule` (`kix/package-eval.nix`), exposed as attributes of the
+same names on the `every-package-evaluates` flake check.
 
 ### Jobs
 

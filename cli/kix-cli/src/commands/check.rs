@@ -627,7 +627,7 @@ pub fn run(args: &CheckArgs, ctx: &mut CommandContext) -> Result<Exit> {
     if !has_failure && at_level > 0 {
         // No row says `fail`, so say why the exit status is 1.
         eprintln!(
-            "kix check exits 1: {at_level} finding(s) at `{level}` or above, and --fail-on is `{level}`.",
+            "kix check failed: {at_level} finding(s) at `{level}` or above (`--fail-on {level}`).",
             level = args.fail_on.name()
         );
     }
@@ -897,7 +897,7 @@ mod sarif_tests {
                     "rule": "scorecard.unusedAcceptance", "severity": "warning",
                     "level": "manifest", "namespace": "apps", "instance": "web",
                     "kind": "Deployment", "resource": "web", "container": null,
-                    "message": "Deployment 'web' accepts security.noLatestTag, and that rule reports nothing there. Remove the entry."
+                    "message": "Deployment 'web' accepts security.noLatestTag, but that rule reported no matching finding. Remove the unused `accept` entry."
                 }
             ],
             "accepted": [
@@ -913,7 +913,7 @@ mod sarif_tests {
                     "level": "manifest", "namespace": "kube-system", "instance": "agent",
                     "kind": "DaemonSet", "resource": "agent", "container": "agent",
                     "message": "container 'agent' may run as root",
-                    "accepted": { "by": "grant", "reason": "The package holds the meta.unsafe grant \"run-as-root\": it may run containers as root." }
+                    "accepted": { "by": "grant", "reason": "The package declares the meta.unsafe grant \"run-as-root\", so it may run containers as root." }
                 }
             ],
             "rulesOff": [ { "rule": "governance.hasOwner", "reason": null } ]
@@ -967,7 +967,7 @@ mod sarif_tests {
         assert!(
             text.contains(
                 "scorecard.unusedAcceptance (warning), 1:\n  apps/web/web: Deployment 'web' \
-                 accepts security.noLatestTag, and that rule reports nothing there. Remove the entry."
+                 accepts security.noLatestTag, but that rule reported no matching finding. Remove the unused `accept` entry."
             ),
             "{text}"
         );
@@ -987,7 +987,7 @@ mod sarif_tests {
                 "Accepted findings, 2:\n  reliability.hasProbes: apps/web/web: container 'web' \
                  has no livenessProbe\n    accepted by the package: web v1 serves no health \
                  endpoint.\n  security.nonRoot: kube-system/agent/agent: container 'agent' may \
-                 run as root\n    accepted by a grant: The package holds"
+                 run as root\n    accepted by a grant: The package declares"
             ),
             "{text}"
         );

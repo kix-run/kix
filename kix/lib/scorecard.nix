@@ -210,7 +210,7 @@ let
   # Return the acceptance a `meta.unsafe` grant gives a finding.
   grantAcceptance = grant: {
     by = "grant";
-    reason = "The package holds the meta.unsafe grant \"${grant}\": it ${
+    reason = "The package declares the meta.unsafe grant \"${grant}\", so it ${
       unsafe.registry.${grant}.description or "is exempt from this rule"
     }.";
   };
@@ -264,7 +264,7 @@ let
   # Rules that Kix reports itself and that no rule set defines. They take
   # the same overrides as a rule in `scorecard.rules`.
   reservedRules.scorecard.unusedAcceptance = {
-    description = "Every `accept` entry of a package covers a finding";
+    description = "Every `accept` entry in a package matches a finding";
     level = "manifest";
     severity = registry.entries."scorecard.unusedAcceptance".level;
     acceptable = false;
@@ -584,46 +584,46 @@ rec {
         in
         if entry == null && definition == null then
           failWith {
-            message = "${subject}: `accept` names the rule `${name}`, and no scorecard rule has that name.";
+            message = "${subject}: `accept` names unknown scorecard rule `${name}`. Kix stopped evaluation.";
             fix =
               (
                 if renamedTo != null then
-                  "`${name}` is now `${renamedTo}`. "
+                  "Replace `${name}` with `${renamedTo}`. "
                 else if near != null then
                   "Did you mean `${near}`? "
                 else
                   ""
               )
-              + "Use the name `kix check` prints before the finding. The \"Scorecard and rules\" reference page lists every name.";
+              + "Use a rule name from `kix check` or the \"Scorecard and rules\" reference page.";
           }
         else if entry != null && entry.class == "guard" then
           failWith {
-            message = "${subject}: `accept` names `${name}`, a check that cannot be accepted. Kubernetes would reject the object it reports, or the object would do nothing.";
-            fix = "Remove the entry and fix what the check reports.";
+            message = "${subject}: `accept` cannot suppress `${name}`. Validation and Pod Security checks report objects that would be rejected by Kubernetes, would do nothing, or break a rule Kix depends on, and no package or setting can waive one, so Kix stopped evaluation.";
+            fix = "Remove this `accept` entry and fix the resource.";
           }
         else if lib.hasPrefix "library." name then
           failWith {
-            message = "${subject}: `accept` names `${name}`, a warning from the Kix library. An object can accept only a scorecard rule.";
-            fix = "Remove the entry.";
+            message = "${subject}: `accept` cannot suppress `${name}`, which is a warning from the Kix library. Only scorecard rules can be accepted, so Kix stopped evaluation.";
+            fix = "Remove this `accept` entry and address the warning if needed.";
           }
         else if !(definition.acceptable or true) then
           failWith {
-            message = "${subject}: `accept` names `${name}`, a rule that no package can accept.";
-            fix = "Remove the entry.";
+            message = "${subject}: packages cannot accept `${name}`, so Kix stopped evaluation.";
+            fix = "Remove this `accept` entry.";
           }
         else if level == "error" then
           failWith {
-            message = "${subject}: `accept` names `${name}`, whose level is `error`. A package can accept only a rule whose built-in level is `warning` or `info`.";
+            message = "${subject}: `accept` cannot suppress `${name}` because its default severity is `error`. Packages can accept only `warning` and `info` scorecard rules, so Kix stopped evaluation.";
             fix =
               if definition.grant or null != null then
-                "Remove the entry. If the software cannot run any other way, add \"${definition.grant}\" to the package's `meta.unsafe`, which covers every object of the package. Otherwise fix what the rule reports."
+                "Remove this `accept` entry. Fix the resource, or add \"${definition.grant}\" to the package's `meta.unsafe` (with a comment explaining why) if the software requires it."
               else
-                "Remove the entry and fix what the rule reports.";
+                "Remove this `accept` entry and fix the resource.";
           }
         else if scope == "namespace" || scope == "cluster" then
           failWith {
-            message = "${subject}: `accept` names `${name}`, which Kix judges for a whole ${scope}. One object cannot accept it.";
-            fix = "Remove the entry.";
+            message = "${subject}: `accept` cannot suppress `${name}`, which checks a whole ${scope}. An `accept` entry applies only to rules that check one object or one package, so Kix stopped evaluation.";
+            fix = "Remove this `accept` entry, or configure the rule in `scorecard.ruleOverrides` in the cluster definition.";
           }
         else
           name;
@@ -638,28 +638,28 @@ rec {
         in
         if !builtins.isAttrs entry then
           failWith {
-            message = "${subject}: an `accept` entry is a ${builtins.typeOf entry}. Each entry is a set with `rule` and `reason`.";
+            message = "${subject}: each `accept` entry must be an attribute set with `rule` and `reason`, got ${builtins.typeOf entry}. Kix stopped evaluation.";
             fix = "Write `${example}`.";
           }
         else if unknown != [ ] then
           failWith {
-            message = "${subject}: an `accept` entry sets ${quoted unknown}. An entry takes only `rule`, `container`, and `reason`.";
+            message = "${subject}: unknown field ${quoted unknown} in `accept` entry. Allowed fields are `rule`, `container`, and `reason`, so Kix stopped evaluation.";
             fix = "Remove ${quoted unknown}.";
           }
         else if !builtins.isString rule then
           failWith {
-            message = "${subject}: an `accept` entry names no rule.";
-            fix = "Add `rule = \"<name>\";` with the name `kix check` prints before the finding, such as `reliability.hasProbes`.";
+            message = "${subject}: an `accept` entry is missing a string `rule` name. Kix stopped evaluation.";
+            fix = "Set `rule = \"<name>\";` to the scorecard rule name from `kix check`, such as `reliability.hasProbes`.";
           }
         else if !builtins.isString reason || builtins.match "[[:space:]]*" reason != null then
           builtins.seq (checkRule rule) (failWith {
-            message = "${subject}: the `accept` entry for `${rule}` gives no reason.";
-            fix = "Add `reason = \"...\";`. State the fact about the upstream software that makes the finding expected, and name the version.";
+            message = "${subject}: the `accept` entry for `${rule}` must set `reason` to a string containing text, not an empty or whitespace-only string. Kix stopped evaluation.";
+            fix = "Set `reason = \"...\";` to explain why this finding cannot be fixed (for an upstream package, state the upstream behavior and version).";
           })
         else if container != null && !builtins.isString container then
           failWith {
-            message = "${subject}: the `accept` entry for `${rule}` sets `container` to a ${builtins.typeOf container}.";
-            fix = "Set `container` to the name of one container, or leave it out to cover every container of the object.";
+            message = "${subject}: the `accept` entry for `${rule}` sets `container` to ${builtins.typeOf container}, expected a string. Kix stopped evaluation.";
+            fix = "Set `container` to a single container name, or omit `container` to cover all containers in the resource.";
           }
         else
           {
@@ -669,7 +669,7 @@ rec {
     in
     if !builtins.isList accept then
       failWith {
-        message = "${subject}: `accept` is a ${builtins.typeOf accept}, and it takes a list of entries.";
+        message = "${subject}: `accept` must be a list of attribute sets, got ${builtins.typeOf accept}. Kix stopped evaluation.";
         fix = "Write `${example}`.";
       }
     else
@@ -690,13 +690,13 @@ rec {
         entries
       else
         builtins.deepSeq entries (failWith {
-          message = "${subject}: `accept` has two entries for `${repeated.rule}`${
+          message = "${subject}: `accept` has duplicate entries for `${repeated.rule}`${
             if repeated.container or null != null then
               " and container '${repeated.container}'"
             else
               " that name no container"
-          }.";
-          fix = "Keep one of them.";
+          }. Kix stopped evaluation.";
+          fix = "Remove the duplicate `accept` entry.";
         });
 
   # Mark the findings of one instance that its objects' `accept` entries
@@ -815,13 +815,13 @@ rec {
             inherit (e) container;
             message =
               if o.replaced or false then
-                "`accept` names ${o.kind} '${o.name}' for ${e.rule}, and the package replaced that chart object with one it builds. Move the entry to the call that builds the replacement."
+                "`accept` on `importChart` targets ${o.kind} '${o.name}' for ${e.rule}, but `replaceResource` replaced that chart resource, so this entry matched no finding. Move the `accept` entry to the replacement resource's builder call."
               else if o.absent or false then
-                "`accept` names ${o.kind} '${o.name}' for ${e.rule}, and the chart renders no such object. Remove the entry, or correct its key."
+                "`accept` on `importChart` targets ${o.kind} '${o.name}' for ${e.rule}, but the chart rendered no resource with that kind and name. Remove the entry or fix its `<Kind>/<name>` key."
               else
                 "${o.kind} '${o.name}' accepts ${e.rule}${
                   lib.optionalString (e.container != null) " for container '${e.container}'"
-                }, and that rule reports nothing there. Remove the entry.";
+                }, but that rule reported no matching finding. Remove the unused `accept` entry.";
             tags = [ ];
           })
           (
