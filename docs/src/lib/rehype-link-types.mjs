@@ -1,8 +1,8 @@
 // Classifies Markdown links at build time by target document type:
 // - Internal links (`/docs/tutorials/...`, `/docs/how-to/...`,
-//   `/docs/concepts/...`, `/docs/reference/...`) receive:
-//   - `data-link-kind`: "tutorial" | "how-to" | "explanation" | "reference"
-//   - `data-link-badge`: short label ("Tutorial", "How-to", "Explanation", "Reference")
+//   `/docs/concepts/...`, `/docs/reference/...`, `/docs/packages/...`) receive:
+//   - `data-link-kind`: "tutorial" | "how-to" | "concept" | "reference" | "package"
+//   - `data-link-badge`: short label ("Tutorial", "How-to", "Concept", "Reference", "Package")
 //   - `data-link-tooltip`: "<Quadrant> · <Target Page Title>" (plus "· #<Section>" when linking to an anchor)
 // - External links (`http://...`, `https://...`) receive:
 //   - `data-link-kind="external"`
@@ -21,6 +21,7 @@ const QUADRANTS = {
   tutorials: { kind: 'tutorial', badge: 'Tutorial' },
   'how-to': { kind: 'how-to', badge: 'How-to' },
   reference: { kind: 'reference', badge: 'Reference' },
+  packages: { kind: 'package', badge: 'Package' },
 };
 
 function walkMdx(dir) {

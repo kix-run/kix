@@ -14,7 +14,7 @@ import { backticksToHtml, stripBackticks } from '../lib/title-code';
 const { entry, sidebar } = Astro.locals.starlightRoute;
 const topics = Astro.locals.starlightSidebarTopics?.topics ?? [];
 const topicLabel = topics.find((topic) => topic.isCurrent)?.label;
-const eyebrow = pageSection(topicLabel, sidebar, entry.data.title);
+const eyebrow = pageSection(topicLabel, sidebar, entry.data.title, Astro.url.pathname);
 const title = backticksToHtml(eyebrow?.title ?? entry.data.title);
 ---
 

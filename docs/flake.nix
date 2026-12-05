@@ -2,7 +2,7 @@
 #
 # Build:  nix build ./docs#site        (as the latest release, at /docs)
 #         nix build ./docs#site-main   (as main, at /docs/main)
-# Dev:    nix run  ./docs#dev
+# Dev:    nix run  ./docs#dev          (arguments after `--` go to `astro dev`)
 #
 # This is a separate flake beside the repository's flake.nix, which does
 # not depend on it.
@@ -152,7 +152,7 @@
           #   content collection so they're not parsed as MDX). Pages
           #   reach them with Vite `?raw` imports.
           # - The package catalog lands under
-          #   `src/content/docs/reference/package-catalog/`.
+          #   `src/content/docs/packages/`.
           # `--no-preserve=mode` + chmod so the copies are writable:
           # files from the Nix store arrive read-only.
           #
@@ -167,9 +167,9 @@
             mkdir -p src/snippets
             cp -r --no-preserve=mode ${snippets}/. src/snippets/
             chmod -R u+w src/snippets
-            mkdir -p src/content/docs/reference/package-catalog
-            cp -r --no-preserve=mode ${reference}/. src/content/docs/reference/package-catalog/
-            chmod -R u+w src/content/docs/reference/package-catalog
+            mkdir -p src/content/docs/packages
+            cp -r --no-preserve=mode ${reference}/. src/content/docs/packages/
+            chmod -R u+w src/content/docs/packages
             npm run check:local-imports
             KIX_REPO_ROOT=${kix} npm run check:doc-refs
           '';
@@ -283,10 +283,10 @@
               # to refresh them run \`nix run ./docs#regen-captures-offline\`
               # (offline) or \`nix run ./docs#regen-captures\` (live).
               echo "→ syncing generated content into docs/src"
-              mkdir -p docs/src/snippets docs/src/content/docs/reference/package-catalog
+              mkdir -p docs/src/snippets docs/src/content/docs/packages
               cp -r --no-preserve=mode "$snip"/. docs/src/snippets/
-              cp -r --no-preserve=mode "$ref"/. docs/src/content/docs/reference/package-catalog/
-              chmod -R u+w docs/src/snippets docs/src/content/docs/reference/package-catalog
+              cp -r --no-preserve=mode "$ref"/. docs/src/content/docs/packages/
+              chmod -R u+w docs/src/snippets docs/src/content/docs/packages
 
               cd docs
 
@@ -299,7 +299,7 @@
               fi
 
               echo "→ starting Astro dev server"
-              exec npm run dev
+              exec npm run dev -- "$@"
             ''
           );
         };
