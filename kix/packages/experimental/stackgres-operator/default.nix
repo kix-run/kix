@@ -663,7 +663,7 @@ in
               spec = {
                 serviceAccount = self.serviceAccount;
                 # The Kubernetes default, written out for the scorecard's
-                # gracefulShutdown rule.
+                # hasTerminationGracePeriod rule.
                 terminationGracePeriodSeconds = 30;
                 # The image's user: 185 in the JVM image, 1000 in the native one.
                 securityContext = {

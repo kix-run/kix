@@ -115,7 +115,7 @@ in
       }) missingReadiness);
   };
 
-  gracefulShutdown = {
+  hasTerminationGracePeriod = {
     description = "Workloads should set terminationGracePeriodSeconds";
     level = "manifest";
     severity = "info";

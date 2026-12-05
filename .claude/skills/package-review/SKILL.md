@@ -245,7 +245,7 @@ when a check fails or the path is not evaluated by default.
 - W21d. Does a Job give a different result when it runs a second time? Kubernetes may run its pod again (`backoffLimit` retries, `restartPolicy = "OnFailure"`, an eviction after the work finished), and the rerun rule runs it again. Detection: in the script, `CREATE` without `IF NOT EXISTS` or an existence check, a generated password or key written over an existing one, an append to a file or a table, an API call that fails on "already exists". Fix: check whether the work is done and stop early, or make each step idempotent.
 - W21b. Does any object's name carry a hash of its content, to force a new object when the content changes? A rename is a removed object plus an added one: the old object stays until it is pruned, and when the object holds data (`kix.run/holds-data`) in a `lifecycle = "stateful"` package, the deploy reports a stateful replacement and stops until `--accept-migrations`. Detection: a `name` built from `builtins.hashString`, `out.sops.digest`, or a variable called `*Hash`, `*Digest`, or `*Fingerprint`. Fix: a fixed name. For a Job, add `kix.run/rerun` (W21a). For a workload that must restart, use a checksum annotation on the pod template.
 - W22. Are `helm.sh/hook` annotations left on native resources? Fix: Kix hook keys or delete.
-- W23. Is a pod-spec field set to its Kubernetes default (`dnsPolicy = "ClusterFirst"`, `automountServiceAccountToken = true`)? Fix: delete. `terminationGracePeriodSeconds` is the exception: `reliability.gracefulShutdown` asks for it, so a workload states it, at 30 with a comment when the program needs no longer drain.
+- W23. Is a pod-spec field set to its Kubernetes default (`dnsPolicy = "ClusterFirst"`, `automountServiceAccountToken = true`)? Fix: delete. `terminationGracePeriodSeconds` is the exception: `reliability.hasTerminationGracePeriod` asks for it, so a workload states it, at 30 with a comment when the program needs no longer drain.
 
 ### Images and versions (I)
 
@@ -337,7 +337,7 @@ when a check fails or the path is not evaluated by default.
 
 - L1. Do comments, defaults, examples, or tests name a private site, customer, cluster, provider region, pool, interface, or private repo? Fix: remove; a typed option with a public-safe default. Public flavour names (`ovh`, `eks`) are not leakage.
 - L2. Is one site's value the default (timezone, region, bucket, CIDR, hostPath, DNS provider)? Fix: required option or cluster config.
-- L3. Is `cluster.local` written outside a comment or `crds/`? *(lib: package-eval's source scan and `architecture.clusterDomainLiteral`)* Fix: `out.fqdn` or `clusterConfig.clusterDomain`; no `or "cluster.local"` fallback.
+- L3. Is `cluster.local` written outside a comment or `crds/`? *(lib: package-eval's source scan and `architecture.noClusterDomainLiteral`)* Fix: `out.fqdn` or `clusterConfig.clusterDomain`; no `or "cluster.local"` fallback.
 - L4. Is the package named after its delivery mechanism or a site rather than its function? Fix: rename.
 - L5. Do fixtures carry values strangers will copy (large sizes on kind, plaintext placeholders)? Fix: small, honest values.
 - L6. Does a native package justify a choice by "the upstream chart does"? Fix: justify from the program.
@@ -446,7 +446,7 @@ any Nix evaluation, and never use a `path:` flakeref.
 |---|---|---|
 | every-package-evaluates | `nix develop -c bash -c 'cd cli && cargo test -p kix-cli --test commands_test -- --ignored flake_checks_evaluate_with_helm'`. Runs the check through Kix because plain `nix build` cannot render Helm charts. Also checks each cluster's `PackageInstance` wiring. | eval errors on defaults (plus the `settings` entry) in a synthetic kind cluster with a non-default cluster domain, at availability `none` and `zone`; error-severity scorecard rules; `cluster.local` in source; `meta.version` parse; `out.version` published when a default tag names `meta.version` (I11); the option contract (O2), once per package and availability level and first, so a violation fails in seconds; stale `knownFailures` and exceptions |
 | kix-lib-tests | `nix build .#checks.x86_64-linux.kix-lib-tests --extra-experimental-features pipe-operators` | lib helpers and the tests under `kix/lib/tests/units/` |
-| scorecard | part of the eval; `kix check <cluster>` | probes, resources, non-root, `latest`, placeholders, owner, description, `monitorSelectorMatchesService`, `clusterDomainLiteral`, `selectorCoherence`, `unsafeGrants`, `volumeHasSource` |
+| scorecard | part of the eval; `kix check <cluster>` | probes, resources, non-root, `latest`, placeholders, owner, description, `monitorSelectorMatchesService`, `noClusterDomainLiteral`, `serviceSelectorFromWorkload`, `noUnsafeGrants`, `volumeHasSource` |
 | validate and cross-resource checks | part of the eval | SA and roleRef exist, Service selectors, unique names, CR-to-CRD declarations and served versions, declared Secret keys, managed Secret keys without values, one default class, claim and class references |
 | CRD vendoring | `nix shell nixpkgs#uv -c uv run --frozen scripts/vendor-crds.py --check` | stale or orphaned vendored CRDs and roles |
 | smoke cluster | `nix run .#kix -- check homelab-kind` | regressions in the full package set |

@@ -60,7 +60,7 @@ in
       ];
       description = ''
         Where a Secret's values may come from. Null accepts every source.
-        When set, the `security.secretSource` scorecard rule reports every
+        When set, the `security.secretSourceAccepted` scorecard rule reports every
         key of a Secret whose source is not listed. `inline`: the value is
         written in the Nix expression, so it is in the Nix store and in
         every build. `sops`: the deploy decrypts it from a SOPS file.
@@ -825,7 +825,7 @@ in
             description = ''
               Annotation domains handled outside Kix, such as cloud provider
               or organization annotations. The
-              `architecture.annotationDomainOwnership` scorecard rule ignores
+              `architecture.annotationOwnerIsDependency` scorecard rule ignores
               these domains instead of requiring an in-cluster package that
               declares them in `meta.annotationDomains`.
             '';

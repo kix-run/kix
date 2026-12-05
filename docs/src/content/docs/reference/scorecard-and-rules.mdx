@@ -51,7 +51,7 @@ scorecard.rules.organization.requiresOwner = {
 | `namespace` | Cluster namespace | `instances`, `resources`, `namespaceName`, `networkPolicyKinds` | `namespace` |
 | `cluster` | Cluster build | `allInstances`, `allResources`, `clusterConfig`, `externalNames`, `derivedResources` (manifests generated at the cluster level outside any package instance, such as default-deny, scrape, and `platformIntents` network policies; omitted from `allResources`) | none (the rule's finding may supply `namespace` and `resource`) |
 
-At the `namespace` and `cluster` levels, Kix strips dependency metadata (Nix string context) from manifest strings, so rules can use fields such as `metadata.name` as attribute set keys. At the `manifest` and `package` levels, manifest strings retain that context so rules such as `architecture.fqdnWithoutContext` can inspect it.
+At the `namespace` and `cluster` levels, Kix strips dependency metadata (Nix string context) from manifest strings, so rules can use fields such as `metadata.name` as attribute set keys. At the `manifest` and `package` levels, manifest strings retain that context so rules such as `architecture.noLiteralServiceFqdn` can inspect it.
 
 At the `manifest` and `package` levels, `resources` includes all resources shipped for the instance, including derived `PodDisruptionBudget` and network policy objects. Kix resolves a rule's effective severity before calling `appliesTo` or `check`; if a rule is disabled via `ruleOverrides.byRule.<name>.enabled = false`, neither function is called.
 
@@ -247,7 +247,7 @@ kix.scorecard.effectiveSeverity {
 }
 ```
 
-It returns `"info"`, `"warning"`, `"error"`, or `null` (when the scorecard or rule is disabled).
+It returns `"info"`, `"warning"`, `"error"`, or `null` (when the scorecard or rule is disabled). Passing a renamed or replaced rule name fails the build with `[K7580]` and gives the new name.
 
 :::tip[Use it in a task]
 See [Override scorecard severity](/docs/how-to/policy-ci-and-compliance/override-scorecard-severity/), [Disable scorecard rules](/docs/how-to/policy-ci-and-compliance/disable-scorecard-rules/), and [Fail the build on scorecard findings](/docs/how-to/policy-ci-and-compliance/fail-the-build-on-scorecard-findings/).
@@ -259,7 +259,7 @@ Defined in `kix.rules.security` (`kix/lib/rules/security.nix`). Unless noted oth
 
 | Rule | Level | Declared severity | `meta.unsafe` exemption | What it checks |
 | --- | --- | --- | --- | --- |
-| `security.secretSource` | `manifest` | `error` | none | When `cluster.secrets.accept` is non-null, checks every `Secret` and `scope.mkSecretRef` marker to ensure all non-`plain` keys come from an accepted source (`inline`, `sops`, `external`, `controller`, or `configuration`). |
+| `security.secretSourceAccepted` | `manifest` | `error` | none | When `cluster.secrets.accept` is non-null, checks every `Secret` and `scope.mkSecretRef` marker to ensure all non-`plain` keys come from an accepted source (`inline`, `sops`, `external`, `controller`, or `configuration`). |
 | `security.nonRoot` | `manifest` | `error` | `"run-as-root"` | Every regular and init container resolves to `runAsNonRoot = true`, or to `runAsNonRoot = null` with a non-zero `runAsUser` (container `securityContext` overrides pod `securityContext`). |
 | `security.noPrivileged` | `manifest` | `error` | `"privileged"` | No regular or init container sets `securityContext.privileged = true`. |
 | `security.readOnlyRootfs` | `manifest` | `warning` | none | Every regular and init container sets `securityContext.readOnlyRootFilesystem = true`. |
@@ -268,9 +268,9 @@ Defined in `kix.rules.security` (`kix/lib/rules/security.nix`). Unless noted oth
 | `security.noLatestTag` | `manifest` | `warning` | none | Every regular and init container image has an explicit tag other than `:latest`. |
 | `security.noUnresolvedPlaceholder` | `manifest` | `warning` | none | No container image string contains `REPLACE_ME`, `REPLACEME`, `CHANGE_ME`, `CHANGEME`, `PLACEHOLDER`, `TODO`, `FIXME`, `XXX`, or an unexpanded `${...}`. |
 | `security.hasNetworkPolicy` | `namespace` | `warning` | none | Every namespace containing a `Deployment`, `StatefulSet`, or `DaemonSet` also contains at least one `NetworkPolicy` or enforcer policy kind (`out.netpol.policyKinds`). |
-| `security.networkPolicyWidened` | `cluster` | `warning` | none | Checks `NetworkPolicy` objects annotated with `kix.run/network-policy-widened`, which Kix sets when a standard `NetworkPolicy` allows broader traffic than intended (for example, CIDR rules matching in-cluster IPs or brief outbound traffic during pod startup on EKS). Reports one summary per reason code with the affected policy count: a warning when setting a `cluster.network` option narrows the rule, or `info` for a platform limit that no setting changes. Also records an `info` finding per affected policy. Run `kix check -v` to list `info` findings. Raising this rule to `error` (with `scorecard.maxSeverity = "error"`) fails the build only on reasons a `cluster.network` setting can fix. See [Standard NetworkPolicy](/docs/reference/cluster-configuration/#standard-networkpolicy). |
+| `security.noWidenedNetworkPolicy` | `cluster` | `warning` | none | Checks `NetworkPolicy` objects annotated with `kix.run/network-policy-widened`, which Kix sets when a standard `NetworkPolicy` allows broader traffic than intended (for example, CIDR rules matching in-cluster IPs or brief outbound traffic during pod startup on EKS). Reports one summary per reason code with the affected policy count: a warning when setting a `cluster.network` option narrows the rule, or `info` for a platform limit that no setting changes. Also records an `info` finding per affected policy. Run `kix check -v` to list `info` findings. Raising this rule to `error` (with `scorecard.maxSeverity = "error"`) fails the build only on reasons a `cluster.network` setting can fix. See [Standard NetworkPolicy](/docs/reference/cluster-configuration/#standard-networkpolicy). |
 
-When a package declares one of the four `meta.unsafe` grants above, the corresponding security rule is skipped for that package and [`architecture.unsafeGrants`](#built-in-architecture-rules) records an `info` finding so the exception stays visible in audits.
+When a package declares one of the four `meta.unsafe` grants above, the corresponding security rule is skipped for that package and [`architecture.noUnsafeGrants`](#built-in-architecture-rules) records an `info` finding so the exception stays visible in audits.
 
 ## Built-in reliability rules
 
@@ -280,7 +280,7 @@ Defined in `kix.rules.reliability` (`kix/lib/rules/reliability.nix`). All rules 
 | --- | --- | --- | --- |
 | `reliability.boundedResources` | `manifest` | `warning` | Every regular and init container sets both `cpu` and `memory` under `resources.requests` and `resources.limits`. Skips `limits.cpu` when [`cluster.defaultLimits.cpu`](/docs/reference/cluster-configuration/#default-resource-limits) is `"none"`, and `limits.memory` when `cluster.defaultLimits.memory` is `"none"`. |
 | `reliability.hasProbes` | `manifest` | `warning` | Every regular container (excluding init containers) defines both `livenessProbe` and `readinessProbe`. |
-| `reliability.gracefulShutdown` | `manifest` | `info` | The pod spec sets `terminationGracePeriodSeconds` to a positive integer. |
+| `reliability.hasTerminationGracePeriod` | `manifest` | `info` | The pod spec sets `terminationGracePeriodSeconds` to a positive integer. |
 | `reliability.volumeHasSource` | `manifest` | `error` | Every entry in `spec.template.spec.volumes` retains a volume source after manifest normalization (catches constructors where all optional fields were `null` and collapsed without [`kix.keep`](/docs/reference/composition-helpers/)). |
 
 ## Built-in governance rules
@@ -291,7 +291,7 @@ Defined in `kix.rules.governance` (`kix/lib/rules/governance.nix`).
 | --- | --- | --- | --- |
 | `governance.hasOwner` | `package` | `warning` | The package's `meta.owner` is set (for example, `"platform"` or `"app-team"`). |
 | `governance.hasDescription` | `package` | `info` | The package's `meta.description` is a non-empty string. |
-| `governance.labelStandards` | `manifest` | `info` | Every `Deployment`, `StatefulSet`, and `DaemonSet` carries `app.kubernetes.io/name` and `app.kubernetes.io/managed-by` in `metadata.labels`. |
+| `governance.hasStandardLabels` | `manifest` | `info` | Every `Deployment`, `StatefulSet`, and `DaemonSet` carries `app.kubernetes.io/name` and `app.kubernetes.io/managed-by` in `metadata.labels`. |
 
 ## Built-in architecture rules
 
@@ -299,18 +299,18 @@ Defined in `kix.rules.architecture` (`kix/lib/rules/architecture.nix`). These ru
 
 | Rule | Level | Declared severity | What it checks |
 | --- | --- | --- | --- |
-| `architecture.annotationDomainOwnership` | `package` | `warning` | Domain-prefixed keys in `metadata.annotations` must belong to a reserved domain (`kubernetes.io`, `k8s.io`, `kix.run`, `helm.sh`, `kubebuilder.io`), a domain in `scorecard.knownAnnotationDomains`, a domain in `annotationDomains` on a `kix.mkImport` instance in the cluster (no dependency required unless a managed package also declares it), or a domain declared in an in-cluster package's `meta.annotationDomains` that this package depends on (directly or transitively). |
+| `architecture.annotationOwnerIsDependency` | `package` | `warning` | Domain-prefixed keys in `metadata.annotations` must belong to a reserved domain (`kubernetes.io`, `k8s.io`, `kix.run`, `helm.sh`, `kubebuilder.io`), a domain in `scorecard.knownAnnotationDomains`, a domain in `annotationDomains` on a `kix.mkImport` instance in the cluster (no dependency required unless a managed package also declares it), or a domain declared in an in-cluster package's `meta.annotationDomains` that this package depends on (directly or transitively). |
 | `architecture.controllerRequiresCrds` | `package` | `warning` | When a package renders at least one `CustomResourceDefinition` and at least one `Deployment`, `StatefulSet`, or `DaemonSet`, at least one of those workloads must depend on one of the definitions (through `requires`, `extraDeps`, or string context). Listing the definitions in `root.requires` orders consumers after them, not the controller. |
-| `architecture.untrackedReferences` | `cluster` | `info` | Audits every [`kix.untrackedRef`](/docs/reference/composition-helpers/#facts-and-untrackedref) name that does not identify a creator via `{ kind; name; by; }` or a single-owner `{ name; by = "self"; }`. |
-| `architecture.unsafeGrants` | `package` | `info` | Lists every grant in a package's `meta.unsafe` (`"raw-pvc"`, `"host-network"`, `"privileged"`, `"run-as-root"`, `"cluster-admin"`). |
+| `architecture.noUntrackedReferences` | `cluster` | `info` | Audits every [`kix.untrackedRef`](/docs/reference/composition-helpers/#facts-and-untrackedref) name that does not identify a creator via `{ kind; name; by; }` or a single-owner `{ name; by = "self"; }`. |
+| `architecture.noUnsafeGrants` | `package` | `info` | Lists every grant in a package's `meta.unsafe` (`"raw-pvc"`, `"host-network"`, `"privileged"`, `"run-as-root"`, `"cluster-admin"`). |
 | `architecture.distinctWorkloadSelectors` | `package` | `error` | Within a package instance, no `Deployment`, `StatefulSet`, `DaemonSet`, or `Job` `spec.selector` (`matchLabels` and `matchExpressions`) may match another workload's pod template labels. |
 | `architecture.consistentPortNames` | `package` | `warning` | A named container port must map to the same port number across all workloads in the same package instance. |
 | `architecture.distinctSameKindLabels` | `package` | `error` | When an instance renders multiple `Service` objects, no Service's `metadata.labels` may be equal to or a subset of another Service's `metadata.labels` (add a distinguishing label such as `app.kubernetes.io/component`). |
-| `architecture.selectorCoherence` | `manifest` | `warning` | Every non-empty `Service` selector must carry Nix dependency context from a workload (for example, via `kix.service.fromWorkload` or `workload.out.selector`), unless the Service carries `kix.run/operand-of`. |
+| `architecture.serviceSelectorFromWorkload` | `manifest` | `warning` | Every non-empty `Service` selector must carry Nix dependency context from a workload (for example, via `kix.service.fromWorkload` or `workload.out.selector`), unless the Service carries `kix.run/operand-of`. |
 | `architecture.monitorSelectorMatchesService` | `cluster` | `error` | Every `ServiceMonitor` and `VMServiceScrape` selector must match the `metadata.labels` of exactly one `Service` (or `scope.mkServiceRef`) with a matching port, unless exempted with `kix.run/monitors-external-service: "true"`. |
-| `architecture.externalMonitorTargets` | `manifest` | `info` | Audits every `ServiceMonitor` or `VMServiceScrape` annotated with `kix.run/monitors-external-service: "true"`. |
-| `architecture.fqdnWithoutContext` | `manifest` | `warning` | Strings containing `<service>.<namespace>.svc` in a workload spec must carry Nix dependency context from a `Service` or `scope.mkServiceRef` (`out.fqdn` or `out.url`). |
-| `architecture.clusterDomainLiteral` | `cluster` | `error` | When `clusterDomain` is not `"cluster.local"`, no rendered resource (other than a `CustomResourceDefinition`) may contain a string with literal `cluster.local` DNS labels. |
+| `architecture.noExternalMonitorTargets` | `manifest` | `info` | Audits every `ServiceMonitor` or `VMServiceScrape` annotated with `kix.run/monitors-external-service: "true"`. |
+| `architecture.noLiteralServiceFqdn` | `manifest` | `warning` | Strings containing `<service>.<namespace>.svc` in a workload spec must carry Nix dependency context from a `Service` or `scope.mkServiceRef` (`out.fqdn` or `out.url`). |
+| `architecture.noClusterDomainLiteral` | `cluster` | `error` | When `clusterDomain` is not `"cluster.local"`, no rendered resource (other than a `CustomResourceDefinition`) may contain a string with literal `cluster.local` DNS labels. |
 
 ## Names of findings
 
@@ -345,8 +345,6 @@ If `scorecard.ruleOverrides` names an unknown rule, evaluation fails with `[K758
 - Give each distinct condition its own name. Two checks share a name only when you would always configure them together.
 - Treat names as stable public identifiers. Kix never reuses a name for a different meaning, and when a name changes, unknown-rule errors point to the replacement.
 - Spell out full Kubernetes resource kinds (for example, `persistentVolumeClaimExists` rather than `pvcExists`).
-
-These conventions apply to new names; older topic-style scorecard rules such as `reliability.gracefulShutdown` keep their existing names for compatibility.
 
 ### Library warnings
 

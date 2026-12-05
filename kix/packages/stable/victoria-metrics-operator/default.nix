@@ -84,7 +84,7 @@ in
     };
     # This package owns the operator.victoriametrics.com annotation domain
     # (it stamps its CRDs with it); declared for the
-    # architecture.annotationDomainOwnership lint.
+    # architecture.annotationOwnerIsDependency lint.
     annotationDomains = [ "operator.victoriametrics.com" ];
   };
 

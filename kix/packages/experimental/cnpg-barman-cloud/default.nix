@@ -476,7 +476,7 @@ in
             metadata.labels = scope.selectorLabels;
             spec = {
               serviceAccount = self.serviceAccount;
-              # The Kubernetes default, stated as reliability.gracefulShutdown
+              # The Kubernetes default, stated as reliability.hasTerminationGracePeriod
               # asks.
               terminationGracePeriodSeconds = 30;
               securityContext = {

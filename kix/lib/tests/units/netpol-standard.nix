@@ -823,7 +823,7 @@ in
       };
       findingsOf =
         cluster:
-        builtins.filter (f: lib.hasSuffix "networkPolicyWidened" f.rule) cluster.scorecardReport.findings;
+        builtins.filter (f: lib.hasSuffix "noWidenedNetworkPolicy" f.rule) cluster.scorecardReport.findings;
       eksWith =
         network:
         eksCluster [
@@ -849,10 +849,10 @@ in
             {
               # Only this rule, raised to error, so another rule's error
               # does not decide the outcome.
-              scorecard.rules.security.networkPolicyWidened =
-                (import ../../rules/security.nix { inherit lib; }).networkPolicyWidened;
+              scorecard.rules.security.noWidenedNetworkPolicy =
+                (import ../../rules/security.nix { inherit lib; }).noWidenedNetworkPolicy;
               scorecard.maxSeverity = "error";
-              scorecard.ruleOverrides.byRule."security.networkPolicyWidened".severity = "error";
+              scorecard.ruleOverrides.byRule."security.noWidenedNetworkPolicy".severity = "error";
             }
           ]
           ++ modules
@@ -876,7 +876,7 @@ in
   # range holds only pods is a warning, and the shared pod range is info.
   netpol-standard-widened-fixable-field =
     let
-      rule = (import ../../rules/security.nix { inherit lib; }).networkPolicyWidened;
+      rule = (import ../../rules/security.nix { inherit lib; }).noWidenedNetworkPolicy;
       policy = name: ids: {
         kind = "NetworkPolicy";
         metadata = {

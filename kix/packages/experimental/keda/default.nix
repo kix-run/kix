@@ -1008,7 +1008,7 @@ in
               spec = {
                 serviceAccount = self.metricsServerServiceAccount;
                 # The server holds no state; 30 is the Kubernetes default,
-                # written out for the reliability.gracefulShutdown rule.
+                # written out for the reliability.hasTerminationGracePeriod rule.
                 terminationGracePeriodSeconds = 30;
                 securityContext = podSecurity;
                 # Service links would put KEDA_* variables from this

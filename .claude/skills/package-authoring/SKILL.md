@@ -603,7 +603,7 @@ Mandatory:
    also test it with standard `NetworkPolicy`: add it to
    `clusters/test-netpol-gke.nix` or `clusters/test-netpol-eks.nix`, run
    `kix check`, and inspect the generated policies and any
-   `security.networkPolicyWidened` findings.
+   `security.noWidenedNetworkPolicy` findings.
 4. Nothing in `flake.nix`: `clusters/test-<pkg>.nix` registers itself under
    the key `<pkg>`. A cluster kept in a directory, such as
    `clusters/test-<pkg>/kind.nix`, needs a line under `clusters` there.

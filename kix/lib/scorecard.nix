@@ -282,7 +282,7 @@ rec {
       # The resource objects behind `resources`, for rules that need a
       # resource's identity path or its declared dependencies.
       resourceObjects ? [ ],
-      # Inputs for the architecture.annotationDomainOwnership rule.
+      # Inputs for the architecture.annotationOwnerIsDependency rule.
       annotationDomainIndex ? { },
       resolvedDepTargets ? [ ],
       knownAnnotationDomains ? [ ],
