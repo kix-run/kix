@@ -13,7 +13,7 @@ Use `packages.experimental.db-operator`,
 `packages.experimental.db-operator-instance`, and
 `packages.experimental.db-operator-database` to create a PostgreSQL database,
 login role, and credentials `Secret` for each application with
-[DB Operator](https://github.com/db-operator/db-operator) 2.47.0.
+[DB Operator](https://github.com/db-operator/db-operator) 2.48.1.
 
 Your cluster needs `packages.experimental.cert-manager` (see
 [Configure cert-manager issuers](/docs/how-to/package-task-guides/configure-cert-manager-issuers/))
@@ -91,7 +91,7 @@ exact names with `^` and `$`. If you create a `Database` in an excluded
 namespace, it never becomes ready and `kix deploy` eventually times out.
 
 When `deps.postgres` publishes `out.tls = true` (as `cnpg-cluster` does),
-`db-operator-instance` enables TLS with `skip-verify = true`. DB Operator 2.47
+`db-operator-instance` enables TLS with `skip-verify = true`. DB Operator
 cannot load custom CA certificates for database servers, so it can only verify
 certificates signed by a public CA. If your server uses a public CA certificate,
 set `extraSpec.endpoint.sslConnection.skip-verify = false`.
@@ -119,14 +119,6 @@ default-deny network policies block the operator from reaching the server and
 the `DbInstance` never becomes ready. Kix does not add egress rules from your
 application pods to an external database server; if your cluster enforces
 default-deny egress, add egress rules for those applications yourself.
-
-:::caution[DB Operator 2.47 connects without TLS when creating databases]
-Although `DbInstance` health checks use `sslConnection`, DB Operator 2.47
-connects with `sslmode=disable` (without TLS) when creating and configuring each
-`Database`. If your PostgreSQL server rejects unencrypted connections, as many
-managed PostgreSQL services do, the `DbInstance` becomes ready while every
-`Database` on it fails.
-:::
 
 ## Create an application database
 

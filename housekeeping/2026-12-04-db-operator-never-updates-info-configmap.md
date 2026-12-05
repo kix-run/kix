@@ -1,0 +1,3 @@
+# 2026-12-04 · `kix/packages/experimental/db-operator-database` · DB Operator never updates a Database's info ConfigMap after creating it.
+
+`HandleCreateOrUpdate` in upstream's `internal/helpers/kube/kube.go` (2.48.1) creates the ConfigMap, and when it exists already, reads the stored copy back and writes that, so `DB_CONN`, `DB_PORT`, and `SSL_MODE` keep their first values. On kind, `apps/app-db-credentials` kept `SSL_MODE: disable` after 2.48.1 turned on TLS for its DbInstance, while a new Database got `require`. Nothing in Kix reads the ConfigMap, but a consumer that reads it gets stale values. No upstream issue was found for this.
