@@ -1136,7 +1136,6 @@ in
               identityHashes = map (r: if r ? outPath then k8s.extractStoreHash r.outPath else null) allResources;
               owners = map (r: resourceOwners.${outPathKey r} or null) allResources;
               hookBuilt = map (r: hookBuiltPaths ? ${outPathKey r}) allResources;
-              inherit networkPolicyKinds;
               externalNames = externalRefNames;
             }
           );

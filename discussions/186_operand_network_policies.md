@@ -152,9 +152,12 @@ accepted a built-in workload or a custom resource. It now also accepts
 controller turns into pods", and an Ingress is one in more cases than ACME:
 the Tailscale operator runs a proxy StatefulSet for each Ingress of its
 class. A ConfigMap or a `NetworkPolicy` is still refused (`[K9077]`). A
-network policy kind that is a custom resource (`CiliumNetworkPolicy`, or any
-kind in the enforcer's `policyKinds`) is refused with `[K7410]`: before, a
-`CiliumNetworkPolicy` could name itself and skip the check.
+network policy kind that is a custom resource (`cilium.io`
+`CiliumNetworkPolicy` and `CiliumClusterwideNetworkPolicy`, a fixed list
+compared by group and kind) is refused with `[K7410]`: before, a
+`CiliumNetworkPolicy` could name itself and skip the check. A four-part name
+whose namespace is empty or `cluster-scoped` is malformed, so the annotation
+cannot name a cluster-scoped resource.
 
 ## Change records
 

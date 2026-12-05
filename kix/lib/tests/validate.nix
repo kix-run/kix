@@ -191,6 +191,15 @@ let
     (service ns "web" podLabels { })
   ];
 
+  # The failure records of `ms`.
+  crossOf =
+    ms:
+    validate.crossResourceFailures {
+      manifests = ms;
+      identityHashes = map idOf ms;
+      owners = map (_: null) ms;
+    };
+
   # The names of the checks that fail on `ms`, one per failure.
   rulesOf =
     ms:
@@ -962,38 +971,76 @@ in
         ]
       );
 
-  # The kinds the enforcer emits are refused too.
-  v12o-operand-of-enforcer-policy-kind =
+  # The refused kinds are fixed and compared by group and kind:
+  # CiliumClusterwideNetworkPolicy is refused, and a custom kind named
+  # CiliumNetworkPolicy in another group is not.
+  v12o-operand-of-policy-kind-by-group =
     let
-      ms = base "a" ++ [
-        (res "NetworkPolicy" "a" "typo" {
+      policyNaming =
+        decl:
+        res "NetworkPolicy" "a" "typo" {
           apiVersion = "networking.k8s.io/v1";
-          metadata.annotations.${kixKeys.operandOf} = "example.io/ExamplePolicy/x";
+          metadata.annotations.${kixKeys.operandOf} = decl;
           spec.podSelector.matchLabels.app = "wbe";
-        })
-        (res "ExamplePolicy" "a" "x" { apiVersion = "example.io/v1"; })
-      ];
-      run =
-        kinds:
-        map validate.failureText (
-          builtins.filter (f: f.rule == "validation.networkPolicySelectsPods") (
-            validate.crossResourceFailures {
-              manifests = ms;
-              identityHashes = map idOf ms;
-              owners = map (_: null) ms;
-              networkPolicyKinds = kinds;
-            }
-          )
-        );
+        };
+      other = res "CiliumNetworkPolicy" "a" "x" { apiVersion = "example.io/v1"; };
+      check12 = ms: builtins.filter (f: f.rule == "validation.networkPolicySelectsPods") (crossOf ms);
     in
     (
-      run [ ] == [ ]
-      && builtins.length (run [ "ExamplePolicy" ]) == 1
-      && lib.hasInfix "ExamplePolicy is a network policy and does not create pods" (
-        builtins.head (run [ "ExamplePolicy" ])
+      onlyFailure "networkPolicySelectsPods" "but CiliumClusterwideNetworkPolicy is a network policy" (
+        base "a" ++ [ (policyNaming "cilium.io/CiliumClusterwideNetworkPolicy/x") ]
+      )
+      &&
+        check12 (
+          base "a"
+          ++ [
+            other
+            (policyNaming "example.io/CiliumNetworkPolicy/x")
+          ]
+        ) == [ ]
+    )
+    || throw "policy kinds by group";
+
+  # A four-part name whose namespace is "cluster-scoped" or empty is
+  # malformed. Validation files cluster-scoped resources under that word, so
+  # it would otherwise reach any cluster-scoped resource.
+  v12p-operand-of-cluster-scoped-namespace =
+    let
+      issuer = res "ClusterIssuer" null "le" { apiVersion = "cert-manager.io/v1"; };
+      check12 =
+        ms:
+        map validate.failureText (
+          builtins.filter (f: f.rule == "validation.networkPolicySelectsPods") (crossOf ms)
+        );
+      malformed =
+        ms:
+        builtins.length (check12 ms) == 1
+        && lib.hasInfix "which is not in the form" (builtins.head (check12 ms));
+      policyNaming =
+        decl:
+        res "NetworkPolicy" "a" "typo" {
+          apiVersion = "networking.k8s.io/v1";
+          metadata.annotations.${kixKeys.operandOf} = decl;
+          spec.podSelector.matchLabels.app = "wbe";
+        };
+    in
+    (
+      malformed (
+        base "a"
+        ++ [
+          issuer
+          (policyNaming "cert-manager.io/ClusterIssuer/cluster-scoped/le")
+        ]
+      )
+      && malformed (
+        base "a"
+        ++ [
+          issuer
+          (policyNaming "cert-manager.io/ClusterIssuer//le")
+        ]
       )
     )
-    || throw "enforcer policy kinds: ${builtins.toJSON (run [ "ExamplePolicy" ])}";
+    || throw "cluster-scoped operand-of namespace";
 
   # An Ingress stands for the pods a controller runs for it, such as
   # cert-manager's HTTP-01 solver pods.

@@ -41,7 +41,14 @@ let
     NetworkPolicy = "networking.k8s.io";
     CiliumNetworkPolicy = "cilium.io";
   };
-  checkedPolicyKinds = builtins.attrNames checkedPolicyGroups;
+
+  # The network policy kinds `kix.run/operand-of` may not name, as
+  # "<group>/<Kind>". A policy does not create pods.
+  policyKindIds = [
+    "networking.k8s.io/NetworkPolicy"
+    "cilium.io/CiliumNetworkPolicy"
+    "cilium.io/CiliumClusterwideNetworkPolicy"
+  ];
 in
 rec {
   # Return a failure of `crossResourceFailures` as one text, for tests.
@@ -66,9 +73,6 @@ rec {
       # processor, or a cluster processor built, and that no package holds
       # as a part.
       hookBuilt ? map (_: false) manifests,
-      # The policy kinds the cluster's network policy enforcer emits
-      # (`policyKinds` of its `out.netpol`).
-      networkPolicyKinds ? [ ],
       externalNames ? { },
     }:
     let
@@ -274,9 +278,7 @@ rec {
         }) resources
       );
       operandOf = obj: obj.metadata.annotations.${operandOfAnnotation} or null;
-      # Check 12 reads these kinds, and the enforcer emits its own.
-      policyKinds = checkedPolicyKinds ++ networkPolicyKinds;
-      isPolicyKind = kind: builtins.elem kind policyKinds;
+      isPolicyKind = group: kind: builtins.elem "${group}/${kind}" policyKindIds;
       isOperandKind =
         group: kind:
         (workloadKinds.kinds ? ${kind} && workloadKinds.kinds.${kind}.group == group)
@@ -286,7 +288,10 @@ rec {
       # Parse the operand-of annotation on `obj` into
       # `{ decl; group; kind; namespace; name; }`, with `namespace` defaulting
       # to the namespace of `obj`. Return null when it is absent, and
-      # `{ decl; malformed = true; }` when it has neither three nor four parts.
+      # `{ decl; malformed = true; }` when it has neither three nor four parts,
+      # or when the four-part namespace is empty or "cluster-scoped".
+      # `resourceIds` files cluster-scoped resources under that word, which
+      # would make any cluster-scoped resource a target.
       operandTarget =
         obj:
         let
@@ -305,7 +310,13 @@ rec {
             namespace = obj.metadata.namespace or "cluster-scoped";
             name = at 2;
           }
-        else if count == 4 then
+        else if
+          count == 4
+          && !(builtins.elem (at 2) [
+            ""
+            "cluster-scoped"
+          ])
+        then
           {
             inherit decl;
             group = at 0;
@@ -333,7 +344,7 @@ rec {
           "malformed"
         else if !(isOperandKind t.group t.kind) then
           "wrong-kind"
-        else if isPolicyKind t.kind then
+        else if isPolicyKind t.group t.kind then
           "policy-kind"
         else if resourceIds ? "${t.group}/${t.kind}/${t.namespace}/${t.name}" then
           "ok"
