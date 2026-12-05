@@ -108,8 +108,9 @@ in
       };
       description = ''
         Number of connector pods (at least `1`). Use `2` or more to keep the
-        tunnel connected during pod restarts. Defaults to `1` when
-        `availability` is `"none"`, and `2` otherwise.
+        tunnel connected during pod restarts. Defaults to `1` when the
+        `availability` level is `"none"`, and `2` at `"pod"`, `"node"`, or
+        `"zone"`.
       '';
     };
     resources = kix.options.resources {
@@ -162,8 +163,8 @@ in
                 scope.fail {
                   id = "K1277";
                   option = "replicas";
-                  message = "replicas is ${toString config.replicas}, but the cloudflared Deployment requires at least 1 connector pod, so Kix stopped the build.";
-                  fix = "Set replicas to 1 or higher (or omit replicas to use the default), or remove this cloudflared instance to stop the tunnel.";
+                  message = "replicas is ${toString config.replicas}. The connector Deployment needs at least 1 pod to open the tunnel, so Kix stopped the build.";
+                  fix = "Set replicas to 1 or higher, omit replicas to use the default, or remove this instance to stop the tunnel.";
                 };
             selector.matchLabels = scope.selectorLabels;
             template.metadata.annotations = lib.optionalAttrs kixBuilt {
