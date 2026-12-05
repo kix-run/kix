@@ -329,9 +329,10 @@ pub(crate) fn project_to_evaluate(flake: &str) -> miette::Result<PathBuf> {
         return Ok(path);
     }
     Err(miette::miette!(
-        "Kix found no project in {}: it has no flake.nix, and neither has any folder above it. \
-         Run Kix in the folder that holds your project's flake.nix, or pass `--flake <DIR>` \
-         (or set KIX_FLAKE) to name that folder.",
+        "no Kix project found in {}: neither that directory nor any parent directory \
+         contains flake.nix. Nothing was built or changed.\n\
+         Next: run the command from the directory containing your project's flake.nix, \
+         or pass `--flake <DIR>` (or set `KIX_FLAKE`) to point to that directory.",
         std::path::absolute(&path).unwrap_or(path).display()
     ))
 }
@@ -413,7 +414,7 @@ mod tests {
         let empty = root.path().join("empty");
         std::fs::create_dir_all(&empty).unwrap();
         let err = project_to_evaluate(empty.to_str().unwrap()).unwrap_err();
-        assert!(err.to_string().contains("Kix found no project"), "{err}");
+        assert!(err.to_string().contains("no Kix project found in"), "{err}");
         assert!(err.to_string().contains("--flake <DIR>"), "{err}");
 
         let project = root.path().join("project");

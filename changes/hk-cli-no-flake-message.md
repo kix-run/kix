@@ -1,4 +1,4 @@
 +++
 kind = "fixed"
 +++
-Kix now says it found no project, and names `--flake`, when it runs in a folder with no `flake.nix` in it or in any folder above it. Before, it printed Nix's own error under the full `nix eval` command line.
+Commands that evaluate or build a project now report that no Kix project was found when neither the directory nor any parent directory contains `flake.nix`. This applies to both the current directory and local paths set with `--flake` or `KIX_FLAKE`. The error names the directory and shows how to point to your project directory with `--flake <DIR>` or `KIX_FLAKE`. Previously, Kix printed a raw evaluation error without mentioning `--flake` or `KIX_FLAKE`.
