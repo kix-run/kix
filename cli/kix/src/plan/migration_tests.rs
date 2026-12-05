@@ -391,7 +391,7 @@ async fn the_first_deploy_moves_every_object_to_revisions() {
 
     // The kept orphan stays an orphan the warn-only prune reports.
     let again = plan(&api, "a", &new).await;
-    assert!(written(&again).is_empty(), "{:?}", written(&again));
+    assert!(written(&again).is_empty(), "{:#?}", again.objects().writes);
     assert_eq!(again.metadata_rewrites(), 0);
     assert_eq!(again.orphans().len(), 1);
 }
@@ -535,7 +535,7 @@ async fn a_shared_object_keeps_its_note_until_the_other_cluster_moves() {
 
     let again = plan(&api, "a", &a_new).await;
     assert_eq!(again.metadata_rewrites(), 0);
-    assert!(written(&again).is_empty(), "{:?}", written(&again));
+    assert!(written(&again).is_empty(), "{:#?}", again.objects().writes);
 }
 
 /// The operator's repair of a Kix cluster an older Kix deployed plans
@@ -1314,7 +1314,7 @@ async fn a_run_that_cannot_record_its_applied_hashes_stops_before_it_finalizes()
     deploy(&api, "a", &r2).await.unwrap();
     assert_eq!(phase(&r2), PHASE_ACTIVE);
     let again = plan(&api, "a", &r2).await;
-    assert!(written(&again).is_empty(), "{:?}", written(&again));
+    assert!(written(&again).is_empty(), "{:#?}", again.objects().writes);
 }
 
 /// An object a failed deploy applied keeps its applied hash when the next
@@ -1375,7 +1375,7 @@ async fn a_redeploy_of_the_converted_record_keeps_its_applied_hashes() {
 
     deploy(&api, "a", &old).await.unwrap();
     let again = plan(&api, "a", &old).await;
-    assert!(written(&again).is_empty(), "{:?}", written(&again));
+    assert!(written(&again).is_empty(), "{:#?}", again.objects().writes);
 }
 
 /// Put on `api` the Activation and PackageInstance definitions as an earlier
@@ -1514,4 +1514,40 @@ async fn the_conversion_of_an_older_record_leaves_out_kixs_own_definitions() {
     let (built, kept) = revisions_of(&api, "a", &old).await;
     assert_eq!(named(&built), ["web"]);
     assert!(kept.is_none(), "{kept:?}");
+}
+
+/// A first deploy that ended Failed after it applied every object leaves no
+/// current record. The next deploy changes no object, but it still runs and
+/// makes its record current, so the deploy after it compares with that
+/// record and has nothing to do.
+#[tokio::test]
+async fn a_deploy_with_nothing_to_change_after_a_failed_first_deploy_leaves_an_active_record() {
+    let api = FakeApi::new([]);
+    api.track_owners();
+    let graph = release("a", "a-r0", &[config_map("same", "1")]);
+    deploy(&api, "a", &graph).await.unwrap();
+    let name = record_of(&graph)["metadata"]["name"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    api.update_as(
+        "kix-cli",
+        Some("status"),
+        lifecycle::RECORD_KIND,
+        &name,
+        |r| {
+            r["status"]["phase"] = json!(PHASE_FAILED);
+        },
+    );
+
+    let read = crate::plan::LastRuns::Read { failed: Vec::new() };
+    let again = plan(&api, "a", &graph).await;
+    assert!(written(&again).is_empty(), "{:#?}", again.objects().writes);
+    assert_eq!(again.work(&read), crate::plan::Work::RecordOnly);
+    deploy(&api, "a", &graph).await.unwrap();
+    let record = api.object(lifecycle::RECORD_KIND, &name).unwrap();
+    assert_eq!(record["status"]["phase"], PHASE_ACTIVE);
+
+    let third = plan(&api, "a", &graph).await;
+    assert_eq!(third.work(&read), crate::plan::Work::Nothing);
 }
