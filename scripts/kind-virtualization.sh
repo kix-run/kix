@@ -13,7 +13,8 @@
 #   - virt-api's admission webhook accepts a VirtualMachine (server dry run)
 #   - the three objects above are in their states
 #   - the deploy applied the VirtualMachines after the KubeVirt resource was
-#     ready, and `demo` after the DataVolume CRD marker
+#     ready, and `demo` after the CDI resource, which installs the
+#     DataVolume CRD, was ready
 #   - a second deploy with no change succeeds
 #   - the clone ran through a cloner pod and an upload server pod
 #   - no Cilium agent dropped a packet by policy to or from a pod in the
@@ -29,12 +30,16 @@
 # script probes cross-node traffic before judging the run and exits 2 when
 # it is blocked.
 #
+# The cluster gets a kubeconfig of its own, ${TMPDIR:-/tmp}/kc-<name>, so the
+# shared ~/.kube/config keeps its current context.
+#
 # Usage: [KIND_CLUSTER=<name>] scripts/kind-virtualization.sh [--keep]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 NAME=${KIND_CLUSTER:-kix-virtualization}
 CTX="kind-$NAME"
+export KUBECONFIG="${TMPDIR:-/tmp}/kc-$NAME"
 KEEP=${1:-}
 OUT=${OUT:-$(mktemp -d -t kix-virtualization.XXXXXX)}
 NIX="nix --extra-experimental-features nix-command --extra-experimental-features flakes --extra-experimental-features pipe-operators"
@@ -62,7 +67,7 @@ stop_watchers() {
 cleanup() {
   [ -n "$deploy_pid" ] && kill "$deploy_pid" 2>/dev/null || true
   stop_watchers
-  if [ "$KEEP" != "--keep" ]; then kind delete cluster --name "$NAME"; fi
+  if [ "$KEEP" != "--keep" ]; then kind delete cluster --name "$NAME" --kubeconfig "$KUBECONFIG"; fi
 }
 trap cleanup EXIT
 
@@ -78,7 +83,7 @@ nodes:
   - role: worker
   - role: worker
 EOF
-  kind create cluster --name "$NAME" --config "$config"
+  kind create cluster --name "$NAME" --kubeconfig "$KUBECONFIG" --config "$config"
   rm -f "$config"
 fi
 
@@ -197,10 +202,12 @@ log_line() { grep -n -F -m1 "$1" "$OUT/deploy-1.log" | cut -d: -f1; }
 before() { local a b; a=$(log_line "$1"); b=$(log_line "$2"); [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]; }
 for vm in demo halted; do
   check "VirtualMachine $vm applied after KubeVirt was ready" \
-    before "KubeVirt/kubevirt@kubevirt> ready" "VirtualMachine/$vm@vm-demo> "
+    before "KubeVirt.kubevirt.io/kubevirt@kubevirt> ready" "VirtualMachine.kubevirt.io/$vm@vm-demo> "
 done
-check "VirtualMachine demo applied after the DataVolume CRD marker" \
-  before "PackageInstance/crd-ref-cdi-datavolumes-cdi-kubevirt-io@cdi> ready" "VirtualMachine/demo@vm-demo> "
+# The CDI resource installs the DataVolume CRD, so the CRD reference waits
+# for it to be ready.
+check "VirtualMachine demo applied after CDI was ready" \
+  before "CDI.cdi.kubevirt.io/cdi> ready" "VirtualMachine.kubevirt.io/demo@vm-demo> "
 
 check "virt-api's webhook accepts a VirtualMachine" k -n vm-demo create --dry-run=server -f - <<EOF
 apiVersion: kubevirt.io/v1
