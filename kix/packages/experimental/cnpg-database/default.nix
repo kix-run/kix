@@ -151,8 +151,8 @@ in
       {
         assertion = unrequested == [ ];
         option = "extensionVersions";
-        message = "extensionVersions names ${lib.concatStringsSep ", " unrequested}, which neither this instance's extensions nor a consumer requests.";
-        fix = "Remove ${lib.concatStringsSep ", " unrequested} from extensionVersions, or add it to extensions.";
+        message = "extensionVersions includes extensions not requested in extensions or by any connected application: ${lib.concatStringsSep ", " unrequested}. Kix stopped the build.";
+        fix = "Remove ${lib.concatStringsSep ", " unrequested} from extensionVersions, or add the missing extension names to extensions.";
       }
       {
         # The Database CRD's validation rules on spec.name.
@@ -189,11 +189,13 @@ in
       type = lib.types.listOf postgresDatabase.helpers.extensionRequest;
       default = [ ];
       description = ''
-        Extensions to create on the new database (the Database's
-        `spec.extensions`), as a name or `{ name; minVersion; belowVersion;
-        source; }` with the range of versions the application accepts. They
-        must ship in the cluster's operand image or in an extension image the
-        cluster mounts.
+        PostgreSQL extensions to enable in this database (`spec.extensions` on
+        the `Database`), each written as an extension name or `{ name;
+        minVersion; belowVersion; source; }` specifying the accepted version
+        range. Connected applications add their required extensions
+        automatically. Each extension must be included in the cluster's
+        PostgreSQL image or a mounted extension image. Set `extensionVersions`
+        to pin or update the installed version.
       '';
     };
 
@@ -204,13 +206,14 @@ in
         vchord = "0.5.3";
       };
       description = ''
-        The version of each requested extension that the cluster's image
-        ships, by extension name. It becomes the Database's
-        `spec.extensions[].version`, so after a new image the operator runs
-        `ALTER EXTENSION ... UPDATE TO` that version; without it the operator
-        creates the image's default version and never updates it. It is also
-        published in `out.extensions`, so a consumer's range is checked when
-        Kix builds.
+        Target version for each requested extension, keyed by extension name
+        (sets `spec.extensions[].version` on the `Database`). Setting a version
+        tells CloudNativePG to run `ALTER EXTENSION ... UPDATE TO` when the
+        cluster image upgrades, and lets Kix check at build time that the
+        version satisfies every connected application's required range
+        (via `out.extensions`). When omitted for an extension, CloudNativePG
+        installs the image's default version and leaves it unchanged across
+        upgrades.
       '';
     };
 

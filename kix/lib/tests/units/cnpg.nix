@@ -879,11 +879,11 @@ in
           "citext"
           "vector"
         ]
-      && lib.any (lib.hasInfix "extension vector asks for exact version 0.8.0.") exact
-      && lib.any (lib.hasInfix "extension vector is requested with ranges that no version satisfies: at least 1 and below 0.9 (app a; app b).") empty
+      && lib.any (lib.hasInfix "extension vector sets version = \"0.8.0\", which extension requests no longer accept.") exact
+      && lib.any (lib.hasInfix "extension vector has conflicting version bounds that no version can satisfy: at least 1 and below 0.9 (app a; app b).") empty
       && lib.any (lib.hasInfix "minVersion = \"0.8.0-rc1\"") malformed
-      && lib.any (lib.hasInfix "extensionVersions names vector, which neither") unrequested
-      && lib.any (lib.hasInfix "provides extension vector at version 0.8.0, and the request accepts below 0.8.") outside
+      && lib.any (lib.hasInfix "extensionVersions includes extensions not requested in extensions or by any connected application: vector.") unrequested
+      && lib.any (lib.hasInfix "provides extension vector version 0.8.0, which is outside the required range: below 0.8.") outside
       && evalFails (clusterWith {
         extensions = [
           {

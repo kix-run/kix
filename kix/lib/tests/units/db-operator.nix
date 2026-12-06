@@ -824,7 +824,7 @@ in
       && says "templates uses reserved Secret keys (username)" contract
       && says "PGPASS uses .User)" field
       && !(says "uses .Port" field)
-      && says "extension vector asks for exact version 0.8.0." pinned
+      && says "extension vector sets version = \"0.8.0\", which extension requests no longer accept." pinned
       && fine == [ ]
     )
     || throw "db-operator-database refusals: ${

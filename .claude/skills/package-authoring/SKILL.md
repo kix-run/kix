@@ -286,14 +286,15 @@ the defaults fails there.
   by name in cnpg-database (pattern table, "Config injection"). An injected
   option must be mergeable (a list or attrset), or the injection collides with
   the instance's own value.
-- A package that needs PostgreSQL extensions sets `deps.database =
+- A package that requires PostgreSQL extensions sets `deps.database =
   kix.contracts.postgresDatabase.helpers.requestExtensions [ ... ]`, which
-  injects the request and checks it. Never pin an exact `version`: the
-  database server decides it, and the request type refuses it. Where upstream
-  states the versions it supports, give `minVersion` (inclusive),
-  `belowVersion` (exclusive), and `source` naming the upstream file (immich
-  `vchord`). Read the range in the migrations and the startup check, not the
-  install docs.
+  populates `config.extensions` and `assertions`. Never set an exact `version`
+  on a request (the database server chooses the installed version, and Kix
+  rejects `version` with `[K5355]`). When upstream requires specific extension
+  versions, set `minVersion` (inclusive), `belowVersion` (exclusive), and
+  `source` naming the upstream file that defines the range (see `vchord` in
+  `immich`). Take the version range from upstream's migrations and startup
+  checks rather than its installation docs.
 - Fix the provider in the same change, with tests: a missing `out` field, a
   non-mergeable option, a privilege the facade cannot grant, a singleton
   default with no evidence. Test the provider with two same-named consumers
@@ -620,7 +621,7 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | `mergeGuarded` on `settings` or `extraSpec` | tempo:494; cnpg-cluster:420, 567, 682 |
 | Migrations at start: Recreate, deadline from `startupSeconds`, probes | metabase:112-115, 271-275, 303-308 |
 | Config injection into a dependency | metabase:128-132; stackgres-database:123-131; cnpg-database:420-431 |
-| Extensions with a version range, requested and checked in one call | immich:128-140, 199 |
+| PostgreSQL extension requests with version ranges (`requestExtensions`) | immich:128-140, 199 |
 | Contracts: consumer `assertions`, provider `check` | metabase:131; stackgres-database:580; keycloak:213; tempo:792 |
 | `pick` as an option default with `defaultText` | `cnpg-cluster/options.nix`:12-18 |
 | `pick` inline, header names the instance override (O19) | keycloak:269, header 80-81 |

@@ -22,7 +22,7 @@ Applications that require PostgreSQL take a `database` dependency checked agains
 
 <Snippet {...importedPostgresDatabase} />
 
-`port` must be a string (such as `"5432"`). If the consuming package requires specific PostgreSQL extensions (for example, `immich`), list the extensions installed on the external server in `out.extensions`. To have Kix check an extension's version against the range the package accepts, list it as `{ name = "vchord"; version = "1.1.1"; }`.
+`port` must be a string (such as `"5432"`). If the consuming package requires specific PostgreSQL extensions (for example, `immich`), list the extensions installed on the external server in `out.extensions`. Write each entry as a plain name (such as `"uuid-ossp"`), or include its version (such as `{ name = "vchord"; version = "1.1.1"; }`) so Kix checks at build time that the version satisfies the package's supported range.
 
 ## Connect an external Redis server (`redis`)
 

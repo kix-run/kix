@@ -155,9 +155,11 @@ still report ready.
 All `config` fields shown above are optional:
 
 - `extensions`: PostgreSQL extensions to enable in this database at the server's
-  default version (each extension must already be installed on the server). An
-  entry can state the range of versions an application accepts, but Kix cannot
-  see the server's version, so it does not check the range.
+  default version (each extension must already be installed on the server).
+  Entries can include `minVersion` and `belowVersion` bounds (connected
+  applications add theirs automatically), though Kix does not check the range
+  because it cannot see the server's installed version. Kix rejects exact
+  `version` pins.
 - `templates`: extra keys added to the credentials `Secret`, each rendered as a
   Go template. Templates can use the fields `.Username`, `.Password`,
   `.Hostname`, `.Port`, `.Database`, and `.Protocol`, and the functions
@@ -199,10 +201,13 @@ Two package-specific notes:
 - `harbor` needs to know whether PostgreSQL uses TLS, so either use a server
   that publishes `out.tls` (`true` or `false`, as `cnpg-cluster` does) or set
   `database.sslmode` on the `harbor` instance.
-- `immich` needs the `vchord` extension at a version from 0.3 up to, but not
-  including, 2. Install it on the PostgreSQL server. Kix does not check its
-  version here, and Immich stops at startup with a message if the version is
-  outside that range.
+- `immich` requires the `vchord` (VectorChord) extension at version `0.3` or
+  newer and below `2` (along with standard `contrib` extensions `cube`,
+  `earthdistance`, `pg_trgm`, `unaccent`, and `uuid-ossp`), all of which must
+  be installed on the PostgreSQL server. Because Kix cannot see the server's
+  `vchord` version through DB Operator, Kix does not check the version at
+  build time; Immich checks it at startup and exits with an error if it is
+  out of range.
 
 :::note[Concepts]
 See [Dependency contracts](/docs/concepts/dependency-contracts/) for how Kix

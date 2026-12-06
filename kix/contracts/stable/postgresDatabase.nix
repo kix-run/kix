@@ -66,7 +66,7 @@ let
     };
     extensions = {
       required = false;
-      shape = "a list of extension names, or { name; version; } where the installed version is known when Kix builds";
+      shape = "a list of extension names or { name; version; } attribute sets, with version included when known at build time";
       test = v: builtins.isList v && lib.all isExtension v;
     };
     tls = {
@@ -92,8 +92,8 @@ let
   # Return the text that refuses a version of request `r` that is not
   # dot-separated integers, as the parts before and after the version.
   incomparable = r: {
-    before = "extension ${r.name} is at version ";
-    after = ", which Kix cannot compare with the range ${rangeText r}.";
+    before = "extension ${r.name} has version ";
+    after = ", which is not dot-separated numbers such as 1.1.1, so Kix cannot check whether it is ${rangeText r}.";
   };
 
   # Return whether version `v` satisfies request `r`.
@@ -128,8 +128,8 @@ let
       versionProblems = map (e: {
         id = "K5355";
         option = "extensions";
-        message = "extension ${e.name} asks for exact version ${e.version}. A request for an extension states the range of versions the application accepts, and the database server decides the installed version.";
-        fix = "Replace version with minVersion (inclusive) and belowVersion (exclusive), such as { name = \"${e.name}\"; minVersion = \"${e.version}\"; }. To fix the installed version, set it on the server: extensionVersions on a cnpg-database instance, version in a stackgres-cluster instance's extensions, or out.extensions on a kix.mkImport.";
+        message = "extension ${e.name} sets version = \"${e.version}\", which extension requests no longer accept. Extension requests only take a supported version range, because the database server chooses the installed version. Kix stopped the build.";
+        fix = "Omit version to accept any version, or replace it with minVersion (inclusive) and/or belowVersion (exclusive), such as { name = \"${e.name}\"; minVersion = \"${e.version}\"; }. To set the installed version on the database instead, use extensionVersions on cnpg-database, extensions on stackgres-cluster, or out.extensions on kix.mkImport.";
       }) (builtins.filter (e: e ? version) entries);
 
       boundProblems = lib.concatMap (
@@ -137,7 +137,7 @@ let
         map
           (bound: {
             option = "extensions";
-            message = "extension ${e.name} has ${bound} = \"${e.${bound}}\", which is not a version of dot-separated numbers such as \"0.3\" or \"1.1.1\".";
+            message = "extension ${e.name} sets ${bound} = \"${e.${bound}}\", which is not dot-separated numbers. Kix stopped the build. Write it as dot-separated numbers without prefixes or suffixes, such as \"0.3\" or \"1.1.1\".";
           })
           (
             builtins.filter (bound: e ? ${bound} && !isVersion e.${bound}) [
@@ -175,8 +175,8 @@ let
 
       emptyProblems = map (r: {
         option = "extensions";
-        message = "extension ${r.name} is requested with ranges that no version satisfies: ${rangeText r}.";
-        fix = "The packages that request ${r.name} from this database accept no common version. Use versions of them that agree, or give them separate databases.";
+        message = "extension ${r.name} has conflicting version bounds that no version can satisfy: ${rangeText r}. Kix stopped the build.";
+        fix = "If multiple applications share this database, use versions whose supported ${r.name} ranges overlap, or connect them to separate databases. Otherwise fix minVersion and belowVersion in extensions so minVersion is below belowVersion.";
       }) (builtins.filter (r: r ? minVersion && r ? belowVersion && !inRange r r.minVersion) requests);
 
       wellFormed = versionProblems == [ ] && boundProblems == [ ];
@@ -211,13 +211,13 @@ let
       {
         option = "extensions";
         message = text.before + versions.${r.name} + text.after;
-        fix = "State the version as dot-separated numbers, such as \"1.1.1\".";
+        fix = "Write version as dot-separated numbers without suffixes, such as \"1.1.1\".";
       }
     ) (builtins.filter (r: !isVersion versions.${r.name}) stated)
     ++ map (r: {
       option = "extensions";
-      message = "the database provides extension ${r.name} at version ${versions.${r.name}}, and the request accepts ${rangeText r}.";
-      fix = "Install a version in that range and state it where the database's version is set: extensionVersions on a cnpg-database instance, or out.extensions on a kix.mkImport. Otherwise use a version of the requesting package that accepts ${versions.${r.name}}.";
+      message = "the database provides extension ${r.name} version ${versions.${r.name}}, which is outside the required range: ${rangeText r}. Kix stopped the build.";
+      fix = "Install a version in that range (and update extensionVersions on cnpg-database or out.extensions on kix.mkImport), or use an application version that supports version ${versions.${r.name}}.";
     }) (builtins.filter (r: isVersion versions.${r.name} && !inRange r versions.${r.name}) stated);
 
   # Return error records for `requests` that `published` does not serve: a
@@ -229,12 +229,12 @@ let
       missing = builtins.filter (r: !(versions ? ${r.name})) requests;
     in
     lib.optional (missing != [ ]) {
-      message = "the database does not provide the extensions ${
+      message = "the database does not provide every required PostgreSQL extension. Missing: ${
         lib.concatMapStringsSep ", " (r: r.name) missing
-      }; its out.extensions lists ${
+      } (out.extensions lists ${
         if published == [ ] then "none" else lib.concatMapStringsSep ", " nameOf published
-      }.";
-      fix = "For a kix.mkImport database, install them on that server and list them in the import's out.extensions. For a database Kix runs, remove the setting that drops them from its extensions.";
+      }). Kix stopped the build.";
+      fix = "For an external database imported with kix.mkImport, install the missing extensions on the PostgreSQL server and add them to out.extensions. For a database managed by Kix, remove any override (such as lib.mkForce) that replaces its extensions list.";
     }
     ++ map (p: removeAttrs p [ "option" ]) (outsideProblems requests published);
 
@@ -274,7 +274,7 @@ let
             RAISE EXCEPTION ${raiseFormat (incomparable r).before (incomparable r).after}, coalesce(v, '(not installed)');
           END IF;
           IF NOT (${lib.concatStringsSep " AND " conditions}) THEN
-            RAISE EXCEPTION ${raiseFormat "extension ${r.name} is at version " ", and the applications that use this database accept ${rangeText r}. Upgrade those applications, or install a version in range: point the StackGres operator at an extension repository that has one and set version in the stackgres-cluster instance's extensions."}, v;
+            RAISE EXCEPTION ${raiseFormat "extension ${r.name} is installed at version " ", which is outside the required range: ${rangeText r}. Use application versions that support this extension version, or install a version in range by setting version in extensions on the stackgres-cluster instance (using an extension repository that offers that version)."}, v;
           END IF;
         '';
     in
@@ -299,23 +299,23 @@ let
         minVersion = lib.mkOption {
           type = lib.types.nullOr lib.types.str;
           default = null;
-          description = "Lowest version the application accepts (inclusive), as dot-separated numbers.";
+          description = "Minimum accepted extension version (inclusive), written as dot-separated numbers such as \"0.3\".";
         };
         belowVersion = lib.mkOption {
           type = lib.types.nullOr lib.types.str;
           default = null;
-          description = "Version the application no longer accepts (exclusive), as dot-separated numbers.";
+          description = "Upper version bound (exclusive), written as dot-separated numbers such as \"2\". Installed versions must be lower than this value.";
         };
         source = lib.mkOption {
           type = lib.types.nullOr lib.types.str;
           default = null;
-          description = "Where the range comes from, such as the upstream file that states it. Errors quote it.";
+          description = "Where this version range comes from (for example, the upstream source file that defines it). Kix includes this text in version-mismatch errors.";
         };
         version = lib.mkOption {
           type = lib.types.nullOr lib.types.str;
           default = null;
           visible = false;
-          description = "Removed. Setting it fails the build with a message that names minVersion and belowVersion.";
+          description = "Removed. Setting version fails the build with [K5355]; use minVersion and belowVersion instead.";
         };
       };
     }

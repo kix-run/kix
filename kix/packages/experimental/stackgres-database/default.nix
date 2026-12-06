@@ -158,14 +158,16 @@ in
       type = lib.types.listOf postgresDatabase.helpers.extensionRequest;
       default = [ ];
       description = ''
-        Extensions to CREATE EXTENSION IF NOT EXISTS on the new database, as
-        a name or `{ name; minVersion; belowVersion; source; }` with the range
-        of versions the application accepts. Only the names are added to the
-        postgres dependency's `extensions`, so a stackgres-cluster installs
-        them at the version the operator picks, or at the `version` set
-        there. The bootstrap Job logs each installed version and fails when
-        one is outside its range. An imported cluster must already have them
-        and list them in its `out.extensions`.
+        PostgreSQL extensions to enable in this database (`CREATE EXTENSION IF
+        NOT EXISTS`), each written as a name or `{ name; minVersion;
+        belowVersion; source; }` specifying an accepted version range. When the
+        `postgres` dependency is a `stackgres-cluster`, Kix adds the extension
+        names to that cluster's `extensions` option; the StackGres operator
+        installs the newest version it offers unless `version` is set on
+        `stackgres-cluster`. During deploy, the bootstrap `Job` logs each
+        installed version and fails without retrying if any extension is outside
+        its requested range. An imported cluster (`kix.mkImport`) must already
+        have the extensions installed and list them in `out.extensions`.
       '';
     };
 

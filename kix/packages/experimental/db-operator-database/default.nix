@@ -222,12 +222,11 @@ in
       default = [ ];
       description = ''
         PostgreSQL extensions to enable in this database (`spec.postgres.extensions`),
-        as a name such as `"citext"` or `{ name; minVersion; belowVersion; source; }`
-        with the range of versions an application accepts. Every listed extension
-        must be installed on the PostgreSQL server. DB Operator creates each one
-        at the server's default version, and Kix cannot see that version, so
-        Kix does not check the range; the application checks it when it starts,
-        if it does.
+        each written as a name such as `"citext"` or `{ name; minVersion; belowVersion; source; }`
+        specifying an accepted version range. Every listed extension must already be
+        installed on the PostgreSQL server. DB Operator enables each extension at the
+        server's default version; because Kix cannot see that version, Kix does not
+        check version ranges for `db-operator-database`.
       '';
     };
 

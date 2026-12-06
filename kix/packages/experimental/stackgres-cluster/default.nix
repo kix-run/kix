@@ -163,7 +163,7 @@ let
         );
       in
       lib.optional (builtins.length versions > 1)
-        "extension ${n} is listed at versions ${lib.concatStringsSep " and " versions} in extensions. List one version."
+        "extensions lists conflicting versions (${lib.concatStringsSep " and " versions}) for extension ${n}, so Kix stopped the build. Set at most one version per extension."
     ) (lib.unique (map (e: e.name) config.extensions));
 
   quantity = q: if builtins.isString q then q else toString q;

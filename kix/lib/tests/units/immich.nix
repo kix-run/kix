@@ -417,12 +417,12 @@ in
     in
     (
       builtins.length partial == 1
-      && lib.hasInfix "does not provide the extensions uuid-ossp, earthdistance, unaccent, pg_trgm;" (
+      && lib.hasInfix "does not provide every required PostgreSQL extension. Missing: uuid-ossp, earthdistance, unaccent, pg_trgm (" (
         builtins.head partial
       )
       && lib.hasInfix "out.extensions" (builtins.head partial)
       && builtins.length outside == 1
-      && lib.hasInfix "extension vchord at version 2.0.0, and the request accepts at least 0.3 and below 2 (VECTORCHORD_VERSION_RANGE" (
+      && lib.hasInfix "extension vchord version 2.0.0, which is outside the required range: at least 0.3 and below 2 (VECTORCHORD_VERSION_RANGE" (
         builtins.head outside
       )
       &&
@@ -432,7 +432,7 @@ in
         } != [ ]
       &&
         builtins.any
-          (lib.hasInfix "extension vchord is at version 0.5.0-rc1, which Kix cannot compare with the range at least 0.3 and below 2")
+          (lib.hasInfix "extension vchord has version 0.5.0-rc1, which is not dot-separated numbers such as 1.1.1, so Kix cannot check whether it is at least 0.3 and below 2")
           (withVchord {
             name = "vchord";
             version = "0.5.0-rc1";
