@@ -395,6 +395,7 @@ kix self prune --verbose -v
 kix self prune --quiet -q
 kix self prune --no-color
 kix self upgrade
+kix self upgrade --dry-run
 kix self upgrade --verbose -v
 kix self upgrade --quiet -q
 kix self upgrade --no-color
