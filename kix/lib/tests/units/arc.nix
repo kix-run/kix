@@ -11,6 +11,7 @@
 
 {
   lib,
+  k8s,
   kixlib,
   kixKeys,
   mkCluster,
@@ -127,7 +128,7 @@ in
       annotations = ars.metadata.annotations;
     in
     (
-      ars.metadata.labels."app.kubernetes.io/version" == "0.15.1"
+      ars.metadata.labels."app.kubernetes.io/version" == "0.15"
       && annotations."actions.github.com/cleanup-manager-role-binding" == "linux-manager"
       && annotations."actions.github.com/cleanup-manager-role-name" == "linux-manager"
       && annotations."actions.github.com/cleanup-no-permission-service-account-name" == "linux-runner"
@@ -207,6 +208,62 @@ in
       && ars.spec.template.spec.automountServiceAccountToken
     )
     || throw "arc runner set rules: ${builtins.toJSON { inherit role; }}";
+
+  # A patch release changes neither the runner set's spec, its labels, nor
+  # its fixed-fields record, so the deploy neither applies nor replaces it.
+  # Only the dependency annotations move, and the deploy ignores those. A minor release changes the version label, the
+  # field the kind lists in `replaceOnChange`, so the deploy replaces the
+  # runner set before the new controller deletes it. A minor release cannot
+  # build here because the vendored CRDs pin 0.15, so the minor case puts
+  # the label the builder writes for 0.16.0 on the built runner set and
+  # records it the way `mkResource` does.
+  arc-version-label-replace =
+    let
+      runnerSetOf = tag: find' (clusterWith { arcConfig.image.tag = tag; }) "linux";
+      find' = c: name: byName name (ofKind "AutoscalingRunnerSet" (manifests c));
+      recordOf = m: m.metadata.annotations.${kixKeys.fixedFields};
+      patch = runnerSetOf "0.15.9";
+      versionLabel =
+        (import ../../../packages/experimental/arc/runner-set.nix {
+          inherit lib;
+          ns = "arc-systems";
+          self = { };
+          config = { };
+        }).versionLabel;
+      declared =
+        m:
+        builtins.toJSON (
+          k8s.kindFacts.declaredFixedFieldsOf {
+            paths = [
+              [
+                "metadata"
+                "labels"
+                "app.kubernetes.io/version"
+              ]
+            ];
+            holdsData = false;
+          } m
+        );
+      base = find "AutoscalingRunnerSet" "linux";
+      minor = lib.recursiveUpdate base {
+        metadata.labels."app.kubernetes.io/version" = versionLabel "0.16.0";
+      };
+    in
+    (
+      patch.spec == base.spec
+      && patch.metadata.labels == base.metadata.labels
+      && recordOf patch == recordOf base
+      && recordOf base == declared base
+      && versionLabel "0.16.0" == "0.16"
+      && declared minor != declared base
+    )
+    || throw "arc version label replace: ${
+      builtins.toJSON {
+        base = recordOf base;
+        patch = recordOf patch;
+        minor = declared minor;
+      }
+    }";
 
   # The image tag must parse the way the controller's parseSemver does and
   # share the release's major.minor.

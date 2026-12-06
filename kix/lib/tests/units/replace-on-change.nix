@@ -55,6 +55,7 @@ let
             {
               spec = crdSpec;
               holdsData = true;
+              controller = null;
             }
             // gadget
           );
@@ -64,6 +65,7 @@ let
               kind = "Widget";
               plural = "widgets";
               version = "v1";
+              controller = null;
             }
             // lib.optionalAttrs (widgetGroup == "example.com") { holdsData = false; }
             // widget

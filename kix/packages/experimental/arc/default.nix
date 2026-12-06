@@ -29,9 +29,11 @@
 # does not order the credentials Secret.
 #
 # Changing `release`: the new controller deletes every AutoscalingRunnerSet
-# that still carries another major.minor in its version label. The runner
-# set kind declares that label in `replaceOnChange`, so the deploy deletes
-# each runner set and creates it again with the new label, after the new
+# that still carries another major.minor in its version label. The label
+# holds only the major.minor of image.tag, so a patch release leaves the
+# runner sets alone. The runner set kind declares that label in
+# `replaceOnChange`, so on a major or minor change the deploy deletes each
+# runner set and creates it again with the new label, after the new
 # controller is ready. A deploy before the runner set's revision recorded
 # the label applies the new label in place instead, and the controller may
 # delete the runner set after that apply. Run `kix deploy --reconcile` after
@@ -106,8 +108,9 @@ let
 
   # Return whether the controller's parseSemver (apis/actions.github.com/
   # v1alpha1/version.go) accepts a tag. It rejects tags such as "v0.15.1"
-  # or "0.15.x". The tag becomes every runner set's version label, and the
-  # controller deletes a runner set whose label it cannot parse.
+  # or "0.15.x". The tag's major.minor becomes every runner set's version
+  # label, and the controller deletes a runner set whose label it cannot
+  # parse.
   controllerParses =
     t: builtins.match "(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(\\.(0|[1-9][0-9]*)([^0-9].*)?)?" t != null;
 
@@ -277,7 +280,7 @@ in
         in
         {
           assertion = controllerParses imageTag;
-          message = "image.tag \"${imageTag}\" is not a version the controller can parse. Kix rejected it because the controller writes this tag to every runner set's version label and deletes any runner set whose label it cannot parse. Set image.tag to a major.minor.patch version without a \"v\" prefix or leading zeros (such as \"${release}\"), or remove image.tag to use the default.";
+          message = "image.tag \"${imageTag}\" is not a version the controller can parse. Kix rejected it because Kix writes the tag's major.minor to every runner set's version label, and the controller deletes any runner set whose label it cannot parse. Set image.tag to a major.minor.patch version without a \"v\" prefix or leading zeros (such as \"${release}\"), or remove image.tag to use the default.";
         }
       )
       (kix.image.checkRelease {
@@ -293,7 +296,7 @@ in
       repository = "ghcr.io/actions/gha-runner-scale-set-controller";
       tag = release;
       digest = "sha256:4b51a20db717b194e2f3fa96cfe2ddcb21602811f79053c75fd1a383517b9f90";
-      description = "Image of the controller, which the listener pods also run. Its major.minor must match the vendored CRDs, and it becomes the version label of every runner set.";
+      description = "Image of the controller, which the listener pods also run. Its major.minor must match the vendored CRDs, and becomes the version label of every runner set.";
     };
 
     resources = kix.options.resources {
@@ -474,7 +477,8 @@ in
             # The controller deletes a runner set whose version label names
             # another major.minor than its own. A deploy that changes the
             # label replaces the runner set instead, after the new controller
-            # is ready. A patch release replaces it too.
+            # is ready. The label holds only major.minor, so a patch release
+            # does not change it.
             replaceOnChange = [
               [
                 "metadata"
