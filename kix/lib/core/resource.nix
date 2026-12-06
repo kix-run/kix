@@ -298,8 +298,12 @@ rec {
       # apply hits a field-ownership conflict limited to these paths, deploy
       # retries without them.
       ownership ? { },
-    }:
+    }@args:
     let
+      # A spec the caller passes is rendered even when empty, because some
+      # kinds require the field (StackGres SGPoolingConfig, SGScript). A
+      # caller that has no spec leaves the argument out.
+      hasSpec = args ? spec;
       kindHoldsData = if _crd == null then null else _crd.holdsData;
       # A kind may answer per object, with a function of the manifest.
       holdsData =
@@ -364,7 +368,7 @@ rec {
           "namespace"
         ]
       ]
-      ++ lib.optional (spec != { }) [ "spec" ]
+      ++ lib.optional hasSpec [ "spec" ]
       ++ lib.optional (data != { }) [ "data" ]
       ++ lib.optional (stringData != { }) [ "stringData" ];
 
@@ -431,7 +435,7 @@ rec {
                     // lib.optionalAttrs (labels != { }) { inherit labels; }
                     // lib.optionalAttrs (allAnnotations != { }) { annotations = allAnnotations; };
                   }
-                  // lib.optionalAttrs (spec != { }) { inherit spec; }
+                  // lib.optionalAttrs hasSpec { inherit spec; }
                   // lib.optionalAttrs (data != { }) { inherit data; }
                   // lib.optionalAttrs (stringData != { }) { inherit stringData; }
                 ) extra
