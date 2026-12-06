@@ -5754,6 +5754,76 @@ let
       !(builtins.tryEval (builtins.deepSeq (kixlib.mkEnvVars { BAD.nested = "x"; }) true)).success
       || throw "mkEnvVars accepted an attrset with no valueFrom";
 
+    # A value that uses `$(NAME)` comes after NAME, because Kubernetes
+    # expands only references to earlier variables. `$$(NAME)` is an escape
+    # and orders nothing. A set that name order already serves keeps it, and
+    # variables in a cycle come last, in name order.
+    t103b-mkenvvars-orders-references =
+      let
+        namesOf = attrs: map (e: e.name) (kixlib.mkEnvVars attrs);
+        got = {
+          plain = namesOf {
+            B = "1";
+            A = "2";
+          };
+          chain = namesOf {
+            APP_NS = "$(POD_NAMESPACE)";
+            POD_NAMESPACE = "ns";
+            Z_URL = "http://$(APP_NS)/";
+            B = "x";
+          };
+          served = namesOf {
+            A_PASSWORD = "p";
+            B_IDENTITY = "user:$(A_PASSWORD)";
+            C = "1";
+          };
+          escaped = namesOf {
+            A = "$$(B)";
+            B = "1";
+          };
+          outside = namesOf {
+            A = "$(HOSTNAME)";
+            B = "1";
+          };
+          cycle = namesOf {
+            A = "$(B)";
+            B = "$(A)";
+            C = "1";
+          };
+        };
+      in
+      got == {
+        plain = [
+          "A"
+          "B"
+        ];
+        chain = [
+          "B"
+          "POD_NAMESPACE"
+          "APP_NS"
+          "Z_URL"
+        ];
+        served = [
+          "A_PASSWORD"
+          "B_IDENTITY"
+          "C"
+        ];
+        escaped = [
+          "A"
+          "B"
+        ];
+        outside = [
+          "A"
+          "B"
+        ];
+        cycle = [
+          "C"
+          "A"
+          "B"
+        ];
+      }
+      || throw "mkEnvVars order: ${builtins.toJSON got}";
+
     # kix.options.image keeps the package's digest while the instance leaves
     # `tag` at the package's tag, and drops it when the tag changes.
     t104-image-option-keeps-digest-with-its-tag =

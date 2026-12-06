@@ -20,7 +20,7 @@ Kubernetes expects a container's `env` field to be a list of `{ name, value }` o
 
 | Function | Signature | Description |
 | --- | --- | --- |
-| `kix.mkEnvVars` | `attrs -> list` | Converts an attribute set `{ KEY = value; ... }` into a sorted list of Kubernetes `env` entries, dropping any key whose value is `null`. |
+| `kix.mkEnvVars` | `attrs -> list` | Converts an attribute set `{ KEY = value; ... }` into a list of Kubernetes `env` entries sorted by name, dropping any key whose value is `null`. A value that refers to another key with `$(KEY)` comes after that key, because Kubernetes expands a reference only to a variable earlier in the list. |
 | `kix.mkEnv` | `attrs -> list -> list` | Equivalent to `(kix.mkEnvVars attrs) ++ rawList`. Combines an attribute set of env vars with an explicit list of `{ name; ... }` objects. |
 
 Each value in `attrs` passed to `kix.mkEnvVars` or `kix.mkEnv` can be:
