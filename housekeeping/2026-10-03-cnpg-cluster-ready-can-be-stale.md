@@ -32,22 +32,25 @@ No signal in 1.30.2 proves the same thing. `status.phase` is also left
 over from the previous spec right after a change, and nothing in the status
 carries a generation or a spec hash.
 
-Decision required from Adam:
+Decided (option A, 2026-12-06): wait for the first stable CloudNativePG
+release with #11560, which will be 1.30.3 or 1.31.0. Pinning `v1.31.0-rc2`
+and having Kix compare pods with the spec were rejected. When that release
+ships:
 
-- **A. Bump `cnpg-operator` to the first stable release with #11560
-  (1.30.3 or 1.31.0), and nothing else.** Cost: none in Kix code. Until
-  that release, users of `cnpg-cluster` `extensions` run `kix deploy` twice
-  after an extension image change, as the docs say, and any Cluster spec
-  change can let consumers start early. Recommended.
-- **B. Pin `v1.31.0-rc2` now.** Fixes it today. Cost: a release candidate
-  in a stable package, a new minor's CRDs and behaviour before upstream
-  calls them stable, and a second bump when 1.31.0 ships.
-- **C. Have Kix compare each instance pod with the Cluster spec.** Works on
-  1.30.2. Cost: Kix reimplements CloudNativePG's rollout decision (which
-  pod fields count, image volumes, rollout delays), and gets it wrong when
-  upstream changes it. Not recommended.
-
-Once the bump lands, rerun the 0.8.4 to 0.8.5 test on kind (it should
-finish in one deploy), drop the "deploy again" text from the
-`cnpg-cluster` `extensions` option and the dependency contracts page, and
-delete this entry.
+1. Bump `cnpg-operator` to it (the crd-vendoring skill covers the CRDs).
+2. On kind, deploy `clusters/test-cnpg.nix` with the pgvector 0.8.4
+   extension image (`ghcr.io/cloudnative-pg/pgvector:0.8.4-18-trixie`,
+   digest
+   `sha256:8d83dfecf41452a7638f3234d9877402bf3f750a5db39d4b9c9700bbec8702ac`,
+   `version = "0.8.4"`), then switch to the 0.8.5 image the file pins and
+   deploy again. Confirm that this one deploy finishes with Metabase ready
+   and `vector` at 0.8.5 in the app database.
+3. Delete the "run `kix deploy` again" text from the `extensions` option
+   description in `kix/packages/stable/cnpg-cluster/options.nix`, from the
+   header comment in `kix/packages/stable/cnpg-cluster/default.nix`, and
+   from "Upgrading a CloudNativePG extension image" in
+   `docs/src/content/docs/reference/dependency-contracts.mdx`. If
+   `changes/cnpg-extension-images.md` is still unreleased, delete it there
+   too. If it has been released, say in the bump's change record that one
+   deploy now finishes.
+4. Delete this entry.
