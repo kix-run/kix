@@ -113,18 +113,12 @@ test('serves HTML to browsers and to a wildcard Accept', async () => {
   }
 });
 
-test('serves the install script as text, release files with a short cache, and the index revalidated', async () => {
+test('serves the install script as text and leaves release files as they are', async () => {
   const origin = () => new Response('body', { status: 200, headers: { 'content-type': 'application/octet-stream' } });
   const { response: install } = await serve('/install', { origin });
   assert.equal(install.headers.get('content-type'), 'text/plain; charset=utf-8');
-  assert.equal(install.headers.get('cache-control'), 'public, max-age=300');
   const { response: index } = await serve('/releases/index.json', { origin });
-  assert.equal(index.headers.get('cache-control'), 'public, no-cache');
   assert.equal(index.headers.get('content-type'), 'application/octet-stream');
-  const { response: sig } = await serve('/releases/index.json.sig', { origin });
-  assert.equal(sig.headers.get('cache-control'), 'public, no-cache');
-  const { response: sums } = await serve('/releases/v0.8.4/SHA256SUMS', { origin });
-  assert.equal(sums.headers.get('cache-control'), 'public, max-age=300');
 });
 
 test('forwards a page view to the analytics host with the visitor address', async () => {
@@ -147,7 +141,25 @@ test('forwards a page view to the analytics host with the visitor address', asyn
   assert.equal(request.headers.get('x-visitor-ip'), '2001:db8::7');
   assert.equal(request.headers.get('user-agent'), 'Visitor/1.0');
   assert.equal(request.headers.get('cookie'), null);
+  assert.equal(request.headers.get('x-visitor-ip-key'), null);
   assert.equal(body, '{"n":"pageview"}');
+});
+
+test('proves the visitor address with the key, and never passes on a key from the visitor', async () => {
+  const forwardEvent = (headers) =>
+    withFetch(
+      () => new Response(null, { status: 202 }),
+      () => serve('/p/event', { method: 'POST', headers, body: '{}' }),
+    );
+  process.env.VISITOR_IP_KEY = 'edge-key';
+  try {
+    const { sent } = await forwardEvent({ 'x-visitor-ip-key': 'forged' });
+    assert.equal(sent[0].request.headers.get('x-visitor-ip-key'), 'edge-key');
+  } finally {
+    delete process.env.VISITOR_IP_KEY;
+  }
+  const { sent } = await forwardEvent({ 'x-visitor-ip-key': 'forged' });
+  assert.equal(sent[0].request.headers.get('x-visitor-ip-key'), null);
 });
 
 test('forwards the analytics script', async () => {
