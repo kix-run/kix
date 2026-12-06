@@ -32,7 +32,7 @@ No signal in 1.30.2 proves the same thing. `status.phase` is also left
 over from the previous spec right after a change, and nothing in the status
 carries a generation or a spec hash.
 
-Decided (option A, 2026-12-06): wait for the first stable CloudNativePG
+Decided: option A (2026-12-06). Wait for the first stable CloudNativePG
 release with #11560, which will be 1.30.3 or 1.31.0. Pinning `v1.31.0-rc2`
 and having Kix compare pods with the spec were rejected. When that release
 ships:

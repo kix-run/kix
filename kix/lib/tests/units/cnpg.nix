@@ -1099,11 +1099,10 @@ in
     in
     (
       says "extensions on this Cluster requires PostgreSQL 18 or newer" pg17
-      && says "which Kubernetes 1.32 does not support" (refusals with18 "1.32")
+      && says "for image volumes, but k8sVersion is 1.32" (refusals with18 "1.32")
       && refusals with18 "1.33" == [ ]
-      && says "require the ImageVolume feature gate on the API server and kubelets in Kubernetes 1.34" (
-        warnings with18 "1.34"
-      )
+      && says "On Kubernetes 1.34" (warnings with18 "1.34")
+      && says "ImageVolume feature gate" (warnings with18 "1.34")
       && warnings with18 "1.35" == [ ]
       && warnings with18 null == [ ]
       && refusals with18 null == [ ]

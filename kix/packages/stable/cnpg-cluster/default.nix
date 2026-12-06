@@ -213,7 +213,7 @@ in
       )
       {
         rule = "imageVolumeFeatureGate";
-        message = "extensions configures Kubernetes image volumes for this Cluster, which require the ImageVolume feature gate on the API server and kubelets in Kubernetes ${k8s}. Kix cannot check cluster feature gates, so it built this Cluster anyway. Without ImageVolume, the PostgreSQL pods will fail to start. Enable ImageVolume on the API server and kubelets, upgrade the cluster to Kubernetes 1.35 or newer and update k8sVersion, or remove extensions and use a PostgreSQL image that includes those extensions.";
+        message = "On Kubernetes ${k8s}, extensions mounts images as Kubernetes image volumes, which require the ImageVolume feature gate on the API server and kubelets. Kix cannot check cluster feature gates, so it built this Cluster without verifying that gate. If ImageVolume is disabled, the PostgreSQL pods will fail to start. Make sure ImageVolume is enabled, upgrade the cluster to Kubernetes 1.35 or newer and update k8sVersion, or remove extensions and use a PostgreSQL image that includes those extensions.";
       };
 
   assertions =
@@ -242,7 +242,7 @@ in
         assertion = k8s == null || kix.versionAtLeast k8s "1.33" != false;
         id = "K2805";
         option = "extensions";
-        message = "extensions configures Kubernetes image volumes for this Cluster, which Kubernetes ${toString k8s} does not support. Kix stopped the build.";
+        message = "extensions on this Cluster requires Kubernetes 1.33 or newer for image volumes, but k8sVersion is ${toString k8s}. Kix stopped the build.";
         fix = "Upgrade the cluster to Kubernetes 1.35 or newer (or to 1.33 or 1.34 with the ImageVolume feature gate enabled on the API server and kubelets) and update k8sVersion. Otherwise, remove extensions and use a PostgreSQL image that includes those extensions.";
       }
       {

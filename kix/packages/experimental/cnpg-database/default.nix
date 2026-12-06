@@ -238,8 +238,9 @@ in
         version satisfies every connected application's required range
         (via `out.extensions`). When omitted for an extension, CloudNativePG
         installs the image's default version and leaves it unchanged across
-        upgrades. Extensions configured in `extensions` on `cnpg-cluster` take
-        their `version` from there and cannot be set here.
+        upgrades. For extensions configured in `extensions` on `cnpg-cluster`,
+        set `version` there instead; setting them in `extensionVersions` stops
+        the build.
       '';
     };
 
