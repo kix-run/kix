@@ -111,8 +111,37 @@ A consumer checks the dependency with `kix.contracts.secret.helpers.use { scope;
 | `database` | Yes | `str` | Database name. |
 | `credentials` | Yes | secret (`username`, `password`) | Secret or secret instance exposing `out.keyRef "username"` and `out.keyRef "password"`. |
 | `username` | No (required on provider `check`) | `str` | Database role name. Consumers read the role from `out.credentials.out.keyRef "username"`, so a `kix.mkImport` does not need to repeat `out.username`. |
-| `extensions` | No (required on provider `check`) | `list` of `str` or `{ name; version; }` | PostgreSQL extensions installed in the database. |
+| `extensions` | No (required on provider `check`) | `list` of `str` or `{ name; version; }` | PostgreSQL extensions installed in the database. Include `version` when the installed version is known at build time. |
 | `tls` | No (required on provider `check`) | `bool` or `null` | Whether PostgreSQL serves TLS, or `null` when the provider cannot determine it. |
+
+### Requesting extensions
+
+Application packages request required PostgreSQL extensions (and optional supported version ranges) with `kix.contracts.postgresDatabase.helpers.requestExtensions`. The database server chooses which version to install:
+
+```nix
+deps.database = kix.contracts.postgresDatabase.helpers.requestExtensions [
+  {
+    name = "vchord";
+    minVersion = "0.3";   # inclusive
+    belowVersion = "2";   # exclusive
+    source = "VECTORCHORD_VERSION_RANGE in Immich's server/src/constants.ts";
+  }
+  "uuid-ossp"
+];
+```
+
+`requestExtensions` sets `config.extensions` and `assertions` on `deps.database`. Each entry is either an extension name (any version accepted) or an attribute set with `name` and optional `minVersion` (inclusive), `belowVersion` (exclusive), and `source` (included in version-mismatch errors). Write version bounds as dot-separated numbers, such as `"0.3"` or `"1.1.1"`; setting an exact `version` stops the build with `[K5355]`. When multiple requests name the same extension, Kix intersects their ranges. The returned `assertions` run `kix.contracts.postgresDatabase.assertions` and, when the database publishes `out.extensions`, stop the build if a requested extension is missing or if a published `version` falls outside the accepted range.
+
+When Kix checks version ranges depends on the database provider:
+
+| Provider | Installed version source | Range check |
+| --- | --- | --- |
+| `cnpg-database` | Cluster image default, or `extensionVersions` on `cnpg-database` | Build time, when `extensionVersions` sets a version |
+| `stackgres-database` | StackGres operator default, or `version` in `extensions` on `stackgres-cluster` | Deploy time, in the bootstrap `Job` (fails without retrying if out of range) |
+| `db-operator-database` | PostgreSQL server default | Not checked by Kix |
+| `kix.mkImport` | External PostgreSQL server | Build time, for `{ name; version; }` entries in `out.extensions` |
+
+Database provider packages use `helpers.extensionRequest` as the element type of their `extensions` option (and `helpers.versionType` for dot-separated version strings), `helpers.requests` to merge requests by extension name, and `helpers.requestAssertions list published` to reject invalid requests and out-of-range published versions. Providers that check versions in PostgreSQL at deploy time (such as `stackgres-database`) run the SQL block from `helpers.sqlCheck requests`, which applies the same version comparison as the build-time check.
 
 ### Importing an external PostgreSQL database
 

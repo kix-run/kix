@@ -11,7 +11,7 @@
 # cnpg-pooler in front of `pg` with metrics and a PgBouncer parameter.
 # `app-db` is a cnpg-database on that pooler, so its role and database are
 # created on `pg` and its `out.host` is the pooler's Service; it has an
-# extension by name and one by `{ name; version; }`. Metabase reads it
+# extension by name and one with a version range. Metabase reads it
 # through `deps.database`, which under default deny gives Metabase egress
 # to the pooler and the pooler egress to the PostgreSQL pods on TCP 5432.
 # `pg-imported` copies `pg`'s `app` database when it is created, as from a
@@ -157,7 +157,7 @@ kix.buildCluster {
                 "citext"
                 {
                   name = "vector";
-                  version = null;
+                  minVersion = "0.7";
                 }
               ];
             };

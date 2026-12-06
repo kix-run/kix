@@ -661,9 +661,10 @@ in
             "citext"
             {
               name = "vector";
-              version = "0.8.0";
+              minVersion = "0.8";
             }
           ];
+          extensionVersions.vector = "0.8.0";
         };
       });
       role = byName "data-app-db" (ofKind "DatabaseRole" all);
@@ -784,30 +785,82 @@ in
     }";
 
   # A name listed twice, as when a consumer's deps.database.config.extensions
-  # repeats one of the instance's, renders once, keeping the one version
-  # given; two different versions of one name fail evaluation.
+  # repeats one of the instance's, renders once, with the version from
+  # extensionVersions, which out.extensions publishes too. An exact version
+  # on a request, ranges that no version satisfies, and a version for an
+  # extension nobody requests fail.
   cnpg-database-extensions-merge =
     let
-      databaseWith =
-        extensions:
-        byName "data-app-db" (
-          ofKind "Database" (
-            ms (cnpg {
-              database = {
-                inherit extensions;
-              };
-            })
-          )
-        );
-      merged = databaseWith [
+      clusterWith =
+        database:
+        cnpg {
+          inherit database;
+        };
+      databaseWith = database: byName "data-app-db" (ofKind "Database" (ms (clusterWith database)));
+      requests = [
         "citext"
         "citext"
         {
           name = "vector";
-          version = "0.8.0";
+          minVersion = "0.5";
         }
-        "vector"
+        {
+          name = "vector";
+          belowVersion = "1";
+        }
       ];
+      merged = databaseWith {
+        extensions = requests;
+        extensionVersions.vector = "0.8.0";
+      };
+      out = (clusterWith { extensions = requests; }).instances.data.app-db.raw.root.out;
+      messages =
+        config:
+        failedMessages {
+          package = databasePackage;
+          instanceName = "app-db";
+          inherit config;
+        };
+      exact = messages {
+        extensions = [
+          {
+            name = "vector";
+            version = "0.8.0";
+          }
+        ];
+      };
+      empty = messages {
+        extensions = [
+          {
+            name = "vector";
+            minVersion = "1";
+            source = "app a";
+          }
+          {
+            name = "vector";
+            belowVersion = "0.9";
+            source = "app b";
+          }
+        ];
+      };
+      malformed = messages {
+        extensions = [
+          {
+            name = "vector";
+            minVersion = "0.8.0-rc1";
+          }
+        ];
+      };
+      unrequested = messages { extensionVersions.vector = "0.8.0"; };
+      outside = messages {
+        extensions = [
+          {
+            name = "vector";
+            belowVersion = "0.8";
+          }
+        ];
+        extensionVersions.vector = "0.8.0";
+      };
     in
     (
       merged.spec.extensions == [
@@ -821,22 +874,46 @@ in
           ensure = "present";
         }
       ]
-      && evalFails (cnpg {
-        database = {
-          extensions = [
-            {
-              name = "vector";
-              version = "0.8.0";
-            }
-            {
-              name = "vector";
-              version = "0.7.4";
-            }
-          ];
-        };
+      &&
+        out.extensions == [
+          "citext"
+          "vector"
+        ]
+      && lib.any (lib.hasInfix "extension vector sets version = \"0.8.0\", which extension requests no longer accept.") exact
+      && lib.any (lib.hasInfix "extension vector has conflicting version bounds that no version can satisfy: at least 1 and below 0.9 (app a; app b).") empty
+      && lib.any (lib.hasInfix "minVersion = \"0.8.0-rc1\"") malformed
+      && lib.any (lib.hasInfix "extensionVersions includes extensions not requested in extensions or by any connected application: vector.") unrequested
+      && lib.any (lib.hasInfix "provides extension vector version 0.8.0, which is outside the required range: below 0.8.") outside
+      && evalFails (clusterWith {
+        extensions = [
+          {
+            name = "vector";
+            version = "0.8.0";
+          }
+        ];
+      })
+      # extensionVersions takes only dot-separated numbers.
+      && evalFails (clusterWith {
+        extensions = [ "vector" ];
+        extensionVersions.vector = "0.8.0-rc1";
+      })
+      && !evalFails (clusterWith {
+        extensions = [ "vector" ];
+        extensionVersions.vector = "0.8.0";
       })
     )
-    || throw "cnpg-database extensions merge: ${builtins.toJSON merged.spec}";
+    || throw "cnpg-database extensions merge: ${
+      builtins.toJSON {
+        inherit
+          exact
+          empty
+          malformed
+          unrequested
+          outside
+          ;
+        spec = merged.spec;
+      }
+    }";
 
   # The password checks of cnpg-database, and the reserved role and
   # database names.

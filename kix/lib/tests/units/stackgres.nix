@@ -242,7 +242,7 @@ in
         config.backups = [ { } ];
       }))
       && says "scripts entry 0 must set exactly one of script or scriptFrom." got
-      && says "extension vector is requested at versions 0.7.0 and 0.8.0." got
+      && says "extensions lists conflicting versions (0.7.0 and 0.8.0) for extension vector, so Kix stopped the build." got
     )
     || throw "stackgres-cluster refusals: ${builtins.toJSON { inherit named got; }}";
 

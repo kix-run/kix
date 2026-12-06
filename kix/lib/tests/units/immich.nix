@@ -390,35 +390,67 @@ in
     (evalFails (withSeverity null) && !evalFails (withSeverity "warning"))
     || throw "immich chown guard: did not fail under an error severity, or failed with the override";
 
-  # The database assertion names both remedies, and stays silent when the
-  # dependency publishes no extensions or all of them.
+  # The database assertion names the missing extensions and both remedies,
+  # refuses a vchord version outside Immich's range, and stays silent when
+  # the dependency publishes no extensions, all of them, or a vchord whose
+  # version is unknown or in range.
   immich-database-extensions =
     let
+      others = [
+        "uuid-ossp"
+        "cube"
+        "earthdistance"
+        "unaccent"
+        "pg_trgm"
+      ];
+      withVchord = vchord: databaseMessages { extensions = [ vchord ] ++ others; };
       partial = databaseMessages {
         extensions = [
           "vchord"
           "cube"
         ];
       };
+      outside = withVchord {
+        name = "vchord";
+        version = "2.0.0";
+      };
     in
     (
       builtins.length partial == 1
-      && lib.hasInfix "missing: uuid-ossp, earthdistance, unaccent, pg_trgm." (builtins.head partial)
+      && lib.hasInfix "does not provide every required PostgreSQL extension. Missing: uuid-ossp, earthdistance, unaccent, pg_trgm (" (
+        builtins.head partial
+      )
       && lib.hasInfix "out.extensions" (builtins.head partial)
-      && databaseMessages { } == [ ]
+      && builtins.length outside == 1
+      && lib.hasInfix "extension vchord version 2.0.0, which is outside the required range: at least 0.3 and below 2 (VECTORCHORD_VERSION_RANGE" (
+        builtins.head outside
+      )
       &&
-        databaseMessages {
-          extensions = [
-            "vchord"
-            "uuid-ossp"
-            "cube"
-            "earthdistance"
-            "unaccent"
-            "pg_trgm"
-          ];
+        withVchord {
+          name = "vchord";
+          version = "0.2.9";
+        } != [ ]
+      &&
+        builtins.any
+          (lib.hasInfix "extension vchord has version 0.5.0-rc1, which is not dot-separated numbers such as 1.1.1, so Kix cannot check whether it is at least 0.3 and below 2")
+          (withVchord {
+            name = "vchord";
+            version = "0.5.0-rc1";
+          })
+      && databaseMessages { } == [ ]
+      && withVchord "vchord" == [ ]
+      &&
+        withVchord {
+          name = "vchord";
+          version = "0.5.3";
+        } == [ ]
+      &&
+        withVchord {
+          name = "vchord";
+          version = "1.1.1";
         } == [ ]
     )
-    || throw "immich database assertion: ${builtins.toJSON partial}";
+    || throw "immich database assertion: ${builtins.toJSON { inherit partial outside; }}";
 
   # With smtp wired, the config file carries the server and sender, and the
   # login reaches the file at start from the secret.
