@@ -87,6 +87,17 @@ Bunny's pull zone replaces every outgoing `Cache-Control` header, so Edge Rules 
 
 One difference remains. A JavaScript file without a content hash in its name, such as `/docs/pagefind/pagefind.js`, stays in browsers for a day on Bunny and four hours on Cloudflare. Bunny's edge cache keeps every file until the next publish purges it.
 
+### Media
+
+`media.kix.run` holds the homepage tour videos, the docs videos, their posters, and their captions, under versioned paths. It sits behind Cloudflare today. The videos use `crossorigin="anonymous"` so their captions load, and `media.kix.run` allows only `https://kix.run` to read them. So on any other host, such as the test site, the browser refuses the video ("No video with supported format and MIME type found" in Firefox).
+
+The test copied the 48 media files the site refers to (184 MB) into a second storage zone, behind a pull zone on Bunny's Volume network, and published a copy of the site that points at it. The video played with its captions in a browser. The media pull zone needed:
+
+- Bunny's own CORS header turned off, because it answers `*` to every origin.
+- One Edge Rule per allowed origin that sets `Access-Control-Allow-Origin` to that origin and exposes `Content-Length` and `Content-Range`, and one that adds `Vary: Origin`. The edge cache keeps the header of the first request, so an origin that is not allowed can see another origin's value. Browsers reject that mismatch.
+- An Edge Rule that serves `.vtt` files as `text/vtt`. Storage serves them as `application/octet-stream`, and Firefox refuses captions of any other type.
+- Browser and edge cache times of one year, which the versioned paths allow.
+
 ## Cost
 
 Bunny's prices (bunny.net/pricing, December 2026):
@@ -115,7 +126,7 @@ What kix.run sends, measured on the live site:
 | Edge Scripting | $0.22 | $0.40 |
 | Storage | under $0.05 | under $0.05 |
 
-At today's traffic the bill is the $1 account minimum. A launch day costs a few dollars, and about $12 if every visitor watches every video. Serving `media.kix.run` from a pull zone on the Volume network halves the video part. Bunny Stream is not needed: the videos are single MP4 files, not adaptive streams. Cloudflare charges nothing for this today.
+At today's traffic the bill is the $1 account minimum. A launch day costs a few dollars, and about $12 if every visitor watches every video. Media goes on the Volume network ($0.005/GB everywhere), which halves the video part. Bunny Stream is not needed: the videos are single MP4 files, not adaptive streams. Cloudflare charges nothing for this today.
 
 Uploads cost nothing. Bunny charges no fee per upload or API request, so the number of files affects how long a deploy takes, not what it costs. Each deploy stores a full copy of the site (about 83 MB). Thirty unpruned daily deploys would hold 2.5 GB, about $0.03 a month.
 
@@ -124,10 +135,11 @@ Uploads cost nothing. Bunny charges no fee per upload or API request, so the num
 1. **Create the production site.** Run `bunny sites create`, attach `kix.run` as a custom hostname, attach the middleware script with its execution phase set to run before the cache, and add the five-minute Edge Rule from Browser cache times.
 2. **Update `pages.yml`.** Keep the build and staging steps as they are. Replace the Wrangler step with `web/bunny/upload.py` followed by `bunny sites deployments publish`, and bundle and run `bunny scripts deploy` when `web/bunny/` changes. Store a scoped Bunny API key limited to the site's storage zone, pull zone, and Edge Script. `pages.yml` runs on self-hosted Spindle runners (ephemeral GCE VMs). The scoped key can be restricted by IP only if those Spindle VMs reach Bunny from a fixed address, which is not yet known.
 3. **Authenticate analytics requests.** Today `p.kix.run` trusts `x-visitor-ip` only from Cloudflare's fixed Worker IP. Bunny's Edge Scripts connect from many edge IPs, so the trust check becomes a shared secret. Generate a random key, store it as the script secret `VISITOR_IP_KEY`, and give it to `p.kix.run`. There, Caddy trusts `X-Visitor-IP` when `X-Visitor-IP-Key` matches the key (keeping the Cloudflare address rule until the move), and removes `X-Visitor-IP-Key` before forwarding to Plausible. A list of Bunny's edge addresses was the alternative, but Bunny changes that list, and every Bunny customer's scripts share those addresses.
-4. **Move DNS.** Either move the `kix.run` zone to Bunny DNS or keep the zone on Cloudflare with unproxied DNS records pointing at the Bunny pull zone. `media.kix.run` and `p.kix.run` currently sit behind the Cloudflare proxy and will need separate migration steps.
-5. **Create a preview site.** Set up a second Bunny site and publish branch previews to it from `pages.yml`.
-6. **Verify deploys before publishing to production.** Run `web/bunny/check-site.py --stage _site` against the preview site to check routes, headers, and every staged file before publishing to `kix.run`.
-7. **Retire Cloudflare.** Delete `web/public/_worker.js`, `web/public/_headers`, and the Cloudflare Pages project once `kix.run` is live on Bunny.
+4. **Move the media.** Copy the media bucket into a storage zone behind a Volume network pull zone set up as in Media, attach `media.kix.run`, and allow only `https://kix.run`.
+5. **Move DNS.** Either move the `kix.run` zone to Bunny DNS or keep the zone on Cloudflare with unproxied DNS records pointing at the Bunny pull zone. `p.kix.run` also sits behind the Cloudflare proxy today and needs its own record.
+6. **Create a preview site.** Set up a second Bunny site, publish branch previews to it from `pages.yml`, and add its hostname to the media CORS rules so its videos play.
+7. **Verify deploys before publishing to production.** Run `web/bunny/check-site.py --stage _site` against the preview site to check routes, headers, and every staged file before publishing to `kix.run`.
+8. **Retire Cloudflare.** Delete `web/public/_worker.js`, `web/public/_headers`, and the Cloudflare Pages project once `kix.run` is live on Bunny.
 
 ## Open questions
 
@@ -137,4 +149,4 @@ Uploads cost nothing. Bunny charges no fee per upload or API request, so the num
 4. **Release archive hosting.** Should `/download/<version>/<file>` continue redirecting to GitHub Releases, or serve release archives from a Bunny storage zone? Kix verifies every archive against the signed `SHA256SUMS`, so either storage host is safe.
 5. **Preview features on Bunny.** Bunny marks both `bunny sites` and before-cache middleware execution as previews, so their behavior or CLI interface could change. Are we comfortable depending on them now?
 
-Decided on 6 December 2026: the shared secret for analytics trust, and five minutes of browser cache for `/install` and the release files.
+Decided on 6 December 2026: the shared secret for analytics trust, five minutes of browser cache for `/install` and the release files, and the Volume network for all media.
