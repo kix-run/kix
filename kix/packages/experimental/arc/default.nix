@@ -296,7 +296,7 @@ in
       repository = "ghcr.io/actions/gha-runner-scale-set-controller";
       tag = release;
       digest = "sha256:4b51a20db717b194e2f3fa96cfe2ddcb21602811f79053c75fd1a383517b9f90";
-      description = "Controller image, also used for listener pods. Its major.minor version must match the CRDs in this package and sets the app.kubernetes.io/version label on every runner set.";
+      description = "Controller image, also used for listener pods. Its major.minor version must match the CRDs in this package, and Kix writes that major.minor version to the app.kubernetes.io/version label on every runner set.";
     };
 
     resources = kix.options.resources {

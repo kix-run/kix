@@ -859,8 +859,8 @@ rec {
                 groups = groupsByKind.${kind} or [ ];
                 keyGroup = lib.concatStringsSep "/" (lib.init parts);
                 notInChart = failChart {
-                  message = "${declaredBy}: the chart does not define a CustomResourceDefinition for ${key} or render any custom resources of kind ${key}, so Kix stopped the build.";
-                  fix = "Remove `${keyLabel}` (built-in Kubernetes kinds do not use `kinds`), or check the spelling and capitalization of `${key}` against the chart's CustomResourceDefinitions and rendered custom resources.";
+                  message = "${declaredBy}: the chart does not define a CustomResourceDefinition or render any custom resource matching ${key}, so Kix stopped the build.";
+                  fix = "Remove `${keyLabel}` (built-in Kubernetes kinds do not use `kinds`), or check the API group, spelling, and capitalization of `${key}` against the chart's CustomResourceDefinitions and rendered custom resources.";
                 };
                 group =
                   if qualified then
@@ -869,8 +869,8 @@ rec {
                     notInChart
                   else if builtins.length groups > 1 then
                     failChart {
-                      message = "${declaredBy}: the chart has the kind ${kind} in more than one API group (${builtins.concatStringsSep ", " groups}), so Kix cannot tell which one this entry is for and stopped the build.";
-                      fix = "Replace `kinds.${kind}` with one entry for each group, such as ${
+                      message = "${declaredBy}: the chart uses kind ${kind} in multiple API groups (${builtins.concatStringsSep ", " groups}), so Kix cannot tell which group this entry applies to. Kix stopped the build.";
+                      fix = "Include the API group in each key instead of using bare `kinds.${kind}`: ${
                         builtins.concatStringsSep " and " (map (g: "`kinds.\"${kindKey g kind}\"`") groups)
                       }.";
                     }
@@ -927,7 +927,7 @@ rec {
             in
             failChart {
               message = "${chartLabel}: ${builtins.concatStringsSep " and " keys} both describe ${target}, so Kix stopped the build.";
-              fix = "Keep one of ${builtins.concatStringsSep " and " keys}.";
+              fix = "Keep only one of ${builtins.concatStringsSep " and " keys} (merge their settings if needed).";
             }
           else
             builtins.listToAttrs (map (e: lib.nameValuePair e.target e.value) entries);

@@ -1225,12 +1225,12 @@ rec {
     if !builtins.isList listed then
       fail {
         message = "${declaredBy}: replaceOnChange for ${group}/${kind} must be a list of field paths, got ${builtins.typeOf listed}. Kix rejected this declaration.";
-        fix = "Set replaceOnChange to a list of field paths such as [ \"spec\" ]. When a field name contains a dot, write that path as a list of keys, such as [ [ \"metadata\" \"labels\" \"app.kubernetes.io/version\" ] ].";
+        fix = "Set replaceOnChange to a list of field paths, such as [ \"spec\" ]. When a field or label name contains a dot, write that path as a list of strings, such as [ [ \"metadata\" \"labels\" \"app.kubernetes.io/version\" ] ].";
       }
     else if wrong != [ ] then
       fail {
         message = "${declaredBy}: replaceOnChange for ${group}/${kind} contains an invalid field path: ${builtins.toJSON (builtins.head wrong)}. Kix rejected this declaration.";
-        fix = "Write each path as a dotted string with no empty parts (such as \"spec.source\"), or as a non-empty list of field names (such as [ \"metadata\" \"labels\" \"app.kubernetes.io/version\" ]).";
+        fix = "Write each path as a non-empty dotted string (such as \"spec.source\", with no leading, trailing, or consecutive dots), or as a non-empty list of strings when a name contains a dot (such as [ \"metadata\" \"labels\" \"app.kubernetes.io/version\" ]).";
       }
     else if listed != [ ] && !(facts.isForeignGroup "${group}/v1") then
       fail {
