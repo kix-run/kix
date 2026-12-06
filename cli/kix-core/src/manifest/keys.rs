@@ -215,6 +215,13 @@ pub const DEPENDS_ON: &str = key!("depends-on");
 /// Readiness rule for a custom resource, as JSON.
 pub const READINESS: &str = key!("readiness");
 
+/// On a network policy or a Service that selects pods a controller creates
+/// at runtime, the object those pods run for: `<group>/<Kind>/<name>` in the
+/// annotated object's namespace, or `<group>/<Kind>/<namespace>/<name>`. The
+/// deploy creates such a policy before that object and deletes it after
+/// that object is gone.
+pub const OPERAND_OF: &str = key!("operand-of");
+
 /// JSON on a ServiceAccount with a cloud identity: the mechanism that
 /// delivers it (`mechanism`) and the identity under its cloud's key (`aws`,
 /// `gcp`, or `azure`). `kix list resources` reads it to list the
