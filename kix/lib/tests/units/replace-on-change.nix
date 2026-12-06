@@ -151,9 +151,11 @@ let
     }
   ];
 
-  chartPackage = chartPackageOf chartObjects;
+  chartPackage = chartPackageOf chartObjects "Widget";
 
-  chartPackageOf = objects: kinds: {
+  # A package that imports a chart rendering `objects` and builds a custom
+  # resource from the CRD handle `crds.${handle}`.
+  chartPackageOf = objects: handle: kinds: {
     meta.version = "test";
     build =
       { scope, ... }:
@@ -170,7 +172,7 @@ let
       in
       resources.mkParts {
         root = resources.get "Widget" "chart-own";
-        extraParts.made = scope.mkCR resources.crds.Widget {
+        extraParts.made = scope.mkCR resources.crds.${handle} {
           name = "from-handle";
           spec.size = "2Gi";
         };
@@ -306,13 +308,14 @@ in
     );
 
   # A chart with the kind Widget in two API groups takes a `kinds` entry
-  # per group, keyed `"<group>/<Kind>"`. A bare `Widget` there, a group the
-  # chart does not have, and two keys for one kind stop the build.
+  # per group, keyed `"<group>/<Kind>"`, and offers a CRD handle per group
+  # under the same keys. A bare `Widget` there, in `kinds` or `crds`, a
+  # group the chart does not have, and two keys for one kind stop the build.
   replace-on-change-chart-kinds-keyed-by-group =
     let
       ms = manifests (
         build (
-          chartPackageOf twoGroupObjects {
+          chartPackageOf twoGroupObjects "example.com/Widget" {
             "example.com/Widget".holdsData = true;
             "other.example.org/Widget".holdsData = false;
           }
@@ -322,8 +325,24 @@ in
     in
     (
       mark "chart-own" == "true"
+      && mark "from-handle" == "true"
       && mark "other-group" == "false"
-      && evalFails (build (chartPackageOf twoGroupObjects { Widget.holdsData = true; }))
+      && evalFails (
+        build (
+          chartPackageOf twoGroupObjects "example.com/Widget" {
+            Widget.holdsData = true;
+          }
+        )
+      )
+      && evalFails (
+        build (
+          chartPackageOf twoGroupObjects "Widget" {
+            "example.com/Widget".holdsData = true;
+            "other.example.org/Widget".holdsData = false;
+          }
+        )
+      )
+
       && evalFails (
         build (chartPackage {
           "other.example.org/Widget".holdsData = true;
@@ -340,6 +359,7 @@ in
       builtins.toJSON (
         map mark [
           "chart-own"
+          "from-handle"
           "other-group"
         ]
       )
