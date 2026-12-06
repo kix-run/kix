@@ -46,7 +46,7 @@
 //! Detection does not select a migration strategy, schedule migration steps,
 //! or remove resources from the Apply and Orphan action sets.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -56,6 +56,7 @@ use crate::manifest::lifecycle::{Lifecycle, lifecycle_of};
 use crate::manifest::types::{self, ResourceId};
 
 use super::apply::ChangeAction;
+use super::scheduler::INLINE_BEST_EFFORT_TIMEOUT;
 
 /// The lifecycle value for resources whose data requires migration.
 const LIFECYCLE_STATEFUL: &str = "stateful";
@@ -345,7 +346,8 @@ pub struct ClaimVolume {
 /// Read the volume PersistentVolumeClaim `claim` is bound to, with its
 /// reclaim policy. Return `None` for any other kind, and for a claim that
 /// is not bound or that Kix cannot read. A volume Kix cannot read gives a
-/// reclaim policy of `None`.
+/// reclaim policy of `None`. A read with no answer within
+/// [`INLINE_BEST_EFFORT_TIMEOUT`] counts as one Kix cannot read.
 pub(crate) async fn read_claim_volume(
     resources: &dyn crate::cluster::ops::ResourceIo,
     claim: &ResourceId,
@@ -353,11 +355,12 @@ pub(crate) async fn read_claim_volume(
     if !claim.group.is_empty() || claim.kind != "PersistentVolumeClaim" {
         return None;
     }
-    let live = resources.get_live(claim).await.ok()??;
+    let read = |id| tokio::time::timeout(INLINE_BEST_EFFORT_TIMEOUT, resources.get_live(id));
+    let live = read(claim).await.ok()?.ok()??;
     let name = live.pointer("/spec/volumeName")?.as_str()?.to_string();
     let volume = ResourceId::new("", "PersistentVolume", types::CLUSTER_SCOPED, &name);
-    let reclaim_policy = match resources.get_live(&volume).await {
-        Ok(Some(pv)) => pv
+    let reclaim_policy = match read(&volume).await {
+        Ok(Ok(Some(pv))) => pv
             .pointer("/spec/persistentVolumeReclaimPolicy")
             .and_then(Value::as_str)
             .map(str::to_string),
@@ -580,13 +583,46 @@ pub fn detect_migration_pairs(
     pairs
 }
 
-/// Return the pairs of `pairs` that stop a deploy: all of them, unless the
-/// person who runs the deploy accepted them. Every runner asks here whether
-/// it may make a stateful replacement. The CLI passes its
-/// `--accept-migrations` flag, and the operator passes what the Activation
-/// record says ([`crate::cluster::activation::migrations_accepted`]).
-pub fn refused(pairs: &[MigrationPair], accepted: bool) -> &[MigrationPair] {
-    if accepted { &[] } else { pairs }
+/// The stateful migrations a runner may make.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Accepted {
+    /// None. Every pair stops the deploy.
+    Nothing,
+    /// Every pair of the plan the person running the command was shown, as
+    /// `--accept-migrations` accepts them.
+    Shown,
+    /// The pairs whose objects are all in this set, as an Activation
+    /// record lists them for the operator
+    /// ([`crate::cluster::activation::accepted_replaces`]).
+    Objects(BTreeSet<ResourceId>),
+}
+
+/// Return the pairs of `pairs` that stop a deploy: those the person who
+/// runs it did not accept. Every runner asks here whether it may make a
+/// stateful replacement.
+pub fn refused<'a>(pairs: &'a [MigrationPair], accepted: &Accepted) -> Vec<&'a MigrationPair> {
+    pairs
+        .iter()
+        .filter(|pair| match accepted {
+            Accepted::Nothing => true,
+            Accepted::Shown => false,
+            Accepted::Objects(objects) => {
+                !(objects.contains(&pair.source) && objects.contains(&pair.target))
+            }
+        })
+        .collect()
+}
+
+/// Return the objects that the replaces of `pairs` delete the data of: the
+/// list a record handed to the operator carries when the person accepted
+/// the pairs ([`crate::manifest::keys::ACCEPTED_REPLACES`]). A pair of two
+/// names is left out, because the operator stops only on a replace.
+pub fn replaced_objects(pairs: &[MigrationPair]) -> BTreeSet<ResourceId> {
+    pairs
+        .iter()
+        .filter(|pair| !pair.replaced.is_empty())
+        .map(|pair| pair.target.clone())
+        .collect()
 }
 
 /// Return a pair for each object `changes` replaces whose replace deletes
@@ -632,9 +668,38 @@ mod tests {
             replaced: vec!["spec.storageClassName".into()],
         };
         let pairs = [pair];
-        assert_eq!(refused(&pairs, false).len(), 1);
-        assert!(refused(&pairs, true).is_empty());
-        assert!(refused(&[], false).is_empty());
+        assert_eq!(refused(&pairs, &Accepted::Nothing).len(), 1);
+        assert!(refused(&pairs, &Accepted::Shown).is_empty());
+        assert!(refused(&[], &Accepted::Nothing).is_empty());
+    }
+
+    /// A record handed to the operator accepts the replace of each object it
+    /// lists and no other, so a plan the operator makes later cannot delete
+    /// the data of an object the person was not shown.
+    #[test]
+    fn a_listed_object_accepts_only_its_own_replace() {
+        let replace = |name: &str| {
+            let rid = ResourceId::new("", "PersistentVolumeClaim", "app", name);
+            MigrationPair {
+                slot: format!("app/{name}"),
+                source: rid.clone(),
+                target: rid,
+                reason: "spec.storageClassName changed".into(),
+                replaced: vec!["spec.storageClassName".into()],
+            }
+        };
+        let seen = [replace("store")];
+        let accepted = Accepted::Objects(replaced_objects(&seen));
+        let later = [replace("store"), replace("other")];
+        let refused: Vec<&str> = refused(&later, &accepted)
+            .iter()
+            .map(|p| p.target.name.as_str())
+            .collect();
+        assert_eq!(refused, ["other"]);
+        assert_eq!(
+            super::refused(&later, &Accepted::Objects(BTreeSet::new())).len(),
+            2
+        );
     }
 
     #[allow(clippy::too_many_arguments)]

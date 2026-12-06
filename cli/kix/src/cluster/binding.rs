@@ -1182,7 +1182,7 @@ mod tests {
                 Some("h1"),
                 None,
                 "r1",
-                false,
+                &Default::default(),
             )
             .await
             .unwrap();
@@ -1199,7 +1199,7 @@ mod tests {
                 Some("h2"),
                 Some(HERE),
                 "r2",
-                false,
+                &Default::default(),
             )
             .await
             .unwrap();

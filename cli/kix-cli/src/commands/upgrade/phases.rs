@@ -291,20 +291,20 @@ fn print_matching(matching: &[Applying], previous: &Version, failing: &Version) 
             failing.release()
         ),
     }
-    if matching.iter().any(|a| a.names_package_in_use) {
+    if matching.iter().any(|a| a.names_package_in_use()) {
         println!("    * package used in this project");
     }
     for a in matching {
-        let gutter = if a.names_package_in_use {
+        let gutter = if a.names_package_in_use() {
             "  * "
         } else {
             "    "
         };
         let mut head = format!("{gutter}[{}]", a.reference());
         if !a.record.packages.is_empty() {
-            head.push_str(&format!(" {}", out::list(&a.record.packages)));
+            head.push_str(&format!(" {}", out::packages(a)));
         }
-        if several || a.record.packages.is_empty() {
+        if several {
             head.push_str(&format!(" ({})", a.release.release()));
         }
         head.push(':');

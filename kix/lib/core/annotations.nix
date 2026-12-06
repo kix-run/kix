@@ -113,6 +113,11 @@ rec {
 
     # Derived policy and package claims.
     policyType = key "policy-type";
+    # The hook that built the object, such as `netpol`. Only the emitter a
+    # hook receives (`ctx.emit`) writes it. The package builders refuse it,
+    # so a package cannot pass its own object off as one Kix derived.
+    # Check 12 skips a network policy that carries it.
+    derivedBy = key "derived-by";
     operandOf = key "operand-of";
     # Comma-separated ids from `plugins/netpol/widening.nix` on a generated
     # NetworkPolicy that allows more traffic than the Cilium policy for the

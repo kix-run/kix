@@ -9,6 +9,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 mod build;
 mod compliance;
 mod deploy;
+mod inspect;
 mod maintain;
 mod observe;
 mod pin;
@@ -19,6 +20,7 @@ mod scoped;
 pub use build::*;
 pub use compliance::*;
 pub use deploy::*;
+pub use inspect::*;
 pub use maintain::*;
 pub use observe::*;
 pub use pin::*;
@@ -263,6 +265,18 @@ pub enum Command {
     /// references and reject any mismatch.
     Bundle(BundleArgs),
 
+    /// Show what a plan file or a bundle holds, and check it
+    ///
+    /// Reads a plan file (`.kixplan`, from `kix plan --out`) or a bundle
+    /// (`.kixbundle`, from `kix bundle`) and tells which it is from the
+    /// file's header. Without a flag, prints a summary and checks every file
+    /// inside against its SHA-256 or store path. The flags print one part as
+    /// JSON or write every part to a folder. Never contacts a cluster.
+    ///
+    /// Exits 0 when every check passes, and 1 when a check fails or the file
+    /// cannot be read.
+    Inspect(InspectArgs),
+
     /// Garbage-collect stale Kix-managed resources
     Gc(GcArgs),
 
@@ -382,6 +396,7 @@ impl Command {
             },
             Command::Snapshot(a) => Some(&a.cluster),
             Command::Completions(_)
+            | Command::Inspect(_)
             | Command::Doctor
             | Command::Pin(_)
             | Command::Upgrade(_)

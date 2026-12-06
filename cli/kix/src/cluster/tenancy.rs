@@ -1264,6 +1264,68 @@ impl Tenancy {
         }
     }
 
+    /// Return the package instance that this Kix cluster's kept-orphans
+    /// revision records for `obj`, or `None` when no such revision names it
+    /// with one. A revision written before format 3 records none.
+    pub fn kept_instance_of(
+        &self,
+        obj: &DynamicObject,
+    ) -> Option<&crate::cluster::revision::InstanceName> {
+        let rid = drift::resource_id(obj);
+        self.claims_of(obj)
+            .iter()
+            .filter(|c| c.kept && self.is_own(&c.cluster))
+            .filter_map(|c| {
+                self.claims
+                    .revisions
+                    .get(&c.revision)?
+                    .spec
+                    .objects
+                    .iter()
+                    .find(|o| o.hash == c.hash && o.resource_id() == rid)?
+                    .instance
+                    .as_ref()
+            })
+            .next()
+    }
+
+    /// Return the import markers of `record`'s build. They come from its
+    /// revisions, each with the manifest the revision recorded, when it has
+    /// a readable map this read indexed. Otherwise they come from its stored
+    /// package index, with no manifest.
+    pub fn imports_of(&self, record: &Record) -> Vec<crate::cluster::revision::RevisionImport> {
+        if let Some(map) = self.indexed_map(record) {
+            return map
+                .instances
+                .values()
+                .chain(std::iter::once(&map.cluster_level))
+                .filter_map(|name| self.claims.revisions.get(name))
+                .flat_map(|r| r.spec.imports.iter().cloned())
+                .collect();
+        }
+        let Some(index) = &record.package_index else {
+            return Vec::new();
+        };
+        index
+            .imports
+            .iter()
+            .filter_map(|hash| match index.name_of(hash) {
+                Some(crate::eval::package_index::IndexedName::Named(rid)) => {
+                    Some(crate::cluster::revision::RevisionImport {
+                        namespace: (rid.namespace != crate::manifest::types::CLUSTER_SCOPED)
+                            .then_some(rid.namespace),
+                        name: rid.name,
+                        hash: hash.clone(),
+                        target: None,
+                        needs: Vec::new(),
+                        manifest: None,
+                    })
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Return the import markers the kept-orphans revision of `active`
     /// lists, or none when it names no such revision or this read did not
     /// find it.
@@ -1294,11 +1356,24 @@ impl Tenancy {
     /// when it has a readable map this read indexed, else its stored
     /// `status.packageIndex`.
     pub fn index_of(&self, record: &Record) -> Option<RecordPackageIndex> {
+        match self.indexed_map(record) {
+            Some(map) => Some(map.package_index(|name| self.claims.revisions.get(name))),
+            None => record.package_index.clone(),
+        }
+    }
+
+    /// Return `record`'s map when it is readable and this read found every
+    /// revision it names. A reader then takes the record's build from its
+    /// revisions, and otherwise from its stored `status.packageIndex`.
+    fn indexed_map<'r>(
+        &self,
+        record: &'r Record,
+    ) -> Option<&'r crate::cluster::revision::RevisionMap> {
         match &record.revisions {
             Some(Ok(map)) if map.names().all(|n| self.claims.revisions.contains_key(n)) => {
-                Some(map.package_index(|name| self.claims.revisions.get(name)))
+                Some(map)
             }
-            _ => record.package_index.clone(),
+            _ => None,
         }
     }
 }

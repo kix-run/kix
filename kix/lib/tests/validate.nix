@@ -831,35 +831,40 @@ in
 
   # A policy a hook built selects pods by the selector of a Service, an
   # operator's operand pods, or a platform intent, which other checks cover,
-  # so check 12 skips it. The same policy from a package's build is refused
+  # so check 12 skips it. The manifest says a hook built it with
+  # `kix.run/derived-by`. The same policy without the annotation is refused
   # with the id of the change record, whatever labels it carries
   # (v12-networkpolicy-selects-nothing).
   p12d-hook-built-networkpolicy-over-operator-pods =
     let
-      ms = base "a" ++ [
-        (res "NetworkPolicy" "a" "np" {
+      policy =
+        annotations:
+        res "NetworkPolicy" "a" "np" {
           apiVersion = "networking.k8s.io/v1";
+          metadata.annotations = annotations;
           spec.podSelector.matchLabels.app = "nope";
-        })
-      ];
+        };
       failuresOf =
-        hookBuilt:
+        annotations:
+        let
+          ms = base "a" ++ [ (policy annotations) ];
+        in
         map validate.failureText (
           validate.crossResourceFailures {
             manifests = ms;
             identityHashes = map idOf ms;
             owners = map (_: null) ms;
-            hookBuilt = map (m: hookBuilt && m.kind == "NetworkPolicy") ms;
           }
         );
-      refused = failuresOf false;
+      derived = failuresOf { ${kixKeys.derivedBy} = "netpol"; };
+      refused = failuresOf { };
     in
     (
-      failuresOf true == [ ]
+      derived == [ ]
       && builtins.length refused == 1
       && lib.hasPrefix "[K7410] NetworkPolicy a/np" (builtins.head refused)
     )
-    || throw "hook-built policy: ${builtins.toJSON (failuresOf true)}; package policy: ${builtins.toJSON refused}";
+    || throw "hook-built policy: ${builtins.toJSON derived}; package policy: ${builtins.toJSON refused}";
 
   # Check 12 reads a CiliumNetworkPolicy's `endpointSelector` as it reads a
   # NetworkPolicy's `podSelector`.

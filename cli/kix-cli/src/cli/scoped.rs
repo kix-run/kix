@@ -118,7 +118,7 @@ const COMMAND_GROUPS: &[(&str, &[&str])] = &[
     (
         "Build and check (no cluster access)",
         &[
-            "check", "build", "graph", "list", "diff", "bundle", "export",
+            "check", "build", "graph", "list", "diff", "bundle", "inspect", "export",
         ],
     ),
     (

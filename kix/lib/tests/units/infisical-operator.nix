@@ -600,7 +600,7 @@ in
     || throw "infisical-operator refusals: bad case built or good case failed: ${builtins.toJSON wrong}";
 
   # The image tag assertion names the tag, the release minor, and the fix
-  # for a cluster author; the sources.txt assertion holds. The package's
+  # for a cluster author. The package's
   # assertions read only `config`, and a failed one stops the cluster before
   # its diagnostics can be read, so the test calls them directly.
   infisical-operator-image-tag-message =
@@ -631,4 +631,23 @@ in
       && failed "v0.11.3" == [ ]
     )
     || throw "infisical-operator image tag: ${builtins.toJSON latest}";
+
+  # The CRDs in crds/sources.txt come from the package's release.
+  infisical-operator-sources-match-release =
+    let
+      release =
+        (operatorPackage {
+          inherit lib;
+          scope = { };
+          kix = { };
+          availability = null;
+        }).meta.version;
+      urls = builtins.filter (l: l != "" && !lib.hasPrefix "#" l) (
+        lib.splitString "\n" (
+          builtins.readFile ../../../packages/experimental/infisical-operator/crds/sources.txt
+        )
+      );
+    in
+    (urls != [ ] && lib.all (lib.hasInfix "/${release}/") urls)
+    || throw "infisical-operator sources.txt is not at ${release}: ${builtins.toJSON urls}";
 }

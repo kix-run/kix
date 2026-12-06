@@ -100,6 +100,8 @@ in
   # `errors` is populated only when `defaultDeny` is enabled.
   derive =
     {
+      # The resource constructor of the hook that builds the policies.
+      mkResource,
       resources,
       nsResources,
       realNsNames,
@@ -755,7 +757,7 @@ in
               "${target} has port ${names}, a name no Kix container declares, and Cilium drops egress on a named port, so Kix adds no scrape rule for it. Under default deny the scrape is dropped. ${fix}";
 
           egressPolicy = enforcerApi.mkPolicy {
-            mkResource = core.mkResource;
+            inherit mkResource;
             selector = scraperSelector;
             egress = egressRules;
             extraArgs = {
@@ -794,7 +796,7 @@ in
           ingressPolicy =
             t:
             enforcerApi.mkPolicy {
-              mkResource = core.mkResource;
+              inherit mkResource;
               selector = t.podSelector;
               ingress = [
                 (enforcerApi.mkCallerIngressRule {

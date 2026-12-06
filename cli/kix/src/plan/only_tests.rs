@@ -41,7 +41,7 @@ fn without(graph: &StoreGraph, key: &str) -> StoreGraph {
     let (pi, package) = graph
         .packages
         .iter()
-        .find(|(_, p)| format!("{}/{}", p.namespace, p.instance_name) == key)
+        .find(|(_, p)| p.key() == key)
         .map(|(pi, p)| (pi.clone(), p.clone()))
         .unwrap();
     graph.packages.shift_remove(&pi);
@@ -56,11 +56,7 @@ fn without(graph: &StoreGraph, key: &str) -> StoreGraph {
 /// Return the ids of the objects of instance `key` in `graph`, its
 /// PackageInstance among them.
 fn objects_of(graph: &StoreGraph, key: &str) -> HashSet<ResourceId> {
-    let package = graph
-        .packages
-        .values()
-        .find(|p| format!("{}/{}", p.namespace, p.instance_name) == key)
-        .unwrap();
+    let package = graph.packages.values().find(|p| p.key() == key).unwrap();
     package
         .resource_paths
         .iter()

@@ -721,12 +721,12 @@ fn build_tree_lines(state: &ViewState, flushed: &HashSet<NodeId>) -> Vec<Line<'s
             if let Some(p) = prev {
                 lines.push(Line::from(vec![
                     Span::styled("• ", Style::default().add_modifier(Modifier::DIM)),
-                    Span::raw(format!("activation '{p}' → Superseded")),
+                    Span::raw(format!("deploy record '{p}' → Superseded")),
                 ]));
             }
             lines.push(Line::from(vec![
                 Span::styled("• ", Style::default().fg(Color::Green)),
-                Span::raw(format!("activation '{new}' → Active")),
+                Span::raw(format!("deploy record '{new}' → Active")),
             ]));
         }
     }

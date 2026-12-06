@@ -142,10 +142,7 @@ pub(crate) trait ResourceIo: Send + Sync + 'static {
     ) -> Result<ReadinessResult, ReadinessError>;
 
     /// Refresh discovery after CRDs land. An error stops the run because a stale
-    /// discovery view is a partial view. [`KubeResources`] first waits out listed
-    /// group versions that answer 404 (`discovery::discover_resources`), so an
-    /// error here means discovery did not settle within
-    /// `discovery::DISCOVERY_SETTLE` or failed outright.
+    /// discovery view is a partial view.
     async fn rediscover(&self) -> Result<(), FetchError>;
 
     /// Delete an orphan, unless another Kix cluster still deploys it, it
@@ -535,7 +532,7 @@ pub(crate) enum ReplaceError {
     /// A dry run found that Kubernetes would refuse the new object. Nothing
     /// was deleted.
     #[error(
-        "Kubernetes rejected the new {rid} in the dry-run check before deletion, so the old {rid} was not deleted. Fix the error and run the command again. Because this check uses a temporary `*-kix-dry-run-*` name while the old object is still on the cluster, Kubernetes also rejects valid replacements at a ResourceQuota limit, on a `globalDefault: true` PriorityClass, or on a fixed Service `nodePort`; in those cases, delete the old {rid} with `kubectl delete` first. Kubernetes reported: {source}"
+        "Kubernetes rejected the new {rid} in the dry-run check before deletion, so Kix did not delete the old {rid}. Fix the error and run the command again. Because this check uses a temporary `*-kix-dry-run-*` name while the old object is still on the cluster, Kubernetes also rejects a valid replacement at a ResourceQuota limit. If the error happened only because the old {rid} still exists, delete it with `kubectl delete` first. Kubernetes reported: {source}"
     )]
     Checked { rid: ResourceId, source: ApplyError },
     /// Kubernetes refused the new object after the old one was deleted.

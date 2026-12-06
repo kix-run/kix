@@ -510,6 +510,7 @@ let
     warnings =
       map (e: "scrape error: ${e}")
         (scrapeLib.derive {
+          inherit (ctx.emit) mkResource;
           inherit (ctx) resources nsResources realNsNames;
           enforcerApi = (ctx.cluster.findRoleProvider "network-policy-enforcer").out.netpol;
           enforced = {

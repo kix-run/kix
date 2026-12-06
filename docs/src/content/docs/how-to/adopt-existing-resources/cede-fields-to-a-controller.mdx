@@ -21,6 +21,7 @@ Set `ownership.cede` on the resource that Kix renders:
 crd = scope.mkCRD {
   spec = upstream.spec;
   holdsData = false;
+  controller = self.operator;
   ownership.cede = [ "spec.versions" ];
 };
 ```

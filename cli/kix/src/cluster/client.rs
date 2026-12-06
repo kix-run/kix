@@ -597,12 +597,13 @@ pub(super) const PROBE_GRACE: Duration = Duration::from_secs(5);
 ///
 /// Only transport failures count as unreachable. Any HTTP response, including
 /// 401, 403, or 404, proves the endpoint is reachable and lets the subsequent
-/// API call report the status error.
+/// API call report the status error. Return what `/version` answered, or
+/// `None` when the server answered without it.
 pub(super) async fn probe_apiserver(
     client: &Client,
     endpoint: &str,
     deadline: Duration,
-) -> Result<(), FetchError> {
+) -> Result<Option<super::kubernetes_version::VersionInfo>, FetchError> {
     // Send GET /version with the `FirstContact` marker so it does not retry,
     // while pooling the connection for subsequent requests.
     let mut request = match http::Request::get("/version").body(Vec::new()) {
@@ -611,15 +612,15 @@ pub(super) async fn probe_apiserver(
     };
     mark_first_contact(&mut request);
 
-    let probe = client.request::<k8s_openapi::apimachinery::pkg::version::Info>(request);
+    let probe = client.request::<super::kubernetes_version::VersionInfo>(request);
     match tokio::time::timeout(deadline, probe).await {
         Ok(Ok(info)) => {
             tracing::debug!(endpoint, version = %info.git_version, "apiserver reachable");
-            Ok(())
+            Ok(Some(info))
         }
         Ok(Err(e)) if server_responded(&e) => {
             tracing::debug!(endpoint, error = %e, "apiserver reachable, /version unreadable");
-            Ok(())
+            Ok(None)
         }
         Ok(Err(source)) => Err(FetchError::ConnectFailed {
             endpoint: endpoint.to_string(),

@@ -200,6 +200,9 @@ The file is a seekable zstd file, the container a bundle uses. Any zstd tool
 reads it: `zstd -dc plan.kixplan` prints the JSON header object followed by
 each manifest JSON document. The same plan gives the same bytes from the same
 Kix. The header's JSON Schema is `cli/kix-cli/schema/kixplan.schema.json`.
+Use [`kix inspect`](/docs/reference/cli/inspect/) to summarize and verify a
+plan file, inspect its plan, dependency graph, or individual objects as JSON or
+YAML, or unpack its files.
 
 | Header key | Content |
 | --- | --- |
@@ -404,10 +407,19 @@ cannot see, and for how `kix deploy --offline` plans again once it connects.
 
 | Code | Meaning |
 | --- | --- |
-| `0` | The deploy would change nothing and delete nothing |
-| `2` | The deploy would change something, or the prune would delete something |
+| `0` | The deploy would not change or delete any objects, and would leave the active deployment unchanged |
+| `2` | The deploy would change or delete objects, or record the build as the active deployment |
 | `3` | The deploy would stop: a refused write, a refused prune delete, or a stateful migration (including a replacement that deletes data) without `--accept-migrations` |
 | `1` | Evaluation, build, or cluster error |
+
+Even when no objects need to change or be deleted, `kix plan` exits `2` if the
+build is not yet recorded as the cluster's active deployment. This can happen
+if an earlier deploy applied every object before failing, or if `--only` deploys
+already applied every change. In that case, text and Markdown output note that
+`kix deploy` will record the build without changing or deleting any objects.
+With `--only` or `--offline`, `kix plan` exits `0` when there are no changes,
+because `--only` leaves the active deployment unchanged and `--offline` does not
+connect to the cluster.
 
 The status is the same for every output format. A command line that cannot
 be parsed also exits `2`; see [Exit codes](/docs/reference/cli/exit-codes/).

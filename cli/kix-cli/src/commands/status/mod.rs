@@ -96,7 +96,9 @@ async fn read_cluster(
     let spinner = output::spinner("Reading the cluster...");
     let session = session.get().await.into_diagnostic()?;
     let client = session.client().clone();
-    let discovery = discovery::discover_resources(&client)
+    // An add-on API that is down hides only its own kinds, so status reads
+    // the rest and names it ([`Observation::unavailable`]).
+    let discovery = discovery::discover_available(&client)
         .await
         .into_diagnostic()?;
     let id = KubernetesId::read(&client).await;

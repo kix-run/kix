@@ -68,7 +68,11 @@ pub enum SelfCommand {
     ///
     /// Works when the install script installed this Kix. Otherwise it says
     /// how to upgrade Kix the way it was installed.
-    Upgrade,
+    Upgrade {
+        /// Show the release it would install without installing it
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(clap::Args)]

@@ -221,8 +221,9 @@ fn lib_update_is_refused_with_the_new_command() {
         .args(["lib", "update", "--dry-run"])
         .assert()
         .failure()
+        .stderr(predicate::str::contains("[K6054] `kix lib update` was removed."))
         .stderr(predicate::str::contains(format!(
-            "[K6054] `kix lib update` was removed. Use `kix upgrade --to {VERSION}` instead. A project whose `kix` input is a local folder or a branch, or that sets `library = \"self\"`, uses its library as it is, so it has nothing to update."
+            "help: Use `kix upgrade --to {VERSION}` instead. A project whose `kix` input is a local folder or a branch, or that sets `library = \"self\"`, uses its library as it is, so it has nothing to update."
         )));
 }
 
@@ -235,7 +236,10 @@ fn secret_hash_is_refused_with_its_change_record() {
         .assert()
         .code(1)
         .stderr(predicate::str::contains(
-            "[K4732] `kix secret hash` was removed. Kix now records the SHA-256",
+            "[K4732] `kix secret hash` was removed.",
+        ))
+        .stderr(predicate::str::contains(
+            "help: Kix now records the SHA-256",
         ));
 }
 

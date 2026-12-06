@@ -61,6 +61,15 @@ impl<'a> ManifestIndex<'a> {
         }
     }
 
+    /// Show [`OLD_NOT_RECORDED`] as the old side of each of `ids`, whose old
+    /// content is not known ([`super::diff_sent`]).
+    pub fn not_recorded(&mut self, ids: &[ResourceId]) {
+        for id in ids {
+            self.old
+                .insert(id.clone(), Value::String(OLD_NOT_RECORDED.to_string()));
+        }
+    }
+
     /// Return the resources of package `key` (`namespace/name`) on `side`,
     /// including its PackageInstance.
     pub(crate) fn package_resources(&self, key: &str, side: Side) -> Vec<ResourceId> {
@@ -71,7 +80,7 @@ impl<'a> ManifestIndex<'a> {
         graph
             .packages
             .values()
-            .find(|p| format!("{}/{}", p.namespace, p.instance_name) == key)
+            .find(|p| p.key() == key)
             .map(|p| resource_map_for_package(p, graph).into_keys().collect())
             .unwrap_or_default()
     }
@@ -118,6 +127,12 @@ pub const HASH_NOT_SHOWN: &str = "(hash, not shown)";
 /// Placeholder for a hidden hash on the new side when the old side has a
 /// different value at the same path.
 pub const HASH_CHANGED_NOT_SHOWN: &str = "(hash, changed, not shown)";
+
+/// The old side of an object whose old content Kix did not record, such as
+/// an import marker a revision written before format 3 lists by hash only.
+/// The field change at `$` holds it on the old side and the whole object on
+/// the new side.
+pub const OLD_NOT_RECORDED: &str = "(old content not recorded)";
 
 /// What a hidden value is.
 #[derive(Clone, Copy)]

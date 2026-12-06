@@ -63,7 +63,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read, Seek, Write};
 
-use kix_container::{Container, ContainerError, Limits, hex};
+use kix_container::{Container, ContainerError, Files, Limits, hex};
 use schemars::JsonSchema;
 use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
@@ -103,7 +103,8 @@ pub const MAX_FRAME_BYTES: u64 = 4 * 1024 * 1024;
 /// The most bytes the files may add up to.
 pub const MAX_CONTENT_BYTES: u64 = 512 * 1024 * 1024;
 
-const LIMITS: Limits = Limits {
+/// The caps of a plan file, as a [`Limits`].
+pub const LIMITS: Limits = Limits {
     stored: MAX_STORED_BYTES,
     header: MAX_HEADER_BYTES,
     frame: MAX_FRAME_BYTES,
@@ -399,8 +400,7 @@ impl<R: Read + Seek> PlanFile<R> {
         else {
             return Ok(None);
         };
-        let bytes = self.container.file(i)?;
-        check_file(sha256, &bytes)?;
+        let bytes = self.read_file(i)?;
         let manifest = serde_json::from_slice(&bytes)
             .map_err(|e| PlanFileError::Malformed(format!("file {sha256} is not JSON: {e}")))?;
         Ok(Some(manifest))
@@ -422,6 +422,26 @@ impl<R: Read + Seek> PlanFile<R> {
             Some(sha256) => self.file(&sha256),
             None => Ok(None),
         }
+    }
+}
+
+/// Each file is named by its SHA-256, which `parse_header` checks is 64
+/// lowercase hex digits and listed once.
+impl<R: Read + Seek> Files for PlanFile<R> {
+    type Error = PlanFileError;
+
+    fn count(&self) -> usize {
+        self.header.files.len()
+    }
+
+    fn name(&self, i: usize) -> &str {
+        &self.header.files[i].sha256
+    }
+
+    fn read_file(&mut self, i: usize) -> Result<Vec<u8>, PlanFileError> {
+        let bytes = self.container.file(i)?;
+        check_file(&self.header.files[i].sha256, &bytes)?;
+        Ok(bytes)
     }
 }
 

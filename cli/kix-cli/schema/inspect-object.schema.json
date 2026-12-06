@@ -1,0 +1,90 @@
+{
+  "$defs": {
+    "Rollout": {
+      "description": "What deploying the plan does to a workload's Pods.",
+      "oneOf": [
+        {
+          "const": "restart",
+          "description": "A field of its pod template changes, so its controller replaces its\nPods.",
+          "type": "string"
+        },
+        {
+          "const": "on_delete",
+          "description": "A field of its pod template changes, but the new manifest sets\n`spec.updateStrategy.type: OnDelete`: running Pods keep the old\ntemplate until each is deleted.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "What `kix inspect FILE --object ID` prints.",
+  "oneOf": [
+    {
+      "description": "An object a plan file shows.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "const": "plan",
+          "type": "string"
+        },
+        "new": {
+          "description": "The object after the deploy. `null` when the deploy deletes it."
+        },
+        "old": {
+          "description": "The deployed or live object. `null` when the deploy creates it."
+        },
+        "package": {
+          "description": "The package the plan lists the object under: `namespace/instance`,\nor `_cluster` for an object outside any package.",
+          "type": "string"
+        },
+        "rollout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rollout"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`null` when the deploy does not replace the object's Pods."
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "package",
+        "rollout",
+        "old",
+        "new"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "An object of the build a bundle holds.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "const": "bundle",
+          "type": "string"
+        },
+        "manifest": true,
+        "package": {
+          "description": "The package that owns the object: `namespace/instance`, or\n`_cluster` for an object outside any package.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "package",
+        "manifest"
+      ],
+      "type": "object"
+    }
+  ],
+  "title": "ObjectResponse"
+}

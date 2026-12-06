@@ -194,6 +194,41 @@ class Surface(unittest.TestCase):
             CK.surface_problems(removals, [record("error", "K0001", cli=["--b"])]), []
         )
 
+    def test_description_changes_are_not_removals(self):
+        help_text = "## kix\n  --a\n"
+        self.write(
+            self.base,
+            help_text,
+            {
+                "description": "Old.",
+                "properties": {
+                    "a": {"type": "string", "description": "Old."},
+                    "b": {"type": "string", "description": "Gone."},
+                },
+            },
+        )
+        self.write(
+            self.head,
+            help_text,
+            {
+                "description": "New.",
+                "properties": {
+                    "a": {"type": "string", "description": "New."},
+                    "b": {"type": "string"},
+                },
+            },
+        )
+        self.assertEqual(CK.surface_removals(self.base, self.head), [])
+
+    def test_a_field_named_description_still_counts(self):
+        help_text = "## kix\n"
+        self.write(self.base, help_text, {"properties": {"description": True}})
+        self.write(self.head, help_text, {"properties": {}})
+        self.assertEqual(
+            CK.surface_removals(self.base, self.head),
+            [f"{CK.SCHEMA_DIR}/plan.schema.json: removed /properties/description"],
+        )
+
     def test_a_base_without_the_snapshot_is_skipped(self):
         (self.head / CK.SURFACE_SNAPSHOT).write_text("## kix\n")
         self.assertEqual(CK.surface_removals(self.base, self.head), [])

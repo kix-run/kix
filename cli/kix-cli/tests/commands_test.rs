@@ -213,8 +213,7 @@ fn list_resources_text() {
 #[test]
 fn deploy_dry_run() {
     let cache = common::tempdir();
-    kix()
-        .env("XDG_CACHE_HOME", cache.path())
+    common::own_cache(&mut kix(), cache.path())
         .args(["deploy", "cli-fixture", "--dry-run", "--yes", "--offline"])
         .assert()
         .code(2)
@@ -520,4 +519,42 @@ fn kix_toml_chooses_the_builder() {
         .assert()
         .success()
         .stdout(predicate::str::contains("✓ Builder: kix (set in"));
+}
+
+/// `kix inspect` exits 0 for a file that passes its check, and 1, with the
+/// summary still printed, for one whose manifest no longer matches its
+/// SHA-256. It needs no project, so it runs outside one.
+#[test]
+fn inspect_exits_1_when_a_check_fails() {
+    let fixture =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../kix/tests/fixtures/plan.kixplan");
+    let dir = tempfile::tempdir().unwrap();
+    kix()
+        .current_dir(dir.path())
+        .args(["inspect", fixture.to_str().unwrap(), "-o", "json"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(r#""passed": true"#));
+
+    let mut bytes = std::fs::read(&fixture).unwrap();
+    // The seek table and its footer end the file; the byte before them is
+    // in the last data frame.
+    let frames = u32::from_le_bytes(bytes[bytes.len() - 9..bytes.len() - 5].try_into().unwrap());
+    let table = 8 + 8 * frames as usize + 9;
+    let at = bytes.len() - table - 1;
+    bytes[at] ^= 1;
+    let tampered = dir.path().join("tampered.kixplan");
+    std::fs::write(&tampered, bytes).unwrap();
+    kix()
+        .current_dir(dir.path())
+        .args(["inspect", tampered.to_str().unwrap()])
+        .assert()
+        .code(1)
+        .stdout(predicate::str::contains("FAILED"));
+    kix()
+        .current_dir(dir.path())
+        .args(["inspect", tampered.to_str().unwrap(), "--plan"])
+        .assert()
+        .code(1)
+        .stdout(predicate::str::is_empty());
 }

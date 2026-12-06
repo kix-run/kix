@@ -251,6 +251,7 @@ in
             };
           };
           widgetCrd = scope.mkCRDRef {
+            controller = null;
             holdsData = false;
             group = "example.com";
             kind = "Widget";
@@ -312,6 +313,7 @@ in
               };
             };
             widgetCrd = scope.mkCRDRef {
+              controller = null;
               holdsData = false;
               group = "example.com";
               kind = "Widget";

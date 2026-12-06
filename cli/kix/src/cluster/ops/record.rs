@@ -400,7 +400,8 @@ impl ActivationRecord {
 /// Return the kept-orphans revision of Kix cluster `cluster`, or `None` when
 /// it would name nothing. It names each object of `wanted` with every hash
 /// `prior` gives it, or with [`crate::cluster::revision::REBUILT`] when
-/// `prior` gives none, and the edges `prior` records, the objects `unknown`
+/// `prior` gives none, the package instance `prior` gives it, and the edges
+/// `prior` records, the objects `unknown`
 /// names, and the objects of `carried`, the current record's kept-orphans
 /// revision when a run carries it forward unexamined.
 ///
@@ -424,9 +425,13 @@ pub(crate) fn kept_orphans_revision<'a>(
                 Some(hashes) if !hashes.is_empty() => hashes.iter().map(String::as_str).collect(),
                 _ => vec![crate::cluster::revision::REBUILT],
             };
+            let instance = prior.instances.get(*rid);
             hashes
                 .into_iter()
-                .map(|hash| RevisionObject::of_id(hash, rid).with_needs(needs.clone()))
+                .map(|hash| RevisionObject {
+                    instance: instance.cloned(),
+                    ..RevisionObject::of_id(hash, rid).with_needs(needs.clone())
+                })
                 .collect::<Vec<_>>()
         })
         .collect();
@@ -470,7 +475,11 @@ impl DeployRecord for ActivationRecord {
         // before this run's own revisions are created, so it names any of
         // them it shares before they would be cleared as unnamed.
         if self.config.lock.is_some() {
-            let discovery = self.resources.discovery().await;
+            // The plan refused a conversion that needs the listing while a
+            // group version's API did not answer, so the run's served kinds
+            // cover every kind the listing must read.
+            let discovery =
+                crate::cluster::discovery::Discovery::from(self.resources.discovery().await);
             revision::convert::run(
                 self.resources.client(),
                 &records,
@@ -727,7 +736,7 @@ mod tests {
             Arc::new(
                 KubeResources::new(
                     client,
-                    discovery,
+                    discovery.into_resources(),
                     "a".into(),
                     crate::cluster::ops::Force::None,
                 )
@@ -961,6 +970,7 @@ mod tests {
                 namespace: Some(ns.into()),
                 name: name.into(),
                 needs: Vec::new(),
+                instance: None,
             }
         }
 
@@ -1989,6 +1999,7 @@ mod tests {
                 namespace: Some("app".into()),
                 name: "unserved".into(),
                 needs: Vec::new(),
+                instance: None,
             }];
             one.begin().await.unwrap();
             one.finalize(false, none_left()).await.unwrap();
@@ -2012,6 +2023,7 @@ mod tests {
                         hash: hash.clone(),
                         target: None,
                         needs: Vec::new(),
+                        manifest: None,
                     },
                 ]),
             );
@@ -2022,6 +2034,53 @@ mod tests {
                 [RevisionObject::of_id(&hash, &marker)],
                 "{kept:?}"
             );
+        }
+
+        /// The kept-orphans revision records the package instance whose
+        /// revision named each orphan, and keeps the instance an earlier
+        /// kept-orphans revision recorded for an orphan it carries forward.
+        #[test]
+        fn the_kept_orphans_revision_records_each_orphans_instance() {
+            use crate::cluster::revision::{InstanceName, RevisionSpec, Slot};
+            let web = ResourceId::new("", "ConfigMap", "app", "web");
+            let old = ResourceId::new("", "ConfigMap", "app", "old");
+            let hash = |c: &str| format!("{c:a>32}");
+            let instance = Revision::new(RevisionSpec::new(
+                "c",
+                Slot::Instance {
+                    namespace: "app".into(),
+                    name: "site".into(),
+                    lifecycle: None,
+                },
+                vec![RevisionObject::of_id(&hash("w"), &web)],
+            ));
+            let gone = InstanceName {
+                namespace: "app".into(),
+                name: "gone".into(),
+            };
+            let earlier = Revision::new(RevisionSpec::new(
+                "c",
+                Slot::KeptOrphans,
+                vec![RevisionObject {
+                    instance: Some(gone.clone()),
+                    ..RevisionObject::of_id(&hash("o"), &old)
+                }],
+            ));
+            let prior =
+                crate::cluster::edges::Prior::of_revisions(Vec::new(), [&instance, &earlier]);
+            let kept = kept_orphans_revision("c", [&web, &old], &prior, &[], None).unwrap();
+            let instances: Vec<(&str, Option<&str>)> = kept
+                .spec
+                .objects
+                .iter()
+                .map(|o| {
+                    (
+                        o.name.as_str(),
+                        o.instance.as_ref().map(|i| i.name.as_str()),
+                    )
+                })
+                .collect();
+            assert_eq!(instances, [("old", Some("gone")), ("web", Some("site"))]);
         }
 
         /// An orphan that no earlier revision or build gives a hash stays

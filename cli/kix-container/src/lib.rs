@@ -16,7 +16,8 @@
 //!
 //! This crate knows nothing of what the files are. A format reads its
 //! header from [`Container::open`], tells the container each file's size
-//! with [`Container::place`], and checks each file it reads.
+//! with [`Container::place`], and checks each file it reads. Each format
+//! gives its files to readers that serve every format through [`Files`].
 
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
@@ -38,6 +39,48 @@ pub struct Limits {
     pub files: usize,
     /// The most bytes the files may add up to.
     pub content: u64,
+}
+
+impl Limits {
+    /// Return the larger of each cap of `self` and `other`. A reader that
+    /// does not yet know a file's format reads it under the widest caps of
+    /// the formats it accepts, and the format's own reader then applies its
+    /// own caps.
+    pub const fn widest(self, other: Limits) -> Limits {
+        const fn max(a: u64, b: u64) -> u64 {
+            if a > b { a } else { b }
+        }
+        Limits {
+            stored: max(self.stored, other.stored),
+            header: max(self.header, other.header),
+            frame: max(self.frame, other.frame),
+            files: max(self.files as u64, other.files as u64) as usize,
+            content: max(self.content, other.content),
+        }
+    }
+}
+
+/// The `format` and `version` fields that every container's header holds.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Format {
+    pub format: String,
+    pub version: u32,
+}
+
+/// The files of an opened container, as its format names and checks them.
+pub trait Files {
+    type Error: From<ContainerError>;
+
+    /// Return how many files the header lists.
+    fn count(&self) -> usize;
+
+    /// Return the name of file `i`. The format checks each name when it
+    /// reads the header, so a name is one path component, not `.` or `..`,
+    /// and no two files share one.
+    fn name(&self, i: usize) -> &str;
+
+    /// Read file `i` and check its bytes against its name.
+    fn read_file(&mut self, i: usize) -> Result<Vec<u8>, Self::Error>;
 }
 
 /// Why a container was refused.
@@ -222,6 +265,17 @@ pub fn read_table(
     Ok(SeekTable { frames, bytes })
 }
 
+/// Read the seek table and frame 0 of `input`, within `limits`, and return
+/// the header's `format` and `version`.
+pub fn format_of(
+    input: &mut (impl Read + Seek),
+    limits: &Limits,
+) -> Result<Format, ContainerError> {
+    let table = read_table(input, limits)?;
+    input.seek(SeekFrom::Start(0)).map_err(unreadable)?;
+    parse_format(&read_frame(input, 0, &table.frames[0])?)
+}
+
 /// A container whose seek table and header have been read. Once
 /// [`Container::place`] has been told the files' sizes, it reads any file,
 /// or every file once with [`Container::read_all`].
@@ -400,13 +454,7 @@ impl<R: Read + Seek> Container<R> {
 
 /// Refuse a header whose `format` and `version` are not these.
 fn check_format(header: &[u8], format: &str, version: u32) -> Result<(), ContainerError> {
-    #[derive(Deserialize)]
-    struct Version {
-        format: String,
-        version: u32,
-    }
-    let read: Version = serde_json::from_slice(header)
-        .map_err(|e| ContainerError::Unreadable(format!("the header: {e}")))?;
+    let read = parse_format(header)?;
     if read.format != format || read.version != version {
         return Err(ContainerError::WrongFormat {
             format: read.format,
@@ -414,6 +462,12 @@ fn check_format(header: &[u8], format: &str, version: u32) -> Result<(), Contain
         });
     }
     Ok(())
+}
+
+/// Read the `format` and `version` fields of a header, ignoring the rest.
+fn parse_format(header: &[u8]) -> Result<Format, ContainerError> {
+    serde_json::from_slice(header)
+        .map_err(|e| ContainerError::Unreadable(format!("the header: {e}")))
 }
 
 /// Read frame `number` of the file from `input`'s position and decompress
@@ -533,6 +587,49 @@ mod tests {
         assert_eq!(
             read_table(&mut Cursor::new(b"not a container"), &LIMITS).unwrap_err(),
             ContainerError::NotSeekable
+        );
+    }
+
+    #[test]
+    fn the_format_is_read_without_knowing_it() {
+        let bytes = container(&[b"x"]);
+        let format = format_of(&mut Cursor::new(&bytes), &LIMITS).unwrap();
+        assert_eq!(
+            format,
+            Format {
+                format: "t".into(),
+                version: 1
+            }
+        );
+        let small = Limits {
+            header: 10,
+            ..LIMITS
+        };
+        assert!(matches!(
+            format_of(&mut Cursor::new(&bytes), &small),
+            Err(ContainerError::TooLarge(_))
+        ));
+    }
+
+    #[test]
+    fn the_widest_limits_take_each_larger_cap() {
+        let other = Limits {
+            stored: 1,
+            header: 1 << 20,
+            frame: 1,
+            files: 1000,
+            content: 1,
+        };
+        let widest = LIMITS.widest(other);
+        assert_eq!(
+            (
+                widest.stored,
+                widest.header,
+                widest.frame,
+                widest.files,
+                widest.content
+            ),
+            (LIMITS.stored, 1 << 20, LIMITS.frame, 1000, LIMITS.content)
         );
     }
 

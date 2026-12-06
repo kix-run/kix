@@ -221,12 +221,27 @@ def flatten(value, path: str = "") -> dict[str, object]:
     return {path: value}
 
 
+# Keys that hold a schema by name, so a child named `description` there is a
+# field, not the text that describes one.
+SCHEMA_NAME_KEYS = {"properties", "patternProperties", "$defs", "definitions"}
+
+
+def is_description(leaf: str) -> bool:
+    """Return whether a flattened schema leaf is a `description` text.
+
+    A description changes no field or value a program reads, so rewording or
+    removing one is not a CLI change.
+    """
+    parent, _, key = leaf.rpartition("/")
+    return key == "description" and parent.rpartition("/")[2] not in SCHEMA_NAME_KEYS
+
+
 def surface_removals(base: pathlib.Path, head: pathlib.Path) -> list[str]:
     """Return the CLI surface the head removes or changes, compared with the base.
 
     The surface snapshot is compared line by line, ignoring order and spacing.
     Each JSON schema is compared leaf by leaf, so a new field alone is no
-    removal. A file the base does not have is skipped.
+    removal. A changed or removed `description` is skipped. A file the base does not have is skipped.
     """
     found: list[str] = []
     base_surface = base / SURFACE_SNAPSHOT
@@ -251,6 +266,8 @@ def surface_removals(base: pathlib.Path, head: pathlib.Path) -> list[str]:
                 else {}
             )
             for leaf, value in sorted(before.items()):
+                if is_description(leaf):
+                    continue
                 if leaf not in after:
                     found.append(f"{rel}: removed {leaf}")
                 elif after[leaf] != value:

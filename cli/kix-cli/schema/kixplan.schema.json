@@ -677,7 +677,7 @@
       "type": "object"
     },
     "FieldChange": {
-      "description": "One field change, old to new. A secret value reads\n[`super::SECRET_NOT_SHOWN`], or [`super::SECRET_CHANGED_NOT_SHOWN`] on the\nnew side when the old side differs; a value over\n[`super::MAX_SHOWN_VALUE_BYTES`] reads `\"(N bytes, not shown)\"`.",
+      "description": "One field change, old to new. A secret value reads\n[`super::SECRET_NOT_SHOWN`], or [`super::SECRET_CHANGED_NOT_SHOWN`] on the\nnew side when the old side differs; a value over\n[`super::MAX_SHOWN_VALUE_BYTES`] reads `\"(N bytes, not shown)\"`.\nAn object whose old content Kix did not record has one change, at `$`,\nwhose old side reads [`super::OLD_NOT_RECORDED`].",
       "properties": {
         "change": {
           "$ref": "#/$defs/ChangeKind"
@@ -1096,7 +1096,7 @@
       ]
     },
     "ManifestSides": {
-      "description": "One resource's manifest on each side, hidden as a [`FieldChange`] value\nis. A manifest over [`super::MAX_SHOWN_MANIFEST_BYTES`] reads\n`\"(N bytes, not shown)\"`. `kix plan` shows the live object and the\ndry-run result of each object the apiserver answered for.",
+      "description": "One resource's manifest on each side, hidden as a [`FieldChange`] value\nis. A manifest over [`super::MAX_SHOWN_MANIFEST_BYTES`] reads\n`\"(N bytes, not shown)\"`. `kix plan` shows the live object and the\ndry-run result of each object the apiserver answered for.\nThe old side of an object whose old content Kix did not record reads\n[`super::OLD_NOT_RECORDED`].",
       "properties": {
         "new": {
           "description": "Absent when the resource does not exist on the new side."
@@ -1992,6 +1992,13 @@
         },
         "fields": {
           "description": "The fields the build changes, such as `spec.selector`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "held_fields": {
+          "description": "The fields of the new object that the check before the delete left\nout, because only one object may hold them at a time and the old\nobject still held them, such as `spec.ports.*.nodePort`. Kubernetes\nfirst checks them when the deploy creates the new object.",
           "items": {
             "type": "string"
           },

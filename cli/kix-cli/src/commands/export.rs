@@ -52,7 +52,7 @@ pub fn run(args: &ExportArgs, ctx: &mut CommandContext) -> Result<()> {
         // files do not survive into a later `kubectl apply -R`. Because `--out`
         // is user input, refuse to delete a directory that contains anything
         // other than exported `.yaml` files.
-        if let Some(intruder) = first_non_export_entry(&out_dir)? {
+        if let Some(intruder) = super::out_dir::first_foreign_entry(&out_dir, &[])? {
             return Err(miette!(
                 "cannot overwrite '{}': it contains '{}', which Kix does not recognize as an exported file. \
                  Remove the directory yourself, or export somewhere else.",
@@ -144,90 +144,4 @@ fn output_path_for(out_dir: &Path, rid: &ResourceId) -> PathBuf {
     };
     let filename = format!("{}-{}.yaml", rid.kind, rid.name);
     out_dir.join(ns).join(filename)
-}
-
-/// Return the first entry under `dir` that Kix export would not have written.
-///
-/// An export writes `<namespace>/<Kind>-<name>.yaml` and nothing else, so a
-/// tree containing only directories and `.yaml` files is safe to replace.
-/// Any other entry prevents `--force` from deleting the directory.
-fn first_non_export_entry(dir: &std::path::Path) -> Result<Option<PathBuf>> {
-    for entry in fs::read_dir(dir).into_diagnostic()? {
-        let entry = entry.into_diagnostic()?;
-        let path = entry.path();
-        let file_type = entry.file_type().into_diagnostic()?;
-
-        // Refuse symlinks rather than following them outside the export directory.
-        if file_type.is_symlink() {
-            return Ok(Some(path));
-        }
-        if file_type.is_dir() {
-            if let Some(found) = first_non_export_entry(&path)? {
-                return Ok(Some(found));
-            }
-            continue;
-        }
-        if path.extension().and_then(|e| e.to_str()) != Some("yaml") {
-            return Ok(Some(path));
-        }
-    }
-    Ok(None)
-}
-
-#[cfg(test)]
-mod force_guard_tests {
-    use super::*;
-    use std::fs;
-
-    fn tmpdir(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("kix-export-guard-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create temp dir");
-        dir
-    }
-
-    #[test]
-    fn a_tree_of_yaml_is_recognised_as_a_previous_export() {
-        let dir = tmpdir("yaml");
-        fs::create_dir_all(dir.join("apps")).unwrap();
-        fs::write(dir.join("apps/Deployment-web.yaml"), "kind: Deployment\n").unwrap();
-        fs::create_dir_all(dir.join("_cluster")).unwrap();
-        fs::write(
-            dir.join("_cluster/Namespace-apps.yaml"),
-            "kind: Namespace\n",
-        )
-        .unwrap();
-
-        assert!(first_non_export_entry(&dir).unwrap().is_none());
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// Verify that `--force` refuses to delete an output directory containing non-YAML files.
-    #[test]
-    fn anything_else_stops_the_overwrite() {
-        let dir = tmpdir("mixed");
-        fs::create_dir_all(dir.join("apps")).unwrap();
-        fs::write(dir.join("apps/Deployment-web.yaml"), "kind: Deployment\n").unwrap();
-        fs::write(dir.join("apps/notes.md"), "mine\n").unwrap();
-
-        let found = first_non_export_entry(&dir).unwrap().expect("must refuse");
-        assert!(found.ends_with("notes.md"));
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn a_symlink_stops_the_overwrite_without_being_followed() {
-        let dir = tmpdir("symlink");
-        fs::write(dir.join("Namespace-apps.yaml"), "kind: Namespace\n").unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink("/etc", dir.join("link")).unwrap();
-
-        #[cfg(unix)]
-        {
-            let found = first_non_export_entry(&dir).unwrap().expect("must refuse");
-            assert!(found.ends_with("link"));
-        }
-        fs::remove_dir_all(&dir).unwrap();
-    }
 }

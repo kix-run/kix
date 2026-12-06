@@ -298,8 +298,12 @@ rec {
       # apply hits a field-ownership conflict limited to these paths, deploy
       # retries without them.
       ownership ? { },
-    }:
+    }@args:
     let
+      # A spec the caller passes is rendered even when empty, because some
+      # kinds require the field (StackGres SGPoolingConfig, SGScript). A
+      # caller that has no spec leaves the argument out.
+      hasSpec = args ? spec;
       kindHoldsData = if _crd == null then null else _crd.holdsData;
       # A kind may answer per object, with a function of the manifest.
       holdsData =
@@ -431,7 +435,7 @@ rec {
                     // lib.optionalAttrs (labels != { }) { inherit labels; }
                     // lib.optionalAttrs (allAnnotations != { }) { annotations = allAnnotations; };
                   }
-                  // lib.optionalAttrs (spec != { }) { inherit spec; }
+                  // lib.optionalAttrs hasSpec { inherit spec; }
                   // lib.optionalAttrs (data != { }) { inherit data; }
                   // lib.optionalAttrs (stringData != { }) { inherit stringData; }
                 ) extra
@@ -1211,8 +1215,19 @@ rec {
     else
       fail {
         message = "${declaredBy}: controller for ${groupKind} must be a workload or list of workloads (got ${describe (builtins.head wrong)}).";
-        fix = "Set controller to the Deployment, StatefulSet, or DaemonSet that reconciles ${groupKind} objects (such as self.operator), an import marker for an external workload, or a list of them. Omit controller or set it to null when nothing in the cluster reconciles this kind.";
+        fix = "Set controller to the Deployment, StatefulSet, or DaemonSet that reconciles or reads ${groupKind} objects (such as self.operator), a workload imported with kix.mkImport, or a list of them. Set controller to null when no workload in the cluster handles this kind, or when another package runs the controller and cannot be referenced here.";
       };
+
+  # Stop the build for a `scope.mkCRD` or `scope.mkCRDRef` that does not set
+  # `controller`. A missing answer and `null` mean different things: `null`
+  # says that nothing in the cluster reconciles the kind.
+  missingController =
+    fail: declaredBy: groupKind:
+    fail {
+      id = "K2788";
+      message = "${declaredBy} does not set controller for ${groupKind}, so Kix rejected this CRD declaration. Kix creates custom resources after their controller is ready and deletes them before it, so the controller can remove their finalizers.";
+      fix = "Set controller to the Deployment, StatefulSet, or DaemonSet that reconciles or reads ${groupKind} objects (such as controller = self.operator;), a workload imported with kix.mkImport, or a list of them. Set controller = null; when no workload in the cluster handles this kind, or when another package runs the controller and cannot be referenced here.";
+    };
 
   mkCRDBuilders =
     {
@@ -1416,6 +1431,10 @@ rec {
       site ? "scope.mkCRDRef",
       # The caller's `fail`, which puts the instance on the error record.
       failHere ? fail,
+      # Whether the declaration must set `controller`. `kix.mkImport` `crds`
+      # entries need not, because the import stands for the external system
+      # that installs and reconciles them.
+      requireController ? true,
     }:
     args@{
       group,
@@ -1507,7 +1526,11 @@ rec {
           [ installedBy ];
 
       _validatedCrRequires = validateCrRequires failHere declaration "${group}/${kind}" crRequires;
-      _validatedControllers = validateController failHere declaration "${group}/${kind}" controller;
+      _validatedControllers =
+        if requireController && !(args ? controller) then
+          missingController failHere declaration "${group}/${kind}"
+        else
+          validateController failHere declaration "${group}/${kind}" controller;
       _validatedArguments = refuseUnknownCrdArguments {
         inherit site args;
         declares = "${group}/${kind}";

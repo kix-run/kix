@@ -310,6 +310,54 @@ in
         }) == [ ]
     );
 
+  # A record names the held fields the build sets: the node ports of a
+  # Service and the default flag of a PriorityClass. A field left out, or a
+  # PriorityClass that is not the default, names none, and the held fields
+  # are no fixed fields.
+  fixed-fields-held =
+    let
+      held = manifest: (fixedFieldsOf manifest).held or [ ];
+      nodePorts = service {
+        type = "LoadBalancer";
+        ports = [
+          { port = 80; }
+          {
+            port = 443;
+            nodePort = 30443;
+          }
+        ];
+        healthCheckNodePort = 30900;
+      };
+    in
+    check "held fields" (
+      held nodePorts == [
+        "spec.ports.*.nodePort"
+        "spec.healthCheckNodePort"
+      ]
+      && paths nodePorts == [ "spec.clusterIP" ]
+      &&
+        held (service {
+          ports = [ { port = 80; } ];
+        }) == [ ]
+      && !(
+        (fixedFieldsOf (service {
+          ports = [ { port = 80; } ];
+        })) ? held
+      )
+      &&
+        held (priority {
+          globalDefault = true;
+        }) == [ "globalDefault" ]
+      &&
+        held (priority {
+          globalDefault = false;
+        }) == [ ]
+      &&
+        changed (priority { }) (priority {
+          globalDefault = true;
+        }) == [ ]
+    );
+
   # A RoleBinding and a ClusterRoleBinding record the role they name, and
   # stating the default API group changes nothing.
   fixed-fields-role-bindings = check "role bindings" (
