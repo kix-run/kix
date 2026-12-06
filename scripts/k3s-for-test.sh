@@ -96,7 +96,7 @@ mapfile -t flags < <(jq -r '.deployFlags // [] | .[]' "$data")
 if command -v k3d >/dev/null; then
   k3d=(k3d)
 else
-  k3d=(nix shell nixpkgs#k3d -c k3d)
+  k3d=(nix --extra-experimental-features "nix-command flakes" shell nixpkgs#k3d -c k3d)
 fi
 
 # No k3d load balancer container: ServiceLB answers on the node addresses.

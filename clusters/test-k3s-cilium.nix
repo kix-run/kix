@@ -7,10 +7,10 @@
 # cluster.network.loadBalancerForwardsFromPods, so the cilium instance turns
 # off socket-level load balancing inside pods and translates those packets.
 #
-# k3s starts without Flannel, its network policy controller, kube-proxy,
-# Traefik, and metrics-server (clusters/test-k3s-cilium.k3s.json). Without a
-# CNI the metrics-server APIService cannot answer, and Kix cannot read the
-# cluster's API types until it does.
+# k3s starts without Flannel, its network policy controller, kube-proxy, and
+# Traefik (clusters/test-k3s-cilium.k3s.json). metrics-server stays, so the
+# first deploy also checks that Kix installs the CNI while the
+# metrics-server API cannot answer.
 #
 # Cilium values:
 #   - k8sServiceHost: Cilium replaces kube-proxy, so it cannot reach the API
@@ -33,7 +33,6 @@ kix.buildCluster {
 
     {
       cluster.roles.cni.binding = "absent";
-      cluster.roles.metricsApi.binding = "absent";
       cluster.capabilities.multiNode = true;
 
       instances.kube-system.cilium = {

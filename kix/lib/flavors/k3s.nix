@@ -14,6 +14,10 @@
 # `--disable servicelb`, set `cluster.roles.loadBalancer.binding` to match
 # what replaces ServiceLB, or set
 # `cluster.network.loadBalancerForwardsFromPods = false`.
+#
+# When `networkPolicy.enable = true`, this flavor declares platform network
+# policy intents for the components k3s installs in `kube-system`, so
+# default-deny policies there do not block them.
 
 {
   config,
@@ -26,6 +30,21 @@ let
     inherit lib kix;
     inherit (config) clusterDomain;
   };
+
+  apiserver = {
+    to = "apiserver";
+  };
+  tcp = port: {
+    inherit port;
+    protocol = "TCP";
+  };
+  inKubeSystem =
+    podSelector: intent:
+    {
+      namespace = "kube-system";
+      inherit podSelector;
+    }
+    // intent;
 in
 {
   cluster.provider = lib.mkDefault "k3s";
@@ -95,4 +114,110 @@ in
       };
     };
   };
+
+  # Under Cilium's `always` enforcement every pod without an allow rule loses
+  # its traffic, including the components k3s installs in `kube-system`.
+  # The selectors and ports follow the manifests k3s ships
+  # (`manifests/` in `k3s-io/k3s`). An intent for a component that k3s
+  # was told to `--disable` selects no pods.
+  networkPolicy.platformIntents = lib.mkIf config.networkPolicy.enable (
+    {
+      k3s-coredns-egress = inKubeSystem { "k8s-app" = "kube-dns"; } {
+        egress = [
+          apiserver
+          {
+            to = "world";
+            ports = [
+              {
+                port = 53;
+                protocol = "UDP";
+              }
+              (tcp 53)
+              (tcp 443)
+            ];
+          }
+        ];
+      };
+      # Pods and node resolvers query CoreDNS. The `cluster` entity names the
+      # nodes as well as the pods.
+      k3s-coredns-ingress = inKubeSystem { "k8s-app" = "kube-dns"; } {
+        ingress = [
+          {
+            from = "world";
+            entities = [ "cluster" ];
+            ports = [
+              {
+                port = 53;
+                protocol = "UDP";
+              }
+              (tcp 53)
+            ];
+          }
+        ];
+      };
+
+      k3s-local-path-provisioner-egress = inKubeSystem { app = "local-path-provisioner"; } {
+        egress = [ apiserver ];
+      };
+
+      # The `apiserver` egress target also permits `host` and `remote-node`
+      # identities on all ports, which covers scraping each kubelet on 10250.
+      k3s-metrics-server-egress = inKubeSystem { "k8s-app" = "metrics-server"; } {
+        egress = [ apiserver ];
+      };
+      # The `cluster` entity includes the host-networked API server calling
+      # metrics-server.
+      k3s-metrics-server-ingress = inKubeSystem { "k8s-app" = "metrics-server"; } {
+        ingress = [
+          {
+            from = "world";
+            entities = [ "cluster" ];
+            ports = [ (tcp 10250) ];
+          }
+        ];
+      };
+
+      k3s-traefik-egress = inKubeSystem { "app.kubernetes.io/name" = "traefik"; } {
+        egress = [
+          apiserver
+          # Proxies to backends on any port in any namespace.
+          { to = "all-pods"; }
+        ];
+      };
+      k3s-traefik-ingress = inKubeSystem { "app.kubernetes.io/name" = "traefik"; } {
+        ingress = [
+          {
+            from = "world";
+            ports = [
+              (tcp 8000)
+              (tcp 8443)
+            ];
+          }
+          # In-cluster clients and traffic SNATed from a node. The `cluster`
+          # entity names the nodes as well as the pods.
+          {
+            from = "world";
+            entities = [ "cluster" ];
+            ports = [
+              (tcp 8000)
+              (tcp 8443)
+            ];
+          }
+        ];
+      };
+    }
+    // lib.listToAttrs (
+      map
+        (chart: {
+          name = "k3s-helm-install-${chart}-egress";
+          value = inKubeSystem { "helmcharts.helm.cattle.io/chart" = chart; } {
+            egress = [ apiserver ];
+          };
+        })
+        [
+          "traefik"
+          "traefik-crd"
+        ]
+    )
+  );
 }
