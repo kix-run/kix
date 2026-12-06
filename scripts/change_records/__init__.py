@@ -358,34 +358,25 @@ def load(root: pathlib.Path) -> tuple[list[Record], list[str]]:
     return records, problems
 
 
-def cargo_version(root: pathlib.Path) -> str | None:
-    """Return the workspace version in cli/Cargo.toml, or None when there is none."""
-    path = root / "cli" / "Cargo.toml"
-    if not path.is_file():
-        return None
-    version = (
-        tomllib.loads(path.read_text())
-        .get("workspace", {})
-        .get("package", {})
-        .get("version")
-    )
-    return version if isinstance(version, str) else None
-
-
 def early_removal_problems(root: pathlib.Path, records: list[Record]) -> list[str]:
     """Return a problem for each unreleased record whose `remove-in` is the next minor release or earlier.
 
     Such a record ships in that release at the earliest, so `release` would
-    find its removal due in the same release that adds it.
+    find its removal due in the same release that adds it. The last release
+    is the newest `changes/<version>/` folder, not `cli/Cargo.toml`, because a
+    release pull request raises the Cargo version before it moves the records.
     """
-    current = cargo_version(root)
-    if current is None:
+    shipped = {
+        r.version for r in records if r.version and VERSION_RE.fullmatch(r.version)
+    }
+    if not shipped:
         return []
+    current = max(shipped, key=lambda v: tuple(int(n) for n in v.split(".")))
     major, minor = minor_of(current)
     next_minor = f"{major}.{minor + 1}"
     return [
         f'{r.path.relative_to(root)}: `remove-in = "{r.remove_in}"` must be later than '
-        f"{next_minor}, the next minor release after {current} in cli/Cargo.toml. "
+        f"{next_minor}, the next minor release after {current}, the last release in changes/. "
         "A refusal stays for at least one minor release after the one that adds it"
         for r in records
         if r.version is None

@@ -1,5 +1,5 @@
 +++
-kind = "changed"
+kind = "silent"
 packages = ["experimental/clickhouse", "experimental/clickhouse-cluster", "experimental/clickhouse-database"]
 +++
 ClickHouse 26.8.54.12 refuses some external sources that 26.8.51.4 accepted. A MySQL, PostgreSQL, or ODBC dictionary created with `CREATE DICTIONARY` now sends only `SELECT` queries: its `query`, `where`, `update_field`, and `invalidate_query` must form a `SELECT` with no comments, backslashes in strings, `INTO OUTFILE`, `FORMAT`, or `SETTINGS`. A dictionary whose source names a named collection now needs the `NAMED COLLECTION` privilege on it. A connection to a MySQL server with `ssl_ca` or `ssl_ca_pem` set now fails if the server does not offer TLS. In this release, connections fail with `ALL_CONNECTION_TRIES_FAILED` to servers that speak the MySQL protocol but reject `SET sql_mode` with an expression, such as StarRocks, Doris, and Manticore (ClickHouse issue 136231). ClickHouse 26.8.55.16 fixes this. If you read from such a server through a `MySQL` table, the `mysql` table function, or a MySQL dictionary, set that instance's `image.tag` to `26.8.55.16` or later, with its digest, or keep it on `26.8.51.4`, which lacks the security fixes of this release.
