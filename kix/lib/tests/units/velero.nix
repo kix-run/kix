@@ -295,7 +295,8 @@ in
   # The policies derived for a terminate-declared CR do not require the CR:
   # the location's readiness (Available) needs the store connection those
   # policies open, so requiring it would leave the deploy waiting until it
-  # times out.
+  # times out. The egress policy names the CR in `kix.run/operand-of`, which
+  # the deploy reads to order it before the CR.
   velero-operand-policies-do-not-wait-for-cr =
     let
       ms = manifests veleroCluster;
@@ -311,6 +312,9 @@ in
       && ingress.metadata.namespace == "dbns"
       && !(lib.hasInfix bslHash (dependsOn egress))
       && !(lib.hasInfix bslHash (dependsOn ingress))
+      &&
+        (egress.metadata.annotations.${kixKeys.operandOf} or null)
+        == "velero.io/BackupStorageLocation/default"
     )
     || throw "operand policies: egress ${builtins.toJSON (egress.metadata or null)}, ingress ${
       builtins.toJSON (ingress.metadata or null)

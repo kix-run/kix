@@ -5,6 +5,7 @@ let
   kixAnnotations = import ../../core/annotations.nix;
   kixKeys = kixAnnotations.keys;
   core = import ../../core/default.nix { inherit lib; };
+  inherit (import ../../core/util.nix { inherit lib; }) groupOf;
 
   inherit
     (import ../../eval/edges.nix {
@@ -378,6 +379,14 @@ in
           policyPrefix =
             if operandNamespace == namespaceName then instanceName else "${namespaceName}-${instanceName}";
 
+          # The custom resource as `kix.run/operand-of` names it, in the
+          # four-part form when the policy is in another namespace.
+          operandOfText =
+            let
+              nsPart = lib.optionalString (crNamespace != operandNamespace) "${crNamespace}/";
+            in
+            "${groupOf (r.rawManifest.apiVersion or "")}/${r.kind}/${nsPart}${r.name}";
+
           crEdges = map (f: {
             inherit (f.payload) name ports;
             targetSelector = f.payload.selector;
@@ -413,6 +422,12 @@ in
                     name = "${policyPrefix}-${lib.toLower r.kind}-${r.name}-egress";
                     labels = {
                       ${kixKeys.policyType} = "cr-operand";
+                    };
+                    # Name the custom resource the pods run for. Kix then
+                    # applies this policy before the custom resource and
+                    # deletes it after the custom resource is gone.
+                    annotations = lib.optionalAttrs (crNamespace != "_cluster_") {
+                      ${kixKeys.operandOf} = operandOfText;
                     };
                     extraDeps = [ ];
                   };

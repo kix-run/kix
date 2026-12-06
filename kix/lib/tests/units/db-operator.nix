@@ -809,6 +809,11 @@ in
           extensions = [
             "citext"
             { name = "pgcrypto"; }
+            {
+              name = "vector";
+              minVersion = "0.7";
+              belowVersion = "1";
+            }
           ];
         };
       };
@@ -819,7 +824,7 @@ in
       && says "templates uses reserved Secret keys (username)" contract
       && says "PGPASS uses .User)" field
       && !(says "uses .Port" field)
-      && says "extensions pins a version for vector" pinned
+      && says "extension vector sets version = \"0.8.0\", which extension requests no longer accept." pinned
       && fine == [ ]
     )
     || throw "db-operator-database refusals: ${
@@ -941,8 +946,7 @@ in
     || throw "metabase on db-operator-database: ${builtins.toJSON database.spec}";
 
   # The packages that take a `database` dependency, each on a
-  # db-operator-database. Immich injects a pinned vchord version, which
-  # this provider cannot create, so its build fails; the others evaluate.
+  # db-operator-database. Each one evaluates.
   db-operator-database-consumers =
     let
       secret = alias: stringData: {
@@ -1049,7 +1053,7 @@ in
       vaultwarden = false;
       n8n = false;
       harbor = false;
-      immich = true;
+      immich = false;
     }
     || throw "consumers on db-operator-database (true = fails): ${builtins.toJSON results}";
 

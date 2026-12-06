@@ -106,9 +106,9 @@
 # them in. A Database in a namespace the DbInstance's `namespaceFilters`
 # exclude never becomes ready, and the deploy waits until it times out.
 #
-# DB Operator creates an extension at the server's default version. Kix
-# does not see the Secret's content, so a changed password does not
-# restart the consumer's pods.
+# DB Operator creates an extension at the server's default version, so Kix
+# cannot check a requested version range. Kix does not see the Secret's
+# content, so a changed password does not restart the consumer's pods.
 
 {
   scope,
@@ -169,9 +169,7 @@ let
       builtins.filter builtins.isList (builtins.split "\\{\\{[[:space:]]*\\.([[:alnum:]_.]+)" template)
     );
 
-  # A plain name or `{ name; version; }`, as cnpg-database takes it.
-  extensionName = e: if builtins.isString e then e else e.name;
-  versioned = e: !(builtins.isString e) && e.version != null;
+  postgresDatabase = kix.contracts.postgresDatabase;
 in
 {
   meta = {
@@ -188,7 +186,6 @@ in
       taken = builtins.filter (k: builtins.elem k (blockedKeys ++ builtins.attrNames contractTemplates)) (
         builtins.attrNames config.templates
       );
-      pinned = map extensionName (builtins.filter versioned config.extensions);
       unknownFields = lib.concatLists (
         lib.mapAttrsToList (
           key: template:
@@ -198,7 +195,8 @@ in
         ) config.templates
       );
     in
-    [
+    postgresDatabase.helpers.requestAssertions config.extensions [ ]
+    ++ [
       {
         assertion = builtins.stringLength dbName <= 63;
         message = "PostgreSQL database and role name \"${dbName}\" is ${toString (builtins.stringLength dbName)} bytes long, over PostgreSQL's 63-byte limit. DB Operator names both \"<namespace>-<instance>\", so Kix rejected this Database.";
@@ -216,41 +214,19 @@ in
         fix = "Use only supported fields (.Protocol, .Hostname, .Port, .Username, .Password, .Database) and functions (.Secret, .ConfigMap, .Query, .InstanceVar) in templates.";
         option = "templates";
       }
-      {
-        assertion = pinned == [ ];
-        message = "extensions pins a version for ${lib.concatStringsSep ", " pinned}, so Kix rejected this Database. DB Operator only installs the PostgreSQL server's default extension version. Either this instance sets version in extensions, or a connected application requires a pinned version (for example, immich pins vchord).";
-        fix = "List the extension by name only (or set version = null) on this instance. If a connected application requires a pinned extension version, use cnpg-database or stackgres-database instead.";
-        option = "extensions";
-      }
     ];
 
   options = {
     extensions = lib.mkOption {
-      type = lib.types.listOf (
-        lib.types.either lib.types.str (
-          lib.types.submodule {
-            options = {
-              name = lib.mkOption {
-                type = lib.types.nonEmptyStr;
-                description = "PostgreSQL extension name.";
-              };
-              version = lib.mkOption {
-                type = lib.types.nullOr lib.types.nonEmptyStr;
-                default = null;
-                description = "Extension version. Must be `null`; Kix rejects non-null versions because DB Operator always installs the server's default version.";
-              };
-            };
-          }
-        )
-      );
+      type = lib.types.listOf postgresDatabase.helpers.extensionRequest;
       default = [ ];
       description = ''
-        PostgreSQL extensions to enable in this database (`spec.postgres.extensions`).
-        Write each entry as an extension name such as `"citext"` (or
-        `{ name = "citext"; version = null; }`, which application packages may pass
-        automatically). Every listed extension must be installed on the PostgreSQL
-        server. Kix rejects non-null `version` values because DB Operator always
-        installs the server's default version.
+        PostgreSQL extensions to enable in this database (`spec.postgres.extensions`),
+        each written as a name such as `"citext"` or `{ name; minVersion; belowVersion; source; }`
+        specifying an accepted version range. Every listed extension must already be
+        installed on the PostgreSQL server. DB Operator enables each extension at the
+        server's default version; because Kix cannot see that version, Kix does not
+        check version ranges for `db-operator-database`.
       '';
     };
 
@@ -320,7 +296,7 @@ in
             fix = "Point deps.dbInstance at the packages.experimental.db-operator-instance that registers your PostgreSQL server: deps.dbInstance = ref.<namespace>.<instance>.";
           };
 
-      extensions = lib.unique (map extensionName config.extensions);
+      extensions = map (r: r.name) (postgresDatabase.helpers.requests config.extensions);
 
       secretName = "${name}-credentials";
 

@@ -123,15 +123,14 @@ let
   # Immich's InitialMigration
   # (server/src/schema/migrations/1744910873969-InitialMigration.ts) creates
   # exactly these extensions. vchord (VectorChord) is the vector extension
-  # Immich prefers. Immich accepts VectorChord `>=0.3 <2`
-  # (`VECTORCHORD_VERSION_RANGE` in server/src/constants.ts). The StackGres
-  # operator offers only some of the versions in its extension repository,
-  # and `stackgres-operator` 1.19.7 offers vchord 1.1.1 and no older one.
-  # Check the pin when `stackgres-operator` moves.
+  # Immich prefers. The database server decides the vchord version, and Kix
+  # checks it against Immich's range wherever the version is known.
   requiredExtensions = [
     {
       name = "vchord";
-      version = "1.1.1";
+      minVersion = "0.3";
+      belowVersion = "2";
+      source = "VECTORCHORD_VERSION_RANGE in Immich's server/src/constants.ts";
     }
     "uuid-ossp"
     "cube"
@@ -139,7 +138,6 @@ let
     "unaccent"
     "pg_trgm"
   ];
-  extensionName = e: if builtins.isString e then e else e.name;
 
   # A kix.mkImport stand-in publishes only the `out` fields its author
   # wrote, so a missing one fails here with the fields that dependency needs.
@@ -198,21 +196,7 @@ in
   };
 
   deps = {
-    database.config.extensions = requiredExtensions;
-
-    database.assertions =
-      dep:
-      let
-        published = map extensionName (dep.out.extensions or [ ]);
-        missing = builtins.filter (e: !(builtins.elem e published)) (map extensionName requiredExtensions);
-      in
-      kix.contracts.postgresDatabase.assertions dep
-      ++ lib.optional (dep.out ? extensions && missing != [ ]) {
-        assertion = false;
-        message = "the database needs the postgres extensions ${
-          lib.concatMapStringsSep ", " extensionName requiredExtensions
-        }; missing: ${lib.concatStringsSep ", " missing}. For a kix.mkImport database, install them on that server and list them in the import's out.extensions. For a stackgres-database, remove the setting that drops them from its extensions.";
-      };
+    database = kix.contracts.postgresDatabase.helpers.requestExtensions requiredExtensions;
 
     redis = {
       assertions = kix.contracts.redis.assertions;
