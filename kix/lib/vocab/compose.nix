@@ -331,8 +331,8 @@ rec {
           if ready == null then
             fail {
               id = "K7105";
-              message = "the environment variables ${lib.concatStringsSep ", " cycle} refer to each other with $(NAME) in a cycle. Kubernetes expands a reference only to a variable listed earlier, so no order expands them all, and at least one would keep the literal text $(NAME).";
-              fix = "Remove the reference that closes the cycle. If a value needs the literal text $(NAME), write $$(NAME).";
+              message = "Circular $(NAME) environment variable reference: ${lib.concatStringsSep ", " cycle}. Kubernetes expands $(NAME) only when NAME appears earlier in the container's env list, so a cycle leaves $(NAME) as literal text. Kix stopped the build.";
+              fix = "Remove a $(NAME) reference to break the cycle. To keep the literal text $(NAME), write $$(NAME).";
             }
           else
             step (done ++ [ ready ]) (lib.remove ready rest);

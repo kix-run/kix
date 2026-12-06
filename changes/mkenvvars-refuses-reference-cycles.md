@@ -3,4 +3,4 @@ kind = "error"
 id = "K7105"
 library = ["kix.mkEnvVars", "kix.mkEnv", "kix.options.env"]
 +++
-If the build fails with `[K7105]`, remove the `$(NAME)` reference that closes the cycle among the environment variables it names. If a value needs the literal text `$(NAME)`, write `$$(NAME)`. Kix now refuses environment variables that refer to each other in a cycle, including a variable that refers to itself, such as `PATH = "/x:$(PATH)"`. Kubernetes expands a reference only to a variable listed earlier, so no order expands every reference in a cycle, and before this change at least one of them silently kept the literal text.
+If a build fails with `[K7105]`, remove a `$(NAME)` reference to break the reported cycle, or write `$$(NAME)` to keep the literal text `$(NAME)`. Kix now stops the build when environment variables in a package's `env` option, `kix.mkEnvVars`, or `kix.mkEnv` reference each other in a cycle, or when a variable references itself (such as `PATH = "/x:$(PATH)"`). Kubernetes expands `$(NAME)` only when `NAME` appears earlier in a container's `env` list, so a cycle always left at least one `$(NAME)` reference as literal text.

@@ -20,7 +20,7 @@ Kubernetes expects a container's `env` field to be a list of `{ name, value }` o
 
 | Function | Signature | Description |
 | --- | --- | --- |
-| `kix.mkEnvVars` | `attrs -> list` | Converts an attribute set `{ KEY = value; ... }` into a list of Kubernetes `env` entries, dropping any key whose value is `null`. Entries are sorted by name, except that an entry whose value references another key in `attrs` with `$(VAR)` comes after `VAR` so Kubernetes expands it. Variables that refer to each other in a cycle, or a variable that refers to itself, fail the build (`[K7105]`). |
+| `kix.mkEnvVars` | `attrs -> list` | Converts an attribute set `{ KEY = value; ... }` into a list of Kubernetes `env` entries, dropping any key whose value is `null`. Sorts entries by name, but places any entry that references another key in `attrs` with `$(VAR)` after `VAR` so Kubernetes expands it (`$$(VAR)` keeps literal `$(VAR)`). Circular or self-referencing `$(VAR)` values fail the build (`[K7105]`). |
 | `kix.mkEnv` | `attrs -> list -> list` | Equivalent to `(kix.mkEnvVars attrs) ++ rawList`. Combines an attribute set of env vars with an explicit list of `{ name; ... }` objects. |
 
 Each value in `attrs` passed to `kix.mkEnvVars` or `kix.mkEnv` can be:

@@ -5771,7 +5771,7 @@ let
       in
       (
         pair.id or null == "K7105"
-        && lib.hasInfix "A, B refer to each other" pair.message
+        && lib.hasInfix "Circular $(NAME) environment variable reference: A, B." pair.message
         && lib.hasInfix "$$(NAME)" pair.fix
         && self.id or null == "K7105"
         &&
