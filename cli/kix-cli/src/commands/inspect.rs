@@ -201,7 +201,7 @@ fn summary(kind: Kind, path: &Path) -> Result<InspectResponse> {
                 Ok((file, sha256)) => (file.into_header(), Check::passed(sha256)),
                 Err(e) => {
                     let file = PlanFile::open(open(path)?)
-                        .map_err(|_| miette!("cannot read {}: {e}", path.display()))?;
+                        .map_err(|_| miette!("cannot read {}: {}", path.display(), shown(&e)))?;
                     (file.into_header(), Check::failed(&e))
                 }
             };
@@ -225,7 +225,7 @@ fn summary(kind: Kind, path: &Path) -> Result<InspectResponse> {
                 ),
                 Err(e) => {
                     let open = OpenBundle::open(open(path)?)
-                        .map_err(|_| miette!("cannot read {}: {e}", path.display()))?;
+                        .map_err(|_| miette!("cannot read {}: {}", path.display(), shown(&e)))?;
                     (open.header().clone(), Check::failed(e), None)
                 }
             };
@@ -351,7 +351,7 @@ fn bundle(path: &Path, part: &InspectPart) -> Result<Exit> {
         return unpack(dir, &header, open);
     }
     if part.graph {
-        let listing = kix::plan::file::graph_of(&graph).map_err(|e| miette!("{e}"))?;
+        let listing = kix::plan::file::graph_of(&graph).map_err(|e| miette!("{}", shown(&e)))?;
         return section(&listing);
     }
     if part.receipt {
@@ -415,12 +415,20 @@ fn not_in_kind(kind: Kind, part: &InspectPart) -> miette::Report {
     )
 }
 
+/// Return an error's text with every control character escaped. A reader's
+/// error can quote text from the file, which a crafted file could fill
+/// with terminal escape sequences.
+fn shown(e: &impl std::fmt::Display) -> String {
+    printable(&e.to_string())
+}
+
 /// Return the error for a file whose check failed, in a mode that prints
 /// nothing of a file that fails.
 fn failed(path: &Path, e: &impl std::fmt::Display) -> miette::Report {
     miette!(
-        "{} failed its integrity check: {e}\nKix did not print or unpack its contents. Run `kix inspect {}` without flags to view the summary from its header, or re-create the file.",
+        "{} failed its integrity check: {}\nKix did not print or unpack its contents. Run `kix inspect {}` without flags to view the summary from its header, or re-create the file.",
         path.display(),
+        shown(e),
         path.display()
     )
 }
@@ -476,7 +484,7 @@ impl Check {
         Check {
             passed: false,
             sha256: None,
-            error: Some(e.to_string()),
+            error: Some(shown(e)),
         }
     }
 }
@@ -624,7 +632,7 @@ where
     let folder = dir.join("files");
     fs::create_dir(&folder).map_err(|e| miette!("cannot create {}: {e}", folder.display()))?;
     for i in 0..files.count() {
-        let bytes = files.read_file(i).map_err(|e| miette!("{e}"))?;
+        let bytes = files.read_file(i).map_err(|e| miette!("{}", shown(&e)))?;
         write_new(&folder.join(files.name(i)), &bytes)?;
     }
     crate::say!(
@@ -916,5 +924,54 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let err = unpack(dir.path(), &json!({}), &mut Named(vec!["same", "same"])).unwrap_err();
         assert!(err.to_string().contains("cannot write"), "{err}");
+    }
+
+    const ESCAPE: &str = "\u{1b}[31mred";
+
+    /// Text from a crafted header never reaches the terminal as an escape
+    /// sequence: neither in a parse error nor in the summary of a file whose
+    /// check fails.
+    #[test]
+    fn a_crafted_header_prints_no_escape_sequence() {
+        let dir = tempfile::tempdir().unwrap();
+
+        // A header that does not parse, quoting the escape in the error.
+        let path = dir.path().join("bad-header.kixplan");
+        let header = json!({"format": "kixplan", "version": 1, "plan": ESCAPE});
+        let mut bytes = Vec::new();
+        kix_container::write(&serde_json::to_vec(&header).unwrap(), &[], &mut bytes).unwrap();
+        fs::write(&path, bytes).unwrap();
+        let Err(err) = summary(Kind::Plan, &path) else {
+            panic!("a header that does not parse gives a summary");
+        };
+        let err = err.to_string();
+        assert!(!err.contains('\u{1b}'), "{err:?}");
+        let part = InspectPart {
+            plan: true,
+            ..Default::default()
+        };
+        let err = plan(&path, &part).unwrap_err().to_string();
+        assert!(!err.contains('\u{1b}'), "{err:?}");
+
+        // A header that parses, with the escape in the cluster name, and a
+        // file whose bytes no longer match its SHA-256.
+        let mut file = PlanFile::open(open(&plan_fixture()).unwrap()).unwrap();
+        let files: Vec<Vec<u8>> = (0..file.count())
+            .map(|i| file.read_file(i).unwrap())
+            .collect();
+        let mut header = json_of(file.header());
+        header["plan"]["cluster"] = json!(ESCAPE);
+        let mut files = files;
+        files[0][1] ^= 1;
+        let refs: Vec<&[u8]> = files.iter().map(Vec::as_slice).collect();
+        let mut bytes = Vec::new();
+        kix_container::write(&serde_json::to_vec(&header).unwrap(), &refs, &mut bytes).unwrap();
+        let path = dir.path().join("bad-file.kixplan");
+        fs::write(&path, bytes).unwrap();
+        let response = summary(Kind::Plan, &path).unwrap();
+        assert!(!response.check.passed);
+        let text = response.text();
+        assert!(text.contains("FAILED"), "{text}");
+        assert!(!text.contains('\u{1b}'), "{text:?}");
     }
 }
