@@ -327,7 +327,7 @@ pub fn accepted_replaces(activation: &DynamicObject) -> BTreeSet<ResourceId> {
         tracing::warn!(
             activation = activation.metadata.name.as_deref().unwrap_or(""),
             error = %e,
-            "could not parse the {} annotation on Activation; Kix ignored it and will refuse replacements that delete stored data. Run `kix deploy --operator` or `kix rollback --operator` again (with `--accept-migrations` if you accept those replacements) to rewrite or remove the annotation",
+            "could not parse annotation {} on this Activation record. Kix ignored it and will refuse any replacement that deletes stored data. Run `kix deploy --operator` or `kix rollback --operator` again to rewrite or remove the annotation; pass `--accept-migrations` to allow data-deleting replacements",
             keys::ACCEPTED_REPLACES,
         );
         BTreeSet::new()
@@ -700,7 +700,11 @@ impl Records {
     /// nothing.
     async fn release_accepted_replaces(&self, name: &str) {
         if let Err(e) = self.remove_accepted_replaces(name).await {
-            tracing::warn!(activation = %name, error = %e, "could not remove the accepted-replaces list");
+            tracing::warn!(
+                activation = %name,
+                error = %e,
+                "could not remove the accepted-replaces annotation from this Activation record. Kix kept the record's new phase, and the operator ignores this annotation during drift repair and while no request is pending. Running `kix deploy --operator` or `kix rollback --operator` for this build rewrites or removes the annotation",
+            );
         }
     }
 
