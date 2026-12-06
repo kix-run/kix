@@ -1,0 +1,5 @@
++++
+kind = "silent"
+packages = ["experimental/immich"]
++++
+If you run `experimental/immich` with an existing StackGres database, complete three steps after deploying to finish updating the `vchord` (VectorChord) extension to 1.1.1. Deploying only updates the version that StackGres installs. First, restart the PostgreSQL cluster (for example, with an `SGDbOps` of type `restart`) so PostgreSQL loads the new library. Second, run `ALTER EXTENSION vchord UPDATE;` in the Immich database as the `postgres` superuser, because the Immich database user does not own the extension and cannot update it. Third, restart the `<instance>-server` Deployment (`immich-server` when the instance is named `immich`) so Immich checks whether its vector indexes need rebuilding. New Immich databases need no extra steps. `experimental/immich` now requires `vchord` version 1.1.1 instead of 0.5.3. The StackGres operator installed by `experimental/stackgres-operator` no longer offers `vchord` 0.5.3, so it refused to reconcile any `SGCluster` requesting 0.5.3 and new Immich databases never started. Immich 3.4.2 supports VectorChord 0.3 through 1.x.

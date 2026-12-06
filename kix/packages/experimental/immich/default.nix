@@ -123,11 +123,15 @@ let
   # Immich's InitialMigration
   # (server/src/schema/migrations/1744910873969-InitialMigration.ts) creates
   # exactly these extensions. vchord (VectorChord) is the vector extension
-  # Immich prefers.
+  # Immich prefers. Immich accepts VectorChord `>=0.3 <2`
+  # (`VECTORCHORD_VERSION_RANGE` in server/src/constants.ts). The StackGres
+  # operator offers only some of the versions in its extension repository,
+  # and `stackgres-operator` 1.19.7 offers vchord 1.1.1 and no older one.
+  # Check the pin when `stackgres-operator` moves.
   requiredExtensions = [
     {
       name = "vchord";
-      version = "0.5.3";
+      version = "1.1.1";
     }
     "uuid-ossp"
     "cube"
