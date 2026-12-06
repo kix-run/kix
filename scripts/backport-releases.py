@@ -36,11 +36,17 @@ SEMVER = re.compile(
 )
 
 
+# Run gh. Its stderr always goes into the error, so a failure says why.
 def gh(*args, capture=True):
-    result = subprocess.run(["gh", *args], capture_output=capture, text=True)
+    result = subprocess.run(
+        ["gh", *args],
+        stdout=subprocess.PIPE if capture else None,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
     if result.returncode != 0:
         raise RuntimeError(
-            f"gh {' '.join(args)} failed: {result.stderr.strip() if capture else ''}"
+            f"gh {' '.join(args)} exited {result.returncode}: {result.stderr.strip() or '(no output)'}"
         )
     return result.stdout if capture else ""
 
@@ -128,16 +134,24 @@ def copy(src, scratch):
     tag = src["tag_name"]
     folder = scratch / tag
     folder.mkdir(parents=True, exist_ok=False)
-    gh(
-        "release",
-        "download",
-        tag,
-        "--repo",
-        SOURCE,
-        "--dir",
-        str(folder),
-        capture=False,
-    )
+    # One asset at a time, so a failed download names its asset.
+    for name in sorted(assets_by_name(src)):
+        try:
+            gh(
+                "release",
+                "download",
+                tag,
+                "--repo",
+                SOURCE,
+                "--pattern",
+                name,
+                "--dir",
+                str(folder),
+                capture=False,
+            )
+        except RuntimeError as e:
+            size = assets_by_name(src)[name]["size"]
+            raise RuntimeError(f"downloading {name} ({size} bytes): {e}") from None
     files = []
     for name, asset in sorted(assets_by_name(src).items()):
         path = folder / name
