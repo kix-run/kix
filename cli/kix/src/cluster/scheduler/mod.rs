@@ -37,7 +37,6 @@ use std::time::Duration;
 use thiserror::Error;
 use tokio::task::JoinSet;
 
-use crate::manifest::lifecycle::never_pruned;
 use crate::manifest::types::ResourceId;
 #[cfg(test)]
 use crate::manifest::{keys, lifecycle, types::CLUSTER_SCOPED};
@@ -112,9 +111,10 @@ pub const CONCURRENCY: usize = 64;
 /// every few seconds.
 const CHECKPOINT_BATCH: usize = 16;
 
-/// Timeout for best-effort writes awaited inline after the node phase (final
-/// checkpoint and finalization).
-const INLINE_BEST_EFFORT_TIMEOUT: Duration = Duration::from_secs(60);
+/// Timeout for best-effort cluster calls awaited inline after the node phase,
+/// such as the final checkpoint, finalization, and the reads that describe a
+/// prune.
+pub(crate) const INLINE_BEST_EFFORT_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Write the applied hashes of the objects the run applied to the revisions
 /// that name them, and tell `observer` if the write fails. A later call
@@ -364,6 +364,9 @@ struct Run<'a> {
     // Unchanged resources get the migration write the plan lists for them in
     // a batch after all nodes terminate (see `Run::migrate_unchanged`).
     skipped: Vec<ResourceId>,
+    /// The plan's judgement of which orphans' deletes delete data
+    /// ([`DeployPlan::prune_deletes_data`]).
+    prune_deletes_data: Option<HashSet<ResourceId>>,
 }
 
 impl<'a> Run<'a> {
@@ -426,6 +429,7 @@ impl<'a> Run<'a> {
             halting_reason: None,
             discovery_failed: None,
             skipped: Vec::new(),
+            prune_deletes_data: plan.prune_deletes_data.clone(),
         }
     }
 
@@ -1196,6 +1200,33 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// Return the objects of `prunable` whose delete deletes data, or may:
+    /// the plan's judgement when it made one, and otherwise the same
+    /// judgement made here, with the volume each claim is bound to read
+    /// through the same function the plan uses.
+    async fn prune_deletes_data(&self, prunable: &[ResourceId]) -> Vec<ResourceId> {
+        if let Some(judged) = &self.prune_deletes_data {
+            return prunable
+                .iter()
+                .filter(|rid| judged.contains(*rid))
+                .cloned()
+                .collect();
+        }
+        let judged = crate::cluster::migrate::judge_deletes(prunable, &self.prior.manifests);
+        let mut deletes_data = Vec::new();
+        for rid in prunable {
+            let Some(j) = judged.get(rid) else { continue };
+            if !j.held.may_hold() {
+                continue;
+            }
+            let volume = crate::cluster::migrate::read_claim_volume(&*self.resources, rid).await;
+            if j.deletes_data(volume.as_ref()) {
+                deletes_data.push(rid.clone());
+            }
+        }
+        deletes_data
+    }
+
     /// Prune orphaned resources after all plan nodes reach a terminal verdict.
     /// Returns the prunable orphans that remain on the cluster so
     /// finalization can record them and their source builds.
@@ -1213,7 +1244,7 @@ impl<'a> Run<'a> {
         } else {
             effective_orphans
                 .iter()
-                .filter(|rid| !never_pruned(rid.group_kind()))
+                .filter(|rid| self.prior.keep.never_pruned(rid).is_none())
                 .cloned()
                 .collect()
         };
@@ -1233,17 +1264,20 @@ impl<'a> Run<'a> {
             .ids()
             .iter()
             .cloned()
-            .partition(|r| never_pruned(r.group_kind()));
+            .partition(|r| self.prior.keep.never_pruned(r).is_some());
+        let deletes_data = self.prune_deletes_data(&prunable).await;
         self.emit(DeployEvent::PruneStart {
             count: prunable.len(),
             resources: prunable,
             kept,
             delete,
+            deletes_data,
         });
         if prune == PrunePolicy::WarnOnly {
             return left;
         }
-        order.retain(|rid| !never_pruned(rid.group_kind()));
+        let keep = &self.prior.keep;
+        order.retain(|rid| keep.never_pruned(rid).is_none());
         if let Some(record) = &self.record
             && let Err(e) = record.before_prune().await
         {
@@ -1505,7 +1539,7 @@ impl<'a> Run<'a> {
         let never_pruned: Vec<ResourceId> = self
             .orphan_rids
             .iter()
-            .filter(|rid| never_pruned(rid.group_kind()))
+            .filter(|rid| self.prior.keep.never_pruned(rid).is_some())
             .cloned()
             .collect();
         let r = &self.result;

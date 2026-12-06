@@ -25,12 +25,12 @@ use kix::cluster::stream::NodeId;
 use kix::eval::store_graph::StoreGraph;
 use kix::manifest::diff::DiffConfig;
 use kix::manifest::diff::display::format_diffs;
+use kix::manifest::lifecycle::{KeptWhenRemoved, NeverPruned};
 use kix::manifest::types::ResourceId;
 use kix::plan::document::{Plan, PlanFlags, Replaced};
 use kix::plan::file;
 use kix::plan::{
-    CLUSTER_LEVEL_KEY, CheckedPlan, PackageChangeDiff, PackageDiff, PackageInfo,
-    split_never_pruned, without_secrets,
+    CLUSTER_LEVEL_KEY, CheckedPlan, PackageChangeDiff, PackageDiff, PackageInfo, without_secrets,
 };
 
 use crate::output;
@@ -532,14 +532,58 @@ pub enum KeptFrom {
     FullScan,
 }
 
-pub fn print_never_pruned(kept: &[ResourceId], from: KeptFrom) {
-    print!("{}", render_never_pruned(kept, from));
+pub fn print_never_pruned(kept: &[ResourceId], keep: &KeptWhenRemoved, from: KeptFrom) {
+    print!("{}", render_never_pruned(kept, keep, from));
 }
 
-/// Render the objects kept because Kix never deletes their kind, with a
-/// heading that says why they came up for deletion only where `from` makes
-/// that true.
-pub fn render_never_pruned(kept: &[ResourceId], from: KeptFrom) -> String {
+/// Render the objects that no prune deletes: those whose package keeps them
+/// when removed (`keep`), then those whose kind Kix never deletes, each
+/// group with a heading that says why they came up for deletion only where
+/// `from` makes that true.
+pub fn render_never_pruned(kept: &[ResourceId], keep: &KeptWhenRemoved, from: KeptFrom) -> String {
+    let (declared, kinds): (Vec<ResourceId>, Vec<ResourceId>) = kept
+        .iter()
+        .cloned()
+        .partition(|rid| keep.never_pruned(rid) == Some(NeverPruned::Declared));
+    let mut out = render_kept_declared(&declared, from);
+    out.push_str(&render_kept_kinds(&kinds, from));
+    out
+}
+
+/// Render the objects kept because their package set `whenRemoved =
+/// "keep"` on them.
+fn render_kept_declared(kept: &[ResourceId], from: KeptFrom) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    if kept.is_empty() {
+        return out;
+    }
+    let _ = writeln!(out);
+    let count = kept.len();
+    let what = match from {
+        KeptFrom::LeftTheBuild => format!("{count} left the build, `whenRemoved = \"keep\"`"),
+        KeptFrom::FullScan if count == 1 => "1 object, `whenRemoved = \"keep\"`".to_string(),
+        KeptFrom::FullScan => format!("{count} objects, `whenRemoved = \"keep\"`"),
+    };
+    let _ = writeln!(out, "{} ({what}):", output::bold("Kept on the cluster"));
+    for rid in kept {
+        let _ = writeln!(out, "    {} {}", output::yellow("!"), rid);
+    }
+    let note = if count == 1 {
+        "This object was deployed with `whenRemoved = \"keep\"`, so `kix deploy --prune`, \
+         the Kix operator, and `kix gc` will not delete it. Delete it with `kubectl` if \
+         you no longer need it."
+    } else {
+        "These objects were deployed with `whenRemoved = \"keep\"`, so `kix deploy --prune`, \
+         the Kix operator, and `kix gc` will not delete them. Delete them with `kubectl` if \
+         you no longer need them."
+    };
+    let _ = writeln!(out, "  {}", output::dim(note));
+    out
+}
+
+/// Render the objects kept because Kix never deletes their kind.
+fn render_kept_kinds(kept: &[ResourceId], from: KeptFrom) -> String {
     use std::fmt::Write;
     let mut out = String::new();
     if kept.is_empty() {
@@ -594,6 +638,7 @@ pub fn print_checked(checked: &CheckedPlan, fate: &str, verbose: bool) {
     let orphans = render_plan_orphans(
         checked.orphans(),
         checked.orphan_markers(),
+        checked.keep(),
         &checked.orphans_holding_data(),
         fate,
         checked.flags().prune,
@@ -676,6 +721,7 @@ pub fn kept_orphans_cleanup(cluster: &str) -> String {
 pub fn render_plan_orphans(
     orphans: &[ResourceId],
     markers: &HashSet<ResourceId>,
+    keep: &KeptWhenRemoved,
     holding_data: &HashMap<ResourceId, DataHeld>,
     fate: &str,
     prune: PrunePolicy,
@@ -683,7 +729,7 @@ pub fn render_plan_orphans(
 ) -> String {
     use std::fmt::Write;
     let mut out = String::new();
-    let (prunable, kept) = split_never_pruned(orphans.to_vec());
+    let (prunable, kept) = keep.split_kept(orphans.to_vec());
     let (marked, objects): (Vec<ResourceId>, Vec<ResourceId>) =
         prunable.into_iter().partition(|rid| markers.contains(rid));
     if !objects.is_empty() {
@@ -695,7 +741,7 @@ pub fn render_plan_orphans(
                 1 => Some("1 holds data".to_string()),
                 n => Some(format!("{n} hold data")),
             },
-            match count(DataHeld::NotDeclared) {
+            match count(DataHeld::NotDeclared) + count(DataHeld::NotRead) {
                 0 => None,
                 n => Some(format!("{n} may hold data")),
             },
@@ -734,7 +780,7 @@ pub fn render_plan_orphans(
             let _ = writeln!(out, ". Run with `-v` to list them.");
         }
     }
-    out.push_str(&render_never_pruned(&kept, KeptFrom::LeftTheBuild));
+    out.push_str(&render_never_pruned(&kept, keep, KeptFrom::LeftTheBuild));
     out
 }
 
@@ -748,6 +794,7 @@ pub fn holds_data_note(held: DataHeld) -> String {
         DataHeld::NotDeclared => {
             format!("  {}", output::yellow("(may hold data: not declared)"))
         }
+        DataHeld::NotRead => format!("  {}", output::yellow("(may hold data: not read)")),
     }
 }
 
@@ -818,7 +865,7 @@ pub fn replace_line(replaced: &Replaced) -> String {
         )
     };
     format!(
-        "{} will be deleted and recreated because Kubernetes cannot change {} in place.{owned}{claims}{data}{unchecked}",
+        "{} will be deleted and recreated because {} cannot change in place.{owned}{claims}{data}{unchecked}",
         replaced.resource,
         replaced.fields.join(", "),
     )
@@ -1005,7 +1052,7 @@ mod render_tests {
             dep_affected_resources: vec![ResourceId::new("", "Namespace", "", "app")],
             added_resources: Vec::new(),
             removed_resources: Vec::new(),
-            shared_kept: Vec::new(),
+            kept_on_cluster: Vec::new(),
         };
         let mut out = String::new();
         render_change_markdown(&mut out, &change);
@@ -1184,6 +1231,7 @@ mod render_tests {
         let text = render_plan_orphans(
             &orphans,
             &HashSet::new(),
+            &KeptWhenRemoved::default(),
             &HashMap::new(),
             "to be deleted after the apply (`--prune`)",
             PrunePolicy::Delete,
@@ -1209,6 +1257,7 @@ mod render_tests {
         let text = render_plan_orphans(
             &[config.clone(), pvc.clone()],
             &HashSet::new(),
+            &KeptWhenRemoved::default(),
             &HashMap::from([(pvc.clone(), DataHeld::Yes)]),
             fate,
             PrunePolicy::Delete,
@@ -1225,6 +1274,7 @@ mod render_tests {
         let text = render_plan_orphans(
             &[config, pvc.clone(), rule.clone()],
             &HashSet::new(),
+            &KeptWhenRemoved::default(),
             &HashMap::from([(pvc, DataHeld::Yes), (rule, DataHeld::NotDeclared)]),
             fate,
             PrunePolicy::Delete,
@@ -1260,6 +1310,7 @@ mod render_tests {
         let text = render_plan_orphans(
             &orphans,
             &markers,
+            &KeptWhenRemoved::default(),
             &HashMap::new(),
             &fate,
             PrunePolicy::WarnOnly,
@@ -1281,6 +1332,7 @@ mod render_tests {
         let listed = render_plan_orphans(
             &orphans,
             &markers,
+            &KeptWhenRemoved::default(),
             &HashMap::new(),
             &fate,
             PrunePolicy::WarnOnly,
@@ -1307,6 +1359,7 @@ mod render_tests {
         let text = render_plan_orphans(
             std::slice::from_ref(&marker),
             &markers,
+            &KeptWhenRemoved::default(),
             &HashMap::new(),
             "to be deleted after the apply (`--prune`)",
             PrunePolicy::Delete,
@@ -1335,12 +1388,20 @@ mod never_pruned_tests {
             namespace: kix::manifest::types::CLUSTER_SCOPED.into(),
             name: "second".into(),
         };
-        let left = render_never_pruned(std::slice::from_ref(&ns), KeptFrom::LeftTheBuild);
+        let left = render_never_pruned(
+            std::slice::from_ref(&ns),
+            &KeptWhenRemoved::default(),
+            KeptFrom::LeftTheBuild,
+        );
         assert!(
             left.contains("1 left the build, never deleted automatically"),
             "{left}"
         );
-        let scan = render_never_pruned(std::slice::from_ref(&ns), KeptFrom::FullScan);
+        let scan = render_never_pruned(
+            std::slice::from_ref(&ns),
+            &KeptWhenRemoved::default(),
+            KeptFrom::FullScan,
+        );
         assert!(
             scan.contains("(1 object, never deleted automatically)"),
             "{scan}"
@@ -1386,7 +1447,7 @@ mod never_pruned_tests {
         let none = line(&replaced(Owned::None));
         assert_eq!(
             none,
-            "StatefulSet/db@app will be deleted and recreated because Kubernetes cannot change spec.selector in place."
+            "StatefulSet/db@app will be deleted and recreated because spec.selector cannot change in place."
         );
         let deleted = line(&replaced(Owned::Deleted));
         assert!(

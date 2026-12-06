@@ -523,6 +523,25 @@ impl PackageDiff {
     /// from removed to kept so pruning preserves them.
     pub fn keep_shared(&mut self, shared: &[crate::cluster::inventory::SharedOrphan]) {
         let ids: std::collections::HashSet<&ResourceId> = shared.iter().map(|s| &s.rid).collect();
+        self.keep(&ids);
+    }
+
+    /// Move orphans whose package keeps them when removed from removed to
+    /// kept, as pruning leaves them on the cluster.
+    pub fn keep_declared(&mut self, keep: &lifecycle::KeptWhenRemoved) {
+        let removed = self.removed.iter().flat_map(|p| &p.resources).chain(
+            self.changed
+                .iter()
+                .chain(self.cluster_level.iter())
+                .flat_map(|c| &c.removed_resources),
+        );
+        let ids: std::collections::HashSet<ResourceId> =
+            removed.filter(|rid| keep.contains(rid)).cloned().collect();
+        self.keep(&ids.iter().collect());
+    }
+
+    /// Move the orphans `ids` from removed to kept.
+    fn keep(&mut self, ids: &std::collections::HashSet<&ResourceId>) {
         for p in &mut self.removed {
             let more: Vec<ResourceId> = p
                 .resources
@@ -537,7 +556,7 @@ impl PackageDiff {
                 .into_iter()
                 .partition(|id| ids.contains(id));
             c.removed_resources = removed;
-            c.shared_kept.extend(kept);
+            c.kept_on_cluster.extend(kept);
         }
         self.shown.deletes.retain(|id, _| !ids.contains(id));
     }
@@ -570,7 +589,7 @@ impl PackageDiff {
             c.dep_affected_resources.retain(|id| ids.contains(id));
             c.added_resources.retain(|id| ids.contains(id));
             c.removed_resources.clear();
-            c.shared_kept.clear();
+            c.kept_on_cluster.clear();
         };
         for c in &mut self.changed {
             keep(c);
@@ -679,10 +698,11 @@ pub struct PackageChangeDiff {
     pub dep_affected_resources: Vec<ResourceId>,
     pub added_resources: Vec<ResourceId>,
     pub removed_resources: Vec<ResourceId>,
-    /// Resources that left the build and that another Kix cluster's current
-    /// build still contains, moved here from `removed_resources` by
-    /// `PackageDiff::keep_shared`.
-    pub shared_kept: Vec<ResourceId>,
+    /// Resources that left the build and that prune leaves on the cluster,
+    /// moved here from `removed_resources`: another Kix cluster's current
+    /// build still contains them (`PackageDiff::keep_shared`), or their
+    /// package keeps them when removed (`PackageDiff::keep_declared`).
+    pub kept_on_cluster: Vec<ResourceId>,
 }
 
 impl PackageChangeDiff {
@@ -695,7 +715,8 @@ impl PackageChangeDiff {
     }
 
     /// Split `removed_resources` into `(removed, kept)`. `kept` holds the
-    /// kinds protected by `lifecycle::never_pruned` followed by `shared_kept`.
+    /// kinds protected by `lifecycle::never_pruned` followed by
+    /// `kept_on_cluster`.
     /// Because deploy and `kix gc` never delete kept resources, renderers do
     /// not show them as deletions.
     pub fn removed_and_kept(&self) -> (Vec<&ResourceId>, Vec<&ResourceId>) {
@@ -703,20 +724,10 @@ impl PackageChangeDiff {
             .removed_resources
             .iter()
             .partition(|id| !lifecycle::never_pruned(id.group_kind()));
-        kept.extend(&self.shared_kept);
+        kept.extend(&self.kept_on_cluster);
         (removed, kept)
     }
 }
 
 /// Key of the cluster-level pseudo-package in renderers.
 pub const CLUSTER_LEVEL_KEY: &str = "_cluster";
-
-/// Split resources that left the build into `(delete, kept)`, keeping each
-/// list's order. `kept` holds the kinds `lifecycle::never_pruned` protects,
-/// which deploy's prune and `kix gc` report but never delete.
-pub fn split_never_pruned(rids: Vec<ResourceId>) -> (Vec<ResourceId>, Vec<ResourceId>) {
-    let (kept, delete) = rids
-        .into_iter()
-        .partition(|rid| lifecycle::never_pruned(rid.group_kind()));
-    (delete, kept)
-}

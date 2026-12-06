@@ -62,6 +62,11 @@ pub struct DeployPlan {
     /// ([`super::super::graph::controllers_of`]), which a stuck delete before
     /// a recreate or an apply reports on.
     pub(crate) controllers: HashMap<ResourceId, Vec<ResourceId>>,
+    /// The orphans whose delete deletes data, as the plan judged them with
+    /// the volumes its dry run read. `None` when no dry run judged them,
+    /// as in the operator, and the run judges them the same way when its
+    /// prune starts.
+    pub(crate) prune_deletes_data: Option<HashSet<ResourceId>>,
 }
 
 impl DeployPlan {
@@ -148,6 +153,7 @@ impl DeployPlan {
                 &manifests,
                 &crate::cluster::edges::Edges::of_build(&manifests),
             ),
+            prune_deletes_data: None,
         })
     }
 

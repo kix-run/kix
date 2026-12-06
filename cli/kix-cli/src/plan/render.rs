@@ -12,9 +12,9 @@ use std::fmt::{self, Write};
 use crate::output;
 
 use kix::plan::document::{
-    AdmissionRefusal, BeingDeleted, Checked, FieldNotKept, LeftBehind, LeftObject, MadeBy,
-    NotCheckedReason, NotKept, ObjectWrite, Plan, PruneControllerState, PruneEntry, PruneFate,
-    RefusalReason, UncheckedReason, WriteChange, WriteReason,
+    AdmissionRefusal, BeingDeleted, Checked, DataAnswer, FieldNotKept, LeftBehind, LeftObject,
+    MadeBy, NotCheckedReason, NotKept, ObjectWrite, Plan, PruneControllerState, PruneEntry,
+    PruneFate, RefusalReason, UncheckedReason, WriteChange, WriteReason,
 };
 use kix::plan::origin::ChangeLabel;
 use kix::plan::saved::{Comparison, Rule};
@@ -31,6 +31,89 @@ pub fn label_tag(labels: &[ChangeLabel]) -> String {
     } else {
         String::new()
     }
+}
+
+/// Return what a delete does to the data of the object `p`, in a sentence:
+/// what happens to the data when Kix can tell, and why Kix cannot tell
+/// when it does not know whether the object holds data.
+fn data_loss_detail(p: &PruneEntry) -> String {
+    let Some(data) = &p.data else {
+        return String::new();
+    };
+    let outcome = data.outcome.as_ref().map(|o| o.why.as_str());
+    match (data.answer, outcome) {
+        (DataAnswer::NotKnown, Some(outcome)) => {
+            format!("May hold data because {}. {outcome}", data.why)
+        }
+        (DataAnswer::NotKnown, None) => format!("May hold data because {}.", data.why),
+        (_, Some(outcome)) => outcome.to_string(),
+        (_, None) => {
+            "Holds data. Kix cannot tell whether deleting it deletes its stored data.".to_string()
+        }
+    }
+}
+
+/// Render the prune deletes that delete data, or may
+/// ([`Plan::deletes_data`]). Every text view of a plan starts with this
+/// section, so a reader who stops early still sees it. Empty when there
+/// are none.
+pub fn render_data_loss(plan: &Plan) -> String {
+    written(|out| {
+        let deletes = plan.deletes_data();
+        if deletes.is_empty() {
+            return Ok(());
+        }
+        writeln!(
+            out,
+            "{} ({}):",
+            output::bold(&output::red("This deploy deletes data")),
+            deletes.len()
+        )?;
+        let width = deletes.iter().map(|p| p.resource.len()).max().unwrap_or(0);
+        for p in deletes {
+            writeln!(
+                out,
+                "  {} {:width$}  {}",
+                output::red("×"),
+                p.resource,
+                data_loss_detail(p),
+            )?;
+        }
+        Ok(())
+    })
+}
+
+/// Render the section [`render_data_loss`] prints, in Markdown.
+pub fn render_data_loss_markdown(plan: &Plan) -> String {
+    written(|out| {
+        let deletes = plan.deletes_data();
+        if deletes.is_empty() {
+            return Ok(());
+        }
+        writeln!(
+            out,
+            "#### :warning: This deploy deletes data ({})",
+            deletes.len()
+        )?;
+        writeln!(out)?;
+        for p in deletes {
+            writeln!(out, "- `{}`: {}", p.resource, data_loss_detail(p))?;
+        }
+        writeln!(out)
+    })
+}
+
+/// Return the line a deploy or rollback prints right before it asks to go
+/// on, or logs when it does not ask: the objects whose delete deletes data
+/// ([`Plan::deletes_data`]). `noun` names the run, such as "deploy".
+/// `None` when no delete does.
+pub fn data_loss_reminder(plan: &Plan, noun: &str) -> Option<String> {
+    let deletes = plan.deletes_data();
+    if deletes.is_empty() {
+        return None;
+    }
+    let names: Vec<&str> = deletes.iter().map(|p| p.resource.as_str()).collect();
+    Some(format!("This {noun} deletes data: {}.", names.join(", ")))
 }
 
 /// Render the text plan sections that follow the package diff.
@@ -1583,6 +1666,72 @@ mod tests {
         let mut entry = PruneEntry::new(resource.into(), PruneFate::Delete, None);
         entry.finalizers = finalizers.iter().map(|f| f.to_string()).collect();
         entry
+    }
+
+    /// The deletes that delete data lead the text and Markdown plans, and
+    /// the line before the prompt names them. A delete whose data stays,
+    /// and a kept orphan, are not among them.
+    #[test]
+    fn deletes_that_delete_data_lead_the_plan() {
+        use kix::cluster::migrate::{DataFate, DataOutcome};
+        use kix::plan::document::DataJudgement;
+        let judged = |answer, outcome: Option<(DataFate, &str)>| DataJudgement {
+            answer,
+            why: "this custom resource has no `holdsData` declaration".into(),
+            outcome: outcome.map(|(fate, why)| DataOutcome {
+                fate,
+                why: why.into(),
+            }),
+        };
+        let mut claim = prune_entry("PersistentVolumeClaim/uploads@shop", &[]);
+        claim.set_data(judged(
+            DataAnswer::Yes,
+            Some((
+                DataFate::Deleted,
+                "PersistentVolume pvc-1 will also be deleted (reclaim policy Delete).",
+            )),
+        ));
+        let mut retained = prune_entry("PersistentVolumeClaim/kept@shop", &[]);
+        retained.set_data(judged(
+            DataAnswer::Yes,
+            Some((
+                DataFate::Kept,
+                "PersistentVolume pvc-2 stays on the cluster.",
+            )),
+        ));
+        let mut unknown = prune_entry("Database.example.com/orders@shop", &[]);
+        unknown.set_data(judged(DataAnswer::NotKnown, None));
+        let mut not_deleted = PruneEntry::new(
+            "PersistentVolumeClaim/old@shop".into(),
+            PruneFate::KeptWarnOnly,
+            None,
+        );
+        not_deleted.set_data(judged(DataAnswer::Yes, None));
+        let mut plan = plan_with(Vec::new());
+        plan.prune = Checked::found(vec![unknown, retained, claim, not_deleted]);
+        plan.count_deleted_with_data();
+        assert_eq!(plan.packages.summary.deleted_with_data, 1);
+
+        assert_eq!(
+            render_data_loss(&plan),
+            "This deploy deletes data (2):\n  \
+             × Database.example.com/orders@shop    May hold data because this custom resource \
+             has no `holdsData` declaration.\n  \
+             × PersistentVolumeClaim/uploads@shop  PersistentVolume pvc-1 will also be deleted \
+             (reclaim policy Delete).\n"
+        );
+        let markdown = render_data_loss_markdown(&plan);
+        assert!(markdown.starts_with("#### :warning: This deploy deletes data (2)"));
+        assert_eq!(
+            data_loss_reminder(&plan, "deploy").as_deref(),
+            Some(
+                "This deploy deletes data: Database.example.com/orders@shop, \
+                 PersistentVolumeClaim/uploads@shop."
+            )
+        );
+        plan.prune = Checked::found(Vec::new());
+        assert!(render_data_loss(&plan).is_empty());
+        assert!(data_loss_reminder(&plan, "deploy").is_none());
     }
 
     /// A prune delete that waits for a finalizer is listed with it, and a

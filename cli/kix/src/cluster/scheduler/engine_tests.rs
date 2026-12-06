@@ -146,6 +146,7 @@ impl Recorder {
                     resources,
                     kept,
                     delete,
+                    ..
                 } => Some((*count, resources.clone(), kept.clone(), *delete)),
                 _ => None,
             })
@@ -2098,6 +2099,52 @@ async fn warn_only_announces_a_namespace_orphan_as_kept() {
     );
 }
 
+/// Under `--prune`, an orphan whose package set `whenRemoved = "keep"` on it
+/// is announced as kept with the never-pruned kinds and is not deleted.
+#[tokio::test(start_paused = true)]
+async fn delete_keeps_an_orphan_its_package_keeps_when_removed() {
+    let manifests = vec![m("ConfigMap", "keep", &[])];
+    let ops = Arc::new(ScriptedOps::new());
+    let rec = Arc::new(Recorder::default());
+    let cfg = config(quiet_watchdog());
+    let orphans = [rid("ConfigMap", "old"), rid("ConfigMap", "settings")];
+    let mut settings = m("ConfigMap", "settings", &[]);
+    settings["metadata"]["annotations"][keys::WHEN_REMOVED] = json!(keys::WHEN_REMOVED_KEEP);
+    let old = [m("ConfigMap", "old", &[]), settings];
+
+    let result = run_with_orphans(
+        &ops,
+        plan_of(&manifests),
+        &orphans,
+        &old,
+        PrunePolicy::Delete,
+        &cfg,
+        rec.clone(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(result.pruned, 1);
+    let deleted: Vec<ResourceId> = ops
+        .calls()
+        .into_iter()
+        .filter_map(|c| match c {
+            Call::Delete(r) => Some(r),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(deleted, vec![rid("ConfigMap", "old")]);
+    assert_eq!(
+        rec.prune_starts(),
+        vec![(
+            1,
+            vec![rid("ConfigMap", "old")],
+            vec![rid("ConfigMap", "settings")],
+            true
+        )]
+    );
+}
+
 /// Finalize is told whether a prunable orphan is still on the cluster:
 /// true when the policy keeps one or a delete fails, false when every
 /// delete succeeds or the only orphans are kinds prune never deletes.
@@ -2259,6 +2306,82 @@ async fn an_orphan_the_old_manifests_lack_is_still_pruned() {
         })
         .collect();
     assert_eq!(deleted, orphans.to_vec());
+}
+
+/// Run a prune of claim `data`, bound to a Retain volume, and of ConfigMap
+/// `settings`, and return the objects `PruneStart` says delete data.
+async fn prune_start_deletes_data(plan: DeployPlan) -> Vec<ResourceId> {
+    let ops = Arc::new(ScriptedOps::new());
+    let claim = rid("PersistentVolumeClaim", "data");
+    let volume = ResourceId::new(
+        "",
+        "PersistentVolume",
+        crate::manifest::types::CLUSTER_SCOPED,
+        "pv-data",
+    );
+    ops.script(
+        claim.clone(),
+        NodeScript::default().live(Behaviour::Now(Ok(Some(json!({
+            "apiVersion": "v1",
+            "kind": "PersistentVolumeClaim",
+            "metadata": { "name": "data", "namespace": "default" },
+            "spec": { "volumeName": "pv-data" },
+        }))))),
+    );
+    ops.script(
+        volume,
+        NodeScript::default().live(Behaviour::Now(Ok(Some(json!({
+            "apiVersion": "v1",
+            "kind": "PersistentVolume",
+            "metadata": { "name": "pv-data" },
+            "spec": { "persistentVolumeReclaimPolicy": "Retain" },
+        }))))),
+    );
+    let recorder = Arc::new(Recorder::default());
+    let old = [
+        m("PersistentVolumeClaim", "data", &[]),
+        m("ConfigMap", "settings", &[]),
+    ];
+    run_with_orphans(
+        &ops,
+        plan,
+        &[claim, rid("ConfigMap", "settings")],
+        &old,
+        PrunePolicy::Delete,
+        &config(quiet_watchdog()),
+        recorder.clone(),
+    )
+    .await
+    .unwrap();
+    recorder
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .find_map(|e| match e {
+            DeployEvent::PruneStart { deletes_data, .. } => Some(deletes_data.clone()),
+            _ => None,
+        })
+        .expect("the prune started")
+}
+
+/// A claim bound to a volume that the reclaim policy Retain keeps does not
+/// delete data. A run with no judgement from a plan reads the volume, as the
+/// plan does, and reaches the same answer.
+#[tokio::test(start_paused = true)]
+async fn a_claim_on_a_retained_volume_does_not_delete_data_at_prune_start() {
+    assert_eq!(prune_start_deletes_data(plan_of(&[])).await, Vec::new());
+}
+
+/// The run reports the plan's judgement when the plan made one.
+#[tokio::test(start_paused = true)]
+async fn prune_start_reports_the_plans_judgement() {
+    let mut plan = plan_of(&[]);
+    plan.prune_deletes_data = Some(HashSet::from([rid("ConfigMap", "settings")]));
+    assert_eq!(
+        prune_start_deletes_data(plan).await,
+        vec![rid("ConfigMap", "settings")]
+    );
 }
 
 /// An orphan the prune guard keeps is reported as kept, not as pruned or

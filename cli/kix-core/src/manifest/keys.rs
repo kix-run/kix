@@ -248,6 +248,14 @@ pub const HOLDS_DATA: &str = key!("holds-data");
 /// the hashes of the object Kix applied.
 pub const FIXED_FIELDS: &str = key!("fixed-fields");
 
+/// [`WHEN_REMOVED_KEEP`] on an object whose package set `whenRemoved =
+/// "keep"`. Kix does not send it. A revision records it, and no prune or
+/// `kix gc` deletes the object once it leaves the build.
+pub const WHEN_REMOVED: &str = key!("when-removed");
+
+/// The only value of [`WHEN_REMOVED`].
+pub const WHEN_REMOVED_KEEP: &str = "keep";
+
 /// Comma-separated field paths the resource cedes to another field manager
 /// after creation (`spec.versions`, `webhooks[*].rules`). On a 409 confined
 /// to these paths, apply retries without them.

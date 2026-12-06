@@ -272,7 +272,7 @@ in
       )
     );
     default = { };
-    description = "Extra environment variables. A value is a string, a `fieldRef` source such as `{ valueFrom.fieldRef.fieldPath = \"metadata.name\"; }`, or a `secretKeyRef` source naming a Secret managed outside Kix with `kix.untrackedRef`. A credential that comes from a dependency is wired by the package. Null removes a variable the package sets by default.";
+    description = "Extra environment variables. A value is a string, a `fieldRef` source such as `{ valueFrom.fieldRef.fieldPath = \"metadata.name\"; }`, or a `secretKeyRef` source naming a Secret managed outside Kix with `kix.untrackedRef`. A credential that comes from a dependency is wired by the package. Null removes a variable the package sets by default. A string value can reference another variable with `$(NAME)`. Kix orders variables so Kubernetes expands references to variables set here or by the package, except when a package appends an entry at the end of the container's `env` list. Write `$$(NAME)` for the literal text `$(NAME)`.";
   };
 
   ingress = {

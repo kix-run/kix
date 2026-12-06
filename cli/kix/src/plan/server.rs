@@ -353,7 +353,7 @@ fn empty_change(key: &str, version: Option<String>) -> PackageChangeDiff {
         dep_affected_resources: Vec::new(),
         added_resources: Vec::new(),
         removed_resources: Vec::new(),
-        shared_kept: Vec::new(),
+        kept_on_cluster: Vec::new(),
     }
 }
 
@@ -368,7 +368,7 @@ fn is_empty(c: &PackageChangeDiff) -> bool {
         && c.dep_affected_resources.is_empty()
         && c.added_resources.is_empty()
         && c.removed_resources.is_empty()
-        && c.shared_kept.is_empty()
+        && c.kept_on_cluster.is_empty()
 }
 
 /// Drop entries the server answers left empty. A package whose version

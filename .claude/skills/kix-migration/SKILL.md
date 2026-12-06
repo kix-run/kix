@@ -307,6 +307,8 @@ Workload constructors (`mkDeployment`, `mkStatefulSet`, `mkDaemonSet`, `mkJob`) 
 
 `ownership.cede = [ "spec.versions" "webhooks[*].rules" ]` names fields an operator takes over after creation (also on `scope.mkCRD`): deploy applies without them when a 409 is confined to those paths, and fails any other conflict. cdi uses it; never reach for `--force-conflicts` in a package. When the operator writes every entry of an object (StackGres's webhook configurations), render the object as metadata only and order the operator after it instead of ceding.
 
+`whenRemoved = "keep"` (on `scope.mkResource`, `scope.mkClusterResource`, and `scope.mkCR`) keeps an object on the cluster after it is removed from the build: `kix deploy --prune`, the Kix operator, and `kix gc` leave it in place, and JSON plans give its `prune` entry the fate `kept_declared`. Use it only when another component on the cluster still reads the object after the instance is removed and deleting it would break the cluster (for example, `cilium`'s `HelmChartConfig` on RKE2). Do not use `whenRemoved` to protect stored data; set `holdsData` on the CRD declaration instead so plans warn before deleting it. Kix reads `whenRemoved` from the last build or revision that included the object, so removing `whenRemoved` and the object in the same change still keeps it.
+
 A CRD an operator installs at runtime is a `scope.mkCRDRef { group; kind; plural; version = "<served version>"; holdsData = <bool>; installedBy = self.operatorDeployment; controller = self.operatorDeployment; }`; CRs of that kind are built with `scope.mkCR self.thatRef { ... }` (mayastor DiskPool). Read the served version off the operator's CRD (`kubectl get crd <plural>.<group> -o jsonpath='{.spec.versions[?(@.served==true)].name}'`); there is no default, and a missing `version` fails the build. Every CR must depend on its declaration; `scope.mkCR` adds it, and a raw `scope.mkResource` with a custom `apiVersion` fails cross-resource check 21. When a CR's readiness depends on its spec (a VirtualMachine is Running or Stopped by its runStrategy), declare no readiness on the marker and pass `readiness` to `scope.mkCR` per CR in an `out.mk<Kind>` builder that refuses specs a deploy cannot wait on (kubevirt `out.mkVirtualMachine`, cdi `out.mkDataVolume`). The CR's `readiness` replaces the kind's and is validated like it.
 
 | Field | Description |
@@ -507,14 +509,30 @@ edge but NO netpol hole. Consequences when authoring:
   (for example, in `external-secrets`: an `ExternalSecret` that reads from a generator and owns its
   Secret, or a `PushSecret` with `deletionPolicy = "Delete"`). `scope.mkCR` stamps the result as
   `kix.run/holds-data`. Delete and orphan lists (`kix plan`, `kix diff`, `kix deploy`, `kix rollback`,
-  and `kix gc`) mark `"true"` resources with `(holds data)`, and stateful migration checks use it to
+  and `kix gc`) mark `"true"` resources with `(holds data)`, plans that prune them start with a
+  `This deploy deletes data` section, and stateful migration checks use the annotation to
   distinguish data migrations from stateless replacements. Custom resources without `kix.run/holds-data`
   (such as Helm chart output or resources built with `scope.mkResource` instead of `scope.mkCR`) are
   marked `(may hold data: not declared)` unless they set a storage field such as `spec.storage`, and
   packages with `meta.lifecycle = "stateful"` fail to build if they render one. Built-in kinds need nothing: a PersistentVolumeClaim, a PersistentVolume,
   and a StatefulSet with `volumeClaimTemplates` are marked `"true"` from their shape, and
   `holdsData` for a built-in group (`kix/lib/core/api-groups.json`, which includes every `*.k8s.io`
-  group) is refused. `scope.mkResource` and `scope.mkCR` refuse a per-object `holdsData`.
+  group) is refused. `scope.mkResource` and `scope.mkCR` refuse a per-object `holdsData`. For custom
+  resource kinds in a Helm chart, set `kinds.<Kind>.holdsData` on `scope.helm.importChart` or
+  `kix.helmChart` (or `kinds."<group>/<Kind>".holdsData` when the chart uses the same kind name in
+  multiple API groups). Each entry applies both to custom resources rendered by the chart and to custom
+  resources built with `scope.mkCR` from `crds.<Kind>`.
+- **Set `replaceOnChange` for custom resource fields that cannot be updated in place.** When a CRD
+  validation rule or admission webhook rejects updates to a field, or the controller deletes the
+  resource if a field changes, list that field in `replaceOnChange` (such as `[ "spec" ]`) on
+  `scope.mkCRD`, `scope.mkCRDRef`, a `kix.mkImport` `crds` entry, or `kinds.<Kind>`. When a listed
+  field changes, `kix deploy`, `kix rollback`, and the Kix operator delete and recreate the custom
+  resource instead of updating it in place. Write each field path as a dotted string, or as a list of
+  strings when a field or label name contains a dot (such as
+  `[ [ "metadata" "labels" "app.kubernetes.io/version" ] ]`). Kix hashes the listed fields into
+  `kix.run/fixed-fields`, and replacing a resource that holds data requires `--accept-migrations`.
+  Examples: `"spec"` on `cdi` `DataVolume`, and the `app.kubernetes.io/version` label on `arc`
+  `AutoscalingRunnerSet`.
 
 ### Composition helpers (kix.*)
 

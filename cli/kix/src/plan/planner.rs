@@ -80,6 +80,7 @@ use crate::cluster::scheduler::{
 use crate::cluster::session::LazySession;
 use crate::cluster::stream::{DeployObserver, DeployResult, NodeId};
 use crate::eval::store_graph::StoreGraph;
+use crate::manifest::lifecycle::KeptWhenRemoved;
 use crate::manifest::types::ResourceId;
 use crate::manifest::{keys, lifecycle};
 
@@ -460,6 +461,12 @@ impl CheckedPlan {
         }
     }
 
+    /// Return the objects whose package set `whenRemoved = "keep"` on them,
+    /// which no prune deletes.
+    pub fn keep(&self) -> &KeptWhenRemoved {
+        &self.prior.keep
+    }
+
     /// Return the orphans that this cluster's prune may delete. Orphans that
     /// another Kix cluster still deploys are in [`CheckedPlan::shared_orphans`].
     pub fn orphans(&self) -> &[ResourceId] {
@@ -490,6 +497,13 @@ impl CheckedPlan {
     /// earlier build, or on their live object where no build has them.
     pub fn orphans_holding_data(&self) -> HashMap<ResourceId, DataHeld> {
         crate::cluster::migrate::holding_data(&self.orphans, &self.prior.manifests)
+    }
+
+    /// Return what Kix knows about the data of each orphan
+    /// ([`crate::cluster::migrate::judge_deletes`]), from the same manifests
+    /// as [`CheckedPlan::orphans_holding_data`].
+    pub fn orphan_data(&self) -> HashMap<ResourceId, crate::cluster::migrate::Judged> {
+        crate::cluster::migrate::judge_deletes(&self.orphans, &self.prior.manifests)
     }
 
     /// Return the package-grouped comparison of the old side with the new build.
@@ -698,6 +712,8 @@ impl CheckedPlan {
         .await;
         let mut answers = dry.take_answers();
         read_prune_controllers(&mut answers, &self.prune_order(), &*dry).await;
+        read_prune_volumes(&mut answers, &*dry).await;
+        self.plan.prune_deletes_data = Some(prune_deletes_data(&self.orphan_data(), &answers));
         (result, answers)
     }
 
@@ -840,6 +856,41 @@ async fn read_prune_controllers(
                 .push(scheduler::read_controller(resources, id).await);
         }
     }
+}
+
+/// Read the volume of each PersistentVolumeClaim the prune deletes, so the
+/// plan can say whether its data goes with it. A claim or volume Kix cannot
+/// read is left without one.
+async fn read_prune_volumes(answers: &mut [DryRunAnswer], resources: &dyn ResourceIo) {
+    for answer in answers {
+        let DryRunOutcome::Pruned(PruneAnswer::Deleted(wait)) = &mut answer.outcome else {
+            continue;
+        };
+        wait.volume = crate::cluster::migrate::read_claim_volume(resources, &answer.rid).await;
+    }
+}
+
+/// Return the orphans whose delete deletes data, or may
+/// ([`crate::cluster::migrate::Judged::deletes_data`]), judged with the
+/// volume the dry run read for each claim. The plan lists these first, and
+/// the run reports the same set when its prune starts.
+fn prune_deletes_data(
+    data: &HashMap<ResourceId, crate::cluster::migrate::Judged>,
+    answers: &[DryRunAnswer],
+) -> HashSet<ResourceId> {
+    let volumes: HashMap<&ResourceId, &crate::cluster::migrate::ClaimVolume> = answers
+        .iter()
+        .filter_map(|a| match &a.outcome {
+            DryRunOutcome::Pruned(PruneAnswer::Deleted(wait)) => {
+                wait.volume.as_ref().map(|v| (&a.rid, v))
+            }
+            _ => None,
+        })
+        .collect();
+    data.iter()
+        .filter(|(rid, judged)| judged.deletes_data(volumes.get(rid).copied()))
+        .map(|(rid, _)| rid.clone())
+        .collect()
 }
 
 /// Everything a deploy decides before it writes. Made only by
@@ -1657,6 +1708,19 @@ impl<'a> Planner<'a> {
             )
         };
 
+        // The live object of an orphan says what it is now. An earlier
+        // build may name a different object with the same kind and name.
+        let baseline_manifests = baseline.manifests();
+        let orphan_markers = import_markers(&[&orphan_manifests, &baseline_manifests], &orphans);
+        let prior = {
+            let manifests =
+                crate::cluster::apply::baseline_manifests(&baseline_manifests, &[orphan_manifests]);
+            match ledger {
+                Some(ledger) => ledger.prior(manifests),
+                None => Prior::of_build(manifests),
+            }
+        };
+        pkg_diff.keep_declared(&prior.keep);
         let listed_deletes: &[ResourceId] = match client {
             Some(_) => &orphans,
             None => &[],
@@ -1665,7 +1729,7 @@ impl<'a> Planner<'a> {
             &pkg_diff.shown,
             new_graph,
             &plan,
-            &deletes_of(self.flags.prune, &orphans),
+            &deletes_of(self.flags.prune, &orphans, &prior.keep),
             listed_deletes,
             baseline.ran(),
         )
@@ -1681,25 +1745,14 @@ impl<'a> Planner<'a> {
             .map_err(|e| PlanError::RevisionTooLarge(Box::new(e)))?;
         // An orphan the prune deletes needs no migration write, and a deploy
         // with `--only` keeps none.
-        let deleted: HashSet<ResourceId> =
-            deletes_of(self.flags.prune, &orphans).into_iter().collect();
+        let deleted: HashSet<ResourceId> = deletes_of(self.flags.prune, &orphans, &prior.keep)
+            .into_iter()
+            .collect();
         migrations.objects.extend(
             orphan_migrations
                 .into_iter()
                 .filter(|rid| orphans.contains(rid) && !deleted.contains(rid)),
         );
-        // The live object of an orphan says what it is now. An earlier
-        // build may name a different object with the same kind and name.
-        let baseline_manifests = baseline.manifests();
-        let orphan_markers = import_markers(&[&orphan_manifests, &baseline_manifests], &orphans);
-        let prior = {
-            let manifests =
-                crate::cluster::apply::baseline_manifests(&baseline_manifests, &[orphan_manifests]);
-            match ledger {
-                Some(ledger) => ledger.prior(manifests),
-                None => Prior::of_build(manifests),
-            }
-        };
         check_kept_orphans_size(
             cluster,
             self.flags.prune,
@@ -2026,13 +2079,19 @@ fn check_kept_orphans_size(
     )))
 }
 
-pub(crate) fn deletes_of(prune: PrunePolicy, orphans: &[ResourceId]) -> Vec<ResourceId> {
+/// Return the orphans a run with prune policy `prune` deletes: none
+/// without `--prune`, and never one that `keep` leaves on the cluster.
+pub(crate) fn deletes_of(
+    prune: PrunePolicy,
+    orphans: &[ResourceId],
+    keep: &KeptWhenRemoved,
+) -> Vec<ResourceId> {
     if prune != PrunePolicy::Delete {
         return Vec::new();
     }
     orphans
         .iter()
-        .filter(|rid| !lifecycle::never_pruned(rid.group_kind()))
+        .filter(|rid| keep.never_pruned(rid).is_none())
         .cloned()
         .collect()
 }
@@ -2462,7 +2521,7 @@ mod tests {
                 dep_affected_resources: Vec::new(),
                 added_resources: Vec::new(),
                 removed_resources: Vec::new(),
-                shared_kept: Vec::new(),
+                kept_on_cluster: Vec::new(),
             });
         checked.relabel_reverted_writes();
         let changes: Vec<(&str, WriteChange)> = checked

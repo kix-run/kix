@@ -89,8 +89,13 @@ Set `KIX_TUI_HEIGHT` to a number of rows to cap the live view of
    need but no schedulable node carries, and whether the working tree has
    uncommitted changes. Under `--on-error stop`, a plan with a refused write
    or a refused prune delete stops the deploy here, before anything is
-   applied. With `--offline` the plan is not sent to the cluster.
-5. Asks for confirmation, then takes the cluster's
+   applied. With `--offline` the plan is not sent to the cluster. When
+   pruning will delete or may delete stored data, the plan starts with a
+   `This deploy deletes data` section; see
+   [Data deleted by pruning](/docs/reference/cli/plan/#data-deleted-by-pruning).
+5. Repeats any resources from `This deploy deletes data` right before the
+   prompt (and still prints that warning line when `--yes` skips the
+   prompt). Asks for confirmation, then takes the cluster's
    [deploy lock](#the-deploy-lock), creates the Activation record and its
    revisions, and applies. Kix writes nothing to an unchanged resource. A
    deploy with nothing to change exits without applying. After each apply,
@@ -120,10 +125,17 @@ Set `KIX_TUI_HEIGHT` to a number of rows to cap the live view of
    build, as long as the account can list their kind. With `--offline`,
    planning does not read the cluster, so the deploy catches a deleting object
    only if that resource changed in the build or you pass `--reconcile`.
-6. Prunes orphans when asked. Namespaces and CustomResourceDefinitions are
-   reported as kept and never deleted, with or without `--prune`. In
+6. Prunes orphans when asked. Namespaces, CustomResourceDefinitions, and
+   objects deployed with
+   [`whenRemoved = "keep"`](/docs/reference/resources-and-out/#whenremoved)
+   are reported as kept and never deleted, with or without `--prune`. In
    `--log-format json`, the `prune_start` event lists them under `kept`,
-   apart from the `resources` that prune may delete.
+   apart from the `resources` that prune may delete. The `deletes_data`
+   field lists the entries in `resources` whose deletion deletes or may
+   delete stored data, and is omitted when empty. With `--prune`, Kix also
+   prints `This deploy deletes data:` with their names when pruning starts.
+   The Kix operator logs the same warning line and emits its `PruneStart`
+   Kubernetes Event with type `Warning` naming those resources.
 
    An orphan that another Kix cluster still deploys is not pruned. The plan
    lists it as kept (`kept <resource>, still deployed by Kix cluster <name>`),
@@ -328,6 +340,9 @@ empty lists like `matchExpressions: []`, empty maps, or `clusterIP: ""` on a
 | `PriorityClass` | `value`, `preemptionPolicy` | None |
 | `StorageClass` | `provisioner`, `parameters`, `reclaimPolicy`, `volumeBindingMode` | None |
 | `PersistentVolumeClaim` | `spec.accessModes`, `spec.selector`, `spec.volumeMode`; plus `spec.storageClassName`, `spec.volumeName`, `spec.dataSource`, and `spec.dataSourceRef` when set in both the deployed manifest and the new build (Kubernetes fills these in when omitted) | Deletes the claim and its stored data |
+| `VolumeSnapshot` (`snapshot.storage.k8s.io`) | `spec.source` | Deletes snapshot data when its `VolumeSnapshotClass` sets `deletionPolicy: Delete`; Kix always treats this as deleting stored data |
+| `VolumeSnapshotContent` (`snapshot.storage.k8s.io`) | `spec.source` | Deletes snapshot data when `spec.deletionPolicy` is `Delete` |
+| Custom resource | Fields listed in [`replaceOnChange`](/docs/reference/secrets-crds-and-rbac/#replace-an-object-when-a-field-changes-replaceonchange) | Deletes owned child objects; Kix treats this as deleting stored data when `holdsData` is `true` for the resource |
 
 In `kix plan` (including `--read-only` and `--offline`), live or snapshot
 `kix diff`, and the deploy preview, each replaced object gets a `↻` line naming

@@ -5792,9 +5792,106 @@ let
       ]
       || throw "mkEnvVars rendered: ${builtins.toJSON rendered}";
 
+    # Variables that refer to each other in a cycle, or a variable that
+    # refers to itself, are refused with the record id.
+    t103c-mkenvvars-refuses-reference-cycles =
+      let
+        helpers = import ./caught.nix { inherit lib; };
+        caughtCompose = helpers.loadCaughtFull ../vocab/compose.nix { inherit lib; };
+        refusal =
+          attrs:
+          let
+            r = caughtCompose.envOrder attrs;
+          in
+          if builtins.isAttrs r && r ? thrown then builtins.head (helpers.records r.thrown) else null;
+        pair = refusal {
+          A = "$(B)";
+          B = "$(A)";
+          C = "1";
+        };
+        self = refusal { PATH = "/x:$(PATH)"; };
+      in
+      (
+        pair.id or null == "K7105"
+        && lib.hasInfix "Circular $(NAME) environment variable reference: A, B." pair.message
+        && lib.hasInfix "$$(NAME)" pair.fix
+        && self.id or null == "K7105"
+        &&
+          refusal {
+            A = "$(B)";
+            B = "1";
+          } == null
+        && !(builtins.tryEval (builtins.deepSeq (kixlib.mkEnvVars { PATH = "$(PATH)"; }) true)).success
+      )
+      || throw "mkEnvVars cycles: ${
+        builtins.toJSON [
+          pair
+          self
+        ]
+      }";
+
     t103-mkenvvars-refuses-object-value =
       !(builtins.tryEval (builtins.deepSeq (kixlib.mkEnvVars { BAD.nested = "x"; }) true)).success
       || throw "mkEnvVars accepted an attrset with no valueFrom";
+
+    # A value that uses `$(NAME)` comes after NAME, because Kubernetes
+    # expands only references to earlier variables. `$$(NAME)` is an escape
+    # and orders nothing. A set that name order already serves keeps it.
+    t103b-mkenvvars-orders-references =
+      let
+        namesOf = attrs: map (e: e.name) (kixlib.mkEnvVars attrs);
+        got = {
+          plain = namesOf {
+            B = "1";
+            A = "2";
+          };
+          chain = namesOf {
+            APP_NS = "$(POD_NAMESPACE)";
+            POD_NAMESPACE = "ns";
+            Z_URL = "http://$(APP_NS)/";
+            B = "x";
+          };
+          served = namesOf {
+            A_PASSWORD = "p";
+            B_IDENTITY = "user:$(A_PASSWORD)";
+            C = "1";
+          };
+          escaped = namesOf {
+            A = "$$(B)";
+            B = "1";
+          };
+          outside = namesOf {
+            A = "$(HOSTNAME)";
+            B = "1";
+          };
+        };
+      in
+      got == {
+        plain = [
+          "A"
+          "B"
+        ];
+        chain = [
+          "B"
+          "POD_NAMESPACE"
+          "APP_NS"
+          "Z_URL"
+        ];
+        served = [
+          "A_PASSWORD"
+          "B_IDENTITY"
+          "C"
+        ];
+        escaped = [
+          "A"
+          "B"
+        ];
+        outside = [
+          "A"
+          "B"
+        ];
+      }
+      || throw "mkEnvVars order: ${builtins.toJSON got}";
 
     # kix.options.image keeps the package's digest while the instance leaves
     # `tag` at the package's tag, and drops it when the tag changes.
