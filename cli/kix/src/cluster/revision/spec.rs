@@ -43,13 +43,17 @@ const OVERHEAD_BYTES: usize = 4096;
 pub const REBUILT: &str = "rebuilt";
 
 /// The format of the revisions this Kix writes. Format 1 has no `needs`
-/// and no `slot.lifecycle`, and its `spec` has no `format` field. Format 2
-/// has no marker manifests (`imports[].manifest`) and no kept-orphans
-/// instances (`objects[].instance`).
+/// and no `slot.lifecycle`, and its `spec` has no `format` field. Format 3
+/// adds these fields to format 2:
+///
+/// - `imports[].manifest`, the marker's manifest.
+/// - `objects[].instance`, the package instance of a kept orphan.
 ///
 /// A revision's name is a hash of its `spec`, and a reader that drops a
 /// field it does not know computes another name. So a new field needs a new
-/// format, which an older Kix refuses with [`ReadError::Newer`].
+/// format, which an older Kix refuses with [`ReadError::Newer`]. Fields
+/// added before a release ships join that release's new format, and the
+/// list above names each of them.
 pub const FORMAT: u32 = 3;
 
 fn format_one() -> u32 {
@@ -537,7 +541,7 @@ pub enum ReadError {
     #[error("{} `{name}` is invalid: {reason}", super::KIND)]
     Malformed { name: String, reason: String },
     #[error(
-        "{} `{name}` uses format {format}, which a newer version of Kix wrote (this version reads formats 1 to {FORMAT}). Upgrade Kix to read it",
+        "{} `{name}` uses format {format}, written by a newer version of Kix. This version supports only formats 1 to {FORMAT}, so Kix cannot use its object list. Upgrade Kix, for example with `kix upgrade` in a project or `kix self upgrade`",
         super::KIND
     )]
     Newer { name: String, format: u32 },
