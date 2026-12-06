@@ -144,7 +144,9 @@ in
         builtins.attrNames config.extensionVersions
       );
     in
-    postgresDatabase.helpers.requestAssertions config.extensions
+    postgresDatabase.helpers.requestAssertions config.extensions (
+      lib.mapAttrsToList (name: version: { inherit name version; }) config.extensionVersions
+    )
     ++ [
       {
         assertion = unrequested == [ ];

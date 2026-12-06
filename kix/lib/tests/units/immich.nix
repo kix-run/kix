@@ -422,7 +422,7 @@ in
       )
       && lib.hasInfix "out.extensions" (builtins.head partial)
       && builtins.length outside == 1
-      && lib.hasInfix "extension vchord at version 2.0.0, and this package accepts at least 0.3 and below 2 (VECTORCHORD_VERSION_RANGE" (
+      && lib.hasInfix "extension vchord at version 2.0.0, and the request accepts at least 0.3 and below 2 (VECTORCHORD_VERSION_RANGE" (
         builtins.head outside
       )
       &&

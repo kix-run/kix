@@ -177,19 +177,40 @@ let
       inherit requests;
     };
 
-  # Return error records for `requests` (from `analyse`) that `published`
-  # (an `out.extensions` list) does not serve: a missing name, or a stated
-  # version out of range.
+  # Return the versions in `published` (an `out.extensions` list) by name,
+  # null where none is stated.
+  publishedVersions =
+    published:
+    builtins.listToAttrs (
+      map (e: lib.nameValuePair (nameOf e) (if isString e then null else e.version or null)) published
+    );
+
+  # Return an error record for each request in `requests` (from `analyse`)
+  # whose version `published` states outside its range.
+  outsideProblems =
+    requests: published:
+    let
+      versions = publishedVersions published;
+    in
+    map
+      (r: {
+        option = "extensions";
+        message = "the database provides extension ${r.name} at version ${versions.${r.name}}, and the request accepts ${rangeText r}.";
+        fix = "Install a version in that range and state it where the database's version is set: extensionVersions on a cnpg-database instance, or out.extensions on a kix.mkImport. Otherwise use a version of the requesting package that accepts ${versions.${r.name}}.";
+      })
+      (
+        builtins.filter (
+          r: (versions.${r.name} or null) != null && ranged r && !inRange r versions.${r.name}
+        ) requests
+      );
+
+  # Return error records for `requests` that `published` does not serve: a
+  # missing name, or a stated version out of range.
   servedProblems =
     requests: published:
     let
-      versions = builtins.listToAttrs (
-        map (e: lib.nameValuePair (nameOf e) (if isString e then null else e.version or null)) published
-      );
+      versions = publishedVersions published;
       missing = builtins.filter (r: !(versions ? ${r.name})) requests;
-      outside = builtins.filter (
-        r: versions ? ${r.name} && versions.${r.name} != null && ranged r && !inRange r versions.${r.name}
-      ) requests;
     in
     lib.optional (missing != [ ]) {
       message = "the database does not provide the extensions ${
@@ -199,10 +220,7 @@ let
       }.";
       fix = "For a kix.mkImport database, install them on that server and list them in the import's out.extensions. For a database Kix runs, remove the setting that drops them from its extensions.";
     }
-    ++ map (r: {
-      message = "the database provides extension ${r.name} at version ${versions.${r.name}}, and this package accepts ${rangeText r}.";
-      fix = "Install a version in that range and state it where the database's version is set: extensionVersions on a cnpg-database instance, or out.extensions on a kix.mkImport. Otherwise use a version of this package that accepts ${versions.${r.name}}.";
-    }) outside;
+    ++ map (p: removeAttrs p [ "option" ]) (outsideProblems requests published);
 
   sqlString = s: "'" + lib.replaceStrings [ "'" ] [ "''" ] s + "'";
   # Return a RAISE format string that puts its one argument between
@@ -300,9 +318,18 @@ let
       # them, and reports problems in `list` with `requestAssertions`.
       requests = list: (analyse list).requests;
 
-      # Return the assertions that refuse an exact `version`, a malformed
-      # bound, or an empty range in `list`, for a provider's `assertions`.
-      requestAssertions = list: map (p: { assertion = false; } // p) (analyse list).problems;
+      # Return the assertions for a provider's `assertions` that refuse an
+      # exact `version`, a malformed bound, or an empty range in `list`, and
+      # a version that `published`, the provider's `out.extensions`, states
+      # outside its range.
+      requestAssertions =
+        list: published:
+        let
+          result = analyse list;
+        in
+        map (p: { assertion = false; } // p) (
+          if result.problems != [ ] then result.problems else outsideProblems result.requests published
+        );
 
       # Return the `deps.database` attrset for a consumer that needs the
       # extensions in `list`: the `config.extensions` request, and

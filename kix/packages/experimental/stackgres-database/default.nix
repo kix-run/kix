@@ -131,7 +131,7 @@ in
     );
   };
 
-  assertions = { config, ... }: postgresDatabase.helpers.requestAssertions config.extensions;
+  assertions = { config, ... }: postgresDatabase.helpers.requestAssertions config.extensions [ ];
 
   options = {
     database = lib.mkOption {

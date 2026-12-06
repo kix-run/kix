@@ -195,7 +195,7 @@ in
         ) config.templates
       );
     in
-    postgresDatabase.helpers.requestAssertions config.extensions
+    postgresDatabase.helpers.requestAssertions config.extensions [ ]
     ++ [
       {
         assertion = builtins.stringLength dbName <= 63;

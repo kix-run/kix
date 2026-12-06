@@ -852,6 +852,15 @@ in
         ];
       };
       unrequested = messages { extensionVersions.vector = "0.8.0"; };
+      outside = messages {
+        extensions = [
+          {
+            name = "vector";
+            belowVersion = "0.8";
+          }
+        ];
+        extensionVersions.vector = "0.8.0";
+      };
     in
     (
       merged.spec.extensions == [
@@ -874,6 +883,7 @@ in
       && lib.any (lib.hasInfix "extension vector is requested with ranges that no version satisfies: at least 1 and below 0.9 (app a; app b).") empty
       && lib.any (lib.hasInfix "minVersion = \"0.8.0-rc1\"") malformed
       && lib.any (lib.hasInfix "extensionVersions names vector, which neither") unrequested
+      && lib.any (lib.hasInfix "provides extension vector at version 0.8.0, and the request accepts below 0.8.") outside
       && evalFails (clusterWith {
         extensions = [
           {
@@ -890,6 +900,7 @@ in
           empty
           malformed
           unrequested
+          outside
           ;
         spec = merged.spec;
       }

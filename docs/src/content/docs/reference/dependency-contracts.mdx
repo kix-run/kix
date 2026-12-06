@@ -141,7 +141,7 @@ Where Kix checks the range depends on the provider:
 | `db-operator-database` | The PostgreSQL server | Kix does not check it |
 | `kix.mkImport` | The server's administrator | At build time, against `{ name; version; }` entries in `out.extensions` |
 
-Provider packages use `helpers.extensionRequest` as the type of their `extensions` option, `helpers.requests` to merge the requests by name, and `helpers.requestAssertions` to reject invalid requests. The StackGres bootstrap Job runs the SQL from `helpers.sqlCheck`, which compares versions in the same way as the build-time check.
+Provider packages use `helpers.extensionRequest` as the type of their `extensions` option, `helpers.requests` to merge the requests by name, and `helpers.requestAssertions` to reject invalid requests and any version they state outside a requested range. The StackGres bootstrap Job runs the SQL from `helpers.sqlCheck`, which compares versions in the same way as the build-time check.
 
 ### Importing an external PostgreSQL database
 
