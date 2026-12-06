@@ -19,6 +19,8 @@
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.10",
+    "@bunny.net/edgescript-sdk": "0.13.0",
+    "esbuild": "0.27.7",
     "sharp": "^0.34.5",
     "typescript": "^6.0.3",
     "vite": "^7.3.7"
