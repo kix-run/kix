@@ -1,0 +1,49 @@
+name: Set up Nix
+description: >-
+  Install Nix on a GitHub-hosted runner and restore the Nix store from the
+  GitHub Actions cache.
+
+# The job sets NIX_CONFIG for its own Nix calls. The installer writes
+# /etc/nix/nix.conf with the experimental features `nix-command` and
+# `flakes`, and NIX_CONFIG adds `pipe-operators` with `extra-`.
+#
+# The cache is nix-community/cache-nix-action: plain JavaScript pinned by
+# commit, on the GitHub Actions cache, with no account and no secret. It
+# keeps the store as one archive per key. A job whose key has no archive
+# restores the newest archive whose key starts with the same name.
+#
+# Only a run on main saves an archive. GitHub gives a cache
+# saved on a pull request to that pull request alone, and the repository's
+# whole cache holds 10 GB, so archives from pull requests would push out the
+# ones every pull request reads.
+
+inputs:
+  name:
+    description: >-
+      The name of the archive, such as `devshell`. Jobs that need the same
+      store paths share a name. Empty means no cache.
+    required: false
+    default: ''
+  hash:
+    description: >-
+      A hash of the files that decide what the store holds, such as
+      `hashFiles('flake.lock')`. A new hash makes a new archive.
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Install Nix
+      uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+
+    - name: Restore the Nix store
+      if: inputs.name != ''
+      uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+      with:
+        primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ inputs.name }}-${{ inputs.hash }}
+        restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-${{ inputs.name }}-
+        save: ${{ github.ref == 'refs/heads/main' }}
+        # Before saving, collect garbage until the store is at most this
+        # size, so that one archive cannot fill the repository's cache.
+        gc-max-store-size: 6G

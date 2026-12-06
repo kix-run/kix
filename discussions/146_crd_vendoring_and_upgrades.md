@@ -284,7 +284,7 @@ the package revision like any other file, so pin coherence covers it.
 - **CI.** Its own workflow, `.github/workflows/crd-check.yml`, on pull
   requests touching packages or the script. It needs only Python with
   PyYAML from the locked project environment, so it runs on a GitHub-hosted
-  runner rather than the Nix-provisioned Spindle machines.
+  runner without installing Nix.
 - **Script shape.** Driver plus shared module, data by default, `update.py`
   as a documented exception, packages in parallel (§5.3).
 

@@ -20,7 +20,7 @@ name: Package checks
 # Pull requests and the weekly run only. A push to main would repeat the
 # pull request's run.
 #
-# Same Nix setup as cli-tests.yml, on a Spindle VM whose image ships Nix.
+# Same Nix setup as cli-tests.yml.
 
 on:
   pull_request:
@@ -51,7 +51,7 @@ concurrency:
 
 jobs:
   package-checks:
-    runs-on: [self-hosted, spindle-8c-16g]
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
       NIX_CONFIG: |
@@ -63,6 +63,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+
+      - uses: ./.github/actions/setup-nix
+        with:
+          name: devshell
+          hash: ${{ hashFiles('flake.lock') }}
 
       - name: Every test cluster bundles
         run: |

@@ -27,10 +27,9 @@ run-name: Bump ${{ inputs.package }} to ${{ inputs.target }}
 #   escalate when a run with Haiku or Sonnet fails, starts the workflow
 #            again with Opus.
 #
-# The agent job runs on a throwaway Linux VM on the Mac Studio. The verify
-# job runs on an isolated Spindle VM, which has no Google identity and no
-# shared cache to reach. The publish and escalate jobs run no code from the
-# update, so they run on GitHub's hosted runners.
+# Every job runs on a fresh GitHub-hosted VM, which is thrown away after the
+# job. The agent and verify jobs restore and save no Nix cache, so nothing
+# they build reaches another run.
 
 on:
   workflow_dispatch:
@@ -99,11 +98,8 @@ env:
 
 jobs:
   agent:
-    # A fresh arm64 Linux VM on the Mac Studio for each job, cut off from the
-    # local network. Agent runs are long, and this keeps them off the cloud
-    # bill and safe from spot preemption. The verify job checks the result
-    # again on amd64.
-    runs-on: kix-linux-nix
+    # arm64, so that the verify job checks the result again on amd64.
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 150
     permissions:
       contents: read
@@ -144,6 +140,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      # No Nix cache: this job runs code that came from upstream or from an
+      # agent, and a cache it saved would be restored by other workflows.
+      - uses: ./.github/actions/setup-nix
 
       - name: Prepare the branch
         id: base
@@ -265,8 +265,8 @@ jobs:
       - name: Run the agent
         env:
           # Claude Code refuses to skip its permission prompts as root unless
-          # told it is in a sandbox, and some runners (Spindle) run jobs as
-          # root. The VM is thrown away after the job and holds no secrets.
+          # told it is in a sandbox, and some runners run jobs as root. The
+          # VM is thrown away after the job and holds no secrets.
           IS_SANDBOX: '1'
         run: |
           # Each GitHub identity token lasts about five minutes. Claude Code
@@ -368,7 +368,7 @@ jobs:
   verify:
     needs: agent
     if: needs.agent.outputs.outcome != 'invalid'
-    runs-on: [self-hosted, spindle-4c-8g-50d, access=isolated]
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
       BASE: ${{ needs.agent.outputs.base }}
@@ -385,6 +385,10 @@ jobs:
           ref: ${{ needs.agent.outputs.base }}
           fetch-depth: 0
           persist-credentials: false
+
+      # No Nix cache: this job runs code that came from upstream or from an
+      # agent, and a cache it saved would be restored by other workflows.
+      - uses: ./.github/actions/setup-nix
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

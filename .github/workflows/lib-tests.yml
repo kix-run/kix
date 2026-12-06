@@ -34,7 +34,7 @@ concurrency:
 
 jobs:
   lib-tests:
-    runs-on: [self-hosted, spindle-8c-16g]
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       NIX_CONFIG: |
@@ -44,6 +44,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/setup-nix
+        with:
+          name: lib-tests
+          hash: ${{ hashFiles('flake.lock') }}
 
       - name: kix/lib tests
         run: nix build ".#checks.x86_64-linux.kix-lib-tests" --no-link --print-build-logs
