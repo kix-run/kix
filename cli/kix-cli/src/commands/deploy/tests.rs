@@ -619,7 +619,19 @@ mod run_end_tests {
             "{text}"
         );
         assert!(
-            text.contains("    - Deployment record prod-8a1f3c20 was neither started nor marked Failed.\n    - Deployment record prod-4be1c09a remains the Active deployment record."),
+            text.contains("Kix did not apply or delete any objects in the build."),
+            "{text}"
+        );
+        assert!(
+            text.contains("did not mark deployment record prod-8a1f3c20 Deploying"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Deploying or Failed.\n    - Deployment record "),
+            "{text}"
+        );
+        assert!(
+            text.contains("    - Deployment record prod-4be1c09a remains Active."),
             "{text}"
         );
         let first =
@@ -632,10 +644,12 @@ mod run_end_tests {
             &counts,
             &closing(Previous::Active("prod-8a1f3c20".into()), Ended::NotStarted),
         );
-        assert!(!reused.contains("neither started"), "{reused}");
         assert!(
-            reused
-                .contains("Deployment record prod-8a1f3c20 remains the Active deployment record."),
+            !reused.contains("mark deployment record prod-8a1f3c20"),
+            "{reused}"
+        );
+        assert!(
+            reused.contains("    - Deployment record prod-8a1f3c20 remains Active."),
             "{reused}"
         );
 
@@ -652,21 +666,24 @@ mod run_end_tests {
             unknown.starts_with("Deploy of 'prod' stopped before applying the build."),
             "{unknown}"
         );
-        assert!(!unknown.contains("neither started"), "{unknown}");
         assert!(
-            unknown
-                .contains("Kix could not tell whether deployment record prod-8a1f3c20 was started"),
+            !unknown.contains("mark deployment record prod-8a1f3c20"),
             "{unknown}"
         );
         assert!(
-            unknown.contains(
-                "the next `kix plan prod`, `kix deploy prod`, or `kix rollback prod` warns about it"
-            ),
+            unknown.contains("Kix could not confirm whether deployment record"),
             "{unknown}"
         );
         assert!(
-            unknown
-                .contains("Deployment record prod-4be1c09a remains the Active deployment record."),
+            unknown.contains("prod-8a1f3c20 was marked Deploying."),
+            "{unknown}"
+        );
+        assert!(
+            unknown.contains("`kix rollback prod` will warn about it and show"),
+            "{unknown}"
+        );
+        assert!(
+            unknown.contains("    - Deployment record prod-4be1c09a remains Active."),
             "{unknown}"
         );
         let reused = super::observer::closing(
@@ -676,7 +693,7 @@ mod run_end_tests {
                 Ended::StartUnknown,
             ),
         );
-        assert!(!reused.contains("could not tell"), "{reused}");
+        assert!(!reused.contains("could not confirm"), "{reused}");
     }
 
     /// A reconcile of an unchanged build reuses the Active record, which a

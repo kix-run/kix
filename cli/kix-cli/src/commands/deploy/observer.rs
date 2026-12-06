@@ -768,24 +768,22 @@ fn before_build(c: &Closing<'_>, known: bool) -> String {
         // start landed.
         (Some(record), Previous::Active(previous)) if record == previous => None,
         (Some(record), _) if known => Some(format!(
-            "Deployment record {record} was neither started nor marked Failed."
+            "This run did not mark deployment record {record} Deploying or Failed."
         )),
         (Some(record), _) => Some(format!(
-            "Kix could not tell whether deployment record {record} was started, because the request to start it failed without an answer that rules it out. If it was started, it is in phase Deploying, and the next `kix plan {cluster}`, `kix deploy {cluster}`, or `kix rollback {cluster}` warns about it and shows how to clear it."
+            "Kix could not confirm whether deployment record {record} was marked Deploying. If it is in phase Deploying, the next `kix plan {cluster}`, `kix deploy {cluster}`, or `kix rollback {cluster}` will warn about it and show the `kubectl patch` command to clear it."
         )),
         (None, _) => None,
     };
     let previous = match &c.previous {
-        Previous::Active(previous) => Some(format!(
-            "Deployment record {previous} remains the Active deployment record."
-        )),
+        Previous::Active(previous) => Some(format!("Deployment record {previous} remains Active.")),
         Previous::FirstDeploy => {
             Some("The cluster has no Active deployment record yet.".to_string())
         }
         Previous::Unknown => None,
     };
     let mut out = format!(
-        "{noun} of '{cluster}' stopped before applying the build.\n\n  Cluster state:\n    - No objects in the build were applied, changed, or deleted, though Kix may have created the Activation object and some PackageInstanceRevision objects."
+        "{noun} of '{cluster}' stopped before applying the build.\n\n  Cluster state:\n    - Kix did not apply or delete any objects in the build. While preparing the deployment record, Kix may have created or updated Activation and PackageInstanceRevision objects."
     );
     for line in this_run.into_iter().chain(previous) {
         out.push_str(&format!("\n    - {line}"));
