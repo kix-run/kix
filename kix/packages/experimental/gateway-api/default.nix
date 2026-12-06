@@ -81,6 +81,9 @@ let
         inherit (upstream.metadata) annotations;
         # No holdsData: Kix treats gateway.networking.k8s.io as a built-in
         # group, decides from each object's shape, and refuses the setting.
+        # The package installs the API only. Each gateway controller is
+        # another package, which this one cannot name.
+        controller = null;
       }
       // extra
     );

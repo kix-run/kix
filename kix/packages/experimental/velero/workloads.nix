@@ -44,6 +44,10 @@ let
   # Velero reads the repository key only from this Secret, by name
   # (pkg/repository/keys). Without it, Velero creates the Secret with
   # a key compiled into every Velero binary.
+  # The server and the node agent both reconcile data uploads, downloads,
+  # and pod volume backups and restores.
+  dataMovers = [ self.deployment ] ++ lib.optional (self.nodeAgent != null) self.nodeAgent;
+
   repoSecretName = "velero-repo-credentials";
   repoPassword =
     let
@@ -312,10 +316,12 @@ in
     dataDownloads = scope.mkCRD {
       spec = crdFile "datadownloads.velero.io.json";
       holdsData = false;
+      controller = dataMovers;
     };
     dataUploads = scope.mkCRD {
       spec = crdFile "datauploads.velero.io.json";
       holdsData = false;
+      controller = dataMovers;
     };
     deleteBackupRequests = scope.mkCRD {
       spec = crdFile "deletebackuprequests.velero.io.json";
@@ -332,10 +338,12 @@ in
     podVolumeBackups = scope.mkCRD {
       spec = crdFile "podvolumebackups.velero.io.json";
       holdsData = false;
+      controller = dataMovers;
     };
     podVolumeRestores = scope.mkCRD {
       spec = crdFile "podvolumerestores.velero.io.json";
       holdsData = false;
+      controller = dataMovers;
     };
     restores = scope.mkCRD {
       spec = crdFile "restores.velero.io.json";
@@ -359,6 +367,7 @@ in
     volumeSnapshotLocations = scope.mkCRD {
       spec = crdFile "volumesnapshotlocations.velero.io.json";
       holdsData = false;
+      controller = self.deployment;
       usesAtLeast = _: { };
     };
   };

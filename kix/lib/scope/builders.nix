@@ -1118,9 +1118,11 @@ in
           crRequires = k8s.validateCrRequires scopeObj.fail declaredBy "${group}/${crKind}" (
             attrs.crRequires or [ ]
           );
-          controllers = k8s.validateController scopeObj.fail declaredBy "${group}/${crKind}" (
-            attrs.controller or null
-          );
+          controllers =
+            if attrs ? controller then
+              k8s.validateController scopeObj.fail declaredBy "${group}/${crKind}" attrs.controller
+            else
+              k8s.missingController scopeObj.fail declaredBy "${group}/${crKind}";
 
           holdsData = k8s.validateHoldsData {
             inherit (scopeObj) fail;

@@ -528,6 +528,7 @@ rec {
           );
         inherit instanceName namespaceName failHere;
         site = "mkImport crds";
+        requireController = false;
       };
 
       crdEntries =

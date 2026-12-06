@@ -215,10 +215,12 @@ let
           # The installations keep their tables on their volumes. Templates
           # and the operator configuration are settings.
           holdsData = def.operand;
+          # It reconciles the installations and reads the templates and its
+          # configuration.
+          controller = self.operatorDeployment;
         }
         // lib.optionalAttrs def.operand {
           readiness = operandReadiness;
-          controller = self.operatorDeployment;
           usesAtLeast = usesAtLeastFor;
         }
         // lib.optionalAttrs (!def.operand) { usesAtLeast = _: { }; }

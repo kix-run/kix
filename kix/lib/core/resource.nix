@@ -1211,8 +1211,19 @@ rec {
     else
       fail {
         message = "${declaredBy}: controller for ${groupKind} must be a workload or list of workloads (got ${describe (builtins.head wrong)}).";
-        fix = "Set controller to the Deployment, StatefulSet, or DaemonSet that reconciles ${groupKind} objects (such as self.operator), an import marker for an external workload, or a list of them. Omit controller or set it to null when nothing in the cluster reconciles this kind.";
+        fix = "Set controller to the Deployment, StatefulSet, or DaemonSet that reconciles ${groupKind} objects (such as self.operator), an import marker for an external workload, or a list of them. Set it to null when nothing in the cluster reconciles this kind.";
       };
+
+  # Stop the build for a `scope.mkCRD` or `scope.mkCRDRef` that does not set
+  # `controller`. A missing answer and `null` mean different things: `null`
+  # says that nothing in the cluster reconciles the kind.
+  missingController =
+    fail: declaredBy: groupKind:
+    fail {
+      id = "K2788";
+      message = "${declaredBy} does not set controller for ${groupKind}, so Kix rejected this CRD declaration. Kix creates each custom resource after the workload that reconciles it, and deletes the resource before that workload, so the workload can still remove the resource's finalizers.";
+      fix = "Set controller to the Deployment, StatefulSet, or DaemonSet that reconciles ${groupKind} objects (such as controller = self.operator;), an import marker for a workload outside Kix, or a list of them. Set controller = null; when nothing in the cluster reconciles this kind.";
+    };
 
   mkCRDBuilders =
     {
@@ -1416,6 +1427,10 @@ rec {
       site ? "scope.mkCRDRef",
       # The caller's `fail`, which puts the instance on the error record.
       failHere ? fail,
+      # Whether the declaration must set `controller`. `kix.mkImport` `crds`
+      # entries need not, because the import stands for the external system
+      # that installs and reconciles them.
+      requireController ? true,
     }:
     args@{
       group,
@@ -1507,7 +1522,11 @@ rec {
           [ installedBy ];
 
       _validatedCrRequires = validateCrRequires failHere declaration "${group}/${kind}" crRequires;
-      _validatedControllers = validateController failHere declaration "${group}/${kind}" controller;
+      _validatedControllers =
+        if requireController && !(args ? controller) then
+          missingController failHere declaration "${group}/${kind}"
+        else
+          validateController failHere declaration "${group}/${kind}" controller;
       _validatedArguments = refuseUnknownCrdArguments {
         inherit site args;
         declares = "${group}/${kind}";
