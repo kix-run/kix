@@ -300,6 +300,10 @@ rec {
       # apply hits a field-ownership conflict limited to these paths, deploy
       # retries without them.
       ownership ? { },
+      # "keep" to leave the object on the cluster when it leaves the build,
+      # for an object that outlives the package, such as configuration
+      # another tool merges into a component the cluster cannot run without.
+      whenRemoved ? null,
     }@args:
     let
       # A spec the caller passes is rendered even when empty, because some
@@ -324,7 +328,12 @@ rec {
             };
       cede = ownership.cede or [ ];
       _ownershipCheck =
-        if builtins.attrNames ownership != (if ownership == { } then [ ] else [ "cede" ]) then
+        if whenRemoved != null && whenRemoved != "keep" then
+          fail {
+            message = "${kind} '${name}' sets `whenRemoved` to ${builtins.toJSON whenRemoved}; `whenRemoved` must be `\"keep\"` or `null`. Kix rejected this resource.";
+            fix = "Set `whenRemoved = \"keep\";` to keep this resource on the cluster if it is removed from the build, or remove `whenRemoved` so `kix deploy --prune` and `kix gc` can delete it.";
+          }
+        else if builtins.attrNames ownership != (if ownership == { } then [ ] else [ "cede" ]) then
           fail "k8s-resource '${kind}/${name}': ownership takes only `cede`, got ${builtins.toJSON (builtins.attrNames ownership)}"
         else if !(builtins.isList cede) || !(builtins.all builtins.isString cede) then
           fail "k8s-resource '${kind}/${name}': ownership.cede must be a list of field paths, e.g. [ \"spec.versions\" ]"
@@ -559,6 +568,9 @@ rec {
         }
         // lib.optionalAttrs (fixedFields != null) {
           ${kixKeys.fixedFields} = builtins.toJSON fixedFields;
+        }
+        // lib.optionalAttrs (whenRemoved != null) {
+          ${kixKeys.whenRemoved} = whenRemoved;
         }
         // lib.optionalAttrs (depEntries != [ ]) {
           ${kixKeys.dependsOn} = builtins.concatStringsSep "," depEntries;

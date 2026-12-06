@@ -1562,6 +1562,11 @@
           "type": "string"
         },
         {
+          "const": "kept_declared",
+          "description": "Its package set `whenRemoved = \"keep\"` on it: never deleted\nautomatically.",
+          "type": "string"
+        },
+        {
           "const": "kept_shared",
           "description": "Another Kix cluster's current build contains it.",
           "type": "string"

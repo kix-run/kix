@@ -219,7 +219,7 @@ pub fn deployed_objects(manifests: Vec<Value>) -> Baseline {
 
 /// Return the orphans that a deploy with `prune` deletes.
 pub fn deletes_of(prune: PrunePolicy, orphans: &[ResourceId]) -> Vec<ResourceId> {
-    super::planner::deletes_of(prune, orphans)
+    super::planner::deletes_of(prune, orphans, &Default::default())
 }
 
 /// Return true when setting the field at `path` to `value` is equivalent to

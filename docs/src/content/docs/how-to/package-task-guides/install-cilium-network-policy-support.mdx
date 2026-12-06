@@ -132,9 +132,12 @@ Kix then owns `kube-system/rke2-cilium`, which has two consequences:
 - RKE2 also applies any `rke2-cilium` HelmChartConfig in the server's
   manifests directory (`/var/lib/rancher/rke2/server/manifests`). Remove that
   file, or RKE2 and Kix write the same object.
-- Removing the instance makes the next `kix deploy --prune` delete the
-  HelmChartConfig, and helm-controller then reinstalls RKE2's Cilium with its
-  chart defaults.
+- Removing the `cilium` instance leaves `kube-system/rke2-cilium` on the
+  cluster because the package sets `whenRemoved = "keep"` on it. Deleting that
+  `HelmChartConfig` would make `helm-controller` reinstall RKE2's Cilium with
+  its chart defaults. `kix plan`, `kix deploy --prune`, and `kix gc` report it
+  as kept without deleting it. Delete it with `kubectl` only when you want to
+  restore RKE2's chart defaults.
 
 ### Keep Cilium running if a Helm upgrade fails
 

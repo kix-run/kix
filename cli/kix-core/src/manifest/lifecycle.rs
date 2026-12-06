@@ -28,6 +28,7 @@
 
 use crate::manifest::keys;
 use crate::manifest::kinds::{self, GroupKind};
+use crate::manifest::types::ResourceId;
 use serde_json::Value;
 
 /// The kind of the deploy record.
@@ -187,6 +188,78 @@ pub fn never_pruned(kind: GroupKind<'_>) -> bool {
     matches!(kind, kinds::NAMESPACE | kinds::CUSTOM_RESOURCE_DEFINITION)
 }
 
+/// Why prune leaves an orphan on the cluster under every prune policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NeverPruned {
+    /// Kix never deletes its kind ([`never_pruned`]).
+    Kind,
+    /// Its package set `whenRemoved = "keep"` on it.
+    Declared,
+}
+
+/// The objects whose package set `whenRemoved = "keep"` on them, by group,
+/// kind, namespace, and name.
+///
+/// A build's manifests carry the choice in [`keys::WHEN_REMOVED`], and a
+/// revision records it for each object, so a deploy, a plan, and `kix gc`
+/// read it from whichever they hold.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KeptWhenRemoved(std::collections::BTreeSet<ResourceId>);
+
+impl KeptWhenRemoved {
+    /// Return the objects of `manifests` that carry [`keys::WHEN_REMOVED`].
+    pub fn of_manifests<'a>(manifests: impl IntoIterator<Item = &'a Value>) -> KeptWhenRemoved {
+        KeptWhenRemoved(
+            manifests
+                .into_iter()
+                .filter(|m| keeps(m))
+                .map(ResourceId::from_value)
+                .collect(),
+        )
+    }
+
+    /// Add `rid` to the set.
+    pub fn insert(&mut self, rid: ResourceId) {
+        self.0.insert(rid);
+    }
+
+    /// Add every object of `other` to the set.
+    pub fn extend(&mut self, other: &KeptWhenRemoved) {
+        self.0.extend(other.0.iter().cloned());
+    }
+
+    /// Return whether `rid`'s package set `whenRemoved = "keep"` on it.
+    pub fn contains(&self, rid: &ResourceId) -> bool {
+        self.0.contains(rid)
+    }
+
+    /// Return why prune never deletes the orphan `rid`, or `None` when a
+    /// prune may delete it.
+    pub fn never_pruned(&self, rid: &ResourceId) -> Option<NeverPruned> {
+        if never_pruned(rid.group_kind()) {
+            Some(NeverPruned::Kind)
+        } else if self.0.contains(rid) {
+            Some(NeverPruned::Declared)
+        } else {
+            None
+        }
+    }
+
+    /// Split `rids` into `(delete, kept)`, keeping each list's order. `kept`
+    /// holds the objects [`KeptWhenRemoved::never_pruned`] names.
+    pub fn split_kept(&self, rids: Vec<ResourceId>) -> (Vec<ResourceId>, Vec<ResourceId>) {
+        let (kept, delete) = rids
+            .into_iter()
+            .partition(|rid| self.never_pruned(rid).is_some());
+        (delete, kept)
+    }
+}
+
+/// Return whether `manifest` carries `kix.run/when-removed: keep`.
+pub fn keeps(manifest: &Value) -> bool {
+    keys::get(manifest, keys::WHEN_REMOVED) == Some(keys::WHEN_REMOVED_KEEP)
+}
+
 /// Return whether `manifest` is the CustomResourceDefinition of Activation or
 /// PackageInstance.
 ///
@@ -270,6 +343,40 @@ mod never_pruned_tests {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Only `kix.run/when-removed: keep` marks an object kept when removed,
+    /// and a never-pruned kind answers before the declaration.
+    #[test]
+    fn kept_when_removed_reads_the_annotation() {
+        let object = |name: &str, value: Option<&str>| {
+            let mut v = json!({
+                "apiVersion": "v1",
+                "kind": "ConfigMap",
+                "metadata": { "name": name, "namespace": "app" },
+            });
+            if let Some(value) = value {
+                v["metadata"]["annotations"] = json!({ keys::WHEN_REMOVED: value });
+            }
+            v
+        };
+        let manifests = [
+            object("kept", Some(keys::WHEN_REMOVED_KEEP)),
+            object("other", Some("delete")),
+            object("plain", None),
+        ];
+        let keep = KeptWhenRemoved::of_manifests(&manifests);
+        let rid = |name: &str| ResourceId::new("", "ConfigMap", "app", name);
+        assert_eq!(keep.never_pruned(&rid("kept")), Some(NeverPruned::Declared));
+        assert_eq!(keep.never_pruned(&rid("other")), None);
+        assert_eq!(keep.never_pruned(&rid("plain")), None);
+        let ns = ResourceId::new(
+            "",
+            "Namespace",
+            crate::manifest::types::CLUSTER_SCOPED,
+            "app",
+        );
+        assert_eq!(keep.never_pruned(&ns), Some(NeverPruned::Kind));
+    }
 
     fn m(kind: &str, mode: Option<&str>) -> Value {
         let api_version = match kind {

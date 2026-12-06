@@ -53,7 +53,7 @@ pub use map::{FORMAT as MAP_FORMAT, RevisionMap, UnreadableMap};
 pub use spec::{
     AppliedKey, FORMAT, ImportedObject, InstanceName, MAX_BYTES, MarkerManifest, Need, REBUILT,
     ReadError, Revision, RevisionImport, RevisionObject, RevisionSet, RevisionSpec, Slot, TooLarge,
-    name_of,
+    WhenRemoved, kept_when_removed, name_of,
 };
 pub use store::{Created, Listed, RevisionError, Revisions};
 

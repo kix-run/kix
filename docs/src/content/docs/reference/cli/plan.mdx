@@ -318,6 +318,7 @@ plan reports it as an ownership conflict naming the manager. With
 | `kept_warn_only` | Kept by a deploy without `--prune`, and recorded on the new Activation for a later `--prune` or `kix gc`. |
 | `kept_skipped` | Kept by `--skip-orphan-check`. |
 | `kept_never_pruned` | A Namespace or CustomResourceDefinition, which Kix never deletes automatically. |
+| `kept_declared` | Deployed with [`whenRemoved = "keep"`](/docs/reference/resources-and-out/#whenremoved), so Kix never deletes it automatically; `detail` explains how to delete it with `kubectl`. |
 | `kept_shared` | Another Kix cluster's current build contains it. |
 | `kept_changed` | The object was modified between Kix reading it and the dry-run delete on all 5 attempts; the next prune checks it again. |
 
@@ -492,8 +493,10 @@ section is not checked.
 
 In the `Plan` document, `made_by` is `live_read`, `flags` is `null`,
 `conflicts` and `admission` are `not_checked` with reason `read_only`, and
-`not_checked` is empty. `prune` lists each orphan as `kept_warn_only`, or
-`kept_never_pruned` for a Namespace or CustomResourceDefinition. Because
+`not_checked` is empty. `prune` lists each orphan as `kept_warn_only`,
+`kept_never_pruned` for a Namespace or CustomResourceDefinition, or
+`kept_declared` for an object deployed with
+[`whenRemoved = "keep"`](/docs/reference/resources-and-out/#whenremoved). Because
 previewing deletions requires dry-run `delete` requests, `kix plan --read-only`
 does not accept `--prune`. Checking what `kix deploy --prune` would leave on
 the cluster needs only `get` and `list`, so a removed

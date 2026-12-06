@@ -126,8 +126,10 @@ Set `KIX_TUI_HEIGHT` to a number of rows to cap the live view of
    build, as long as the account can list their kind. With `--offline`,
    planning does not read the cluster, so the deploy catches a deleting object
    only if that resource changed in the build or you pass `--reconcile`.
-6. Prunes orphans when asked. Namespaces and CustomResourceDefinitions are
-   reported as kept and never deleted, with or without `--prune`. In
+6. Prunes orphans when asked. Namespaces, CustomResourceDefinitions, and
+   objects deployed with
+   [`whenRemoved = "keep"`](/docs/reference/resources-and-out/#whenremoved)
+   are reported as kept and never deleted, with or without `--prune`. In
    `--log-format json`, the `prune_start` event lists them under `kept`,
    apart from the `resources` that prune may delete. The `deletes_data`
    field lists the entries in `resources` whose deletion deletes or may

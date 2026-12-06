@@ -95,7 +95,9 @@ use crate::cluster::tenancy::{Problem, Tenancy};
 use crate::manifest::fixed::Stored;
 use crate::manifest::hash;
 use crate::manifest::keys;
-use crate::manifest::lifecycle::{self, PHASE_DEGRADED, PHASE_FAILED, PHASE_PARTIAL};
+use crate::manifest::lifecycle::{
+    self, KeptWhenRemoved, PHASE_DEGRADED, PHASE_FAILED, PHASE_PARTIAL,
+};
 use crate::manifest::types::{ResourceId, to_manifest_value};
 
 /// Why a decision writes an object, or why it leaves it alone.
@@ -218,6 +220,8 @@ struct Named {
     applied: Option<String>,
     /// The hashes of the object's fixed fields that the revision holds.
     fixed: Option<Stored>,
+    /// Whether the revision records `whenRemoved = "keep"` for the object.
+    keep: bool,
 }
 
 /// What the records and revisions of one Kix cluster say about its objects.
@@ -329,6 +333,7 @@ impl Ledger {
                         needs: object.needs.clone(),
                         applied: revision.applied.get(&object.hash).cloned(),
                         fixed: revision.fixed.get(&object.hash).cloned(),
+                        keep: object.when_removed.is_some(),
                     });
             }
         }
@@ -483,6 +488,12 @@ impl Ledger {
             .iter()
             .map(|(rid, named)| (rid.clone(), named.iter().map(|n| n.hash.clone()).collect()))
             .collect();
+        let mut keep = KeptWhenRemoved::of_manifests(&manifests);
+        for (rid, named) in &self.named {
+            if named.iter().any(|n| n.keep) {
+                keep.insert(rid.clone());
+            }
+        }
         let instances = crate::cluster::edges::instances_of(
             self.revisions
                 .iter()
@@ -492,6 +503,7 @@ impl Ledger {
             edges: self.edges(&manifests),
             manifests,
             hashes,
+            keep,
             instances,
         }
     }
