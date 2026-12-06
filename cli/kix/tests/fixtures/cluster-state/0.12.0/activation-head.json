@@ -1,0 +1,51 @@
+[
+  {
+    "apiVersion": "kix.run/v1alpha1",
+    "kind": "ActivationHead",
+    "metadata": {
+      "creationTimestamp": "2026-12-06T16:41:14Z",
+      "generation": 10,
+      "labels": {
+        "kix.run/cluster": "lab"
+      },
+      "managedFields": [
+        {
+          "apiVersion": "kix.run/v1alpha1",
+          "fieldsType": "FieldsV1",
+          "fieldsV1": {
+            "f:metadata": {
+              "f:labels": {
+                ".": {},
+                "f:kix.run/cluster": {}
+              }
+            },
+            "f:status": {
+              ".": {},
+              "f:current": {},
+              "f:generation": {},
+              "f:writer": {
+                ".": {},
+                "f:program": {},
+                "f:version": {}
+              }
+            }
+          },
+          "manager": "kix",
+          "operation": "Update",
+          "time": "2026-12-06T16:42:00Z"
+        }
+      ],
+      "name": "lab",
+      "resourceVersion": "759",
+      "uid": "c1b2018b-61d4-4a39-a743-195be6482c71"
+    },
+    "status": {
+      "current": "lab-xcyibahdd6b0",
+      "generation": 2,
+      "writer": {
+        "program": "cli",
+        "version": "0.12.0"
+      }
+    }
+  }
+]

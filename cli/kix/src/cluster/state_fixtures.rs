@@ -168,6 +168,9 @@ fn revision_spec_view(r: &Revision) -> Value {
             if let Some(instance) = &o.instance {
                 view["instance"] = json!(format!("{}/{}", instance.namespace, instance.name));
             }
+            if let Some(when_removed) = &o.when_removed {
+                view["whenRemoved"] = json!(when_removed);
+            }
             view
         }).collect::<Vec<_>>(),
         "imports": r.spec.imports.iter().map(|i| {

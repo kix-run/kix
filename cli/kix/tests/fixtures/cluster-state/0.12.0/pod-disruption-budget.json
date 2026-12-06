@@ -1,0 +1,98 @@
+{
+    "apiVersion": "policy/v1",
+    "kind": "PodDisruptionBudget",
+    "metadata": {
+        "annotations": {
+            "kix.run/derived-by": "availability"
+        },
+        "creationTimestamp": "2026-12-06T16:41:16Z",
+        "generation": 1,
+        "labels": {
+            "app.kubernetes.io/instance": "web",
+            "app.kubernetes.io/managed-by": "kix"
+        },
+        "managedFields": [
+            {
+                "apiVersion": "policy/v1",
+                "fieldsType": "FieldsV1",
+                "fieldsV1": {
+                    "f:metadata": {
+                        "f:annotations": {
+                            "f:kix.run/derived-by": {}
+                        },
+                        "f:labels": {
+                            "f:app.kubernetes.io/instance": {},
+                            "f:app.kubernetes.io/managed-by": {}
+                        }
+                    },
+                    "f:spec": {
+                        "f:maxUnavailable": {},
+                        "f:selector": {}
+                    }
+                },
+                "manager": "kix/lab",
+                "operation": "Apply",
+                "time": "2026-12-06T16:41:16Z"
+            },
+            {
+                "apiVersion": "policy/v1",
+                "fieldsType": "FieldsV1",
+                "fieldsV1": {
+                    "f:status": {
+                        "f:conditions": {
+                            ".": {},
+                            "k:{\"type\":\"DisruptionAllowed\"}": {
+                                ".": {},
+                                "f:lastTransitionTime": {},
+                                "f:message": {},
+                                "f:observedGeneration": {},
+                                "f:reason": {},
+                                "f:status": {},
+                                "f:type": {}
+                            }
+                        },
+                        "f:currentHealthy": {},
+                        "f:desiredHealthy": {},
+                        "f:disruptionsAllowed": {},
+                        "f:expectedPods": {},
+                        "f:observedGeneration": {}
+                    }
+                },
+                "manager": "kube-controller-manager",
+                "operation": "Update",
+                "subresource": "status",
+                "time": "2026-12-06T16:41:48Z"
+            }
+        ],
+        "name": "web",
+        "namespace": "lab",
+        "resourceVersion": "696",
+        "uid": "4df784bf-f2fa-4706-823f-4ce5aebc72b5"
+    },
+    "spec": {
+        "maxUnavailable": 1,
+        "selector": {
+            "matchLabels": {
+                "app.kubernetes.io/instance": "web",
+                "app.kubernetes.io/name": "web"
+            }
+        }
+    },
+    "status": {
+        "conditions": [
+            {
+                "lastTransitionTime": "2026-12-06T16:41:48Z",
+                "message": "",
+                "observedGeneration": 1,
+                "reason": "SufficientPods",
+                "status": "True",
+                "type": "DisruptionAllowed"
+            }
+        ],
+        "currentHealthy": 2,
+        "desiredHealthy": 1,
+        "disruptionsAllowed": 1,
+        "expectedPods": 2,
+        "observedGeneration": 1
+    }
+}
