@@ -356,7 +356,7 @@ pins.
   attribute-set input, another repository, or a second url of the same
   repository still on the old tag), and names
   `KIX_SELECTED_BY` when the running Kix is not the one the lock pins.
-- **Library check** (`check_library` in `kix-core/src/eval/nix.rs`): once per run,
+- **Library check** (`check_library` in `kix-core/src/eval/nix.rs`): once per project in a run,
   it reads the project's version from `flake.lock` (before Nix evaluates,
   since evaluation writes a new lock when `flake.nix` changed), then one
   `nix eval --apply` of `legacyPackages.<system>` reads

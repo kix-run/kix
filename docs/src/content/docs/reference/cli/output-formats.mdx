@@ -28,7 +28,7 @@ The first format listed is the default.
 | `check` | `text`, `json`, `yaml`, `sarif` (SARIF 2.1.0, for code scanning) |
 | `graph` | `tree`, `dot` (Graphviz), `json`, `yaml` |
 | `diff`, `plan --read-only` | `text`, `json`, `yaml` (the `Plan` document), `markdown` (for pull request comments) |
-| `plan`, `deploy --dry-run` | `text`, `markdown`. A plan kept as data is a [plan file](/docs/reference/cli/plan/#plan-file) (`--out`). |
+| `plan`, `deploy --dry-run` | `text`, `markdown`. For JSON or YAML, save a [plan file](/docs/reference/cli/plan/#plan-file) with `kix plan --out FILE` and run [`kix inspect FILE --plan`](/docs/reference/cli/inspect/) (add `-o yaml` for YAML). |
 | `deploy --plan FILE --dry-run` | `text`, `json`, `yaml` (the comparison with the saved plan) |
 | `list clusters`, `list packages`, `list resources`, `list images` | `text`, `json`, `yaml` |
 | `status` | `text`, `json`, `yaml` |
