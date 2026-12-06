@@ -15,9 +15,9 @@ name: CLI tests
 # for the eval cache and the build sandbox has none. So this runs them from
 # the flake's devShell instead, which carries the Rust toolchain.
 #
-# Spindle (runners.example.com) brokers this onto an ephemeral GCE VM whose
-# image ships Nix; see .github/workflows/spindle-smoke.yml for the runner
-# and the `runs-on` label grammar.
+# Every job runs on GitHub's hosted runners. The jobs that need Nix install
+# it with .github/actions/setup-nix, which also restores the Nix store from
+# the GitHub Actions cache.
 
 on:
   pull_request:
@@ -72,15 +72,10 @@ concurrency:
 
 jobs:
   test:
-    runs-on: [self-hosted, spindle-8c-16g]
-    # A normal run takes under 10 minutes. Without a limit, a hung runner
-    # holds a release until someone notices.
-    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    # Without a limit, a hung runner holds a release until someone notices.
+    timeout-minutes: 60
     env:
-      # The image ships Nix, so there is no installer step to carry this
-      # into /etc/nix/nix.conf. `extra-` matters: the bare
-      # `experimental-features` REPLACES what the image enabled, which
-      # breaks `configurable-impure-env`. Same form as pages.yml.
       NIX_CONFIG: |
         extra-experimental-features = nix-command flakes pipe-operators
         accept-flake-config = true
@@ -92,6 +87,14 @@ jobs:
           # Nix's git fetcher needs the full history to resolve refs
           # cleanly; the default shallow clone breaks it.
           fetch-depth: 0
+
+      # cargo's debug builds of the workspace need more than the 14 GB the
+      # runner has free.
+      - uses: ./.github/actions/setup-nix
+        with:
+          key: cli-tests-${{ hashFiles('flake.lock') }}
+          prefix: cli-tests-
+          free-disk: true
 
       # `cargo-fmt` and `cargo-clippy`, not `cargo fmt` and `cargo clippy`.
       # Cargo looks a subcommand up next to its own binary and in
@@ -306,24 +309,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Spindle's image ships Nix.
           - system: x86_64-linux
-            runner: [self-hosted, spindle-8c-16g]
-          # A Linux VM on the Mac Studio, with Nix installed.
+            runner: ubuntu-latest
           - system: aarch64-linux
-            runner: kix-linux-nix
-          # The Mac Studio's self-hosted runner: a fresh macOS VM for each
-          # job, with Nix installed.
+            runner: ubuntu-24.04-arm
+          # macos-latest is arm64.
           - system: aarch64-darwin
-            runner: kix-macos-nix
+            runner: macos-latest
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     # macOS tar would otherwise store extended attributes as ._ files, which
     # the Linux release job would unpack into the archive.
     env:
       COPYFILE_DISABLE: '1'
-      # For the Nix that the Spindle and Mac Studio images ship. `extra-`
-      # keeps what the image enabled.
       NIX_CONFIG: |
         extra-experimental-features = nix-command flakes pipe-operators
         access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}
@@ -333,11 +331,11 @@ jobs:
         with:
           fetch-depth: 0
 
-      # The Mac image ships a damaged ~/.cache/nix (its fetcher cache
-      # database is malformed). Nix rebuilds the cache when it is missing.
-      - name: Clear the Mac image's Nix cache
-        if: runner.os == 'macOS'
-        run: rm -rf ~/.cache/nix
+      - uses: ./.github/actions/setup-nix
+        with:
+          key: runtime-${{ hashFiles('flake.lock', 'cli/runtime/**') }}
+          prefix: runtime-
+          free-disk: true
 
       # assemble.py prints each program it ships. On macOS it also relocates
       # the nix build's libraries and fails on any library that runtime.nix
@@ -345,7 +343,7 @@ jobs:
       - name: Build the runtime
         run: |
           spec=$(nix build ".#packages.${{ matrix.system }}.kix-runtime-spec" --no-link --print-out-paths)
-          # Spindle's image has no python3 of its own.
+          # The python3 that flake.lock pins, the same on every platform.
           py() { nix shell --inputs-from . nixpkgs#python3 --command python3 "$@"; }
           py cli/runtime/assemble.py "$spec" runtime/libexec/kix
           tar -cf "runtime-${{ matrix.system }}.tar" -C runtime libexec
@@ -401,11 +399,10 @@ jobs:
   build:
     needs: [version]
     if: needs.version.outputs.build == 'true'
-    # A Linux VM on the Mac Studio (arm64 Ubuntu), not Spindle. The binaries
-    # are static musl, and nixpkgs has no musl standard library for its
-    # rustc in the binary cache, while rustup's toolchains do not run on
-    # Spindle's NixOS image.
-    runs-on: kix-linux-nonix
+    # The binaries are static musl, built with rustup's toolchain rather
+    # than Nix, because nixpkgs has no musl standard library for its rustc
+    # in the binary cache.
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
       TARGETS: x86_64-unknown-linux-musl aarch64-unknown-linux-musl
@@ -462,7 +459,7 @@ jobs:
   release:
     needs: [test, version, runtime, build]
     if: needs.version.outputs.build == 'true'
-    runs-on: kix-linux-nonix
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -568,22 +565,20 @@ jobs:
   # cluster without Helm and of one with Helm, which fetches nixpkgs and
   # renders a chart. On Linux a plain Ubuntu container holds no /nix. On
   # macOS sandbox-exec denies every access to /nix
-  # (cli/runtime/without-nix.sh).
+  # (cli/runtime/without-nix.sh). GitHub's hosted images have no Nix, and
+  # this job installs none.
   without-nix:
     needs: [version, release]
     if: needs.version.outputs.build == 'true'
     strategy:
       matrix:
         include:
-          # Spindle's image has Nix. without-nix.sh runs Kix in a plain
-          # Ubuntu container, which has no /nix, and checks that.
           - system: x86_64-linux
-            runner: [self-hosted, spindle-4c-8g]
-          # Linux and macOS VMs on the Mac Studio, with no Nix in the image.
+            runner: ubuntu-latest
           - system: aarch64-linux
-            runner: kix-linux-nonix
+            runner: ubuntu-24.04-arm
           - system: aarch64-darwin
-            runner: kix-macos-nonix
+            runner: macos-latest
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
@@ -631,13 +626,10 @@ jobs:
     strategy:
       matrix:
         include:
-          # Linux and macOS VMs on the Mac Studio, with Nix in the image. The
-          # Linux image's daemon already does not trust the runner user.
-          # Spindle runs jobs as root, whom Nix always trusts.
           - system: aarch64-linux
-            runner: kix-linux-nix
+            runner: ubuntu-24.04-arm
           - system: aarch64-darwin
-            runner: kix-macos-nix
+            runner: macos-latest
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
@@ -650,21 +642,22 @@ jobs:
         with:
           fetch-depth: 0
 
-      # The Mac image ships a damaged ~/.cache/nix (its fetcher cache
-      # database is malformed). Nix rebuilds the cache when it is missing.
-      - name: Clear the Mac image's Nix cache
-        if: runner.os == 'macOS'
-        run: rm -rf ~/.cache/nix
+      # No cache: the job runs only for a release or a manual run, and the
+      # cache's save step would run as the untrusted user.
+      - uses: ./.github/actions/setup-nix
 
-      # The Mac image comes with Nix. If its daemon trusts the runner user,
-      # limit trust to root, so the check runs untrusted here too.
+      # The installer makes the runner user a trusted user of the daemon.
+      # A later `trusted-users` line replaces the earlier one, so the check
+      # runs as an untrusted user, like most users on a machine with Nix.
       - name: Make the runner user untrusted
-        if: runner.os == 'macOS'
         run: |
           trusted() { nix store info --json | jq -r .trusted; }
           if [ "$(trusted)" != false ]; then
             echo 'trusted-users = root' | sudo tee -a /etc/nix/nix.conf
-            sudo launchctl kickstart -k system/org.nixos.nix-daemon
+            case $RUNNER_OS in
+              Linux) sudo systemctl restart nix-daemon.service ;;
+              macOS) sudo launchctl kickstart -k system/org.nixos.nix-daemon ;;
+            esac
             sleep 3
           fi
           test "$(trusted)" = false
@@ -782,8 +775,6 @@ jobs:
   publish:
     needs: [version, release, without-nix, nix-builder]
     if: needs.version.outputs.release == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
-    # GitHub-hosted, because it needs the gh CLI, which no self-hosted image
-    # has. It runs once per release, for under a minute.
     runs-on: ubuntu-latest
     # Write, to push the release tag to this repository and to start the
     # docs deploy.

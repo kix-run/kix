@@ -15,8 +15,7 @@ name: Lint
 # Ruff checks and formats every tracked Python file.
 #
 # The tools come from this flake's locked nixpkgs (`--inputs-from .`), the
-# same versions the hooks and the devenv shell use. Spindle runs the job on a
-# VM whose image ships Nix; see .github/workflows/spindle-smoke.yml.
+# same versions the hooks and the devenv shell use.
 
 on:
   pull_request:

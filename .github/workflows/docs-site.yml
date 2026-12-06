@@ -15,7 +15,7 @@ name: Docs site
 # Dependabot. Like pages.yml, it builds against kix-examples' default
 # branch.
 #
-# Same Nix setup as pages.yml, on a Spindle VM whose image ships Nix.
+# Same Nix and Node setup as pages.yml.
 
 on:
   pull_request:
@@ -36,7 +36,7 @@ concurrency:
 
 jobs:
   docs-site:
-    runs-on: [self-hosted, spindle-8c-16g]
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       NIX_CONFIG: |
@@ -56,6 +56,16 @@ jobs:
           repository: kix-run/kix-examples
           path: kix-examples
           fetch-depth: 0
+
+      - uses: ./kix/.github/actions/setup-nix
+        with:
+          key: docs-site-${{ hashFiles('kix/flake.lock', 'kix/docs/flake.lock') }}
+          prefix: docs-site-
+          free-disk: true
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
 
       - name: Build and check website
         if: >-

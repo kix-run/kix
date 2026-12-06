@@ -137,12 +137,12 @@ start at once:
 2. The `runtime` matrix job builds `.#kix-runtime-spec` for `x86_64-linux`,
    `aarch64-linux`, and `aarch64-darwin`, and runs
    `cli/runtime/assemble.py`. The `aarch64-darwin` entry also builds the
-   macOS `kix` binary natively on the Mac Studio runner `kix-macos-nix`.
+   macOS `kix` binary natively on the `macos-latest` runner.
 3. The `build` job builds the `x86_64-linux` and `aarch64-linux` `kix`
    binaries with `cargo zigbuild` targeting `musl`.
 
 Every binary is built through `cargo auditable`, so it carries its crate
-list. None of these jobs needs another, so the Mac Studio builds while the
+list. None of these jobs needs another, so the macOS runner builds while the
 tests run. Then:
 
 4. The `release` job waits for all three and packages each self-contained
@@ -221,12 +221,13 @@ and its programs run. The `build` binaries take about ten minutes to
 build, so such a pull request runs `without-nix` and `nix-builder` only
 through a manual run.
 
-Almost every job runs on self-hosted runners. The x86_64 Linux jobs run on
-Spindle. The arm64 Linux and macOS jobs run in VMs on the Mac Studio:
-`kix-linux-nix` and `kix-macos-nix` have Nix, and `kix-linux-nonix` and
-`kix-macos-nonix` do not. `build` and `release` run on `kix-linux-nonix`.
-`version` and `publish` run on GitHub-hosted runners: `version` needs only
-python3, and `publish` needs the `gh` CLI.
+Every job runs on a standard GitHub-hosted runner: `ubuntu-latest` for
+x86_64 Linux, `ubuntu-24.04-arm` for arm64 Linux, and `macos-latest` for
+arm64 macOS. None of these images has Nix. A job that needs Nix installs it
+with `.github/actions/setup-nix`, which can also restore the Nix store from
+the GitHub Actions cache and, on Linux, delete preinstalled toolchains to
+free disk space. `without-nix` installs no Nix. `nix-builder` installs Nix
+and then removes the runner user from the daemon's trusted users.
 
 The version reaches the build as `KIX_VERSION`. `kix::version::running()`
 parses it at compile time and falls back to the crate version, and

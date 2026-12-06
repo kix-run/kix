@@ -38,7 +38,7 @@ concurrency:
 
 jobs:
   change-kind:
-    runs-on: [self-hosted, spindle-8c-16g]
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
       NIX_CONFIG: |
@@ -50,6 +50,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+
+      # Two debug builds of Kix and the cluster builds need more than the
+      # 14 GB the runner has free.
+      - uses: ./.github/actions/setup-nix
+        with:
+          key: change-kind-${{ hashFiles('flake.lock') }}
+          prefix: change-kind-
+          free-disk: true
 
       - name: Script tests
         run: python3 -m unittest -v change_records.test_change_kind
