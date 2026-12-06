@@ -365,6 +365,11 @@ cannot see, and for how `kix deploy --offline` plans again once it connects.
 | `3` | The deploy would stop: a refused write, a refused prune delete, or a stateful migration (including a replacement that deletes data) without `--accept-migrations` |
 | `1` | Evaluation, build, or cluster error |
 
+When no object changes but the build is not yet the cluster's active
+deployment, such as after a deploy that failed once it had applied every
+object, the plan says that `kix deploy` records the build as the active
+deployment, and exits `0`.
+
 The status is the same for every output format. A command line that cannot
 be parsed also exits `2`; see [Exit codes](/docs/reference/cli/exit-codes/).
 

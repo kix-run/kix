@@ -905,6 +905,22 @@ pub(crate) fn print_text(p: &Planned, doc: &Plan, verbose: bool) {
     plan::print_checked(&p.checked, &fate, verbose);
 
     output::progress_text(&render::render_text(doc));
+    if let Some(line) = record_only_line(doc.has_changes(), p.checked.record_current()) {
+        output::progress_text(&format!(
+            "  {} {line}
+",
+            output::dim("=")
+        ));
+    }
+}
+
+/// Return the line a plan prints when a deploy changes no object but still
+/// runs, because the build is not yet the cluster's active deployment.
+/// `kix deploy` says the same when it starts that run.
+fn record_only_line(has_changes: bool, record_current: bool) -> Option<&'static str> {
+    (!has_changes && !record_current).then_some(
+        "No objects need to change, but this build is not yet the active deployment. `kix deploy` records it as the active deployment.",
+    )
 }
 
 fn markdown(p: &Planned, doc: &Plan) -> String {
@@ -943,6 +959,10 @@ fn markdown(p: &Planned, doc: &Plan) -> String {
         let _ = writeln!(out, "{}\n", plan::TEMPORARY_NAME_NOTE);
     }
     out.push_str(&render::render_markdown(doc));
+    if let Some(line) = record_only_line(doc.has_changes(), p.checked.record_current()) {
+        use std::fmt::Write;
+        let _ = writeln!(out, "\n{line}");
+    }
     out
 }
 
@@ -950,6 +970,17 @@ fn markdown(p: &Planned, doc: &Plan) -> String {
 mod tests {
     use super::*;
     use kix::cluster::preview::DeleteWait;
+
+    /// A plan that changes nothing says that a deploy still records the
+    /// build when the build is not the active deployment, and says nothing
+    /// more when the deploy changes objects or the build is already active.
+    #[test]
+    fn a_plan_says_when_a_deploy_only_records_the_build() {
+        let line = record_only_line(false, false).expect("a line");
+        assert!(line.contains("not yet the active deployment"), "{line}");
+        assert_eq!(record_only_line(false, true), None);
+        assert_eq!(record_only_line(true, false), None);
+    }
 
     /// What a deploy prints before it asks to go on (`deploy::preview`,
     /// then `deploy::confirm`) is the text of the plan document, and the
