@@ -73,6 +73,7 @@ pub struct PlanCommandArgs {
             "offline",
             "reconcile",
             "prune",
+            "prune_first",
             "skip_orphan_check",
             "force_conflicts",
             "accept_migrations",
@@ -125,6 +126,14 @@ pub struct PlanArgs {
     /// Do not look for orphaned resources at all, and leave them to `kix gc`
     #[arg(long, conflicts_with = "prune")]
     pub skip_orphan_check: bool,
+
+    /// Delete orphaned resources before applying anything, instead of after
+    /// every apply succeeds. Implies `--prune`. Use it when the cluster has
+    /// no room for new workloads until removed ones are gone. Each removed
+    /// object stops before anything that replaces it starts, so a renamed
+    /// Deployment or Service is unavailable until its new name is ready.
+    #[arg(long, conflicts_with = "skip_orphan_check")]
+    pub prune_first: bool,
 
     /// Take ownership of fields currently owned by other field managers (SSA conflict override).
     /// Without this, conflicts surface as a 409 with the conflicting field paths and current owner.

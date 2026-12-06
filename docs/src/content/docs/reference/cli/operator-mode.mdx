@@ -83,7 +83,7 @@ applied it, and does not need the operator to be running.
 
 `kix deploy --operator` fails with `[K7218]` if you pass flags that operator
 mode does not support: `--timeout`, `--on-error continue`, `--reconcile`,
-`--skip-orphan-check`, `--force-conflicts`, `--log-format` (other than
+`--skip-orphan-check`, `--prune-first`, `--force-conflicts`, `--log-format` (other than
 `pretty`), or `--group-by` (other than `package`). The operator uses fixed
 deploy settings (see below), and `kix deploy --operator` prints a fixed
 progress view while waiting. `--prune` is accepted because the operator always

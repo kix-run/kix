@@ -116,11 +116,12 @@ pub fn run_read_only(args: &PlanCommandArgs, ctx: &mut CommandContext) -> Result
 /// Extract [`PlanFlags`] from CLI arguments.
 pub(crate) fn flags_of(args: &PlanArgs) -> PlanFlags {
     PlanFlags {
-        prune: PlanFlags::prune_policy_of(args.prune, args.skip_orphan_check),
+        prune: PlanFlags::prune_policy_of(args.prune || args.prune_first, args.skip_orphan_check),
         reconcile: args.reconcile,
         force_conflicts: args.force_conflicts,
         accept_migrations: args.accept_migrations,
         operator_removed: args.operator_removed,
+        prune_first: args.prune_first,
         only: PlanFlags::only_of(&args.only),
     }
 }
@@ -1049,6 +1050,7 @@ mod tests {
             force_conflicts: false,
             accept_migrations: false,
             operator_removed: false,
+            prune_first: false,
             only: Vec::new(),
         });
         doc.prune = Checked::found(entries);

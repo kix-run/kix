@@ -327,6 +327,11 @@ pub struct PlanFlags {
     /// Left out when not set.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub operator_removed: bool,
+    /// `--prune-first`: the deploy deletes the orphans before it applies
+    /// anything, instead of after every apply. Only with `prune: delete`.
+    /// Left out when not set.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prune_first: bool,
     /// The instances (`namespace/instance`) that `--only` names, sorted. The
     /// deploy applies them and what they depend on, and leaves the rest of
     /// the build for a later deploy. Left out when the deploy applies the
@@ -1450,6 +1455,7 @@ mod tests {
                 force_conflicts: false,
                 accept_migrations: false,
                 operator_removed: false,
+                prune_first: false,
                 only: Vec::new(),
             };
             let json = serde_json::to_value(&flags).unwrap();
@@ -1477,6 +1483,7 @@ mod tests {
             force_conflicts: false,
             accept_migrations: false,
             operator_removed: false,
+            prune_first: false,
             only: PlanFlags::only_of(&["web/b".into(), "app/a".into(), "web/b".into()]),
         };
         assert_eq!(flags.only, ["app/a", "web/b"]);

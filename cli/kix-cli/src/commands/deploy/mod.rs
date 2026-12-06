@@ -1376,6 +1376,7 @@ fn ignored_by_operator(args: &DeployArgs) -> Vec<&'static str> {
         (args.on_error == OnError::Continue, "--on-error continue"),
         (args.plan.reconcile, "--reconcile"),
         (args.plan.skip_orphan_check, "--skip-orphan-check"),
+        (args.plan.prune_first, "--prune-first"),
         (args.plan.force_conflicts, "--force-conflicts"),
         (args.log_format != LogFormat::Pretty, "--log-format"),
         (args.group_by != GroupBy::Package, "--group-by"),

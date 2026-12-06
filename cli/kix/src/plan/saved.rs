@@ -145,7 +145,11 @@ pub fn flags_for(
         // A plan from `kix diff` or `kix plan --read-only`: no reviewer saw
         // what these flags would do.
         let refused: Vec<&str> = [
-            (given.prune == PrunePolicy::Delete, "--prune"),
+            (
+                given.prune == PrunePolicy::Delete && !given.prune_first,
+                "--prune",
+            ),
+            (given.prune_first, "--prune-first"),
             (given.force_conflicts, "--force-conflicts"),
             (given.reconcile, "--reconcile"),
             (given.accept_migrations, "--accept-migrations"),
@@ -208,6 +212,7 @@ pub fn flags_for(
     // command line must be the plan's.
     if let Some(flag) = PlanFlags::prune_flag(given.prune)
         && given.prune != planned.prune
+        && !given.prune_first
     {
         contradicted.push(flag.to_string());
     }
@@ -228,6 +233,7 @@ pub fn flags_for(
             planned.operator_removed,
             "--operator-removed",
         ),
+        (given.prune_first, planned.prune_first, "--prune-first"),
     ] {
         if set && !in_plan {
             contradicted.push(flag.to_string());
@@ -587,6 +593,7 @@ fn describe_flags(flags: Option<&PlanFlags>) -> String {
         .into_iter()
         .chain(
             [
+                (f.prune_first, "--prune-first"),
                 (f.reconcile, "--reconcile"),
                 (f.force_conflicts, "--force-conflicts"),
                 (f.accept_migrations, "--accept-migrations"),
@@ -651,6 +658,7 @@ mod tests {
             force_conflicts: false,
             accept_migrations: false,
             operator_removed: false,
+            prune_first: false,
             only: Vec::new(),
         });
         p.conflicts = Checked::found(Vec::new());
@@ -885,6 +893,39 @@ mod tests {
         };
         let err = flags_for(&plan(), &given, "p.kixplan", "c").unwrap_err();
         assert!(err.contains("--reconcile"), "{err}");
+    }
+
+    /// A plan saved without `--prune-first` cannot be deployed with it, even
+    /// when it was saved with `--prune`, and the refusal names the flag the
+    /// user typed. One saved with it deploys with it.
+    #[test]
+    fn prune_first_must_agree_with_the_plan() {
+        let none = plan().flags.unwrap();
+        let first = PlanFlags {
+            prune: PrunePolicy::Delete,
+            prune_first: true,
+            ..none.clone()
+        };
+        let err = flags_for(&plan(), &first, "p.kixplan", "c").unwrap_err();
+        assert!(err.contains("--prune-first"), "{err}");
+        assert!(!err.contains("--prune,"), "{err}");
+        let mut pruned = plan();
+        pruned.flags.as_mut().unwrap().prune = PrunePolicy::Delete;
+        let err = flags_for(&pruned, &first, "p.kixplan", "c").unwrap_err();
+        assert!(err.contains("--prune-first"), "{err}");
+        let mut saved = plan();
+        saved.flags = Some(first.clone());
+        assert_eq!(
+            flags_for(&saved, &none, "p.kixplan", "c"),
+            Ok(first.clone())
+        );
+        let mut diff = plan();
+        diff.flags = None;
+        let err = flags_for(&diff, &first, "p.kixplan", "c").unwrap_err();
+        assert!(
+            err.contains("--prune-first") && !err.contains("--prune,"),
+            "{err}"
+        );
     }
 
     /// A plan saved without `--operator-removed` cannot be deployed with it,

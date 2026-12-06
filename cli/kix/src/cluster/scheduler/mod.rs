@@ -96,6 +96,11 @@ pub enum Ending {
     /// Stamp the unchanged objects with the run's record, handle the orphans
     /// with this policy, and make the record current.
     Finalize(PrunePolicy),
+    /// Delete the orphans before any node runs (`--prune-first`), then
+    /// stamp the unchanged objects and make the record current. A removed
+    /// object then stops before anything that replaces it starts, which
+    /// frees room on a full cluster.
+    PruneFirst,
     /// The plan holds only the part of the build that `kix deploy --only`
     /// selected. Mark the record `Partial` and leave the previous record
     /// current. Nothing is stamped, pruned, or superseded.
@@ -292,6 +297,7 @@ pub(crate) async fn run_deploy(
 ) -> Result<DeployResult, DeployError> {
     let prune = match ending {
         Ending::Finalize(prune) => prune,
+        Ending::PruneFirst => PrunePolicy::Delete,
         Ending::Partial => PrunePolicy::Skip,
     };
     let mut run = Run::new(&cluster, &plan, orphan_rids, prior, prune, config, observer);
@@ -314,6 +320,13 @@ pub(crate) async fn run_deploy(
     });
 
     run.begin().await?;
+    let pruned_first = if ending == Ending::PruneFirst {
+        let left = run.prune().await;
+        run.stop_if_cancelled().await?;
+        Some(left)
+    } else {
+        None
+    };
     run.run_nodes().await?;
     run.close_out().await?;
     run.record_applied().await?;
@@ -324,8 +337,14 @@ pub(crate) async fn run_deploy(
         return run.end_partial().await;
     }
     run.migrate_unchanged().await;
-    let left = run.prune().await;
-    run.stop_if_cancelled().await?;
+    let left = match pruned_first {
+        Some(left) => left,
+        None => {
+            let left = run.prune().await;
+            run.stop_if_cancelled().await?;
+            left
+        }
+    };
     run.finalize(left).await
 }
 
@@ -1196,7 +1215,8 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// Prune orphaned resources after all plan nodes reach a terminal verdict.
+    /// Prune orphaned resources after all plan nodes reach a terminal
+    /// verdict, or before the first node runs under [`Ending::PruneFirst`].
     /// Returns the prunable orphans that remain on the cluster so
     /// finalization can record them and their source builds.
     ///

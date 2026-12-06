@@ -41,6 +41,7 @@ pub fn render_text(plan: &Plan) -> String {
         write_not_kept(out, plan)?;
         write_drift(out, plan)?;
         write_earlier_deploys(out, plan, false)?;
+        write_prune_first(out, plan)?;
         write_prune(out, plan)?;
         write_prune_waits(out, plan)?;
         write_left_behind(out, plan)?;
@@ -784,6 +785,46 @@ fn compact(v: Option<&serde_json::Value>) -> String {
     }
 }
 
+/// Return the objects a `--prune-first` deploy deletes before it applies
+/// anything, or none when the plan was made without the flag.
+fn prune_first_deletes(plan: &Plan) -> Vec<&PruneEntry> {
+    if !plan.flags.as_ref().is_some_and(|f| f.prune_first) {
+        return Vec::new();
+    }
+    plan.prune
+        .items()
+        .iter()
+        .filter(|p| p.fate == PruneFate::Delete)
+        .collect()
+}
+
+/// Under `--prune-first`, write the objects the deploy deletes before it
+/// applies anything. Each stops before anything that replaces it starts.
+/// Writes nothing without the flag or when nothing is deleted.
+fn write_prune_first(out: &mut String, plan: &Plan) -> fmt::Result {
+    let deleted = prune_first_deletes(plan);
+    if deleted.is_empty() {
+        return Ok(());
+    }
+    writeln!(out)?;
+    writeln!(
+        out,
+        "{} `--prune-first` deletes {} object(s) before applying anything, so each one stops before any replacement starts:",
+        output::bold("Prune:"),
+        deleted.len()
+    )?;
+    for p in deleted {
+        writeln!(
+            out,
+            "  {} {}{}",
+            output::red("-"),
+            p.resource,
+            crate::plan::holds_data_note(p.data_held()),
+        )?;
+    }
+    Ok(())
+}
+
 fn write_prune(out: &mut String, plan: &Plan) -> fmt::Result {
     let items = plan.prune.items();
     let shared: Vec<_> = items
@@ -1286,6 +1327,21 @@ fn write_markdown(out: &mut String, plan: &Plan) -> fmt::Result {
         }
         writeln!(out)?;
     }
+    let first = prune_first_deletes(plan);
+    if !first.is_empty() {
+        writeln!(out, "#### Deleted before any apply (`--prune-first`)")?;
+        writeln!(out)?;
+        writeln!(
+            out,
+            "The deploy deletes these objects before it applies anything, so each one stops \
+             before any replacement starts:"
+        )?;
+        writeln!(out)?;
+        for p in &first {
+            writeln!(out, "- `{}`", p.resource)?;
+        }
+        writeln!(out)?;
+    }
     let waits = prune_waits(plan);
     if !waits.is_empty() {
         writeln!(out, "#### Prune deletes that will wait")?;
@@ -1665,6 +1721,48 @@ mod tests {
         assert!(!render_markdown(&quiet).contains("will wait"));
     }
 
+    /// A plan made with `--prune-first` lists the objects it deletes
+    /// before any apply, in text and Markdown. A kept orphan is not listed,
+    /// and a plan without the flag has no such section.
+    #[test]
+    fn a_prune_first_plan_lists_what_goes_before_the_applies() {
+        let mut plan = plan_with(Vec::new());
+        plan.prune = Checked::found(vec![
+            PruneEntry::new("Deployment.apps/old@app".into(), PruneFate::Delete, None),
+            PruneEntry::new("Namespace/old".into(), PruneFate::KeptNeverPruned, None),
+        ]);
+        let flags = |prune_first| kix::plan::document::PlanFlags {
+            prune: kix::cluster::scheduler::PrunePolicy::Delete,
+            reconcile: false,
+            force_conflicts: false,
+            accept_migrations: false,
+            operator_removed: false,
+            prune_first,
+            only: Vec::new(),
+        };
+        plan.flags = Some(flags(true));
+        let text = render_text(&plan);
+        assert!(
+            text.contains("`--prune-first` deletes 1 object(s) before applying anything"),
+            "{text}"
+        );
+        assert!(text.contains("Deployment.apps/old@app"), "{text}");
+        assert!(!text.contains("Namespace/old"), "{text}");
+        let markdown = render_markdown(&plan);
+        assert!(
+            markdown.contains("#### Deleted before any apply (`--prune-first`)"),
+            "{markdown}"
+        );
+        assert!(
+            markdown.contains("- `Deployment.apps/old@app`"),
+            "{markdown}"
+        );
+
+        plan.flags = Some(flags(false));
+        assert!(!render_text(&plan).contains("--prune-first"));
+        assert!(!render_markdown(&plan).contains("--prune-first"));
+    }
+
     /// A kind whose definition leaves the build while objects of it stay
     /// gets a warning that names them, finalizers included. A kind with no
     /// objects left adds nothing. The plan does not stop.
@@ -1697,6 +1795,7 @@ mod tests {
             force_conflicts: false,
             accept_migrations: false,
             operator_removed: false,
+            prune_first: false,
             only: Vec::new(),
         });
         let text = render_text(&plan);
@@ -1844,6 +1943,7 @@ mod tests {
             force_conflicts: true,
             accept_migrations: false,
             operator_removed: false,
+            prune_first: false,
         });
         let text = render_drift_text(&forced);
         assert!(
@@ -1948,6 +2048,7 @@ mod tests {
             force_conflicts: false,
             accept_migrations: false,
             operator_removed: false,
+            prune_first: false,
             only: vec!["app/web".into()],
         });
         plan.left_alone = Some(kix::plan::document::LeftAlone {

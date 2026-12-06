@@ -150,6 +150,7 @@ pub fn flags(extra: &[&str]) -> PlanFlags {
         force_conflicts: false,
         accept_migrations: false,
         operator_removed: false,
+        prune_first: false,
         only: Vec::new(),
     };
     let (mut prune, mut skip_orphan_check) = (false, false);
