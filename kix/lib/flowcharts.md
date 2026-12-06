@@ -174,7 +174,9 @@ everything on, *then* seals exactly once.
      which are NOT dependencies of the workload. Those ride a sideband:
         workload._injectedResources = [...]
      drained later (§8), because they must not re-enter the fixpoint that is
-     still busy building this very workload.
+     still busy building this very workload. The plugin seals them with
+     ctx.emit, which writes kix.run/derived-by; check 12 reads that, not the
+     sideband.
 ```
 
 Two distinct return channels, and the distinction matters:
