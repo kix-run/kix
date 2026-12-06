@@ -3203,6 +3203,43 @@ let
       )
       || throw "scorecard default: findings=${builtins.toJSON findings} strictFails=${toString strictFails}";
 
+    # A spec the caller passes is rendered even when empty, since some
+    # kinds require the field. A resource built without one has none.
+    t95a-empty-spec-is-rendered =
+      let
+        ms = manifests (mkCluster [
+          baseInstances
+          {
+            instances.appns.specs.package = {
+              meta.version = "test";
+              build =
+                { self, scope, ... }:
+                {
+                  quota = scope.mkResource {
+                    apiVersion = "v1";
+                    kind = "ResourceQuota";
+                    name = "empty-spec";
+                    spec = { };
+                  };
+                  cm = scope.mkResource {
+                    apiVersion = "v1";
+                    kind = "ConfigMap";
+                    name = "no-spec";
+                    data.a = "1";
+                  };
+                  root = self.cm;
+                };
+            };
+          }
+        ]);
+        quota = byName "empty-spec" (ofKind "ResourceQuota" ms);
+        cm = byName "no-spec" (ofKind "ConfigMap" ms);
+      in
+      (quota.spec or null == { } && !(cm ? spec))
+      || throw "empty spec: quota ${
+        builtins.toJSON (quota.spec or null)
+      }, configmap has spec ${builtins.toJSON (cm ? spec)}";
+
     # ownership.cede lands as the kix.run/cede-fields annotation, in order,
     # comma separated; anything but a list of strings, or any other key
     # under ownership, is refused at eval.
