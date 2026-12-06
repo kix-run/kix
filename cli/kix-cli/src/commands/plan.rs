@@ -1144,6 +1144,7 @@ mod tests {
                 std::slice::from_ref(&claim),
                 &HashSet::new(),
                 &data,
+                &KeptWhenRemoved::default(),
                 flags.prune,
                 &answers,
                 None,
