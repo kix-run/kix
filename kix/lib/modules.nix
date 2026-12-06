@@ -1209,8 +1209,8 @@ in
           workload input and outer-fixpoint data only. They must never
           force the resource under construction. Resource emission goes
           through ctx.emit (sealing capability only), not the authoring
-          scope. Every object ctx.emit builds carries the derived-by annotation (kixKeys.derivedBy)
-          with the hook's name.
+          scope. Every resource `ctx.emit` builds sets the
+          derived-by annotation (`kixKeys.derivedBy`) to the hook's name.
         '';
       };
       instanceProcessors = lib.mkOption {
@@ -1222,7 +1222,8 @@ in
           fn :: ctx -> { resources ? [ ]; warnings ? [ ]; }
           Returned resources join the instance's owned resource set and its
           PackageInstance inverse deps. Resource emission goes through
-          ctx.emit, which writes the derived-by annotation with the hook's name.
+          `ctx.emit`, which sets the derived-by annotation (`kixKeys.derivedBy`) to the
+          hook's name.
         '';
       };
       clusterProcessors = lib.mkOption {
@@ -1234,9 +1235,9 @@ in
           Returned resources join the cluster resource set and become the
           Activation CR's extraDeps in hook execution order. That order is
           content-addressed into the manifest set, so priorities are part
-          of the output contract. ctx.emit.mkResource builds a resource
-          that carries the derived-by annotation (kixKeys.derivedBy) with the hook's name. A check is
-          any lazy value that throws its
+          of the output contract. `ctx.emit.mkResource` sets the
+          derived-by annotation (`kixKeys.derivedBy`) on each resource it builds to the
+          hook's name. A check is any lazy value that throws its
           own error message on failure; all checks are forced before the
           cluster result is returned.
         '';

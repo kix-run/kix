@@ -81,8 +81,8 @@ in
           fail {
             id = "K9375";
             instance = builtBy;
-            message = "${builder} for ${args.kind or "?"} '${args.name or "?"}' sets the `${key}` annotation. Kix writes that annotation only on objects its own hooks build, such as the network policies it derives, so Kix rejected this resource.";
-            fix = "Remove `${key}` from the resource's annotations.";
+            message = "${builder} for ${args.kind or "?"} '${args.name or "?"}' sets the `${key}` annotation. Kix reserves this annotation for resources it generates automatically (such as network policies and PodDisruptionBudgets), so Kix rejected this resource.";
+            fix = "Remove `${key}` from `annotations` and `extra.metadata.annotations`. If this resource selects pods created at runtime by an operator or controller, set the `${kixKeys.operandOf}` annotation (or use `kix.operandPolicy` with `operandOf`) instead.";
           }
         else
           null;
@@ -109,12 +109,12 @@ in
           args:
           builtins.seq (checkNotRawWorkload args) (
             sealResourceWith {
-              builder = "hooks emit.mkResource";
+              builder = "ctx.emit.mkResource";
               derivedBy = name;
             } args
           );
         mkClusterResource = clusterResourceWith {
-          builder = "hooks emit.mkClusterResource";
+          builder = "ctx.emit.mkClusterResource";
           derivedBy = name;
         };
         inNamespace = nsName: {

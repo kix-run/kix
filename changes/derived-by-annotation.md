@@ -2,4 +2,4 @@
 kind = "note"
 state = true
 +++
-Objects that Kix's hooks build, the network policies and PodDisruptionBudgets that Kix derives, now carry the annotation `kix.run/derived-by`. It names the hook that built them, such as `netpol` or `availability`. The first deploy after the upgrade updates each of these objects once to add the annotation. No other object changes, and no pods restart. Validation check 12 now skips a network policy only when its manifest carries this annotation.
+No action is needed. Network policies and `PodDisruptionBudget` resources that Kix generates automatically now carry the `kix.run/derived-by` annotation, set to `"netpol"` or `"availability"` (or the hook name for custom `hooks.*` processors). On the first deploy after upgrading, Kix updates each of these resources once to add the annotation; no other live objects change, and no pods restart. Validation check 12 (`validation.networkPolicySelectsPods`) now uses `kix.run/derived-by` to identify Kix-generated network policies instead of skipping policies attached through internal workload attributes.
