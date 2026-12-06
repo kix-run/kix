@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::document::{Checked, MadeBy, Plan, PlanFlags, PruneFate};
+use super::document::{Checked, MadeBy, Plan, PlanFlags};
 use crate::cluster::scheduler::PrunePolicy;
 
 /// One comparison rule between a reviewed plan and a fresh plan.
@@ -442,14 +442,14 @@ pub fn compare(reviewed: &Plan, fresh: &Plan) -> Comparison {
         Checked::Checked { items } => {
             let known: BTreeSet<&str> = items
                 .iter()
-                .filter(|p| p.fate == PruneFate::Delete)
+                .filter(|p| p.deleted())
                 .map(|p| p.resource.as_str())
                 .collect();
             let new = fresh
                 .prune
                 .items()
                 .iter()
-                .filter(|p| p.fate == PruneFate::Delete && !known.contains(p.resource.as_str()))
+                .filter(|p| p.deleted() && !known.contains(p.resource.as_str()))
                 .map(|p| format!("{} would be deleted", p.resource))
                 .collect();
             mismatch(Rule::NewPruneDelete, new);
@@ -819,7 +819,7 @@ mod tests {
         let mut deleting = plan();
         deleting.prune = Checked::found(vec![PruneEntry::new(
             "ConfigMap/x@app".into(),
-            PruneFate::Delete,
+            crate::plan::document::PruneFate::Delete,
             None,
         )]);
         assert_eq!(

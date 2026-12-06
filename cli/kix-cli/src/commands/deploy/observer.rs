@@ -40,10 +40,11 @@ impl DeployObserver for StreamCliObserver {
                 resources,
                 kept,
                 delete,
+                deletes_data,
                 ..
             } => print!(
                 "{}",
-                render_prune_start(resources, kept, *delete, &self.cluster)
+                render_prune_start(resources, kept, *delete, deletes_data, &self.cluster)
             ),
             DeployEvent::PruneKept { reason, .. } => {
                 println!("  {} prune: {reason}", output::yellow("="));
@@ -310,10 +311,20 @@ pub(super) fn render_prune_start(
     resources: &[ResourceId],
     kept: &[ResourceId],
     delete: bool,
+    deletes_data: &[ResourceId],
     cluster: &str,
 ) -> String {
     use std::fmt::Write;
     let mut out = String::new();
+    if delete && !deletes_data.is_empty() {
+        let names: Vec<String> = deletes_data.iter().map(ResourceId::display_id).collect();
+        let _ = writeln!(out);
+        let _ = writeln!(
+            out,
+            "{}",
+            output::red(&format!("This deploy deletes data: {}.", names.join(", ")))
+        );
+    }
     if !resources.is_empty() {
         let _ = writeln!(out);
         if delete {

@@ -143,11 +143,16 @@ fn to_k8s_event(event: &DeployEvent) -> Option<KEvent> {
             resources,
             kept,
             delete,
+            deletes_data,
             ..
         } => Some(KEvent {
-            type_: EventType::Normal,
+            type_: if *delete && !deletes_data.is_empty() {
+                EventType::Warning
+            } else {
+                EventType::Normal
+            },
             reason: "PruneStart".into(),
-            note: Some(prune_note(resources, kept, *delete)),
+            note: Some(prune_note(resources, kept, *delete, deletes_data)),
             action: "Pruning".into(),
             secondary: None,
         }),
@@ -345,7 +350,12 @@ fn node_event(node: &NodeId, verdict: &Verdict, detail: Option<&NodeDetail>) -> 
 
 /// Format the `PruneStart` Event note, listing at most `SHOWN` resources per
 /// category so the note stays within the API server's 1 KiB Event note limit.
-fn prune_note(resources: &[ResourceId], kept: &[ResourceId], delete: bool) -> String {
+fn prune_note(
+    resources: &[ResourceId],
+    kept: &[ResourceId],
+    delete: bool,
+    deletes_data: &[ResourceId],
+) -> String {
     const SHOWN: usize = 5;
     let names = |rids: &[ResourceId]| {
         let mut names: Vec<String> = rids.iter().take(SHOWN).map(|r| r.display_id()).collect();
@@ -355,6 +365,9 @@ fn prune_note(resources: &[ResourceId], kept: &[ResourceId], delete: bool) -> St
         names.join(", ")
     };
     let mut parts = Vec::new();
+    if delete && !deletes_data.is_empty() {
+        parts.push(format!("This deploy deletes data: {}", names(deletes_data)));
+    }
     if !resources.is_empty() {
         let verb = if delete { "Pruning" } else { "Reporting" };
         parts.push(format!(
@@ -416,6 +429,7 @@ mod tests {
             resources: vec![rid("ConfigMap", "old")],
             kept: vec![rid("Namespace", "gone")],
             delete: true,
+            deletes_data: Vec::new(),
         })
         .unwrap();
         assert_eq!(
@@ -435,7 +449,7 @@ mod tests {
                 .map(|i| rid(kind, &format!("{}-{i}", "x".repeat(60))))
                 .collect()
         };
-        let note = prune_note(&long("ConfigMap"), &long("Namespace"), true);
+        let note = prune_note(&long("ConfigMap"), &long("Namespace"), true, &[]);
         assert!(note.len() < 1024, "{} bytes", note.len());
     }
 

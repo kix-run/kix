@@ -97,6 +97,11 @@ impl FixedFields {
         serde_json::from_str(keys::get(manifest, keys::FIXED_FIELDS)?).ok()
     }
 
+    /// Return whether deleting the object deletes the data it holds.
+    pub fn loses_data(&self) -> bool {
+        self.loses_data
+    }
+
     /// Return the paths of the fields `manifest` sets that only one object
     /// may hold at a time, or none when it has no readable record.
     pub fn held_by(manifest: &Value) -> Vec<String> {

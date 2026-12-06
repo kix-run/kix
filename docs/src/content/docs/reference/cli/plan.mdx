@@ -104,6 +104,7 @@ immediately.
 | Field changes | For each object the dry run answered, the live object compared with the object the apiserver says the apply would produce. Server-maintained metadata and `status` are left out, and Secret values are not shown. A package the build comparison called unchanged becomes changed when the apiserver says it would change. |
 | Writes the deploy would stop on | Field ownership conflicts, with the manager that owns each field; admission webhook denials; ValidatingAdmissionPolicy denials; validation errors; changes to immutable fields that Kix does not [replace](/docs/reference/cli/deploy/#objects-kix-replaces); RBAC refusals; missing namespaces and unknown kinds the build does not create; SOPS Secrets that do not decrypt; and refused prune deletes. |
 | Objects being deleted | Objects this deploy applies that are already being deleted on the cluster (including objects that did not change in the build), showing when deletion started and any finalizers holding them. The deploy waits for each old object to be removed and then creates a new one from the build. Any object that may hold data, such as a PersistentVolumeClaim, carries a warning that the new object starts empty and keeps none of the old object's data. Shown as a warning; does not stop the deploy. |
+| Deletes data | Pruned objects whose deletion deletes or may delete stored data, and what happens to each object's data. Shown first in text and Markdown output. See [Data deleted by pruning](#data-deleted-by-pruning). |
 | Prune | Each orphan and what the deploy does with it. See [Prune fates](#prune-fates). |
 | Objects replaced | Objects the deploy deletes and recreates because an immutable field changed, with what happens to owned pods, volume claims, and stored data. Counted in the summary as `N object(s) replaced`. When checked by a dry run, includes a note that each new object was checked under a temporary name. See [Objects Kix replaces](/docs/reference/cli/deploy/#objects-kix-replaces). |
 | Stateful migrations | Data-holding objects removed from a stateful package when another is added in their place, or objects [Kix replaces](/docs/reference/cli/deploy/#objects-kix-replaces) when deleting the old object deletes stored data. A deploy stops on these unless run with `--accept-migrations`. |
@@ -244,7 +245,7 @@ Its JSON Schema is `cli/kix-cli/schema/plan.schema.json`.
 | `admission` | Checked section of `{ resource, reason, webhook, message }`. See [Refusal reasons](#refusal-reasons). |
 | `drift` | Checked section of `{ resource, path, live, deployed, managers, reverted }`. A plan lists the drift on the objects the deploy applies, so `reverted` is always true; `kix plan --read-only` also lists drift the deploy leaves alone, with `reverted` false. |
 | `being_deleted` | Array of `{ resource, since, finalizers, holds_data }` for each object this deploy applies that is currently being deleted on the cluster. `since` is `metadata.deletionTimestamp`, `finalizers` lists the finalizers still holding the object, and `holds_data` is `true` when the object may hold data (which the new object will not keep). Omitted when empty, and omitted by `kix plan --read-only` and `kix diff`. |
-| `prune` | Checked section of `{ resource, fate, detail, finalizers, deleting_since, controllers, left_behind, import_marker, holds_data, holds_data_not_declared }`. See [Prune fates](#prune-fates). `holds_data` is `true` when the object may hold data, and is omitted otherwise. Kix sets `holds_data` when the `kix.run/holds-data` annotation is `"true"`, or when that annotation is absent and the object either declares storage (such as a PersistentVolumeClaim, PersistentVolume, or StatefulSet with `volumeClaimTemplates`) or is a custom resource. `holds_data_not_declared` is `true` for a custom resource that has no `kix.run/holds-data` annotation and no storage field (such as `spec.storage`), and is omitted otherwise. In text output, Kix appends `(may hold data: not declared)` when `holds_data_not_declared` is `true`, or `(holds data)` when `holds_data` is `true` on its own, and shows each non-zero count in the section header. `import_marker` is `true` when the entry is an unused `PackageInstance` object created by an earlier version of Kix for an imported resource (`kix.mkImport`, `scope.mkCRDRef`, `scope.mkSecretRef`, or `scope.mkServiceRef`), and is omitted otherwise. Kix no longer creates `PackageInstance` objects for imported resources, so `kix gc` and `--prune` delete old ones like any other orphan. In text output, Kix groups them after other removed objects: `kix plan` and runs that delete orphans (`--prune` or `--operator`) list each marker, while `kix plan --read-only`, `kix diff`, `kix deploy`, and `kix rollback` show a one-line summary unless you pass `-v`. `finalizers`, `deleting_since`, and `controllers` appear only when `fate` is `delete` and are omitted when unset or empty. `finalizers` lists any finalizers on the object. `deleting_since` is `metadata.deletionTimestamp` when the object is already being deleted (the deploy waits for that deletion instead of sending a second delete). When `finalizers` is non-empty, `controllers` lists each controller declared for the object's kind (`controller` on `scope.mkCRD` or `scope.mkCRDRef`) as `{ resource, state, detail }`, where `state` is `ready`, `not_ready`, `missing`, or `unread`, and `detail` (when present) explains `not_ready` or `unread`. With `--prune` or `--read-only`, `left_behind` (`{ kind, count, with_finalizers, objects: [{ resource, finalizers }] }`) is set on a CustomResourceDefinition or CRD reference marker (`scope.mkCRDRef` or `kix.mkImport`) when nothing in the new build declares that CRD and custom resources of `kind` will remain on the cluster after the prune. Kix excludes objects owned through `ownerReferences` (directly or indirectly) by an object that the prune deletes, because Kubernetes deletes them with their owner. `count` is the total number of remaining objects, `with_finalizers` is how many of them have finalizers, and `objects` lists up to 20 of them, those with finalizers first (`finalizers` is omitted when empty). |
+| `prune` | Checked section of `{ resource, fate, detail, finalizers, deleting_since, controllers, left_behind, import_marker, holds_data, holds_data_not_declared, data }`. See [Prune fates](#prune-fates). `data` is `{ answer, why, outcome }`: `answer` (`"yes"`, `"no"`, or `"not_known"`) says whether the object holds data, `why` gives the reason, and `outcome` (`{ fate, why }`, with `fate` set to `"deleted"` or `"kept"`) says what deleting the object does to its data. `outcome` is omitted when `answer` is `"no"` or Kix cannot tell what happens to the data. See [Data deleted by pruning](#data-deleted-by-pruning). `holds_data` is `true` when the object may hold data, and is omitted otherwise. Kix sets `holds_data` when the `kix.run/holds-data` annotation is `"true"`, or when that annotation is absent and the object either declares storage (such as a PersistentVolumeClaim, PersistentVolume, or StatefulSet with `volumeClaimTemplates`) or is a custom resource. `holds_data_not_declared` is `true` when `data.answer` is `"not_known"` (a custom resource with no `kix.run/holds-data` annotation and no storage field such as `spec.storage`, or an object whose manifest Kix could not read), and is omitted otherwise. In text output, Kix appends `(holds data)` when `data.answer` is `"yes"`, or `(may hold data: not declared)` or `(may hold data: not read)` when `data.answer` is `"not_known"`, and shows each non-zero count in the section header. `import_marker` is `true` when the entry is an unused `PackageInstance` object created by an earlier version of Kix for an imported resource (`kix.mkImport`, `scope.mkCRDRef`, `scope.mkSecretRef`, or `scope.mkServiceRef`), and is omitted otherwise. Kix no longer creates `PackageInstance` objects for imported resources, so `kix gc` and `--prune` delete old ones like any other orphan. In text output, Kix groups them after other removed objects: `kix plan` and runs that delete orphans (`--prune` or `--operator`) list each marker, while `kix plan --read-only`, `kix diff`, `kix deploy`, and `kix rollback` show a one-line summary unless you pass `-v`. `finalizers`, `deleting_since`, and `controllers` appear only when `fate` is `delete` and are omitted when unset or empty. `finalizers` lists any finalizers on the object. `deleting_since` is `metadata.deletionTimestamp` when the object is already being deleted (the deploy waits for that deletion instead of sending a second delete). When `finalizers` is non-empty, `controllers` lists each controller declared for the object's kind (`controller` on `scope.mkCRD` or `scope.mkCRDRef`) as `{ resource, state, detail }`, where `state` is `ready`, `not_ready`, `missing`, or `unread`, and `detail` (when present) explains `not_ready` or `unread`. With `--prune` or `--read-only`, `left_behind` (`{ kind, count, with_finalizers, objects: [{ resource, finalizers }] }`) is set on a CustomResourceDefinition or CRD reference marker (`scope.mkCRDRef` or `kix.mkImport`) when nothing in the new build declares that CRD and custom resources of `kind` will remain on the cluster after the prune. Kix excludes objects owned through `ownerReferences` (directly or indirectly) by an object that the prune deletes, because Kubernetes deletes them with their owner. `count` is the total number of remaining objects, `with_finalizers` is how many of them have finalizers, and `objects` lists up to 20 of them, those with finalizers first (`finalizers` is omitted when empty). |
 | `readiness` | Always `{ "status": "not_checked", "reason": "not_previewable" }`. |
 | `warnings` | The Kix library's warnings for the build, each with the fields [`kix check`](/docs/reference/cli/check/#library-warnings) gives a warning, without `severity`. Left out when there are none, and for a build read from a bundle. |
 | `not_checked` | Array of `{ resource, reason, because, detail }`. `because` names the Namespace, CustomResourceDefinition, or Service that this deploy changes and that the answer depends on, when Kix knows which. Empty unless `made_by` is `dry_run`. |
@@ -311,12 +312,58 @@ plan reports it as an ownership conflict naming the manager. With
 | `fate` | Meaning |
 | --- | --- |
 | `delete` | `--prune` deletes it, and the dry-run delete was accepted. |
+| `delete_not_checked` | `--prune` deletes it, without a dry-run check because the dry run stopped before pruning. |
 | `delete_refused` | `--prune` would delete it, but the dry-run delete was refused. The deploy would stop on it. |
 | `kept_warn_only` | Kept by a deploy without `--prune`, and recorded on the new Activation for a later `--prune` or `kix gc`. |
 | `kept_skipped` | Kept by `--skip-orphan-check`. |
 | `kept_never_pruned` | A Namespace or CustomResourceDefinition, which Kix never deletes automatically. |
 | `kept_shared` | Another Kix cluster's current build contains it. |
 | `kept_changed` | The object was modified between Kix reading it and the dry-run delete on all 5 attempts; the next prune checks it again. |
+
+## Data deleted by pruning
+
+Kix checks every orphan in `prune` to see whether it holds data (`yes`, `no`,
+or `not_known`). It reads the `kix.run/holds-data` annotation first, which the
+Kix library sets from `holdsData` on `scope.mkCRD`, `scope.mkCRDRef`, or
+`kix.mkImport` and automatically for built-in storage kinds
+(PersistentVolumeClaims, PersistentVolumes, and StatefulSets with
+`volumeClaimTemplates`). Without that annotation, an object that sets a storage
+field holds data. The answer is `not_known` for a custom resource with no
+`kix.run/holds-data` annotation and no storage field, and for an object whose
+manifest Kix could not read from the cluster or an earlier build.
+
+When Kix can tell, it also reports what deleting the object does to its data.
+For a PersistentVolumeClaim that `--prune` deletes, the dry run reads the bound
+PersistentVolume: a reclaim policy of `Retain` keeps the volume on the cluster,
+while any other policy deletes it. For other built-in kinds, Kix uses the
+retention rules recorded in the build: for example, a StatefulSet keeps its
+volume claims unless `spec.persistentVolumeClaimRetentionPolicy.whenDeleted` is
+`Delete`.
+
+Text and Markdown plans start with any pruned objects whose data will be
+deleted, or whose data Kix cannot rule out losing, so they appear at the top of
+the output:
+
+```
+This deploy deletes data (2):
+  × PersistentVolumeClaim/uploads@shop  PersistentVolume pvc-4f1c will also be deleted (reclaim policy Delete).
+  × SGCluster.stackgres.io/orders@shop  May hold data because this custom resource declares no storage and has no `holdsData` declaration (`scope.mkCRD` or `scope.mkCRDRef`).
+```
+
+`kix deploy` and `kix rollback` repeat those object names right before asking
+for confirmation, and still print that line when `--yes` skips the prompt:
+
+```
+This deploy deletes data: PersistentVolumeClaim/uploads@shop, SGCluster.stackgres.io/orders@shop.
+
+Proceed with deploy? [y/N]
+```
+
+No extra flag is required to confirm a deploy that deletes data. Review the
+list, and omit `--prune` if you want to keep those objects on the cluster. In
+JSON and YAML output from `kix plan`, `packages.summary.deleted_with_data`
+counts the pruned objects with `data.answer: "yes"` unless `data.outcome.fate`
+is `"kept"`.
 
 ## Objects not checked
 

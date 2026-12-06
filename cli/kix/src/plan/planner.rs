@@ -492,6 +492,13 @@ impl CheckedPlan {
         crate::cluster::migrate::holding_data(&self.orphans, &self.prior.manifests)
     }
 
+    /// Return what Kix knows about the data of each orphan
+    /// ([`crate::cluster::migrate::judge_deletes`]), from the same manifests
+    /// as [`CheckedPlan::orphans_holding_data`].
+    pub fn orphan_data(&self) -> HashMap<ResourceId, crate::cluster::migrate::Judged> {
+        crate::cluster::migrate::judge_deletes(&self.orphans, &self.prior.manifests)
+    }
+
     /// Return the package-grouped comparison of the old side with the new build.
     pub fn pkg_diff(&self) -> &PackageDiff {
         &self.pkg_diff
@@ -698,6 +705,8 @@ impl CheckedPlan {
         .await;
         let mut answers = dry.take_answers();
         read_prune_controllers(&mut answers, &self.prune_order(), &*dry).await;
+        read_prune_volumes(&mut answers, &*dry).await;
+        self.plan.prune_deletes_data = Some(prune_deletes_data(&self.orphan_data(), &answers));
         (result, answers)
     }
 
@@ -840,6 +849,41 @@ async fn read_prune_controllers(
                 .push(scheduler::read_controller(resources, id).await);
         }
     }
+}
+
+/// Read the volume of each PersistentVolumeClaim the prune deletes, so the
+/// plan can say whether its data goes with it. A claim or volume Kix cannot
+/// read is left without one.
+async fn read_prune_volumes(answers: &mut [DryRunAnswer], resources: &dyn ResourceIo) {
+    for answer in answers {
+        let DryRunOutcome::Pruned(PruneAnswer::Deleted(wait)) = &mut answer.outcome else {
+            continue;
+        };
+        wait.volume = crate::cluster::migrate::read_claim_volume(resources, &answer.rid).await;
+    }
+}
+
+/// Return the orphans whose delete deletes data, or may
+/// ([`crate::cluster::migrate::Judged::deletes_data`]), judged with the
+/// volume the dry run read for each claim. The plan lists these first, and
+/// the run reports the same set when its prune starts.
+fn prune_deletes_data(
+    data: &HashMap<ResourceId, crate::cluster::migrate::Judged>,
+    answers: &[DryRunAnswer],
+) -> HashSet<ResourceId> {
+    let volumes: HashMap<&ResourceId, &crate::cluster::migrate::ClaimVolume> = answers
+        .iter()
+        .filter_map(|a| match &a.outcome {
+            DryRunOutcome::Pruned(PruneAnswer::Deleted(wait)) => {
+                wait.volume.as_ref().map(|v| (&a.rid, v))
+            }
+            _ => None,
+        })
+        .collect();
+    data.iter()
+        .filter(|(rid, judged)| judged.deletes_data(volumes.get(rid).copied()))
+        .map(|(rid, _)| rid.clone())
+        .collect()
 }
 
 /// Everything a deploy decides before it writes. Made only by

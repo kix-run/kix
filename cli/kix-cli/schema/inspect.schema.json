@@ -213,6 +213,13 @@
           "minimum": 0,
           "type": "integer"
         },
+        "deleted_with_data": {
+          "default": 0,
+          "description": "How many objects the prune deletes that hold data whose data goes\nwith them ([`Plan::deletes_data`]). Zero when the plan did not judge\nthe prune.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
         "removed": {
           "format": "uint",
           "minimum": 0,
@@ -236,7 +243,8 @@
         "removed",
         "changed",
         "unchanged",
-        "replaced"
+        "replaced",
+        "deleted_with_data"
       ],
       "type": "object"
     }
