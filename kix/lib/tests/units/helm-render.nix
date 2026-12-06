@@ -645,8 +645,6 @@ in
     (!(builtins.tryEval (builtins.deepSeq (importedWith oldForm) true)).success && ids == ''["K5888"]'')
     || throw "ids: ${ids}";
 
-  # The strip options apply to pod template annotations as they do to the
-  # object's own, and apart from the strategy option.
   # An imported chart object keeps its finalizers, and drops its owner
   # references and the metadata fields only the API server sets.
   helm-import-keeps-chart-finalizers =
@@ -668,6 +666,8 @@ in
       ]
     }";
 
+  # The strip options apply to pod template annotations as they do to the
+  # object's own, and apart from the strategy option.
   helm-import-template-annotations-follow-strip-options =
     let
       annotationsOf = d: d.spec.template.metadata.annotations or { };
