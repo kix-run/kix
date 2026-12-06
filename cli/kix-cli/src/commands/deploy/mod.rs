@@ -573,11 +573,15 @@ impl RunEnd {
 
 impl<'a> Ended<'a> {
     /// Return how a run that did not succeed ended. Only a run that could
-    /// not start its record ends with `BeginFailed`, and such a run never
-    /// marks the record Failed.
+    /// not start its record ends with `BeginFailed`. Such a run applied
+    /// nothing and never marks the record Failed, but the scheduler may not
+    /// know whether the start landed.
     pub(crate) fn of(result: &'a Result<DeployResult, scheduler::DeployError>) -> Self {
         match result {
-            Err(scheduler::DeployError::BeginFailed { .. }) => Ended::NotStarted,
+            Err(scheduler::DeployError::BeginFailed { record, .. }) => match record {
+                scheduler::RecordStart::NotStarted => Ended::NotStarted,
+                scheduler::RecordStart::Unknown => Ended::StartUnknown,
+            },
             Err(scheduler::DeployError::Cancelled { reason, .. }) => Ended::Interrupted(reason),
             _ => Ended::Failed,
         }

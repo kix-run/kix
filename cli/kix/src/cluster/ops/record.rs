@@ -501,7 +501,7 @@ impl DeployRecord for ActivationRecord {
         let earlier = records
             .begin_deploy(name, self.resources.cluster(), 1, map.as_ref())
             .await
-            .map_err(RecordWriteError::Records)?;
+            .map_err(RecordWriteError::Start)?;
         if let Ok(mut guard) = self.earlier_only.lock() {
             *guard = earlier;
         }
@@ -1241,8 +1241,9 @@ mod tests {
         }
 
         /// Begin fails when the record cannot be marked Deploying, whatever
-        /// the reason: a record that is missing, or a write the API server
-        /// refuses. The run then applies nothing.
+        /// the reason: a record that is missing, or a write that fails. The
+        /// run then applies nothing. A missing record was not started, and a
+        /// write that failed with a server error may have landed.
         #[tokio::test]
         async fn begin_fails_when_the_record_cannot_be_marked_deploying() {
             let api = FakeApi::new([]);
@@ -1251,7 +1252,8 @@ mod tests {
                 .begin()
                 .await
                 .unwrap_err();
-            assert!(matches!(err, RecordWriteError::Records(_)), "{err}");
+            assert!(matches!(err, RecordWriteError::Start(_)), "{err}");
+            assert!(!err.may_have_started(), "{err}");
 
             let api = FakeApi::new([activation("one", "", None)]);
             api.fail_next(
@@ -1264,7 +1266,8 @@ mod tests {
                 .begin()
                 .await
                 .unwrap_err();
-            assert!(matches!(err, RecordWriteError::Records(_)), "{err}");
+            assert!(matches!(err, RecordWriteError::Start(_)), "{err}");
+            assert!(err.may_have_started(), "{err}");
         }
 
         /// The operator's run on a record that `kix deploy --operator`

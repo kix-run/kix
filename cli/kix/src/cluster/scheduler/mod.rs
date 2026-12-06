@@ -152,6 +152,17 @@ pub struct SchedulerConfig {
     pub names_flags: bool,
 }
 
+/// What a run that failed to begin knows about its deployment record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordStart {
+    /// The record was not started: an earlier step failed, or the API
+    /// server refused the start.
+    NotStarted,
+    /// The start did not answer in time or failed without a refusal, so the
+    /// record may have been started.
+    Unknown,
+}
+
 #[derive(Error, Debug)]
 pub enum DeployError {
     /// The Activation record could not be started, so nothing was applied.
@@ -164,6 +175,7 @@ pub enum DeployError {
     BeginFailed {
         message: String,
         partial: DeployResult,
+        record: RecordStart,
     },
 
     #[error("deployment stopped: {count} resource operations failed")]
@@ -451,20 +463,26 @@ impl<'a> Run<'a> {
         let Some(record) = &self.record else {
             return Ok(());
         };
-        let message = match tokio::time::timeout(INLINE_BEST_EFFORT_TIMEOUT, record.begin()).await {
-            Ok(Ok(())) => return Ok(()),
-            Ok(Err(e)) => e.to_string(),
-            Err(_) => format!(
-                "updating the deployment record timed out after {}s",
-                INLINE_BEST_EFFORT_TIMEOUT.as_secs()
-            ),
-        };
+        let (message, start) =
+            match tokio::time::timeout(INLINE_BEST_EFFORT_TIMEOUT, record.begin()).await {
+                Ok(Ok(())) => return Ok(()),
+                Ok(Err(e)) if e.may_have_started() => (e.to_string(), RecordStart::Unknown),
+                Ok(Err(e)) => (e.to_string(), RecordStart::NotStarted),
+                Err(_) => (
+                    format!(
+                        "updating the deployment record timed out after {}s",
+                        INLINE_BEST_EFFORT_TIMEOUT.as_secs()
+                    ),
+                    RecordStart::Unknown,
+                ),
+            };
         self.emit(DeployEvent::Stopped {
             reason: message.clone(),
         });
         Err(DeployError::BeginFailed {
             message,
             partial: self.partial(),
+            record: start,
         })
     }
 

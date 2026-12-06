@@ -442,6 +442,10 @@ pub(crate) enum Ended<'a> {
     /// The run stopped before it started its deployment record, so it
     /// applied nothing and did not mark the record Failed.
     NotStarted,
+    /// The run stopped before it applied anything, but the request that
+    /// starts its deployment record may have landed, such as when it timed
+    /// out.
+    StartUnknown,
     /// The run was interrupted, for the reason given.
     Interrupted(&'a str),
     /// Objects failed, or a step after the start of the record failed. The
@@ -654,8 +658,10 @@ pub(super) fn closing(r: &DeployResult, c: &Closing<'_>) -> String {
         (c.record, &c.previous),
         (Some(record), Previous::Active(previous)) if record == previous
     );
-    if c.ended == Ended::NotStarted {
-        return not_started(c);
+    match c.ended {
+        Ended::NotStarted => return before_build(c, true),
+        Ended::StartUnknown => return before_build(c, false),
+        Ended::Interrupted(_) | Ended::Failed => {}
     }
     let record_line = match (c.record, &c.previous) {
         (Some(record), Previous::Active(_)) if reused => Some(format!(
@@ -711,7 +717,7 @@ pub(super) fn closing(r: &DeployResult, c: &Closing<'_>) -> String {
             let _ = writeln!(out, "  Next:");
             let _ = write!(out, "    Run `{again}` again to finish applying the build.");
         }
-        Ended::Failed | Ended::NotStarted => {
+        Ended::Failed | Ended::NotStarted | Ended::StartUnknown => {
             let _ = writeln!(
                 out,
                 "{noun} of '{cluster}' failed: {}",
@@ -750,37 +756,38 @@ pub(super) fn closing(r: &DeployResult, c: &Closing<'_>) -> String {
     out
 }
 
-/// Format the text that closes a run that stopped before it started its
-/// deployment record. The error printed after it gives the cause and the
-/// next step.
-fn not_started(c: &Closing<'_>) -> String {
+/// Format the text that closes a run that stopped before it applied the
+/// build, because it could not start its deployment record. `known` says
+/// whether the run knows the record was not started. The error printed
+/// after this text gives the cause and the next step.
+fn before_build(c: &Closing<'_>, known: bool) -> String {
     let cluster = c.cluster;
     let noun = c.command.noun();
-    let record_line = match (c.record, &c.previous) {
-        (Some(record), Previous::Active(previous)) if record != previous => Some(format!(
-            "Deployment record {record} was neither started nor marked Failed, and {previous} remains the Active deployment record."
-        )),
-        (Some(_), Previous::Active(previous)) => Some(format!(
-            "Deployment record {previous} remains the Active deployment record."
-        )),
-        (Some(record), Previous::FirstDeploy) => Some(format!(
-            "Deployment record {record} was neither started nor marked Failed, and the cluster has no Active deployment record yet."
-        )),
-        (Some(record), Previous::Unknown) => Some(format!(
+    let this_run = match (c.record, &c.previous) {
+        // Starting the Active record leaves it Active, whether or not the
+        // start landed.
+        (Some(record), Previous::Active(previous)) if record == previous => None,
+        (Some(record), _) if known => Some(format!(
             "Deployment record {record} was neither started nor marked Failed."
         )),
-        (None, Previous::Active(previous)) => Some(format!(
+        (Some(record), _) => Some(format!(
+            "Kix could not tell whether deployment record {record} was started, because the request to start it failed without an answer that rules it out. If it was started, it is in phase Deploying, and the next `kix plan {cluster}`, `kix deploy {cluster}`, or `kix rollback {cluster}` warns about it and shows how to clear it."
+        )),
+        (None, _) => None,
+    };
+    let previous = match &c.previous {
+        Previous::Active(previous) => Some(format!(
             "Deployment record {previous} remains the Active deployment record."
         )),
-        (None, Previous::FirstDeploy) => {
+        Previous::FirstDeploy => {
             Some("The cluster has no Active deployment record yet.".to_string())
         }
-        (None, Previous::Unknown) => None,
+        Previous::Unknown => None,
     };
     let mut out = format!(
-        "{noun} of '{cluster}' stopped before applying the build.\n\n  Cluster state:\n    - No objects in the build were applied, changed, or deleted, though Kix may have created the Activation object (with no status) and some PackageInstanceRevision objects."
+        "{noun} of '{cluster}' stopped before applying the build.\n\n  Cluster state:\n    - No objects in the build were applied, changed, or deleted, though Kix may have created the Activation object and some PackageInstanceRevision objects."
     );
-    if let Some(line) = record_line {
+    for line in this_run.into_iter().chain(previous) {
         out.push_str(&format!("\n    - {line}"));
     }
     out
