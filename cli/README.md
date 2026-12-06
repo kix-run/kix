@@ -1741,7 +1741,9 @@ the record, and `Accepted::Nothing` otherwise. `accepted_replaces` reads the
 `kix.run/accepted-replaces` annotation, a JSON list of resource ids that
 `Records::submit` writes from `migrate::replaced_objects` of the plan the
 person accepted, so the operator replaces with data loss only an object
-the person was shown. `Records::record_finish` removes the list. A sweep
+the person was shown. Every path that ends a deploy removes the list
+(`record_finish`, `fail_deploy`, `fail_queued`, `end_partial`, and
+`fail_attempt` when it gives up). A sweep
 that finds another replace losing data returns `LivePlanError::DataLoss`. A
 repair, which is also how the operator restores the current record after a
 newer deploy failed, never replaces an object with its data. A

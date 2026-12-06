@@ -375,7 +375,7 @@ stored data unless you submit the request with
 from that plan in the `kix.run/accepted-replaces` annotation on the `Activation`
 record. During that deploy or rollback, the operator allows data-deleting
 replacements only for the listed objects, and removes the annotation when the
-deploy finishes. During drift repair, including when restoring the current build
+deploy ends, whether it succeeds, fails, or deploys only part of the build. During drift repair, including when restoring the current build
 after a failed deploy, it always refuses replacements that delete stored data.
 
 After upgrading Kix, deploy your current build once before changing any

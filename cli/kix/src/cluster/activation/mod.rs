@@ -671,6 +671,28 @@ impl Records {
             .collect())
     }
 
+    /// Remove [`keys::ACCEPTED_REPLACES`] from record `name`. The list
+    /// accepts replaces for one deploy only, so every path that ends a
+    /// deploy calls this, and so does a submit that accepts nothing. A
+    /// record that does not exist has no list to remove.
+    async fn remove_accepted_replaces(&self, name: &str) -> Result<(), RecordsError> {
+        let remove = json!({
+            "metadata": { "annotations": { (keys::ACCEPTED_REPLACES): null } },
+        });
+        match self
+            .api()
+            .patch(name, &PatchParams::default(), &Patch::Merge(&remove))
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(kube::Error::Api(e)) if e.code == 404 => Ok(()),
+            Err(e) => Err(RecordsError::on(
+                "remove the accepted-replaces annotation from",
+                name,
+            )(e)),
+        }
+    }
+
     async fn patch_status(&self, name: &str, patch: &Value) -> Result<(), RecordsError> {
         self.api()
             .patch_status(name, &PatchParams::default(), &Patch::Merge(patch))
@@ -876,23 +898,7 @@ impl Records {
         // request wakes the operator, which must not read an old list. A
         // record that does not exist yet has no list to remove.
         if accepted.is_empty() {
-            let remove = json!({
-                "metadata": { "annotations": { (keys::ACCEPTED_REPLACES): null } },
-            });
-            match self
-                .api()
-                .patch(name, &PatchParams::default(), &Patch::Merge(&remove))
-                .await
-            {
-                Ok(_) => {}
-                Err(kube::Error::Api(e)) if e.code == 404 => {}
-                Err(e) => {
-                    return Err(RecordsError::on(
-                        "remove the accepted-replaces annotation before submitting",
-                        name,
-                    )(e));
-                }
-            }
+            self.remove_accepted_replaces(name).await?;
         }
         self.api()
             .patch(
@@ -1035,7 +1041,8 @@ impl Records {
 
     /// Write what a finished deploy did onto its record, before the deploy
     /// becomes current: the predecessor link, deployment timestamp, cluster
-    /// label, and receipt. Remove [`keys::ACCEPTED_REPLACES`]. Clear `status.orphansKeptFrom`, which an earlier
+    /// label, and receipt. Remove [`keys::ACCEPTED_REPLACES`]. Clear
+    /// `status.orphansKeptFrom`, which an earlier
     /// release wrote on a record deployed again under the same name.
     /// `revisions`, when given, replaces `status.revisions`, and a map that
     /// names no kept orphans clears an earlier `keptOrphans`.
@@ -1053,8 +1060,6 @@ impl Records {
         // and other annotations written during apply are preserved.
         let mut annotations = serde_json::Map::new();
         annotations.insert(keys::DEPLOYED_AT.to_string(), Value::String(now));
-        // The acceptance covered this deploy only.
-        annotations.insert(keys::ACCEPTED_REPLACES.to_string(), Value::Null);
         if let Some(old) = old_activation
             && let Some(ref hash) = old.identity_hash
         {
@@ -1081,6 +1086,7 @@ impl Records {
             )
             .await
             .map_err(RecordsError::on("patch", new_activation_name))?;
+        self.remove_accepted_replaces(new_activation_name).await?;
 
         let mut status = serde_json::Map::new();
         if let Some(old) = old_activation {
@@ -1249,6 +1255,7 @@ impl Records {
     /// Kubernetes cluster. Leaves a record that has already left `Queued`
     /// alone.
     pub async fn fail_queued(&self, name: &str, reason: &str) -> Result<(), RecordsError> {
+        self.remove_accepted_replaces(name).await?;
         let current = self.phase_of(name).await?;
         if !(current.is_empty() || current == PHASE_QUEUED) {
             tracing::debug!(activation = %name, phase = %current, "not Queued; left as is");
@@ -1281,6 +1288,7 @@ impl Records {
         activation_name: &str,
         reason: &str,
     ) -> Result<(), RecordsError> {
+        self.remove_accepted_replaces(activation_name).await?;
         let current = self.phase_of(activation_name).await?;
         let Some(phase) = phase_on_abort(&current) else {
             tracing::debug!(
@@ -1321,6 +1329,7 @@ impl Records {
         name: &str,
         only: &[String],
     ) -> Result<(), RecordsError> {
+        self.remove_accepted_replaces(name).await?;
         let current = self.phase_of(name).await?;
         let Some(phase) = phase_on_end_partial(&current) else {
             tracing::debug!(activation = %name, phase = %current, "partial deploy of a record that is not Deploying; phase left as is");
@@ -1366,6 +1375,7 @@ impl Records {
             json!({ "reason": reason, "at": chrono::Utc::now().to_rfc3339() }),
         );
         let failed = if give_up {
+            self.remove_accepted_replaces(name).await?;
             let current = self.phase_of(name).await?;
             let phase = if current == PHASE_QUEUED {
                 Some(PHASE_FAILED)
