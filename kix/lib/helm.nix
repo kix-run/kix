@@ -210,6 +210,43 @@ let
     "stringData"
   ];
 
+  # Return the `extra` a chart resource needs on top of the fields the
+  # wrappers pass by name: the fields other than `metadata`, and the
+  # metadata fields such as `finalizers` that the builders take no argument
+  # for. Fields the API server sets are dropped, and a Secret without a
+  # `type` gets "Opaque", the server default. `ownerReferences` is dropped
+  # too. Kix renders a chart offline, where `lookup` returns nothing, so the
+  # chart cannot know an owner's uid. An entry without a uid fails at apply,
+  # and an entry with a fixed uid names an owner this cluster lacks, so the
+  # garbage collector deletes the object. Kix tracks these objects itself.
+  chartExtra =
+    kind: resource:
+    let
+      rest = lib.filterAttrs (k: _: !(builtins.elem k standardFields)) resource;
+      metadata = lib.filterAttrs (
+        k: v:
+        v != null
+        && !(builtins.elem k [
+          "name"
+          "namespace"
+          "labels"
+          "annotations"
+          "uid"
+          "resourceVersion"
+          "generation"
+          "creationTimestamp"
+          "deletionTimestamp"
+          "deletionGracePeriodSeconds"
+          "managedFields"
+          "selfLink"
+          "ownerReferences"
+        ])
+      ) (resource.metadata or { });
+    in
+    rest
+    // lib.optionalAttrs (kind == "Secret" && !(rest ? type)) { type = "Opaque"; }
+    // lib.optionalAttrs (metadata != { }) { inherit metadata; };
+
 in
 
 rec {
@@ -500,12 +537,7 @@ rec {
       cleanedAnnotations = stripHelmAnnotations rawAnnotations;
       cleanedLabels = stripHelmLabels rawLabels;
 
-      rawExtra = lib.filterAttrs (k: _: !(builtins.elem k standardFields)) resource;
-
-      # Set Secret type to "Opaque" when omitted so the manifest matches the
-      # server default.
-      extra =
-        if kind == "Secret" && !(rawExtra ? type) then rawExtra // { type = "Opaque"; } else rawExtra;
+      extra = chartExtra kind resource;
 
       # Preserve a resource's explicit namespace when it differs from the scope
       # namespace.
@@ -633,9 +665,7 @@ rec {
           cleanedAnnotations = effectiveStripAnnotations rawAnnotations;
           cleanedLabels = effectiveStripLabels rawLabels;
 
-          rawExtra = lib.filterAttrs (k: _: !(builtins.elem k standardFields)) resource;
-          extra =
-            if kind == "Secret" && !(rawExtra ? type) then rawExtra // { type = "Opaque"; } else rawExtra;
+          extra = chartExtra kind resource;
 
           hasForeignNs = resourceNs != null && resourceNs != scope.namespaceName;
           effectiveScope = if hasForeignNs then scope.forNamespace resourceNs else scope;
