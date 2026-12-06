@@ -368,7 +368,7 @@ rec {
           "namespace"
         ]
       ]
-      ++ lib.optional hasSpec [ "spec" ]
+      ++ lib.optional (spec != { }) [ "spec" ]
       ++ lib.optional (data != { }) [ "data" ]
       ++ lib.optional (stringData != { }) [ "stringData" ];
 
