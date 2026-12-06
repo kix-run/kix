@@ -84,6 +84,12 @@ rec {
     # replaces the object when a later build records another value.
     fixedFields = key "fixed-fields";
 
+    # "keep" on an object its package wants left on the cluster when it
+    # leaves the build (`whenRemoved = "keep"` on the builder). Kix does not
+    # send it to the cluster. A deploy stores it in the object's revision,
+    # and no prune or `kix gc` deletes the object once it is an orphan.
+    whenRemoved = key "when-removed";
+
     # Graph and deploy behaviour.
     dependsOn = key "depends-on";
     readiness = key "readiness";

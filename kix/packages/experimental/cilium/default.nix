@@ -601,6 +601,11 @@ in
 
       helmChartConfig = scope.mkCR helmChartConfigCrd {
         name = helmChartConfigRef.name;
+        # The environment's helm-controller merges these values into the
+        # Cilium it installs. Deleting the HelmChartConfig resets that Cilium
+        # to the environment's defaults, which can cut the cluster's pod
+        # network, so removing the instance leaves it on the cluster.
+        whenRemoved = "keep";
         spec = {
           valuesContent = builtins.toJSON values;
         }

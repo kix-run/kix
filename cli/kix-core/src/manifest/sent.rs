@@ -26,8 +26,8 @@ use super::lifecycle::is_record;
 
 /// The annotations [`of`] removes from a built manifest. Each holds
 /// something a revision records in its place: the object's build hash, the
-/// build hashes it depends on, the package instance it belongs to, and the
-/// hashes of its fixed fields.
+/// build hashes it depends on, the package instance it belongs to, the
+/// hashes of its fixed fields, and whether prune leaves it on the cluster.
 pub const GRAPH_NOTES: &[&str] = &[
     keys::IDENTITY_HASH,
     keys::DEPENDS_ON,
@@ -35,6 +35,7 @@ pub const GRAPH_NOTES: &[&str] = &[
     keys::PACKAGE_NAMESPACE,
     keys::LIFECYCLE,
     keys::FIXED_FIELDS,
+    keys::WHEN_REMOVED,
 ];
 
 /// The annotations an older Kix wrote to an object after applying it, which
@@ -171,7 +172,7 @@ mod tests {
     }
 
     #[test]
-    fn the_retired_notes_are_eight_under_each_domain() {
+    fn the_retired_notes_are_nine_under_each_domain() {
         let notes = [
             keys::IDENTITY_HASH,
             keys::DEPENDS_ON,
@@ -179,6 +180,7 @@ mod tests {
             keys::PACKAGE_NAMESPACE,
             keys::LIFECYCLE,
             keys::FIXED_FIELDS,
+            keys::WHEN_REMOVED,
             keys::ACTIVATIONS,
             keys::APPLIED_HASH,
         ];

@@ -71,9 +71,9 @@ use kix::eval::store;
 use kix::eval::store_graph::{StoreGraph, store_hash};
 use kix::manifest::keys;
 use kix::manifest::lifecycle;
+use kix::manifest::lifecycle::KeptWhenRemoved;
 use kix::manifest::types::ResourceId;
 use kix::plan::baseline;
-use kix::plan::split_never_pruned;
 
 use self::plan::*;
 use self::render::*;
@@ -184,7 +184,13 @@ fn run_soft(args: &GcArgs, ctx: &mut CommandContext) -> Result<()> {
     let garbage_ids: Vec<ResourceId> = garbage.iter().map(ResourceId::from_value).collect();
     let holding_data = kix::cluster::migrate::holding_data(&garbage_ids, &garbage);
     let mut order = soft_order(built, &garbage, &tenancy);
-    let (ordered_rids, kept) = split_never_pruned(order.ids().to_vec());
+    // A kept object's package chose so in the build that left it, and the
+    // kept-orphans revision records the choice too.
+    let mut keep = KeptWhenRemoved::of_manifests(&garbage);
+    if let Some(listed) = &kept_baseline.listed {
+        keep.extend(&kix::cluster::revision::kept_when_removed(listed));
+    }
+    let (ordered_rids, kept) = keep.split_kept(order.ids().to_vec());
     let session = ctx
         .runtime()?
         .block_on(session.get())
@@ -229,7 +235,7 @@ fn run_soft(args: &GcArgs, ctx: &mut CommandContext) -> Result<()> {
         print_record_plan(&retirement, &policy);
     }
     if !output::quiet() {
-        print_never_pruned(&kept, KeptFrom::LeftTheBuild);
+        print_never_pruned(&kept, &keep, KeptFrom::LeftTheBuild);
         print_shared(&shared);
         print_held(&held, &cluster);
     }
@@ -991,16 +997,22 @@ async fn run_hard_async(
     let (record_entries, resource_entries): (Vec<GarbageEntry>, Vec<GarbageEntry>) = garbage
         .into_iter()
         .partition(|g| g.reason == GarbageReason::RetiredActivation);
+    // The kept-orphans revision records which objects their package keeps
+    // when removed.
+    let keep = match retirement.active.as_ref().map(|a| tenancy.kept(a)) {
+        Some(Kept::Objects(objects)) => kix::cluster::revision::kept_when_removed(objects),
+        _ => KeptWhenRemoved::default(),
+    };
     let (kept, resource_entries): (Vec<GarbageEntry>, Vec<GarbageEntry>) = resource_entries
         .into_iter()
-        .partition(|g| lifecycle::never_pruned(g.id.group_kind()));
+        .partition(|g| keep.never_pruned(&g.id).is_some());
     let shows_subject = output::shows_prompt_subject(args.yes || args.dry_run);
     if shows_subject && !resource_entries.is_empty() {
         print_garbage_plan(&resource_entries, compared);
     }
     if !output::quiet() {
         let kept: Vec<ResourceId> = kept.into_iter().map(|g| g.id).collect();
-        print_never_pruned(&kept, KeptFrom::FullScan);
+        print_never_pruned(&kept, &keep, KeptFrom::FullScan);
     }
     if shows_subject {
         print_record_plan(&retirement, &policy);
