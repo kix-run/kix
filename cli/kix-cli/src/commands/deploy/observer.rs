@@ -436,6 +436,19 @@ pub(crate) enum Previous {
     Unknown,
 }
 
+/// How a deploy that did not succeed ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ended<'a> {
+    /// The run stopped before it started its deployment record, so it
+    /// applied nothing and did not mark the record Failed.
+    NotStarted,
+    /// The run was interrupted, for the reason given.
+    Interrupted(&'a str),
+    /// Objects failed, or a step after the start of the record failed. The
+    /// run marked its record Failed.
+    Failed,
+}
+
 /// What the text that closes a failed deploy needs besides the counts.
 pub(crate) struct Closing<'a> {
     pub command: super::Command,
@@ -443,8 +456,7 @@ pub(crate) struct Closing<'a> {
     /// This run's deployment record, when the build has one.
     pub record: Option<&'a str>,
     pub previous: Previous,
-    /// Why the run was interrupted, when it was.
-    pub interrupted: Option<&'a str>,
+    pub ended: Ended<'a>,
     /// Whether this run's record became current.
     pub current: bool,
     /// Whether `--on-error continue` was set.
@@ -642,6 +654,9 @@ pub(super) fn closing(r: &DeployResult, c: &Closing<'_>) -> String {
         (c.record, &c.previous),
         (Some(record), Previous::Active(previous)) if record == previous
     );
+    if c.ended == Ended::NotStarted {
+        return not_started(c);
+    }
     let record_line = match (c.record, &c.previous) {
         (Some(record), Previous::Active(_)) if reused => Some(format!(
             "Deployment record {record} remains the Active deployment record, because this run applied the build it already holds."
@@ -663,8 +678,8 @@ pub(super) fn closing(r: &DeployResult, c: &Closing<'_>) -> String {
         }
         (None, Previous::Unknown) => None,
     };
-    match c.interrupted {
-        Some(reason) => {
+    match c.ended {
+        Ended::Interrupted(reason) => {
             let _ = writeln!(
                 out,
                 "{noun} of '{cluster}' stopped ({reason}): {}",
@@ -696,7 +711,7 @@ pub(super) fn closing(r: &DeployResult, c: &Closing<'_>) -> String {
             let _ = writeln!(out, "  Next:");
             let _ = write!(out, "    Run `{again}` again to finish applying the build.");
         }
-        None => {
+        Ended::Failed | Ended::NotStarted => {
             let _ = writeln!(
                 out,
                 "{noun} of '{cluster}' failed: {}",
@@ -731,6 +746,42 @@ pub(super) fn closing(r: &DeployResult, c: &Closing<'_>) -> String {
                 "    Fix the failed resource(s) above and run `{again}` again."
             );
         }
+    }
+    out
+}
+
+/// Format the text that closes a run that stopped before it started its
+/// deployment record. The error printed after it gives the cause and the
+/// next step.
+fn not_started(c: &Closing<'_>) -> String {
+    let cluster = c.cluster;
+    let noun = c.command.noun();
+    let record_line = match (c.record, &c.previous) {
+        (Some(record), Previous::Active(previous)) if record != previous => Some(format!(
+            "Deployment record {record} was not started, and {previous} remains the Active deployment record."
+        )),
+        (Some(_), Previous::Active(previous)) => {
+            Some(format!("{previous} remains the Active deployment record."))
+        }
+        (Some(record), Previous::FirstDeploy) => Some(format!(
+            "Deployment record {record} was not started, and the cluster has no Active deployment record yet."
+        )),
+        (Some(record), Previous::Unknown) => {
+            Some(format!("Deployment record {record} was not started."))
+        }
+        (None, Previous::Active(previous)) => {
+            Some(format!("{previous} remains the Active deployment record."))
+        }
+        (None, Previous::FirstDeploy) => {
+            Some("The cluster has no Active deployment record yet.".to_string())
+        }
+        (None, Previous::Unknown) => None,
+    };
+    let mut out = format!(
+        "{noun} of '{cluster}' stopped before it applied anything.\n\n  Cluster state:\n    - Nothing from this run was sent to the cluster."
+    );
+    if let Some(line) = record_line {
+        out.push_str(&format!("\n    - {line}"));
     }
     out
 }

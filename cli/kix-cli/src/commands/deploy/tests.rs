@@ -454,7 +454,7 @@ mod run_end_tests {
                 cluster: "prod",
                 record: Some("prod-8a1f3c20"),
                 previous: Previous::Active("prod-4be1c09a".into()),
-                interrupted: None,
+                ended: Ended::Failed,
                 current: true,
                 on_error_continue: false,
                 only: &[],
@@ -514,19 +514,19 @@ mod run_end_tests {
             }],
             ..DeployResult::default()
         };
-        let closing = |previous, interrupted| Closing {
+        let closing = |previous, ended| Closing {
             command: Command::Deploy,
             cluster: "prod",
             record: Some("prod-8a1f3c20"),
             previous,
-            interrupted,
+            ended,
             current: false,
             on_error_continue: false,
             only: &[],
         };
         let text = super::observer::closing(
             &counts,
-            &closing(Previous::Active("prod-4be1c09a".into()), None),
+            &closing(Previous::Active("prod-4be1c09a".into()), Ended::Failed),
         );
         assert!(text.starts_with("Deploy of 'prod' failed: "), "{text}");
         assert!(
@@ -551,7 +551,7 @@ mod run_end_tests {
         };
         let text = super::observer::closing(
             &applied,
-            &closing(Previous::Active("prod-4be1c09a".into()), None),
+            &closing(Previous::Active("prod-4be1c09a".into()), Ended::Failed),
         );
         assert!(
             text.contains("1 failed (1 applied but not ready), 4 not started"),
@@ -563,15 +563,65 @@ mod run_end_tests {
             ),
             "{text}"
         );
-        let first = super::observer::closing(&counts, &closing(Previous::FirstDeploy, None));
+        let first =
+            super::observer::closing(&counts, &closing(Previous::FirstDeploy, Ended::Failed));
         assert!(first.contains("no Active deployment record yet"), "{first}");
-        let stopped =
-            super::observer::closing(&counts, &closing(Previous::Unknown, Some("interrupted")));
+        let stopped = super::observer::closing(
+            &counts,
+            &closing(Previous::Unknown, Ended::Interrupted("interrupted")),
+        );
         assert!(
             stopped.starts_with("Deploy of 'prod' stopped (interrupted): "),
             "{stopped}"
         );
         assert!(stopped.contains("4 object(s) did not finish"), "{stopped}");
+    }
+
+    /// A run that could not start its record, such as when a revision cannot
+    /// be created, applied nothing and left the record without a phase. The
+    /// closing says so instead of calling the record Failed.
+    #[test]
+    fn a_run_that_did_not_start_its_record_says_so() {
+        let closing = |previous| Closing {
+            command: Command::Deploy,
+            cluster: "prod",
+            record: Some("prod-8a1f3c20"),
+            previous,
+            ended: Ended::NotStarted,
+            current: false,
+            on_error_continue: false,
+            only: &[],
+        };
+        let counts = DeployResult::default();
+        let begin_failed = Err(kix::cluster::scheduler::DeployError::BeginFailed {
+            message: "cannot create PackageInstanceRevision".into(),
+            partial: DeployResult::default(),
+        });
+        assert_eq!(Ended::of(&begin_failed), Ended::NotStarted);
+        let text =
+            super::observer::closing(&counts, &closing(Previous::Active("prod-4be1c09a".into())));
+        assert!(!text.contains("marked Failed"), "{text}");
+        assert!(!text.contains("Fix the failed resource"), "{text}");
+        assert!(
+            text.starts_with("Deploy of 'prod' stopped before it applied anything."),
+            "{text}"
+        );
+        assert!(
+            text.contains("Deployment record prod-8a1f3c20 was not started, and prod-4be1c09a remains the Active deployment record."),
+            "{text}"
+        );
+        let first = super::observer::closing(&counts, &closing(Previous::FirstDeploy));
+        assert!(
+            first.contains("Deployment record prod-8a1f3c20 was not started, and the cluster has no Active deployment record yet."),
+            "{first}"
+        );
+        let reused =
+            super::observer::closing(&counts, &closing(Previous::Active("prod-8a1f3c20".into())));
+        assert!(!reused.contains("was not started"), "{reused}");
+        assert!(
+            reused.contains("prod-8a1f3c20 remains the Active deployment record."),
+            "{reused}"
+        );
     }
 
     /// A reconcile of an unchanged build reuses the Active record, which a
@@ -588,7 +638,7 @@ mod run_end_tests {
             cluster: "prod",
             record: Some("prod-4be1c09a"),
             previous: Previous::Active("prod-4be1c09a".into()),
-            interrupted: None,
+            ended: Ended::Failed,
             current: false,
             on_error_continue: false,
             only: &[],
