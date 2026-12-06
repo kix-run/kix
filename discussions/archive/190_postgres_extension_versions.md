@@ -1,6 +1,6 @@
 # 190: Who chooses a PostgreSQL extension's version
 
-**Status:** Option C, decided by the maintainer on 2026-12-06. Implementation in progress.
+**Status:** Implemented (kix#541 and kix#547, 2026-12-06). Open questions are in `ROADMAP.md` § Open design questions.
 **Related:** `kix/contracts/stable/postgresDatabase.nix`, `139_external_inputs_and_resolutions.md` (how requests differ from resolutions), `172_package_version_upkeep.md`
 **Housekeeping:** Closes `2026-12-06-stackgres-offers-only-newest-extension-version`. Changes how `2026-12-06-stackgres-database-never-updates-extensions` will work, without closing it.
 
