@@ -51,13 +51,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      # Two debug builds of Kix and the cluster builds need more than the
-      # 14 GB the runner has free.
       - uses: ./.github/actions/setup-nix
         with:
-          key: change-kind-${{ hashFiles('flake.lock') }}
-          prefix: change-kind-
-          free-disk: true
+          name: devshell
+          hash: ${{ hashFiles('flake.lock') }}
 
       - name: Script tests
         run: python3 -m unittest -v change_records.test_change_kind

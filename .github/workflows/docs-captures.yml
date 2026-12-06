@@ -74,9 +74,8 @@ jobs:
 
       - uses: ./kix/.github/actions/setup-nix
         with:
-          key: docs-captures-${{ hashFiles('kix/flake.lock', 'kix/docs/flake.lock') }}
-          prefix: docs-captures-
-          free-disk: true
+          name: docs
+          hash: ${{ hashFiles('kix/flake.lock', 'kix/docs/flake.lock') }}
 
       # Decide what to check: every capture, some groups, or nothing. The
       # header of this file gives the rule.

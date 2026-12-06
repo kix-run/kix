@@ -88,13 +88,10 @@ jobs:
           # cleanly; the default shallow clone breaks it.
           fetch-depth: 0
 
-      # cargo's debug builds of the workspace need more than the 14 GB the
-      # runner has free.
       - uses: ./.github/actions/setup-nix
         with:
-          key: cli-tests-${{ hashFiles('flake.lock') }}
-          prefix: cli-tests-
-          free-disk: true
+          name: devshell
+          hash: ${{ hashFiles('flake.lock') }}
 
       # `cargo-fmt` and `cargo-clippy`, not `cargo fmt` and `cargo clippy`.
       # Cargo looks a subcommand up next to its own binary and in
@@ -333,9 +330,8 @@ jobs:
 
       - uses: ./.github/actions/setup-nix
         with:
-          key: runtime-${{ hashFiles('flake.lock', 'cli/runtime/**') }}
-          prefix: runtime-
-          free-disk: true
+          name: runtime
+          hash: ${{ hashFiles('flake.lock', 'cli/runtime/**') }}
 
       # assemble.py prints each program it ships. On macOS it also relocates
       # the nix build's libraries and fails on any library that runtime.nix
@@ -642,8 +638,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      # No cache: the job runs only for a release or a manual run, and the
-      # cache's save step would run as the untrusted user.
+      # No cache: the job runs only for a release or a manual run.
       - uses: ./.github/actions/setup-nix
 
       # The installer makes the runner user a trusted user of the daemon.

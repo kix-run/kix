@@ -51,8 +51,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # Reads the package set and builds nothing, so it needs no cache and
-      # no extra disk.
+      # Reads the package set and builds nothing, so it needs no cache.
       - uses: ./.github/actions/setup-nix
 
       - name: Read the pinned versions

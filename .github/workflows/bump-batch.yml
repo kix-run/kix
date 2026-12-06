@@ -86,8 +86,6 @@ jobs:
       # No Nix cache: this job runs code that came from upstream or from an
       # agent, and a cache it saved would be restored by other workflows.
       - uses: ./.github/actions/setup-nix
-        with:
-          free-disk: true
 
       # Each bump becomes one commit with the bump's own changes, taken
       # against the main it was written on. The CLI snapshots are left out

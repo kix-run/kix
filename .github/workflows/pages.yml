@@ -102,14 +102,10 @@ jobs:
           # cleanly. Default fetch-depth=1 (shallow) breaks things.
           fetch-depth: 0
 
-      # The Nix store holds a docs build per Kix version beside the
-      # node_modules trees, which needs more than the 14 GB the runner has
-      # free.
       - uses: ./kix/.github/actions/setup-nix
         with:
-          key: pages-${{ hashFiles('kix/flake.lock', 'kix/docs/flake.lock') }}
-          prefix: pages-
-          free-disk: true
+          name: docs
+          hash: ${{ hashFiles('kix/flake.lock', 'kix/docs/flake.lock') }}
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

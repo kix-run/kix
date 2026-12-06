@@ -66,9 +66,8 @@ jobs:
 
       - uses: ./.github/actions/setup-nix
         with:
-          key: package-checks-${{ hashFiles('flake.lock') }}
-          prefix: package-checks-
-          free-disk: true
+          name: devshell
+          hash: ${{ hashFiles('flake.lock') }}
 
       - name: Every test cluster bundles
         run: |

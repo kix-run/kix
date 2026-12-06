@@ -47,8 +47,8 @@ jobs:
 
       - uses: ./.github/actions/setup-nix
         with:
-          key: lib-tests-${{ hashFiles('flake.lock') }}
-          prefix: lib-tests-
+          name: lib-tests
+          hash: ${{ hashFiles('flake.lock') }}
 
       - name: kix/lib tests
         run: nix build ".#checks.x86_64-linux.kix-lib-tests" --no-link --print-build-logs

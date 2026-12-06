@@ -60,9 +60,8 @@ jobs:
 
       - uses: ./.github/actions/setup-nix
         with:
-          key: bundle-checks-${{ hashFiles('flake.lock') }}
-          prefix: bundle-checks-
-          free-disk: true
+          name: devshell
+          hash: ${{ hashFiles('flake.lock') }}
 
       # cargo-fuzz, zstd, and python3 come from this flake's nixpkgs. The
       # targets build on stable rustc without a sanitizer, hence

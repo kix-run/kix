@@ -225,8 +225,8 @@ Every job runs on a standard GitHub-hosted runner: `ubuntu-latest` for
 x86_64 Linux, `ubuntu-24.04-arm` for arm64 Linux, and `macos-latest` for
 arm64 macOS. None of these images has Nix. A job that needs Nix installs it
 with `.github/actions/setup-nix`, which can also restore the Nix store from
-the GitHub Actions cache and, on Linux, delete preinstalled toolchains to
-free disk space. `without-nix` installs no Nix. `nix-builder` installs Nix
+the GitHub Actions cache. Only runs on main save to that cache.
+`without-nix` installs no Nix. `nix-builder` installs Nix
 and then removes the runner user from the daemon's trusted users.
 
 The version reaches the build as `KIX_VERSION`. `kix::version::running()`
