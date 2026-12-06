@@ -1,0 +1,4 @@
++++
+kind = "fixed"
++++
+When `kix deploy` or `kix rollback` fails while preparing the deployment record, the closing summary now reports that Kix stopped before applying or deleting any objects in the build. Previously, the summary reported that the deployment record was marked `Failed` and told you to fix failed resources. The summary now states that this run did not mark the deployment record `Deploying` or `Failed`, shows which deployment record remains `Active`, and notes that Kix may have created or updated its `Activation` and `PackageInstanceRevision` objects. If Kix cannot confirm whether the record was marked `Deploying` (such as after a timeout, connection error, or server error), the summary says so. If the record is in phase `Deploying`, the next `kix plan`, `kix deploy`, or `kix rollback` will warn about it and show the `kubectl patch` command to clear it.

@@ -438,6 +438,7 @@ impl LivePlan {
                     .map_err(|e| DeployError::BeginFailed {
                         message: e.to_string(),
                         partial: DeployResult::default(),
+                        record: crate::cluster::scheduler::RecordStart::NotStarted,
                     })?;
             }
         }

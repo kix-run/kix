@@ -1,3 +1,4 @@
+use kix::cluster::scheduler::RecordStart;
 use kix::manifest::types::ResourceId;
 
 use super::*;
@@ -454,7 +455,7 @@ mod run_end_tests {
                 cluster: "prod",
                 record: Some("prod-8a1f3c20"),
                 previous: Previous::Active("prod-4be1c09a".into()),
-                interrupted: None,
+                ended: Ended::Failed,
                 current: true,
                 on_error_continue: false,
                 only: &[],
@@ -514,19 +515,19 @@ mod run_end_tests {
             }],
             ..DeployResult::default()
         };
-        let closing = |previous, interrupted| Closing {
+        let closing = |previous, ended| Closing {
             command: Command::Deploy,
             cluster: "prod",
             record: Some("prod-8a1f3c20"),
             previous,
-            interrupted,
+            ended,
             current: false,
             on_error_continue: false,
             only: &[],
         };
         let text = super::observer::closing(
             &counts,
-            &closing(Previous::Active("prod-4be1c09a".into()), None),
+            &closing(Previous::Active("prod-4be1c09a".into()), Ended::Failed),
         );
         assert!(text.starts_with("Deploy of 'prod' failed: "), "{text}");
         assert!(
@@ -551,7 +552,7 @@ mod run_end_tests {
         };
         let text = super::observer::closing(
             &applied,
-            &closing(Previous::Active("prod-4be1c09a".into()), None),
+            &closing(Previous::Active("prod-4be1c09a".into()), Ended::Failed),
         );
         assert!(
             text.contains("1 failed (1 applied but not ready), 4 not started"),
@@ -563,15 +564,136 @@ mod run_end_tests {
             ),
             "{text}"
         );
-        let first = super::observer::closing(&counts, &closing(Previous::FirstDeploy, None));
+        let first =
+            super::observer::closing(&counts, &closing(Previous::FirstDeploy, Ended::Failed));
         assert!(first.contains("no Active deployment record yet"), "{first}");
-        let stopped =
-            super::observer::closing(&counts, &closing(Previous::Unknown, Some("interrupted")));
+        let stopped = super::observer::closing(
+            &counts,
+            &closing(Previous::Unknown, Ended::Interrupted("interrupted")),
+        );
         assert!(
             stopped.starts_with("Deploy of 'prod' stopped (interrupted): "),
             "{stopped}"
         );
         assert!(stopped.contains("4 object(s) did not finish"), "{stopped}");
+    }
+
+    /// A run that could not start its record, such as when a revision cannot
+    /// be created, applied nothing and left the record without a phase. The
+    /// closing says so instead of calling the record Failed. When the start
+    /// timed out, it may have landed, so the closing says Kix cannot tell.
+    #[test]
+    fn a_run_that_did_not_start_its_record_says_so() {
+        let closing = |previous, ended| Closing {
+            command: Command::Deploy,
+            cluster: "prod",
+            record: Some("prod-8a1f3c20"),
+            previous,
+            ended,
+            current: false,
+            on_error_continue: false,
+            only: &[],
+        };
+        let counts = DeployResult::default();
+        let begin_failed = |record| kix::cluster::scheduler::DeployError::BeginFailed {
+            message: "cannot create PackageInstanceRevision".into(),
+            partial: DeployResult::default(),
+            record,
+        };
+        assert_eq!(
+            Ended::of(&Err(begin_failed(RecordStart::NotStarted))),
+            Ended::NotStarted
+        );
+        assert_eq!(
+            Ended::of(&Err(begin_failed(RecordStart::Unknown))),
+            Ended::StartUnknown
+        );
+        let text = super::observer::closing(
+            &counts,
+            &closing(Previous::Active("prod-4be1c09a".into()), Ended::NotStarted),
+        );
+        assert!(!text.contains("is marked Failed"), "{text}");
+        assert!(!text.contains("Fix the failed resource"), "{text}");
+        assert!(
+            text.starts_with("Deploy of 'prod' stopped before applying the build."),
+            "{text}"
+        );
+        assert!(
+            text.contains("Kix did not apply or delete any objects in the build."),
+            "{text}"
+        );
+        assert!(
+            text.contains("did not mark deployment record prod-8a1f3c20 Deploying"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Deploying or Failed.\n    - Deployment record "),
+            "{text}"
+        );
+        assert!(
+            text.contains("    - Deployment record prod-4be1c09a remains Active."),
+            "{text}"
+        );
+        let first =
+            super::observer::closing(&counts, &closing(Previous::FirstDeploy, Ended::NotStarted));
+        assert!(
+            first.contains("    - The cluster has no Active deployment record yet."),
+            "{first}"
+        );
+        let reused = super::observer::closing(
+            &counts,
+            &closing(Previous::Active("prod-8a1f3c20".into()), Ended::NotStarted),
+        );
+        assert!(
+            !reused.contains("mark deployment record prod-8a1f3c20"),
+            "{reused}"
+        );
+        assert!(
+            reused.contains("    - Deployment record prod-8a1f3c20 remains Active."),
+            "{reused}"
+        );
+
+        // A start that timed out may have landed, so the text does not say
+        // the record was not started, and it says how to check.
+        let unknown = super::observer::closing(
+            &counts,
+            &closing(
+                Previous::Active("prod-4be1c09a".into()),
+                Ended::StartUnknown,
+            ),
+        );
+        assert!(
+            unknown.starts_with("Deploy of 'prod' stopped before applying the build."),
+            "{unknown}"
+        );
+        assert!(
+            !unknown.contains("mark deployment record prod-8a1f3c20"),
+            "{unknown}"
+        );
+        assert!(
+            unknown.contains("Kix could not confirm whether deployment record"),
+            "{unknown}"
+        );
+        assert!(
+            unknown.contains("prod-8a1f3c20 was marked Deploying."),
+            "{unknown}"
+        );
+        assert!(
+            unknown.contains("`kix rollback prod` will warn about it and show"),
+            "{unknown}"
+        );
+        assert!(
+            unknown.contains("    - Deployment record prod-4be1c09a remains Active."),
+            "{unknown}"
+        );
+        let reused = super::observer::closing(
+            &counts,
+            &closing(
+                Previous::Active("prod-8a1f3c20".into()),
+                Ended::StartUnknown,
+            ),
+        );
+        assert!(!reused.contains("could not confirm"), "{reused}");
     }
 
     /// A reconcile of an unchanged build reuses the Active record, which a
@@ -588,7 +710,7 @@ mod run_end_tests {
             cluster: "prod",
             record: Some("prod-4be1c09a"),
             previous: Previous::Active("prod-4be1c09a".into()),
-            interrupted: None,
+            ended: Ended::Failed,
             current: false,
             on_error_continue: false,
             only: &[],

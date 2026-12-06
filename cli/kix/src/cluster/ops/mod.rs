@@ -446,6 +446,11 @@ pub(crate) struct NotDiscovered {
 pub(crate) enum RecordWriteError {
     #[error("{}", describe(.0))]
     Records(RecordsError),
+    /// The record could not be marked as started. The last request of the
+    /// start is the write of its phase, so a failure without a refusal may
+    /// leave the record started.
+    #[error("{}", describe(.0))]
+    Start(RecordsError),
     /// The records sit under a retired group, so there is no record to
     /// write.
     #[error(transparent)]
@@ -491,6 +496,21 @@ pub(crate) enum RecordWriteError {
     #[cfg(any(test, feature = "test-util"))]
     #[error("{0}")]
     Scripted(String),
+}
+
+impl RecordWriteError {
+    /// Return whether the record may have been started although begin
+    /// failed. Only a refusal from the API server, an answer in the 4xx
+    /// range, proves that the write of the phase did not land.
+    pub(crate) fn may_have_started(&self) -> bool {
+        match self {
+            RecordWriteError::Start(e) => match &e.source {
+                kube::Error::Api(status) => status.code >= 500,
+                _ => true,
+            },
+            _ => false,
+        }
+    }
 }
 
 /// Why [`ResourceIo::get_live`] could not read the live object.

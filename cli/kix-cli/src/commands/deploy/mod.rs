@@ -577,6 +577,23 @@ impl RunEnd {
     }
 }
 
+impl<'a> Ended<'a> {
+    /// Return how a run that did not succeed ended. Only a run that could
+    /// not start its record ends with `BeginFailed`. Such a run applied
+    /// nothing and never marks the record Failed, but the scheduler may not
+    /// know whether the start landed.
+    pub(crate) fn of(result: &'a Result<DeployResult, scheduler::DeployError>) -> Self {
+        match result {
+            Err(scheduler::DeployError::BeginFailed { record, .. }) => match record {
+                scheduler::RecordStart::NotStarted => Ended::NotStarted,
+                scheduler::RecordStart::Unknown => Ended::StartUnknown,
+            },
+            Err(scheduler::DeployError::Cancelled { reason, .. }) => Ended::Interrupted(reason),
+            _ => Ended::Failed,
+        }
+    }
+}
+
 /// Verify that the cached build used by `--offline` matches the
 /// Active record of `cluster` in the connected Kubernetes context.
 ///
@@ -1167,16 +1184,12 @@ async fn run_locked(
             println!("{}", summary_line(counts, command, true));
         }
         None => {
-            let interrupted = match &result {
-                Err(scheduler::DeployError::Cancelled { reason, .. }) => Some(reason.as_str()),
-                _ => None,
-            };
             let closing = Closing {
                 command,
                 cluster: cluster_name,
                 record: record.as_deref(),
                 previous,
-                interrupted,
+                ended: Ended::of(&result),
                 current: end.current,
                 on_error_continue: options.on_error == OnError::Continue,
                 only: &only,

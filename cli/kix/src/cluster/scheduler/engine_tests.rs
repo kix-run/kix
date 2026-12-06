@@ -977,7 +977,16 @@ async fn a_failed_begin_stops_the_run_before_any_node() {
     .await
     .unwrap_err();
 
-    assert!(matches!(err, DeployError::BeginFailed { .. }), "{err}");
+    assert!(
+        matches!(
+            err,
+            DeployError::BeginFailed {
+                record: RecordStart::NotStarted,
+                ..
+            }
+        ),
+        "{err}"
+    );
     assert!(
         err.to_string().contains("records under a retired group"),
         "{err}"
@@ -1004,7 +1013,18 @@ async fn a_begin_that_does_not_answer_stops_the_run_before_any_node() {
     .await
     .unwrap_err();
 
-    assert!(matches!(err, DeployError::BeginFailed { .. }), "{err}");
+    // The start may still land after the timeout, so the run cannot say
+    // the record was not started.
+    assert!(
+        matches!(
+            err,
+            DeployError::BeginFailed {
+                record: RecordStart::Unknown,
+                ..
+            }
+        ),
+        "{err}"
+    );
     assert_eq!(ops.calls(), vec![Call::Begin]);
     assert!(rec.best_effort_failures().is_empty());
 }
