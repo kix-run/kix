@@ -56,6 +56,7 @@ use crate::manifest::lifecycle::{Lifecycle, lifecycle_of};
 use crate::manifest::types::{self, ResourceId};
 
 use super::apply::ChangeAction;
+use super::scheduler::INLINE_BEST_EFFORT_TIMEOUT;
 
 /// The lifecycle value for resources whose data requires migration.
 const LIFECYCLE_STATEFUL: &str = "stateful";
@@ -221,12 +222,33 @@ pub enum DataHeld {
     /// Kix built. Kix cannot see where it keeps its data, so it may hold
     /// some.
     NotDeclared,
+    /// Kix has no manifest of the object: no earlier build names it and
+    /// the plan did not read it on the cluster. It may hold data.
+    NotRead,
 }
 
 impl DataHeld {
     /// Return whether the object holds data or may hold data.
     pub fn may_hold(self) -> bool {
         self != DataHeld::No
+    }
+
+    /// Return why Kix gives this answer, as a clause that can follow the
+    /// object's name.
+    pub fn why(self) -> &'static str {
+        match self {
+            DataHeld::No => {
+                "it is marked as holding no data, or is a built-in resource without storage"
+            }
+            DataHeld::Yes => "it is marked as holding data or declares storage",
+            DataHeld::NotDeclared => {
+                "this custom resource declares no storage and has no `holdsData` declaration \
+                 (`scope.mkCRD` or `scope.mkCRDRef`)"
+            }
+            DataHeld::NotRead => {
+                "Kix could not read its manifest from the cluster or an earlier build"
+            }
+        }
     }
 }
 
@@ -252,22 +274,163 @@ pub fn may_hold_data(manifest: &Value) -> bool {
 
 /// Return the objects of `rids` that hold data or may hold data, each with
 /// which of the two it is ([`data_held`]), judged by the first manifest in
-/// `manifests` with the same id. An object with no manifest there is left
-/// out.
+/// `manifests` with the same id. An object with no manifest there is
+/// [`DataHeld::NotRead`].
 pub fn holding_data(rids: &[ResourceId], manifests: &[Value]) -> HashMap<ResourceId, DataHeld> {
-    let wanted: HashSet<&ResourceId> = rids.iter().collect();
-    let mut seen = HashSet::new();
-    manifests
-        .iter()
-        .filter_map(|m| {
-            let rid = ResourceId::from_value(m);
-            if !wanted.contains(&rid) || !seen.insert(rid.clone()) {
-                return None;
-            }
-            let held = data_held(m);
-            held.may_hold().then_some((rid, held))
-        })
+    judge_deletes(rids, manifests)
+        .into_iter()
+        .filter_map(|(rid, judged)| judged.held.may_hold().then_some((rid, judged.held)))
         .collect()
+}
+
+/// What Kix knows about the data an object it deletes holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Judged {
+    pub held: DataHeld,
+    /// Whether deleting the object deletes the data it holds, as the Kix
+    /// library recorded it for the object's kind (`losesData` in the
+    /// `kix.run/fixed-fields` record). `None` when its manifest carries no
+    /// record.
+    pub loses: Option<bool>,
+}
+
+impl Judged {
+    /// Return whether deleting the object deletes data it holds, or may:
+    /// it holds data or Kix cannot tell, and [`data_outcome`] does not say
+    /// that the data stays. `volume` is the claim's bound volume, when read.
+    pub fn deletes_data(&self, volume: Option<&ClaimVolume>) -> bool {
+        self.held.may_hold()
+            && data_outcome(self, volume).is_none_or(|o| o.fate == DataFate::Deleted)
+    }
+}
+
+/// Judge each object of `rids` by the first manifest in `manifests` with
+/// the same id ([`data_held`]). An object with no manifest there is
+/// [`DataHeld::NotRead`].
+pub fn judge_deletes(rids: &[ResourceId], manifests: &[Value]) -> HashMap<ResourceId, Judged> {
+    let wanted: HashSet<&ResourceId> = rids.iter().collect();
+    let mut judged: HashMap<ResourceId, Judged> = HashMap::new();
+    for m in manifests {
+        let rid = ResourceId::from_value(m);
+        if !wanted.contains(&rid) || judged.contains_key(&rid) {
+            continue;
+        }
+        let loses = crate::manifest::fixed::FixedFields::of(m).map(|f| f.loses_data());
+        judged.insert(
+            rid,
+            Judged {
+                held: data_held(m),
+                loses,
+            },
+        );
+    }
+    for rid in rids {
+        judged.entry(rid.clone()).or_insert(Judged {
+            held: DataHeld::NotRead,
+            loses: None,
+        });
+    }
+    judged
+}
+
+/// The volume a PersistentVolumeClaim is bound to, as a plan read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaimVolume {
+    /// The PersistentVolume's name.
+    pub name: String,
+    /// Its `spec.persistentVolumeReclaimPolicy`, or `None` when Kix could
+    /// not read the volume.
+    pub reclaim_policy: Option<String>,
+}
+
+/// Read the volume PersistentVolumeClaim `claim` is bound to, with its
+/// reclaim policy. Return `None` for any other kind, and for a claim that
+/// is not bound or that Kix cannot read. A volume Kix cannot read gives a
+/// reclaim policy of `None`. A read with no answer within
+/// [`INLINE_BEST_EFFORT_TIMEOUT`] counts as one Kix cannot read.
+pub(crate) async fn read_claim_volume(
+    resources: &dyn crate::cluster::ops::ResourceIo,
+    claim: &ResourceId,
+) -> Option<ClaimVolume> {
+    if !claim.group.is_empty() || claim.kind != "PersistentVolumeClaim" {
+        return None;
+    }
+    let read = |id| tokio::time::timeout(INLINE_BEST_EFFORT_TIMEOUT, resources.get_live(id));
+    let live = read(claim).await.ok()?.ok()??;
+    let name = live.pointer("/spec/volumeName")?.as_str()?.to_string();
+    let volume = ResourceId::new("", "PersistentVolume", types::CLUSTER_SCOPED, &name);
+    let reclaim_policy = match read(&volume).await {
+        Ok(Ok(Some(pv))) => pv
+            .pointer("/spec/persistentVolumeReclaimPolicy")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        _ => None,
+    };
+    Some(ClaimVolume {
+        name,
+        reclaim_policy,
+    })
+}
+
+/// What happens to the data an object holds when Kix deletes it.
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+pub struct DataOutcome {
+    pub fate: DataFate,
+    /// Why, in a sentence that can follow the object's name.
+    pub why: String,
+}
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum DataFate {
+    /// The data goes with the object.
+    Deleted,
+    /// The data stays on the cluster or in its storage after the delete.
+    Kept,
+}
+
+/// Return what deleting an object that holds data does to that data, or
+/// `None` when Kix cannot tell. The volume a claim is bound to
+/// (`volume`) answers for a PersistentVolumeClaim, by its reclaim policy.
+/// Otherwise the record the Kix library made for the object's kind
+/// answers (`judged.loses`).
+pub fn data_outcome(judged: &Judged, volume: Option<&ClaimVolume>) -> Option<DataOutcome> {
+    if !judged.held.may_hold() {
+        return None;
+    }
+    if let Some(volume) = volume {
+        let name = &volume.name;
+        return Some(match volume.reclaim_policy.as_deref() {
+            Some("Retain") => DataOutcome {
+                fate: DataFate::Kept,
+                why: format!(
+                    "PersistentVolume {name} stays on the cluster because its reclaim policy is \
+                     Retain."
+                ),
+            },
+            Some(policy) => DataOutcome {
+                fate: DataFate::Deleted,
+                why: format!(
+                    "PersistentVolume {name} will also be deleted (reclaim policy {policy})."
+                ),
+            },
+            None => return None,
+        });
+    }
+    match judged.loses? {
+        true => Some(DataOutcome {
+            fate: DataFate::Deleted,
+            why: "Deleting it deletes its stored data.".into(),
+        }),
+        false => Some(DataOutcome {
+            fate: DataFate::Kept,
+            why: "Kubernetes keeps the volume claims that hold its data.".into(),
+        }),
+    }
 }
 
 /// Derive a short "why did this change" reason by comparing source and target
@@ -1019,7 +1182,7 @@ mod tests {
     }
 
     /// The first manifest of each object decides, and an object with no
-    /// manifest is left out.
+    /// manifest is one Kix did not read.
     #[test]
     fn holding_data_judges_the_first_manifest_of_each_object() {
         let pvc = json!({
@@ -1039,7 +1202,13 @@ mod tests {
             config,
         ];
         let held = holding_data(&rids, &manifests);
-        assert_eq!(held, HashMap::from([(rid(&pvc), DataHeld::Yes)]));
+        assert_eq!(
+            held,
+            HashMap::from([
+                (rid(&pvc), DataHeld::Yes),
+                (rids[2].clone(), DataHeld::NotRead)
+            ])
+        );
     }
 
     /// A custom resource with no mark is told apart from one that says it
@@ -1126,6 +1295,48 @@ mod tests {
         let pairs = detect_migration_pairs(&new, &old, &Instances::default());
         assert_eq!(pairs.len(), 1);
         assert_eq!(pairs[0].reason, "SGCluster removed, Cluster added");
+    }
+
+    /// A claim's bound volume answers what its delete does to its data, by
+    /// the volume's reclaim policy. Without one, the record the library
+    /// made for the kind answers, and without that Kix cannot tell.
+    #[test]
+    fn the_outcome_of_a_delete_follows_the_volume_or_the_record() {
+        let holds = Judged {
+            held: DataHeld::Yes,
+            loses: Some(true),
+        };
+        let volume = |policy: Option<&str>| ClaimVolume {
+            name: "pvc-1".into(),
+            reclaim_policy: policy.map(str::to_string),
+        };
+        let fate =
+            |judged: &Judged, v: Option<&ClaimVolume>| data_outcome(judged, v).map(|o| o.fate);
+        assert_eq!(
+            fate(&holds, Some(&volume(Some("Delete")))),
+            Some(DataFate::Deleted)
+        );
+        assert_eq!(
+            fate(&holds, Some(&volume(Some("Retain")))),
+            Some(DataFate::Kept)
+        );
+        assert_eq!(fate(&holds, Some(&volume(None))), None);
+        assert_eq!(fate(&holds, None), Some(DataFate::Deleted));
+        let keeps_claims = Judged {
+            loses: Some(false),
+            ..holds
+        };
+        assert_eq!(fate(&keeps_claims, None), Some(DataFate::Kept));
+        let unrecorded = Judged {
+            loses: None,
+            ..holds
+        };
+        assert_eq!(fate(&unrecorded, None), None);
+        let none = Judged {
+            held: DataHeld::No,
+            loses: Some(true),
+        };
+        assert_eq!(fate(&none, None), None);
     }
 
     #[test]

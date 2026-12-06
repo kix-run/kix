@@ -1,3 +1,0 @@
-# 2026-12-04 · `cli/kix/src/cluster/migrate.rs` · An orphan with no manifest is never marked as holding data.
-
-`holding_data` judges each orphan by the first manifest it finds for that object. When neither the live read nor an earlier build gives a manifest for an orphan, `holding_data` leaves the orphan out of the set, so `kix plan`, `kix diff`, and `kix gc` print its delete line without `(holds data)` and the JSON plan omits `holds_data`. Nothing tells the reader that Kix did not judge the object. The same object with a manifest could be a PersistentVolumeClaim or a database custom resource.

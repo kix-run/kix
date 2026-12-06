@@ -489,6 +489,81 @@
       ],
       "type": "object"
     },
+    "DataAnswer": {
+      "oneOf": [
+        {
+          "enum": [
+            "yes",
+            "no"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "not_known",
+          "description": "Kix cannot tell; `why` says what it is missing.",
+          "type": "string"
+        }
+      ]
+    },
+    "DataFate": {
+      "oneOf": [
+        {
+          "const": "deleted",
+          "description": "The data goes with the object.",
+          "type": "string"
+        },
+        {
+          "const": "kept",
+          "description": "The data stays on the cluster or in its storage after the delete.",
+          "type": "string"
+        }
+      ]
+    },
+    "DataJudgement": {
+      "description": "What Kix knows about the data an object it deletes holds.",
+      "properties": {
+        "answer": {
+          "$ref": "#/$defs/DataAnswer"
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataOutcome"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What happens to the data when the object is deleted. Absent when the\nobject holds none or Kix cannot tell."
+        },
+        "why": {
+          "description": "Why Kix gives this answer.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "answer",
+        "why"
+      ],
+      "type": "object"
+    },
+    "DataOutcome": {
+      "description": "What happens to the data an object holds when Kix deletes it.",
+      "properties": {
+        "fate": {
+          "$ref": "#/$defs/DataFate"
+        },
+        "why": {
+          "description": "Why, in a sentence that can follow the object's name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "fate",
+        "why"
+      ],
+      "type": "object"
+    },
     "DeployedBuild": {
       "description": "The build a cluster runs, as its Activation record names it.",
       "properties": {
@@ -1387,6 +1462,17 @@
           },
           "type": "array"
         },
+        "data": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataJudgement"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What Kix knows about the data the object holds, and what deleting it\ndoes to that data. `holds_data` and `holds_data_not_declared` say\nthe same in less detail."
+        },
         "deleting_since": {
           "description": "The object's `metadata.deletionTimestamp` when it is already being\ndeleted. The deploy does not delete it again, and waits for it.",
           "type": [
@@ -1448,6 +1534,11 @@
         {
           "const": "delete",
           "description": "Deleted (`--prune`); the dry-run delete was accepted.",
+          "type": "string"
+        },
+        {
+          "const": "delete_not_checked",
+          "description": "`--prune` deletes it, and no dry run tried the delete: the plan did\nnot read the cluster, or the dry run stopped before its prune.",
           "type": "string"
         },
         {
@@ -1644,6 +1735,13 @@
           "type": "integer"
         },
         "changed": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "deleted_with_data": {
+          "default": 0,
+          "description": "How many objects the prune deletes that hold data whose data goes\nwith them ([`Plan::deletes_data`]). Zero when the plan did not judge\nthe prune.",
           "format": "uint",
           "minimum": 0,
           "type": "integer"

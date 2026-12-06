@@ -703,7 +703,7 @@ pub fn render_plan_orphans(
                 1 => Some("1 holds data".to_string()),
                 n => Some(format!("{n} hold data")),
             },
-            match count(DataHeld::NotDeclared) {
+            match count(DataHeld::NotDeclared) + count(DataHeld::NotRead) {
                 0 => None,
                 n => Some(format!("{n} may hold data")),
             },
@@ -756,6 +756,7 @@ pub fn holds_data_note(held: DataHeld) -> String {
         DataHeld::NotDeclared => {
             format!("  {}", output::yellow("(may hold data: not declared)"))
         }
+        DataHeld::NotRead => format!("  {}", output::yellow("(may hold data: not read)")),
     }
 }
 

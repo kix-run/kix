@@ -166,7 +166,7 @@ pub fn run(args: &DeployArgs, ctx: &mut CommandContext) -> Result<Exit> {
         report_topology_labels(ctx, client, p.new_manifests());
     }
 
-    if !confirm(Command::Deploy, &cluster, args.yes)? {
+    if !confirm(Command::Deploy, &cluster, args.yes, &doc)? {
         // The log still ends with a summary line, so a program reading it
         // can tell a declined deploy from one that died before it printed.
         if args.log_format == LogFormat::Json {
@@ -327,7 +327,13 @@ pub(crate) fn refused(doc: &Plan, command: Command) -> bool {
 
 /// Ask whether to go on with `command` on `cluster`, unless `yes` is set,
 /// and return false when the user declines. Refuse when no one can answer.
-pub(crate) fn confirm(command: Command, cluster: &str, yes: bool) -> Result<bool> {
+/// The line before the question names each object whose delete deletes
+/// data in the plan `doc`. Without a question, the line is still printed.
+pub(crate) fn confirm(command: Command, cluster: &str, yes: bool, doc: &Plan) -> Result<bool> {
+    let noun = command.noun().to_lowercase();
+    if let Some(line) = crate::plan::render::data_loss_reminder(doc, &noun) {
+        output::progress_text(&format!("\n{}\n", output::red(&line)));
+    }
     if yes {
         return Ok(true);
     }
@@ -1419,9 +1425,12 @@ fn refuse_ignored_by_operator(args: &DeployArgs) -> Result<()> {
 fn run_operator(args: &DeployArgs, ctx: &mut CommandContext) -> Result<Exit> {
     // Run the same plan and pre-flight checks as a direct deploy so invalid
     // builds are rejected before the Activation is submitted to the cluster.
-    let Some(p) = prepare(&args.plan, operator_flags(flags_of(&args.plan)), None, ctx)? else {
+    let Some(mut p) = prepare(&args.plan, operator_flags(flags_of(&args.plan)), None, ctx)? else {
         return Ok(Exit::Success);
     };
+    // No dry run: the document judges the data of what the operator's
+    // prune deletes, for the section that leads the plan.
+    let doc = document(&mut p, None, false);
     // The build came from this Kix, so a withdrawn one must not hand it to
     // the operator either.
     let withdrawn_kix = withdrawn::check(&args.plan.cluster, stops::Writer::Deploy)?;
@@ -1431,6 +1440,7 @@ fn run_operator(args: &DeployArgs, ctx: &mut CommandContext) -> Result<Exit> {
         .map(str::to_string)
         .ok_or_else(|| miette!("no Activation resource found in cluster manifests"))?;
     if output::shows_prompt_subject(args.yes) {
+        output::progress_text(&crate::plan::render::render_data_loss(&doc));
         plan::print_checked(
             checked,
             "to be deleted after the apply (the operator always prunes)",

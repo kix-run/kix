@@ -69,6 +69,10 @@ pub struct DeleteWait {
     /// The controllers that the object's kind names, and what Kix found when
     /// it read them. Read only when the delete waits for a finalizer.
     pub controllers: Vec<Controller>,
+    /// For a PersistentVolumeClaim, the volume it is bound to, whose
+    /// reclaim policy says what happens to its data. `None` for any other
+    /// kind and for a claim that is bound to no volume.
+    pub volume: Option<crate::cluster::migrate::ClaimVolume>,
 }
 
 /// Why a write was refused, sorted by what the reader does about it.

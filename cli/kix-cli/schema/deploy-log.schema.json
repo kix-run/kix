@@ -924,6 +924,13 @@
         "delete": {
           "type": "boolean"
         },
+        "deletes_data": {
+          "description": "The ones of `resources` whose delete deletes data they hold, or\nmay.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "kept": {
           "items": {
             "type": "string"
