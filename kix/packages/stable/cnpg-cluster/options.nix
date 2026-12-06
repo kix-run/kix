@@ -246,7 +246,7 @@
             description = "Extension image, such as `ghcr.io/cloudnative-pg/pgvector`, mounted read-only into each instance pod. Pin it by `tag` and `digest`.";
           };
           version = lib.mkOption {
-            type = lib.types.strMatching "[0-9]+(\\.[0-9]+)*";
+            type = kix.contracts.postgresDatabase.helpers.versionType;
             description = "Extension version the image ships, such as \"0.8.1\". Published in `out.extensions`, where cnpg-database reads it.";
           };
         };
