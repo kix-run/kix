@@ -57,7 +57,6 @@ use std::collections::{BTreeMap, HashMap};
 
 use kube::Client;
 use kube::api::DynamicObject;
-use kube::discovery::{ApiResource, Scope};
 use serde_json::Value;
 use thiserror::Error;
 
@@ -130,6 +129,16 @@ pub enum Refusal {
         kinds = .kinds.join(", ")
     )]
     NotListed { record: String, kinds: Vec<String> },
+    /// Kix needs the live objects to learn what a record names, and the API
+    /// of some group versions did not answer, so the listing missed their
+    /// kinds.
+    #[error(
+        "cannot upgrade deployment record `{record}` because the Kubernetes API server cannot reach {apis}. \
+         Nothing was changed on the cluster. \
+         Earlier versions of Kix wrote `{record}` without naming every object, so this one-time upgrade must list all Kix-managed objects on the cluster. \
+         Next: run `kubectl get apiservices` to inspect the unavailable APIService, restore its backing Service, and run the command again"
+    )]
+    Unavailable { record: String, apis: String },
 }
 
 /// Why a conversion could not be written.
@@ -350,6 +359,64 @@ fn named(index: &RecordPackageIndex, hash: &str, live: &Live<'_>) -> Option<Revi
 /// Return whether Kix needs the live objects to learn what `record` names:
 /// it has no package index, or its index does not name every object it
 /// lists with its group.
+/// Refuse when the listing of live objects missed the kinds of the group
+/// versions in `unavailable` and a record's conversion reads that listing
+/// ([`first_reading_live_listing`]).
+pub fn refuse_partial_listing(
+    current: Option<&Record>,
+    own: &[Record],
+    listed: &[Revision],
+    unavailable: &[crate::cluster::discovery::Unavailable],
+) -> Result<(), Refusal> {
+    if unavailable.is_empty() {
+        return Ok(());
+    }
+    match first_reading_live_listing(current, own, listed) {
+        Some(record) => Err(Refusal::Unavailable {
+            record: record.name.clone(),
+            apis: crate::cluster::discovery::and_list(unavailable),
+        }),
+        None => Ok(()),
+    }
+}
+
+/// Return the first record whose conversion learns what it names from the
+/// listing of every live object that carries Kix's label. A conversion
+/// from a listing that missed some objects would forget them for good, so
+/// a caller whose listing is incomplete refuses when this names a record.
+pub fn first_reading_live_listing<'a>(
+    current: Option<&'a Record>,
+    own: &'a [Record],
+    listed: &[Revision],
+) -> Option<&'a Record> {
+    targets(current, own, listed)
+        .into_iter()
+        .find(|record| reads_live_listing(record, current, own, listed))
+}
+
+/// Return whether converting `record` reads the listing of live objects:
+/// it has no format 1 map to read instead, and its package index does not
+/// name every object, or it is the current record and keeps orphans of a
+/// build whose record has no map.
+fn reads_live_listing(
+    record: &Record,
+    current: Option<&Record>,
+    own: &[Record],
+    listed: &[Revision],
+) -> bool {
+    let format_one = match &record.revisions {
+        Some(Ok(map)) => format_one_map(map, listed).is_some(),
+        _ => false,
+    };
+    let is_current = current.is_some_and(|c| c.name == record.name);
+    let reads_kept_notes = is_current
+        && record
+            .orphans_kept_from
+            .iter()
+            .any(|source| kept_map(own, &source.identity_hash).is_none());
+    !format_one && (needs_listing(record) || reads_kept_notes)
+}
+
 fn needs_listing(record: &Record) -> bool {
     let Some(index) = &record.package_index else {
         return true;
@@ -608,15 +675,7 @@ fn convert(
             Some(Ok(map)) => format_one_map(map, listed),
             _ => None,
         };
-        let reads_kept_notes = is_current
-            && record
-                .orphans_kept_from
-                .iter()
-                .any(|source| kept_map(own, &source.identity_hash).is_none());
-        if !forbidden.is_empty()
-            && format_one.is_none()
-            && (needs_listing(record) || reads_kept_notes)
-        {
+        if !forbidden.is_empty() && reads_live_listing(record, current, own, listed) {
             let mut kinds = forbidden.to_vec();
             kinds.sort();
             kinds.dedup();
@@ -842,11 +901,13 @@ pub async fn write(
 /// Read what the conversion of Kix cluster `cluster` needs and write it,
 /// for a run that deploys the build whose hashes are `build`. Return whether
 /// it converted a record. List the live objects, with one request per kind
-/// of `discovery`, only when a record needs converting.
+/// of `discovery`, only when a record needs converting, and refuse when
+/// that listing misses the kinds of a group version whose API did not
+/// answer ([`refuse_partial_listing`]).
 pub async fn run(
     client: &Client,
     records: &Records,
-    discovery: &[(ApiResource, Scope)],
+    discovery: &crate::cluster::discovery::Discovery,
     cluster: &str,
     build: &BuildHashes,
 ) -> Result<bool, ConvertError> {
@@ -867,6 +928,8 @@ pub async fn run(
     let live = crate::cluster::inventory::list_managed(client, discovery)
         .await
         .map_err(|e| ConvertError::Listing(e.to_string()))?;
+    refuse_partial_listing(current, &own, &listed, &live.unavailable)
+        .map_err(|e| ConvertError::Refused(Box::new(e)))?;
     let conversion = plan(
         cluster,
         current,

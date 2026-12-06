@@ -29,8 +29,7 @@
 # Kubernetes versions: when the cluster sets `k8sVersion`, the package
 # leaves out the collectors whose API that version does not serve, and
 # their kinds from the ClusterRole. Those are the MutatingAdmissionPolicy
-# collectors before 1.36 and the ValidatingAdmissionPolicy collectors
-# before 1.30. `--resources` in `extraArgs` replaces that choice.
+# collectors before 1.36. `--resources` in `extraArgs` replaces that choice.
 #
 # Limits: one replica at every availability level (`availability.max =
 # "none"` on the Deployment), because a second unsharded replica duplicates
@@ -106,13 +105,11 @@ in
 
         # Name the first Kubernetes version that serves the API a collector
         # reads, for the collectors that read admissionregistration.k8s.io/v1
-        # kinds newer than the package's minimum. Kubernetes 1.34 and 1.35
-        # serve MutatingAdmissionPolicy as v1beta1 only.
+        # kinds newer than the oldest Kubernetes Kix runs against. Kubernetes
+        # 1.34 and 1.35 serve MutatingAdmissionPolicy as v1beta1 only.
         collectorsSince = {
           mutatingadmissionpolicies = "1.36";
           mutatingadmissionpolicybindings = "1.36";
-          validatingadmissionpolicies = "1.30";
-          validatingadmissionpolicybindings = "1.30";
         };
         # A cluster with no `k8sVersion` keeps every collector.
         served =
@@ -292,6 +289,8 @@ in
                 builtins.filter served (builtins.attrNames collectorsSince)
               )
               ++ [
+                (admReg.validatingadmissionpolicies |> watch)
+                (admReg.validatingadmissionpolicybindings |> watch)
                 (admReg.validatingwebhookconfigurations |> watch)
                 (net.networkpolicies |> watch)
                 (net.ingresses |> watch)

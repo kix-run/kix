@@ -10,7 +10,21 @@
 }:
 
 let
-  inherit (import ../../core/kubernetes.nix) window;
+  inherit (import ../../core/kubernetes.nix) window minimum;
+
+  # The evaluator loaded so that a failed assertion does not stop the
+  # build, which leaves `diagnostics.failedAssertions` readable.
+  evalCaught = (import ../caught.nix { inherit lib; }).loadCaught ../../eval {
+    inherit lib;
+    k8s = import ../../core { inherit lib; };
+    self = ../../../..;
+  };
+  failedOn =
+    k8sVersion:
+    (evalCaught.buildCluster {
+      name = "test";
+      modules = [ { inherit k8sVersion; } ];
+    }).diagnostics.failedAssertions;
   versions = import ../../core/version.nix { inherit lib; };
   metaLib = import ../../meta.nix { inherit lib; };
 
@@ -349,6 +363,26 @@ lib.mapAttrs' (
   )
 ) ranges
 // {
+  # A cluster older than the oldest Kubernetes Kix runs against fails the
+  # build with the id the CLI prints when it meets such a server.
+  k8s-minimum-refuses-older-clusters =
+    let
+      refused = v: builtins.any (lib.hasInfix "K7858") (map builtins.toJSON (failedOn v));
+    in
+    (
+      minimum == "1.30"
+      && refused "1.29"
+      && refused "1.29.4"
+      && !(refused minimum)
+      && !(refused "1.36")
+      && !(refused "1")
+      && !(refused null)
+      && builtins.any (lib.hasInfix "requires Kubernetes 1.30 or newer") (
+        map builtins.toJSON (failedOn "1.29")
+      )
+    )
+    || throw "k8s-minimum-refuses-older-clusters: ${builtins.toJSON (failedOn "1.29")}";
+
   # A stable package that refuses a version in the window would stop every
   # cluster on that version, so the bump that narrows a range fails here.
   k8s-window-stable-packages-cover-it =
@@ -445,10 +479,8 @@ lib.mapAttrs' (
       && builtins.elem "pods" (resourcesFlag "1.35")
       && !(builtins.elem mutating (granted "1.35"))
       && builtins.elem validating (granted "1.35")
-      && !(builtins.elem validating (resourcesFlag "1.29"))
-      && !(builtins.elem validating (granted "1.29"))
     )
-    || throw "kube-state-metrics collectors: 1.35 ${builtins.toJSON (resourcesFlag "1.35")}, 1.29 ${builtins.toJSON (resourcesFlag "1.29")}, 1.36 ${builtins.toJSON (resourcesFlag "1.36")}, role on 1.35 ${builtins.toJSON (granted "1.35")}";
+    || throw "kube-state-metrics collectors: 1.35 ${builtins.toJSON (resourcesFlag "1.35")}, 1.36 ${builtins.toJSON (resourcesFlag "1.36")}, role on 1.35 ${builtins.toJSON (granted "1.35")}";
 
   # A `supported` bound that is not a version is the author's error.
   k8s-supported-range-malformed-fails =

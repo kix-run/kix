@@ -38,7 +38,7 @@ pub async fn connect_and_verify(session: &LazySession) -> Result<(Client, Record
 
 /// Discover and open the cluster's Activation records, verifying read access.
 async fn open_records(client: &Client) -> Result<Records> {
-    let discovery = discovery::discover_resources(client)
+    let discovery = discovery::discover_kix_groups(client)
         .await
         .map_err(|e| miette!("{e}"))?;
     let records = Records::open_installed(client, &discovery).map_err(|e| miette!("{e}"))?;
@@ -112,8 +112,10 @@ pub async fn require_features(client: &Client) -> Result<()> {
 /// Kix operator older than this Kix
 /// ([`kix::cluster::activation::features::operator_without_revisions`]).
 /// A Kubernetes cluster that serves no Activation kind has no such record.
+/// Only Kix's own API groups are discovered, so an unavailable add-on API
+/// does not stop a deploy here.
 pub(crate) async fn refuse_older_operator(client: &Client, cluster: &str) -> Result<()> {
-    let discovery = kix::cluster::discovery::discover_resources(client)
+    let discovery = kix::cluster::discovery::discover_kix_groups(client)
         .await
         .map_err(|e| miette!("{e}"))?;
     let opened = Records::open(client, &discovery).map_err(|e| miette!("{e}"))?;

@@ -54,7 +54,7 @@ use crate::build_source::SopsSources;
 use crate::cluster::activation::{KeptOrphans, OpenedRecords, Record, Records, features};
 use crate::cluster::apply::ChangeAction;
 use crate::cluster::binding;
-use crate::cluster::discovery;
+use crate::cluster::discovery::{self, Discovery};
 use crate::cluster::edges::Prior;
 use crate::cluster::errors;
 use crate::cluster::errors::FetchError;
@@ -128,14 +128,17 @@ struct Changes {
 /// from what that cluster serves.
 pub struct Target {
     client: Client,
-    discovery: Vec<(ApiResource, Scope)>,
+    discovery: Discovery,
     sops: SopsSources,
 }
 
 impl Target {
-    /// Discover what the cluster behind `client` serves.
+    /// Discover what the cluster behind `client` serves. A group version
+    /// whose API does not answer stops the plan only when the build, or an
+    /// object the plan must judge, has a kind it may serve
+    /// ([`Discovery::require_kinds_of`]).
     pub async fn connect(client: Client, sops: SopsSources) -> Result<Target, FetchError> {
-        let discovery = discovery::discover_resources(&client).await?;
+        let discovery = discovery::discover_available(&client).await?;
         Ok(Target {
             client,
             discovery,
@@ -261,7 +264,7 @@ async fn supersede(client: &Client, names: &[String]) -> usize {
     if names.is_empty() {
         return 0;
     }
-    let Ok(discovery) = discovery::discover_resources(client).await else {
+    let Ok(discovery) = discovery::discover_available(client).await else {
         return 0;
     };
     let Some(records) = Records::open(client, &discovery)
@@ -592,7 +595,7 @@ impl CheckedPlan {
     /// prints the plan's reruns or decides whether to start.
     pub async fn read_last_runs(&mut self, client: &Client) -> Result<LastRuns, PlanError> {
         let last_runs = if self.plan.reads_last_runs() {
-            let discovery = discovery::discover_resources(client)
+            let discovery = discovery::discover_available(client)
                 .await
                 .map_err(|e| PlanError::Discovery(Box::new(e)))?;
             self.plan.read_last_runs(client, &discovery).await
@@ -677,7 +680,7 @@ impl CheckedPlan {
         self.ask_takes_back(&target).await;
         let dry = Arc::new(DryRun::new(
             target.client,
-            target.discovery,
+            target.discovery.into_resources(),
             self.cluster.clone(),
             self.force(),
             target.sops,
@@ -717,7 +720,7 @@ impl CheckedPlan {
         let (cluster, _) = Cluster::new(
             KubeResources::new(
                 lock.guarded(&target.client),
-                target.discovery,
+                target.discovery.into_resources(),
                 self.cluster,
                 force,
             )
@@ -1220,7 +1223,7 @@ impl<'a> Planner<'a> {
             cluster: cluster.to_string(),
             source: Box::new(e),
         };
-        let discovery = discovery::discover_resources(client)
+        let discovery = discovery::discover_available(client)
             .await
             .map_err(|e| PlanError::Discovery(Box::new(e)))?;
         let opened = Records::open(client, &discovery).map_err(PlanError::Domain)?;
@@ -1761,12 +1764,14 @@ async fn ledger_for(
     let conversion = if convert::targets(current, own, &listed).is_empty() {
         crate::cluster::revision::Conversion::default()
     } else {
-        let discovery = discovery::discover_resources(client)
+        let discovery = discovery::discover_available(client)
             .await
             .map_err(|e| PlanError::Discovery(Box::new(e)))?;
         let sweep = inventory::list_managed(client, &discovery)
             .await
             .map_err(|e| PlanError::Reconstruct(e.to_string()))?;
+        convert::refuse_partial_listing(current, own, &listed, &sweep.unavailable)
+            .map_err(|e| PlanError::Conversion(Box::new(e)))?;
         convert::plan(
             &tenancy.cluster,
             current,
@@ -1794,7 +1799,7 @@ async fn ledger_for(
 /// older than this Kix ([`crate::cluster::activation::features::operator_without_revisions`]),
 /// before a command that will take the lock plans anything.
 pub(crate) async fn refuse_older_operator(client: &Client, cluster: &str) -> Result<(), PlanError> {
-    let discovery = discovery::discover_resources(client)
+    let discovery = discovery::discover_available(client)
         .await
         .map_err(|e| PlanError::Discovery(Box::new(e)))?;
     let opened = Records::open(client, &discovery).map_err(PlanError::Domain)?;
@@ -1958,7 +1963,7 @@ fn select_only(
 
 /// List each kind of `ids` on the cluster behind `client`, once.
 async fn read_live(client: &Client, ids: &[ResourceId]) -> Result<LiveObjects, PlanError> {
-    let discovery = discovery::discover_resources(client)
+    let discovery = discovery::discover_available(client)
         .await
         .map_err(|e| PlanError::Discovery(Box::new(e)))?;
     LiveObjects::list(client, &discovery, ids)
@@ -2047,7 +2052,7 @@ pub async fn keep_shared(
     if orphans.is_empty() {
         return Ok((orphans, Vec::new()));
     }
-    let discovery = discovery::discover_resources(client)
+    let discovery = discovery::discover_available(client)
         .await
         .map_err(|e| PlanError::Discovery(Box::new(e)))?;
     let records = Records::open(client, &discovery).map_err(PlanError::Domain)?;
@@ -2069,7 +2074,7 @@ pub async fn keep_held(
     if candidates.is_empty() {
         return Ok((candidates, Vec::new()));
     }
-    let discovery = discovery::discover_resources(client)
+    let discovery = discovery::discover_available(client)
         .await
         .map_err(|e| PlanError::Discovery(Box::new(e)))?;
     let records = Records::open(client, &discovery).map_err(PlanError::Domain)?;
@@ -2232,6 +2237,32 @@ mod tests {
         ResourceId::new("", kind, ns, name)
     }
 
+    /// An add-on API that does not answer stops the plan only when the plan
+    /// must read an object of its group. Objects of every other kind are
+    /// read as usual.
+    #[tokio::test]
+    async fn an_unavailable_api_stops_only_a_read_of_its_group() {
+        let api = FakeApi::new([]);
+        api.fail_next("/apis/batch/v1", u32::MAX, 503);
+        let config_map = rid("ConfigMap", "app", "c");
+        let job = ResourceId::new("batch", "Job", "app", "j");
+
+        let live = read_live(&api.client(), std::slice::from_ref(&config_map))
+            .await
+            .unwrap();
+        assert!(matches!(
+            live.get(&config_map),
+            crate::cluster::inventory::Live::Absent
+        ));
+
+        let err = read_live(&api.client(), &[config_map, job])
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("`batch/v1`"), "{err}");
+        assert!(err.contains("kubectl get apiservices"), "{err}");
+    }
+
     /// The plan reads the controller of each prune delete that waits for a
     /// finalizer, and reads nothing for a delete with no finalizer or an
     /// object whose kind names no controller.
@@ -2326,8 +2357,14 @@ mod tests {
                 },
             }),
         ]);
+        let cluster_role = ResourceId::new(
+            "rbac.authorization.k8s.io",
+            "ClusterRole",
+            CLUSTER_SCOPED,
+            "shared",
+        );
         let orphans = vec![
-            rid("ClusterRole", CLUSTER_SCOPED, "shared"),
+            cluster_role,
             rid("ConfigMap", CLUSTER_SCOPED, "shared-cm"),
             rid("ConfigMap", "app", "mine"),
         ];

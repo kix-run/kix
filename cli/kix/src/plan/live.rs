@@ -22,13 +22,12 @@ use std::sync::Arc;
 
 use kube::api::DynamicObject;
 use kube::client::Client;
-use kube::discovery::{ApiResource, Scope};
 use serde_json::Value;
 use thiserror::Error;
 
 use crate::cluster::activation::{Record, Records};
 use crate::cluster::apply::ChangeAction;
-use crate::cluster::discovery;
+use crate::cluster::discovery::{self, Discovery};
 use crate::cluster::edges::Prior;
 use crate::cluster::errors::FetchError;
 use crate::cluster::graph::{GraphError, ResourceGraph};
@@ -132,7 +131,7 @@ pub struct DriftNotReverted {
 /// [`LivePlan::run`].
 pub struct LivePlan {
     client: Client,
-    discovery: Vec<(ApiResource, Scope)>,
+    discovery: Discovery,
     cluster: String,
     record: Record,
     plan: DeployPlan,
@@ -197,7 +196,9 @@ impl LivePlan {
         deploys: bool,
     ) -> Result<LivePlan, LivePlanError> {
         let cluster = cluster_of(activation).unwrap_or_default();
-        let discovery = discovery::discover_resources(client)
+        // A group version whose API does not answer stops the plan only
+        // when an object it must judge has a kind that group may serve.
+        let discovery = discovery::discover_available(client)
             .await
             .map_err(|e| LivePlanError::Fetch(Box::new(e)))?;
         let records = Records::open(client, &discovery).map_err(LivePlanError::Domain)?;
@@ -216,6 +217,13 @@ impl LivePlan {
             use crate::cluster::revision::convert;
             let own = tenancy.own_records();
             let current = convert::current_of(tenancy.own_current(), own);
+            convert::refuse_partial_listing(
+                current,
+                own,
+                &tenancy.own_listed_revisions(),
+                &listed.unavailable,
+            )
+            .map_err(|e| LivePlanError::Conversion(Box::new(e)))?;
             let conversion = convert::plan(
                 &cluster,
                 current,
@@ -430,7 +438,7 @@ impl LivePlan {
         let (cluster, _) = Cluster::new(
             KubeResources::new(
                 lock.guarded(&self.client),
-                self.discovery,
+                self.discovery.into_resources(),
                 self.cluster,
                 // The operator runs unattended; surface conflicts in
                 // Activation status rather than silently clobbering fields

@@ -26,6 +26,13 @@
 //! [`FakeApi::serve_version`] has set what it says. Anything else answers
 //! 404.
 //!
+//! `/api` and `/apis` answer with the aggregated discovery document when the
+//! request asks for it, as Kubernetes 1.30 and later do. In that document a
+//! group version that [`FakeApi::fail_next`] fails with a 5xx status is
+//! `Stale` and lists no kinds, and one it fails with 404 is left out.
+//! [`FakeApi::legacy_discovery`] answers with the plain documents instead,
+//! as an older server does, which Kix refuses.
+//!
 //! [`FakeApi::after_get`] changes an object right after the next GET of it
 //! is answered, which models a concurrent writer between a read and a delete.
 //! [`FakeApi::on_apply`] changes what the next apply of an object stores,
@@ -174,6 +181,9 @@ struct State {
     no_kix_kinds: bool,
     /// What `/version` answers, once set.
     version: Option<Value>,
+    /// Discovery answers only with the plain documents
+    /// ([`FakeApi::legacy_discovery`]).
+    legacy_discovery: bool,
     /// Applies keep `metadata.managedFields` ([`FakeApi::track_owners`]).
     owners: bool,
     /// How many more requests reach the state before every later one is
@@ -394,6 +404,13 @@ impl FakeApi {
         self.state.lock().unwrap().cut = Some(requests);
     }
 
+    /// Answer `/api` and `/apis` with the plain documents even when the
+    /// request asks for aggregated discovery, as a server before Kubernetes
+    /// 1.30 may do.
+    pub fn legacy_discovery(&self) {
+        self.state.lock().unwrap().legacy_discovery = true;
+    }
+
     /// Let every request through again after [`FakeApi::cut_after`].
     pub fn restore(&self) {
         self.state.lock().unwrap().cut = None;
@@ -544,9 +561,21 @@ impl FakeApi {
                     .unwrap_or_default();
                 let apply = content_type.starts_with(b"application/apply-patch");
                 let json_patch = content_type.starts_with(b"application/json-patch");
+                let aggregated = req.headers().get(http::header::ACCEPT).is_some_and(|v| {
+                    String::from_utf8_lossy(v.as_bytes()).contains("as=APIGroupDiscoveryList")
+                });
                 let body = req.into_body().collect().await.unwrap().to_bytes();
-                let (status, content_type, body) =
-                    api.respond(&method, &path, &query, &body, apply, json_patch);
+                let (status, content_type, body) = api.respond(
+                    &method,
+                    &path,
+                    &query,
+                    &body,
+                    Request {
+                        apply,
+                        json_patch,
+                        aggregated,
+                    },
+                );
                 let resp = http::Response::builder()
                     .status(status)
                     .header("content-type", content_type)
@@ -567,9 +596,13 @@ impl FakeApi {
         path: &str,
         query: &str,
         body: &[u8],
-        apply: bool,
-        json_patch: bool,
+        request: Request,
     ) -> (u16, &'static str, String) {
+        let Request {
+            apply,
+            json_patch,
+            aggregated,
+        } = request;
         {
             let mut st = self.state.lock().unwrap();
             match st.cut {
@@ -607,10 +640,11 @@ impl FakeApi {
                 return (code, "text/plain", format!("{code} page not found\n"));
             }
         }
-        let (status, value) = self.handle(method, path, query, body, apply, json_patch);
+        let (status, value) = self.handle(method, path, query, body, apply, json_patch, aggregated);
         (status, "application/json", value.to_string())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn handle(
         &self,
         method: &http::Method,
@@ -619,6 +653,7 @@ impl FakeApi {
         body: &[u8],
         apply: bool,
         json_patch: bool,
+        aggregated: bool,
     ) -> (u16, Value) {
         let mut st = self.state.lock().unwrap();
         if path == "/version" {
@@ -633,6 +668,12 @@ impl FakeApi {
         }
         if st.no_kix_kinds {
             kinds.retain(|(group, ..)| *group != keys::DOMAIN);
+        }
+        if aggregated
+            && !st.legacy_discovery
+            && let Some(doc) = aggregated_discovery(&kinds, path, &mut st.failures)
+        {
+            return (200, doc);
         }
         if let Some(doc) = discovery(&kinds, path) {
             return (200, doc);
@@ -1327,6 +1368,96 @@ fn merge_patch(target: &mut Value, patch: &Value) {
             merge_patch(object.entry(key.clone()).or_insert(Value::Null), value);
         }
     }
+}
+
+/// How a request asks to be read, from its headers.
+struct Request {
+    /// The content type is a server-side apply.
+    apply: bool,
+    /// The content type is a JSON patch.
+    json_patch: bool,
+    /// The Accept header asks for the aggregated discovery document.
+    aggregated: bool,
+}
+
+/// Return the aggregated discovery document at `path` (`/api` or `/apis`)
+/// for the served `kinds`. A group version with a pending 5xx in `failures`
+/// is `Stale`, and one with a pending 404 is left out. Each such answer
+/// uses up one of the failure's requests.
+fn aggregated_discovery(
+    kinds: &[(&str, &str, &str, &str, bool)],
+    path: &str,
+    failures: &mut [(String, u32, u16)],
+) -> Option<Value> {
+    let core = match path.trim_matches('/') {
+        "api" => true,
+        "apis" => false,
+        _ => return None,
+    };
+    let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
+    for (g, v, ..) in kinds.iter().filter(|(g, ..)| g.is_empty() == core) {
+        match groups.iter_mut().find(|(name, _)| name == g) {
+            Some((_, versions)) if !versions.contains(v) => versions.push(v),
+            Some(_) => {}
+            None => groups.push((g, vec![v])),
+        }
+    }
+    let mut failed = |group: &str, version: &str| -> Option<u16> {
+        let path = if group.is_empty() {
+            format!("/api/{version}")
+        } else {
+            format!("/apis/{group}/{version}")
+        };
+        let f = failures
+            .iter_mut()
+            .find(|(p, remaining, _)| *p == path && *remaining > 0)?;
+        if f.1 != u32::MAX {
+            f.1 -= 1;
+        }
+        Some(f.2)
+    };
+    let items: Vec<Value> = groups
+        .into_iter()
+        .map(|(g, versions)| {
+            let versions: Vec<Value> = versions
+                .into_iter()
+                .filter_map(|v| {
+                    let (freshness, resources) = match failed(g, v) {
+                        Some(404) => return None,
+                        Some(_) => ("Stale", Vec::new()),
+                        None => (
+                            "Current",
+                            kinds
+                                .iter()
+                                .filter(|(kg, kv, ..)| kg == &g && kv == &v)
+                                .map(|(_, _, kind, plural, namespaced)| {
+                                    json!({
+                                        "resource": plural,
+                                        "responseKind": { "group": "", "version": "", "kind": kind },
+                                        "scope": if *namespaced { "Namespaced" } else { "Cluster" },
+                                        "verbs": ["get", "list", "delete"],
+                                    })
+                                })
+                                .collect(),
+                        ),
+                    };
+                    Some(json!({ "version": v, "resources": resources, "freshness": freshness }))
+                })
+                .collect();
+            let metadata = if g.is_empty() {
+                json!({})
+            } else {
+                json!({ "name": g })
+            };
+            json!({ "metadata": metadata, "versions": versions })
+        })
+        .collect();
+    Some(json!({
+        "kind": "APIGroupDiscoveryList",
+        "apiVersion": "apidiscovery.k8s.io/v2",
+        "metadata": {},
+        "items": items,
+    }))
 }
 
 /// Return the discovery document at `path` for the served `kinds`.
