@@ -170,8 +170,8 @@ in
       {
         assertion = stated == [ ];
         option = "extensionVersions";
-        message = "extensionVersions names ${lib.concatStringsSep ", " stated}, whose version the postgres dependency already states in its extensions.";
-        fix = "Remove ${lib.concatStringsSep ", " stated} from extensionVersions. The version set beside the extension image on the cnpg-cluster applies.";
+        message = "extensionVersions cannot set ${lib.concatStringsSep ", " stated} because extensions on cnpg-cluster already sets the version for this Database. Kix stopped the build.";
+        fix = "Remove ${lib.concatStringsSep ", " stated} from extensionVersions. To change the installed version, update image and version in extensions on the cnpg-cluster instance.";
       }
       {
         assertion = unrequested == [ ];
@@ -238,8 +238,8 @@ in
         version satisfies every connected application's required range
         (via `out.extensions`). When omitted for an extension, CloudNativePG
         installs the image's default version and leaves it unchanged across
-        upgrades. An extension from an extension image takes its version from
-        the cnpg-cluster's `extensions` instead.
+        upgrades. Extensions configured in `extensions` on `cnpg-cluster` take
+        their `version` from there and cannot be set here.
       '';
     };
 

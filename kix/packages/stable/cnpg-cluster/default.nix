@@ -75,8 +75,11 @@
 # `ghcr.io/cloudnative-pg/pgvector`. Its `version` is the one place the
 # extension's version is stated: a cnpg-database on this cluster creates the
 # extension at that version, and a consumer's range is checked against it
-# when Kix builds. A new image with a new `version` makes the operator run
-# `ALTER EXTENSION ... UPDATE TO` in each database. Image volumes need
+# when Kix builds. A new image with a new `version` makes the operator
+# restart the instance pods and then run `ALTER EXTENSION ... UPDATE TO` in
+# each database. The Cluster can read as ready before that restart, so the
+# first deploy can fail on the Database and the next one finishes. Image
+# volumes need
 # PostgreSQL 18, Kubernetes 1.35 (1.33 with the `ImageVolume` feature gate),
 # and containerd 2.1 or CRI-O 1.31. The build refuses an older PostgreSQL
 # or `k8sVersion`, and cannot see the runtime.
@@ -187,7 +190,7 @@ in
     owner = "platform";
     defaultAliases = [ "postgres" ];
     lifecycle = "stateful";
-    warnings.imageVolumeFeatureGate.description = "`extensions` on Kubernetes 1.33 or 1.34, where image volumes need the `ImageVolume` feature gate";
+    warnings.imageVolumeFeatureGate.description = "`extensions` is set on Kubernetes 1.33 or 1.34, where image volumes require the `ImageVolume` feature gate";
   };
 
   # On 1.33 and 1.34 the API server accepts image volumes only when the
@@ -210,7 +213,7 @@ in
       )
       {
         rule = "imageVolumeFeatureGate";
-        message = "extensions mounts extension images as image volumes, and on Kubernetes ${k8s} those need the ImageVolume feature gate on the API server and the kubelets. Without it the instance pods fail to start.";
+        message = "extensions configures Kubernetes image volumes for this Cluster, which require the ImageVolume feature gate on the API server and kubelets in Kubernetes ${k8s}. Kix cannot check cluster feature gates, so it built this Cluster anyway. Without ImageVolume, the PostgreSQL pods will fail to start. Enable ImageVolume on the API server and kubelets, upgrade the cluster to Kubernetes 1.35 or newer and update k8sVersion, or remove extensions and use a PostgreSQL image that includes those extensions.";
       };
 
   assertions =
@@ -232,20 +235,20 @@ in
         assertion = pg == null || kix.versionAtLeast pg "18" != false;
         id = "K2805";
         option = "extensions";
-        message = "extensions needs PostgreSQL 18 or newer, which finds extensions in mounted images through extension_control_path, and image.tag names PostgreSQL ${toString pg}.";
-        fix = "Move image to a PostgreSQL 18 image, or install the extensions in the operand image instead.";
+        message = "extensions on this Cluster requires PostgreSQL 18 or newer, but image.tag selects PostgreSQL ${toString pg}. Kix stopped the build.";
+        fix = "Update image.tag and image.digest to PostgreSQL 18 or newer, or remove extensions and use a PostgreSQL image that includes those extensions.";
       }
       {
         assertion = k8s == null || kix.versionAtLeast k8s "1.33" != false;
         id = "K2805";
         option = "extensions";
-        message = "extensions mounts extension images as image volumes, which Kubernetes ${toString k8s} does not support. They need Kubernetes 1.33 with the ImageVolume feature gate, or 1.35 and newer.";
-        fix = "Upgrade the cluster and its k8sVersion, or install the extensions in the operand image instead.";
+        message = "extensions configures Kubernetes image volumes for this Cluster, which Kubernetes ${toString k8s} does not support. Kix stopped the build.";
+        fix = "Upgrade the cluster to Kubernetes 1.35 or newer (or to 1.33 or 1.34 with the ImageVolume feature gate enabled on the API server and kubelets) and update k8sVersion. Otherwise, remove extensions and use a PostgreSQL image that includes those extensions.";
       }
       {
         assertion = repeated == [ ];
         option = "extensions";
-        message = "extensions lists ${lib.concatStringsSep ", " repeated} more than once.";
+        message = "extensions lists ${lib.concatStringsSep ", " repeated} more than once on this Cluster. Kix stopped the build. Keep only one entry per extension name in extensions.";
       }
     ]
     ++ [

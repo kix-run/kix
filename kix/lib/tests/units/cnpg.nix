@@ -1036,7 +1036,7 @@ in
           (consumer {
             belowVersion = "0.8.5";
           })
-      && says "extensionVersions names vector, whose version the postgres dependency already states" restated
+      && says "extensionVersions cannot set vector because extensions on cnpg-cluster already sets the version" restated
       &&
         says "provides extension vector version 0.8.5, which is outside the required range: below 0.8."
           (failedMessagesWith {
@@ -1098,10 +1098,12 @@ in
       ) null;
     in
     (
-      says "extensions needs PostgreSQL 18 or newer" pg17
+      says "extensions on this Cluster requires PostgreSQL 18 or newer" pg17
       && says "which Kubernetes 1.32 does not support" (refusals with18 "1.32")
       && refusals with18 "1.33" == [ ]
-      && says "on Kubernetes 1.34 those need the ImageVolume feature gate" (warnings with18 "1.34")
+      && says "require the ImageVolume feature gate on the API server and kubelets in Kubernetes 1.34" (
+        warnings with18 "1.34"
+      )
       && warnings with18 "1.35" == [ ]
       && warnings with18 null == [ ]
       && refusals with18 null == [ ]
