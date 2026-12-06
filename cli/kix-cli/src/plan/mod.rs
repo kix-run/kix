@@ -818,7 +818,7 @@ pub fn replace_line(replaced: &Replaced) -> String {
         )
     };
     format!(
-        "{} will be deleted and recreated because Kubernetes cannot change {} in place.{owned}{claims}{data}{unchecked}",
+        "{} will be deleted and recreated because {} cannot change in place.{owned}{claims}{data}{unchecked}",
         replaced.resource,
         replaced.fields.join(", "),
     )
@@ -1386,7 +1386,7 @@ mod never_pruned_tests {
         let none = line(&replaced(Owned::None));
         assert_eq!(
             none,
-            "StatefulSet/db@app will be deleted and recreated because Kubernetes cannot change spec.selector in place."
+            "StatefulSet/db@app will be deleted and recreated because spec.selector cannot change in place."
         );
         let deleted = line(&replaced(Owned::Deleted));
         assert!(

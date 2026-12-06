@@ -485,6 +485,7 @@ rec {
         "readiness"
         "usesAtLeast"
         "holdsData"
+        "replaceOnChange"
       ];
       checkCrdEntry =
         entry:

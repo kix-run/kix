@@ -285,11 +285,13 @@ rec {
       # declaration, or null. `buildCluster` calls it on the rendered manifest
       # to check namespace ResourceQuotas.
       usesAtLeast ? null,
-      # Set only by the typed CRD builders (`cr` and `mkCR`), not by packages:
-      # `{ declaredBy; holdsData; controllers; }`, the declaration the kind
-      # comes from, its `holdsData` (a boolean, a function of the manifest, or
-      # null), and the workloads
-      # that handle it. `holdsData` is written as `kix.run/holds-data` (see
+      # Set only by the typed CRD builders (`cr` and `mkCR`) and by
+      # `importChart` for the kinds it declares, not by packages:
+      # `{ declaredBy; holdsData; controllers; replaceOnChange; }`, the
+      # declaration the kind comes from, its `holdsData` (a boolean, a
+      # function of the manifest, or null), the workloads that handle it,
+      # and the fields whose change makes a deploy replace the object
+      # (`validateReplaceOnChange`). `holdsData` is written as `kix.run/holds-data` (see
       # `holdsDataOf`), and each controller as a `controller:` entry of
       # `kix.run/depends-on`.
       _crd ? null,
@@ -541,7 +543,15 @@ rec {
       expectEntries = lib.unique (map (e: "${e.apiVersion}|${e.kind}|${e.name}") expectations);
 
       holdsDataMark = holdsDataOf holdsData rawManifest;
-      fixedFields = kindFacts.fixedFieldsOf rawManifest;
+      replaceOnChange = if _crd == null then [ ] else _crd.replaceOnChange or [ ];
+      fixedFields =
+        if replaceOnChange == [ ] then
+          kindFacts.fixedFieldsOf rawManifest
+        else
+          kindFacts.declaredFixedFieldsOf {
+            paths = replaceOnChange;
+            inherit holdsData;
+          } rawManifest;
 
       stampedAnnotations =
         lib.optionalAttrs (holdsDataMark != null) {
@@ -1071,6 +1081,7 @@ rec {
     "readiness"
     "usesAtLeast"
     "holdsData"
+    "replaceOnChange"
     "crRequires"
     "controller"
   ];
@@ -1179,6 +1190,56 @@ rec {
     else
       holdsData;
 
+  # Return `replaceOnChange` as a list of field paths, each a list of keys,
+  # and stop the build when it is anything else. An entry is a dotted path
+  # (`"spec"`, `"spec.storage.storageClass"`) or a list of keys, which names
+  # a key with a dot in it (`[ "metadata" "labels" "app.kubernetes.io/version" ]`).
+  # A kind in a group Kix treats as built-in takes none, because Kix keeps
+  # its own list of those kinds' fixed fields.
+  validateReplaceOnChange =
+    {
+      fail,
+      declaredBy,
+      group,
+      kind,
+    }:
+    replaceOnChange:
+    let
+      listed = if replaceOnChange == null then [ ] else replaceOnChange;
+      pathOf =
+        entry:
+        if builtins.isString entry then
+          lib.splitString "." entry
+        else if builtins.isList entry then
+          entry
+        else
+          [ ];
+      valid =
+        entry:
+        let
+          keys = pathOf entry;
+        in
+        keys != [ ] && builtins.all (k: builtins.isString k && k != "") keys;
+      wrong = builtins.filter (e: !(valid e)) listed;
+    in
+    if !builtins.isList listed then
+      fail {
+        message = "${declaredBy}: replaceOnChange for ${group}/${kind} must be a list of field paths, got ${builtins.typeOf listed}. Kix rejected this declaration.";
+        fix = "Set replaceOnChange to a list of field paths, such as [ \"spec\" ]. When a field or label name contains a dot, write that path as a list of strings, such as [ [ \"metadata\" \"labels\" \"app.kubernetes.io/version\" ] ].";
+      }
+    else if wrong != [ ] then
+      fail {
+        message = "${declaredBy}: replaceOnChange for ${group}/${kind} contains an invalid field path: ${builtins.toJSON (builtins.head wrong)}. Kix rejected this declaration.";
+        fix = "Write each path as a non-empty dotted string (such as \"spec.source\", with no leading, trailing, or consecutive dots), or as a non-empty list of strings when a name contains a dot (such as [ \"metadata\" \"labels\" \"app.kubernetes.io/version\" ]).";
+      }
+    else if listed != [ ] && !(facts.isForeignGroup "${group}/v1") then
+      fail {
+        message = "${declaredBy}: replaceOnChange is not accepted for ${group}/${kind}, so Kix rejected this declaration. Kix treats ${group} as a built-in API group and already tracks immutable fields for its kinds.";
+        fix = "Remove replaceOnChange from this declaration.";
+      }
+    else
+      map pathOf listed;
+
   # Return `controller` as a list of workloads, and stop the build when it is
   # anything other than null, a workload, or a list of workloads. A workload
   # is a Deployment, StatefulSet, or DaemonSet, or an import marker for one
@@ -1274,6 +1335,11 @@ rec {
       # `kix.run/holds-data`. A stateful package's custom resources must
       # have it.
       holdsData ? null,
+      # The fields whose change makes a deploy delete a CR and create it
+      # again, because its operator refuses or undoes a change to them
+      # (`validateReplaceOnChange`). Written on each CR in its
+      # `kix.run/fixed-fields` record.
+      replaceOnChange ? null,
       # Readiness check stamped as `kix.run/readiness` on each CR (`{ path; equals; }`,
       # `{ path; notEquals; }`, or `{ condition = { type; status; }; }`) for
       # operators that do not use standard `Ready` or `Available` conditions,
@@ -1298,6 +1364,15 @@ rec {
       } holdsData;
 
       _validatedCrRequires = validateCrRequires fail declaredBy "${group}/${kind}" crRequires;
+
+      _validatedReplaceOnChange = validateReplaceOnChange {
+        inherit
+          fail
+          declaredBy
+          group
+          kind
+          ;
+      } replaceOnChange;
 
       # A CR can override the default version, normally the CRD's storage
       # version, with another served one. `consumer` is "ns/instance" when
@@ -1355,6 +1430,7 @@ rec {
           _crd = {
             inherit declaredBy controllers;
             holdsData = _validatedHoldsData;
+            replaceOnChange = _validatedReplaceOnChange;
           };
         }
         // lib.optionalAttrs (readiness != null) {
@@ -1462,6 +1538,8 @@ rec {
       # The workload, workloads, or import marker that handles CRs of the
       # kind; see validateController.
       controller ? null,
+      # Fields whose change replaces a CR; see mkCRDBuilders.
+      replaceOnChange ? null,
       ...
     }:
     let
@@ -1542,11 +1620,18 @@ rec {
         inherit group kind;
         required = true;
       } holdsData;
+      _validatedReplaceOnChange = validateReplaceOnChange {
+        fail = failHere;
+        declaredBy = declaration;
+        inherit group kind;
+      } replaceOnChange;
       _validated = builtins.seq _validatedArguments (
-        builtins.seq _validatedHoldsData (
-          builtins.seq _validatedServed (
-            builtins.seq _validatedScope (
-              builtins.seq _validatedCrRequires (builtins.seq _validatedControllers _validatedReadiness)
+        builtins.seq _validatedReplaceOnChange (
+          builtins.seq _validatedHoldsData (
+            builtins.seq _validatedServed (
+              builtins.seq _validatedScope (
+                builtins.seq _validatedCrRequires (builtins.seq _validatedControllers _validatedReadiness)
+              )
             )
           )
         )
@@ -1574,6 +1659,7 @@ rec {
         readiness = _validatedReadiness;
         inherit usesAtLeast;
         holdsData = _validatedHoldsData;
+        replaceOnChange = _validatedReplaceOnChange;
         crRequires = _validatedCrRequires;
         controllers = _validatedControllers;
         version = _validatedVersion;

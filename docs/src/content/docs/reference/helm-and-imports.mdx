@@ -51,6 +51,7 @@ kix.helmChart {
 | `extraFlags` | list of strings | `[ ]` | Extra CLI arguments appended to `helm template`, one element per argument. Passing `--values` (`-f`), `--namespace` (`-n`), `--include-crds`, `--no-hooks`, or `--kube-version` fails the build (`[K5336]`) because Kix sets those flags itself. |
 | `extraEdges` | `list of { from = { kind; name; }; to = { kind; name; }; }` | `[ ]` | Extra dependency edges between chart resources (`from` depends on `to`), merged with Kix's inferred chart dependencies. |
 | `accept` | attrset of lists | `{ }` | Scorecard findings to accept on rendered chart resources, keyed by `"<Kind>/<name>"` (see [`accept`](#accept)). |
+| `kinds` | attrset of `{ holdsData?, replaceOnChange? }` | `{ }` | Per-kind settings for custom resources in the chart, keyed by `"<Kind>"` or `"<group>/<Kind>"`: whether deleting a resource loses data (`holdsData`) and which fields trigger replacement when changed (`replaceOnChange`). See [`kinds`](#kinds). |
 | `preserveAnnotationPrefixes` | list of strings | `[ ]` | Annotation prefixes to keep on resources and pod templates when `strip.helmAnnotations` is `true`. |
 | `strip` | `{ helmAnnotations ? true; helmLabels ? true; defaultStrategy ? true; }` | `{ }` | Controls normalization of Helm metadata annotations (`helmAnnotations`), `app.kubernetes.io/managed-by` and `helm.sh/chart` labels (`helmLabels`), and default `RollingUpdate` strategy blocks (`defaultStrategy`). |
 | `patchResources` | `list -> list` | `lib.id` | Function transforming the list of parsed chart resource attribute sets before Kix reconstructs the DAG and wraps them. |
@@ -135,6 +136,7 @@ in
 | `networkDeps` | list of strings | `[ ]` | Additional context-carrying strings (such as nested `dep.out.byKind` outputs) attached to chart workloads for network-policy edge discovery. |
 | `deps` | list of dependency views | `[ ]` | Upstream Kix dependency views whose top-level context-carrying `out.*` strings are attached to chart workloads for network-policy edge discovery. |
 | `accept` | attrset of lists | `{ }` | Scorecard findings to accept on rendered chart resources, keyed by `"<Kind>/<name>"` (see [`accept`](#accept)). |
+| `kinds` | attrset of `{ holdsData?, replaceOnChange? }` | `{ }` | Per-kind settings for custom resources in the chart, keyed by `"<Kind>"` or `"<group>/<Kind>"`: whether deleting a resource loses data (`holdsData`) and which fields trigger replacement when changed (`replaceOnChange`). See [`kinds`](#kinds). |
 
 Beyond `name`, `namespace`, `labels`, and `annotations`, `kix.helmChart`, `scope.helm.importChart`, and `scope.helm.importChartCrds` keep any other non-null `metadata` fields a chart renders, such as `finalizers`. Kix drops fields set by the Kubernetes API server (`uid`, `resourceVersion`, `generation`, `creationTimestamp`, `deletionTimestamp`, `deletionGracePeriodSeconds`, `managedFields`, and `selfLink`). Kix also drops `ownerReferences`: charts render offline without a cluster, so they cannot include a live owner's `uid`.
 
@@ -170,6 +172,30 @@ resources = scope.helm.importChart {
 - If a key names a resource that the chart does not render, Kix reports `scorecard.unusedAcceptance` (provided the package ships at least one resource from the chart).
 - If you replace a chart resource with `replaceResource`, put `accept` on the replacement's builder call instead. Leaving `accept` for that resource on `importChart` triggers `scorecard.unusedAcceptance`.
 - Keys do not include a namespace. If a chart renders two resources with the same kind and name in different namespaces, one `"<Kind>/<name>"` key applies to both.
+
+### `kinds`
+
+Pass `kinds` to `scope.helm.importChart` or `kix.helmChart` to set [`holdsData`](/docs/reference/secrets-crds-and-rbac/#say-whether-a-kind-holds-data-holdsdata) and [`replaceOnChange`](/docs/reference/secrets-crds-and-rbac/#replace-an-object-when-a-field-changes-replaceonchange) for custom resource kinds in the chart (either defined by a chart `CustomResourceDefinition` or rendered as a custom resource):
+
+```nix
+resources = scope.helm.importChart {
+  inherit chart scope;
+  releaseName = "operator";
+  kinds = {
+    Cluster.holdsData = true;
+    Backup.holdsData = false;
+    Volume = {
+      holdsData = true;
+      replaceOnChange = [ "spec.size" ];
+    };
+  };
+};
+```
+
+- Each `<Kind>` entry applies both to custom resources rendered by the chart and to custom resources built with `scope.mkCR` from `resources.crds.<Kind>` (or `out.crds.<Kind>`).
+- You can key any entry as `"<Kind>"` or `"<group>/<Kind>"` (such as `kinds."example.com/Widget"`). When the chart uses the same kind name in more than one API group, you must use `"<group>/<Kind>"`. Listing the same kind under two keys fails the build.
+- The build fails if a key in `kinds` does not match any `CustomResourceDefinition` or custom resource in the chart, or if an entry sets `holdsData` or `replaceOnChange` for a built-in API group (such as `*.k8s.io`).
+- `holdsData` and `replaceOnChange` are both optional. However, a package with `meta.lifecycle = "stateful"` fails to build unless `holdsData` is set for every custom resource it renders. In other packages, custom resources without `holdsData` are labeled `(holds data)` in delete and orphan lists when they set a storage field such as `spec.storage`, and `(may hold data: not declared)` otherwise.
 
 ### Cross-package wiring and network policy
 

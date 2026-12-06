@@ -1,0 +1,5 @@
++++
+kind = "changed"
+packages = ["experimental/cdi", "experimental/arc"]
++++
+If you use `cdi` or `arc`, run `kix deploy` with your current configuration once after upgrading, before you change a `DataVolume` `spec` or update `arc` to a new major or minor version. That first deploy records the fields Kix now tracks for replacement; until then, Kix updates existing objects in place. In `cdi`, changing `spec` on a `DataVolume` now deletes and recreates the `DataVolume` and its disk instead of failing when CDI's admission webhook rejects the update. Because replacing a `DataVolume` deletes stored data, `kix deploy` and `kix rollback` require `--accept-migrations`. In `arc`, the `app.kubernetes.io/version` label on each `AutoscalingRunnerSet` and its supporting `ServiceAccount`, `Role`, and `RoleBinding` now uses only the controller's major and minor version (such as `0.15`). Patch updates to `arc` no longer modify runner sets, and major or minor updates delete and recreate each runner set after the new controller is ready instead of leaving the controller to delete it.

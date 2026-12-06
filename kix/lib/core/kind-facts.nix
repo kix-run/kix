@@ -197,6 +197,31 @@ let
     "v1/PersistentVolume" = {
       holdsData = _: true;
     };
+
+    # A snapshot's source cannot change once it is created. Deleting a
+    # VolumeSnapshot deletes the snapshot when its class's `deletionPolicy`
+    # is `Delete`. The class is not part of the manifest, so Kix counts the
+    # data as going with the object.
+    "snapshot.storage.k8s.io/v1/VolumeSnapshot" = {
+      fixed = [
+        (field [
+          "spec"
+          "source"
+        ])
+      ];
+      holdsData = _: true;
+      dataGoesWithObject = _: true;
+    };
+    "snapshot.storage.k8s.io/v1/VolumeSnapshotContent" = {
+      fixed = [
+        (field [
+          "spec"
+          "source"
+        ])
+      ];
+      holdsData = _: true;
+      dataGoesWithObject = manifest: (manifest.spec.deletionPolicy or null) == "Delete";
+    };
   };
 
   factsOf =
@@ -246,34 +271,11 @@ let
   # Return whether a value sets a held field: anything but absent or false.
   setsHeld = v: !(isAbsent v) && v != false;
 
-  # The version of the record. Raise it when a row hashes a value another
-  # way, so that hashes made under two versions are never compared.
-  version = 1;
-in
-{
-  # Return whether a built-in object holds data: true, or null when Kix
-  # does not count the object as holding data. A false answer is not
-  # returned, because the mark it would write changes every object's
-  # identity hash and the CLI already reads an unmarked built-in object as
-  # holding none.
-  holdsData =
-    manifest:
+  # Return the record of the fixed fields `facts.fixed` of `manifest`, or
+  # null when there are none.
+  recordOf =
+    facts: manifest:
     let
-      answer = (factsOf manifest).holdsData manifest;
-    in
-    if answer == true then true else null;
-
-  # Return the record of the fixed fields of `manifest`, or null for a kind
-  # with none. `fields` maps each field's dotted path to a hash of its
-  # value and to what a replace does to owned objects. `losesData` is true
-  # when deleting the object deletes the data it holds. `held` lists the
-  # dotted paths of the held fields the manifest sets, with `*` for every
-  # element of a list. A deploy compares two records only when their
-  # `version` is the same.
-  fixedFieldsOf =
-    manifest:
-    let
-      facts = factsOf manifest;
       entry =
         f:
         let
@@ -302,4 +304,45 @@ in
       }
       // lib.optionalAttrs (facts.dataGoesWithObject manifest) { losesData = true; }
       // lib.optionalAttrs (held != [ ]) { inherit held; };
+
+  # The version of the record. Raise it when a row hashes a value another
+  # way, so that hashes made under two versions are never compared.
+  version = 1;
+in
+{
+  # Return whether a built-in object holds data: true, or null when Kix
+  # does not count the object as holding data. A false answer is not
+  # returned, because the mark it would write changes every object's
+  # identity hash and the CLI already reads an unmarked built-in object as
+  # holding none.
+  holdsData =
+    manifest:
+    let
+      answer = (factsOf manifest).holdsData manifest;
+    in
+    if answer == true then true else null;
+
+  # Return the record of the fixed fields of `manifest`, or null for a kind
+  # with none. `fields` maps each field's dotted path to a hash of its
+  # value and to what a replace does to owned objects. `losesData` is true
+  # when deleting the object deletes the data it holds. `held` lists the
+  # dotted paths of the held fields the manifest sets, with `*` for every
+  # element of a list. A deploy compares two records only when their
+  # `version` is the same.
+  fixedFieldsOf = manifest: recordOf (factsOf manifest) manifest;
+
+  # Return the record of the fixed fields of a custom resource whose kind
+  # declares them (`replaceOnChange` on `scope.mkCRD`, `scope.mkCRDRef`, or
+  # an `importChart` kind), or null when it declares none. `paths` is the
+  # list of fields, each a list of keys. A replace deletes the objects the
+  # custom resource owns through the delete's foreground propagation, and
+  # it loses data when `holdsData` is true.
+  declaredFixedFieldsOf =
+    { paths, holdsData }:
+    manifest:
+    recordOf {
+      fixed = map field paths;
+      held = [ ];
+      dataGoesWithObject = _: holdsData == true;
+    } manifest;
 }

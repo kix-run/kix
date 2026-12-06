@@ -514,7 +514,22 @@ edge but NO netpol hole. Consequences when authoring:
   packages with `meta.lifecycle = "stateful"` fail to build if they render one. Built-in kinds need nothing: a PersistentVolumeClaim, a PersistentVolume,
   and a StatefulSet with `volumeClaimTemplates` are marked `"true"` from their shape, and
   `holdsData` for a built-in group (`kix/lib/core/api-groups.json`, which includes every `*.k8s.io`
-  group) is refused. `scope.mkResource` and `scope.mkCR` refuse a per-object `holdsData`.
+  group) is refused. `scope.mkResource` and `scope.mkCR` refuse a per-object `holdsData`. For custom
+  resource kinds in a Helm chart, set `kinds.<Kind>.holdsData` on `scope.helm.importChart` or
+  `kix.helmChart` (or `kinds."<group>/<Kind>".holdsData` when the chart uses the same kind name in
+  multiple API groups). Each entry applies both to custom resources rendered by the chart and to custom
+  resources built with `scope.mkCR` from `crds.<Kind>`.
+- **Set `replaceOnChange` for custom resource fields that cannot be updated in place.** When a CRD
+  validation rule or admission webhook rejects updates to a field, or the controller deletes the
+  resource if a field changes, list that field in `replaceOnChange` (such as `[ "spec" ]`) on
+  `scope.mkCRD`, `scope.mkCRDRef`, a `kix.mkImport` `crds` entry, or `kinds.<Kind>`. When a listed
+  field changes, `kix deploy`, `kix rollback`, and the Kix operator delete and recreate the custom
+  resource instead of updating it in place. Write each field path as a dotted string, or as a list of
+  strings when a field or label name contains a dot (such as
+  `[ [ "metadata" "labels" "app.kubernetes.io/version" ] ]`). Kix hashes the listed fields into
+  `kix.run/fixed-fields`, and replacing a resource that holds data requires `--accept-migrations`.
+  Examples: `"spec"` on `cdi` `DataVolume`, and the `app.kubernetes.io/version` label on `arc`
+  `AutoscalingRunnerSet`.
 
 ### Composition helpers (kix.*)
 
