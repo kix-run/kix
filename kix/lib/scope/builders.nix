@@ -33,6 +33,9 @@ in
       # scopeObj is the enclosing mkScope fixpoint. Access it only from lazy
       # interceptor and mkCR paths to avoid recursion while building the scope.
       scopeObj,
+      # Return the hook emitter (`emitFor`) of the same instance building
+      # into another namespace: `namespace -> hook name -> emitter`.
+      emitInNamespace,
       # `<namespace>/<instance>` of the instance this scope builds for. Every
       # sealed resource carries it as `_builtBy`, outside the manifest, so the
       # cluster can list a resource that several instances hold under the one
@@ -66,6 +69,58 @@ in
         builtins.seq (checkNotRawWorkload args) (
           sealResource (args._crd.builder or "scope.mkResource") args
         );
+
+      # Fail when `args` sets `kix.run/derived-by`, through `annotations` or
+      # through `extra`. Only a hook's emitter writes it.
+      refuseDerivedBy =
+        builder: args:
+        let
+          key = kixKeys.derivedBy;
+        in
+        if (args.annotations or { }) ? ${key} || (args.extra.metadata.annotations or { }) ? ${key} then
+          fail {
+            id = "K9375";
+            instance = builtBy;
+            message = "${builder} for ${args.kind or "?"} '${args.name or "?"}' sets the `${key}` annotation. Kix writes that annotation only on objects its own hooks build, such as the network policies it derives, so Kix rejected this resource.";
+            fix = "Remove `${key}` from the resource's annotations.";
+          }
+        else
+          null;
+
+      # Return `args` with `kix.run/derived-by` naming hook `derivedBy`, or
+      # unchanged when `derivedBy` is null.
+      withDerivedBy =
+        derivedBy: args:
+        if derivedBy == null then
+          args
+        else
+          args
+          // {
+            annotations = (args.annotations or { }) // {
+              ${kixKeys.derivedBy} = derivedBy;
+            };
+          };
+
+      # Return the resource builders that hook `name` receives as
+      # `ctx.emit`. Every object they build carries `kix.run/derived-by`
+      # with the hook's name. The package's own scope has no such builders.
+      emitFor = name: {
+        mkResource =
+          args:
+          builtins.seq (checkNotRawWorkload args) (
+            sealResourceWith {
+              builder = "hooks emit.mkResource";
+              derivedBy = name;
+            } args
+          );
+        mkClusterResource = clusterResourceWith {
+          builder = "hooks emit.mkClusterResource";
+          derivedBy = name;
+        };
+        inNamespace = nsName: {
+          inherit (emitInNamespace nsName name) mkResource;
+        };
+      };
 
       # Fail when `args` sets an argument that `builder` sets itself and
       # would otherwise overwrite without a word. `fixes` maps each such
@@ -130,8 +185,15 @@ in
 
       # Seal `args` for `builder`, the builder the package called, such as
       # `scope.mkDeployment`.
-      sealResource =
-        builder:
+      sealResource = builder: sealResourceWith { inherit builder; };
+
+      # Seal `args` for `builder`. With `derivedBy`, the hook of that name
+      # built it, and the manifest says so.
+      sealResourceWith =
+        {
+          builder,
+          derivedBy ? null,
+        }:
         {
           labels ? { },
           ...
@@ -165,7 +227,7 @@ in
                 annotations = (args.annotations or { }) // rendered.serviceAccountAnnotations;
                 requires = (args.requires or [ ]) ++ [ identityProvider.root ];
               };
-          sealedArgs = args // identityArgs;
+          sealedArgs = withDerivedBy derivedBy (args // identityArgs);
           accepted = checkAccept builder args;
           resourceArgs =
             removeAttrs sealedArgs [
@@ -182,53 +244,55 @@ in
             };
         in
         builtins.seq (refuseOwnArguments builder placementFixes args) (
-          builtins.seq (checkNoHoldsData args) (
-            builtins.seq (builtins.deepSeq accepted (validators.checkResourceName { } args)) (
-              builtins.seq (validators.checkRawPvc args) (
-                builtins.seq loadBalancerWarnings (
-                  builtins.seq metricsApiWarnings (
-                    (
-                      let
-                        res = k8s.mkResourceFor {
-                          inherit builder;
-                          instance = builtBy;
-                        } resourceArgs;
-                      in
-                      res
-                      // {
-                        packageLabels = labels;
-                        _builtBy = builtBy;
-                        # The checked `accept` entries of the builder call,
-                        # outside the manifest. `eval/instance.nix` matches
-                        # them against the object's scorecard findings.
-                        _accept = accepted;
-                        # The pod labels, restart stamp, credential egress,
-                        # and the mechanism's facts about pods of a
-                        # ServiceAccount bound with
-                        # `kix.cloudIdentity.use`, or null. The workload
-                        # builders read it from the pod's ServiceAccount,
-                        # outside the manifest.
-                        _cloudIdentity =
-                          if identity == null then
-                            null
-                          else
-                            {
-                              # The dependency that holds the identity, or null.
-                              inherit (identity) dependency;
-                              inherit (rendered)
-                                podLabels
-                                stamp
-                                egress
-                                podCheck
-                                servesHostNetwork
-                                description
-                                ;
-                            };
-                        # Warnings raised while building the resource, outside the
-                        # manifest. `eval/instance.nix` collects them from the
-                        # instance's parts into its warnings.
-                        _warnings = res._warnings ++ ownWarnings (loadBalancerWarnings ++ metricsApiWarnings);
-                      }
+          builtins.seq (refuseDerivedBy builder args) (
+            builtins.seq (checkNoHoldsData args) (
+              builtins.seq (builtins.deepSeq accepted (validators.checkResourceName { } args)) (
+                builtins.seq (validators.checkRawPvc args) (
+                  builtins.seq loadBalancerWarnings (
+                    builtins.seq metricsApiWarnings (
+                      (
+                        let
+                          res = k8s.mkResourceFor {
+                            inherit builder;
+                            instance = builtBy;
+                          } resourceArgs;
+                        in
+                        res
+                        // {
+                          packageLabels = labels;
+                          _builtBy = builtBy;
+                          # The checked `accept` entries of the builder call,
+                          # outside the manifest. `eval/instance.nix` matches
+                          # them against the object's scorecard findings.
+                          _accept = accepted;
+                          # The pod labels, restart stamp, credential egress,
+                          # and the mechanism's facts about pods of a
+                          # ServiceAccount bound with
+                          # `kix.cloudIdentity.use`, or null. The workload
+                          # builders read it from the pod's ServiceAccount,
+                          # outside the manifest.
+                          _cloudIdentity =
+                            if identity == null then
+                              null
+                            else
+                              {
+                                # The dependency that holds the identity, or null.
+                                inherit (identity) dependency;
+                                inherit (rendered)
+                                  podLabels
+                                  stamp
+                                  egress
+                                  podCheck
+                                  servesHostNetwork
+                                  description
+                                  ;
+                              };
+                          # Warnings raised while building the resource, outside the
+                          # manifest. `eval/instance.nix` collects them from the
+                          # instance's parts into its warnings.
+                          _warnings = res._warnings ++ ownWarnings (loadBalancerWarnings ++ metricsApiWarnings);
+                        }
+                      )
                     )
                   )
                 )
@@ -249,15 +313,26 @@ in
         factBehaviorOverrides.${key} or (args.factBehavior or null);
 
       scopeMkClusterResource =
+        args:
+        clusterResourceWith {
+          builder = args._crd.builder or "scope.mkClusterResource";
+        } args;
+
+      # Seal cluster-scoped `args` for `builder`. With `derivedBy`, the hook
+      # of that name built it, and the manifest says so.
+      clusterResourceWith =
+        {
+          builder,
+          derivedBy ? null,
+        }:
         {
           labels ? { },
           ...
         }@args:
         let
-          builder = args._crd.builder or "scope.mkClusterResource";
           accepted = checkAccept builder args;
           resourceArgs =
-            removeAttrs args [
+            removeAttrs (withDerivedBy derivedBy args) [
               "labels"
               "accept"
             ]
@@ -269,12 +344,14 @@ in
             };
         in
         builtins.seq (refuseOwnArguments builder clusterPlacementFixes args) (
-          builtins.seq (checkNoHoldsData args) (
-            builtins.seq (builtins.deepSeq accepted (validators.checkResourceName { id = "K5984"; } args)) (
-              k8s.mkResourceFor {
-                inherit builder;
-                instance = builtBy;
-              } resourceArgs
+          builtins.seq (refuseDerivedBy builder args) (
+            builtins.seq (checkNoHoldsData args) (
+              builtins.seq (builtins.deepSeq accepted (validators.checkResourceName { id = "K5984"; } args)) (
+                k8s.mkResourceFor {
+                  inherit builder;
+                  instance = builtBy;
+                } resourceArgs
+              )
             )
           )
         )
@@ -407,17 +484,6 @@ in
               serviceName = svc.name;
             };
 
-      # Hooks receive only the resource constructors they need. mkResource
-      # uses this instance's namespace, labels, and validators; inNamespace
-      # emits into another namespace while retaining this instance as owner.
-      emit = {
-        mkResource = scopeMkResource;
-        mkClusterResource = scopeMkClusterResource;
-        inNamespace = nsName: {
-          mkResource = (scopeObj.forNamespace nsName).mkResource;
-        };
-      };
-
       sealWorkload =
         {
           workloadInput,
@@ -519,7 +585,7 @@ in
                 selector
                 hostNetwork
                 edges
-                emit
+                emitFor
                 instanceName
                 namespaceName
                 cloudIdentityEgress

@@ -320,6 +320,7 @@ when a check fails or the path is not evaluated by default.
 - E11. Do Helm-parity knobs remain (`namePrefix`, `releaseName` options, `fullnameOverride`, `labelStyle = "helm"`)? Fix: delete; names from `scope.instanceName`.
 - E12. Do clusters `lib.mkForce` away a package default, or do several clusters repeat the same override? That means the default is wrong. Fix: change the default.
 - E13. Do `partsOverlays` in clusters rebuild builders the package could export? Fix: export them on `out`.
+- E14. Does the package set or read one of the library's own `_` attributes on a resource or the scope, such as `_injectedResources`, `_hookResources`, `_builtBy`, or `_accept`? These carry the library's bookkeeping, and setting one goes around the builders. *(lib: the test `package-private-names-are-not-used` fails on any `_` name the library uses except `_type`, `_meta`, `_warnings`, `_module`, `_file`, and `_single`. The builders refuse `kix.run/derived-by` with `[K9375]`.)* Fix: build the object as a part with the scope builders. Set `_warnings` only for warnings outside the manifest.
 
 ### Naming and multiple instances (Na)
 

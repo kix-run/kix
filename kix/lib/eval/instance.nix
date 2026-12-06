@@ -19,7 +19,7 @@ let
   kixKeys = kixAnnotations.keys;
   inherit (k8s) mkPackageInstance;
   inherit (helpers) collectTypedAttrs knownFolders;
-  inherit (scope) mkScope;
+  inherit (scope) mkScopeWithEmit;
   inherit (view) mkPackageView;
   inherit (resolve)
     resolveArg
@@ -190,7 +190,7 @@ in
             };
         };
 
-        scope' = mkScope {
+        scopeParts = mkScopeWithEmit {
           inherit
             instanceName
             namespaceName
@@ -213,6 +213,7 @@ in
           # The outer fixpoint settles this value before the first mkWorkload call forces it.
           edgeAnalysis = _edgeAnalysis;
         };
+        scope' = scopeParts.scope;
 
         _depResourcesForEdges = builtins.concatMap (
           depTarget:
@@ -606,7 +607,7 @@ in
           };
 
         processorCtx = {
-          emit = scope'._emit;
+          inherit (scopeParts) emitFor;
           inherit
             instanceName
             namespaceName

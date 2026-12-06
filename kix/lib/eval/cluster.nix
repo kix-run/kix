@@ -43,6 +43,7 @@ let
   packageLib = import ../core/package.nix { inherit lib; };
   packageWarnings = import ../core/package-warnings.nix { inherit lib; };
   dnsPeersLib = import ../core/dns-peers.nix { inherit lib; };
+  kixKeys = (import ../core/annotations.nix).keys;
 in
 {
   buildCluster =
@@ -702,6 +703,21 @@ in
         cluster = clusterCtx;
         inherit nsResources realNsNames;
         resources = builtins.concatMap collectResources allInstancesList;
+        # A cluster processor builds outside any package, with the core
+        # constructor. Its `ctx.emit.mkResource` writes `kix.run/derived-by`
+        # with the hook's name, as an instance hook's emitter does.
+        emitFor = name: {
+          mkResource =
+            args:
+            k8s.mkResource (
+              args
+              // {
+                annotations = (args.annotations or { }) // {
+                  ${kixKeys.derivedBy} = name;
+                };
+              }
+            );
+        };
       };
       clusterHookResults = map (p: p clusterHookCtx) clusterProcessors;
       # Preserve hook execution order (priority, then name) in both Activation
@@ -1135,7 +1151,6 @@ in
               manifests = rawManifestList;
               identityHashes = map (r: if r ? outPath then k8s.extractStoreHash r.outPath else null) allResources;
               owners = map (r: resourceOwners.${outPathKey r} or null) allResources;
-              hookBuilt = map (r: hookBuiltPaths ? ${outPathKey r}) allResources;
               externalNames = externalRefNames;
             }
           );
@@ -1147,22 +1162,6 @@ in
       # holds as a part: what workload interceptors and instance processors
       # added to an instance, and what cluster processors returned. Check 12
       # reads this to tell a policy Kix derived from one a package built.
-      hookBuiltPaths =
-        let
-          pathSet =
-            rs:
-            builtins.listToAttrs (
-              map (r: {
-                name = outPathKey r;
-                value = true;
-              }) rs
-            );
-          partPaths = pathSet (builtins.concatMap helpers.instancePartResources allInstancesList);
-        in
-        removeAttrs (pathSet (
-          builtins.concatMap (inst: inst._hookResources or [ ]) allInstancesList ++ clusterHookResources
-        )) (builtins.attrNames partPaths);
-
       # Reject workloads that violate their namespace's Pod Security level so
       # evaluation fails with field-level fixes before Kubernetes admission
       # rejects the pods.

@@ -31,7 +31,14 @@ let
 in
 
 rec {
-  mkScope =
+  # Return the scope a package receives.
+  mkScope = args: (mkScopeWithEmit args).scope;
+
+  # Return the scope a package receives (`scope`) and the hook emitters of
+  # the same instance (`emitFor`, a hook name to the builders it receives as
+  # `ctx.emit`). The emitters stay out of the scope, so a package cannot
+  # build an object that names a hook in `kix.run/derived-by`.
+  mkScopeWithEmit =
     {
       instanceName,
       namespaceName,
@@ -113,7 +120,43 @@ rec {
         );
       };
 
+      # Return the arguments of this instance's scope in namespace `nsName`.
+      argsInNamespace =
+        nsName:
+        let
+          nsRes =
+            namespaces.${nsName} or (scopeObj.fail {
+              message = "scope.forNamespace requested namespace '${nsName}', which does not exist in this cluster. Declared namespaces: ${builtins.concatStringsSep ", " (builtins.attrNames namespaces)}.";
+              fix = "Check this instance's config for a misspelled namespace name, or declare the namespace in the cluster definition:\n  namespaces.${nsName} = { };";
+            });
+        in
+        {
+          inherit
+            instanceName
+            homeNamespaceName
+            packageId
+            namespaces
+            clusterLabels
+            labelStyle
+            clusterDomain
+            capabilities
+            networkPolicyEnforcer
+            peekedPackageMeta
+            workloadInterceptors
+            clusterCtx
+            availability
+            ;
+          # Clear `dnsRoot` so resources emitted into another namespace do not
+          # inherit DNS readiness ordering from the caller's scope.
+          edgeAnalysis = edgeAnalysis // {
+            dnsRoot = null;
+          };
+          namespaceName = nsName;
+          namespaceResource = nsRes;
+        };
+
       builders = buildersMod.mkBuilders {
+        emitInNamespace = nsName: (mkScopeWithEmit (argsInNamespace nsName)).emitFor;
         inherit
           instanceName
           namespaceName
@@ -137,7 +180,7 @@ rec {
       inherit (builders)
         scopeMkResource
         scopeMkClusterResource
-        emit
+        emitFor
         mkWorkload
         mkJob
         mkCronJob
@@ -181,10 +224,6 @@ rec {
         # return a list of warnings. A package whose workloads read the
         # metrics API without an HPA returns the list from its `warnings`.
         requireMetricsApi = validators.requireMetricsApi;
-
-        # Hook emission facade passed to hooks as `ctx.emit`. Not part of the
-        # package-authoring API.
-        _emit = emit;
 
         # Check an `accept` list for `importChart`, which holds entries for
         # objects it does not build. Not part of the package-authoring API.
@@ -246,39 +285,7 @@ rec {
           in
           scopeObj.forNamespace depNs;
 
-        forNamespace =
-          nsName:
-          let
-            nsRes =
-              namespaces.${nsName} or (scopeObj.fail {
-                message = "scope.forNamespace requested namespace '${nsName}', which does not exist in this cluster. Declared namespaces: ${builtins.concatStringsSep ", " (builtins.attrNames namespaces)}.";
-                fix = "Check this instance's config for a misspelled namespace name, or declare the namespace in the cluster definition:\n  namespaces.${nsName} = { };";
-              });
-          in
-          mkScope {
-            inherit
-              instanceName
-              homeNamespaceName
-              packageId
-              namespaces
-              clusterLabels
-              labelStyle
-              clusterDomain
-              capabilities
-              networkPolicyEnforcer
-              peekedPackageMeta
-              workloadInterceptors
-              clusterCtx
-              availability
-              ;
-            # Clear `dnsRoot` so resources emitted into another namespace do not
-            # inherit DNS readiness ordering from the caller's scope.
-            edgeAnalysis = edgeAnalysis // {
-              dnsRoot = null;
-            };
-            namespaceName = nsName;
-            namespaceResource = nsRes;
-          };
+        forNamespace = nsName: mkScope (argsInNamespace nsName);
 
         mkClusterResource = scopeMkClusterResource;
 
@@ -301,5 +308,8 @@ rec {
           ;
       };
     in
-    scopeObj;
+    {
+      scope = scopeObj;
+      inherit emitFor;
+    };
 }
