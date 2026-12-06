@@ -695,6 +695,13 @@
           "$ref": "#/$defs/Summary",
           "description": "The counts over every cluster."
         },
+        "unavailable": {
+          "description": "API group versions the API server lists but could not reach, such as\nan add-on API that is down (`metrics.k8s.io/v1beta1`). Objects of\nkinds they may serve are not checked.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "unreadable": {
           "description": "Resource types this account may not list, such as `secrets`. Objects\nof these kinds that Kix cannot see are not checked.",
           "items": {

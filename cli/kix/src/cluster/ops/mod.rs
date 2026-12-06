@@ -142,10 +142,7 @@ pub(crate) trait ResourceIo: Send + Sync + 'static {
     ) -> Result<ReadinessResult, ReadinessError>;
 
     /// Refresh discovery after CRDs land. An error stops the run because a stale
-    /// discovery view is a partial view. [`KubeResources`] first waits out listed
-    /// group versions that answer 404 (`discovery::discover_resources`), so an
-    /// error here means discovery did not settle within
-    /// `discovery::DISCOVERY_SETTLE` or failed outright.
+    /// discovery view is a partial view.
     async fn rediscover(&self) -> Result<(), FetchError>;
 
     /// Delete an orphan, unless another Kix cluster still deploys it, it

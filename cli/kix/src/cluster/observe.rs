@@ -19,7 +19,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use kube::api::DynamicObject;
 use kube::client::Client;
-use kube::discovery::{ApiResource, Scope};
 
 use super::activation::{OpenedRecords, Record};
 use super::drift::{self, DriftVerdict};
@@ -54,6 +53,9 @@ pub struct Observation {
     /// Resource types this account may not list, such as `secrets`. Objects
     /// of these kinds are [`Presence::Unknown`] when Kix cannot see them.
     pub unreadable: Vec<String>,
+    /// Group versions whose API did not answer discovery. Objects of kinds
+    /// they may serve are [`Presence::Unknown`].
+    pub unavailable: Vec<super::discovery::Unavailable>,
     /// What Kix could not read about which objects the Kix clusters in scope
     /// deploy, such as a revision a record names that is missing. The views
     /// hold what Kix could read.
@@ -245,7 +247,7 @@ pub fn at_risk(view: &ClusterView) -> BTreeSet<String> {
 /// lists is on the cluster when the objects are listed, unless it is gone.
 pub async fn observe(
     client: &Client,
-    discovery: &[(ApiResource, Scope)],
+    discovery: &super::discovery::Discovery,
     records: &OpenedRecords,
     scope: ObserveScope<'_>,
 ) -> Result<Observation, FetchError> {
@@ -316,6 +318,7 @@ pub async fn observe(
     Ok(Observation {
         clusters,
         unreadable: sweep.forbidden,
+        unavailable: sweep.unavailable,
         problems,
     })
 }
@@ -325,16 +328,33 @@ pub async fn observe(
 struct Apis {
     /// `(group, kind)` of each API this account may not list.
     unreadable: HashSet<(String, String)>,
+    /// The groups with a version whose API did not answer discovery. A kind
+    /// of one of them that discovery lacks may be served behind it.
+    unavailable: HashSet<String>,
     /// The API groups that serve each kind.
     groups_by_kind: HashMap<String, BTreeSet<String>>,
 }
 
 impl Apis {
+    /// Return whether discovery found `kind` in `group`.
+    fn serves(&self, group: &str, kind: &str) -> bool {
+        self.groups_by_kind
+            .get(kind)
+            .is_some_and(|groups| groups.contains(group))
+    }
+
     /// Index `discovery`, where `forbidden` names the resources (as
     /// [`inventory::resource_fqn`] writes them) this account may not list.
-    fn of(discovery: &[(ApiResource, Scope)], forbidden: &[String]) -> Apis {
-        let mut apis = Apis::default();
-        for (ar, _) in discovery {
+    fn of(discovery: &super::discovery::Discovery, forbidden: &[String]) -> Apis {
+        let mut apis = Apis {
+            unavailable: discovery
+                .unavailable()
+                .iter()
+                .map(|u| u.group.clone())
+                .collect(),
+            ..Apis::default()
+        };
+        for (ar, _) in discovery.iter() {
             apis.groups_by_kind
                 .entry(ar.kind.clone())
                 .or_default()
@@ -528,10 +548,13 @@ fn view(
             let obj =
                 by_hash.or_else(|| name.as_ref().and_then(|rid| live.by_rid.get(rid)).copied());
             let unreadable = match &name {
-                Some(rid) => apis
-                    .unreadable
-                    .contains(&(rid.group.clone(), rid.kind.clone())),
-                None => !apis.unreadable.is_empty(),
+                Some(rid) => {
+                    apis.unreadable
+                        .contains(&(rid.group.clone(), rid.kind.clone()))
+                        || (apis.unavailable.contains(&rid.group)
+                            && !apis.serves(&rid.group, &rid.kind))
+                }
+                None => !apis.unreadable.is_empty() || !apis.unavailable.is_empty(),
             };
             let deleting = obj.and_then(Deleting::of);
             let (presence, content, readiness, depends_on) = match obj {
