@@ -238,7 +238,7 @@ If a chart renders its own `NetworkPolicy` templates, Kix applies them alongside
 | --- | --- | --- |
 | `all` | list of resources | All wrapped Kix resources in the chart. |
 | `attrs` | attrset of resources | Map of `<partKey> = resource` (for example, `"deployment-cert-manager"`). |
-| `crds` | attrset of CRD resources | Map of `<Kind> = crdResource` for each CRD rendered by the chart, in the same shape as `scope.mkCRD`. `cr` and `mkCR` live under `out`, so both `scope.mkCR rendered.crds.<Kind> args` and `rendered.crds.<Kind>.out.mkCR scope args` work. |
+| `crds` | attrset of CRD resources | Map of `<Kind> = crdResource` for each CRD rendered by the chart, in the same shape as `scope.mkCRD`. `cr` and `mkCR` live under `out`, so both `scope.mkCR rendered.crds.<Kind> args` and `rendered.crds.<Kind>.out.mkCR scope args` work. If the chart uses a kind in more than one API group, Kix keys those CRDs as `"<group>/<Kind>"` instead (for example, `rendered.crds."example.com/Widget"`), and reading `rendered.crds.<Kind>` stops the build (`[K6655]`). |
 | `get` | `kind -> name -> resource` | Looks up a single resource by `kind` and `metadata.name`. Throws an evaluation error listing available resources if not found. |
 | `find` | `kind -> name -> resource or null` | Same as `get`, but returns `null` if the resource is not present. |
 | `byKind` | `kind -> list of resources` | Returns the list of wrapped resources of the given `kind`. |

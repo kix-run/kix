@@ -151,9 +151,65 @@ let
     }
   ];
 
-  chartPackage = chartPackageOf chartObjects;
+  chartPackage = chartPackageOf chartObjects "Widget";
 
-  chartPackageOf = objects: kinds: {
+  # A cluster with a chart that ships the Widget CRD of example.com and
+  # renders a Widget of other.example.org without shipping that CRD. The
+  # package declares the other CRD with scope.mkCRDRef, as one installed
+  # outside the chart, and replaces the rendered object with one built from
+  # it.
+  renderedOtherCluster =
+    kinds:
+    build {
+      meta.version = "test";
+      build =
+        { scope, ... }:
+        let
+          helm = import ../../helm.nix {
+            inherit lib;
+            readRender =
+              _:
+              chartObjects
+              ++ [
+                {
+                  apiVersion = "other.example.org/v1";
+                  kind = "Widget";
+                  metadata.name = "other-group";
+                }
+              ];
+          };
+          otherRef = scope.mkCRDRef {
+            group = "other.example.org";
+            kind = "Widget";
+            plural = "widgets";
+            version = "v1";
+            holdsData = false;
+            controller = null;
+          };
+          imported = helm.importChart {
+            chart = "/nix/store/00000000000000000000000000000000-chart";
+            inherit scope kinds;
+            releaseName = "stub";
+          };
+          resources = imported.replaceResource "Widget" "other-group" (
+            scope.mkCR otherRef { name = "other-group"; }
+          );
+        in
+        resources.mkParts {
+          root = resources.get "Widget" "chart-own";
+          extraParts = {
+            made = scope.mkCR resources.crds.Widget {
+              name = "from-handle";
+              spec.size = "2Gi";
+            };
+            inherit otherRef;
+          };
+        };
+    };
+
+  # A package that imports a chart rendering `objects` and builds a custom
+  # resource from the CRD handle `crds.${handle}`.
+  chartPackageOf = objects: handle: kinds: {
     meta.version = "test";
     build =
       { scope, ... }:
@@ -170,7 +226,7 @@ let
       in
       resources.mkParts {
         root = resources.get "Widget" "chart-own";
-        extraParts.made = scope.mkCR resources.crds.Widget {
+        extraParts.made = scope.mkCR resources.crds.${handle} {
           name = "from-handle";
           spec.size = "2Gi";
         };
@@ -306,13 +362,14 @@ in
     );
 
   # A chart with the kind Widget in two API groups takes a `kinds` entry
-  # per group, keyed `"<group>/<Kind>"`. A bare `Widget` there, a group the
-  # chart does not have, and two keys for one kind stop the build.
+  # per group, keyed `"<group>/<Kind>"`, and offers a CRD handle per group
+  # under the same keys. A bare `Widget` there, in `kinds` or `crds`, a
+  # group the chart does not have, and two keys for one kind stop the build.
   replace-on-change-chart-kinds-keyed-by-group =
     let
       ms = manifests (
         build (
-          chartPackageOf twoGroupObjects {
+          chartPackageOf twoGroupObjects "example.com/Widget" {
             "example.com/Widget".holdsData = true;
             "other.example.org/Widget".holdsData = false;
           }
@@ -322,8 +379,24 @@ in
     in
     (
       mark "chart-own" == "true"
+      && mark "from-handle" == "true"
       && mark "other-group" == "false"
-      && evalFails (build (chartPackageOf twoGroupObjects { Widget.holdsData = true; }))
+      && evalFails (
+        build (
+          chartPackageOf twoGroupObjects "example.com/Widget" {
+            Widget.holdsData = true;
+          }
+        )
+      )
+      && evalFails (
+        build (
+          chartPackageOf twoGroupObjects "Widget" {
+            "example.com/Widget".holdsData = true;
+            "other.example.org/Widget".holdsData = false;
+          }
+        )
+      )
+
       && evalFails (
         build (chartPackage {
           "other.example.org/Widget".holdsData = true;
@@ -340,8 +413,28 @@ in
       builtins.toJSON (
         map mark [
           "chart-own"
+          "from-handle"
           "other-group"
         ]
       )
     }";
+
+  # `crds` holds only the CRDs the chart ships, so a kind the chart renders
+  # in a second group without shipping its CRD leaves `crds.Widget`
+  # unambiguous. `kinds` covers rendered kinds too, so a bare `Widget` there
+  # is still refused.
+  replace-on-change-chart-crds-ignore-rendered-groups =
+    let
+      ms = manifests (renderedOtherCluster {
+        "example.com/Widget".holdsData = true;
+      });
+      mark = name: (byName name ms).metadata.annotations.${kixKeys.holdsData} or null;
+    in
+    (
+      mark "from-handle" == "true"
+      && evalFails (renderedOtherCluster {
+        Widget.holdsData = true;
+      })
+    )
+    || throw "chart crds with a rendered second group: ${builtins.toJSON (mark "from-handle")}";
 }
