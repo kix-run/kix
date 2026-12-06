@@ -50,7 +50,7 @@ use `nix profile upgrade` (§6).
 ### 2. Everything the installed Kix talks to is on kix.run
 
 The binary and the install script fetch from `kix.run` only. Where the
-archives are stored (today, GitHub releases in `kix-run/kix-releases`) is a
+archives are stored (today, GitHub releases in `kix-run/kix`) is a
 detail of the site build and the site Worker, and moving them changes no
 shipped binary.
 

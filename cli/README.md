@@ -175,11 +175,15 @@ tests run. Then:
    which kix.run does not list, so Kix cannot install it automatically. Once
    a key is committed, an empty secret fails the step. It uploads the three
    platform archives, the third-party sources archive, the three audit
-   reports, the change records, `SHA256SUMS`, and `SHA256SUMS.sig` to the
-   public [kix-run/kix-releases](https://github.com/kix-run/kix-releases) as
-   `v<version>`, with that version's `CHANGELOG.md` section as the notes, and
-   marks it `latest`. A prerelease is marked as one and never `latest`. The job then tags the commit `v<version>` here, and
-   starts the site deploy, which builds kix.run/docs from the new tag and
+   reports, the change records, `SHA256SUMS`, and `SHA256SUMS.sig` to a copy
+   of the release in [kix-run/kix-releases](https://github.com/kix-run/kix-releases),
+   then publishes the release `v<version>` in this repository with the same
+   files, which creates the tag `v<version>` on the release commit. Both
+   releases have that version's `CHANGELOG.md` section as the notes and are
+   marked `latest`. A prerelease is marked as one and never `latest`. The
+   copy exists because the install command in the 0.7 docs downloads the
+   latest release of kix-run/kix-releases, and stops after 2027-06-06
+   (`ROADMAP.md`). The job then starts the site deploy, which builds kix.run/docs from the new tag and
    writes the release index (`.github/workflows/pages.yml`). Other pushes to
    main build no binaries.
 
@@ -197,7 +201,8 @@ A workspace version lower than the latest `v*` tag (compared as semver, so
 or a prerelease with no unreleased change records fails the `version` job,
 before anything is built.
 Running a failed release again is safe: the job skips a release that
-already exists in kix-releases and creates the tag last. A manual run
+already exists, deletes a draft that a failed upload left behind, and
+creates the tag last, by publishing the release in this repository. A manual run
 (`gh workflow run cli-tests.yml --ref <branch>`) builds the binaries as a
 workflow artifact, reporting `<version>+<run number>`, and publishes
 nothing.
@@ -246,10 +251,10 @@ the archives to another host changes no shipped binary
 | `kix.run/releases/index.json` | written by `web/scripts/release-index.mjs` in the "Stage combined artifact" step of `pages.yml`, from the release tags and `web/releases/withdrawn.json` |
 | `kix.run/releases/index.json.sig` | signed by `scripts/sign-index.sh` in the "Sign the release index" step of `pages.yml`, with the index key (`cli/kix/index-keys/`) |
 | `kix.run/releases/v<version>/SHA256SUMS` and `SHA256SUMS.sig` | copied there by the same script |
-| `kix.run/download/<version>/<file>` | a 302 redirect from the site Worker (`web/public/_worker.js`, `DOWNLOAD_ORIGIN`) to `kix-run/kix-releases` |
+| `kix.run/download/<version>/<file>` | a 302 redirect from the site Worker (`web/public/_worker.js`, `DOWNLOAD_ORIGIN`) to the release in `kix-run/kix` |
 
 The "Fetch release sums" step of `pages.yml` downloads `SHA256SUMS` and
-`SHA256SUMS.sig` for every `v*` tag from kix-run/kix-releases. A tag with
+`SHA256SUMS.sig` for every `v*` tag from the releases of kix-run/kix. A tag with
 neither file, such as a release published before signing or one tagged and
 not yet published, is left out of the index. The index has this shape, and
 readers skip fields they do not know:

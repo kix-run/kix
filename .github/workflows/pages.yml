@@ -32,7 +32,7 @@ name: Deploy site to Cloudflare Pages
 #   kix.run/releases/v<version>/SHA256SUMS and SHA256SUMS.sig
 #   kix.run/download/<version>/<file>     → redirect by _worker.js
 #
-# The index lists the releases in kix-run/kix-releases that have a signed
+# The index lists the releases in kix-run/kix that have a signed
 # SHA256SUMS. The release job starts this workflow after it publishes, so a
 # run started by the release merge, which fetches before the release exists,
 # is followed by one that lists it. web/releases/withdrawn.json lists the
@@ -140,7 +140,7 @@ jobs:
       - name: Fetch release sums
         working-directory: kix
         run: |
-          base=https://github.com/kix-run/kix-releases/releases/download
+          base=https://github.com/kix-run/kix/releases/download
           mkdir -p ../releases-src
           for tag in $(git tag -l 'v[0-9]*'); do
             dir="../releases-src/$tag"
@@ -149,7 +149,7 @@ jobs:
               curl -fsSL --retry 3 -o "$dir/SHA256SUMS.sig" "$base/$tag/SHA256SUMS.sig"; then
               git log -1 --format=%cs "$tag" > "$dir/date"
             else
-              echo "$tag has no signed SHA256SUMS in kix-run/kix-releases; the index leaves it out."
+              echo "$tag has no signed SHA256SUMS in kix-run/kix; the index leaves it out."
               rm -rf "$dir"
             fi
           done

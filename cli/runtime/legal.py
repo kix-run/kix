@@ -51,7 +51,7 @@ source.
 
 The source of every component under the LGPL, with the patches nixpkgs
 applies to it, is in kix-<version>-third-party-sources.tar.zst, attached to
-each release at https://github.com/kix-run/kix-releases. To run Kix with your
+each release at https://github.com/kix-run/kix/releases. To run Kix with your
 own build of a component, point KIX_RUNTIME_DIR at a runtime directory that
 holds it.
 """

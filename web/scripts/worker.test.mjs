@@ -29,7 +29,7 @@ test('redirects a release download to the storage host', async () => {
     assert.equal(response.status, 302);
     assert.equal(
       response.headers.get('location'),
-      'https://github.com/kix-run/kix-releases/releases/download/v0.8.4/kix-x86_64-linux.tar.gz',
+      'https://github.com/kix-run/kix/releases/download/v0.8.4/kix-x86_64-linux.tar.gz',
     );
     assert.equal(response.headers.get('cache-control'), 'no-store');
     assert.deepEqual(seen, []);
@@ -41,7 +41,7 @@ test('redirects a prerelease download', async () => {
   assert.equal(response.status, 302);
   assert.equal(
     response.headers.get('location'),
-    'https://github.com/kix-run/kix-releases/releases/download/v0.9.0-rc.1/kix-aarch64-darwin.tar.gz',
+    'https://github.com/kix-run/kix/releases/download/v0.9.0-rc.1/kix-aarch64-darwin.tar.gz',
   );
 });
 
