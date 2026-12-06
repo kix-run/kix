@@ -136,12 +136,18 @@ When Kix checks version ranges depends on the database provider:
 
 | Provider | Installed version source | Range check |
 | --- | --- | --- |
-| `cnpg-database` | Cluster image default, or `extensionVersions` on `cnpg-database` | Build time, when `extensionVersions` sets a version |
+| `cnpg-database` | Cluster image default, `version` in `extensions` on `cnpg-cluster`, or `extensionVersions` on `cnpg-database` | Build time, when `extensions` on `cnpg-cluster` or `extensionVersions` sets a version |
 | `stackgres-database` | StackGres operator default, or `version` in `extensions` on `stackgres-cluster` | Deploy time, in the bootstrap `Job` (fails without retrying if out of range) |
 | `db-operator-database` | PostgreSQL server default | Not checked by Kix |
 | `kix.mkImport` | External PostgreSQL server | Build time, for `{ name; version; }` entries in `out.extensions` |
 
 Database provider packages use `helpers.extensionRequest` as the element type of their `extensions` option (and `helpers.versionType` for dot-separated version strings), `helpers.requests` to merge requests by extension name, and `helpers.requestAssertions list published` to reject invalid requests and out-of-range published versions. Providers that check versions in PostgreSQL at deploy time (such as `stackgres-database`) run the SQL block from `helpers.sqlCheck requests`, which applies the same version comparison as the build-time check.
+
+#### Upgrading a CloudNativePG extension image
+
+To upgrade an extension configured in `extensions` on `cnpg-cluster`, update its `image` and `version` together. CloudNativePG restarts the PostgreSQL pods one at a time to mount the new image, then runs `ALTER EXTENSION ... UPDATE TO` in each database. You do not need to run any SQL yourself.
+
+Until the pods restart with the new image, PostgreSQL does not have the new update script, so the `Database` resource reports `status.applied: false` for a few minutes. In CloudNativePG 1.30.2, the `Cluster` still reports `Ready` right after a spec change, before the pod restart begins. As a result, the first `kix deploy` can apply the updated `Database` early, time out waiting for it with `no readiness progress`, and skip the resources that depend on it. CloudNativePG finishes the upgrade in the background. Run `kix deploy` again once the pods have restarted.
 
 ### Importing an external PostgreSQL database
 

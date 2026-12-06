@@ -72,6 +72,41 @@ let
     );
   says = fragment: messages: builtins.any (m: lib.hasInfix fragment m) messages;
 
+  # A package's `assertions` or `warnings` (`kind`) for `config`, with
+  # `clusterConfig` and `deps` as the build passes them.
+  failedOf =
+    kind:
+    {
+      package,
+      instanceName ? "postgres",
+      namespaceName ? "data",
+      config ? { },
+      clusterConfig ? { },
+      deps ? { },
+    }:
+    let
+      attrs = eval.callPackagePhase1 {
+        inherit package;
+        scope = { inherit instanceName namespaceName; };
+      };
+      evaluated = eval.evaluateInstanceConfig {
+        packageOptions = attrs.options;
+        instCfg.config.imports = [ config ];
+        inherit namespaceName instanceName;
+      };
+    in
+    (attrs.${kind} or (_: [ ])) {
+      config = evaluated;
+      inherit clusterConfig deps;
+    };
+
+  # Like failedMessages, with `deps`.
+  failedMessagesWith =
+    args:
+    map (a: a.message) (
+      builtins.filter (a: !a.assertion) (failedOf "assertions" ({ instanceName = "app-db"; } // args))
+    );
+
   # The password secret of a cnpg-database: a packages.secret with a SOPS
   # source.
   sopsPassword = {
@@ -914,6 +949,180 @@ in
         spec = merged.spec;
       }
     }";
+
+  # An extension image renders into the Cluster's spec.postgresql.extensions
+  # pinned by digest, its version reaches out.extensions, the Database
+  # (through a pooler too), and the cnpg-database's out.extensions, and a
+  # consumer's range is checked against it.
+  cnpg-cluster-extension-images =
+    let
+      pgvector = {
+        name = "vector";
+        image = {
+          repository = "ghcr.io/cloudnative-pg/pgvector";
+          tag = "0.8.5-18-trixie";
+          digest = "sha256:dcf7f7ebc7f11a5c21cdbad66dfc52b91c6beed8287ae18ff683fdca53729aa2";
+        };
+        version = "0.8.5";
+      };
+      cluster = cnpg {
+        clusterConfig.extensions = [ pgvector ];
+        database.extensions = [
+          {
+            name = "vector";
+            minVersion = "0.8";
+          }
+        ];
+      };
+      spec = clusterSpec cluster;
+      database = byName "data-app-db" (ofKind "Database" (ms cluster));
+      clusterOut = cluster.instances.data.postgres.raw.root.out;
+      dbOut = cluster.instances.data.app-db.raw.root.out;
+      consumer =
+        range:
+        map (a: a.message) (
+          builtins.filter (a: !a.assertion) (
+            (kixlib.contracts.postgresDatabase.helpers.requestExtensions [
+              ({ name = "vector"; } // range)
+            ]).assertions
+              { out = dbOut; }
+          )
+        );
+      restated = failedMessagesWith {
+        package = databasePackage;
+        config = {
+          extensions = [ "vector" ];
+          extensionVersions.vector = "0.8.5";
+        };
+        deps.postgres.out.extensions = clusterOut.extensions;
+      };
+    in
+    (
+      spec.postgresql.extensions == [
+        {
+          name = "vector";
+          image = {
+            reference = "ghcr.io/cloudnative-pg/pgvector:0.8.5-18-trixie@sha256:dcf7f7ebc7f11a5c21cdbad66dfc52b91c6beed8287ae18ff683fdca53729aa2";
+            pullPolicy = "IfNotPresent";
+          };
+        }
+      ]
+      &&
+        clusterOut.extensions == [
+          {
+            name = "vector";
+            version = "0.8.5";
+          }
+        ]
+      && builtins.length clusterOut.extraImages == 2
+      &&
+        database.spec.extensions == [
+          {
+            name = "vector";
+            version = "0.8.5";
+            ensure = "present";
+          }
+        ]
+      &&
+        dbOut.extensions == [
+          {
+            name = "vector";
+            version = "0.8.5";
+          }
+        ]
+      && consumer { minVersion = "0.8"; } == [ ]
+      &&
+        says "extension vector version 0.8.5, which is outside the required range: below 0.8.5."
+          (consumer {
+            belowVersion = "0.8.5";
+          })
+      && says "extensionVersions cannot set vector because extensions on cnpg-cluster already sets the version" restated
+      &&
+        says "provides extension vector version 0.8.5, which is outside the required range: below 0.8."
+          (failedMessagesWith {
+            package = databasePackage;
+            config.extensions = [
+              {
+                name = "vector";
+                belowVersion = "0.8";
+              }
+            ];
+            deps.postgres.out.extensions = clusterOut.extensions;
+          })
+    )
+    || throw "cnpg-cluster extension images: ${
+      builtins.toJSON {
+        inherit spec restated;
+        database = database.spec;
+      }
+    }";
+
+  # Extension images need PostgreSQL 18 and Kubernetes image volumes. The
+  # build refuses an older PostgreSQL and a k8sVersion before 1.33, warns on
+  # 1.33 and 1.34, and says nothing when k8sVersion is unset or 1.35 and
+  # newer. extraSpec cannot set postgresql.extensions beside them.
+  cnpg-cluster-extension-images-refusals =
+    let
+      extension = {
+        name = "vector";
+        image = {
+          repository = "ghcr.io/cloudnative-pg/pgvector";
+          tag = "0.8.5-18-trixie";
+        };
+        version = "0.8.5";
+      };
+      with18 = {
+        extensions = [ extension ];
+      };
+      diagnostics =
+        kind: config: k8sVersion:
+        map (a: a.message) (
+          builtins.filter (a: !(a.assertion or false)) (
+            failedOf kind {
+              package = clusterPackage;
+              inherit config;
+              clusterConfig = lib.optionalAttrs (k8sVersion != null) { inherit k8sVersion; };
+            }
+          )
+        );
+      refusals = diagnostics "assertions";
+      warnings = diagnostics "warnings";
+      pg17 = refusals (
+        with18
+        // {
+          image = {
+            tag = "17.9-standard-trixie";
+            digest = null;
+          };
+        }
+      ) null;
+    in
+    (
+      says "extensions on this Cluster requires PostgreSQL 18 or newer" pg17
+      && says "for image volumes, but k8sVersion is 1.32" (refusals with18 "1.32")
+      && refusals with18 "1.33" == [ ]
+      && says "On Kubernetes 1.34" (warnings with18 "1.34")
+      && says "ImageVolume feature gate" (warnings with18 "1.34")
+      && warnings with18 "1.35" == [ ]
+      && warnings with18 null == [ ]
+      && refusals with18 null == [ ]
+      && refusals { } "1.30" == [ ]
+      && says "extensions lists vector more than once" (
+        refusals {
+          extensions = [
+            extension
+            extension
+          ];
+        } null
+      )
+      && evalFails (cnpg {
+        database = null;
+        clusterConfig = with18 // {
+          extraSpec.postgresql.extensions = [ { name = "other"; } ];
+        };
+      })
+    )
+    || throw "cnpg-cluster extension image refusals: ${builtins.toJSON { inherit pg17; }}";
 
   # The password checks of cnpg-database, and the reserved role and
   # database names.

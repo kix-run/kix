@@ -1,0 +1,8 @@
++++
+kind = "added"
+id = "K2805"
+packages = ["cnpg-cluster", "experimental/cnpg-database", "experimental/cnpg-pooler"]
++++
+Existing clusters need no changes. `cnpg-cluster` adds an `extensions` option (`spec.postgresql.extensions`) to mount PostgreSQL extensions from separate container images, such as `ghcr.io/cloudnative-pg/pgvector`. Each entry sets `name`, `image` (`repository`, `tag`, and optional `digest`), and `version`. When a `cnpg-database` connected to the cluster (directly or through `cnpg-pooler`) enables one of those extensions, CloudNativePG installs that `version`. At build time, Kix checks `version` against the version ranges requested on the database and by connected applications. To upgrade an extension, update its `image` and `version` together. CloudNativePG restarts the PostgreSQL pods and updates the extension in each database. Right after the `Cluster` changes, it still reports `Ready` before the pods begin restarting, so the first `kix deploy` can time out waiting for the `Database`. CloudNativePG finishes the upgrade in the background, so run `kix deploy` again once the pods have restarted.
+
+Extension images require PostgreSQL 18 or newer, containerd 2.1 or newer (or CRI-O 1.31 or newer) on each node, and Kubernetes image volumes. Image volumes are enabled by default in Kubernetes 1.35 and newer, and require the `ImageVolume` feature gate on the API server and kubelets in Kubernetes 1.33 and 1.34. Kix stops the build with `[K2805]` if `image.tag` is older than PostgreSQL 18 or `k8sVersion` is older than 1.33, and emits warning `package.cnpg-cluster.imageVolumeFeatureGate` when `k8sVersion` is 1.33 or 1.34.

@@ -70,6 +70,20 @@
 #     config.backup.destinationPath = "s3://pg-backups/data";
 #   };
 #
+# Extension images: each entry of `extensions` is an image the operator
+# mounts read-only into the instance pods, such as CloudNativePG's
+# `ghcr.io/cloudnative-pg/pgvector`. Its `version` is the one place the
+# extension's version is stated: a cnpg-database on this cluster creates the
+# extension at that version, and a consumer's range is checked against it
+# when Kix builds. A new image with a new `version` makes the operator
+# restart the instance pods and then run `ALTER EXTENSION ... UPDATE TO` in
+# each database. The Cluster can read as ready before that restart, so the
+# first deploy can fail on the Database and the next one finishes. Image
+# volumes need
+# PostgreSQL 18, Kubernetes 1.35 (1.33 with the `ImageVolume` feature gate),
+# and containerd 2.1 or CRI-O 1.31. The build refuses an older PostgreSQL
+# or `k8sVersion`, and cannot see the runtime.
+#
 # Upgrades: PostgreSQL 18.7 upgrades directly from 18.6 with no dump and
 # restore. Upstream says minor releases never change the storage format and
 # are compatible with earlier and later minor releases of the same major.
@@ -86,7 +100,9 @@
 #   out.clusterName               The Cluster's name.
 #   out.selector                  Instance pod labels.
 #   out.tls                       true (PostgreSQL always serves TLS).
-#   out.extraImages               The operand image.
+#   out.extraImages               The operand image and the extension images.
+#   out.extensions                `{ name; version; }` for each entry of
+#                                 `extensions`, which cnpg-database reads.
 
 {
   scope,
@@ -169,15 +185,73 @@ let
 in
 {
   meta = {
+    name = "cnpg-cluster";
     description = "PostgreSQL cluster run by the CloudNativePG operator (Cluster)";
     owner = "platform";
     defaultAliases = [ "postgres" ];
     lifecycle = "stateful";
+    warnings.imageVolumeFeatureGate.description = "`extensions` is set on Kubernetes 1.33 or 1.34, where image volumes require the `ImageVolume` feature gate";
   };
 
+  # On 1.33 and 1.34 the API server accepts image volumes only when the
+  # administrator turned the feature gate on, which Kix cannot see.
+  warnings =
+    {
+      config,
+      clusterConfig ? { },
+      ...
+    }:
+    let
+      k8s = clusterConfig.k8sVersion or null;
+    in
+    lib.optional
+      (
+        config.extensions != [ ]
+        && k8s != null
+        && kix.versionAtLeast k8s "1.33" != false
+        && kix.versionAtLeast k8s "1.35" == false
+      )
+      {
+        rule = "imageVolumeFeatureGate";
+        message = "On Kubernetes ${k8s}, extensions mounts images as Kubernetes image volumes, which require the ImageVolume feature gate on the API server and kubelets. Kix cannot check cluster feature gates, so it built this Cluster without verifying that gate. If ImageVolume is disabled, the PostgreSQL pods will fail to start. Make sure ImageVolume is enabled, upgrade the cluster to Kubernetes 1.35 or newer and update k8sVersion, or remove extensions and use a PostgreSQL image that includes those extensions.";
+      };
+
   assertions =
-    { config, ... }:
-    [
+    {
+      config,
+      clusterConfig ? { },
+      ...
+    }:
+    let
+      k8s = clusterConfig.k8sVersion or null;
+      pg = kix.image.version config.image;
+      extensionNames = map (e: e.name) config.extensions;
+      repeated = lib.unique (
+        builtins.filter (n: lib.count (m: m == n) extensionNames > 1) extensionNames
+      );
+    in
+    lib.optionals (config.extensions != [ ]) [
+      {
+        assertion = pg == null || kix.versionAtLeast pg "18" != false;
+        id = "K2805";
+        option = "extensions";
+        message = "extensions on this Cluster requires PostgreSQL 18 or newer, but image.tag selects PostgreSQL ${toString pg}. Kix stopped the build.";
+        fix = "Update image.tag and image.digest to PostgreSQL 18 or newer, or remove extensions and use a PostgreSQL image that includes those extensions.";
+      }
+      {
+        assertion = k8s == null || kix.versionAtLeast k8s "1.33" != false;
+        id = "K2805";
+        option = "extensions";
+        message = "extensions on this Cluster requires Kubernetes 1.33 or newer for image volumes, but k8sVersion is ${toString k8s}. Kix stopped the build.";
+        fix = "Upgrade the cluster to Kubernetes 1.35 or newer (or to 1.33 or 1.34 with the ImageVolume feature gate enabled on the API server and kubelets) and update k8sVersion. Otherwise, remove extensions and use a PostgreSQL image that includes those extensions.";
+      }
+      {
+        assertion = repeated == [ ];
+        option = "extensions";
+        message = "extensions lists ${lib.concatStringsSep ", " repeated} more than once on this Cluster. Kix stopped the build. Keep only one entry per extension name in extensions.";
+      }
+    ]
+    ++ [
       {
         assertion =
           builtins.stringLength name <= 50 && builtins.match "[a-z]([-a-z0-9]*[a-z0-9])?" name != null;
@@ -615,6 +689,15 @@ in
         // lib.optionalAttrs (config.image.pullPolicy != null) {
           imagePullPolicy = config.image.pullPolicy;
         }
+        // lib.optionalAttrs (config.extensions != [ ]) {
+          postgresql.extensions = map (e: {
+            inherit (e) name;
+            image = {
+              reference = kix.image.ref e.image;
+            }
+            // lib.optionalAttrs (e.image.pullPolicy != null) { inherit (e.image) pullPolicy; };
+          }) config.extensions;
+        }
         // lib.optionalAttrs (spread != [ ]) {
           topologySpreadConstraints = spread;
         }
@@ -692,6 +775,10 @@ in
                   ]
                 ]
                 ++ lib.optional importOn [ "externalClusters" ]
+                ++ lib.optional (config.extensions != [ ]) [
+                  "postgresql"
+                  "extensions"
+                ]
                 ++ identityLocks;
             } baseSpec config.extraSpec
           )
@@ -867,8 +954,9 @@ in
             clusterName = self.cluster.out.name;
             selector = instanceSelector;
             tls = true;
-            extraImages = [ (kix.image.ref config.image) ];
+            extraImages = [ (kix.image.ref config.image) ] ++ map (e: kix.image.ref e.image) config.extensions;
             version = postgresVersion;
+            extensions = map (e: { inherit (e) name version; }) config.extensions;
           };
         };
       }

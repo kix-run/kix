@@ -234,6 +234,66 @@
     '';
   };
 
+  extensions = lib.mkOption {
+    type = lib.types.listOf (
+      lib.types.submodule {
+        options = {
+          name = lib.mkOption {
+            type = lib.types.strMatching "[a-z0-9_-]+";
+            description = "PostgreSQL extension name passed to `CREATE EXTENSION`, such as `vector`.";
+          };
+          image = kix.options.image {
+            description = "Container image containing the extension (such as `ghcr.io/cloudnative-pg/pgvector`), mounted read-only into each PostgreSQL pod. Set `repository` and `tag`, plus `digest` to pin the image.";
+          };
+          version = lib.mkOption {
+            type = kix.contracts.postgresDatabase.helpers.versionType;
+            description = "Extension version in the image, as dot-separated numbers such as `\"0.8.1\"`. When a connected `cnpg-database` enables the extension, CloudNativePG installs this version. At build time, Kix checks it against the version ranges requested on the database and by connected applications.";
+          };
+        };
+      }
+    );
+    default = [ ];
+    example = lib.literalExpression ''
+      [
+        {
+          name = "vector";
+          image = {
+            repository = "ghcr.io/cloudnative-pg/pgvector";
+            tag = "0.8.1-18-trixie";
+            digest = "sha256:...";
+          };
+          version = "0.8.1";
+        }
+      ]
+    '';
+    description = ''
+      PostgreSQL extensions to mount from separate container images
+      (`spec.postgresql.extensions`). CloudNativePG mounts each image read-only
+      into the PostgreSQL pods. When a connected `cnpg-database` (directly or
+      through `cnpg-pooler`) enables a listed extension, CloudNativePG installs
+      its `version`. At build time, Kix checks `version` against the version
+      ranges requested on the database and by connected applications.
+
+      To upgrade an extension, update its `image` and `version` together.
+      CloudNativePG restarts the PostgreSQL pods to mount the new image and
+      updates the extension in each database. Right after the `Cluster` changes,
+      it still reports `Ready` before the pods begin restarting, so the first
+      `kix deploy` can time out waiting for the `Database`. CloudNativePG
+      finishes the upgrade in the background, so run `kix deploy` again once the
+      pods have restarted.
+
+      Requires PostgreSQL 18 or newer, containerd 2.1 or newer (or CRI-O 1.31 or
+      newer) on each node, and Kubernetes image volumes. Image volumes are
+      enabled by default in Kubernetes 1.35 and newer, and require the
+      `ImageVolume` feature gate on the API server and kubelets in Kubernetes
+      1.33 and 1.34. Kix stops the build if `image.tag` is older than PostgreSQL
+      18 or `k8sVersion` is older than 1.33, and emits warning
+      `package.cnpg-cluster.imageVolumeFeatureGate` when `k8sVersion` is 1.33 or
+      1.34. Kix cannot check cluster feature gates or the node container
+      runtime.
+    '';
+  };
+
   extraSpec = lib.mkOption {
     type = lib.types.attrsOf lib.types.anything;
     default = { };
