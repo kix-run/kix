@@ -788,7 +788,7 @@ pub fn render_replaces(replaces: &[Replaced], checked: bool) -> String {
 }
 
 /// What the dry run did not check of an object the deploy replaces.
-pub const TEMPORARY_NAME_NOTE: &str = "The dry run checked each replacement under a temporary `*-kix-dry-run-*` name while the old object remained on the cluster, so it could not check rules or conflicts on the real name. Any dry-run error below shows that temporary name; if Kubernetes rejected the new object only because the old one still exists (for example, at a ResourceQuota limit), delete the old object with `kubectl delete` first.";
+pub const TEMPORARY_NAME_NOTE: &str = "The dry run checked each replacement under a temporary `*-kix-dry-run-*` name while the old object remained on the cluster, so it could not check rules or conflicts on the real name. Any dry-run error below shows that temporary name. If Kubernetes rejected the new object only because the old one still exists (for example, at a ResourceQuota limit), delete the old object with `kubectl delete` first.";
 
 /// Return the line that says an object is replaced, and what goes with it.
 pub fn replace_line(replaced: &Replaced) -> String {
@@ -814,7 +814,7 @@ pub fn replace_line(replaced: &Replaced) -> String {
         String::new()
     } else {
         format!(
-            " The old object holds {} until it is deleted, so Kubernetes checks those values only when it creates the new object.",
+            " The dry-run check before deletion omits {}, which Kubernetes validates after Kix deletes the old object.",
             replaced.held_fields.join(", ")
         )
     };
@@ -1425,12 +1425,12 @@ mod never_pruned_tests {
         };
         assert!(
             replace_line(&service).ends_with(
-                " The old object holds spec.ports.*.nodePort until it is deleted, so Kubernetes checks those values only when it creates the new object."
+                " The dry-run check before deletion omits spec.ports.*.nodePort, which Kubernetes validates after Kix deletes the old object."
             ),
             "{}",
             replace_line(&service)
         );
-        assert!(!replace_line(&replaced(Owned::None)).contains("holds"));
+        assert!(!replace_line(&replaced(Owned::None)).contains("omits"));
     }
 
     /// The plan a deploy prints before it asks to go on lists each replace
