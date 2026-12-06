@@ -849,6 +849,7 @@ mod stop_advice_tests {
             owned: kix::manifest::fixed::Owned::Deleted,
             loses_data: false,
             claims_unchanged: false,
+            held_fields: Vec::new(),
         }];
         let text = super::super::stop_advice(&doc, super::super::Command::Deploy).join("\n");
         assert!(text.contains("Fix the refused writes."), "{text}");

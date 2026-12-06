@@ -787,7 +787,7 @@ pub fn render_replaces(replaces: &[Replaced], checked: bool) -> String {
 }
 
 /// What the dry run did not check of an object the deploy replaces.
-pub const TEMPORARY_NAME_NOTE: &str = "The dry run checked each replacement under a temporary `*-kix-dry-run-*` name while the old object remained on the cluster, so it could not check rules or conflicts on the real name. Any dry-run error below shows that temporary name; if Kubernetes rejected the new object only because the old one still exists (for example, a ResourceQuota limit, a `globalDefault: true` PriorityClass, or a fixed Service `nodePort`), delete the old object with `kubectl delete` first.";
+pub const TEMPORARY_NAME_NOTE: &str = "The dry run checked each replacement under a temporary `*-kix-dry-run-*` name while the old object remained on the cluster, so it could not check rules or conflicts on the real name. Any dry-run error below shows that temporary name. If Kubernetes rejected the new object only because the old one still exists (for example, at a ResourceQuota limit), delete the old object with `kubectl delete` first.";
 
 /// Return the line that says an object is replaced, and what goes with it.
 pub fn replace_line(replaced: &Replaced) -> String {
@@ -809,8 +809,16 @@ pub fn replace_line(replaced: &Replaced) -> String {
     } else {
         ""
     };
+    let unchecked = if replaced.held_fields.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " The dry-run check before deletion omits {}, which Kubernetes validates after Kix deletes the old object.",
+            replaced.held_fields.join(", ")
+        )
+    };
     format!(
-        "{} will be deleted and recreated because Kubernetes cannot change {} in place.{owned}{claims}{data}",
+        "{} will be deleted and recreated because Kubernetes cannot change {} in place.{owned}{claims}{data}{unchecked}",
         replaced.resource,
         replaced.fields.join(", "),
     )
@@ -1365,6 +1373,7 @@ mod never_pruned_tests {
             owned,
             loses_data: false,
             claims_unchanged: false,
+            held_fields: Vec::new(),
         }
     }
 
@@ -1422,6 +1431,27 @@ mod never_pruned_tests {
             ..replaced(Owned::Deleted)
         };
         assert!(replace_line(&loses).ends_with(" Replacing it deletes its stored data."));
+    }
+
+    /// A replace whose check left out fields the old object holds names
+    /// them, so the reader knows the create can still be refused for them.
+    #[test]
+    fn the_replace_line_names_the_fields_the_check_left_out() {
+        use kix::manifest::fixed::Owned;
+        let service = Replaced {
+            resource: "Service/web@app".into(),
+            fields: vec!["spec.clusterIP".into()],
+            held_fields: vec!["spec.ports.*.nodePort".into()],
+            ..replaced(Owned::None)
+        };
+        assert!(
+            replace_line(&service).ends_with(
+                " The dry-run check before deletion omits spec.ports.*.nodePort, which Kubernetes validates after Kix deletes the old object."
+            ),
+            "{}",
+            replace_line(&service)
+        );
+        assert!(!replace_line(&replaced(Owned::None)).contains("omits"));
     }
 
     /// The plan a deploy prints before it asks to go on lists each replace

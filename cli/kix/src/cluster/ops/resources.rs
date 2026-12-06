@@ -16,7 +16,7 @@ use serde_json::Value;
 use tokio::sync::RwLock;
 
 use crate::legacy_domain::LegacyDomainError;
-use crate::manifest::fixed::Owned;
+use crate::manifest::fixed::{FixedFields, Owned};
 use crate::manifest::types::ResourceId;
 
 use super::super::activation::{OpenedRecords, Records};
@@ -495,7 +495,9 @@ impl KubeResources {
     /// when this is asked, and a create under its name would be answered
     /// as a change to it, which Kubernetes refuses. So the manifest is sent
     /// under a name no object has ([`under_temporary_name`]), and the
-    /// server checks its schema and runs admission on it. Every replace
+    /// server checks its schema and runs admission on it. The manifest
+    /// leaves out the fields the old object holds and no two objects may
+    /// share ([`FixedFields::without_held`]). Every replace
     /// asks this before it deletes, in a dry run and in a real run, so no
     /// run deletes an object whose replacement Kubernetes refuses.
     pub(super) async fn check_new(
@@ -509,7 +511,7 @@ impl KubeResources {
             ar,
             scope,
             &self.manager,
-            &under_temporary_name(manifest),
+            &under_temporary_name(&FixedFields::without_held(manifest)),
             true,
             apply::Takeover::No,
         )

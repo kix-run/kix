@@ -355,10 +355,17 @@ old object is no longer on the cluster.
 
 Because the dry-run create uses a temporary name while the old object is still
 on the cluster, it cannot check rules or conflicts on `<name>`, and Kubernetes
-rejects a valid replacement at a `ResourceQuota` limit, on a
-`globalDefault: true` `PriorityClass`, or on a `Service` with a fixed
-`nodePort` held by the old `Service`. When the old object is the only cause of
-the error, delete it with `kubectl delete` and run `kix deploy` again.
+rejects a valid replacement at a `ResourceQuota` limit. When the old object is
+the only cause of the error, delete it with `kubectl delete` and run
+`kix deploy` again.
+
+When the new manifest sets `spec.ports[].nodePort` or
+`spec.healthCheckNodePort` on a `Service`, or `globalDefault: true` on a
+`PriorityClass`, the dry-run create omits those fields so a value still used by
+the old object does not cause a conflict. Plan output notes any omitted fields
+on the replaced object's `↻` line (`replaces[].held_fields` in JSON and YAML).
+Kubernetes validates them when Kix creates the new object after deleting the
+old one.
 
 If a replacement would delete stored data, `kix plan` exits `3`, and
 `kix deploy` and `kix rollback` stop before applying anything unless you pass
