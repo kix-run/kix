@@ -130,9 +130,26 @@ At today's traffic the bill is the $1 account minimum. A launch day costs a few 
 
 Uploads cost nothing. Bunny charges no fee per upload or API request, so the number of files affects how long a deploy takes, not what it costs. Each deploy stores a full copy of the site (about 83 MB). Thirty unpruned daily deploys would hold 2.5 GB, about $0.03 a month.
 
+### Limiting the bill
+
+Bunny bills each GB and has no spending cap and no spending alert. A prepaid balance does not stop the bill: when it runs out, Bunny keeps serving, emails every day, and disables the account after four days. Auto-recharge, if it is on, tops up with no limit. Bunny's docs do not say whether it charges for attack traffic, so assume it does. Pulling the videos at a steady 1 Gbit/s moves about 11 TB a day, which costs about $55 a day on the Volume network and $110 a day on the Standard network in Europe.
+
+Each pull zone has a monthly traffic cap, and reaching it takes the zone offline until the next billing cycle. A cap therefore turns a large bill into an outage of that zone, and an attacker can still stop the zone. The test zones now have these limits:
+
+| Zone | Monthly cap | Requests per second per IP | Burst | Connections per IP |
+|---|---|---|---|---|
+| Site (Standard network) | 1 TB | 50 | 100 | 30 |
+| Media (Volume network) | 2 TB | 20 | 50 | 10 |
+
+Each cap is above the launch-day estimate in Cost, and together they hold the worst month to about $70 of traffic. Media has a zone of its own, so an attack on the videos stops only the videos. The per-IP limits stop one machine, not a botnet. With them in place, `web/bunny/check-site.py --stage` has to stay under 30 connections, or the extra connections stall until they time out (it uses 8).
+
+A throwaway zone with a 200 MB cap showed how a cap behaves. It served 454 MB in half a minute. Bunny's statistics showed the traffic at once, but the counter the cap reads stayed at 0 for 21 minutes. It then jumped to 471 MB, and the zone stopped that minute, answering 403 with Bunny's "Domain suspended or not configured" page. So a zone serves past its cap for about 20 minutes. At 1 Gbit/s that is about 150 GB more, under $1.50 at Bunny's rates. Raising the cap through the API turned the zone back on at once, so a real spike that reaches the cap needs one API call.
+
+Bunny sends no alert before a zone reaches its cap, so our monitoring should read each zone's `MonthlyBandwidthUsed` from the API and alert at a quarter and at half of the cap.
+
 ## Migration steps
 
-1. **Create the production site.** Run `bunny sites create`, attach `kix.run` as a custom hostname, attach the middleware script with its execution phase set to run before the cache, and add the five-minute Edge Rule from Browser cache times.
+1. **Create the production site.** Run `bunny sites create`, set the zone's traffic cap and per-IP limits from Limiting the bill, attach `kix.run` as a custom hostname, attach the middleware script with its execution phase set to run before the cache, and add the five-minute Edge Rule from Browser cache times.
 2. **Update `pages.yml`.** Keep the build and staging steps as they are. Replace the Wrangler step with `web/bunny/upload.py` followed by `bunny sites deployments publish`, and bundle and run `bunny scripts deploy` when `web/bunny/` changes. Store a scoped Bunny API key limited to the site's storage zone, pull zone, and Edge Script. `pages.yml` runs on self-hosted Spindle runners (ephemeral GCE VMs). The scoped key can be restricted by IP only if those Spindle VMs reach Bunny from a fixed address, which is not yet known.
 3. **Authenticate analytics requests.** Today `p.kix.run` trusts `x-visitor-ip` only from Cloudflare's fixed Worker IP. Bunny's Edge Scripts connect from many edge IPs, so the trust check becomes a shared secret. Generate a random key, store it as the script secret `VISITOR_IP_KEY`, and give it to `p.kix.run`. There, Caddy trusts `X-Visitor-IP` when `X-Visitor-IP-Key` matches the key (keeping the Cloudflare address rule until the move), and removes `X-Visitor-IP-Key` before forwarding to Plausible. A list of Bunny's edge addresses was the alternative, but Bunny changes that list, and every Bunny customer's scripts share those addresses.
 4. **Move the media.** Copy the media bucket into a storage zone behind a Volume network pull zone set up as in Media, attach `media.kix.run`, and allow only `https://kix.run`.
@@ -149,4 +166,4 @@ Uploads cost nothing. Bunny charges no fee per upload or API request, so the num
 4. **Release archive hosting.** Should `/download/<version>/<file>` continue redirecting to GitHub Releases, or serve release archives from a Bunny storage zone? Kix verifies every archive against the signed `SHA256SUMS`, so either storage host is safe.
 5. **Preview features on Bunny.** Bunny marks both `bunny sites` and before-cache middleware execution as previews, so their behavior or CLI interface could change. Are we comfortable depending on them now?
 
-Decided on 6 December 2026: the shared secret for analytics trust, five minutes of browser cache for `/install` and the release files, and the Volume network for all media.
+Decided on 6 December 2026: the shared secret for analytics trust, five minutes of browser cache for `/install` and the release files, the Volume network for all media, and keeping the site and the media on Bunny with traffic caps and per-IP limits on every zone. Serving media from a Lithus server with unmetered traffic (Hetzner and OVHcloud include it on dedicated servers) would remove the bill risk, and stays the fallback if the caps are not enough.
