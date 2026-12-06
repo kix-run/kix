@@ -390,6 +390,9 @@ fn get_annotation(manifest: &serde_json::Value, key: &str) -> Option<String> {
 ///   subjects include the ServiceAccount its pods run as ([`grants`]).
 /// - A workload depends on each network policy whose selector matches its
 ///   pods ([`selecting_policies`]).
+/// - An object depends on each network policy whose `kix.run/operand-of`
+///   names it ([`operand_policies`]). Its controller creates the pods that
+///   policy selects, so no pod template in the set matches the policy.
 ///
 /// A controller then gets its rights and its network access before it
 /// starts, and keeps both while it removes the finalizers of custom resources
@@ -403,6 +406,7 @@ fn get_annotation(manifest: &serde_json::Value, key: &str) -> Option<String> {
 pub fn dependency_pairs(manifests: &[serde_json::Value], edges: &Edges) -> Vec<(usize, usize)> {
     let mut added = grants(manifests);
     added.extend(selecting_policies(manifests));
+    added.extend(operand_policies(manifests));
     with_added(manifests, recorded_pairs(manifests, edges), added)
 }
 
@@ -587,6 +591,51 @@ fn selecting_policies(manifests: &[serde_json::Value]) -> Vec<(usize, usize)> {
         }
     }
     pairs
+}
+
+/// Return a pair for each object and each NetworkPolicy,
+/// CiliumNetworkPolicy, or CiliumClusterwideNetworkPolicy whose
+/// `kix.run/operand-of` names it. The object's controller creates the pods
+/// the policy selects, such as a database operator's pods for its `Cluster`.
+/// Apply creates the policy before the object, and a delete removes the
+/// policy only after the object and its pods are gone. An annotation that
+/// names no object of `manifests` adds nothing.
+fn operand_policies(manifests: &[serde_json::Value]) -> Vec<(usize, usize)> {
+    let by_id = index_by_id(manifests);
+    manifests
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| is_policy(m))
+        .filter_map(|(i, m)| {
+            let decl = m
+                .pointer("/metadata/annotations")?
+                .get(keys::OPERAND_OF)?
+                .as_str()?;
+            let target = operand_target(decl, namespace_of(m))?;
+            Some((*by_id.get(&target)?, i))
+        })
+        .collect()
+}
+
+/// Return the object a `kix.run/operand-of` value names:
+/// `<group>/<Kind>/<name>` in `own_namespace`, or
+/// `<group>/<Kind>/<namespace>/<name>`. The group of a core kind is empty.
+fn operand_target(decl: &str, own_namespace: Option<&str>) -> Option<ResourceId> {
+    let parts: Vec<&str> = decl.split('/').collect();
+    match parts.as_slice() {
+        [group, kind, name] => Some(ResourceId::new(group, kind, own_namespace?, name)),
+        [group, kind, namespace, name] if !namespace.is_empty() => {
+            Some(ResourceId::new(group, kind, namespace, name))
+        }
+        _ => None,
+    }
+}
+
+fn is_policy(manifest: &serde_json::Value) -> bool {
+    let gk = GroupKind::of_manifest(manifest);
+    gk == kinds::NETWORK_POLICY
+        || gk == CILIUM_NETWORK_POLICY
+        || gk == CILIUM_CLUSTERWIDE_NETWORK_POLICY
 }
 
 const CILIUM_NETWORK_POLICY: GroupKind<'static> =
@@ -1675,6 +1724,83 @@ mod tests {
                 .iter()
                 .all(|(from, _)| *from != agent)
         );
+    }
+
+    /// A custom resource depends on each network policy whose
+    /// `kix.run/operand-of` names it, in its own namespace by the short form
+    /// or in another by the long form, so a delete removes the policy after
+    /// the custom resource. A policy that names another object, a Service
+    /// with the annotation, and a value naming no object add nothing.
+    #[test]
+    fn a_custom_resource_depends_on_its_operand_policies() {
+        let operand = |api: &str, kind: &str, name: &str, ns: &str, decl: &str| {
+            json!({
+                "apiVersion": api,
+                "kind": kind,
+                "metadata": {
+                    "name": name,
+                    "namespace": ns,
+                    "annotations": { (keys::OPERAND_OF): decl },
+                },
+                "spec": {},
+            })
+        };
+        let cluster = with(
+            manifest("Cluster", "db", "app", "hash_db", ""),
+            "/apiVersion",
+            json!("postgresql.cnpg.io/v1"),
+        );
+        let manifests = [
+            cluster,
+            operand(
+                "networking.k8s.io/v1",
+                "NetworkPolicy",
+                "short",
+                "app",
+                "postgresql.cnpg.io/Cluster/db",
+            ),
+            operand(
+                "cilium.io/v2",
+                "CiliumNetworkPolicy",
+                "long",
+                "ops",
+                "postgresql.cnpg.io/Cluster/app/db",
+            ),
+            operand(
+                "networking.k8s.io/v1",
+                "NetworkPolicy",
+                "other",
+                "app",
+                "postgresql.cnpg.io/Cluster/other",
+            ),
+            operand(
+                "v1",
+                "Service",
+                "svc",
+                "app",
+                "postgresql.cnpg.io/Cluster/db",
+            ),
+            operand(
+                "networking.k8s.io/v1",
+                "NetworkPolicy",
+                "malformed",
+                "app",
+                "db",
+            ),
+        ];
+        let names = |i: usize| manifests[i]["metadata"]["name"].as_str().unwrap();
+        let mut deps: Vec<&str> = dependency_pairs(&manifests, &Edges::of_build(&manifests))
+            .into_iter()
+            .filter(|(from, _)| *from == 0)
+            .map(|(_, to)| names(to))
+            .collect();
+        deps.sort();
+        assert_eq!(deps, ["long", "short"]);
+
+        let order = DeleteOrder::of_build(&manifests);
+        let pos = |name: &str| order.ids().iter().position(|r| r.name == name).unwrap();
+        assert!(pos("db") < pos("short"));
+        assert!(pos("db") < pos("long"));
     }
 
     /// In the builds of real operator packages, every network policy that
