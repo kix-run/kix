@@ -52,7 +52,8 @@ pub(super) async fn sweep_cluster(
 }
 
 pub fn run(args: &SnapshotArgs, ctx: &mut CommandContext) -> Result<()> {
-    let out_dir = Path::new(&args.out);
+    let out = args.out();
+    let out_dir = Path::new(&out);
 
     for component in out_dir.components() {
         if matches!(component, std::path::Component::ParentDir) {
@@ -61,7 +62,6 @@ pub fn run(args: &SnapshotArgs, ctx: &mut CommandContext) -> Result<()> {
             ));
         }
     }
-
     let global = ctx.global.clone();
     // A person types the cluster's key in flake.nix. Its deploy records
     // carry its name, which differs when the definition sets one.
@@ -102,22 +102,45 @@ pub fn run(args: &SnapshotArgs, ctx: &mut CommandContext) -> Result<()> {
              ```\nkix snapshot {key} --out {dir}\n```\n",
             key = args.cluster,
             context = global.context.as_deref().unwrap_or("(current)"),
-            dir = args.out,
+            dir = out,
         );
         std::fs::write(tmp_path.join("README.md"), &readme).into_diagnostic()?;
 
-        if out_dir.exists() {
-            std::fs::remove_dir_all(out_dir).into_diagnostic()?;
-        }
+        replace_out_dir(tmp_dir, out_dir)?;
 
-        let persist_path = tmp_dir.keep();
-        std::fs::rename(&persist_path, out_dir).into_diagnostic()?;
-
-        crate::esay!("Saved {written} resources to {}/", args.out);
+        crate::esay!("Saved {written} resources to {out}/");
 
         Ok(())
     })
 }
+
+/// Move the snapshot staged in `staged` to `out_dir`, replacing an earlier
+/// snapshot there.
+///
+/// Refuses a directory that holds anything a snapshot does not write, and
+/// then leaves it as it was. The check runs just before the delete, so it
+/// sees the directory as it is when Kix would remove it.
+fn replace_out_dir(staged: tempfile::TempDir, out_dir: &Path) -> Result<()> {
+    if out_dir.exists() {
+        if let Some(found) = super::out_dir::first_foreign_entry(out_dir, SNAPSHOT_TOP_FILES)? {
+            return Err(miette!(
+                "cannot replace '{}': it contains '{}', which is not part of a snapshot. \
+                 Kix left the directory unchanged and did not save the snapshot. \
+                 Pass `--out <DIR>` to save to another directory, or delete this directory first if you want Kix to replace it.",
+                out_dir.display(),
+                found.display()
+            ));
+        }
+        std::fs::remove_dir_all(out_dir).into_diagnostic()?;
+    }
+    let persist_path = staged.keep();
+    std::fs::rename(&persist_path, out_dir).into_diagnostic()?;
+    Ok(())
+}
+
+/// The files a snapshot writes at the top of its directory, beside the
+/// `.yaml` file of each object.
+const SNAPSHOT_TOP_FILES: &[&str] = &["README.md", kix::cluster::snapshot::STATE_FILE];
 
 /// Write the snapshot of Kix cluster `cluster` that `sweep` read into `dir`,
 /// and return how many resources it wrote.
@@ -228,6 +251,45 @@ mod tests {
     use kix::manifest::keys;
     use kix::manifest::lifecycle::RECORD_KIND;
     use serde_json::json;
+
+    fn staged_in(root: &Path) -> tempfile::TempDir {
+        let staged = tempfile::tempdir_in(root).unwrap();
+        std::fs::write(staged.path().join("README.md"), "new\n").unwrap();
+        staged
+    }
+
+    /// Verify that a directory holding a file a snapshot does not write is
+    /// refused at the moment Kix would delete it, and the file survives.
+    #[test]
+    fn a_directory_it_did_not_write_is_left_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let out = root.path().join("out");
+        std::fs::create_dir(&out).unwrap();
+        std::fs::write(out.join("notes.txt"), "mine\n").unwrap();
+        let err = replace_out_dir(staged_in(root.path()), &out)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("which is not part of a snapshot"), "{err}");
+        assert!(err.contains("left the directory unchanged"), "{err}");
+        assert!(out.join("notes.txt").exists());
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+    }
+
+    /// Verify that an earlier snapshot is replaced by the staged one.
+    #[test]
+    fn an_earlier_snapshot_is_replaced() {
+        let root = tempfile::tempdir().unwrap();
+        let out = root.path().join("out");
+        std::fs::create_dir_all(out.join("default")).unwrap();
+        std::fs::write(out.join("README.md"), "old\n").unwrap();
+        std::fs::write(out.join("default/old.yaml"), "kind: x\n").unwrap();
+        replace_out_dir(staged_in(root.path()), &out).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(out.join("README.md")).unwrap(),
+            "new\n"
+        );
+        assert!(!out.join("default").exists());
+    }
 
     /// Verify that live Secret values are redacted before writing snapshot files.
     #[tokio::test]

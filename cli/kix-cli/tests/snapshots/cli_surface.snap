@@ -257,7 +257,7 @@ kix port-forward --flake <value>
 kix port-forward --override-input <value>
 kix snapshot
 kix snapshot <cluster> required
-kix snapshot --out <value> required
+kix snapshot --out <value>
 kix snapshot --verbose -v
 kix snapshot --quiet -q
 kix snapshot --no-color
