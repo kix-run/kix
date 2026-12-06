@@ -218,7 +218,7 @@ in
       }
       {
         assertion = pinned == [ ];
-        message = "extensions pins a version for ${lib.concatStringsSep ", " pinned}, so Kix rejected this Database. DB Operator only installs the PostgreSQL server's default extension version. Either this instance sets version in extensions, or a connected application requires a pinned version (for example, immich pins vchord).";
+        message = "extensions pins a version for ${lib.concatStringsSep ", " pinned}, so Kix rejected this Database. DB Operator only installs the PostgreSQL server's default extension version. Either this instance sets version in extensions, or a connected application requires a pinned version.";
         fix = "List the extension by name only (or set version = null) on this instance. If a connected application requires a pinned extension version, use cnpg-database or stackgres-database instead.";
         option = "extensions";
       }

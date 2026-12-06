@@ -193,14 +193,9 @@ and `stackgres-database`, `db-operator-database` satisfies
 `out.database`, `out.username`, `out.credentials`, `out.extensions`, and
 `out.tls`.
 
-Two package-specific notes:
-
-- `harbor` needs to know whether PostgreSQL uses TLS, so either use a server
-  that publishes `out.tls` (`true` or `false`, as `cnpg-cluster` does) or set
-  `database.sslmode` on the `harbor` instance.
-- `immich` requests a pinned version of the `vchord` extension, which DB
-  Operator cannot pin. Kix rejects `immich` with `db-operator-database` during
-  `kix check`; use `cnpg-database` or `stackgres-database` for `immich`.
+One package needs a setting: `harbor` needs to know whether PostgreSQL uses
+TLS, so either use a server that publishes `out.tls` (`true` or `false`, as
+`cnpg-cluster` does) or set `database.sslmode` on the `harbor` instance.
 
 :::note[Concepts]
 See [Dependency contracts](/docs/concepts/dependency-contracts/) for how Kix
