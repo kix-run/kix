@@ -785,7 +785,7 @@ mod listing_tests {
         records.get("c-old").await.unwrap();
         let err = records.retire(&read).await.unwrap_err().to_string();
         assert!(
-            err.starts_with("failed to delete activation 'c-old': "),
+            err.starts_with("failed to delete deploy record 'c-old': "),
             "{err}"
         );
         assert_eq!(
@@ -1027,6 +1027,68 @@ mod revision_map_tests {
             .unwrap();
         let read = records.get("c-new").await.unwrap().unwrap();
         assert_eq!(read.revisions, Some(Ok(map(None))));
+    }
+
+    /// The replaces a handoff accepted belong to the deploy that was handed
+    /// over, so every way a deploy ends removes the list: a finish, a
+    /// failure, a failure before anything was applied, an operator that
+    /// gives up, and the end of a `--only` deploy. A later plan of the
+    /// record accepts none of them.
+    #[tokio::test]
+    async fn every_end_of_a_deploy_removes_the_accepted_replaces() {
+        let store = ResourceId::new("", "PersistentVolumeClaim", "app", "store");
+        for end in ["finish", "fail", "fail_queued", "give_up", "partial"] {
+            let mut marked = record("c-new");
+            marked["metadata"]["annotations"] = json!({
+                (keys::ACCEPTED_REPLACES): serde_json::to_string(&[&store]).unwrap(),
+            });
+            let api = FakeApi::new([marked]);
+            let records = records_with(&api).await;
+            let read = || -> DynamicObject {
+                serde_json::from_value(
+                    api.object(crate::manifest::lifecycle::RECORD_KIND, "c-new")
+                        .unwrap(),
+                )
+                .unwrap()
+            };
+            assert_eq!(accepted_replaces(&read()), [store.clone()].into());
+            match end {
+                "finish" => records.record_finish("c", "c-new", None, None, None).await,
+                "fail" => records.fail_deploy("c-new", "stopped").await,
+                "fail_queued" => records.fail_queued("c-new", "bound elsewhere").await,
+                "give_up" => records
+                    .fail_attempt("c-new", 3, "stopped", true)
+                    .await
+                    .map(|_| ()),
+                _ => records.end_partial("c-new", &["app/a".to_string()]).await,
+            }
+            .unwrap();
+            assert!(accepted_replaces(&read()).is_empty(), "{end}");
+        }
+    }
+
+    /// A call that leaves the phase as it is leaves the list too, so a
+    /// late `fail_queued` does not strip the list of a deploy in progress.
+    #[tokio::test]
+    async fn an_end_that_leaves_the_phase_leaves_the_accepted_replaces() {
+        let store = ResourceId::new("", "PersistentVolumeClaim", "app", "store");
+        let mut deploying = record("c-new");
+        deploying["metadata"]["annotations"] = json!({
+            (keys::ACCEPTED_REPLACES): serde_json::to_string(&[&store]).unwrap(),
+        });
+        deploying["status"] = json!({ "phase": PHASE_DEPLOYING });
+        let api = FakeApi::new([deploying]);
+        let records = records_with(&api).await;
+        records
+            .fail_queued("c-new", "bound elsewhere")
+            .await
+            .unwrap();
+        let read: DynamicObject = serde_json::from_value(
+            api.object(crate::manifest::lifecycle::RECORD_KIND, "c-new")
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(accepted_replaces(&read), [store].into());
     }
 
     /// A record an earlier Kix wrote has a package index and no map. The

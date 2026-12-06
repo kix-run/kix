@@ -78,13 +78,15 @@ let
     let
       crd = vendored file;
     in
-    scope.mkCRD {
-      inherit (crd) spec;
-      annotations."api-approved.kubernetes.io" = crd.metadata.annotations."api-approved.kubernetes.io";
-      # A snapshot, class, or content object runs no pods.
-      usesAtLeast = _: { };
-    }
-    // extra;
+    scope.mkCRD (
+      {
+        inherit (crd) spec;
+        annotations."api-approved.kubernetes.io" = crd.metadata.annotations."api-approved.kubernetes.io";
+        # A snapshot, class, or content object runs no pods.
+        usesAtLeast = _: { };
+      }
+      // extra
+    );
 
 in
 {
@@ -224,7 +226,10 @@ in
       in
       {
         crds = {
-          volumeSnapshotClasses = approvedCrd "volumesnapshotclasses.snapshot.storage.k8s.io.json" { };
+          # The controller only reads a class when it takes a snapshot.
+          volumeSnapshotClasses = approvedCrd "volumesnapshotclasses.snapshot.storage.k8s.io.json" {
+            controller = null;
+          };
           volumeSnapshotContents = approvedCrd "volumesnapshotcontents.snapshot.storage.k8s.io.json" {
             controller = self.deployment;
           };

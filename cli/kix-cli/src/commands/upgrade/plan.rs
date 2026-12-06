@@ -144,7 +144,21 @@ pub fn required_stop(
 /// such as `harbor` or `experimental/coredns`, so the match is exact. Return
 /// false when `in_use` is unknown.
 pub fn names_package_in_use(record: &Record, in_use: Option<&BTreeSet<String>>) -> bool {
-    in_use.is_some_and(|in_use| record.packages.iter().any(|p| in_use.contains(p)))
+    !packages_in_use(record, in_use).is_empty()
+}
+
+/// Return the packages `record` names that are in `in_use`, in the
+/// record's order. None are when `in_use` is unknown.
+pub fn packages_in_use(record: &Record, in_use: Option<&BTreeSet<String>>) -> Vec<String> {
+    let Some(in_use) = in_use else {
+        return Vec::new();
+    };
+    record
+        .packages
+        .iter()
+        .filter(|p| in_use.contains(*p))
+        .cloned()
+        .collect()
 }
 
 /// Return whether `record` can change the project's clusters. A record
@@ -167,8 +181,9 @@ pub fn touches_project(record: &Record, in_use: Option<&BTreeSet<String>>) -> bo
 pub struct Applying {
     pub release: Version,
     pub record: Record,
-    /// The record names a package that the project's clusters install.
-    pub names_package_in_use: bool,
+    /// The packages the record names that the project's clusters install,
+    /// in the record's order.
+    pub packages_in_use: Vec<String>,
     /// The record [can change the project's clusters](touches_project).
     pub touches_project: bool,
 }
@@ -181,10 +196,16 @@ impl Applying {
             .clone()
             .unwrap_or_else(|| self.record.name.clone())
     }
+
+    /// Return whether the record names a package that the project's
+    /// clusters install.
+    pub fn names_package_in_use(&self) -> bool {
+        !self.packages_in_use.is_empty()
+    }
 }
 
 /// Return every record of the releases after `from` up to `to`, each
-/// marked when it [names a package in use](names_package_in_use). Leave out
+/// with the [packages in use](Applying::packages_in_use) it names. Leave out
 /// the records that a prerelease `from` [already shipped](already_shipped),
 /// given as `shipped`.
 pub fn applying(
@@ -205,7 +226,7 @@ pub fn applying(
                 .map(|rec| Applying {
                     release: r.version.clone(),
                     record: rec.clone(),
-                    names_package_in_use: names_package_in_use(rec, in_use),
+                    packages_in_use: packages_in_use(rec, in_use),
                     touches_project: touches_project(rec, in_use),
                 })
         })
@@ -464,11 +485,11 @@ pub(super) mod tests {
         let got = applying(&records, &v("0.9.1"), &v("0.10.1"), Some(&in_use), &[]);
         assert_eq!(got.len(), 2);
         assert_eq!(got[0].reference(), "K0001");
-        assert!(got[0].names_package_in_use);
-        assert!(!got[1].names_package_in_use);
+        assert!(got[0].names_package_in_use());
+        assert!(!got[1].names_package_in_use());
         let all = applying(&records, &v("0.9.0"), &v("0.11.1"), None, &[]);
         assert_eq!(all.len(), 4);
-        assert!(all.iter().all(|a| !a.names_package_in_use));
+        assert!(all.iter().all(|a| !a.names_package_in_use()));
         assert_eq!(
             all.iter().filter(|a| a.record.kind == Kind::Error).count(),
             2

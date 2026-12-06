@@ -468,6 +468,8 @@ in
 
   generateDefaultDeny =
     {
+      # The resource constructor of the hook that builds the policy.
+      mkResource,
       namespaceName,
       nsResource,
       enforced,
@@ -477,7 +479,7 @@ in
       enforcerApi = networkPolicyEnforcer.netpol;
     in
     enforcerApi.mkPolicy {
-      mkResource = core.mkResource;
+      inherit mkResource;
       extraArgs = {
         name = "${namespaceName}-default-deny";
         namespace = nsResource;
@@ -494,6 +496,8 @@ in
 
   materializePlatformIntents =
     {
+      # The resource constructor of the hook that builds the policies.
+      mkResource,
       networkConfig,
       networkPolicyEnforcer ? null,
       nsResources,
@@ -519,13 +523,13 @@ in
             // {
               name = intentName;
             };
-          # Platform intents target pods outside any Kix scope and use the bare
-          # core constructor, which does not add scope labels. Add
+          # Platform intents target pods outside any Kix scope and use the
+          # hook's core constructor, which does not add scope labels. Add
           # `managed-by = "kix"` here because cross-resource checks, garbage
           # collection, and health checks require it.
           mkResource =
             args:
-            core.mkResource (
+            mkResource (
               args
               // {
                 labels = (args.labels or { }) // {

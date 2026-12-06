@@ -64,10 +64,7 @@ fn find_package<'a>(graph: &'a StoreGraph, query: &str) -> Result<&'a PackageNod
         return Ok(exact[0]);
     }
     if exact.len() > 1 {
-        let choices: Vec<String> = exact
-            .iter()
-            .map(|p| format!("{}/{}", p.namespace, p.instance_name))
-            .collect();
+        let choices: Vec<String> = exact.iter().map(|p| p.key()).collect();
         return Err(miette!(
             "package '{}' is ambiguous. Matches: {}. \
              Qualify with <namespace>/<name>.",
@@ -88,11 +85,7 @@ fn find_package<'a>(graph: &'a StoreGraph, query: &str) -> Result<&'a PackageNod
         }
     }
 
-    let mut available: Vec<String> = graph
-        .packages
-        .values()
-        .map(|p| format!("{}/{}", p.namespace, p.instance_name))
-        .collect();
+    let mut available: Vec<String> = graph.packages.values().map(|p| p.key()).collect();
     available.sort();
     Err(miette!(
         "package '{}' not found in cluster. Available packages: {}",

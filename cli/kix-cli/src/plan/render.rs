@@ -1067,32 +1067,41 @@ fn write_not_checked(out: &mut String, plan: &Plan) -> fmt::Result {
             }
         }
         for (reason, names) in groups {
-            let why = match reason {
-                UncheckedReason::CrdCreatedByThisDeploy => {
-                    "uses a CustomResourceDefinition created by this deploy"
-                }
-                UncheckedReason::CrdInstalledByKix => {
-                    "uses a Kix CustomResourceDefinition that Kix installs when the deploy starts"
-                }
-                UncheckedReason::CrdInstalledOutsideKix => {
-                    "uses a CustomResourceDefinition not yet on the cluster (Kix does not create it, and the deploy waits for an operator or external tool to install it)"
-                }
-                UncheckedReason::CrdChangedByThisDeploy => {
-                    "uses a CustomResourceDefinition changed by this deploy, so it was checked against the definition currently on the cluster"
-                }
-                UncheckedReason::NamespaceCreatedByThisDeploy => {
-                    "is in a Namespace created by this deploy"
-                }
-                UncheckedReason::WebhookNoDryRun => {
-                    "calls an admission webhook that does not support dry run"
-                }
-                UncheckedReason::WebhookBackendWrittenByThisDeploy => {
-                    "calls an admission webhook whose Service is missing or not ready, and this deploy writes that Service or the package that serves it"
-                }
-                UncheckedReason::DependencyNotChecked => {
-                    "not reached by the dry run (for example, cancelled early)"
-                }
+            let (one, many) = match reason {
+                UncheckedReason::CrdCreatedByThisDeploy => (
+                    "object uses a CustomResourceDefinition created by this deploy",
+                    "objects use a CustomResourceDefinition created by this deploy",
+                ),
+                UncheckedReason::CrdInstalledByKix => (
+                    "object uses a CustomResourceDefinition that Kix installs when the deploy starts",
+                    "objects use a CustomResourceDefinition that Kix installs when the deploy starts",
+                ),
+                UncheckedReason::CrdInstalledOutsideKix => (
+                    "object uses a CustomResourceDefinition not yet on the cluster; Kix does not create it, so the deploy waits for an operator or external tool to install it",
+                    "objects use a CustomResourceDefinition not yet on the cluster; Kix does not create it, so the deploy waits for an operator or external tool to install it",
+                ),
+                UncheckedReason::CrdChangedByThisDeploy => (
+                    "object uses a CustomResourceDefinition changed by this deploy, so the dry run could not check it against the updated definition",
+                    "objects use a CustomResourceDefinition changed by this deploy, so the dry run could not check them against the updated definition",
+                ),
+                UncheckedReason::NamespaceCreatedByThisDeploy => (
+                    "object is in a Namespace created by this deploy",
+                    "objects are in a Namespace created by this deploy",
+                ),
+                UncheckedReason::WebhookNoDryRun => (
+                    "object triggers an admission webhook that does not support dry run",
+                    "objects trigger an admission webhook that does not support dry run",
+                ),
+                UncheckedReason::WebhookBackendWrittenByThisDeploy => (
+                    "object triggers an admission webhook whose Service is missing or not ready; this deploy applies that Service or the package that serves it",
+                    "objects trigger an admission webhook whose Service is missing or not ready; this deploy applies that Service or the package that serves it",
+                ),
+                UncheckedReason::DependencyNotChecked => (
+                    "object was not reached because the dry run stopped early",
+                    "objects were not reached because the dry run stopped early",
+                ),
             };
+            let why = if names.len() == 1 { one } else { many };
             writeln!(out, "  {} {} {}:", output::dim("?"), names.len(), why)?;
             for name in names.iter().take(5) {
                 writeln!(out, "      {}", output::dim(name))?;
@@ -1501,6 +1510,40 @@ mod tests {
         insta::assert_snapshot!("lock_holder_probably_dead", render_markdown(&plan));
         plan.head.as_mut().unwrap().lock = None;
         assert!(!render_markdown(&plan).contains("deploy lock"));
+    }
+
+    /// The "not checked" lines agree in number with the count before them.
+    #[test]
+    fn not_checked_lines_match_their_count() {
+        use kix::plan::document::{UncheckedObject, UncheckedReason};
+        let mut plan = plan_with(Vec::new());
+        plan.made_by = MadeBy::DryRun;
+        let object = |resource: &str, reason| UncheckedObject {
+            resource: resource.into(),
+            reason,
+            because: None,
+            detail: String::new(),
+        };
+        plan.not_checked = vec![
+            object(
+                "ConfigMap/a@ns",
+                UncheckedReason::NamespaceCreatedByThisDeploy,
+            ),
+            object(
+                "ConfigMap/b@ns",
+                UncheckedReason::NamespaceCreatedByThisDeploy,
+            ),
+            object("Widget/c@ns", UncheckedReason::WebhookNoDryRun),
+        ];
+        let text = render_text(&plan);
+        assert!(
+            text.contains("2 objects are in a Namespace created by this deploy:"),
+            "{text}"
+        );
+        assert!(
+            text.contains("1 object triggers an admission webhook that does not support dry run:"),
+            "{text}"
+        );
     }
 
     /// An object being deleted is listed as a warning, with what its delete

@@ -235,6 +235,8 @@ in
             labels = doc.metadata.labels or { };
             # Every custom resource waits for the webhook check.
             crRequires = [ self.webhookCheck ];
+            # It reconciles the stores and secrets, and reads the generators.
+            controller = self.deployment;
             holdsData = holdsDataOf.${kindOf doc.spec};
             # Stores, secrets, and generators are reconciled by the
             # controller pods; none of them runs pods of its own.
@@ -242,8 +244,7 @@ in
           }
           // lib.optionalAttrs (builtins.elem (kindOf doc.spec) readyKinds) {
             # The controller reconciles these kinds and reports their Ready
-            # condition. It only reads the generator kinds.
-            controller = self.deployment;
+            # condition.
             readiness.condition = {
               type = "Ready";
               status = "True";

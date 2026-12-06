@@ -7,6 +7,13 @@
 # value of each fixed field in the build. The deploy compares that record
 # with the one it stored for the object it last applied, and replaces the
 # object when a value differs.
+#
+# Before a replace deletes the old object, the deploy asks Kubernetes, in a
+# dry run under a temporary name, whether it accepts the new one. Some
+# fields name something only one object may hold at a time, such as a
+# Service's node port. The old object still holds it during that check, so
+# Kubernetes would refuse the new object for it. `held` lists those fields,
+# and the record names the ones the build sets, so the check leaves them out.
 
 { lib }:
 
@@ -71,12 +78,26 @@ let
   kinds = {
     # A Service whose build drops `clusterIP: None` stays headless with no
     # error, so an unset `clusterIP` is recorded as a value of its own.
-    "v1/Service".fixed = [
-      (blankUnset (field [
-        "spec"
-        "clusterIP"
-      ]))
-    ];
+    "v1/Service" = {
+      fixed = [
+        (blankUnset (field [
+          "spec"
+          "clusterIP"
+        ]))
+      ];
+      held = [
+        [
+          "spec"
+          "ports"
+          "*"
+          "nodePort"
+        ]
+        [
+          "spec"
+          "healthCheckNodePort"
+        ]
+      ];
+    };
 
     "apps/v1/Deployment".fixed = [ selector ];
     "apps/v1/DaemonSet".fixed = [ selector ];
@@ -117,10 +138,14 @@ let
         && (manifest.spec.persistentVolumeClaimRetentionPolicy.whenDeleted or "Retain") == "Delete";
     };
 
-    "scheduling.k8s.io/v1/PriorityClass".fixed = [
-      (field [ "value" ])
-      (defaulting "PreemptLowerPriority" (field [ "preemptionPolicy" ]))
-    ];
+    # Only one PriorityClass may be the cluster's default.
+    "scheduling.k8s.io/v1/PriorityClass" = {
+      fixed = [
+        (field [ "value" ])
+        (defaulting "PreemptLowerPriority" (field [ "preemptionPolicy" ]))
+      ];
+      held = [ [ "globalDefault" ] ];
+    };
 
     "rbac.authorization.k8s.io/v1/RoleBinding".fixed = roleRef;
     "rbac.authorization.k8s.io/v1/ClusterRoleBinding".fixed = roleRef;
@@ -203,6 +228,7 @@ let
     manifest:
     {
       fixed = [ ];
+      held = [ ];
       holdsData = _: null;
       dataGoesWithObject = _: false;
     }
@@ -223,6 +249,27 @@ let
   isAbsent = v: v == null || v == [ ] || v == { };
 
   valueHash = value: builtins.substring 0 16 (builtins.hashString "sha256" (builtins.toJSON value));
+
+  # Return the values at `path` in `value`. A `*` key stands for every
+  # element of a list.
+  valuesAt =
+    path: value:
+    if path == [ ] then
+      [ value ]
+    else
+      let
+        key = builtins.head path;
+        rest = builtins.tail path;
+      in
+      if key == "*" then
+        if builtins.isList value then builtins.concatMap (valuesAt rest) value else [ ]
+      else if builtins.isAttrs value && value ? ${key} then
+        valuesAt rest value.${key}
+      else
+        [ ];
+
+  # Return whether a value sets a held field: anything but absent or false.
+  setsHeld = v: !(isAbsent v) && v != false;
 
   # Return the record of the fixed fields `facts.fixed` of `manifest`, or
   # null when there are none.
@@ -245,6 +292,9 @@ let
           // lib.optionalAttrs f.claimsUnchanged { claimsUnchanged = true; };
         };
       fields = builtins.listToAttrs (builtins.concatMap entry facts.fixed);
+      held = map (builtins.concatStringsSep ".") (
+        builtins.filter (path: builtins.any setsHeld (valuesAt path manifest)) facts.held
+      );
     in
     if facts.fixed == [ ] then
       null
@@ -252,7 +302,8 @@ let
       {
         inherit version fields;
       }
-      // lib.optionalAttrs (facts.dataGoesWithObject manifest) { losesData = true; };
+      // lib.optionalAttrs (facts.dataGoesWithObject manifest) { losesData = true; }
+      // lib.optionalAttrs (held != [ ]) { inherit held; };
 
   # The version of the record. Raise it when a row hashes a value another
   # way, so that hashes made under two versions are never compared.
@@ -274,8 +325,10 @@ in
   # Return the record of the fixed fields of `manifest`, or null for a kind
   # with none. `fields` maps each field's dotted path to a hash of its
   # value and to what a replace does to owned objects. `losesData` is true
-  # when deleting the object deletes the data it holds. A deploy compares
-  # two records only when their `version` is the same.
+  # when deleting the object deletes the data it holds. `held` lists the
+  # dotted paths of the held fields the manifest sets, with `*` for every
+  # element of a list. A deploy compares two records only when their
+  # `version` is the same.
   fixedFieldsOf = manifest: recordOf (factsOf manifest) manifest;
 
   # Return the record of the fixed fields of a custom resource whose kind
@@ -289,6 +342,7 @@ in
     manifest:
     recordOf {
       fixed = map field paths;
+      held = [ ];
       dataGoesWithObject = _: holdsData == true;
     } manifest;
 }

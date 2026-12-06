@@ -157,14 +157,14 @@ fn run() -> miette::Result<Exit> {
         Err(e) => return Ok(exit::clap_error(&e)),
     };
     if let Some(removed) = removed::find(&matches, removed::COMMANDS, removed::FLAGS) {
-        return Ok(removed.refuse());
+        return Err(removed.refusal());
     }
     let mut cli = match Cli::from_arg_matches(&matches) {
         Ok(cli) => cli,
         Err(e) => return Ok(exit::clap_error(&e)),
     };
     if let Some(removed) = removed::refused(&cli.command).or_else(removed::refused_variable) {
-        return Ok(removed.refuse());
+        return Err(removed.refusal());
     }
     if cli.global.override_input.is_empty() {
         cli.global.override_input = cli::override_input_env()?;

@@ -456,6 +456,46 @@ fn a_listing_that_missed_a_kind_refuses_a_record_without_names() {
     assert_eq!(conversion.records().len(), 1);
 }
 
+/// A listing that missed the kinds of a group version whose API did not
+/// answer refuses the same records a listing that missed a forbidden kind
+/// does, and lets through a record that names every object.
+#[test]
+fn a_listing_without_an_unavailable_api_refuses_a_record_without_names() {
+    let unavailable = [crate::cluster::discovery::Unavailable {
+        group: "metrics.k8s.io".into(),
+        version: "v1beta1".into(),
+        reason: "HTTP 503".into(),
+    }];
+    for own_values in [
+        record("cur", PHASE_ACTIVE, None, &[]),
+        record(
+            "cur",
+            PHASE_ACTIVE,
+            Some(index(&[("web", &h("web"))], true)),
+            &[&h("old")],
+        ),
+    ] {
+        let own = parsed(&[own_values]);
+        let err =
+            refuse_partial_listing(current_of(None, &own), &own, &[], &unavailable).unwrap_err();
+        assert_eq!(
+            err,
+            Refusal::Unavailable {
+                record: "cur".into(),
+                apis: "`metrics.k8s.io/v1beta1`".into(),
+            }
+        );
+        assert!(refuse_partial_listing(current_of(None, &own), &own, &[], &[]).is_ok());
+    }
+    let own = parsed(&[record(
+        "cur",
+        PHASE_ACTIVE,
+        Some(index(&[("web", &h("web"))], true)),
+        &[],
+    )]);
+    assert!(refuse_partial_listing(current_of(None, &own), &own, &[], &unavailable).is_ok());
+}
+
 /// The kept-orphans revision names only live objects whose note names the
 /// kept build, as an older Kix found them. An object the kept build's index
 /// names that carries no such note is not a kept orphan.

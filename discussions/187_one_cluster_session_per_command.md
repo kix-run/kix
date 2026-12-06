@@ -1,6 +1,6 @@
 # 187: One cluster session per command
 
-**Status:** Accepted 2026-12-05. Answers to section 10 are recorded there. Phase 0 shipped (kix#490, 2026-12-05); phases 1 to 6 remain open.
+**Status:** Accepted 2026-12-05. Answers to section 10 are recorded there. Phase 0 shipped (kix#490, 2026-12-05). Phase 1 is built on branch `session-phase-1` (kix#508), with Kubernetes 1.30 as Kix's minimum; phases 2 to 6 remain open.
 **Related:** `housekeeping/reviews/2026-12-04.md` (theme 5), `cli/README.md` ("Transport", "Binding", "Deploy lock" sections), `178_deletion_has_a_lifecycle.md` (the prune guard reads)
 **Housekeeping it would close:** `discovery-runs-in-series-and-repeats`, `plan-discovers-the-api-several-times`, `discovery-settle-rewalks-every-group-serially`, `deploy-opens-many-connections-and-relists-records`, `soft-gc-connects-twice`, `soft-gc-reads-tenancy-three-times`, `connection-and-client-read-kubeconfig-apart`, `reqwest-clients-have-no-shared-constructor`, `release-text-files-download-uncompressed`, `operator-cannot-turn-off-compression`, `crd-discovery-lag-handled-in-three-places`, `deploy-discovery-fails-on-one-unavailable-apiservice`, `stall-warning-ties-with-discovery-settle`. The review also lists `kix-client-sends-no-user-agent`: commit 657d10c9a fixed it, and the entry is gone.
 
@@ -52,8 +52,8 @@ No piece of shared state expires on a timer. Each refresh happens at a named poi
 
 `ServedKinds` holds, for each API group, the kinds it serves at each version, and one of three states for each group: answered, not listed, or unavailable (with the error). It sits behind a `tokio::sync::RwLock` on the session.
 
-- **D1. First read.** At first need, Kix asks for the aggregated discovery document (`/api` and `/apis` with the `apidiscovery.k8s.io/v2` media type, `kube::Client::list_api_groups_aggregated`). That is two requests. A server that does not offer it gets the walk of today, with every group version fetched at once instead of one after another.
-- **D2. Settle only what is missing.** When a listed group version answers 404 in the fallback walk, Kix fetches only that group version again. A command waits for it only when it needs a kind in that group, and then under that need's own deadline (a node's readiness timeout, or the plan's discovery deadline). The aggregated document has no such gap, so on 1.30 and later this wait does not happen.
+- **D1. First read.** At first need, Kix asks for the aggregated discovery document (`/api` and `/apis` with the `apidiscovery.k8s.io/v2` media type). That is two requests. Kix requires Kubernetes 1.30 or newer (decided 2026-12-05), and refuses a server that does not offer the document (`[K7858]`), so there is no per-group-version walk.
+- **D2. No settle wait.** The aggregated document does not list a group version that answers 404, so discovery never waits for one. A command that needs a new CRD's kind waits for it under that need's own deadline (the CRD's readiness timeout).
 - **D3. Kix applies a CRD.** The CRD's readiness check (`readiness::crd_kind_served`) is the refresh point. It reads the CRD's group, and that read is written into the session, so the check that says "the kind is served" and the cache the apply reads from are the same read. The scheduler promotes dependents only after the session serves every kind of the covered CRDs. The barrier's full rediscovery (`KubeResources::rediscover`) goes.
 - **D4. An import marker waits for a CRD that someone else installs.** The wait in `readiness/imports.rs` is a refresh point in the same way.
 - **D5. Kix installs its own CRDs.** Kix never looks up its own kinds in discovery. `Records::undiscovered` already spells them from constants, and the head and revision code do the same. After `own_crds::ensure_all` writes a definition, the session learns the `kix.run` group with one group read, so the sweep that lists labelled objects sees `PackageInstance`.
@@ -153,7 +153,7 @@ The three options in the housekeeping entry are one raw client, two clients, or 
 | Another Kix cluster's new record names an object a prune would delete | Exists for the prune guard. Add it for soft `kix gc` with the merged read |
 | An add-on API that is down | Deploy goes on when the build uses none of its kinds, refuses naming the group when it does. `kix status` warns. `kix gc --hard` refuses |
 | Operator sees an old view | Install a CRD between two reconciles: the second sees it. Two reconciles at once get two views |
-| Aggregated discovery and the fallback walk disagree | One fixture cluster read both ways gives the same kinds and versions |
+| A server older than 1.30, or without aggregated discovery | The session refuses with `[K7858]`, naming the version found |
 
 Live acceptance: repeat the table in section 1 on kind and `homelab-kind` with the counting proxy after each phase.
 
@@ -161,7 +161,7 @@ Live acceptance: repeat the table in section 1 on kind and `homelab-kind` with t
 
 **Phase 0 (small, first). Shipped in kix#490, 2026-12-05.** `Session` with connection and client from one kubeconfig read, `CommandContext::session()`, and the dozen places that build a client today moved to it. `make_client` and `build_client` private, the `clippy` list, and `KIX_API_COMPRESSION`. Discovery and records unchanged. Result: one client and one kubeconfig read per command (`kix status` builds 3 clients today, `kix gc` 2). Closes `connection-and-client-read-kubeconfig-apart`, `soft-gc-connects-twice`, `operator-cannot-turn-off-compression`.
 
-**Phase 1.** Aggregated discovery with the parallel fallback walk, D2, and D9. Every call site still calls discovery, but a round costs 2 requests instead of 26 to 60. Nothing changes about when state goes stale. Closes `discovery-runs-in-series-and-repeats`, `discovery-settle-rewalks-every-group-serially`, `deploy-discovery-fails-on-one-unavailable-apiservice`, `stall-warning-ties-with-discovery-settle`.
+**Phase 1. Built on branch `session-phase-1`.** Aggregated discovery only, D2, and D9, with Kubernetes 1.30 as the minimum, checked once when the session connects. Every call site still calls discovery, but a round costs 2 requests instead of 26 to 60. Nothing changes about when state goes stale. Closes `discovery-runs-in-series-and-repeats`, `discovery-settle-rewalks-every-group-serially`, `deploy-discovery-fails-on-one-unavailable-apiservice`. Discovery has no settle wait left, so it no longer ties with the stall warning, which closes `stall-warning-ties-with-discovery-settle`. Kix's own groups stay required in the lenient discovery (`require_kix_groups`). Measured on kind 1.37 with `example-hello`: discovery requests per command fell from 75 to 156 to 2 to 14, all requests by 25 to 75 percent, and with one APIService down `plan`, `deploy`, and `status` finish in under a second instead of failing after about 20 s.
 
 **Phase 2.** `ServedKinds` on the session with D3 to D8. The 33 call sites take the session. `refresh_until_found` and the barrier's full rediscovery go. Closes `plan-discovers-the-api-several-times`, `crd-discovery-lag-handled-in-three-places`.
 

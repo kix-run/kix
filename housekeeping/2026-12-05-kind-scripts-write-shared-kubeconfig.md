@@ -1,0 +1,3 @@
+# 2026-12-05 · `scripts/kind-*.sh` · Five kind scripts still create their cluster in the shared kubeconfig.
+
+`kind-operators.sh`, `kind-spread.sh`, `kind-velero.sh`, `kind-mayastor.sh`, and `kind-secrets.sh` call `kind create cluster` and `kind delete cluster` without `--kubeconfig`. Each run moves the current context of `~/.kube/config`, which every other agent on the machine reads. `kind-gateway.sh`, `kind-for-test.sh`, and now `kind-virtualization.sh` give the cluster a file of its own (`${TMPDIR:-/tmp}/kc-<name>`). The five could do the same, or share one helper that creates the cluster and exports `KUBECONFIG`.

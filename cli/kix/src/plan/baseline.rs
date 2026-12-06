@@ -27,13 +27,15 @@ use std::path::{Path, PathBuf};
 use std::collections::HashMap;
 
 use kube::api::DynamicObject;
-use kube::{client::Client, discovery::ApiResource};
+use kube::client::Client;
 use serde_json::Value;
 
 use super::{PlanError, PlanEvent};
 use crate::build_source::{Build, InstallableBuild};
 use crate::cluster::activation::{KeptOrphanSource, OpenedRecords, Record, Records};
 use crate::cluster::apply::{self, ChangeAction};
+use crate::cluster::discovery::Discovery;
+use crate::cluster::errors::FetchError;
 use crate::cluster::inventory::{Live, LiveObjects};
 use crate::cluster::revision::AppliedHashes;
 use crate::cluster::tenancy::{self, Kept, Tenancy};
@@ -270,7 +272,7 @@ impl Baseline {
         report: &dyn Fn(PlanEvent<'_>),
     ) -> Result<Baseline, PlanError> {
         let cluster = build.graph().cluster_name.as_str();
-        let discovery = discovery::discover_resources(client)
+        let discovery = discovery::discover_available(client)
             .await
             .map_err(|e| PlanError::Discovery(Box::new(e)))?;
         let opened = Records::open(client, &discovery).map_err(PlanError::Domain)?;
@@ -429,7 +431,7 @@ impl Baseline {
             Kept::Builds(sources) => load_kept(sources, None, cluster, report, None),
             Kept::Objects(_) => {
                 let client = records.client();
-                let discovery = discovery::discover_resources(client)
+                let discovery = discovery::discover_available(client)
                     .await
                     .map_err(|e| PlanError::Discovery(Box::new(e)))?;
                 kept_of(
@@ -1014,16 +1016,23 @@ struct LiveRead {
 /// ([`Tenancy::with_rebuilt`]), and returned for the rest of the baseline.
 ///
 /// Returns an error if the sweep fails so the planner never falls back to an
-/// empty baseline when the apiserver is unhealthy.
+/// empty baseline when the apiserver is unhealthy, and when the API of a
+/// group version did not answer, because the objects behind it would be
+/// missing from the previous build.
 async fn of_live(
     client: &Client,
     new: &StoreGraph,
     opened: &OpenedRecords,
-    discovery: &[(ApiResource, kube::discovery::Scope)],
+    discovery: &Discovery,
     cluster: &str,
     active: &Record,
     report: &dyn Fn(PlanEvent<'_>),
 ) -> Result<LiveRead, PlanError> {
+    if !discovery.unavailable().is_empty() {
+        return Err(PlanError::Discovery(Box::new(FetchError::ApiUnavailable {
+            unavailable: discovery.unavailable().to_vec(),
+        })));
+    }
     let sweep = inventory::list_managed(client, discovery)
         .await
         .map_err(|e| PlanError::Reconstruct(e.to_string()))?;
@@ -1124,7 +1133,7 @@ pub(crate) async fn read_tenancy(
 #[allow(clippy::too_many_arguments)]
 pub async fn kept_of(
     client: &Client,
-    discovery: &[(ApiResource, kube::discovery::Scope)],
+    discovery: &Discovery,
     tenancy: &Tenancy,
     active: &Record,
     build: Option<&Build>,
@@ -1923,7 +1932,7 @@ mod tests {
             let p = side
                 .packages
                 .values()
-                .find(|p| format!("{}/{}", p.namespace, p.instance_name) == key)
+                .find(|p| p.key() == key)
                 .unwrap_or_else(|| panic!("no package {key}"));
             let mut names: Vec<String> = p
                 .resource_paths

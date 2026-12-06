@@ -420,6 +420,20 @@ in
     )
     || throw "descheduler: replicas pod ${toString (replicasAt "pod")}, zone ${toString (replicasAt "zone")}";
 
+  # The default resources are the limits of upstream's chart.
+  descheduler-default-resources =
+    let
+      container =
+        builtins.head
+          (byName "descheduler" (ofKind "Deployment" (manifests (descheduler { }))))
+          .spec.template.spec.containers;
+    in
+    container.resources.limits == {
+      cpu = "500m";
+      memory = "256Mi";
+    }
+    || throw "descheduler resources: ${builtins.toJSON container.resources}";
+
   # The descheduler reads `_` in a flag name as `-`, so the package refuses
   # an underscore spelling of an owned flag with its change record id.
   descheduler-underscore-owned-flag =

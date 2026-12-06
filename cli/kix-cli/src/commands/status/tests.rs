@@ -257,6 +257,7 @@ fn shop() -> Observation {
             failed: None,
         }],
         unreadable: vec!["secrets".into()],
+        unavailable: Vec::new(),
         problems: vec![],
     }
 }
@@ -543,6 +544,52 @@ fn the_run_that_holds_the_lock_is_named() {
     let json = serde_json::to_value(&doc).unwrap();
     assert_eq!(json["clusters"][0]["lock"]["probably_dead"], true);
     assert_eq!(json["clusters"][0]["lock"]["seconds_since_renewal"], 300);
+}
+
+/// An add-on API that did not answer is named in the text, even with only
+/// the problems shown, and in the JSON. An object of its group that Kix
+/// could not check says why. It is a warning and leaves the exit code alone.
+#[test]
+fn an_unavailable_api_is_named() {
+    let mut seen = shop();
+    seen.unavailable = vec![kix::cluster::discovery::Unavailable {
+        group: "metrics.k8s.io".into(),
+        version: "v1beta1".into(),
+        reason: "HTTP 503".into(),
+    }];
+    let admin = seen.clusters[0]
+        .objects
+        .iter_mut()
+        .find(|o| o.rid.name == "vaultwarden-admin")
+        .unwrap();
+    admin.rid.group = "metrics.k8s.io".into();
+    let doc = build(&seen, kubernetes(), &BTreeMap::new(), &selected(&[]), None).unwrap();
+    for detail in [text::Detail::Problems, text::Detail::Packages] {
+        let out = text::render(&doc, detail, &two_days_ago);
+        assert!(
+            out.contains("API server cannot reach metrics.k8s.io/v1beta1"),
+            "{out}"
+        );
+    }
+    let everything = text::render(&doc, text::Detail::Everything, &two_days_ago);
+    assert!(
+        everything.contains(
+            "not checked: the Kubernetes API server cannot reach this object's API group"
+        ),
+        "{everything}"
+    );
+    assert!(
+        !everything.contains("may not list its kind"),
+        "{everything}"
+    );
+    let json = serde_json::to_value(&doc).unwrap();
+    assert_eq!(
+        json["unavailable"],
+        serde_json::json!(["metrics.k8s.io/v1beta1"])
+    );
+    assert_eq!(doc.exit(), document(&[], None).exit());
+    let without = serde_json::to_value(document(&[], None)).unwrap();
+    assert!(without.get("unavailable").is_none());
 }
 
 #[test]

@@ -358,10 +358,17 @@ old object is no longer on the cluster.
 
 Because the dry-run create uses a temporary name while the old object is still
 on the cluster, it cannot check rules or conflicts on `<name>`, and Kubernetes
-rejects a valid replacement at a `ResourceQuota` limit, on a
-`globalDefault: true` `PriorityClass`, or on a `Service` with a fixed
-`nodePort` held by the old `Service`. When the old object is the only cause of
-the error, delete it with `kubectl delete` and run `kix deploy` again.
+rejects a valid replacement at a `ResourceQuota` limit. When the old object is
+the only cause of the error, delete it with `kubectl delete` and run
+`kix deploy` again.
+
+When the new manifest sets `spec.ports[].nodePort` or
+`spec.healthCheckNodePort` on a `Service`, or `globalDefault: true` on a
+`PriorityClass`, the dry-run create omits those fields so a value still used by
+the old object does not cause a conflict. Plan output notes any omitted fields
+on the replaced object's `↻` line (`replaces[].held_fields` in JSON and YAML).
+Kubernetes validates them when Kix creates the new object after deleting the
+old one.
 
 If a replacement would delete stored data, `kix plan` exits `3`, and
 `kix deploy` and `kix rollback` stop before applying anything unless you pass
@@ -374,11 +381,17 @@ changing the retention policy in the same deploy still requires
 `--accept-migrations`). The Kix operator also refuses replacements that delete
 stored data unless you submit the request with
 `kix deploy --operator --accept-migrations` or
-`kix rollback --operator --accept-migrations`, which sets
-`kix.run/migrations-accepted: "true"` on the `Activation` record. The operator
-honors this annotation only during a deploy or rollback. During drift repair,
-including when restoring the current build after a failed deploy, it always
-refuses replacements that delete stored data.
+`kix rollback --operator --accept-migrations`, which records the affected
+objects from that plan in the `kix.run/accepted-replaces` annotation on the
+`Activation` record. During a deploy or rollback, the operator allows
+data-deleting replacements only for the listed objects. Kix removes the
+annotation when a deploy finishes or marks the record `Failed` or `Partial`. If
+a failed deploy leaves the record's phase unchanged (for example, when
+redeploying the current build fails), the annotation stays on the record until a
+deploy of that record finishes or the next `--operator` request updates or
+removes it. During drift repair, including when restoring the current build
+after a failed deploy, the operator always refuses replacements that delete
+stored data.
 
 After upgrading Kix, deploy your current build once before changing any
 immutable field. At the start of each deploy, Kix records immutable-field

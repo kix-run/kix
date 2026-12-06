@@ -45,6 +45,8 @@ impl Command {
             // Reads only the cluster, so it works from a bare kubeconfig
             // outside any project.
             Command::Status(_) => Needs::Nothing,
+            // Reads one file and never evaluates or contacts a cluster.
+            Command::Inspect(_) => Needs::Nothing,
             Command::Build(_)
             | Command::Diff(_)
             | Command::Plan(_)
@@ -121,6 +123,11 @@ format_modes! {
     Doctor,
     Upgrade,
     Bundle,
+    Inspect,
+    /// `kix inspect` with a flag that prints one part.
+    InspectPart,
+    /// `kix inspect --unpack DIR`.
+    InspectUnpack,
     Gc,
     Migrate,
     Export,
@@ -144,7 +151,8 @@ impl FormatMode {
             M::Deploy => TEXT,
             M::DeployDryRun => &[Text, Markdown],
             M::DeploySavedPlanDryRun => DATA,
-            M::History | M::Status | M::List | M::Pin => DATA,
+            M::History | M::Status | M::List | M::Pin | M::Inspect => DATA,
+            M::InspectPart => &[Json, Yaml],
             M::ComplianceSbom | M::ComplianceAttest => &[Json, Yaml],
             M::Rollback
             | M::ComplianceAudit
@@ -153,6 +161,7 @@ impl FormatMode {
             | M::Doctor
             | M::Upgrade
             | M::Bundle
+            | M::InspectUnpack
             | M::Gc
             | M::Migrate
             | M::Export
@@ -186,6 +195,7 @@ impl FormatMode {
             M::Doctor => "doctor",
             M::Upgrade => "upgrade",
             M::Bundle => "bundle",
+            M::Inspect | M::InspectPart | M::InspectUnpack => "inspect",
             M::Gc => "gc",
             M::Migrate => "migrate",
             M::Export => "export",
@@ -222,6 +232,10 @@ impl FormatMode {
             FormatMode::Deploy => {
                 Some("Pass `--log-format json` to print one JSON event per line.".to_string())
             }
+            FormatMode::InspectPart => Some(
+                "The --plan, --graph, --receipt, --warnings, and --object flags print only JSON or YAML. To print a text summary, run `kix inspect <FILE>` without those flags."
+                    .to_string(),
+            ),
             _ => None,
         }
     }
@@ -293,6 +307,9 @@ impl Command {
             Command::Doctor => M::Doctor,
             Command::Upgrade(_) => M::Upgrade,
             Command::Bundle(_) => M::Bundle,
+            Command::Inspect(args) if args.part.unpack.is_some() => M::InspectUnpack,
+            Command::Inspect(args) if args.part.is_section() => M::InspectPart,
+            Command::Inspect(_) => M::Inspect,
             Command::Gc(_) => M::Gc,
             Command::Migrate(_) => M::Migrate,
             Command::Export(_) => M::Export,
@@ -378,6 +395,7 @@ pub fn run(cli: &Cli) -> Result<Exit> {
         Command::List(args) => commands::list::run(args, ctx).map(Exit::from),
         Command::Graph(args) => commands::graph::run(args, ctx).map(Exit::from),
         Command::Bundle(args) => commands::bundle::run(args, ctx).map(Exit::from),
+        Command::Inspect(args) => commands::inspect::run(args),
         Command::Gc(args) => commands::gc::run(args, ctx).map(Exit::from),
         Command::Migrate(MigrateCommand::Domain(args)) => {
             commands::migrate::run(args, ctx).map(Exit::from)

@@ -229,6 +229,7 @@ in
         defaultDenyPolicies = map (
           nsName:
           derive.generateDefaultDeny {
+            inherit (ctx.emit) mkResource;
             namespaceName = nsName;
             nsResource = ctx.nsResources.${nsName};
             inherit enforced;
@@ -237,6 +238,7 @@ in
         ) defaultDenyNamespaces;
 
         platformIntentPolicies = derive.materializePlatformIntents {
+          inherit (ctx.emit) mkResource;
           networkConfig = cfg;
           networkPolicyEnforcer = enforcerOut;
           inherit (ctx) nsResources;
@@ -252,6 +254,7 @@ in
             }
           else
             scrape.derive {
+              inherit (ctx.emit) mkResource;
               inherit (ctx) resources nsResources realNsNames;
               enforcerApi = enforcerOut.netpol;
               inherit enforced defaultDenyNamespaces;

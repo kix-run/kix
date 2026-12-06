@@ -1,0 +1,5 @@
++++
+kind = "silent"
+packages = ["experimental/smartctl-exporter"]
++++
+If a `smartctl-exporter` instance has a name other than `smartctl-exporter`, deploy with `kix deploy --prune` after upgrading, and update any custom dashboards or alert rules that match `service="smartctl-exporter-prometheus-smartctl-exporter"` to use `service="<instance>-prometheus-smartctl-exporter"`. Instances named `smartctl-exporter` keep the same resource names and metric labels, so they need no changes. `smartctl-exporter` now derives the names of its `DaemonSet`, `Service`, `ServiceAccount`, `RoleBinding`, and generated network policies from `<instance>-prometheus-smartctl-exporter`, allowing multiple instances in one namespace. On the first deploy after upgrading, Kix creates the renamed resources and starts new exporter pods on every node. Without `--prune`, the old resources and pods keep running beside them until you run `kix deploy --prune` or `kix gc`. The `ServiceMonitor` keeps its name and scrapes only the new `Service`, and the package's built-in alert rules update to match it.

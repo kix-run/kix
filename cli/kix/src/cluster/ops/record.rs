@@ -470,7 +470,11 @@ impl DeployRecord for ActivationRecord {
         // before this run's own revisions are created, so it names any of
         // them it shares before they would be cleared as unnamed.
         if self.config.lock.is_some() {
-            let discovery = self.resources.discovery().await;
+            // The plan refused a conversion that needs the listing while a
+            // group version's API did not answer, so the run's served kinds
+            // cover every kind the listing must read.
+            let discovery =
+                crate::cluster::discovery::Discovery::from(self.resources.discovery().await);
             revision::convert::run(
                 self.resources.client(),
                 &records,
@@ -727,7 +731,7 @@ mod tests {
             Arc::new(
                 KubeResources::new(
                     client,
-                    discovery,
+                    discovery.into_resources(),
                     "a".into(),
                     crate::cluster::ops::Force::None,
                 )

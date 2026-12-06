@@ -13,8 +13,9 @@ Each command reads your kubeconfig once and reuses a single Kubernetes API
 client for all of its requests.
 
 This page is hand-maintained. Check `cli/kix/src/cluster/client.rs`,
-`cli/kix/src/cluster/session.rs`, `cli/kix/src/cluster/inventory.rs`, and
-`cli/kix/src/cluster/watchdog.rs` when in doubt.
+`cli/kix/src/cluster/session.rs`, `cli/kix/src/cluster/discovery.rs`,
+`cli/kix/src/cluster/inventory.rs`, and `cli/kix/src/cluster/watchdog.rs`
+when in doubt.
 
 ## Environment variables
 
@@ -56,6 +57,18 @@ so an account that cannot read `/version` is not refused here. A server that
 does not answer fails with an error naming the endpoint, instead of stalling
 on the first real request.
 
+## Supported Kubernetes versions
+
+Kix requires Kubernetes 1.30 or newer. When a command connects to a cluster or
+the Kix operator starts, Kix reads `/version` and stops with `[K7858]` (naming
+the version found) if the cluster runs Kubernetes 1.29 or older. Commands still
+read `/version` when `KIX_PREFLIGHT=0` is set. If Kix cannot read `/version`,
+it continues to API discovery, which stops with `[K7858]` when the server does
+not return aggregated discovery.
+
+Setting `k8sVersion` below 1.30 in a cluster definition fails the build with
+`[K7858]`, so `kix check` catches it before you deploy.
+
 ## Compression
 
 Kix asks the API server for gzip-compressed responses on every request except
@@ -76,6 +89,42 @@ clusters:
 The Kix operator connects with its service account unless its container has a
 kubeconfig at `KUBECONFIG` or `~/.kube/config`. To turn off compression for
 the operator, set `KIX_API_COMPRESSION=0` in its container's environment.
+
+## Discovering resource types
+
+Before reading or writing cluster objects, Kix requests aggregated API
+discovery (`apidiscovery.k8s.io/v2`) from `/api` and `/apis`, which lists every
+served resource type in two requests. If the API server returns unaggregated
+discovery instead (for example, on Kubernetes 1.29 or older, or behind a proxy
+that strips the `Accept` header), Kix stops with `[K7858]`.
+
+After a new `CustomResourceDefinition` is accepted, its kind may take a moment
+to appear in discovery. During a deploy, Kix waits for the kind to appear
+(within the `CustomResourceDefinition`'s readiness timeout) before applying
+objects of that kind.
+
+Aggregated APIs such as `metrics.k8s.io` are served by `APIService` objects.
+When an `APIService` cannot reach its backing `Service`, the API server marks
+that API group version `Stale` in discovery, so Kix cannot see which resource
+types or objects exist in it. Kix always requires its own `kix.run` API group;
+for any other unreachable API group, behavior depends on the command:
+
+- `plan`, `deploy`, and the Kix operator continue unless the build, an object
+  to delete, or an object left from an earlier deploy uses that API group. They
+  also stop when Kix needs a complete list of Kix-managed objects on the cluster
+  (when the previous deploy's build is missing from Kix's local store, or when
+  Kix upgrades an older deployment record). When they stop, the error names the
+  unreachable group version.
+- `status` checks the rest of the cluster, marks objects in that API group as
+  `not checked`, prints a warning naming the unreachable group version, and
+  lists it under `unavailable` in `-o json` and `-o yaml`. The warning does not
+  change the exit code.
+- `gc`, `snapshot`, `diff`, `rollback`, and `plan --read-only` require every
+  API group on the cluster to respond, so they stop with an error naming the
+  unreachable group version.
+
+Run `kubectl get apiservices` to inspect an unavailable `APIService` and its
+backing `Service`.
 
 ## Listing managed resources
 

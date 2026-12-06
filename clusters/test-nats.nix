@@ -299,6 +299,7 @@ let
               ];
             };
             holdsData = false;
+            controller = self.deployment;
             factBehavior = {
               endpoint = "terminate";
               podSelector = scope.selectorLabels;

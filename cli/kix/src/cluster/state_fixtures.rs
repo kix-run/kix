@@ -424,27 +424,27 @@ fn fixed_field_hashes_leave_the_rest_of_an_earlier_revision_as_it_reads() {
 }
 
 /// An Activation record that an earlier release wrote reads the same once a
-/// handoff to the operator has marked it as accepting stateful
-/// replacements, apart from the mark. An earlier release does not read the
-/// annotation, so it deploys the record as it did before. A record without
-/// the mark, which is every record an earlier release wrote, accepts none.
+/// handoff to the operator has listed the replaces it accepts, apart from
+/// the list. An earlier release does not read the annotation, so it deploys
+/// the record as it did before. A record without the list, which is every
+/// record an earlier release wrote, accepts none.
 #[test]
-fn the_migrations_accepted_mark_leaves_an_earlier_record_as_it_reads() {
-    use crate::cluster::activation::migrations_accepted;
+fn the_accepted_replaces_list_leaves_an_earlier_record_as_it_reads() {
+    use crate::cluster::activation::accepted_replaces;
+    let store = ResourceId::new("", "PersistentVolumeClaim", "app", "store");
     let mut checked = 0;
     for folder in folders() {
         for (_, obj) in objects(&folder.path) {
             if kind(&obj) != lifecycle::RECORD_KIND {
                 continue;
             }
-            assert!(!migrations_accepted(&obj));
+            assert!(accepted_replaces(&obj).is_empty());
             let mut marked = obj.clone();
-            marked
-                .metadata
-                .annotations
-                .get_or_insert_default()
-                .insert(keys::MIGRATIONS_ACCEPTED.to_string(), "true".to_string());
-            assert!(migrations_accepted(&marked));
+            marked.metadata.annotations.get_or_insert_default().insert(
+                keys::ACCEPTED_REPLACES.to_string(),
+                serde_json::to_string(&[&store]).unwrap(),
+            );
+            assert_eq!(accepted_replaces(&marked), [store.clone()].into());
             assert_eq!(
                 record_view(&Record::of(&marked)),
                 record_view(&Record::of(&obj))

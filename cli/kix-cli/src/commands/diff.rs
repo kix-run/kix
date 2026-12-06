@@ -140,7 +140,7 @@ pub fn run(args: &DiffArgs, ctx: &mut CommandContext) -> Result<Exit> {
         (Some(path), _, _) => Baseline::FromBundle(path),
         (None, Some(from), _) => Baseline::From(from),
         (None, None, Some(_)) => Baseline::Empty,
-        (None, None, None) => return Ok(crate::removed::DIFF_WITHOUT_BASELINE.refuse()),
+        (None, None, None) => return Err(crate::removed::DIFF_WITHOUT_BASELINE.refusal()),
     };
     compare(
         &Comparison {

@@ -1605,6 +1605,13 @@
           },
           "type": "array"
         },
+        "held_fields": {
+          "description": "The fields of the new object that the check before the delete left\nout, because only one object may hold them at a time and the old\nobject still held them, such as `spec.ports.*.nodePort`. Kubernetes\nfirst checks them when the deploy creates the new object.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "loses_data": {
           "description": "Whether the replace deletes data the object holds. A deploy stops on\nsuch a replace unless run with `--accept-migrations`, and\n`migrations` lists it.",
           "type": "boolean"

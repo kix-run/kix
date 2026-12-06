@@ -566,9 +566,18 @@ mod tests {
             .map(|w| w.name.as_str())
             .collect();
         assert_eq!(replaced, ["store"]);
-        let refused = crate::cluster::migrate::refused(&replanned.migration_pairs, false);
+        let refused = crate::cluster::migrate::refused(
+            &replanned.migration_pairs,
+            &crate::cluster::migrate::Accepted::Nothing,
+        );
         assert_eq!(refused.len(), 1, "{:?}", replanned.migration_pairs);
-        assert!(crate::cluster::migrate::refused(&replanned.migration_pairs, true).is_empty());
+        assert!(
+            crate::cluster::migrate::refused(
+                &replanned.migration_pairs,
+                &crate::cluster::migrate::Accepted::Shown
+            )
+            .is_empty()
+        );
     }
 
     /// The cluster's revisions record a fixed field the build this machine

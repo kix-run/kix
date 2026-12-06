@@ -755,6 +755,9 @@ in
           plural = "virtualmachines";
           version = "v1";
           installedBy = self.kubevirtCR;
+          # virt-operator runs virt-controller, which reconciles
+          # VirtualMachines and removes their finalizers.
+          controller = self.deployment;
           # Deleting a VirtualMachine deletes the disks its
           # `spec.dataVolumeTemplates` made.
           holdsData = true;

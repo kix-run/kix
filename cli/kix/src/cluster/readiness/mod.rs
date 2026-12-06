@@ -82,9 +82,9 @@ use terminal::{progress_fingerprint, scan_terminal};
 /// discovery endpoint lists the new kind, and longer behind an HA load
 /// balancer. A dependent applied in that window fails with "no matches for
 /// kind", so a CRD counts as ready only once discovery serves its kind. The
-/// query asks for the CRD's group alone, so an unrelated group version that
-/// answers 404 cannot hold it up. A CRD without a group or kind is left to
-/// the apiserver to refuse.
+/// query reads the aggregated document of the CRD's group
+/// ([`discovery::discover_groups`]). A CRD without a group or kind is left
+/// to the apiserver to refuse.
 pub(super) async fn crd_kind_served(client: &Client, crd: &Value) -> bool {
     let (Some(group), Some(kind)) = (
         crd.pointer("/spec/group").and_then(Value::as_str),
@@ -92,8 +92,8 @@ pub(super) async fn crd_kind_served(client: &Client, crd: &Value) -> bool {
     ) else {
         return true;
     };
-    match discovery::discover_group(client, group).await {
-        Ok(walk) => discovery::find(&walk.resources, group, kind).is_some(),
+    match discovery::discover_groups(client, &[group]).await {
+        Ok(found) => discovery::find(&found, group, kind).is_some(),
         Err(e) => {
             tracing::debug!(group, kind, error = %e, "CRD group discovery failed, retrying");
             false

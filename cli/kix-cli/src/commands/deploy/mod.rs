@@ -1204,12 +1204,19 @@ pub(crate) enum Runner {
     Operator,
 }
 
-/// Return whether the plan `p` makes stateful replacements that the person
-/// who runs the command accepted with `--accept-migrations`. A command that
-/// hands the deploy to the operator writes this onto the Activation record,
-/// because the operator plans again and asks no one.
-pub(crate) fn accepted_migrations(p: &kix::plan::Planned) -> bool {
-    !p.migration_pairs.is_empty() && p.checked.flags().accept_migrations
+/// Return the objects whose replace in the plan `p` deletes their data and
+/// that the person who runs the command accepted with `--accept-migrations`.
+/// A command that hands the deploy to the operator writes this list onto
+/// the Activation record, because the operator plans again and asks no one.
+/// The operator then makes no replace that deletes data outside the list.
+pub(crate) fn accepted_replaces(
+    p: &kix::plan::Planned,
+) -> std::collections::BTreeSet<kix::manifest::types::ResourceId> {
+    if p.checked.flags().accept_migrations {
+        kix::cluster::migrate::replaced_objects(&p.migration_pairs)
+    } else {
+        Default::default()
+    }
 }
 
 /// Report the stateful migrations the plan makes. Return false, after saying
@@ -1240,8 +1247,12 @@ fn migrations_pass(
     command: Command,
     runner: Runner,
 ) -> bool {
-    let accepted = checked.flags().accept_migrations;
-    if kix::cluster::migrate::refused(migration_pairs, accepted).is_empty() {
+    let accepted = if checked.flags().accept_migrations {
+        kix::cluster::migrate::Accepted::Shown
+    } else {
+        kix::cluster::migrate::Accepted::Nothing
+    };
+    if kix::cluster::migrate::refused(migration_pairs, &accepted).is_empty() {
         return true;
     }
     let pairs = plan::migrations::of_pairs(migration_pairs);
@@ -1431,7 +1442,7 @@ fn run_operator(args: &DeployArgs, ctx: &mut CommandContext) -> Result<Exit> {
     if !migration_gate(&p, Command::Deploy, Runner::Operator) {
         return Ok(Exit::Failure);
     }
-    let migrations_accepted = accepted_migrations(&p);
+    let accepted_replaces = accepted_replaces(&p);
     let cluster = p.build.graph().cluster_name.clone();
     // A plan made from the local cache (`--offline`) did not
     // connect, so the target checks run once the command connects below.
@@ -1495,7 +1506,7 @@ fn run_operator(args: &DeployArgs, ctx: &mut CommandContext) -> Result<Exit> {
             activation_identity_hash.as_deref(),
             kubernetes_uid.as_deref(),
             Some(&receipt),
-            migrations_accepted,
+            &accepted_replaces,
         )
         .await?;
         // The operator may already be deploying, so a failed note warns

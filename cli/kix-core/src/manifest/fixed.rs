@@ -50,6 +50,11 @@ pub struct FixedFields {
     /// Whether deleting the object deletes the data it holds.
     #[serde(default, rename = "losesData")]
     loses_data: bool,
+    /// The fields the object sets that only one object may hold at a time,
+    /// such as a Service's node port, by dotted path. A `*` stands for
+    /// every element of a list.
+    #[serde(default)]
+    held: Vec<String>,
 }
 
 /// What a revision stores for one object Kix applied: the hash of each
@@ -90,6 +95,27 @@ impl FixedFields {
     /// the annotation cannot be read.
     pub fn of(manifest: &Value) -> Option<FixedFields> {
         serde_json::from_str(keys::get(manifest, keys::FIXED_FIELDS)?).ok()
+    }
+
+    /// Return the paths of the fields `manifest` sets that only one object
+    /// may hold at a time, or none when it has no readable record.
+    pub fn held_by(manifest: &Value) -> Vec<String> {
+        FixedFields::of(manifest)
+            .map(|record| record.held)
+            .unwrap_or_default()
+    }
+
+    /// Return `manifest` without the fields it sets that only one object may
+    /// hold at a time ([`FixedFields::held_by`]). The check that Kubernetes
+    /// accepts the new object of a replace runs while the old object still
+    /// holds them, so Kubernetes would refuse the new object for them alone.
+    pub fn without_held(manifest: &Value) -> Value {
+        let mut out = manifest.clone();
+        for path in FixedFields::held_by(manifest) {
+            let keys: Vec<&str> = path.split('.').collect();
+            remove_at(&mut out, &keys);
+        }
+        out
     }
 
     /// Return what a revision stores for the object.
@@ -142,10 +168,75 @@ impl FixedFields {
     }
 }
 
+/// Remove the field at `keys` from `value`. A `*` key stands for every
+/// element of a list.
+fn remove_at(value: &mut Value, keys: &[&str]) {
+    match keys {
+        [] => {}
+        [last] => {
+            if let Some(map) = value.as_object_mut() {
+                map.remove(*last);
+            }
+        }
+        ["*", rest @ ..] => {
+            if let Some(items) = value.as_array_mut() {
+                for item in items {
+                    remove_at(item, rest);
+                }
+            }
+        }
+        [key, rest @ ..] => {
+            if let Some(inner) = value.get_mut(*key) {
+                remove_at(inner, rest);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// The check of a replace sends the new object without the fields the
+    /// old one holds, and leaves every other field, the record included.
+    #[test]
+    fn the_held_fields_are_left_out_of_the_new_object() {
+        let note = json!({
+            "version": 1,
+            "fields": { "spec.clusterIP": { "hash": "h", "owned": "none" } },
+            "held": ["spec.ports.*.nodePort", "spec.healthCheckNodePort"],
+        });
+        let service = json!({
+            "apiVersion": "v1",
+            "kind": "Service",
+            "metadata": { "name": "web", "annotations": { keys::FIXED_FIELDS: note.to_string() } },
+            "spec": {
+                "type": "LoadBalancer",
+                "clusterIP": "10.0.0.9",
+                "healthCheckNodePort": 30900,
+                "ports": [{ "port": 80, "nodePort": 30080 }, { "port": 443 }],
+            },
+        });
+        assert_eq!(
+            FixedFields::held_by(&service),
+            ["spec.ports.*.nodePort", "spec.healthCheckNodePort"]
+        );
+        let checked = FixedFields::without_held(&service);
+        assert_eq!(
+            checked["spec"],
+            json!({
+                "type": "LoadBalancer",
+                "clusterIP": "10.0.0.9",
+                "ports": [{ "port": 80 }, { "port": 443 }],
+            })
+        );
+        assert_eq!(checked["metadata"], service["metadata"]);
+
+        let plain = json!({ "kind": "ConfigMap", "data": { "k": "v" } });
+        assert!(FixedFields::held_by(&plain).is_empty());
+        assert_eq!(FixedFields::without_held(&plain), plain);
+    }
 
     fn manifest(note: &str) -> Value {
         json!({

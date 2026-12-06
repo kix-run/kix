@@ -100,11 +100,8 @@ fn generation_filter(
 /// Kix's own API groups (current and retired) so an unavailable third-party
 /// API service does not block startup.
 async fn open_records(client: &kube::Client) -> anyhow::Result<Records> {
-    let groups: Vec<&str> = std::iter::once(keys::GROUP)
-        .chain(kix::legacy_domain::DOMAINS.iter().copied())
-        .collect();
     let discover = || async {
-        kix::cluster::discovery::discover_groups(client, &groups)
+        kix::cluster::discovery::discover_kix_groups(client)
             .await
             .context("could not check the cluster's API groups")
     };

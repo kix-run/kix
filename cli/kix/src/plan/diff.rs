@@ -105,16 +105,10 @@ pub fn diff_sent(old: &StoreGraph, new: &StoreGraph) -> PackageDiff {
 fn diff_graphs_as(old: &StoreGraph, new: &StoreGraph, compare: Compare) -> PackageDiff {
     let config = DiffConfig::new("old", "new").in_order();
 
-    let old_pkgs: BTreeMap<String, &PackageNode> = old
-        .packages
-        .values()
-        .map(|p| (format!("{}/{}", p.namespace, p.instance_name), p))
-        .collect();
-    let new_pkgs: BTreeMap<String, &PackageNode> = new
-        .packages
-        .values()
-        .map(|p| (format!("{}/{}", p.namespace, p.instance_name), p))
-        .collect();
+    let old_pkgs: BTreeMap<String, &PackageNode> =
+        old.packages.values().map(|p| (p.key(), p)).collect();
+    let new_pkgs: BTreeMap<String, &PackageNode> =
+        new.packages.values().map(|p| (p.key(), p)).collect();
 
     let mut added = Vec::new();
     let mut removed = Vec::new();

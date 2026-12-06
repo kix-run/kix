@@ -287,7 +287,7 @@ mod tests {
         let discovery = discovery::discover_resources(&client).await.unwrap();
         DryRun::new(
             client,
-            discovery,
+            discovery.into_resources(),
             "a".into(),
             super::super::resources::Force::None,
             Default::default(),

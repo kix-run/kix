@@ -232,6 +232,8 @@ in
         zfsNodes = scope.mkCRD {
           spec = vendored "zfsnodes.zfs.openebs.io.json";
           holdsData = false;
+          # Each node agent writes its node's ZFSNode.
+          controller = self.node;
           usesAtLeast = _: { };
         };
         zfsVolumes = scope.mkCRD {

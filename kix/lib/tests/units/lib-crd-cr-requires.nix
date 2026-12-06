@@ -52,6 +52,7 @@ let
   viaCRD =
     scope: crRequires:
     scope.mkCRD {
+      controller = null;
       spec = widgetSpec;
       holdsData = false;
       inherit crRequires;
@@ -60,6 +61,7 @@ let
   viaRef =
     scope: crRequires:
     scope.mkCRDRef {
+      controller = null;
       group = "example.test";
       kind = "Widget";
       plural = "widgets";

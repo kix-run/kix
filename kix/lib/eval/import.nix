@@ -529,6 +529,7 @@ rec {
           );
         inherit instanceName namespaceName failHere;
         site = "mkImport crds";
+        requireController = false;
       };
 
       crdEntries =
@@ -655,7 +656,9 @@ rec {
                 name = intentName;
               };
               # Mark materialized platform intent policies as Kix-managed
-              # because they are sealed outside a package scope.
+              # because they are sealed outside a package scope. They select
+              # pods outside Kix, so they also say that the netpol plugin
+              # derived them, which check 12 reads.
               mkResource =
                 args:
                 mkResource (
@@ -663,6 +666,9 @@ rec {
                   // {
                     labels = (args.labels or { }) // {
                       "app.kubernetes.io/managed-by" = "kix";
+                    };
+                    annotations = (args.annotations or { }) // {
+                      ${kixKeys.derivedBy} = "netpol";
                     };
                   }
                 );

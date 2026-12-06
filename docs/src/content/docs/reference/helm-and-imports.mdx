@@ -138,6 +138,8 @@ in
 | `accept` | attrset of lists | `{ }` | Scorecard findings to accept on rendered chart resources, keyed by `"<Kind>/<name>"` (see [`accept`](#accept)). |
 | `kinds` | attrset of `{ holdsData?, replaceOnChange? }` | `{ }` | Data-retention (`holdsData`) and immutable-field (`replaceOnChange`) settings for custom resource kinds that the chart defines or renders, keyed by `"<Kind>"` (see [`kinds`](#kinds)). |
 
+Beyond `name`, `namespace`, `labels`, and `annotations`, `kix.helmChart`, `scope.helm.importChart`, and `scope.helm.importChartCrds` keep any other non-null `metadata` fields a chart renders, such as `finalizers`. Kix drops fields set by the Kubernetes API server (`uid`, `resourceVersion`, `generation`, `creationTimestamp`, `deletionTimestamp`, `deletionGracePeriodSeconds`, `managedFields`, and `selfLink`). Kix also drops `ownerReferences`: charts render offline without a cluster, so they cannot include a live owner's `uid`.
+
 ### Automatic intra-chart DAG reconstruction
 
 Raw Helm YAML files have no deployment ordering between objects. When `scope.helm.importChart` wraps a chart, Kix inspects every rendered manifest and reconstructs the intra-chart dependency graph automatically:

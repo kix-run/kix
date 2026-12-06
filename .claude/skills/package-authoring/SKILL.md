@@ -107,10 +107,12 @@ rewrites the later ones.
   When a custom resource field cannot change in place (because of CRD validation, an admission webhook,
   or controller behavior), list it in `replaceOnChange` so Kix deletes and recreates the resource when
   that field changes (C28).
-  When a workload reconciles the kind,
-  set `controller` on the declaration to that workload, usually
-  `self.operator` (C27). Kix then creates custom resources after the operator,
-  deletes them before the operator, and names the operator if a delete gets
+  Every `scope.mkCRD` and `scope.mkCRDRef` declaration must also set
+  `controller` (omitting it fails the build with `[K2788]`): pass the workload
+  that reconciles or reads the kind (usually `self.operator`), or `null` when
+  no workload in the cluster handles it or another package runs the controller
+  (C27). Kix then creates custom resources after the controller is ready,
+  deletes them before the controller, and names the controller if a delete gets
   stuck.
 - Admission webhooks: Kix applies webhook configurations in `requires` order,
   so the package sets the order. When the operator does not read or patch its
@@ -822,6 +824,15 @@ deploy is the slowest and most informative step.
    cross-namespace `untrackedRef`, a config-kind readiness condition, a
    missing grant, a runtime OOM-killed by its own `nofile` sizing. Fix real
    bugs in the package.
+
+   If what you are testing depends on k3s (such as ServiceLB or another
+   component k3s bundles), deploy on k3s too. Add
+   `clusters/test-<key>.k3s.json`, run `scripts/k3s-for-test.sh <key>`, and
+   run the deploy command it prints. Like `kind-for-test.sh`, the script
+   creates a k3s cluster in Docker with k3d, and its header lists the JSON
+   fields (such as `k3sArgs` for k3s server flags). See
+   `clusters/test-k3s-cilium.nix` for the Cilium values that k3s in Docker
+   needs, and `scripts/k3s-cilium.sh` for a complete test script.
 
    While the deploy waits out a CrashLoopBackOff, read the failing
    container's logs (`kubectl logs <pod> -c <init container> --previous`)

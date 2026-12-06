@@ -41,7 +41,6 @@ export default defineConfig({
   redirects: {
     '/reference/cli/deploy-apply': under('/reference/cli/deploy'),
     '/reference/cli/pf': under('/reference/cli/port-forward'),
-    '/reference/cli/inspect': under('/reference/cli/list'),
     '/reference/cli/images': under('/reference/cli/list'),
     '/reference/cli/health': under('/reference/cli/status'),
     '/reference/cli/drift': under('/reference/cli/status'),

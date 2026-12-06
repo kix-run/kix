@@ -1,14 +1,12 @@
 # Validate cross-resource references and selectors across a cluster's rendered
 # manifests.
 #
-# `crossResourceFailures { manifests, identityHashes, owners, hookBuilt, externalNames }`
+# `crossResourceFailures { manifests, identityHashes, owners, externalNames }`
 # returns a list of failures. A failure is `{ rule; message; fix ? ; id ? ; }`.
 # `rule` is the check's name in the registry of findings
 # (`rules/registry.nix`), and `fix` is set when the check knows what to change. `identityHashes` and `owners` align with
 # `manifests` and record the store hash used in `kix.run/depends-on` and the
-# `<namespace>/<instance>` owner of each resource. `hookBuilt` also aligns
-# with `manifests` and is true for a resource that a hook built and that is
-# no part of a package. `externalNames` contains
+# `<namespace>/<instance>` owner of each resource. `externalNames` contains
 # `<namespace>/<name>` entries marked with `kix.untrackedRef` before string
 # context is stripped. Import markers (`PackageInstance` resources with
 # `kix.run/import-kind` and `kix.run/import-name`) satisfy reference and
@@ -69,10 +67,6 @@ rec {
       # on) and unnamed in messages.
       identityHashes,
       owners,
-      # True for a resource that a workload interceptor, an instance
-      # processor, or a cluster processor built, and that no package holds
-      # as a part.
-      hookBuilt ? map (_: false) manifests,
       externalNames ? { },
     }:
     let
@@ -84,7 +78,9 @@ rec {
         inherit r;
         hash = builtins.elemAt identityHashes i;
         owner = builtins.elemAt owners i;
-        hookBuilt = builtins.elemAt hookBuilt i;
+        # A hook built it, and its manifest says so. Only a hook's emitter
+        # writes the annotation, because the package builders refuse it.
+        hookBuilt = (r.metadata.annotations or { }) ? ${kixKeys.derivedBy};
       }) resources;
 
       byHash = builtins.listToAttrs (
@@ -784,7 +780,7 @@ rec {
       # pods that a controller creates at runtime names that controller's
       # resource with `kix.run/operand-of`, as checks 4 and 14 accept. An
       # unmatched policy is dead config.
-      # A policy that a hook built (`hookBuilt`) is skipped. It often selects
+      # A policy that a hook built (`kix.run/derived-by`) is skipped. It often selects
       # pods an operator or the platform creates, which have no template in
       # the build. Its selector is copied from a workload's selector (check 9
       # compares it with the pod template), from a Service's selector (check
@@ -792,9 +788,7 @@ rec {
       # declared selector, a custom resource's operand selector
       # (`factBehavior.podSelector`, or `out.operandSelectors` an operator
       # package publishes), or a platform intent's `podSelector`, which names
-      # pods outside Kix. A package can also put its own policy among the
-      # hook-built resources by setting `_injectedResources` on a workload,
-      # and check 12 then skips that policy too.
+      # pods outside Kix.
 
       # Return the key of a Cilium label without the `k8s:` or `any:` source
       # that Cilium accepts in front of a pod label.

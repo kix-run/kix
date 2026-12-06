@@ -1,0 +1,9 @@
+{
+  "agents": 1,
+  "k3sArgs": [
+    "--flannel-backend=none",
+    "--disable-network-policy",
+    "--disable-kube-proxy",
+    "--disable=traefik,metrics-server"
+  ]
+}

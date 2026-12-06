@@ -1,0 +1,4 @@
++++
+kind = "changed"
++++
+Existing clusters and packages need no changes. If a script matches "activation" in Kix output or error messages, update it to match "deploy record". Kix now says "deploy record" instead of "activation" when marking a deploy `Active` or `Superseded`, when `kix rollback` refuses a build made for another cluster, and when reading, writing, or deleting deploy records fails. In `kix plan`, `kix deploy`, and `kix rollback`, the "Not checked by the dry run" section now names "object" or "objects" with matching verbs (such as "2 objects are in a Namespace created by this deploy") and gives clearer reasons for CustomResourceDefinitions, admission webhooks, and unreached objects. In `kix plan -o markdown` and `kix diff -o markdown`, the `_cluster` summary for cluster-level resources no longer prints `?` where a package version goes.

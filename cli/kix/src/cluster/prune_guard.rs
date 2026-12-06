@@ -590,7 +590,7 @@ mod tests {
         })
     }
 
-    async fn guard(api: &FakeApi, cluster: &str) -> (PruneGuard, Vec<(ApiResource, Scope)>) {
+    async fn guard(api: &FakeApi, cluster: &str) -> (PruneGuard, discovery::Discovery) {
         let client = api.client();
         let discovery = discovery::discover_resources(&client).await.unwrap();
         let records = crate::cluster::activation::Records::open(&client, &discovery).unwrap();

@@ -149,6 +149,7 @@ in
   lib-resource-unknown-argument-mkcr =
     let
       widgets = scope.mkCRDRef {
+        controller = null;
         holdsData = false;
         group = "example.com";
         kind = "Widget";
@@ -325,4 +326,32 @@ in
       && (byName "web" (ofKind "Deployment" ms)).metadata.annotations.note == "kept"
     )
     || throw "known arguments did not build";
+
+  # The name check carries the id it is given, which scope.mkClusterResource
+  # passes as K5984, and none when given none, as for namespaced objects.
+  # The builders run the check with `seq`, which drops a caught refusal, so
+  # the check is called directly.
+  lib-resource-name-check-id =
+    let
+      validators = (helpers.loadCaughtFull ../../scope/validators.nix { inherit lib; }).mkValidators {
+        instanceName = "app";
+        namespaceName = "appns";
+        capabilities = { };
+      };
+      idOf =
+        opts:
+        (refusal (
+          validators.checkResourceName opts {
+            kind = "PriorityClass";
+            name = "Bad_Name";
+          }
+        )).id or null;
+    in
+    (idOf { id = "K5984"; } == "K5984" && idOf { } == null)
+    || throw "name check ids: ${
+      builtins.toJSON [
+        (idOf { id = "K5984"; })
+        (idOf { })
+      ]
+    }";
 }

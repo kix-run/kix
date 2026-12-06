@@ -164,7 +164,7 @@ impl DeployPlan {
     pub(crate) async fn read_last_runs(
         &mut self,
         client: &kube::Client,
-        discovery: &[(kube::discovery::ApiResource, kube::discovery::Scope)],
+        discovery: &crate::cluster::discovery::Discovery,
     ) -> LastRuns {
         let jobs: Vec<ResourceId> = self
             .nodes

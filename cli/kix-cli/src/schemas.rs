@@ -96,4 +96,9 @@ fn the_command_output_schemas_match_their_types() {
         output::<deploy::ComparisonResponse<'static>>(),
     );
     check("status.schema.json", output::<status::StatusResponse>());
+    check("inspect.schema.json", output::<inspect::InspectResponse>());
+    check(
+        "inspect-object.schema.json",
+        output::<inspect::ObjectResponse>(),
+    );
 }
