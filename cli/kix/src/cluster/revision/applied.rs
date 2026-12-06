@@ -33,6 +33,7 @@ impl RevisionObject {
             namespace: (rid.namespace != CLUSTER_SCOPED).then(|| rid.namespace.clone()),
             name: rid.name.clone(),
             needs: Vec::new(),
+            instance: None,
         }
     }
 }

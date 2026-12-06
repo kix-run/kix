@@ -75,8 +75,10 @@ pub(crate) enum ActiveSource {
     /// The Active record's build, from this machine.
     Build(Box<StoreGraph>),
     /// The Active record's objects as the cluster holds them: its build is
-    /// not on this machine.
-    Live,
+    /// not on this machine. `unrecorded` names the import markers that
+    /// changed and whose old content no revision recorded
+    /// ([`owned_view::DeployedImports`]).
+    Live { unrecorded: Vec<ResourceId> },
     /// The Active record's build is not on this machine, and nothing stands
     /// in for it.
     Unavailable,
@@ -167,7 +169,7 @@ impl Baseline {
         match &self.source {
             ActiveSource::Build(graph) => Cow::Borrowed(graph.as_ref()),
             ActiveSource::Unavailable => empty(),
-            ActiveSource::NoRecord | ActiveSource::Live => {
+            ActiveSource::NoRecord | ActiveSource::Live { .. } => {
                 let manifests = self.manifests();
                 if manifests.is_empty() {
                     empty()
@@ -175,6 +177,16 @@ impl Baseline {
                     Cow::Owned(self.synthesized(&manifests, new))
                 }
             }
+        }
+    }
+
+    /// Return the import markers of the old side whose content changed and
+    /// that no revision recorded, which the package diff shows as changed
+    /// with the old content not recorded.
+    pub fn unrecorded(&self) -> &[ResourceId] {
+        match &self.source {
+            ActiveSource::Live { unrecorded } => unrecorded,
+            _ => &[],
         }
     }
 
@@ -321,7 +333,9 @@ impl Baseline {
                         tenancy = Some(read.tenancy);
                         Baseline {
                             active_manifests: read.manifests,
-                            source: ActiveSource::Live,
+                            source: ActiveSource::Live {
+                                unrecorded: read.unrecorded,
+                            },
                             active: Some(active),
                             ..Baseline::empty()
                         }
@@ -990,6 +1004,9 @@ async fn deploy_in_flight(records: &Records, cluster: &str) -> InFlight {
 /// What [`of_live`] read.
 struct LiveRead {
     manifests: Vec<Value>,
+    /// The import markers among `manifests` whose old content no revision
+    /// recorded.
+    unrecorded: Vec<ResourceId>,
     closures: LiveClosures,
     tenancy: Tenancy,
 }
@@ -1102,12 +1119,11 @@ async fn of_live(
         &tenancy,
         active.identity_hash.as_deref(),
     );
-    if let Some(index) = tenancy.index_of(active) {
-        let imports = owned_view::imports_as_built(&index, &built, &manifests);
-        manifests.extend(imports);
-    }
+    let imports = owned_view::imports_as_deployed(&tenancy.imports_of(active), &built, &manifests);
+    manifests.extend(imports.manifests);
     Ok(LiveRead {
         manifests,
+        unrecorded: imports.unrecorded,
         closures,
         tenancy,
     })
@@ -1232,7 +1248,9 @@ mod tests {
     ) -> Baseline {
         Baseline {
             active: Some(active),
-            source: ActiveSource::Live,
+            source: ActiveSource::Live {
+                unrecorded: Vec::new(),
+            },
             active_manifests: closure,
             failed,
             kept,

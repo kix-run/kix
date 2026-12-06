@@ -356,35 +356,70 @@ pub fn kix_owned_manifests_of(
         .collect()
 }
 
-/// Return the manifests of `built`, the manifests of a build keyed by
-/// identity hash, for the import markers the deployed build's package index
-/// `deployed` lists with the same object hash. Kix writes no object for a
-/// marker, so a comparison of the cluster with a build takes such a marker
-/// as the build has it, as it takes an object the build does not change
-/// ([`kix_owned_manifests_against`]). A marker another object of
-/// `already` stands for, such as one an older Kix applied, is left out.
-pub fn imports_as_built(
-    deployed: &crate::eval::package_index::RecordPackageIndex,
+/// The import markers of the deployed build, as a comparison of the cluster
+/// with a new build takes them ([`imports_as_deployed`]).
+#[derive(Debug, Default, PartialEq)]
+pub struct DeployedImports {
+    /// One manifest for each marker of the new build that the deployed
+    /// build also has.
+    pub manifests: Vec<serde_json::Value>,
+    /// The markers whose content changed and whose deployed manifest no
+    /// revision recorded. Their entry in `manifests` stands in for the old
+    /// side, and a comparison shows them as changed with the old content
+    /// not recorded.
+    pub unrecorded: Vec<ResourceId>,
+}
+
+/// Return the deployed build's manifest of each import marker of `built`,
+/// the manifests of a new build keyed by identity hash. `deployed` lists the
+/// deployed build's markers ([`super::tenancy::Tenancy::imports_of`]).
+///
+/// Kix writes no object for a marker, so a comparison of the cluster with a
+/// build adds the deployed markers to the live objects here. A marker whose
+/// object hash did not change is taken as the build has it, as an object
+/// the build does not change is ([`kix_owned_manifests_against`]). A changed
+/// marker is taken as its revision recorded it. A revision written before
+/// format 3 recorded no manifest, so the marker is listed in `unrecorded`.
+/// A marker that another object of `already` stands for, such as one an
+/// older Kix applied, is left out, and so is a marker the deployed build
+/// does not have.
+pub fn imports_as_deployed(
+    deployed: &[super::revision::RevisionImport],
     built: &HashMap<String, &serde_json::Value>,
     already: &[serde_json::Value],
-) -> Vec<serde_json::Value> {
+) -> DeployedImports {
     let held: std::collections::HashSet<ResourceId> =
         already.iter().map(ResourceId::from_value).collect();
-    built
+    let by_id: HashMap<ResourceId, &super::revision::RevisionImport> =
+        deployed.iter().map(|i| (i.resource_id(), i)).collect();
+    let mut out = DeployedImports::default();
+    let mut markers: Vec<&serde_json::Value> = built
         .values()
+        .copied()
         .filter(|m| crate::manifest::lifecycle::is_marker(m))
-        .filter(|m| !held.contains(&ResourceId::from_value(m)))
-        .filter(|m| {
-            let hash = crate::manifest::hash::object_hash(m);
-            deployed.imports.contains(&hash)
-                && matches!(
-                    deployed.name_of(&hash),
-                    Some(crate::eval::package_index::IndexedName::Named(rid))
-                        if rid == ResourceId::from_value(m)
-                )
-        })
-        .map(|m| (*m).clone())
-        .collect()
+        .collect();
+    markers.sort_by_key(|m| ResourceId::from_value(m));
+    for marker in markers {
+        let rid = ResourceId::from_value(marker);
+        if held.contains(&rid) {
+            continue;
+        }
+        let Some(import) = by_id.get(&rid) else {
+            continue;
+        };
+        if import.hash == crate::manifest::hash::object_hash(marker) {
+            out.manifests.push(marker.clone());
+        } else if let Some(recorded) = &import.manifest {
+            out.manifests.push(recorded.0.clone());
+        } else {
+            // The stand-in has no identity hash, so it never takes the new
+            // build's file and the comparison reaches it.
+            out.manifests
+                .push(crate::manifest::hash::hashed_form(marker));
+            out.unrecorded.push(rid);
+        }
+    }
+    out
 }
 
 /// Return whether Kix last wrote the build manifest `manifest` to the
@@ -409,6 +444,7 @@ fn unchanged_by_build(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cluster::revision::RevisionImport;
     use kube::api::ObjectMeta;
     use serde_json::{Value, json};
     use std::collections::BTreeMap;
@@ -1469,37 +1505,84 @@ mod tests {
         assert_eq!(value.pointer("/spec/replicas").unwrap(), &json!(1));
     }
 
-    /// The live side of a comparison takes the build's marker when the
-    /// deployed index lists an import with its object hash, and not when
-    /// the hash differs or a live object already stands for it.
-    #[test]
-    fn an_import_the_deployed_build_listed_reads_as_built() {
-        use crate::eval::package_index::{ObjectName, RecordPackageIndex};
-        let marker = json!({
+    fn marker(dns: &str) -> Value {
+        json!({
             "apiVersion": crate::manifest::keys::API_VERSION,
             "kind": "PackageInstance",
             "metadata": {
                 "name": "platform-dns",
                 "namespace": "kube-system",
-                "annotations": { (crate::manifest::keys::MODE): "import" },
+                "annotations": {
+                    (crate::manifest::keys::MODE): "import",
+                    (crate::manifest::keys::IMPORT_NAME): dns,
+                },
             },
-        });
-        let hash = crate::manifest::hash::object_hash(&marker);
-        let rid = ResourceId::from_value(&marker);
-        let index = |hash: &str| RecordPackageIndex {
-            format: crate::eval::package_index::FORMAT,
-            packages: BTreeMap::new(),
-            cluster_level: vec![hash.to_string()],
-            names: [(hash.to_string(), ObjectName::of(&rid))].into(),
-            groups: Some([(hash.to_string(), rid.group.clone())].into()),
-            imports: [hash.to_string()].into(),
-        };
+        })
+    }
+
+    /// The live side of a comparison takes the build's marker when the
+    /// deployed build has it with the same object hash, and not when a live
+    /// object already stands for it or the deployed build lacks it.
+    #[test]
+    fn an_unchanged_import_reads_as_built() {
+        let marker = marker("kube-dns");
+        let deployed = vec![RevisionImport::of_marker(&marker, Vec::new())];
         let built: HashMap<String, &Value> = [("h".to_string(), &marker)].into();
         assert_eq!(
-            imports_as_built(&index(&hash), &built, &[]),
-            std::slice::from_ref(&marker)
+            imports_as_deployed(&deployed, &built, &[]),
+            DeployedImports {
+                manifests: vec![marker.clone()],
+                unrecorded: Vec::new(),
+            }
         );
-        assert!(imports_as_built(&index("other"), &built, &[]).is_empty());
-        assert!(imports_as_built(&index(&hash), &built, std::slice::from_ref(&marker)).is_empty());
+        assert_eq!(
+            imports_as_deployed(&[], &built, &[]),
+            DeployedImports::default()
+        );
+        assert_eq!(
+            imports_as_deployed(&deployed, &built, std::slice::from_ref(&marker)),
+            DeployedImports::default()
+        );
+    }
+
+    /// A changed marker reads as its revision recorded it, so the
+    /// comparison shows what changed.
+    #[test]
+    fn a_changed_import_reads_as_recorded() {
+        let old = marker("kube-dns");
+        let new = marker("coredns");
+        let deployed = vec![RevisionImport::of_marker(&old, Vec::new())];
+        let built: HashMap<String, &Value> = [("h".to_string(), &new)].into();
+        assert_eq!(
+            imports_as_deployed(&deployed, &built, &[]),
+            DeployedImports {
+                manifests: vec![crate::manifest::hash::hashed_form(&old)],
+                unrecorded: Vec::new(),
+            }
+        );
+    }
+
+    /// A changed marker whose revision recorded no manifest is listed as
+    /// unrecorded, with a stand-in that is never the build's own file.
+    #[test]
+    fn a_changed_import_without_a_recorded_manifest_is_unrecorded() {
+        let old = marker("kube-dns");
+        let mut new = marker("coredns");
+        new["metadata"]["annotations"][crate::manifest::keys::IDENTITY_HASH] = json!("abc");
+        let deployed = vec![RevisionImport {
+            manifest: None,
+            ..RevisionImport::of_marker(&old, Vec::new())
+        }];
+        let built: HashMap<String, &Value> = [("h".to_string(), &new)].into();
+        let found = imports_as_deployed(&deployed, &built, &[]);
+        assert_eq!(found.unrecorded, vec![ResourceId::from_value(&new)]);
+        assert_eq!(
+            found.manifests,
+            vec![crate::manifest::hash::hashed_form(&new)]
+        );
+        assert!(
+            crate::manifest::keys::get(&found.manifests[0], crate::manifest::keys::IDENTITY_HASH)
+                .is_none()
+        );
     }
 }

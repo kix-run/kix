@@ -224,7 +224,8 @@ fn new_build(args: &PlanArgs, ctx: &CommandContext) -> Result<InstallableBuild> 
 }
 
 /// Index the old and new graphs' manifests, overlaying live objects and
-/// dry-run results returned by the apiserver.
+/// dry-run results returned by the apiserver, and showing the old side of
+/// each of `unrecorded` as not recorded.
 ///
 /// Refused writes keep the build's manifest so diffs show what the deploy
 /// attempted to send.
@@ -232,8 +233,10 @@ fn manifest_index<'a>(
     old: &'a StoreGraph,
     new: &'a StoreGraph,
     answers: &[DryRunAnswer],
+    unrecorded: &[ResourceId],
 ) -> ManifestIndex<'a> {
     let mut index = ManifestIndex::new(old, new);
+    index.not_recorded(unrecorded);
     for answer in answers {
         let (live, result) = match &answer.outcome {
             DryRunOutcome::Applied(p) => (p.live.as_ref(), Some(&p.result)),
@@ -530,7 +533,12 @@ pub(crate) fn document(p: &mut Planned, report: Option<&DryRunReport>, manifests
                 &rebuilt
             }
         };
-        Some(manifest_index(old, p.build.graph(), answers))
+        Some(manifest_index(
+            old,
+            p.build.graph(),
+            answers,
+            p.baseline.unrecorded(),
+        ))
     } else {
         None
     };

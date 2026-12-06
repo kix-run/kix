@@ -34,6 +34,14 @@ pub(crate) fn definition() -> Value {
             "namespace": { "type": "string" },
             "name": { "type": "string" },
             "needs": { "type": "array", "items": need },
+            "instance": {
+                "type": "object",
+                "required": ["namespace", "name"],
+                "properties": {
+                    "namespace": { "type": "string" },
+                    "name": { "type": "string" },
+                },
+            },
         },
     });
     let import = json!({
@@ -54,6 +62,10 @@ pub(crate) fn definition() -> Value {
                 },
             },
             "needs": { "type": "array", "items": need },
+            "manifest": {
+                "type": "object",
+                "x-kubernetes-preserve-unknown-fields": true,
+            },
         },
     });
     let slot = json!({

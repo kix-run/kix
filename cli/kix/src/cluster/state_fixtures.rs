@@ -139,6 +139,9 @@ fn id_text(rid: &ResourceId) -> String {
     }
 }
 
+/// Return what the readers make of revision `r`. A field that format 3 added
+/// shows only when the revision has it, so the view of an older revision
+/// stays as it was recorded.
 fn revision_view(r: &Revision) -> Value {
     let mut view = revision_spec_view(r);
     // Revisions written before fixed fields hold none, and their recorded
@@ -155,18 +158,30 @@ fn revision_spec_view(r: &Revision) -> Value {
         "format": r.spec.format,
         "cluster": r.spec.cluster,
         "slot": r.spec.slot,
-        "objects": r.spec.objects.iter().map(|o| json!({
-            "id": id_text(&o.resource_id()),
-            "hash": o.hash,
-            "applied": r.applied.get(&o.hash),
-            "needs": o.needs.iter().map(|n| id_text(&n.resource_id())).collect::<Vec<_>>(),
-        })).collect::<Vec<_>>(),
-        "imports": r.spec.imports.iter().map(|i| json!({
-            "id": id_text(&i.resource_id()),
-            "hash": i.hash,
-            "target": i.target.as_ref().map(|t| id_text(&t.resource_id())),
-            "needs": i.needs.iter().map(|n| id_text(&n.resource_id())).collect::<Vec<_>>(),
-        })).collect::<Vec<_>>(),
+        "objects": r.spec.objects.iter().map(|o| {
+            let mut view = json!({
+                "id": id_text(&o.resource_id()),
+                "hash": o.hash,
+                "applied": r.applied.get(&o.hash),
+                "needs": o.needs.iter().map(|n| id_text(&n.resource_id())).collect::<Vec<_>>(),
+            });
+            if let Some(instance) = &o.instance {
+                view["instance"] = json!(format!("{}/{}", instance.namespace, instance.name));
+            }
+            view
+        }).collect::<Vec<_>>(),
+        "imports": r.spec.imports.iter().map(|i| {
+            let mut view = json!({
+                "id": id_text(&i.resource_id()),
+                "hash": i.hash,
+                "target": i.target.as_ref().map(|t| id_text(&t.resource_id())),
+                "needs": i.needs.iter().map(|n| id_text(&n.resource_id())).collect::<Vec<_>>(),
+            });
+            if let Some(manifest) = &i.manifest {
+                view["manifest"] = manifest.0.clone();
+            }
+            view
+        }).collect::<Vec<_>>(),
     })
 }
 
@@ -725,4 +740,69 @@ fn an_older_kix_that_deployed_after_this_one_leaves_the_cluster_not_migrated() {
             folder.path.display()
         );
     }
+}
+
+/// A revision in this Kix's format reads back with the fields format 3
+/// added: an import marker's manifest and the package instance of a kept
+/// orphan. Its name still matches its `spec`, and the view shows both.
+#[test]
+fn a_format_three_revision_reads_back_with_its_new_fields() {
+    use crate::cluster::revision::{
+        FORMAT, InstanceName, RevisionImport, RevisionObject, RevisionSpec, Slot,
+    };
+    let marker = json!({
+        "apiVersion": keys::API_VERSION,
+        "kind": lifecycle::PACKAGE_INSTANCE_KIND,
+        "metadata": {
+            "name": "dns",
+            "namespace": "app",
+            "annotations": {
+                (keys::MODE): "import",
+                (keys::IMPORT_KIND): "Service",
+                (keys::IMPORT_API_VERSION): "v1",
+                (keys::IMPORT_NAME): "kube-dns",
+                (keys::IDENTITY_HASH): "abc",
+            },
+        },
+        "spec": { "instanceName": "dns", "namespaceName": "app", "mode": "import" },
+    });
+    let instance = Revision::new(
+        RevisionSpec::new(
+            "a",
+            Slot::Instance {
+                namespace: "app".into(),
+                name: "dns".into(),
+                lifecycle: None,
+            },
+            Vec::new(),
+        )
+        .with_imports([RevisionImport::of_marker(&marker, Vec::new())]),
+    );
+    let left = ResourceId::new("", "ConfigMap", "app", "left");
+    let kept = Revision::new(RevisionSpec::new(
+        "a",
+        Slot::KeptOrphans,
+        vec![RevisionObject {
+            instance: Some(InstanceName {
+                namespace: "app".into(),
+                name: "web".into(),
+            }),
+            ..RevisionObject::of_id(&format!("{:a>32}", "l"), &left)
+        }],
+    ));
+    for written in [&instance, &kept] {
+        assert_eq!(written.spec.format, FORMAT);
+        let obj: DynamicObject =
+            serde_json::from_value(crate::cluster::tenancy_fixture::revision_value(written))
+                .unwrap();
+        let read = Revision::from_object(&obj).unwrap();
+        assert_eq!(&read, written);
+    }
+    let import = &revision_view(&instance)["imports"][0];
+    assert_eq!(
+        import["manifest"]["metadata"]["annotations"][keys::IMPORT_NAME],
+        "kube-dns"
+    );
+    assert!(import["manifest"]["metadata"]["annotations"][keys::IDENTITY_HASH].is_null());
+    assert_eq!(revision_view(&kept)["objects"][0]["instance"], "app/web");
 }

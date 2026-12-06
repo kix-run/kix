@@ -601,6 +601,7 @@ fn a_manifest_names_its_object_by_its_object_hash() {
             namespace: Some("apps".into()),
             name: "a".into(),
             needs: Vec::new(),
+            instance: None,
         }
     );
 }
@@ -641,6 +642,7 @@ fn a_revision_too_large_to_store_names_its_instance() {
             namespace: Some("data".into()),
             name: format!("config-{i}"),
             needs: Vec::new(),
+            instance: None,
         })
         .collect();
     let slot = set.instances["data/db"].spec.slot.clone();
@@ -809,6 +811,7 @@ fn the_size_estimate_counts_needs() {
         needs: (0..needs)
             .map(|i| Need::of(&dep, Some(&format!("role{i}"))))
             .collect(),
+        instance: None,
     };
     let bare = Revision::new(RevisionSpec::new(CLUSTER, slot.clone(), vec![object(0)]));
     let with = Revision::new(RevisionSpec::new(CLUSTER, slot, vec![object(3)]));
@@ -1160,6 +1163,7 @@ mod applied_tests {
             namespace: Some("app".into()),
             name: name.into(),
             needs: Vec::new(),
+            instance: None,
         }
     }
 

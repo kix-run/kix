@@ -1,0 +1,6 @@
++++
+kind = "note"
+state = true
+cli = ["kix plan"]
++++
+No configuration changes are needed. Once you deploy to a cluster with this version, upgrade Kix anywhere else you run commands against that cluster (including CI and the Kix operator). Your first deploy updates the `packageinstancerevisions.kix.run` CustomResourceDefinition and writes new `PackageInstanceRevision` resources (`spec.format: 3`) under new names without reapplying unchanged workloads. After that deploy, older versions of Kix cannot read the new revisions: `kix plan`, `kix deploy`, `kix rollback`, `kix gc`, and the Kix operator stop with an error asking you to upgrade Kix, while `kix status` warns and continues. Format `3` stores the manifest of each import and reference marker (`kix.mkImport`, `scope.mkSecretRef`, `scope.mkServiceRef`, and `scope.mkCRDRef`) in `spec.imports[].manifest`. When the deployed build is not on your machine, `kix plan` (with or without `--read-only`) now compares a modified marker against `spec.imports[].manifest` and shows which fields changed instead of listing the marker as added. For markers recorded by earlier versions of Kix without a stored manifest, `kix plan` shows a change at `$` with `(old content not recorded)` as the old value.

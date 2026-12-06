@@ -354,17 +354,18 @@ of each object. Deployment records link to their revisions in
 
 | Field | Meaning |
 | --- | --- |
-| `spec.format` | Schema version of the revision `spec`. Kix writes `2`. Revisions without `spec.format` are format `1` (which lacks `needs`, `imports`, and `slot.lifecycle`); Kix still reads them and replaces them on the next deploy. Kix refuses revisions with `spec.format` above `2` and asks you to upgrade Kix. |
+| `spec.format` | Schema version of the revision `spec`. Kix writes `3`. Revisions without `spec.format` are format `1` (which lacks `needs`, `imports`, and `slot.lifecycle`), and format `2` revisions lack `imports[].manifest` and `objects[].instance`. Kix still reads formats `1` and `2` and replaces them on the next deploy. Kix refuses revisions with `spec.format` above `3` and asks you to upgrade Kix. |
 | `spec.cluster` | Name of the Kix cluster. |
 | `spec.slot` | Scope covered by the revision: `{ kind: instance, namespace, name, lifecycle }` for a package instance, `{ kind: clusterLevel }` for cluster-level objects outside any package instance, or `{ kind: keptOrphans }` for orphaned objects kept by deploys that ran without `--prune`. `lifecycle` is the package's `meta.lifecycle` (`stateful`, `stateless`, or `ephemeral`), omitted when the package sets none. |
 | `spec.objects` | Sorted list of the objects Kix writes: `hash`, `group` (`""` for core `v1`), `kind`, `namespace` (omitted when cluster-scoped), `name`, and `needs`. |
 | `spec.objects[].hash` | Hash of the manifest Kix sends for the object, with keys sorted and nulls removed, taken before Kix fills in values from SOPS files. It covers every `kix.run/*` annotation Kix sends, so a changed SOPS file changes it through `kix.run/sops-digest`. In revisions converted from earlier deployment records, objects with an unchanged `kix.run/identity-hash` use the sent-manifest hash and other objects keep their earlier identity hash; in a kept-orphans revision rebuilt by `kix gc --full-scan`, every entry uses `"rebuilt"`. |
+| `spec.objects[].instance` | Present only on a kept-orphans revision: `{ namespace, name }` of the package instance the object belonged to before it was removed from the build. `kix gc --full-scan` uses this field to show the orphan's former package. Omitted for cluster-level objects and when no earlier revision recorded the instance (for example, orphans carried over from a format `2` revision or rebuilt by `kix gc --full-scan`). |
 | `spec.objects[].needs` | Sorted list of the objects this object depends on, each `{ group, kind, namespace, name, as }`. `group` is omitted for core `v1`, `namespace` for a cluster-scoped object, and `as` when the dependency has no role. `as` is the role from [`kix.run/depends-on`](#deployment-graph-and-apply-behavior-annotations): `requires`, `controller`, or `extra`. Omitted when empty. |
-| `spec.imports` | Sorted list of the instance's import markers (from `kix.mkImport`, `scope.mkCRDRef`, `scope.mkSecretRef`, and `scope.mkServiceRef`). Kix does not write marker objects to the cluster. Each entry records `namespace` (omitted when cluster-scoped), `name`, `hash`, `target` (`{ apiVersion, kind, namespace, name }` of the external object, omitted when unset), and `needs`. Objects that depend on a marker list it in `needs`, preserving transitive delete ordering through the marker. Omitted when empty. |
+| `spec.imports` | Sorted list of the instance's import markers (from `kix.mkImport`, `scope.mkCRDRef`, `scope.mkSecretRef`, and `scope.mkServiceRef`). Kix does not write marker objects to the cluster. Each entry records `namespace` (omitted when cluster-scoped), `name`, `hash`, `target` (`{ apiVersion, kind, namespace, name }` of the external object, omitted when unset), `needs`, and `manifest`. `manifest` is the normalized marker manifest that `hash` is computed from (with keys sorted, nulls removed, and the [retired annotations](#retired-annotations) stripped). Markers contain only metadata and resource or Secret key names, never Secret values. When the deployed build is not on the machine, `kix plan` (with or without `--read-only`) diffs a modified marker against `manifest`. If an earlier revision omits `manifest`, `kix plan` shows the marker as changed at `$` with `(old content not recorded)` as the old value. Objects that depend on a marker list it in `needs`, preserving transitive delete ordering through the marker. Omitted when empty. |
 | `status.applied` | Map from each object's `hash` to the hash of the fields Kix owned on the live object after its last apply (excluding fields listed in [`kix.run/cede-fields`](#kixruncede-fields) and the [retired annotations](#retired-annotations)). A deploy skips an object when a revision holds an applied hash for its new `hash`, the live object still matches it, and any ceded fields still owned by `kix/<cluster>` match the build (since ceded fields are excluded from `status.applied`). If an object has no entry, the next deploy reapplies it and records its hash. |
 | `status.fixed` | Map from each object's `hash` to `{ version, fields: { <field path>: <value hash> }, losesData }` for the immutable fields in [`kix.run/fixed-fields`](#build-identity-and-live-ownership-annotations). At the start of each deploy, Kix writes `status.fixed` on every revision in the build whose entries are missing or outdated (including unchanged revisions created by an earlier version of Kix). When a later build changes a recorded field hash (with matching `version`) and the live object still matches `status.applied`, Kix deletes and recreates the object. `losesData` is `true` when deleting the object deletes stored data (omitted when `false`), so a later replacement still requires `--accept-migrations` even if the new build removes that setting. Stored in `status` so `spec` and the revision name stay compatible with earlier versions of Kix. Omitted when no object in the revision has tracked immutable fields. |
 
-A format 2 revision for one package instance:
+A format 3 revision for one package instance:
 
 ```yaml
 apiVersion: kix.run/v1alpha1
@@ -374,7 +375,7 @@ metadata:
   labels:
     kix.run/cluster: production
 spec:
-  format: 2
+  format: 3
   cluster: production
   slot: { kind: instance, namespace: apps, name: web, lifecycle: stateless }
   objects:
@@ -393,6 +394,18 @@ spec:
       name: secret-ref-web-tls
       hash: 77ab...
       target: { apiVersion: v1, kind: Secret, namespace: apps, name: web-tls }
+      manifest:
+        apiVersion: kix.run/v1alpha1
+        kind: PackageInstance
+        metadata:
+          name: secret-ref-web-tls
+          namespace: apps
+          annotations:
+            kix.run/mode: import
+            kix.run/import-kind: Secret
+            kix.run/import-apiversion: v1
+            kix.run/import-name: web-tls
+        spec: { instanceName: secret-ref-web-tls, namespaceName: apps, mode: import }
 status:
   applied:
     51ab...: d41c...
