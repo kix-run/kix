@@ -436,7 +436,7 @@ class RemovalTest(RepoTest):
         )
 
     def test_unreleased_remove_in_must_be_after_the_next_minor(self):
-        self.repo.write("cli/Cargo.toml", '[workspace.package]\nversion = "0.11.2"\n')
+        self.repo.write("changes/0.11.2/old.md", record('kind = "fixed"'))
         self.assertProblem(
             record('kind = "error"\nid = "K0001"\nremove-in = "0.12"'),
             "must be later than 0.12",
@@ -451,6 +451,17 @@ class RemovalTest(RepoTest):
             record('kind = "error"\nid = "K0002"\nremove-in = "0.12"'),
         )
         self.assertEqual(self.problems(), [])
+
+    def test_release_after_the_cargo_bump_keeps_remove_in(self):
+        # The release raises cli/Cargo.toml before it moves the records.
+        self.repo.write("cli/Cargo.toml", '[workspace.package]\nversion = "0.12.0"\n')
+        self.repo.write("changes/0.11.0/old.md", record('kind = "fixed"'))
+        self.repo.write(
+            "changes/x.md", record('kind = "error"\nid = "K0001"\nremove-in = "0.13"')
+        )
+        self.assertEqual(self.problems(), [])
+        code, _, err = self.repo.run("release", "0.12.0")
+        self.assertEqual(code, 0, err)
 
     def test_remove_in_stays_out_of_the_json(self):
         self.repo.write("changes/a.md", record('kind = "fixed"\nremove-in = "0.13"'))

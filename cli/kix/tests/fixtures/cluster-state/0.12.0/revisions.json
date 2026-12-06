@@ -1,0 +1,752 @@
+[
+  {
+    "apiVersion": "kix.run/v1alpha1",
+    "kind": "PackageInstanceRevision",
+    "metadata": {
+      "creationTimestamp": "2026-12-06T16:41:16Z",
+      "generation": 1,
+      "labels": {
+        "kix.run/cluster": "lab"
+      },
+      "managedFields": [
+        {
+          "apiVersion": "kix.run/v1alpha1",
+          "fieldsType": "FieldsV1",
+          "fieldsV1": {
+            "f:metadata": {
+              "f:labels": {
+                ".": {},
+                "f:kix.run/cluster": {}
+              }
+            },
+            "f:spec": {
+              ".": {},
+              "f:cluster": {},
+              "f:format": {},
+              "f:objects": {},
+              "f:slot": {
+                ".": {},
+                "f:kind": {},
+                "f:name": {},
+                "f:namespace": {}
+              }
+            }
+          },
+          "manager": "kix",
+          "operation": "Update",
+          "time": "2026-12-06T16:41:16Z"
+        },
+        {
+          "apiVersion": "kix.run/v1alpha1",
+          "fieldsType": "FieldsV1",
+          "fieldsV1": {
+            "f:status": {
+              ".": {},
+              "f:applied": {
+                ".": {},
+                "f:3176fb2de0b02a9ed9dd8bbe96415534": {},
+                "f:d697e12244fe6b8f1c8b0e2f883adc00": {}
+              }
+            }
+          },
+          "manager": "kix",
+          "operation": "Update",
+          "subresource": "status",
+          "time": "2026-12-06T16:41:54Z"
+        }
+      ],
+      "name": "lab-23a45e10b4f392d58a80e6f99679f0fe",
+      "resourceVersion": "732",
+      "uid": "179b27f6-01e0-47e2-b39e-108dfd9ca133"
+    },
+    "spec": {
+      "cluster": "lab",
+      "format": 3,
+      "objects": [
+        {
+          "group": "",
+          "hash": "3176fb2de0b02a9ed9dd8bbe96415534",
+          "kind": "ConfigMap",
+          "name": "keeper-settings",
+          "namespace": "lab",
+          "needs": [
+            {
+              "kind": "Namespace",
+              "name": "lab"
+            }
+          ],
+          "whenRemoved": "keep"
+        },
+        {
+          "group": "kix.run",
+          "hash": "d697e12244fe6b8f1c8b0e2f883adc00",
+          "kind": "PackageInstance",
+          "name": "keeper",
+          "namespace": "lab",
+          "needs": [
+            {
+              "kind": "ConfigMap",
+              "name": "keeper-settings",
+              "namespace": "lab"
+            },
+            {
+              "kind": "Namespace",
+              "name": "lab"
+            }
+          ]
+        }
+      ],
+      "slot": {
+        "kind": "instance",
+        "name": "keeper",
+        "namespace": "lab"
+      }
+    },
+    "status": {
+      "applied": {
+        "3176fb2de0b02a9ed9dd8bbe96415534": "ca7d8ce9a31cb567f98ccce4b3bda8a69806da5454e4c415447fa2700d0456d1",
+        "d697e12244fe6b8f1c8b0e2f883adc00": "0d3aae9c915d1e0bf78fbd861a42cdc1d301ff45040b0ee1a2dff9f00adfed8d"
+      }
+    }
+  },
+  {
+    "apiVersion": "kix.run/v1alpha1",
+    "kind": "PackageInstanceRevision",
+    "metadata": {
+      "creationTimestamp": "2026-12-06T16:41:16Z",
+      "generation": 1,
+      "labels": {
+        "kix.run/cluster": "lab"
+      },
+      "managedFields": [
+        {
+          "apiVersion": "kix.run/v1alpha1",
+          "fieldsType": "FieldsV1",
+          "fieldsV1": {
+            "f:metadata": {
+              "f:labels": {
+                ".": {},
+                "f:kix.run/cluster": {}
+              }
+            },
+            "f:spec": {
+              ".": {},
+              "f:cluster": {},
+              "f:format": {},
+              "f:objects": {},
+              "f:slot": {
+                ".": {},
+                "f:kind": {}
+              }
+            }
+          },
+          "manager": "kix",
+          "operation": "Update",
+          "time": "2026-12-06T16:41:16Z"
+        },
+        {
+          "apiVersion": "kix.run/v1alpha1",
+          "fieldsType": "FieldsV1",
+          "fieldsV1": {
+            "f:status": {
+              ".": {},
+              "f:applied": {
+                ".": {},
+                "f:1d3a9906bb6d4f5c14b99d0572b421c0": {},
+                "f:5595dca67484e0903f9a735fc09bd1f0": {}
+              }
+            }
+          },
+          "manager": "kix",
+          "operation": "Update",
+          "subresource": "status",
+          "time": "2026-12-06T16:41:54Z"
+        }
+      ],
+      "name": "lab-30d819197a3aade486f55eba8a959535",
+      "resourceVersion": "733",
+      "uid": "aa8dfc50-eda4-4136-849b-8cdb9594cbb2"
+    },
+    "spec": {
+      "cluster": "lab",
+      "format": 3,
+      "objects": [
+        {
+          "group": "",
+          "hash": "1d3a9906bb6d4f5c14b99d0572b421c0",
+          "kind": "Namespace",
+          "name": "lab"
+        },
+        {
+          "group": "",
+          "hash": "5595dca67484e0903f9a735fc09bd1f0",
+          "kind": "Namespace",
+          "name": "kube-system"
+        }
+      ],
+      "slot": {
+        "kind": "clusterLevel"
+      }
+    },
+    "status": {
+      "applied": {
+        "1d3a9906bb6d4f5c14b99d0572b421c0": "68dc4a109d9dd5eab738e2205a2d1291d1cec6d36bcf631ae0957040ca84848f",
+        "5595dca67484e0903f9a735fc09bd1f0": "d4eba957998391745431f1d939f1bf0c69012b8371b7aa7d52b1845c8a30b6d1"
+      }
+    }
+  },
+  {
+    "apiVersion": "kix.run/v1alpha1",
+    "kind": "PackageInstanceRevision",
+    "metadata": {
+      "creationTimestamp": "2026-12-06T16:42:00Z",
+      "generation": 1,
+      "labels": {
+        "kix.run/cluster": "lab"
+      },
+      "managedFields": [
+        {
+          "apiVersion": "kix.run/v1alpha1",
+          "fieldsType": "FieldsV1",
+          "fieldsV1": {
+            "f:metadata": {
+              "f:labels": {
+                ".": {},
+                "f:kix.run/cluster": {}
+              }
+            },
+            "f:spec": {
+              ".": {},
+              "f:cluster": {},
+              "f:format": {},
+              "f:objects": {},
+              "f:slot": {
+                ".": {},
+                "f:kind": {}
+              }
+            }
+          },
+          "manager": "kix",
+          "operation": "Update",
+          "time": "2026-12-06T16:42:00Z"
+        }
+      ],
+      "name": "lab-34aeb950c751c2ff8036ad7a26433354",
+      "resourceVersion": "752",
+      "uid": "653e4541-0f55-42b0-b204-ddbce10aeccc"
+    },
+    "spec": {
+      "cluster": "lab",
+      "format": 3,
+      "objects": [
+        {
+          "group": "",
+          "hash": "050d7e0a5d0d4bfa9d2648f45ae576c0",
+          "instance": {
+            "name": "gone",
+            "namespace": "lab"
+          },
+          "kind": "Service",
+          "name": "gone",
+          "namespace": "lab",
+          "needs": [
+            {
+              "kind": "Namespace",
+              "name": "lab"
+            },
+            {
+              "group": "apps",
+              "kind": "Deployment",
+              "name": "gone",
+              "namespace": "lab"
+            }
+          ]
+        },
+        {
+          "group": "apps",
+          "hash": "31520416341af7d68582710df51ce478",
+          "instance": {
+            "name": "gone",
+            "namespace": "lab"
+          },
+          "kind": "Deployment",
+          "name": "gone",
+          "namespace": "lab",
+          "needs": [
+            {
+              "kind": "ConfigMap",
+              "name": "gone",
+              "namespace": "lab"
+            },
+            {
+              "kind": "Namespace",
+              "name": "lab"
+            }
+          ]
+        },
+        {
+          "group": "kix.run",
+          "hash": "5ade2e66b410e597c9cc614ad247fbfb",
+          "instance": {
+            "name": "gone",
+            "namespace": "lab"
+          },
+          "kind": "PackageInstance",
+          "name": "gone",
+          "namespace": "lab",
+          "needs": [
+            {
+              "kind": "Namespace",
+              "name": "lab"
+            },
+            {
+              "kind": "Service",
+              "name": "gone",
+              "namespace": "lab"
+            },
+            {
+              "group": "policy",
+              "kind": "PodDisruptionBudget",
+              "name": "gone",
+              "namespace": "lab"
+            }
+          ]
+        },
+        {
+          "group": "policy",
+          "hash": "7b6e5f86eb18e9321d312cb01fcaec68",
+          "instance": {
+            "name": "gone",
+            "namespace": "lab"
+          },
+          "kind": "PodDisruptionBudget",
+          "name": "gone",
+          "namespace": "lab",
+          "needs": [
+            {
+              "kind": "Namespace",
+              "name": "lab"
+            }
+          ]
+        },
+        {
+          "group": "",
+          "hash": "eac043779f337df7ffa5584a342bef29",
+          "instance": {
+            "name": "gone",
+            "namespace": "lab"
+          },
+          "kind": "ConfigMap",
+          "name": "gone",
+          "namespace": "lab",
+          "needs": [
+            {
+              "kind": "Namespace",
+              "name": "lab"
+            }
+          ]
+        }
+      ],
+      "slot": {
+        "kind": "keptOrphans"
+      }
+    }
+  },
+  {
+    "apiVersion": "kix.run/v1alpha1",
+    "kind": "PackageInstanceRevision",
+    "metadata": {
+      "creationTimestamp": "2026-12-06T16:41:16Z",
+      "generation": 1,
+      "labels": {
+        "kix.run/cluster": "lab"
+      },
+      "managedFields": [
+        {
+          "apiVersion": "kix.run/v1alpha1",
+          "fieldsType": "FieldsV1",
+          "fieldsV1": {
+            "f:metadata": {
+              "f:labels": {
+                ".": {},
+                "f:kix.run/cluster": {}
+              }
+            },
+            "f:spec": {
+              ".": {},
+              "f:cluster": {},
+              "f:format": {},
+              "f:imports": {},
+              "f:objects": {},
+              "f:slot": {
+                ".": {},
+                "f:kind": {},
+                "f:name": {},
+                "f:namespace": {}
+              }
+            }
+          },
+          "manager": "kix",
+          "operation": "Update",
+          "time": "2026-12-06T16:41:16Z"
+        }
+      ],
+      "name": "lab-38d48f36c6882fdcb0cb7632f1b7619c",
+      "resourceVersion": "487",
+      "uid": "4f23310e-086c-489e-8fa0-6f6d107327e4"
+    },
+    "spec": {
+      "cluster": "lab",
+      "format": 3,
+      "imports": [
+        {
+          "hash": "0ae03d76145d6dd5b495cb09b5f8280b",
+          "manifest": {
+            "apiVersion": "kix.run/v1alpha1",
+            "kind": "PackageInstance",
+            "metadata": {
+              "annotations": {
+                "kix.run/import-apiversion": "storage.k8s.io/v1",
+                "kix.run/import-kind": "StorageClass",
+                "kix.run/import-name": "standard",
+                "kix.run/mode": "import"
+              },
+              "labels": {
+                "app.kubernetes.io/instance": "platform-storage",
+                "app.kubernetes.io/managed-by": "kix"
+              },
+              "name": "platform-storage",
+              "namespace": "kube-system"
+            },
+            "spec": {
+              "instanceName": "platform-storage",
+              "mode": "import",
+              "namespaceName": "kube-system"
+            }
+          },
+          "name": "platform-storage",
+          "namespace": "kube-system",
+          "needs": [
+            {
+              "kind": "Namespace",
+              "name": "kube-system"
+            }
+          ],
+          "target": {
+            "apiVersion": "storage.k8s.io/v1",
+            "kind": "StorageClass",
+            "name": "standard",
+            "namespace": "kube-system"
+          }
+        }
+      ],
+      "objects": [],
+      "slot": {
+        "kind": "instance",
+        "name": "platform-storage",
+        "namespace": "kube-system"
+      }
+    }
+  },
+  {
+    "apiVersion": "kix.run/v1alpha1",
+    "kind": "PackageInstanceRevision",
+    "metadata": {
+      "creationTimestamp": "2026-12-06T16:41:16Z",
+      "generation": 1,
+      "labels": {
+        "kix.run/cluster": "lab"
+      },
+      "managedFields": [
+        {
+          "apiVersion": "kix.run/v1alpha1",
+          "fieldsType": "FieldsV1",
+          "fieldsV1": {
+            "f:metadata": {
+              "f:labels": {
+                ".": {},
+                "f:kix.run/cluster": {}
+              }
+            },
+            "f:spec": {
+              ".": {},
+              "f:cluster": {},
+              "f:format": {},
+              "f:objects": {},
+              "f:slot": {
+                ".": {},
+                "f:kind": {},
+                "f:name": {},
+                "f:namespace": {}
+              }
+            }
+          },
+          "manager": "kix",
+          "operation": "Update",
+          "time": "2026-12-06T16:41:16Z"
+        },
+        {
+          "apiVersion": "kix.run/v1alpha1",
+          "fieldsType": "FieldsV1",
+          "fieldsV1": {
+            "f:status": {
+              ".": {},
+              "f:applied": {
+                ".": {},
+                "f:2602a0795cb12ea0f2b2e435bbdd1c2e": {},
+                "f:791092ad63ea35375fe9213b42a7e1d7": {},
+                "f:8dcd35ff569b2f52320f034f9176ffa1": {},
+                "f:a5fcfba45eda54fe20622d22a2a059f5": {},
+                "f:a6d4780d725f466acbb44dc55d0a669c": {}
+              },
+              "f:fixed": {
+                ".": {},
+                "f:2602a0795cb12ea0f2b2e435bbdd1c2e": {
+                  ".": {},
+                  "f:fields": {
+                    ".": {},
+                    "f:spec.selector": {}
+                  },
+                  "f:version": {}
+                },
+                "f:8dcd35ff569b2f52320f034f9176ffa1": {
+                  ".": {},
+                  "f:fields": {
+                    ".": {},
+                    "f:spec.clusterIP": {}
+                  },
+                  "f:version": {}
+                }
+              }
+            }
+          },
+          "manager": "kix",
+          "operation": "Update",
+          "subresource": "status",
+          "time": "2026-12-06T16:41:54Z"
+        }
+      ],
+      "name": "lab-487b8d8890b76dd4b9c86f83073bca8d",
+      "resourceVersion": "734",
+      "uid": "0c9c8087-c3a8-4f68-b168-591555c740c3"
+    },
+    "spec": {
+      "cluster": "lab",
+      "format": 3,
+      "objects": [
+        {
+          "group": "apps",
+          "hash": "2602a0795cb12ea0f2b2e435bbdd1c2e",
+          "kind": "Deployment",
+          "name": "web",
+          "namespace": "lab",
+          "needs": [
+            {
+              "kind": "ConfigMap",
+              "name": "web",
+              "namespace": "lab"
+            },
+            {
+              "kind": "Namespace",
+              "name": "lab"
+            }
+          ]
+        },
+        {
+          "group": "",
+          "hash": "791092ad63ea35375fe9213b42a7e1d7",
+          "kind": "ConfigMap",
+          "name": "web",
+          "namespace": "lab",
+          "needs": [
+            {
+              "kind": "Namespace",
+              "name": "lab"
+            }
+          ]
+        },
+        {
+          "group": "",
+          "hash": "8dcd35ff569b2f52320f034f9176ffa1",
+          "kind": "Service",
+          "name": "web",
+          "namespace": "lab",
+          "needs": [
+            {
+              "kind": "Namespace",
+              "name": "lab"
+            },
+            {
+              "group": "apps",
+              "kind": "Deployment",
+              "name": "web",
+              "namespace": "lab"
+            }
+          ]
+        },
+        {
+          "group": "kix.run",
+          "hash": "a5fcfba45eda54fe20622d22a2a059f5",
+          "kind": "PackageInstance",
+          "name": "web",
+          "namespace": "lab",
+          "needs": [
+            {
+              "kind": "Namespace",
+              "name": "lab"
+            },
+            {
+              "kind": "Service",
+              "name": "web",
+              "namespace": "lab"
+            },
+            {
+              "group": "policy",
+              "kind": "PodDisruptionBudget",
+              "name": "web",
+              "namespace": "lab"
+            }
+          ]
+        },
+        {
+          "group": "policy",
+          "hash": "a6d4780d725f466acbb44dc55d0a669c",
+          "kind": "PodDisruptionBudget",
+          "name": "web",
+          "namespace": "lab",
+          "needs": [
+            {
+              "kind": "Namespace",
+              "name": "lab"
+            }
+          ]
+        }
+      ],
+      "slot": {
+        "kind": "instance",
+        "name": "web",
+        "namespace": "lab"
+      }
+    },
+    "status": {
+      "applied": {
+        "2602a0795cb12ea0f2b2e435bbdd1c2e": "0da8e5ecd6354c554d7ddc9615105e6fad79cce56317c358df6c5e7a9a65f4a4",
+        "791092ad63ea35375fe9213b42a7e1d7": "f6c7ceaa4865094dc577593cd342ae42b32614cd49cefce0461987e452a344e5",
+        "8dcd35ff569b2f52320f034f9176ffa1": "1b5c449047c77be20e889abc6acb1f953fa2af2e2e06aec43d8205f3e5e913cd",
+        "a5fcfba45eda54fe20622d22a2a059f5": "89128244fbf3ad89636541fc2724845984e5eda8750fa5df2bab38712a031d09",
+        "a6d4780d725f466acbb44dc55d0a669c": "dc9037a4b7bd773c4e29ee8e03a6cd72adbeb6c7daa9b0e26a38c7ddd1f0b53d"
+      },
+      "fixed": {
+        "2602a0795cb12ea0f2b2e435bbdd1c2e": {
+          "fields": {
+            "spec.selector": "f64f4eb37fbc5a69"
+          },
+          "version": 1
+        },
+        "8dcd35ff569b2f52320f034f9176ffa1": {
+          "fields": {
+            "spec.clusterIP": "74234e98afe7498f"
+          },
+          "version": 1
+        }
+      }
+    }
+  },
+  {
+    "apiVersion": "kix.run/v1alpha1",
+    "kind": "PackageInstanceRevision",
+    "metadata": {
+      "creationTimestamp": "2026-12-06T16:41:16Z",
+      "generation": 1,
+      "labels": {
+        "kix.run/cluster": "lab"
+      },
+      "managedFields": [
+        {
+          "apiVersion": "kix.run/v1alpha1",
+          "fieldsType": "FieldsV1",
+          "fieldsV1": {
+            "f:metadata": {
+              "f:labels": {
+                ".": {},
+                "f:kix.run/cluster": {}
+              }
+            },
+            "f:spec": {
+              ".": {},
+              "f:cluster": {},
+              "f:format": {},
+              "f:imports": {},
+              "f:objects": {},
+              "f:slot": {
+                ".": {},
+                "f:kind": {},
+                "f:name": {},
+                "f:namespace": {}
+              }
+            }
+          },
+          "manager": "kix",
+          "operation": "Update",
+          "time": "2026-12-06T16:41:16Z"
+        }
+      ],
+      "name": "lab-88ab9f297552104eafa77e9b98286537",
+      "resourceVersion": "485",
+      "uid": "db59d325-fe8e-430e-8193-539b2ad1409d"
+    },
+    "spec": {
+      "cluster": "lab",
+      "format": 3,
+      "imports": [
+        {
+          "hash": "bfe5c73dcd596f4e71677692cabf13bf",
+          "manifest": {
+            "apiVersion": "kix.run/v1alpha1",
+            "kind": "PackageInstance",
+            "metadata": {
+              "annotations": {
+                "kix.run/import-apiversion": "v1",
+                "kix.run/import-fqdn": "kube-dns.kube-system.svc.cluster.local",
+                "kix.run/import-kind": "Service",
+                "kix.run/import-name": "kube-dns",
+                "kix.run/mode": "import"
+              },
+              "labels": {
+                "app.kubernetes.io/instance": "platform-dns",
+                "app.kubernetes.io/managed-by": "kix"
+              },
+              "name": "platform-dns",
+              "namespace": "kube-system"
+            },
+            "spec": {
+              "instanceName": "platform-dns",
+              "mode": "import",
+              "namespaceName": "kube-system"
+            }
+          },
+          "name": "platform-dns",
+          "namespace": "kube-system",
+          "needs": [
+            {
+              "kind": "Namespace",
+              "name": "kube-system"
+            }
+          ],
+          "target": {
+            "apiVersion": "v1",
+            "kind": "Service",
+            "name": "kube-dns",
+            "namespace": "kube-system"
+          }
+        }
+      ],
+      "objects": [],
+      "slot": {
+        "kind": "instance",
+        "name": "platform-dns",
+        "namespace": "kube-system"
+      }
+    }
+  }
+]

@@ -6,6 +6,8 @@ name: Docs site
 # coverage ledger, the local imports, and the references to repository
 # files. It also renders the snippets read from `kix/` and from
 # kix-examples, and the package option reference. Nothing is deployed.
+# A pull request that changes the theme files older releases take from main
+# also builds each release's docs, as pages.yml does.
 #
 # The docs read package and library source, and the version in
 # cli/Cargo.toml, so a change to `kix/` runs this too.
@@ -97,4 +99,38 @@ jobs:
               --no-link \
               --print-build-logs \
               --show-trace
+          fi
+
+      # pages.yml builds each release's docs with main's theme files
+      # (docs/scripts/prepare-release-docs.sh). When a pull request into main
+      # changes one of those files, or the scripts that apply them, this step
+      # builds every release's docs the same way. A theme file that imports
+      # something an older release lacks then fails here, before the merge.
+      - name: Build release docs with this theme
+        if: >-
+          github.event_name == 'pull_request'
+          && !(startsWith(github.base_ref, '0.') || startsWith(github.base_ref, '1.'))
+        working-directory: kix
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          mapfile -t watched < <(docs/scripts/prepare-release-docs.sh --list)
+          watched+=(docs/scripts/prepare-release-docs.sh docs/scripts/build-release-docs.sh)
+          if git diff --quiet "origin/$BASE_REF...HEAD" -- "${watched[@]}"; then
+            echo "This pull request changes no file that the release docs take from main."
+            exit 0
+          fi
+          branches=$(docs/scripts/build-release-docs.sh --branches)
+          latest=$(head -n1 <<<"$branches")
+          failed=()
+          for branch in $branches; do
+            output=site-archived
+            [ "$branch" != "$latest" ] || output=site
+            echo "::group::Docs of $branch"
+            docs/scripts/build-release-docs.sh "$branch" "$output" .. --no-link || failed+=("$branch")
+            echo "::endgroup::"
+          done
+          if [ "${#failed[@]}" -gt 0 ]; then
+            echo "::error::The docs of ${failed[*]} do not build with this pull request's theme files. Each release takes them from main (docs/scripts/prepare-release-docs.sh)."
+            exit 1
           fi

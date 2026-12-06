@@ -181,11 +181,7 @@ jobs:
         id: docs
         working-directory: kix
         run: |
-          branches=$(
-            git for-each-ref --format='%(refname:lstrip=3)' 'refs/remotes/origin/[0-9]*.[0-9]*' \
-              | grep -E '^[0-9]+\.[0-9]+$' \
-              | sort -t. -k1,1nr -k2,2nr || true
-          )
+          branches=$(docs/scripts/build-release-docs.sh --branches)
           latest=$(head -n1 <<<"$branches")
           archived=$(tail -n +2 <<<"$branches" | tr '\n' ' ')
           archived=${archived% }
@@ -204,7 +200,8 @@ jobs:
           # list that prepare-release-docs.sh prints.
           mapfile -t copied < <(docs/scripts/prepare-release-docs.sh --list)
           workflow=$(cat .github/workflows/pages.yml docs/scripts/prepare-release-docs.sh \
-            docs/scripts/check-version-branch.sh "${copied[@]}" | sha256sum | cut -c1-16)
+            docs/scripts/build-release-docs.sh docs/scripts/check-version-branch.sh \
+            "${copied[@]}" | sha256sum | cut -c1-16)
           revs=$(sha256sum <<<"$revs_input" | cut -c1-16)
           echo "key=docs-branches-$workflow-$revs" >> "$GITHUB_OUTPUT"
           echo "restore_key=docs-branches-$workflow-" >> "$GITHUB_OUTPUT"
@@ -224,7 +221,7 @@ jobs:
       # docs/flake.lock names, so its snippets match it too. Each branch also
       # gets main's theme, so every version looks the same while keeping its
       # own pages, and any snippet its rewritten history lost
-      # (docs/scripts/prepare-release-docs.sh).
+      # (docs/scripts/build-release-docs.sh).
       - name: Build release docs
         if: steps.docs.outputs.latest != '' && steps.release-docs.outputs.cache-hit != 'true'
         working-directory: kix
@@ -242,14 +239,7 @@ jobs:
               return 0
             fi
             rm -rf "$dest"
-            git worktree add "../kix-$branch" "origin/$branch"
-            docs/scripts/prepare-release-docs.sh "../kix-$branch"
-            rev=$(nix run --inputs-from . nixpkgs#jq -- -r '.nodes["kix-examples"].locked.rev' "../kix-$branch/docs/flake.lock")
-            git -C ../kix-examples worktree add "../kix-examples-$branch" "$rev"
-            nix build "../kix-$branch/docs#$output" \
-              --override-input kix-examples "git+file://${{ github.workspace }}/kix-examples-$branch" \
-              --out-link "../docs-$branch" \
-              --print-build-logs
+            docs/scripts/build-release-docs.sh "$branch" "$output" .. --out-link "../docs-$branch"
             mkdir -p "$dest"
             cp -r --no-preserve=mode "../docs-$branch/." "$dest/"
             printf '%s\n' "$sha" > "../docs-releases/.commits/$stamp"
