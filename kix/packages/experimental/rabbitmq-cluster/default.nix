@@ -535,11 +535,6 @@ in
       {
         cluster = scope.mkCR operator.crds.RabbitmqCluster {
           inherit name spec;
-          # The policies for its pods apply before it and are deleted after it.
-          requires = builtins.filter (p: p != null) [
-            self.operandEgress
-            self.operandIngress
-          ];
           annotations."rabbitmq.com/disable-default-topology-spread-constraints" = "true";
         };
 

@@ -847,20 +847,12 @@ rec {
       operandIsResource = builtins.isAttrs operandOf && operandOf ? rawManifest;
       operandText =
         if operandIsResource then
-          # Read the resource's own fields, not its manifest. The manifest
-          # lists the resource's dependencies, which can include this policy.
           let
-            namespace = operandOf.namespace or null;
-            ns =
-              if !(builtins.isAttrs namespace) then
-                namespace
-              else if (namespace._type or "") == "k8s-cluster-scoped" then
-                null
-              else
-                namespace.name or null;
+            m = operandOf.rawManifest;
+            ns = m.metadata.namespace or null;
             nsPart = lib.optionalString (ns != null && ns != scope.namespaceName) "${ns}/";
           in
-          "${groupOf (operandOf.apiVersion or "")}/${operandOf.kind}/${nsPart}${operandOf.name}"
+          "${groupOf (m.apiVersion or "")}/${m.kind}/${nsPart}${m.metadata.name}"
         else
           operandOf;
       annotations = lib.optionalAttrs (operandOf != null) {

@@ -301,8 +301,6 @@ in
     builtins.seq _sameNamespace {
       pooler = scope.mkCR operator.crds.Pooler {
         inherit name spec;
-        # The policy for its pods applies before it and is deleted after it.
-        requires = lib.optional (self.poolerEgress != null) self.poolerEgress;
       };
 
       service = scope.mkServiceRef {

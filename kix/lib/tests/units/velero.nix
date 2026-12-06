@@ -316,28 +316,6 @@ in
       builtins.toJSON (ingress.metadata or null)
     }";
 
-  # The location requires the policies derived for it, so they apply before
-  # it and a prune deletes them only after it is gone.
-  velero-cr-requires-its-operand-policies =
-    let
-      bsl = veleroCluster.instances.velero.velero.raw.backupStorageLocation;
-      hashOf = r: builtins.unsafeDiscardStringContext r.out.identityHash;
-      policies = bsl._injectedResources;
-      bslNeeds = lib.splitString "," (
-        (byName "default" (ofKind "BackupStorageLocation" (manifests veleroCluster)))
-        .metadata.annotations.${kixKeys.dependsOn} or ""
-      );
-      names = map (p: p.rawManifest.metadata.name) policies;
-    in
-    (
-      builtins.elem "velero-backupstoragelocation-default-egress" names
-      && builtins.elem "velero-backupstoragelocation-default-to-db-ingress" names
-      && builtins.all (p: builtins.any (e: lib.hasSuffix (hashOf p) e) bslNeeds) policies
-    )
-    || throw "the location does not require its operand policies: ${
-      builtins.toJSON { inherit names bslNeeds; }
-    }";
-
   # Each assertion of the package fails the cluster with a message that
   # names the setting and the fix. A second location is built in Velero's
   # namespace through scope.forService.

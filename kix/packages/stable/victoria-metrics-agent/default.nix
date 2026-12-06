@@ -242,9 +242,6 @@ in
       {
         vmAgent = vmOperator.out.mkVMAgent scope {
           inherit name;
-          # The policy for the agent pods applies before the VMAgent and is
-          # deleted after it.
-          requires = lib.optional (self.agentEgress != null) self.agentEgress;
           spec = kix.mergeGuarded {
             inherit scope;
             locked = map lib.toList [

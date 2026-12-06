@@ -724,13 +724,10 @@ in
           path = "/status/observedKubeVirtVersion";
           equals = builtins.unsafeDiscardStringContext config.image.tag;
         };
-        # The policies for the pods virt-operator runs apply before the
-        # KubeVirt resource and are deleted after it.
         requires = [
           self.deployment
           self.priorityClass
-        ]
-        ++ builtins.filter (p: p != null) (builtins.attrValues self.operandPolicies);
+        ];
       };
 
       crds = {

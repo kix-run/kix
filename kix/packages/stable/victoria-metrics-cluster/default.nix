@@ -481,9 +481,6 @@ in
       {
         vmCluster = vmOperator.out.mkVMCluster scope {
           inherit name spec;
-          # The policies for the component pods apply before the VMCluster and
-          # are deleted after it.
-          requires = builtins.filter (p: p != null) (builtins.attrValues self.operandPolicies);
         };
 
         # The operator creates the pods, so no workload policy is derived

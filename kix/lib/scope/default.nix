@@ -62,7 +62,6 @@ rec {
       dnsPeers ? (import ../core/dns-peers.nix { inherit lib; }).defaultDnsPeers,
       peekedPackageMeta ? { },
       workloadInterceptors ? [ ],
-      customResourceInterceptors ? [ ],
       # Resolved availability for this instance from `core/availability.nix`.
       availability ? {
         level = "none";
@@ -144,7 +143,6 @@ rec {
             networkPolicyEnforcer
             peekedPackageMeta
             workloadInterceptors
-            customResourceInterceptors
             clusterCtx
             availability
             ;
@@ -170,7 +168,6 @@ rec {
           validators
           edgeAnalysis
           workloadInterceptors
-          customResourceInterceptors
           peekedPackageMeta
           clusterCtx
           availability

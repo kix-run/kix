@@ -312,11 +312,6 @@ in
 
       alertmanager = scope.mkCR prometheusOperator.out.crds.Alertmanager {
         inherit name spec;
-        # The policies for its pods apply before it and are deleted after it.
-        requires = builtins.filter (p: p != null) [
-          self.egress
-          self.peerIngress
-        ];
       };
 
       # The operator creates the pods, so no workload policy is derived for

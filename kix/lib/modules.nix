@@ -1213,25 +1213,6 @@ in
           derived-by annotation (`kixKeys.derivedBy`) to the hook's name.
         '';
       };
-      customResourceInterceptors = lib.mkOption {
-        type = lib.types.attrsOf lib.types.raw;
-        default = { };
-        description = ''
-          Named hooks that run inside `scope.mkResource` and
-          `scope.mkClusterResource` for each custom resource whose kind sets
-          `factBehavior.endpoint = "terminate"`. Each hook is a function
-          `ctx -> { requires ? [ ]; resources ? [ ]; }` (or `{ priority ? 1000; fn; }`).
-          `ctx.resource` previews the custom resource before Kix adds the
-          hooks' `requires`: read `kind`, `name`, `namespace`, `rawManifest`,
-          `factBehavior`, and `absorbedEndpointFacts` from it, and do not read
-          `out`, `outPath`, or `manifest` (which carry a temporary dependency
-          hash). Build new resources with `ctx.emit`, which sets
-          `kix.run/derived-by` to the hook's name. Kix adds `requires` to the
-          custom resource's dependencies so they apply before the custom
-          resource and are deleted after it, and adds `resources` to the
-          package instance's resources.
-        '';
-      };
       instanceProcessors = lib.mkOption {
         type = lib.types.attrsOf lib.types.raw;
         default = { };

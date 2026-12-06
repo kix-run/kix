@@ -382,12 +382,7 @@ Kix models cluster availability across four ordered levels: `"none"` < `"pod"` <
 `kix.operandPolicy` builds a network policy for pods created at runtime, such as database replicas managed by an operator or `Job` and `Pod` resources started by a package's own controller. Because those pods have no pod template in the build, the package that defines the custom resource or controller declares their allowed traffic here. You can also use `kix.operandPolicy` for a package workload when allowed ports come from instance `config`. `selector` sets `matchLabels` directly, so the target pods must share fixed `key = value` labels. Pass `operandOf` to name the resource those pods run for, or `null` when `selector` matches a workload in the build. When `operandOf` is non-null, Kix writes it to `kix.run/operand-of`, and [pod-selector validation](/docs/reference/validation-checks/#how-names-and-selectors-resolve) checks that the named resource exists in the build whenever `selector` matches no pod template in the policy's namespace. For example:
 
 ```nix
-build = { self, scope, kix, cnpg, ... }: {
-  cluster = scope.mkCR cnpg.out.crds.Cluster {
-    name = "pg";
-    spec = { instances = 2; };
-    requires = builtins.filter (p: p != null) [ self.replicasEgress ];
-  };
+build = { self, scope, kix, ... }: {
   replicasEgress = kix.operandPolicy {
     inherit scope;
     name = "pg-replicas-egress";
@@ -398,7 +393,10 @@ build = { self, scope, kix, cnpg, ... }: {
       scope.networkPolicyEnforcer.netpol.apiServerEgressRule
     ];
   };
-  root = self.cluster;
+  root = {
+    resource = self.cluster;
+    requires = builtins.filter (p: p != null) [ self.replicasEgress ];
+  };
 };
 ```
 
@@ -412,11 +410,9 @@ build = { self, scope, kix, cnpg, ... }: {
 | `ingress` | list | `[ ]` | Ingress rules from `scope.networkPolicyEnforcer.netpol` builders (such as `mkCallerIngressRule` or `mkSelfRules`). |
 | `egress` | list | `[ ]` | Egress rules from `scope.networkPolicyEnforcer.netpol` builders (such as `dnsEgressRule`, `mkServiceEgressRule`, or `translateIntentRules`). |
 
-`kix.operandPolicy` returns `null` when the cluster has no network policy enforcer or when all rules are filtered out by `networkPolicy.directions`, so filter out `null` values before adding policies to `requires`. Because Kix evaluates `ingress` and `egress` lazily only when an enforcer is present, those lists can reference `scope.networkPolicyEnforcer.netpol` directly without a null check.
+`kix.operandPolicy` returns `null` when the cluster has no network policy enforcer or when all rules are filtered out by `networkPolicy.directions`, so filter out `null` values before adding policies to `root.requires`. Because Kix evaluates `ingress` and `egress` lazily only when an enforcer is present, those lists can reference `scope.networkPolicyEnforcer.netpol` directly without a null check.
 
-Passing a resource in `operandOf` does not affect deploy or delete order. When a resource in your package creates pods at runtime, add the policy to that resource's `requires`, as the example does. `kix deploy` then applies the policy before the resource so the pods have network access as soon as they start. When you remove the package, Kix deletes the resource and waits until it is gone before deleting the policy, so the pods keep network access during shutdown. Because the resource depends on the policy, the policy cannot read the resource's `rawManifest` or `out` attributes; bind shared values in `let` instead.
-
-Kix adds this dependency automatically for policies it derives when a custom resource's kind sets `factBehavior.endpoint = "terminate"`.
+Passing a resource in `operandOf` does not add a deploy-order dependency. `kix deploy` can apply the policy before that resource so the new pods have network access as soon as they start.
 
 Legacy calls may pass `spec` (a complete `CiliumNetworkPolicy` `spec` with `endpointSelector`) instead of `selector`, `ingress`, and `egress`. Passing both `spec` and `selector`, or omitting both, fails evaluation.
 

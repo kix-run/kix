@@ -260,13 +260,7 @@ in
         if problem != null then
           scope.fail problem
         else
-          arc.out.mkAutoscalingRunnerSet scope {
-            inherit name spec;
-            # The policy for the runner pods applies before the runner set and
-            # is deleted after it, so runners keep their network while they
-            # shut down.
-            requires = lib.optional (self.runnerEgress != null) self.runnerEgress;
-          };
+          arc.out.mkAutoscalingRunnerSet scope { inherit name spec; };
 
       runnerRbac = scope.rbac.mkRoleSet scope {
         subjects = [

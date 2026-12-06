@@ -556,15 +556,7 @@ in
           cluster = scope.mkCR crds.SGCluster {
             inherit name spec;
             outputs.port = toString postgresPort;
-            # The policies for its pods apply before it and are deleted after it.
-            requires =
-              identityMetadata.requires
-              ++ builtins.filter (p: p != null) [
-                self.operandEgress
-                self.operandIngress
-                self.dbOpsEgress
-                self.backupJobEgress
-              ];
+            inherit (identityMetadata) requires;
           };
 
           podMonitor =
