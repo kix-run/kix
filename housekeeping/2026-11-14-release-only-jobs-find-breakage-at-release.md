@@ -17,9 +17,7 @@ Options:
    A `schedule` trigger added to `cli-tests.yml` itself would share the
    `cli-tests-refs/heads/main` concurrency group, so a scheduled run could
    replace a release run that is waiting to start. It needs its own group,
-   or a small workflow that starts `cli-tests.yml` by dispatch. It also
-   holds the Mac Studio runners (`kix-linux-nix`, `kix-macos-nix`) each
-   night.
+   or a small workflow that starts `cli-tests.yml` by dispatch.
 3. Keep it as it is, and run the release jobs by hand
    (`gh workflow run cli-tests.yml -f rehearse=...`) before a release.
 

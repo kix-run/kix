@@ -14,9 +14,6 @@ name: Security audit
 # A release does not depend on this workflow. The `release` job in
 # cli-tests.yml audits each binary it packages and stops on a known
 # vulnerability.
-#
-# Spindle runs the audit on a VM whose image ships Nix; see
-# .github/workflows/spindle-smoke.yml.
 
 on:
   pull_request:
@@ -70,7 +67,6 @@ jobs:
   report:
     needs: [audit]
     if: failure() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    # GitHub's image ships `gh`. The Spindle image does not.
     runs-on: ubuntu-latest
     permissions:
       issues: write

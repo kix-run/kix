@@ -68,7 +68,7 @@ jobs:
   build:
     needs: list
     if: needs.list.outputs.rebuild == 'true'
-    runs-on: kix-linux-nix
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
       PLAN: ${{ needs.list.outputs.plan }}
@@ -82,6 +82,12 @@ jobs:
           ref: ${{ fromJSON(needs.list.outputs.plan).main }}
           fetch-depth: 0
           persist-credentials: false
+
+      # No Nix cache: this job runs code that came from upstream or from an
+      # agent, and a cache it saved would be restored by other workflows.
+      - uses: ./.github/actions/setup-nix
+        with:
+          free-disk: true
 
       # Each bump becomes one commit with the bump's own changes, taken
       # against the main it was written on. The CLI snapshots are left out

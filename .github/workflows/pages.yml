@@ -84,27 +84,11 @@ concurrency:
 
 jobs:
   deploy:
-    # Spindle (runners.example.com) brokers this onto an ephemeral GCE VM
-    # running our NixOS CI image. On GitHub the label IS the machine shape:
-    # `spindle-auto` is rejected, because GitHub has no per-job claim API
-    # and a runner takes whatever queued job matches its labels. 8 vCPU for
-    # the landing page and the docs builds; 100 GB because the Nix store
-    # holds a docs build per Kix version beside the node_modules trees. See
-    # spindle-smoke.yml for the full grammar.
-    runs-on: [self-hosted, spindle-8c-16g-100d]
+    runs-on: ubuntu-latest
     env:
-      # The image ships Nix, so there is no installer step to carry this
-      # configuration into /etc/nix/nix.conf. Every `nix` call in the job
-      # reads NIX_CONFIG instead.
-      #
       # GITHUB_TOKEN lets Nix fetch this repository as a flake input. It
       # cannot read kix-run/kix-examples, which `--override-input
       # kix-examples` below replaces with a checkout.
-      #
-      # `extra-experimental-features` adds to what /etc/nix/nix.conf
-      # enables. The image enables `configurable-impure-env` there for its
-      # `impure-env` setting, and Nix refuses to start if a bare
-      # `experimental-features` list drops it.
       NIX_CONFIG: |
         extra-experimental-features = nix-command flakes pipe-operators
         accept-flake-config = true
@@ -117,6 +101,19 @@ jobs:
           # Nix's git fetcher needs the full history to resolve refs/revs
           # cleanly. Default fetch-depth=1 (shallow) breaks things.
           fetch-depth: 0
+
+      # The Nix store holds a docs build per Kix version beside the
+      # node_modules trees, which needs more than the 14 GB the runner has
+      # free.
+      - uses: ./kix/.github/actions/setup-nix
+        with:
+          key: pages-${{ hashFiles('kix/flake.lock', 'kix/docs/flake.lock') }}
+          prefix: pages-
+          free-disk: true
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
 
       # A push to a version branch (`0.11`) triggers a production deploy of
       # kix.run, while `web/`, `withdrawn.json`, the signing scripts, and
@@ -168,19 +165,6 @@ jobs:
           path: kix-examples
           fetch-depth: 0
 
-      # The Nix store is NOT cached through actions/cache here.
-      # cache-nix-action restores another machine's
-      # /nix/var/nix/db over this one's; on NixOS that database does not
-      # know about the running system's own closure, so its purge/GC pass
-      # is free to collect paths the live system is using. The image's
-      # substituters cover the same ground more safely: cache.nixos.org
-      # plus the Lithus read-through cache at nix-cache.example.com, both
-      # already configured in the image. Only this repository's own
-      # derivations rebuild each run.
-      # No actions/setup-node step: it downloads an official Node tarball
-      # dynamically linked against glibc's loader, which does not exist on
-      # NixOS, so every later `node` call would die with "No such file or
-      # directory". The image provides Node 24 and npm on PATH instead.
       - name: Build landing page
         working-directory: kix/web
         run: |
@@ -220,8 +204,8 @@ jobs:
           echo "archived=$archived" >> "$GITHUB_OUTPUT"
           # The key also covers this workflow, which decides how the docs are
           # built, and the files that prepare-release-docs.sh copies into each
-          # release. It is hashed here because `hashFiles()` starts a Node 20
-          # the Spindle image does not have.
+          # release. It is hashed here because `hashFiles()` cannot take the
+          # list that prepare-release-docs.sh prints.
           mapfile -t copied < <(docs/scripts/prepare-release-docs.sh --list)
           workflow=$(cat .github/workflows/pages.yml docs/scripts/prepare-release-docs.sh \
             docs/scripts/check-version-branch.sh "${copied[@]}" | sha256sum | cut -c1-16)
