@@ -641,13 +641,6 @@ impl CheckedPlan {
         self.migrations.count()
     }
 
-    /// Return whether the cluster's current record already names this
-    /// build. When it does not, a deploy runs even if it changes no object,
-    /// to record the build as the active deployment ([`Work::RecordOnly`]).
-    pub fn record_current(&self) -> bool {
-        self.record_current
-    }
-
     /// Return the failed Activation records whose leftovers the plan folded
     /// in. A run that finalizes supersedes them.
     pub fn consumed_failed(&self) -> &[String] {
