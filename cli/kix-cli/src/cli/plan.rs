@@ -100,14 +100,14 @@ pub struct PlanArgs {
     /// Cluster name
     pub cluster: String,
 
-    /// Plan against the build of the last deploy from this machine instead
-    /// of reading the cluster.
+    /// Plan against the cached build this machine last deployed, not the
+    /// cluster.
     ///
-    /// The plan does not see live cluster state, in-flight or failed
-    /// deployments, or previously retained orphans, and gets no server-side
-    /// dry run. `kix plan` and `kix deploy --dry-run` do not contact the
-    /// cluster. `kix deploy` connects after you confirm, plans again against
-    /// the live cluster, and stops without applying if that plan differs.
+    /// The plan sees no live state, in-flight or failed deploys, or orphans
+    /// kept by earlier deploys. It gets no server-side dry run. `kix plan`
+    /// and `kix deploy --dry-run` never contact the cluster. `kix deploy`
+    /// shows this plan, connects once you confirm, and re-plans live. It
+    /// stops without applying if plans differ.
     #[arg(long)]
     pub offline: bool,
 

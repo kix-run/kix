@@ -124,8 +124,9 @@ fn replace_out_dir(staged: tempfile::TempDir, out_dir: &Path) -> Result<()> {
     if out_dir.exists() {
         if let Some(found) = super::out_dir::first_foreign_entry(out_dir, SNAPSHOT_TOP_FILES)? {
             return Err(miette!(
-                "cannot replace '{}': it contains '{}', which a snapshot does not write. \
-                 Kix left the directory as it was. Remove it yourself, or pass another `--out`.",
+                "cannot replace '{}': it contains '{}', which is not part of a snapshot. \
+                 Kix left the directory unchanged and did not save the snapshot. \
+                 Pass `--out <DIR>` to save to another directory, or delete this directory first if you want Kix to replace it.",
                 out_dir.display(),
                 found.display()
             ));
@@ -268,8 +269,8 @@ mod tests {
         let err = replace_out_dir(staged_in(root.path()), &out)
             .unwrap_err()
             .to_string();
-        assert!(err.contains("which a snapshot does not write"), "{err}");
-        assert!(err.contains("left the directory as it was"), "{err}");
+        assert!(err.contains("which is not part of a snapshot"), "{err}");
+        assert!(err.contains("left the directory unchanged"), "{err}");
         assert!(out.join("notes.txt").exists());
         assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
     }
