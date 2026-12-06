@@ -758,27 +758,27 @@ fn not_started(c: &Closing<'_>) -> String {
     let noun = c.command.noun();
     let record_line = match (c.record, &c.previous) {
         (Some(record), Previous::Active(previous)) if record != previous => Some(format!(
-            "Deployment record {record} was not started, and {previous} remains the Active deployment record."
+            "Deployment record {record} was neither started nor marked Failed, and {previous} remains the Active deployment record."
         )),
-        (Some(_), Previous::Active(previous)) => {
-            Some(format!("{previous} remains the Active deployment record."))
-        }
+        (Some(_), Previous::Active(previous)) => Some(format!(
+            "Deployment record {previous} remains the Active deployment record."
+        )),
         (Some(record), Previous::FirstDeploy) => Some(format!(
-            "Deployment record {record} was not started, and the cluster has no Active deployment record yet."
+            "Deployment record {record} was neither started nor marked Failed, and the cluster has no Active deployment record yet."
         )),
-        (Some(record), Previous::Unknown) => {
-            Some(format!("Deployment record {record} was not started."))
-        }
-        (None, Previous::Active(previous)) => {
-            Some(format!("{previous} remains the Active deployment record."))
-        }
+        (Some(record), Previous::Unknown) => Some(format!(
+            "Deployment record {record} was neither started nor marked Failed."
+        )),
+        (None, Previous::Active(previous)) => Some(format!(
+            "Deployment record {previous} remains the Active deployment record."
+        )),
         (None, Previous::FirstDeploy) => {
             Some("The cluster has no Active deployment record yet.".to_string())
         }
         (None, Previous::Unknown) => None,
     };
     let mut out = format!(
-        "{noun} of '{cluster}' stopped before it applied anything.\n\n  Cluster state:\n    - Nothing from this run was sent to the cluster."
+        "{noun} of '{cluster}' stopped before applying the build.\n\n  Cluster state:\n    - No objects in the build were applied, changed, or deleted, though Kix may have created the Activation object (with no status) and some PackageInstanceRevision objects."
     );
     if let Some(line) = record_line {
         out.push_str(&format!("\n    - {line}"));

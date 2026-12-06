@@ -600,26 +600,27 @@ mod run_end_tests {
         assert_eq!(Ended::of(&begin_failed), Ended::NotStarted);
         let text =
             super::observer::closing(&counts, &closing(Previous::Active("prod-4be1c09a".into())));
-        assert!(!text.contains("marked Failed"), "{text}");
+        assert!(!text.contains("is marked Failed"), "{text}");
         assert!(!text.contains("Fix the failed resource"), "{text}");
         assert!(
-            text.starts_with("Deploy of 'prod' stopped before it applied anything."),
+            text.starts_with("Deploy of 'prod' stopped before applying the build."),
             "{text}"
         );
         assert!(
-            text.contains("Deployment record prod-8a1f3c20 was not started, and prod-4be1c09a remains the Active deployment record."),
+            text.contains("Deployment record prod-8a1f3c20 was neither started nor marked Failed, and prod-4be1c09a remains the Active deployment record."),
             "{text}"
         );
         let first = super::observer::closing(&counts, &closing(Previous::FirstDeploy));
         assert!(
-            first.contains("Deployment record prod-8a1f3c20 was not started, and the cluster has no Active deployment record yet."),
+            first.contains("Deployment record prod-8a1f3c20 was neither started nor marked Failed, and the cluster has no Active deployment record yet."),
             "{first}"
         );
         let reused =
             super::observer::closing(&counts, &closing(Previous::Active("prod-8a1f3c20".into())));
-        assert!(!reused.contains("was not started"), "{reused}");
+        assert!(!reused.contains("neither started"), "{reused}");
         assert!(
-            reused.contains("prod-8a1f3c20 remains the Active deployment record."),
+            reused
+                .contains("Deployment record prod-8a1f3c20 remains the Active deployment record."),
             "{reused}"
         );
     }
