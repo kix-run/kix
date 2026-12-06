@@ -1835,9 +1835,12 @@ mod tests {
             assert!(deletes.is_empty(), "{deletes:?}");
             assert_eq!(api.object("ConfigMap", "store").unwrap()["data"]["k"], "f1");
             let message = &result.failures[0].message;
-            assert!(message.contains("was not deleted"), "{message}");
             assert!(
-                message.contains("delete the old ConfigMap/store@app with `kubectl delete`"),
+                message.contains("Kix did not delete the old ConfigMap/store@app"),
+                "{message}"
+            );
+            assert!(
+                message.contains("delete it with `kubectl delete` first"),
                 "{message}"
             );
         }
