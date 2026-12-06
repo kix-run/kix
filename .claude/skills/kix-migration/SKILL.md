@@ -516,16 +516,16 @@ edge but NO netpol hole. Consequences when authoring:
   `holdsData` for a built-in group (`kix/lib/core/api-groups.json`, which includes every `*.k8s.io`
   group) is refused. `scope.mkResource` and `scope.mkCR` refuse a per-object `holdsData`. For custom
   kinds defined or rendered by a Helm chart, set `kinds.<Kind> = { holdsData; replaceOnChange; }` on
-  `scope.helm.importChart` or `kix.helmChart`, which applies to both chart-rendered resources and
-  `crds.<Kind>`.
-- **Set `replaceOnChange` for custom resource fields that cannot change in place.** On `scope.mkCRD`,
-  `scope.mkCRDRef`, `kix.mkImport` `crds`, or `kinds.<Kind>`, `replaceOnChange = [ "spec" ]` makes
-  `kix deploy` and `kix rollback` delete and recreate the custom resource when a listed field changes
-  instead of failing on an in-place update. Write each field as a dotted path, or as a list of keys
-  when a key contains a dot (such as `[ [ "metadata" "labels" "app.kubernetes.io/version" ] ]`). Kix
-  records the field hashes in `kix.run/fixed-fields`, and requires `--accept-migrations` when replacing
-  a resource whose `holdsData` is `true`. Examples: `cdi` `DataVolume` (`"spec"`) and `arc`
-  `AutoscalingRunnerSet` (version label).
+  `scope.helm.importChart` or `kix.helmChart`. Each entry applies to custom resources the chart
+  renders and to custom resources built with `scope.mkCR` from `crds.<Kind>`.
+- **Set `replaceOnChange` for custom resource fields that cannot change in place.** Pass
+  `replaceOnChange` (such as `[ "spec" ]`) on `scope.mkCRD`, `scope.mkCRDRef`, a `kix.mkImport` `crds`
+  entry, or `kinds.<Kind>`. When a listed field changes, `kix deploy` and `kix rollback` delete and
+  recreate the custom resource instead of updating it in place. Write each field path with dots, or as
+  a list of keys when a key contains a dot (such as `[ [ "metadata" "labels" "app.kubernetes.io/version" ] ]`).
+  Kix hashes the listed fields into `kix.run/fixed-fields` and requires `--accept-migrations` before
+  replacing a resource that holds data. Examples: `cdi` `DataVolume` (`"spec"`) and `arc`
+  `AutoscalingRunnerSet` (`app.kubernetes.io/version` label).
 
 ### Composition helpers (kix.*)
 

@@ -2,4 +2,4 @@
 kind = "changed"
 cli = ["kix plan", "kix deploy", "kix rollback", "kix diff"]
 +++
-In `kix plan`, `kix diff`, `kix deploy`, and `kix rollback`, the message for a replaced object now reads `<object> will be deleted and recreated because <fields> cannot change in place.` instead of `...because Kubernetes cannot change <fields> in place.`, since custom resources can also require replacement when their operator or admission webhook rejects in-place updates.
+No configuration changes are needed. If a script matches the replacement text in `kix plan`, `kix diff`, `kix deploy`, or `kix rollback`, update it for the new wording: Kix now prints `<object> will be deleted and recreated because <fields> cannot change in place.` instead of `<object> will be deleted and recreated because Kubernetes cannot change <fields> in place.` Replacement now covers custom resources whose operator or admission webhook rejects in-place updates, as well as built-in Kubernetes fields.

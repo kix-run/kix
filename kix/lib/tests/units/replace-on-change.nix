@@ -99,44 +99,69 @@ let
     if note == null then null else builtins.fromJSON note;
 
   # A chart that ships the Widget CRD and renders one Widget of its own.
-  helm = import ../../helm.nix {
-    inherit lib;
-    readRender = _: [
-      {
-        apiVersion = "apiextensions.k8s.io/v1";
-        kind = "CustomResourceDefinition";
-        metadata.name = "widgets.example.com";
-        spec = {
-          group = "example.com";
-          names = {
-            kind = "Widget";
-            plural = "widgets";
-          };
-          scope = "Namespaced";
-          versions = [
-            {
-              name = "v1";
-              served = true;
-              storage = true;
-              schema.openAPIV3Schema.type = "object";
-            }
-          ];
+  chartObjects = [
+    {
+      apiVersion = "apiextensions.k8s.io/v1";
+      kind = "CustomResourceDefinition";
+      metadata.name = "widgets.example.com";
+      spec = {
+        group = "example.com";
+        names = {
+          kind = "Widget";
+          plural = "widgets";
+        };
+        scope = "Namespaced";
+        versions = [
+          {
+            name = "v1";
+            served = true;
+            storage = true;
+            schema.openAPIV3Schema.type = "object";
+          }
+        ];
+      };
+    }
+    {
+      apiVersion = "example.com/v1";
+      kind = "Widget";
+      metadata.name = "chart-own";
+      spec.size = "1Gi";
+    }
+  ];
+
+  # The same chart, which also ships and renders a Widget of another API
+  # group.
+  twoGroupObjects = chartObjects ++ [
+    (
+      let
+        crd = builtins.head chartObjects;
+      in
+      crd
+      // {
+        metadata.name = "widgets.other.example.org";
+        spec = crd.spec // {
+          group = "other.example.org";
         };
       }
-      {
-        apiVersion = "example.com/v1";
-        kind = "Widget";
-        metadata.name = "chart-own";
-        spec.size = "1Gi";
-      }
-    ];
-  };
+    )
+    {
+      apiVersion = "other.example.org/v1";
+      kind = "Widget";
+      metadata.name = "other-group";
+    }
+  ];
 
-  chartPackage = kinds: {
+  chartPackage = chartPackageOf chartObjects;
+
+  chartPackageOf = objects: kinds: {
     meta.version = "test";
     build =
       { scope, ... }:
       let
+        helm = import ../../helm.nix {
+          inherit lib;
+          readRender = _: objects;
+        };
         resources = helm.importChart {
           chart = "/nix/store/00000000000000000000000000000000-chart";
           inherit scope kinds;
@@ -279,4 +304,44 @@ in
         Widget.holdsDataa = true;
       })
     );
+
+  # A chart with the kind Widget in two API groups takes a `kinds` entry
+  # per group, keyed `"<group>/<Kind>"`. A bare `Widget` there, a group the
+  # chart does not have, and two keys for one kind stop the build.
+  replace-on-change-chart-kinds-keyed-by-group =
+    let
+      ms = manifests (
+        build (
+          chartPackageOf twoGroupObjects {
+            "example.com/Widget".holdsData = true;
+            "other.example.org/Widget".holdsData = false;
+          }
+        )
+      );
+      mark = name: (byName name ms).metadata.annotations.${kixKeys.holdsData} or null;
+    in
+    (
+      mark "chart-own" == "true"
+      && mark "other-group" == "false"
+      && evalFails (build (chartPackageOf twoGroupObjects { Widget.holdsData = true; }))
+      && evalFails (
+        build (chartPackage {
+          "other.example.org/Widget".holdsData = true;
+        })
+      )
+      && evalFails (
+        build (chartPackage {
+          Widget.holdsData = true;
+          "example.com/Widget".holdsData = true;
+        })
+      )
+    )
+    || throw "chart kinds keyed by group: ${
+      builtins.toJSON (
+        map mark [
+          "chart-own"
+          "other-group"
+        ]
+      )
+    }";
 }

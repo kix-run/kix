@@ -604,7 +604,8 @@ rec {
       # renders, as `scope.mkCRD` says it: `kinds.<Kind> = { holdsData;
       # replaceOnChange; }`. Each answer applies to the handle
       # `crds.<Kind>` builds custom resources with and to the chart's own
-      # objects of that kind.
+      # objects of that kind. A key `"<group>/<Kind>"` names a kind that
+      # the chart has in more than one group.
       kinds ? { },
     }:
     let
@@ -807,15 +808,15 @@ rec {
       }";
       failChart = scope.fail or fail;
 
-      # The group of each kind the chart ships a CustomResourceDefinition
+      # The groups of each kind the chart ships a CustomResourceDefinition
       # for or renders an object of, by kind.
       groupsByKind =
         let
           ofCrd =
             r:
             lib.optional ((r.kind or "") == "CustomResourceDefinition" && r ? spec.names.kind) {
-              name = r.spec.names.kind;
-              value = r.spec.group or "";
+              kind = r.spec.names.kind;
+              group = r.spec.group or "";
             };
           ofObject =
             r:
@@ -823,12 +824,19 @@ rec {
               apiVersion = r.apiVersion or "";
             in
             lib.optional (lib.hasInfix "/" apiVersion) {
-              name = r.kind;
-              value = builtins.head (lib.splitString "/" apiVersion);
+              inherit (r) kind;
+              group = builtins.head (lib.splitString "/" apiVersion);
             };
         in
-        builtins.listToAttrs (builtins.concatMap ofObject patchedResources)
-        // builtins.listToAttrs (builtins.concatMap ofCrd patchedResources);
+        builtins.mapAttrs (_: entries: lib.unique (map (e: e.group) entries)) (
+          builtins.groupBy (e: e.kind) (
+            builtins.concatMap ofObject patchedResources ++ builtins.concatMap ofCrd patchedResources
+          )
+        );
+
+      # Return the key of `kindDeclarations` for the kind `kind` in the API
+      # group `group`.
+      kindKey = group: kind: "${group}/${kind}";
 
       # `kinds`, checked: each kind's declaration as the typed CRD builders
       # pass it to the custom resources they build.
@@ -839,56 +847,103 @@ rec {
             fix = "Set `kinds` to an attribute set such as `kinds.<Kind> = { holdsData = true; };`.";
           }
         else
-          builtins.mapAttrs (
-            kind: declaration:
+          let
+            entries = lib.mapAttrsToList (
+              key: declaration:
+              let
+                parts = lib.splitString "/" key;
+                qualified = builtins.length parts > 1;
+                keyLabel = if qualified then "kinds.\"${key}\"" else "kinds.${key}";
+                declaredBy = "${keyLabel} on ${chartLabel}";
+                kind = lib.last parts;
+                groups = groupsByKind.${kind} or [ ];
+                keyGroup = lib.concatStringsSep "/" (lib.init parts);
+                notInChart = failChart {
+                  message = "${declaredBy}: the chart does not define a CustomResourceDefinition for ${key} or render any custom resources of kind ${key}, so Kix stopped the build.";
+                  fix = "Remove `${keyLabel}` (built-in Kubernetes kinds do not use `kinds`), or check the spelling and capitalization of `${key}` against the chart's CustomResourceDefinitions and rendered custom resources.";
+                };
+                group =
+                  if qualified then
+                    if builtins.elem keyGroup groups then keyGroup else notInChart
+                  else if groups == [ ] then
+                    notInChart
+                  else if builtins.length groups > 1 then
+                    failChart {
+                      message = "${declaredBy}: the chart has the kind ${kind} in more than one API group (${builtins.concatStringsSep ", " groups}), so Kix cannot tell which one this entry is for and stopped the build.";
+                      fix = "Replace `kinds.${kind}` with one entry for each group, such as ${
+                        builtins.concatStringsSep " and " (map (g: "`kinds.\"${kindKey g kind}\"`") groups)
+                      }.";
+                    }
+                  else
+                    builtins.head groups;
+                unknown = builtins.attrNames (
+                  removeAttrs declaration [
+                    "holdsData"
+                    "replaceOnChange"
+                  ]
+                );
+              in
+              if !builtins.isAttrs declaration then
+                failChart {
+                  message = "${declaredBy} must be an attribute set, got ${builtins.typeOf declaration}. Kix stopped the build.";
+                  fix = "Set `${keyLabel}` to an attribute set with `holdsData` or `replaceOnChange`, such as `${keyLabel} = { holdsData = true; };`.";
+                }
+              else if unknown != [ ] then
+                failChart {
+                  message = "${declaredBy} sets ${
+                    if builtins.length unknown == 1 then "an unknown attribute" else "unknown attributes"
+                  }: ${builtins.concatStringsSep ", " unknown}. Kix stopped the build.";
+                  fix = "Check the spelling or remove ${builtins.concatStringsSep ", " unknown}. `${keyLabel}` accepts only `holdsData` and `replaceOnChange`.";
+                }
+              else
+                {
+                  inherit keyLabel;
+                  target = kindKey group kind;
+                  value = {
+                    inherit declaredBy;
+                    controllers = [ ];
+                    holdsData = k8s.validateHoldsData {
+                      fail = failChart;
+                      inherit declaredBy group kind;
+                      required = false;
+                    } (declaration.holdsData or null);
+                    replaceOnChange = k8s.validateReplaceOnChange {
+                      fail = failChart;
+                      inherit declaredBy group kind;
+                    } (declaration.replaceOnChange or null);
+                  };
+                }
+            ) kinds;
+            # Two keys for one kind, such as `Widget` and `"example.com/Widget"`,
+            # would leave one of them unused.
+            duplicates = lib.filterAttrs (_: es: builtins.length es > 1) (
+              builtins.groupBy (e: e.target) entries
+            );
+          in
+          if duplicates != { } then
             let
-              declaredBy = "kinds.${kind} on ${chartLabel}";
-              group =
-                groupsByKind.${kind} or (failChart {
-                  message = "${declaredBy}: the chart does not include a CustomResourceDefinition for ${kind} or render any ${kind} resources, so Kix stopped the build.";
-                  fix = "Remove kinds.${kind}, or check the spelling of ${kind} against the chart's CustomResourceDefinitions and rendered resources.";
-                });
-              unknown = builtins.attrNames (
-                removeAttrs declaration [
-                  "holdsData"
-                  "replaceOnChange"
-                ]
-              );
+              target = builtins.head (builtins.attrNames duplicates);
+              keys = map (e: "`${e.keyLabel}`") duplicates.${target};
             in
-            if !builtins.isAttrs declaration then
-              failChart {
-                message = "${declaredBy} must be an attribute set, got ${builtins.typeOf declaration}. Kix stopped the build.";
-                fix = "Set kinds.${kind} to an attribute set, such as `kinds.${kind} = { holdsData = true; };` or `kinds.${kind} = { holdsData = false; };`.";
-              }
-            else if unknown != [ ] then
-              failChart {
-                message = "${declaredBy} sets unknown attribute(s): ${builtins.concatStringsSep ", " unknown}. Kix stopped the build.";
-                fix = "Rename or remove the unknown attribute(s). kinds.${kind} accepts only holdsData and replaceOnChange.";
-              }
-            else
-              {
-                inherit declaredBy;
-                controllers = [ ];
-                holdsData = k8s.validateHoldsData {
-                  fail = failChart;
-                  inherit declaredBy group kind;
-                  required = false;
-                } (declaration.holdsData or null);
-                replaceOnChange = k8s.validateReplaceOnChange {
-                  fail = failChart;
-                  inherit declaredBy group kind;
-                } (declaration.replaceOnChange or null);
-              }
-          ) kinds;
+            failChart {
+              message = "${chartLabel}: ${builtins.concatStringsSep " and " keys} both describe ${target}, so Kix stopped the build.";
+              fix = "Keep one of ${builtins.concatStringsSep " and " keys}.";
+            }
+          else
+            builtins.listToAttrs (map (e: lib.nameValuePair e.target e.value) entries);
 
       # The declaration of `raw`'s kind in `kinds`, or null. Only a custom
       # kind carries one.
       declarationOf =
         raw:
         let
-          declared = kindDeclarations.${raw.kind or ""} or null;
+          apiVersion = raw.apiVersion or "";
+          group = builtins.head (lib.splitString "/" apiVersion);
         in
-        if declared != null && k8s.facts.isForeignGroup (raw.apiVersion or "") then declared else null;
+        if lib.hasInfix "/" apiVersion && k8s.facts.isForeignGroup apiVersion then
+          kindDeclarations.${kindKey group (raw.kind or "")} or null
+        else
+          null;
 
       acceptByObject =
         if builtins.isAttrs accept then
@@ -1055,7 +1110,7 @@ rec {
               null
             else
               let
-                declared = kindDeclarations.${crKind} or { };
+                declared = kindDeclarations.${kindKey group crKind} or { };
                 builders = k8s.mkCRDBuilders {
                   crdOrRef = crdRes;
                   extraRequires = chartWorkloads;

@@ -328,9 +328,9 @@ empty lists like `matchExpressions: []`, empty maps, or `clusterIP: ""` on a
 | `PriorityClass` | `value`, `preemptionPolicy` | None |
 | `StorageClass` | `provisioner`, `parameters`, `reclaimPolicy`, `volumeBindingMode` | None |
 | `PersistentVolumeClaim` | `spec.accessModes`, `spec.selector`, `spec.volumeMode`; plus `spec.storageClassName`, `spec.volumeName`, `spec.dataSource`, and `spec.dataSourceRef` when set in both the deployed manifest and the new build (Kubernetes fills these in when omitted) | Deletes the claim and its stored data |
-| `VolumeSnapshot` (`snapshot.storage.k8s.io`) | `spec.source` | Deletes the `VolumeSnapshot` (and its snapshot data when its `VolumeSnapshotClass` sets `deletionPolicy: Delete`; Kix always treats this as deleting stored data) |
-| `VolumeSnapshotContent` (`snapshot.storage.k8s.io`) | `spec.source` | Deletes the snapshot data when `spec.deletionPolicy` is `Delete` |
-| Custom resource | Fields listed in [`replaceOnChange`](/docs/reference/secrets-crds-and-rbac/#replace-an-object-when-a-field-changes-replaceonchange) | Deletes owned child objects; treated as deleting stored data when `holdsData` is `true` for the resource |
+| `VolumeSnapshot` (`snapshot.storage.k8s.io`) | `spec.source` | Deletes snapshot data when its `VolumeSnapshotClass` sets `deletionPolicy: Delete`; Kix always counts this as deleting stored data |
+| `VolumeSnapshotContent` (`snapshot.storage.k8s.io`) | `spec.source` | Deletes snapshot data when `spec.deletionPolicy` is `Delete` |
+| Custom resource | Fields listed in [`replaceOnChange`](/docs/reference/secrets-crds-and-rbac/#replace-an-object-when-a-field-changes-replaceonchange) | Deletes owned child objects; Kix counts this as deleting stored data when `holdsData` is `true` for the resource |
 
 In `kix plan` (including `--read-only` and `--offline`), live or snapshot
 `kix diff`, and the deploy preview, each replaced object gets a `↻` line naming
