@@ -21,7 +21,7 @@ By default in Kubernetes, every pod can reach every other pod across every names
 
 Each service connection in the dependency graph then opens a narrow path on both ends. The calling workload gets an outbound rule to the target Service's pod labels and ports (plus cluster DNS), and the target workload gets a matching inbound rule from that caller's pods and namespace. Because Kix compiles the whole cluster together, both policies update together whenever ports, namespaces, or pod labels change.
 
-Kix also orders every workload after the network policies that select its pods. During deployment, policies apply before new pods start. During pruning, pods finish shutting down and clearing finalizers before Kix removes their network policies and API server access. An operator's pods have no pod template in the build, so Kix orders them through the object they run for: a policy whose `kix.run/operand-of` annotation names a custom resource, such as one from `kix.operandPolicy`, applies before that custom resource and is deleted after it.
+Kix also orders every workload after the network policies that select its pods. During deployment, policies apply before new pods start. During pruning, pods finish shutting down and clearing finalizers before Kix removes their network policies and API server access. For pods that an operator or controller creates at runtime, Kix orders their network policies around the custom resource or workload they run for, applying each policy before that resource and deleting it only after the resource is gone.
 
 ## How Kix discovers connections from endpoint facts
 
