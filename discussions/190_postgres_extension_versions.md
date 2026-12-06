@@ -1,303 +1,241 @@
 # 190: Who chooses a PostgreSQL extension's version
 
-**Status:** Draft. Decision required (section 8).
+**Status:** Decided: option C (maintainer, 2026-12-06). Building.
 **Related:** `kix/contracts/stable/postgresDatabase.nix`, `139_external_inputs_and_resolutions.md` (how requests differ from resolutions), `172_package_version_upkeep.md`
-**Housekeeping it would close:** `2026-12-06-stackgres-offers-only-newest-extension-version` (in kix#536). Changes how `2026-12-06-stackgres-database-never-updates-extensions` would work without closing it.
+**Housekeeping it closes:** `2026-12-06-stackgres-offers-only-newest-extension-version`. It changes how `2026-12-06-stackgres-database-never-updates-extensions` would work without closing it.
 
 ## 1. The problem
 
 An application package requests PostgreSQL extensions from its database
-dependency through `deps.database.config.extensions`. Each entry is either an
-extension name or `{ name; version; }` with an exact version. Today, `immich`
-is the only package that pins a version (`vchord` `1.1.1`).
+dependency through `deps.database.config.extensions`. Each entry is a name
+or `{ name; version; }` with an exact version. Only `immich` pins one
+(`vchord` `1.1.1`). It cannot know the right version, because the versions
+on offer depend on the database server, and the cluster author picks the
+provider:
 
-An application package cannot know which exact version to request, because
-available extension versions depend on the PostgreSQL server and the package
-does not choose which database provider the cluster uses:
-
-- **StackGres (`stackgres-database`):** When the operator no longer offers a
+- **StackGres (`stackgres-database`):** when the operator stops offering a
   pinned version, it refuses to reconcile the whole `SGCluster`. That broke
-  `vchord` `0.5.3` without any change in Kix, and the same will happen to
-  `1.1.1` when a newer release replaces it.
-- **CloudNativePG (`cnpg-database`):** The requested version must match the
-  version built into the cluster's PostgreSQL container image. Immich supports
-  any VectorChord version from `0.3` up to (excluding) `2`, yet a cluster
-  whose image ships `0.5.3` fails because `immich` pins `1.1.1`.
-- **DB Operator (`db-operator-database`):** DB Operator cannot request a
-  specific extension version, so `db-operator-database` rejects any pinned
-  version at build time and `immich` cannot use it.
+  `vchord` `0.5.3` with no change in Kix, and `1.1.1` breaks at the next
+  VectorChord release.
+- **CloudNativePG (`cnpg-database`):** the version must be the one built into
+  the cluster's image. Immich accepts VectorChord `>=0.3 <2`, yet an image
+  that ships `0.5.3` fails because `immich` pins `1.1.1`.
+- **DB Operator (`db-operator-database`):** cannot ask for a version, so it
+  refuses every pin, and `immich` cannot use it.
 
-The application package knows the version range the application supports, while
-the database server determines which version is installed. Pinning an exact
-version in the application package forces it to guess what the server provides.
+The application knows the range it supports. The server decides what is
+installed.
 
 ## 2. What each provider can do
 
-| Provider | Extension source | Who can choose the version | What determines the version |
-|---|---|---|---|
-| `stackgres-database` on `stackgres-cluster` (operator 1.19.7) | Downloaded by the operator from `extensions.stackgres.io` | The API accepts `spec.postgres.extensions[].version`, but in testing a new cluster accepted only the newest version | Repository contents when the operator resolves the request |
-| `cnpg-database` on `cnpg-cluster` | PostgreSQL container image (`Database.spec.extensions[].version` selects among versions in the image, usually one) | Cluster author, by choosing the image | Container image digest in the cluster definition |
-| `db-operator-database` | Installed on the PostgreSQL server | Nobody (`CREATE EXTENSION` runs without a version) | Registered PostgreSQL server |
-| `kix.mkImport` | Installed on the external server | Nobody in Kix | External server administrator |
+| Provider | Extension source | Who decides the version |
+|---|---|---|
+| `stackgres-database` on `stackgres-cluster` (operator 1.19.7) | The operator downloads it from `extensions.stackgres.io` | The operator, from the repository's contents on the day it resolves the request |
+| `cnpg-database` on `cnpg-cluster` (operator 1.30) | The operand image, or an extension image (section 6) | The cluster author, by choosing the image |
+| `db-operator-database` | Installed on the server | Nobody (`CREATE EXTENSION` runs without a version) |
+| `kix.mkImport` | Installed on the external server | The server's administrator |
 
-None of the four providers lets an application package install an arbitrary
-extension version on demand. Only the database server, its container image, or
-its extension repository determines which versions exist.
+No provider installs an arbitrary version on demand.
 
-### StackGres in detail
-
-The behavior below comes from the upstream StackGres source at tag `1.19.5`
-(the newest tag on the GitHub mirror) and `extensions.stackgres.io`'s
-`index.json` on 2026-12-06:
-
-- `version` is optional. Its CRD description states: "If not specified latest
-  version will be used". It also accepts a channel name such as `stable`, but
-  channel entries in the index are stale (`vector` maps `stable` to `0.4.4`)
-  and `vchord` has none. StackGres does not support version ranges.
-- The operator writes the resolved version onto the `SGCluster`
-  (`spec.toInstallPostgresExtensions`) and re-resolves it on later reconciles
-  from an index cached for seven days.
-- Each extension version in `index.json` targets one PostgreSQL image build
-  (`vchord` `0.5.3` for build `6.45`, and `1.1.1` for build `6.51`). Although
-  the lookup code compares only the first part of the build number, a live test
-  rejected `0.5.3` ("available 1.1.1"). Because the exact rejection rule is
-  unknown, Kix must not rely on predicting which older versions StackGres will
-  accept.
-- When the operator cannot find a requested version, it refuses to reconcile
-  the entire `SGCluster`, affecting every database on that cluster.
-- Extension updates that replace a shared library are installed only when the
-  PostgreSQL pod restarts (kix#536). Because `kix deploy` never restarts a
-  database pod, a running cluster loads newer extension files only when the
-  user restarts it.
-
-This has two consequences for Kix. First, Kix cannot know at build time which
-version StackGres will install, because the operator resolves it from an online
-repository at deploy time. Second, pinning an exact version does not make a
-StackGres cluster reproducible: once the operator stops offering that version,
-a new cluster fails to start, and nobody has tested what an existing cluster
-does.
+**StackGres** (upstream source at `1.19.5`, and `index.json` on 2026-12-06):
+`version` is optional and defaults to the newest. Channel names exist but are
+stale, and there are no ranges. The operator writes the resolved version to
+`spec.toInstallPostgresExtensions` and resolves it again from an index it
+caches for seven days. Each version in the index targets one image build,
+and a live test refused `0.5.3` ("available 1.1.1"), so Kix cannot predict
+which older versions the operator accepts. A missing version stops the whole
+`SGCluster`. An update that replaces a shared library is installed only when
+the pod restarts (`2026-12-06-stackgres-database-never-updates-extensions`).
+So Kix cannot know the StackGres version at build time, and a pin does not
+make a StackGres cluster reproducible.
 
 ## 3. Options
 
-### A. Keep exact versions and check availability
+- **A. Keep exact versions and check availability.** A build-time check needs
+  a copy of the StackGres index, stale within days, and the rejection rule is
+  unknown. The pin still needs a bump after every release and still rejects
+  compatible CloudNativePG images.
+- **B. Request by name only.** Fixes all three failures, but Immich's range
+  stays in a comment that Kix never checks.
+- **C. The application declares a range, and the server chooses the
+  version.** Option B, plus a check of the range wherever a version is known.
+- **D. Host an extension mirror, or lock resolved versions in the project.**
+  Far more machinery. Option C does not block either later. A user who needs
+  a fixed StackGres version today sets `extensions.repositoryUrls` on
+  `stackgres-operator` and `version` on the `stackgres-cluster` instance.
 
-Application packages keep `version = "1.1.1"`, and each database provider
-checks whether it can serve that version.
-
-- Checking StackGres at build time would require copying the repository index
-  into Kix. Because the index changes with every upstream extension release,
-  that copy would go stale within days, and the rule StackGres uses to reject
-  older versions is unknown.
-- Checking at deploy time adds nothing, because the operator already rejects
-  unavailable versions.
-- Kix would still have to update the pin after new VectorChord releases, and
-  `immich` would still reject CloudNativePG images that ship other compatible
-  VectorChord versions.
-
-### B. Request extensions by name only
-
-An extension request is just a name, and each provider installs the version its
-server provides. The application checks its own supported range at startup, as
-Immich already does.
-
-- Removes code and fixes the StackGres, CloudNativePG, and DB Operator failures
-  in section 1.
-- Lets `immich` work on all four providers.
-- Leaves Immich's supported version range in a code comment that Kix never
-  checks. Applications that do not check extension versions at startup fail at
-  runtime on their own.
-- When VectorChord `2` is published, a new StackGres cluster will install it
-  and the Immich pod will fail at startup with Immich's error message rather
-  than a diagnostic from Kix.
-
-### C. Application packages declare a version range, and the server chooses the version
-
-An extension request is a name with an optional compatible version range. Each
-provider installs the version its server provides. Kix checks the version
-against the range wherever it can: at build time when the cluster definition
-states a version, and at deploy time in the `stackgres-database` bootstrap Job
-on StackGres.
-
-- Keeps every benefit of option B while turning the supported version range
-  into data that Kix checks.
-- Adds about 60 lines of code over option B (section 5).
-- On StackGres, Kix runs the check at deploy time, because StackGres resolves
-  extension versions from an online repository (section 2).
-
-### D. Host a Kix extension repository or lock resolved versions in the project
-
-StackGres can read a custom repository URL (`extensions.repositoryUrls` under
-`sgConfig` on `stackgres-operator`). Running a mirror with fixed contents would
-keep exact versions available and make StackGres reproducible. Recording the
-operator's resolved version in a project lock file (see
-`139_external_inputs_and_resolutions.md`) would address reproducibility from
-the project side.
-
-Both approaches require far more machinery than this problem warrants: either
-operating an extension mirror or introducing deploy-written lock files. Option C
-needs neither and does not block adding either later. Users who need a fixed
-extension version on StackGres today can configure `extensions.repositoryUrls`
-and set `version` on the `stackgres-cluster` instance.
-
-## 4. Recommendation: C
-
-**Rule:** an application package declares the version range it accepts, and the
-database server determines the installed version.
+## 4. Decision: C
 
 | Fact | Owner | Where it lives |
 |---|---|---|
-| Version range the application accepts | Application package | `deps.database.config.extensions` |
-| Version installed on the server | Database provider and cluster author | Image digest (CloudNativePG), optional `version` on the provider instance, or operator resolution (StackGres) |
-| Compatibility check | Contract helper and StackGres bootstrap Job | Build time when `version` is stated; `stackgres-database` bootstrap Job at deploy time |
+| The range the application accepts | Application package | `deps.database.config.extensions` |
+| The version installed on the server | Cluster author, or the StackGres operator | `cnpg-database`'s `extensionVersions`, `stackgres-cluster`'s `extensions[].version`, an import's `out.extensions` |
+| What "in range" means | `postgresDatabase` contract | One file, which renders both the Nix check and the SQL check |
 
-Option B is the first step of option C and could ship on its own. Implementing
-the full range check in option C is small and replaces an unchecked comment in
-`immich` with an enforced contract.
-
-### What a request looks like
+### A request
 
 ```nix
-deps.database.config.extensions = [
+deps.database = kix.contracts.postgresDatabase.helpers.requestExtensions [
   {
     name = "vchord";
-    minVersion = "0.3";    # inclusive
-    belowVersion = "2";    # exclusive
+    minVersion = "0.3";   # inclusive
+    belowVersion = "2";   # exclusive
     source = "VECTORCHORD_VERSION_RANGE in server/src/constants.ts";
   }
   "uuid-ossp"
-  "cube"
 ];
 ```
 
-`minVersion` and `source` match the field names already used in
-`meta.k8s.supported`. `belowVersion` is an exclusive upper bound because
-upstream ranges are written that way (`<2`), and an inclusive `maxVersion`
-cannot express "any `1.x` version". Setting `version` in a request fails the
-build with an error naming `minVersion` and `belowVersion`.
+`requestExtensions` returns `{ config.extensions; assertions; }`, so the
+request and its build-time check cannot drift apart. `minVersion` and
+`source` match `meta.k8s.supported`. `belowVersion` is exclusive because
+upstream ranges are written that way (`<2`). Bounds are dot-separated
+integers, so Nix's `builtins.compareVersions` and SQL's `int[]` comparison
+order them the same way. Two requests for one name merge by intersecting
+their ranges, and an empty intersection fails the build naming both sources.
 
-A provider's `out.extensions` keeps its current shape: each item is an
-extension name, or `{ name; version; }` when the cluster definition sets
-`version`. Provider packages keep their `version` option, which maps to the
-upstream CRD field when a cluster author sets it.
+**`version` moves off the request.** A consumer's `config.extensions` merges
+into the provider instance's own `extensions` option, so the provider cannot
+tell a consumer's `version` from the cluster author's. The contract's request
+type therefore refuses `version` with an error id that names
+`minVersion`/`belowVersion`, and the author states the installed version on
+the server side:
+
+- `cnpg-database` gains `extensionVersions = { vchord = "0.5.3"; }`. It sets
+  `Database.spec.extensions[].version` and publishes `{ name; version; }` in
+  `out.extensions`.
+- `stackgres-cluster` keeps `extensions[].version`. It is a cluster setting,
+  not a `postgresDatabase` request.
+- An import lists `{ name; version; }` in its `out.extensions`.
+
+`out.extensions` keeps its shape: a name, or `{ name; version; }` when a
+version is known at build time.
 
 ### What each provider does
 
-- **`stackgres-database`** passes extension names to the `SGCluster`, including
-  `version` only when the cluster author set one on the instance. After running
-  `CREATE EXTENSION`, the bootstrap Job queries `extversion` from
-  `pg_extension`, logs the installed version of each extension, and compares
-  any bounds in SQL. If the installed version falls outside the range, the Job
-  fails and stops the deploy with an error naming the extension, the installed
-  version, the required range, and `source`.
-- **`cnpg-database`** writes extension names to the `Database` resource,
-  including `version` only when set on the instance. Otherwise, the container
-  image determines the installed version.
-- **`db-operator-database`** accepts ranged requests and writes only extension
-  names to the `Database` resource. Its own `version` option continues to
-  reject non-null values.
-- **`kix.mkImport`** instances can list `{ name; version; }` in
-  `out.extensions` to enable the build-time range check.
-- **At build time**, a shared helper on the `postgresDatabase` contract
-  replaces `immich`'s custom assertion. It fails the build when a requested
-  extension is missing from `out.extensions` or declares a `version` outside
-  the requested range.
+- **At build time**, the `assertions` from `requestExtensions` fail when a
+  requested name is missing from `out.extensions`, or when a published
+  `version` falls outside the range. This replaces `immich`'s own assertion,
+  and works for every provider that publishes a version.
+- **`stackgres-database`** forwards names only to the `SGCluster`. Its
+  bootstrap Job runs `CREATE EXTENSION`, logs `extversion` from
+  `pg_extension`, and checks each ranged request with SQL that the contract
+  renders. Out of range, the Job exits with a code that its
+  `podFailurePolicy` turns into a failed Job at once, so the deploy stops
+  with the extension, the installed version, the range, and `source`,
+  without 20 retries.
+- **`cnpg-database`** writes names, plus `version` from `extensionVersions`.
+- **`db-operator-database`** writes names. It has no `extensionVersions`.
 
 ### What a user sees
 
-- Existing `immich` deployments on StackGres keep installing the same version:
-  `version: 1.1.1` is removed from the `SGCluster` manifest, and the operator
-  continues to resolve `1.1.1` until upstream publishes a newer release.
-- `immich` on CloudNativePG works with any PostgreSQL image whose VectorChord
-  version is within `>=0.3` and `<2`.
-- `immich` builds with `db-operator-database` instead of failing at build time
-  (the PostgreSQL server must still have the required extensions installed).
-- If StackGres resolves an extension version outside the application's
-  supported range, creating the database fails during `kix deploy` at the
-  bootstrap Job with a Kix error message. Because in testing the operator
-  offered only the newest version, the error explains that the only fixes are
-  upgrading the application or configuring a custom extension repository.
+- `immich` on StackGres keeps `vchord` `1.1.1`: the `SGCluster` loses
+  `version: 1.1.1`, and the operator resolves `1.1.1` until a newer release.
+- `immich` runs on any CloudNativePG image with VectorChord `>=0.3 <2`, and
+  on `db-operator-database`.
+- When StackGres resolves a version outside the range, `kix deploy` fails at
+  the bootstrap Job with a Kix message. The fixes are upgrading the
+  application or a custom extension repository.
+- A request or `cnpg-database` instance that sets `version` fails the build
+  with the error id and the new form.
 
 ### Is the cluster artifact still verifiable?
 
-On CloudNativePG and `kix.mkImport`, yes, just as today: the image digest or
-declared `version` pins the extension version. On StackGres, the cluster
-definition pins the allowed version range, while the live cluster records the
-resolved version in `spec.toInstallPostgresExtensions` on the `SGCluster` and
-in the bootstrap Job logs. That is weaker than a build-time version pin, and it
-is all StackGres provides under every option except D. The `stackgres-cluster`
-documentation should state this in one sentence.
+On CloudNativePG and imports, yes: the image digest and the stated version
+pin it. On StackGres, the definition pins the range, and the live cluster
+records the version in `spec.toInstallPostgresExtensions` and the Job's log.
+That is all StackGres offers short of option D, and the `stackgres-cluster`
+docs say so.
 
 ### Upgrades
 
-On StackGres, restarting the PostgreSQL cluster updates the pod's extension
-files to the newest version in the repository. The planned direction in kix#536
-is for Kix to run `ALTER EXTENSION ... UPDATE`. Under option C, that statement
-needs no target version: PostgreSQL updates the extension to what the server
-now has installed, followed by the same SQL range check. With exact pins, the
-statement would have to specify the pinned version, which would fail whenever
-that pin differed from the single version the operator offers. How to trigger
-the bootstrap Job after a cluster restart remains an open question for kix#536;
-this design neither answers it nor makes it harder.
+The planned StackGres update in
+`2026-12-06-stackgres-database-never-updates-extensions` needs no target
+version: `ALTER EXTENSION ... UPDATE` moves to what the server now has, and
+the same SQL range check follows.
 
-On CloudNativePG, updating the container image brings newer extension files on
-disk. Based on the upstream `Database` reference, the operator updates the
-extension inside PostgreSQL only when `Database.spec.extensions[].version` is
-set, so a cluster author who wants that update sets `version`. Verify this
-behavior on a cluster when implementing step 3.
+On CloudNativePG the operator runs `ALTER EXTENSION ... UPDATE TO` only when
+`Database.spec.extensions[].version` is set and differs from the installed
+version (`updateDatabaseExtension` in
+`internal/management/controller/database_controller_sql.go`, release 1.30).
+With `version` unset it creates the extension and never updates it. So a
+cluster author who changes the image also changes `extensionVersions`, and
+that one edit both updates the extension and rechecks the ranges.
 
-## 5. Build plan
+## 5. Build plan (one pull request)
 
-| Step | Change | Rough size |
-|---|---|---|
-| 1 | `postgresDatabase` contract: accept a name or `{ name; minVersion?; belowVersion?; source?; }` as a request, and reject `version` on requests with an error record ID. Add a helper using `builtins.compareVersions` to check requests against `out.extensions` (names, plus version bounds when `version` is present). | 50 lines, 40 of tests |
-| 2 | `immich`: declare the `vchord` version range, call the contract helper, and remove its custom assertion and operator comment. Remove the `immich` incompatibility note from `create-databases-with-db-operator.mdx`. | 20 lines removed net |
-| 3 | `stackgres-database`, `cnpg-database`, and `db-operator-database`: accept range fields on requests and strip them before rendering upstream resources. `stackgres-cluster` needs no change. | 30 lines |
-| 4 | `stackgres-database` bootstrap Job: log `extversion` for each extension, and check ranged requests in SQL by comparing `string_to_array(extversion, '.')::int[]` element by element against the bounds. Fail the Job with a clear message if `extversion` is not dot-separated integers. | 25 lines, plus a kind deploy |
-| 5 | Update docs (`dependency-contracts.mdx`), the three package skills if their checklists mention extension versions, a change record, and `kix-examples` if any example pins an extension version. | 40 lines |
+| Step | Change |
+|---|---|
+| 1 | Contract: the request type, `requestExtensions`, range merging, the Nix check and the SQL renderer in one file, and the `version` refusal with an error id. Unit tests. |
+| 2 | `immich`: one `requestExtensions` call with the `vchord` range. Its assertion and pin comment go. |
+| 3 | `stackgres-database`, `cnpg-database`, `db-operator-database`: take the contract's request type and strip the range fields before rendering. `cnpg-database` gains `extensionVersions`. |
+| 4 | `stackgres-database` Job: log `extversion`, run the rendered SQL check, and fail fast through `podFailurePolicy`. Test on kind: an out-of-range request fails the deploy. |
+| 5 | Docs (`dependency-contracts.mdx`, the DB Operator guide, the package pages), the package-authoring and package-review skills, the housekeeping entries, and an `error` change record. |
 
-Total scope: about 200 lines in one pull request, with no changes in `cli/`.
+**Change kind:** `error`. `postgresDatabase` is stable, and a request with
+`version` now fails the build. Every `immich` on StackGres also drops
+`version: 1.1.1` from its `SGCluster`, which needs no action.
 
-Implementing steps 1 to 3 without range fields gives option B (about 60 lines
-fewer).
+## 6. CloudNativePG extension images
 
-**Change kind.** Because `postgresDatabase` is a stable contract and requests
-with `version` now fail the build, this requires an `error` change record and a
-minor release. Only `immich` (experimental) sets `version` on a request in this
-repository, though custom user packages might. Every `immich` deployment on
-StackGres also drops `version: 1.1.1` from its `SGCluster`, which the Change
-kind check will list; users do not need to take any action.
+CloudNativePG 1.27 added `Cluster.spec.postgresql.extensions` (upstream
+#7991): each extension is its own OCI image, mounted read-only as a
+Kubernetes image volume and found through PostgreSQL's
+`extension_control_path`. Since 1.29 an `ImageCatalog` can list them too.
+It needs:
 
-## 6. Out of scope
+- PostgreSQL 18 or newer. `cnpg-cluster` defaults to `18.7-standard-trixie`.
+- The `ImageVolume` feature: beta and off in Kubernetes 1.33 and 1.34, on by
+  default in 1.35, and GA in 1.36.
+- containerd 2.1 or newer, or CRI-O 1.31 or newer.
 
-- **Installing the same extension version on StackGres regardless of deploy
-  date.** Only option D provides date-independent StackGres extension versions.
-- **Deploy-time range checks on CloudNativePG or DB Operator.** Neither package
-  runs a database bootstrap Job. The build-time check covers explicitly stated
-  versions, and the application checks unpinned versions at startup.
-- **Updating extensions in existing databases.** Tracked separately in kix#536.
+CloudNativePG publishes extension images built on its `minimal` images, named
+`ghcr.io/cloudnative-pg/<extension>:<extension version>-<timestamp>-<pg>-<distro>`
+with rolling tags such as `pgvector:0.8.1-18-trixie`: pgAudit, pgvector,
+PostGIS, pgRouting, TimescaleDB (Apache 2), pg_ivm, wal2json, and pg_crash.
+There is no VectorChord image. TensorChord publishes full operand images with
+VectorChord built in (`cloudnative-vectorchord`), not an extension-only
+image. The classic model, an operand image with extensions baked in, stays
+the only one that serves `immich`.
 
-## 7. Rejected variations on option C
+**Now.** Nothing extra in the packages. A cluster author can already mount an
+extension image through `cnpg-cluster`'s `extraSpec.postgresql.extensions`,
+and states its version in `cnpg-database`'s `extensionVersions`, which gives
+the build-time range check and the in-database update.
 
-- **Single range string (`">=0.3 <2"`).** Requires a parser in Nix and another
-  in the bootstrap Job's SQL script. Separate `minVersion` and `belowVersion`
-  fields need neither.
-- **Requiring `version` on `cnpg-database` for ranged requests.** That would
-  make every CloudNativePG range checkable at build time, but the image digest
-  already pins the extension version, and requiring cluster authors to repeat
-  the version in configuration adds another value that can drift out of sync.
-  Easy to add later if an application does not check its own version range.
-- **Using the `stable` channel on StackGres.** Channel entries in the StackGres
-  index are stale, and `vchord` has no channel entry.
-- **Checking the version range in an application init container.** That would
-  duplicate a PostgreSQL check across every consumer package, whereas
-  `stackgres-database` already runs SQL once as a superuser.
+**Later** (a `ROADMAP.md` item): a first-class `extensions` option on
+`cnpg-cluster`, `{ name; image; version; }`, that renders
+`spec.postgresql.extensions`, publishes the versions on `out`, and lets
+`cnpg-database` fill `Database.spec.extensions[].version` from it, so the
+author states each version once beside the image. Because the image tag
+names the version, a build check could also compare the two. It waits for
+two things:
 
-## 8. Decision needed
+- Kix still accepts Kubernetes 1.30, and most clusters leave `k8sVersion`
+  unset, so the build cannot tell whether image volumes work. They are GA in
+  1.36, the oldest version in Kix's support window. The option fits once
+  Kix's minimum reaches 1.35, or if `cnpg-cluster` requires `k8sVersion` for
+  it.
+- No application in this repository needs an extension that ships this way
+  yet.
 
-1. **Option B or option C?** Both fix the current failures. Option C adds about
-   60 lines of code and a deploy-time refusal on StackGres. Recommended:
-   **option C**.
+## 7. Rejected variations on C
 
-Assumed unless you prefer otherwise (and easy to reverse): field names
-`minVersion` and `belowVersion`, keeping `version` optional on `cnpg-database`,
-and shipping in one pull request.
+- **One range string (`">=0.3 <2"`).** It needs a parser in Nix and in SQL.
+- **`version` on requests, refused only when a consumer sets it.** The module
+  system merges both sources into one option, so the provider would have to
+  read definition file names to tell them apart.
+- **Requiring `extensionVersions` on `cnpg-database` for ranged requests.**
+  The image digest already pins the version, and Immich checks its own
+  range at startup.
+- **The `stable` channel on StackGres.** Stale, and `vchord` has none.
+- **A range check in an application init container.** It would repeat the
+  same SQL in every consumer, where `stackgres-database` already runs SQL as
+  the superuser.
+
+## 8. Out of scope
+
+- The same StackGres version on every deploy date (option D only).
+- Deploy-time checks on CloudNativePG and DB Operator, which run no Job.
+- Updating extensions in existing StackGres databases
+  (`2026-12-06-stackgres-database-never-updates-extensions`).
