@@ -16,7 +16,7 @@ This page is hand-maintained. Check `cli/kix-cli/src/cli.rs` and
 ## Synopsis
 
 ```text
-kix deploy <CLUSTER> [-y] [--dry-run] [--plan <FILE>] [--prune | --skip-orphan-check]
+kix deploy <CLUSTER> [-y] [--dry-run] [--plan <FILE>] [--prune | --prune-first | --skip-orphan-check]
            [--timeout <DURATION>] [--on-error stop|continue]
            [--reconcile] [--force-conflicts] [--accept-migrations]
            [--only <NAMESPACE/INSTANCE>]... [--offline] [--operator | --operator-removed]
@@ -31,6 +31,7 @@ kix deploy <CLUSTER> [-y] [--dry-run] [--plan <FILE>] [--prune | --skip-orphan-c
 | `--dry-run` | Run [`kix plan`](/docs/reference/cli/plan/) with the same planning flags and stop. Nothing changes. The exit status and `-o` handling are `kix plan`'s, and `--yes`, `--timeout`, `--on-error`, `--log-format`, and `--group-by` have no effect. |
 | `--plan <FILE>` | Deploy only if the plan made now still matches a reviewed one. See [Deploy a reviewed plan](#deploy-a-reviewed-plan). With `--dry-run`, check the plan and exit without deploying. Not with `--offline` or `--operator`. |
 | `--prune` | Delete orphans: resources the previous activation had and this build does not, including orphans earlier deploys kept. Without it, orphans are listed and kept, and the new Activation records where they came from so a later `kix deploy --prune` or `kix gc` deletes them. |
+| `--prune-first` | Delete orphans before applying any changes (implies `--prune`). Use this on a full cluster when new workloads cannot start until removed ones free CPU, memory, or ports. Removed resources stop before new ones start, so a renamed Deployment or Service is unavailable until the new resource is ready. The plan lists the objects that will be deleted first. Cannot be combined with `--skip-orphan-check`, `--only`, or `--operator`. |
 | `--skip-orphan-check` | Do not look for orphans at all in this run, and prune nothing. The orphans stay on the cluster for `kix gc` to find. Not with `--prune`. |
 | `--timeout <DURATION>` | How long to wait without progress for each resource to become ready or for each deleted object to be removed (capped at `5m` total per object). Accepts `5m`, `300s`, or a bare number of seconds. Default `180s`. Not with `--operator`. |
 | `--on-error <MODE>` | `stop` (default) stops before applying anything when the plan shows a refused write, and halts the run at the first failure and cancels what has not started. `continue` applies the plan even when it shows refused writes, cancels only the dependents of a failed resource, and carries on with the rest. Either way, a run in which any resource failed exits `1`. |

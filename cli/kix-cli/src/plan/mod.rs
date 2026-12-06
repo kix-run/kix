@@ -680,6 +680,14 @@ pub fn orphans_fate(flags: &PlanFlags, connected: bool, cluster: &str) -> String
         }
         // A plan that has not read the cluster cannot yet tell which orphans
         // another Kix cluster deploys.
+        PrunePolicy::Delete if flags.prune_first && !connected => {
+            "to be deleted before the apply (`--prune-first`) except any still deployed by \
+            another Kix cluster (checked once connected)"
+                .to_string()
+        }
+        PrunePolicy::Delete if flags.prune_first => {
+            "to be deleted before the apply (`--prune-first`)".to_string()
+        }
         PrunePolicy::Delete if !connected => "to be deleted after the apply (`--prune`) except \
             any still deployed by another Kix cluster (checked once connected)"
             .to_string(),
@@ -1017,6 +1025,32 @@ mod render_tests {
     use kix::plan::fixtures::*;
     use kix::plan::{ManifestIndex, diff_graphs};
     use serde_json::{Value, json};
+
+    /// Under `--prune-first` the package diff says the orphans go before
+    /// the apply, so it agrees with the run.
+    #[test]
+    fn prune_first_orphans_go_before_the_apply() {
+        let flags = |prune_first| PlanFlags {
+            prune: PrunePolicy::Delete,
+            reconcile: false,
+            force_conflicts: false,
+            accept_migrations: false,
+            operator_removed: false,
+            prune_first,
+            only: Vec::new(),
+        };
+        assert_eq!(
+            orphans_fate(&flags(true), true, "c"),
+            "to be deleted before the apply (`--prune-first`)"
+        );
+        assert!(
+            orphans_fate(&flags(true), false, "c").starts_with("to be deleted before the apply")
+        );
+        assert_eq!(
+            orphans_fate(&flags(false), true, "c"),
+            "to be deleted after the apply (`--prune`)"
+        );
+    }
 
     /// Serialize the `packages` section of the plan document for `diff`.
     fn packages_json(diff: &PackageDiff, detail: Detail) -> Value {

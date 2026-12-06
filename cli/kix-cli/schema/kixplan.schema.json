@@ -1656,6 +1656,10 @@
           "$ref": "#/$defs/PrunePolicy",
           "description": "What the deploy does with orphans: `delete` with `--prune`, `skip`\nwith `--skip-orphan-check`, and `warn_only` otherwise."
         },
+        "prune_first": {
+          "description": "`--prune-first`: the deploy deletes the orphans before it applies\nanything, instead of after every apply. Only with `prune: delete`.\nLeft out when not set.",
+          "type": "boolean"
+        },
         "reconcile": {
           "type": "boolean"
         }

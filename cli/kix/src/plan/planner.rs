@@ -382,10 +382,12 @@ impl CheckedPlan {
 
     /// Return how a run of the plan ends once every node has a verdict.
     fn ending(&self) -> Ending {
-        if self.flags.only.is_empty() {
-            Ending::Finalize(self.flags.prune)
-        } else {
+        if !self.flags.only.is_empty() {
             Ending::Partial
+        } else if self.flags.prune_first {
+            Ending::PruneFirst
+        } else {
+            Ending::Finalize(self.flags.prune)
         }
     }
 
@@ -2731,6 +2733,7 @@ mod tests {
             force_conflicts: false,
             accept_migrations: false,
             operator_removed: false,
+            prune_first: false,
             only: Vec::new(),
         };
         Planner::new(flags, &report)
@@ -2789,6 +2792,7 @@ mod tests {
             force_conflicts: false,
             accept_migrations: false,
             operator_removed: false,
+            prune_first: false,
             only: Vec::new(),
         };
         let new_manifests = manifests_of(build.graph());

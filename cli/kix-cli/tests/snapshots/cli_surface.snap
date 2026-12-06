@@ -38,6 +38,7 @@ kix plan --offline
 kix plan --reconcile
 kix plan --prune
 kix plan --skip-orphan-check
+kix plan --prune-first
 kix plan --force-conflicts
 kix plan --accept-migrations
 kix plan --operator-removed
@@ -70,6 +71,7 @@ kix deploy --offline
 kix deploy --reconcile
 kix deploy --prune
 kix deploy --skip-orphan-check
+kix deploy --prune-first
 kix deploy --force-conflicts
 kix deploy --accept-migrations
 kix deploy --operator-removed

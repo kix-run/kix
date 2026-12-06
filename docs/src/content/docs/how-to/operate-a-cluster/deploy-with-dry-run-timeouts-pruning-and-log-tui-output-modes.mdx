@@ -146,6 +146,14 @@ per delete). See
 [When a delete does not finish](/docs/how-to/operate-a-cluster/garbage-collect-stale-resources/#when-a-delete-does-not-finish)
 to resolve a stuck delete.
 
+On a full cluster, new workloads may be unable to start until removed ones free CPU, memory, or ports, causing `kix deploy --prune` to time out waiting for them to become ready. Use `--prune-first` (which implies `--prune`) to delete removed resources before applying any changes:
+
+```bash
+kix deploy how-to-application --prune-first
+```
+
+The plan lists the objects that will be deleted first. Removed resources stop before new ones start, so a renamed Deployment or Service is unavailable until the new resource is ready, and deleted objects stay deleted if a later apply fails. With `--prune` alone, old workloads keep serving until their replacements are ready.
+
 Use `--skip-orphan-check` to skip looking for orphans at all. The deploy
 deletes nothing and does not list orphans, and they stay on the cluster for
 [`kix gc`](/docs/how-to/operate-a-cluster/garbage-collect-stale-resources/)
