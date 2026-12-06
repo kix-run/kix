@@ -562,22 +562,22 @@ fn render_kept_declared(kept: &[ResourceId], from: KeptFrom) -> String {
     let _ = writeln!(out);
     let count = kept.len();
     let what = match from {
-        KeptFrom::LeftTheBuild => format!("{count} left the build, kept by their package"),
-        KeptFrom::FullScan if count == 1 => "1 object, kept by its package".to_string(),
-        KeptFrom::FullScan => format!("{count} objects, kept by their package"),
+        KeptFrom::LeftTheBuild => format!("{count} left the build, kept by a package"),
+        KeptFrom::FullScan if count == 1 => "1 object, kept by a package".to_string(),
+        KeptFrom::FullScan => format!("{count} objects, kept by a package"),
     };
     let _ = writeln!(out, "{} ({what}):", output::bold("Kept on the cluster"));
     for rid in kept {
         let _ = writeln!(out, "    {} {}", output::yellow("!"), rid);
     }
-    let _ = writeln!(
-        out,
-        "  {}",
-        output::dim(
-            "Their package sets `whenRemoved = \"keep\"` on them, so no prune or `kix gc` \
-             deletes them. Delete them with `kubectl` when they are no longer needed."
-        ),
-    );
+    let note = if count == 1 {
+        "Its package sets `whenRemoved = \"keep\"` on it, so no prune or `kix gc` deletes \
+         it. Delete it with `kubectl` when it is no longer needed."
+    } else {
+        "Their packages set `whenRemoved = \"keep\"` on them, so no prune or `kix gc` \
+         deletes them. Delete them with `kubectl` when they are no longer needed."
+    };
+    let _ = writeln!(out, "  {}", output::dim(note));
     out
 }
 
