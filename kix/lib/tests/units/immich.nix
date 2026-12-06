@@ -430,6 +430,13 @@ in
           name = "vchord";
           version = "0.2.9";
         } != [ ]
+      &&
+        builtins.any
+          (lib.hasInfix "extension vchord is at version 0.5.0-rc1, which Kix cannot compare with the range at least 0.3 and below 2")
+          (withVchord {
+            name = "vchord";
+            version = "0.5.0-rc1";
+          })
       && databaseMessages { } == [ ]
       && withVchord "vchord" == [ ]
       &&

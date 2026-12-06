@@ -198,7 +198,7 @@ in
     };
 
     extensionVersions = lib.mkOption {
-      type = lib.types.attrsOf lib.types.nonEmptyStr;
+      type = lib.types.attrsOf postgresDatabase.helpers.versionType;
       default = { };
       example = {
         vchord = "0.5.3";

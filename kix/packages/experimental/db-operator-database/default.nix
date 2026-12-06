@@ -107,8 +107,8 @@
 # exclude never becomes ready, and the deploy waits until it times out.
 #
 # DB Operator creates an extension at the server's default version, so Kix
-# cannot check a requested version range. Kix does not see the Secret's content, so a changed password does not
-# restart the consumer's pods.
+# cannot check a requested version range. Kix does not see the Secret's
+# content, so a changed password does not restart the consumer's pods.
 
 {
   scope,

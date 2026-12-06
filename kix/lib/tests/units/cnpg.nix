@@ -892,6 +892,15 @@ in
           }
         ];
       })
+      # extensionVersions takes only dot-separated numbers.
+      && evalFails (clusterWith {
+        extensions = [ "vector" ];
+        extensionVersions.vector = "0.8.0-rc1";
+      })
+      && !evalFails (clusterWith {
+        extensions = [ "vector" ];
+        extensionVersions.vector = "0.8.0";
+      })
     )
     || throw "cnpg-database extensions merge: ${
       builtins.toJSON {

@@ -68,6 +68,7 @@ in
       && has "WHERE extname = 'vchord';"
       && has "string_to_array(v, '.')::int[] >= '{0,3}'::int[] AND string_to_array(v, '.')::int[] < '{2}'::int[]"
       && has "(Immich''s 100%% range)"
+      && has "'extension vchord is at version %, which Kix cannot compare with the range at least 0.3 and below 2 (Immich''s 100%% range).'"
       && builtins.length (lib.splitString "RAISE EXCEPTION" sql) == 3
     )
     || throw "postgres extension SQL check: ${sql}";

@@ -25,8 +25,10 @@ let
   # Accept either a plain extension name or `{ name; version; }`.
   isExtension = e: isString e || (builtins.isAttrs e && isString (e.name or null));
 
-  # Bounds are dot-separated integers, so Nix's `builtins.compareVersions`
-  # and SQL's comparison of `int[]` values order them the same way.
+  # Bounds and the versions they are compared with are dot-separated
+  # integers, so Nix's `builtins.compareVersions` and SQL's comparison of
+  # `int[]` values order them the same way. Both checks refuse a version of
+  # any other form with the text of `incomparable`.
   versionPattern = "[0-9]+(\\.[0-9]+)*";
   isVersion = v: isString v && builtins.match versionPattern v != null;
 
@@ -86,6 +88,13 @@ let
     + lib.optionalString (r ? source) " (${r.source})";
 
   ranged = r: r ? minVersion || r ? belowVersion;
+
+  # Return the text that refuses a version of request `r` that is not
+  # dot-separated integers, as the parts before and after the version.
+  incomparable = r: {
+    before = "extension ${r.name} is at version ";
+    after = ", which Kix cannot compare with the range ${rangeText r}.";
+  };
 
   # Return whether version `v` satisfies request `r`.
   inRange =
@@ -185,24 +194,31 @@ let
       map (e: lib.nameValuePair (nameOf e) (if isString e then null else e.version or null)) published
     );
 
-  # Return an error record for each request in `requests` (from `analyse`)
-  # whose version `published` states outside its range.
+  # Return an error record for each ranged request in `requests` (from
+  # `analyse`) whose version `published` states outside its range, or in a
+  # form the range cannot be compared with.
   outsideProblems =
     requests: published:
     let
       versions = publishedVersions published;
+      stated = builtins.filter (r: (versions.${r.name} or null) != null && ranged r) requests;
     in
-    map
-      (r: {
+    map (
+      r:
+      let
+        text = incomparable r;
+      in
+      {
         option = "extensions";
-        message = "the database provides extension ${r.name} at version ${versions.${r.name}}, and the request accepts ${rangeText r}.";
-        fix = "Install a version in that range and state it where the database's version is set: extensionVersions on a cnpg-database instance, or out.extensions on a kix.mkImport. Otherwise use a version of the requesting package that accepts ${versions.${r.name}}.";
-      })
-      (
-        builtins.filter (
-          r: (versions.${r.name} or null) != null && ranged r && !inRange r versions.${r.name}
-        ) requests
-      );
+        message = text.before + versions.${r.name} + text.after;
+        fix = "State the version as dot-separated numbers, such as \"1.1.1\".";
+      }
+    ) (builtins.filter (r: !isVersion versions.${r.name}) stated)
+    ++ map (r: {
+      option = "extensions";
+      message = "the database provides extension ${r.name} at version ${versions.${r.name}}, and the request accepts ${rangeText r}.";
+      fix = "Install a version in that range and state it where the database's version is set: extensionVersions on a cnpg-database instance, or out.extensions on a kix.mkImport. Otherwise use a version of the requesting package that accepts ${versions.${r.name}}.";
+    }) (builtins.filter (r: isVersion versions.${r.name} && !inRange r versions.${r.name}) stated);
 
   # Return error records for `requests` that `published` does not serve: a
   # missing name, or a stated version out of range.
@@ -255,7 +271,7 @@ let
         ''
         + lib.optionalString (ranged r) ''
           IF v IS NULL OR v !~ '^${versionPattern}$' THEN
-            RAISE EXCEPTION ${raiseFormat "extension ${r.name} is at version " ", which Kix cannot compare with the range ${rangeText r}."}, coalesce(v, '(not installed)');
+            RAISE EXCEPTION ${raiseFormat (incomparable r).before (incomparable r).after}, coalesce(v, '(not installed)');
           END IF;
           IF NOT (${lib.concatStringsSep " AND " conditions}) THEN
             RAISE EXCEPTION ${raiseFormat "extension ${r.name} is at version " ", and the applications that use this database accept ${rangeText r}. Upgrade those applications, or install a version in range: point the StackGres operator at an extension repository that has one and set version in the stackgres-cluster instance's extensions."}, v;
@@ -312,6 +328,10 @@ let
 
     helpers = {
       inherit extensionRequest sqlCheck;
+
+      # The option type of an extension version stated on the server side,
+      # such as a cnpg-database's `extensionVersions`.
+      versionType = lib.types.strMatching versionPattern;
 
       # Return the requests in `list` merged by name, each
       # `{ name; minVersion?; belowVersion?; source?; }`. A provider renders
