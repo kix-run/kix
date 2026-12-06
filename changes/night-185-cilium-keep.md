@@ -2,4 +2,4 @@
 kind = "changed"
 packages = ["experimental/cilium"]
 +++
-No changes are needed. On RKE2, removing a `cilium` instance no longer deletes the `HelmChartConfig` `kube-system/rke2-cilium` that it writes, so helm-controller does not reinstall RKE2's Cilium with its chart defaults under running pods. `kix plan` lists the object as kept. Delete it with `kubectl` when you want RKE2's defaults back.
+No action is needed. When a `cilium` instance configures Cilium through a `HelmChartConfig` (such as `kube-system/rke2-cilium` on RKE2), removing the instance leaves that `HelmChartConfig` on the cluster: `kix deploy --prune`, the Kix operator, and `kix gc` no longer delete it. Keeping the object stops `helm-controller` from reinstalling Cilium with its chart defaults while pods are running. `kix plan` and `kix gc` list the object under `Kept on the cluster`; delete it with `kubectl` when you want to restore the chart defaults.

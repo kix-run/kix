@@ -798,7 +798,7 @@ fn orphan_entries(
 
 /// The detail of an orphan whose package keeps it when removed.
 pub(crate) const KEPT_DECLARED_DETAIL: &str =
-    "its package sets `whenRemoved = \"keep\"`; delete it with `kubectl` if it is no longer needed";
+    "deployed with `whenRemoved = \"keep\"`; delete it with `kubectl` if you no longer need it";
 
 /// Return what a deploy with prune policy `policy` does with orphan `rid`,
 /// given the dry run's `answer` for its delete. `keep` names the orphans

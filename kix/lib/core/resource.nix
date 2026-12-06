@@ -324,8 +324,8 @@ rec {
       _ownershipCheck =
         if whenRemoved != null && whenRemoved != "keep" then
           fail {
-            message = "${kind} '${name}': whenRemoved must be \"keep\" or null, got ${builtins.toJSON whenRemoved}, so Kix rejected this resource.";
-            fix = "Set whenRemoved = \"keep\"; to leave the object on the cluster when it leaves the build, or remove whenRemoved to let prune delete it.";
+            message = "${kind} '${name}' sets `whenRemoved` to ${builtins.toJSON whenRemoved}; `whenRemoved` must be `\"keep\"` or `null`. Kix rejected this resource.";
+            fix = "Set `whenRemoved = \"keep\";` to keep this resource on the cluster if it is removed from the build, or remove `whenRemoved` so `kix deploy --prune` and `kix gc` can delete it.";
           }
         else if builtins.attrNames ownership != (if ownership == { } then [ ] else [ "cede" ]) then
           fail "k8s-resource '${kind}/${name}': ownership takes only `cede`, got ${builtins.toJSON (builtins.attrNames ownership)}"

@@ -1,7 +1,7 @@
 +++
 kind = "added"
-library = ["scope.mkResource", "scope.mkCR"]
-cli = ["kix plan --read-only -o json", "kix deploy --dry-run -o json", "kix deploy", "kix gc"]
+library = ["scope.mkResource", "scope.mkClusterResource", "scope.mkCR"]
+cli = ["kix plan --read-only -o json", "kix deploy --plan FILE --dry-run -o json", "kix deploy", "kix gc"]
 state = true
 +++
-No changes are needed. `scope.mkResource` and `scope.mkCR` take `whenRemoved = "keep"`, which leaves an object on the cluster after it leaves the build. No `kix deploy --prune`, Kix operator prune, or `kix gc` deletes it. Text plans list it under `Kept on the cluster`, and the `prune` entries of the JSON plan (`kix plan --read-only -o json`, `kix deploy --plan FILE --dry-run -o json`) give it the new fate `kept_declared`. Kix records the choice as `spec.objects[].whenRemoved: keep` on the object's PackageInstanceRevision, and raises that CustomResourceDefinition's number to 3, so an earlier Kix that deploys the cluster ignores the field and may prune the object.
+No action is needed. `scope.mkResource`, `scope.mkClusterResource`, and `scope.mkCR` now accept `whenRemoved = "keep"` to leave an object on the cluster after it is removed from the build. `kix deploy --prune`, the Kix operator, and `kix gc` leave kept objects in place until you delete them with `kubectl`. Text plans and `kix gc` list them under `Kept on the cluster`, and JSON plan output (`kix plan --read-only -o json` and `kix deploy --plan FILE --dry-run -o json`) gives their `prune` entries the new fate `kept_declared`. Kix updates the `packageinstancerevisions.kix.run` CustomResourceDefinition (schema revision `3`) and records `spec.objects[].whenRemoved: keep` on the object's `PackageInstanceRevision`. Earlier versions of Kix ignore that field and may prune the object.

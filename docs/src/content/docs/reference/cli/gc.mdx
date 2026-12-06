@@ -135,7 +135,7 @@ Resources are deleted dependents first, using dependency edges from the active
 build and `spec.objects[].needs` on this cluster's revisions. Resources listed
 in no revision (such as those included via `--include unattributed` or
 `--include copies`) have no recorded dependencies and are deleted in arbitrary
-order. Namespaces, CustomResourceDefinitions, and objects whose package sets
+order. Namespaces, CustomResourceDefinitions, and objects deployed with
 [`whenRemoved = "keep"`](/docs/reference/resources-and-out/#whenremoved) are
 listed as kept and skipped. Import-marker
 `PackageInstance` objects written by earlier versions of Kix are deleted like
