@@ -27,8 +27,9 @@ pub enum Exit {
     /// an `-o` format the command does not print, a deploy, rollback, or
     /// garbage collection that did not finish cleanly, a confirmation that a
     /// non-interactive run could not give, a failed `kix check` or
-    /// `kix pin check`, an upgrade that Kix refused to start, and a
-    /// `kix status` that could not answer.
+    /// `kix pin check`, a file that fails the check of `kix inspect`, an
+    /// upgrade that Kix refused to start, and a `kix status` that could not
+    /// answer.
     Failure,
     /// `kix plan` found changes the deploy would make. Code 2.
     PlanHasChanges,

@@ -1923,7 +1923,7 @@ mod tests {
             let p = side
                 .packages
                 .values()
-                .find(|p| format!("{}/{}", p.namespace, p.instance_name) == key)
+                .find(|p| p.key() == key)
                 .unwrap_or_else(|| panic!("no package {key}"));
             let mut names: Vec<String> = p
                 .resource_paths

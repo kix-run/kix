@@ -99,8 +99,8 @@ pub struct RecordsError {
 
 fn target(name: &Option<String>) -> String {
     match name {
-        Some(name) => format!("activation '{name}'"),
-        None => "activations".to_string(),
+        Some(name) => format!("deploy record '{name}'"),
+        None => "deploy records".to_string(),
     }
 }
 

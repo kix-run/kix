@@ -1888,10 +1888,7 @@ fn select_only(
             .chain([&p.store_path])
             .filter_map(|path| graph.resources.get(path))
             .map(|node| NodeId::Resource(ResourceId::from_value(&node.manifest)));
-        members
-            .entry(format!("{}/{}", p.namespace, p.instance_name))
-            .or_default()
-            .extend(ids);
+        members.entry(p.key()).or_default().extend(ids);
     }
     let mut instances_of: HashMap<&NodeId, Vec<&str>> = HashMap::new();
     for (key, ids) in &members {

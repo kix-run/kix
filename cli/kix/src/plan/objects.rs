@@ -292,7 +292,7 @@ fn owner(graph: &StoreGraph, path: &Path) -> String {
         .and_then(|pi| graph.packages.get(pi))
         .or_else(|| graph.packages.get(path));
     match package {
-        Some(p) => format!("{}/{}", p.namespace, p.instance_name),
+        Some(p) => p.key(),
         None => CLUSTER_LEVEL_KEY.to_string(),
     }
 }

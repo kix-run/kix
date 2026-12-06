@@ -1,0 +1,325 @@
+{
+  "$defs": {
+    "BundlePackage": {
+      "properties": {
+        "key": {
+          "description": "`namespace/instance`.",
+          "type": "string"
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "version"
+      ],
+      "type": "object"
+    },
+    "BundleSummary": {
+      "description": "What a bundle holds.",
+      "properties": {
+        "cluster": {
+          "description": "The Kix cluster of the build, from its Activation record. `null` when\nthe check failed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kix_rev": {
+          "description": "The Kix that wrote the bundle.",
+          "type": "string"
+        },
+        "objects": {
+          "description": "The objects of the build. `null` when the check failed.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "packages": {
+          "description": "The package instances of the build. `null` when the check failed.",
+          "items": {
+            "$ref": "#/$defs/BundlePackage"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "receipt": {
+          "description": "Whether the bundle holds an account of the build's source.",
+          "type": "boolean"
+        },
+        "warnings": {
+          "description": "How many warnings of the Kix library the bundle holds.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cluster",
+        "kix_rev",
+        "receipt",
+        "warnings",
+        "objects",
+        "packages"
+      ],
+      "type": "object"
+    },
+    "Check": {
+      "description": "The result of reading every byte of the file and checking each file\ninside it. A plan file checks each manifest against its SHA-256. A\nbundle checks each file against its store path, and that the files make\na valid build.",
+      "properties": {
+        "error": {
+          "description": "Why the check failed. `null` when it passed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "sha256": {
+          "description": "The SHA-256 of the whole file, lowercase hex. `null` when the check\nfailed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "passed",
+        "sha256",
+        "error"
+      ],
+      "type": "object"
+    },
+    "Kind": {
+      "description": "The kind of file, from its header's `format`.",
+      "oneOf": [
+        {
+          "const": "plan",
+          "description": "A plan file (`.kixplan`), from `kix plan --out` or `kix diff --out`.",
+          "type": "string"
+        },
+        {
+          "const": "bundle",
+          "description": "A bundle (`.kixbundle`), from `kix bundle`.",
+          "type": "string"
+        }
+      ]
+    },
+    "MadeBy": {
+      "description": "How a [`Plan`] was made, which bounds what it can know.",
+      "oneOf": [
+        {
+          "const": "dry_run",
+          "description": "`kix plan`: the deploy pipeline ran as a server-side dry run, so field\nchanges are what the apiserver says each write would produce.",
+          "type": "string"
+        },
+        {
+          "const": "live_read",
+          "description": "`kix plan --read-only` against the live cluster, or `kix diff`\nagainst a snapshot: a read-only comparison with the Kix-owned view.",
+          "type": "string"
+        },
+        {
+          "const": "builds",
+          "description": "Two builds compared, with no cluster access.",
+          "type": "string"
+        }
+      ]
+    },
+    "ObjectCounts": {
+      "properties": {
+        "deletes": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "writes": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "writes",
+        "deletes"
+      ],
+      "type": "object"
+    },
+    "PlanSummary": {
+      "description": "What a plan file holds.",
+      "properties": {
+        "cluster": {
+          "description": "The Kix cluster the plan is for.",
+          "type": "string"
+        },
+        "kix_version": {
+          "description": "The version of Kix that made the plan.",
+          "type": "string"
+        },
+        "made_by": {
+          "$ref": "#/$defs/MadeBy"
+        },
+        "objects": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ObjectCounts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How many objects the planned deploy writes and deletes. `null` for a\nplan from `kix diff`, which plans no deploy."
+        },
+        "packages": {
+          "$ref": "#/$defs/Summary",
+          "description": "How many packages the plan adds, removes, changes, and leaves alone."
+        },
+        "shown": {
+          "description": "How many objects the file holds manifests of: those the plan adds,\nchanges, or removes.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cluster",
+        "made_by",
+        "kix_version",
+        "packages",
+        "objects",
+        "shown"
+      ],
+      "type": "object"
+    },
+    "Summary": {
+      "properties": {
+        "added": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "changed": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "removed": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "replaced": {
+          "default": 0,
+          "description": "How many objects the deploy replaces ([`Plan::replaces`]). The other\ncounts are of packages, and a package with a replaced object is among\n`changed`.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unchanged": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "added",
+        "removed",
+        "changed",
+        "unchanged",
+        "replaced"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "What `kix inspect FILE` prints: what the file holds, and whether every\nfile inside it passes its check.",
+  "properties": {
+    "bundle": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BundleSummary"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Present when `kind` is `bundle`."
+    },
+    "check": {
+      "$ref": "#/$defs/Check"
+    },
+    "content_bytes": {
+      "description": "The size of the files the header lists, uncompressed.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "files": {
+      "description": "How many files the header lists.",
+      "format": "uint",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "format": {
+      "description": "The header's `format`: `kixplan` or `kix-bundle`.",
+      "type": "string"
+    },
+    "kind": {
+      "$ref": "#/$defs/Kind"
+    },
+    "path": {
+      "description": "The file, as the command line names it.",
+      "type": "string"
+    },
+    "plan": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PlanSummary"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Present when `kind` is `plan`."
+    },
+    "schema_version": {
+      "description": "The date, `YYYY-MM-DD`, of this document's last change that was not\nbackward compatible.",
+      "type": "string"
+    },
+    "stored_bytes": {
+      "description": "The size of the file.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "version": {
+      "description": "The header's format version.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "kind",
+    "path",
+    "format",
+    "version",
+    "stored_bytes",
+    "files",
+    "content_bytes",
+    "check"
+  ],
+  "title": "InspectResponse",
+  "type": "object"
+}

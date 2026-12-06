@@ -71,7 +71,7 @@ impl<'a> ManifestIndex<'a> {
         graph
             .packages
             .values()
-            .find(|p| format!("{}/{}", p.namespace, p.instance_name) == key)
+            .find(|p| p.key() == key)
             .map(|p| resource_map_for_package(p, graph).into_keys().collect())
             .unwrap_or_default()
     }

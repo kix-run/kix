@@ -143,7 +143,7 @@ impl<'a> InstanceGroups<'a> {
             in_package.insert(&p.store_path);
             in_package.extend(&p.resource_paths);
             instances.insert(
-                format!("{}/{}", p.namespace, p.instance_name),
+                p.key(),
                 InstanceGroup {
                     instance: &p.store_path,
                     resources: &p.resource_paths,
@@ -483,7 +483,7 @@ mod tests {
                         })
                         .collect();
                     names.sort();
-                    (format!("{}/{}", p.namespace, p.instance_name), names)
+                    (p.key(), names)
                 })
                 .collect();
             v.sort();

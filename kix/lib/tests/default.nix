@@ -1877,6 +1877,40 @@ let
       hasName "operator:leader-election" (ofKind "Role" ms)
       || throw "a Role named with a colon should be accepted";
 
+    # A cluster-scoped resource gets the same name check, and a ClusterRole
+    # keeps the RBAC exemption.
+    t27d2-cluster-scoped-resource-name-checked =
+      let
+        clusterWith = kind: name: {
+          meta.version = "test";
+          build =
+            { self, scope, ... }:
+            {
+              r =
+                scope.mkClusterResource {
+                  apiVersion =
+                    if kind == "ClusterRole" then "rbac.authorization.k8s.io/v1" else "scheduling.k8s.io/v1";
+                  inherit kind name;
+                }
+                // lib.optionalAttrs (kind == "PriorityClass") { extra.value = 1000; };
+              root = self.r;
+            };
+        };
+        withPackage =
+          package:
+          mkCluster [
+            baseInstances
+            { instances.appns.c.package = package; }
+          ];
+      in
+      evalFails (withPackage (clusterWith "PriorityClass" "Bad_Name"))
+      && hasName "good-name" (
+        ofKind "PriorityClass" (manifests (withPackage (clusterWith "PriorityClass" "good-name")))
+      )
+      && hasName "operator:view" (
+        ofKind "ClusterRole" (manifests (withPackage (clusterWith "ClusterRole" "operator:view")))
+      );
+
     # Reject unknown scorecard levels and severities before evaluating rules.
     t27e-scorecard-valid-rule-passes =
       let

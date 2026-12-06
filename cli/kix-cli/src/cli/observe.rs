@@ -100,7 +100,20 @@ pub struct SnapshotArgs {
     /// Kix cluster whose objects to save
     pub cluster: String,
 
-    /// Directory to save the snapshot to
+    /// Directory to save the snapshot to [default: <CLUSTER>-snapshot]. Kix
+    /// replaces a directory that holds a previous snapshot, and refuses one
+    /// that holds anything else
+    // Preserve literal `<CLUSTER>` placeholder for clap `--help` output.
+    #[allow(rustdoc::invalid_html_tags)]
     #[arg(long, value_name = "DIR")]
-    pub out: String,
+    pub out: Option<String>,
+}
+
+impl SnapshotArgs {
+    /// Return the directory to save the snapshot to.
+    pub fn out(&self) -> String {
+        self.out
+            .clone()
+            .unwrap_or_else(|| format!("{}-snapshot", self.cluster))
+    }
 }

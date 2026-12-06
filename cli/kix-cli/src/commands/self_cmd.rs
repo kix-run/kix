@@ -19,7 +19,7 @@ pub fn run(command: &SelfCommand) -> miette::Result<()> {
             Ok(())
         }
         SelfCommand::Prune { keep, dry_run } => prune(*keep, *dry_run),
-        SelfCommand::Upgrade => upgrade(),
+        SelfCommand::Upgrade { dry_run } => upgrade(*dry_run),
     }
 }
 
@@ -124,7 +124,7 @@ fn prune(keep: usize, dry_run: bool) -> miette::Result<()> {
     Ok(())
 }
 
-fn upgrade() -> miette::Result<()> {
+fn upgrade(dry_run: bool) -> miette::Result<()> {
     let exe = std::env::current_exe()
         .and_then(|p| p.canonicalize())
         .map_err(|e| miette!("could not find the running Kix: {e}"))?;
@@ -146,12 +146,21 @@ fn upgrade() -> miette::Result<()> {
         println!("Kix {} is the newest release", current.version.release());
         return Ok(());
     }
-    let installed = fetch(&Requirement::Exact(latest))?;
     let link = receipt
         .link
         .clone()
         .or_else(installs::link_path)
         .ok_or_else(|| miette!("{}", installs::NO_HOME))?;
+    if dry_run {
+        println!(
+            "Would upgrade Kix {} -> {} and point {} at it",
+            current.version.release(),
+            latest.release(),
+            link.display()
+        );
+        return Ok(());
+    }
+    let installed = fetch(&Requirement::Exact(latest))?;
     point_link(&link, &installed.install)?;
     Receipt {
         installer: Receipt::SCRIPT.to_string(),

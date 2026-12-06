@@ -967,6 +967,45 @@ fn self_upgrade_installs_the_newest_release_and_moves_the_link() {
     assert!(receipt.contains("\"version\": \"9.9.1\""), "{receipt}");
 }
 
+/// `kix self upgrade --dry-run` names the release it would install and
+/// the link it would move, and changes neither.
+#[test]
+fn self_upgrade_dry_run_changes_nothing() {
+    let s = Setup::new("9.9.1");
+    let signer = Signer::new();
+    publish(&s, &signer, "9.9.1", Signed::Yes);
+    let bin = s.data.join(VERSION).join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    common::copy_executable(&real_kix(), &bin.join("kix"));
+    std::fs::write(
+        s.data.join("receipt.json"),
+        format!(r#"{{"installer": "script", "version": "{VERSION}"}}"#),
+    )
+    .unwrap();
+    let home = s.data.parent().unwrap().join("home");
+    let link = home.join(".local/bin/kix");
+    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(bin.join("kix"), &link).unwrap();
+
+    let (out, _) = stdout_of(
+        s.kix_at(&bin.join("kix"))
+            .env("HOME", &home)
+            .env("KIX_RELEASE_TEST_KEY", signer.public_hex())
+            .args(["self", "upgrade", "--dry-run"]),
+    );
+    assert_eq!(
+        out,
+        format!(
+            "Would upgrade Kix {VERSION} -> 9.9.1 and point {} at it\n",
+            link.display()
+        )
+    );
+    assert_eq!(std::fs::read_link(&link).unwrap(), bin.join("kix"));
+    assert!(!s.data.join("9.9.1").exists());
+    let receipt = std::fs::read_to_string(s.data.join("receipt.json")).unwrap();
+    assert!(receipt.contains(VERSION), "{receipt}");
+}
+
 #[test]
 fn self_upgrade_moves_the_link_the_receipt_names() {
     let s = Setup::new("9.9.1");

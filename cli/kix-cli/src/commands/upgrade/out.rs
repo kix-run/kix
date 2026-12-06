@@ -21,6 +21,24 @@ pub fn list<S: AsRef<str>>(items: &[S]) -> String {
         .join(", ")
 }
 
+/// The most package names Kix prints for one change record.
+const PACKAGES_SHOWN: usize = 5;
+
+/// Return the packages a change record names, for its heading. A long list
+/// shows the packages the project's clusters use, up to [`PACKAGES_SHOWN`],
+/// and counts the rest.
+pub fn packages(a: &Applying) -> String {
+    let all = &a.record.packages;
+    if all.len() <= PACKAGES_SHOWN {
+        return list(all);
+    }
+    let shown: Vec<&String> = a.packages_in_use.iter().take(PACKAGES_SHOWN).collect();
+    if shown.is_empty() {
+        return format!("{} packages", all.len());
+    }
+    format!("{}, and {} more", list(&shown), all.len() - shown.len())
+}
+
 /// Join `items` with commas and a final "and".
 pub fn and_list<S: AsRef<str>>(items: &[S]) -> String {
     let items: Vec<&str> = items.iter().map(|s| s.as_ref()).collect();
@@ -68,10 +86,10 @@ pub fn note(a: &Applying, indent: usize, preview: bool) -> Vec<String> {
     let head = if r.packages.is_empty() {
         format!("[{}] ({paren}):", a.reference())
     } else {
-        format!("[{}] {} ({paren}):", a.reference(), list(&r.packages))
+        format!("[{}] {} ({paren}):", a.reference(), packages(a))
     };
     let mut lines = wrap(
-        &format!("{}{head}", gutter(indent, a.names_package_in_use)),
+        &format!("{}{head}", gutter(indent, a.names_package_in_use())),
         indent + 2,
         &r.body,
     );
@@ -142,7 +160,7 @@ fn group(a: &Applying) -> Kind {
 pub fn legend(applying: &[Applying]) -> Option<String> {
     listed(applying)
         .iter()
-        .any(|a| a.names_package_in_use)
+        .any(|a| a.names_package_in_use())
         .then(|| "  * package used in this project".to_string())
 }
 
@@ -455,7 +473,7 @@ pub fn silent_item(a: &Applying) -> Vec<String> {
         format!(
             "[{}] changes runtime behavior in {}; review the release note above before deploying.",
             a.reference(),
-            list(&a.record.packages)
+            packages(a)
         )
     };
     wrap_item(&text)
@@ -472,7 +490,7 @@ pub fn data_item(a: &Applying) -> Vec<String> {
         format!(
             "[{}] moves stored data in {}. Once you are ready for the",
             a.reference(),
-            list(&a.record.packages)
+            packages(a)
         )
     };
     vec![
@@ -485,6 +503,42 @@ pub fn data_item(a: &Applying) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A record that names many packages lists the ones in use and counts
+    /// the rest. A short list is printed whole.
+    #[test]
+    fn a_long_package_list_shows_the_packages_in_use() {
+        use super::super::plan::tests::record;
+        use std::collections::BTreeSet;
+        let names: Vec<String> = (1..=66).map(|n| format!("\"pkg{n}\"")).collect();
+        let many = record(
+            "levels",
+            &format!(
+                "+++\nkind = \"error\"\nid = \"K0549\"\npackages = [{}]\n+++\nMoved.\n",
+                names.join(", ")
+            ),
+        );
+        let applying = |rec: &kix::changes::Record, in_use: &[&str]| {
+            let in_use: BTreeSet<String> = in_use.iter().map(|s| s.to_string()).collect();
+            Applying {
+                release: "0.10.0".parse().unwrap(),
+                record: rec.clone(),
+                packages_in_use: super::super::plan::packages_in_use(rec, Some(&in_use)),
+                touches_project: true,
+            }
+        };
+        assert_eq!(
+            packages(&applying(&many, &["pkg7", "pkg2"])),
+            "pkg2, pkg7, and 64 more"
+        );
+        assert_eq!(packages(&applying(&many, &[])), "66 packages");
+
+        let few = record(
+            "few",
+            "+++\nkind = \"silent\"\npackages = [\"echo\", \"redis\"]\n+++\nChanged.\n",
+        );
+        assert_eq!(packages(&applying(&few, &[])), "echo, redis");
+    }
 
     #[test]
     fn excerpt_keeps_the_last_error_and_drops_the_gutter() {

@@ -2,15 +2,13 @@
 //!
 //! A removed command or flag keeps working for at least one minor release as
 //! a refusal: Kix prints what replaces it and the id of the change record
-//! that removed it, and exits with [`Exit::Failure`]. To remove one, add it to
+//! that removed it, and exits with status 1. To remove one, add it to
 //! [`COMMANDS`] or [`FLAGS`]. `cli::command` registers each as a hidden stub,
 //! so clap still parses it, `kix <old command>` does not go looking for a
 //! plugin, and `--help` does not list it.
 
 use clap::parser::ValueSource;
 use clap::{Arg, ArgAction, ArgMatches};
-
-use crate::exit::Exit;
 
 /// Commands that a release removed.
 pub const COMMANDS: &[RemovedCommand] = &[
@@ -38,15 +36,6 @@ pub const COMMANDS: &[RemovedCommand] = &[
             old: "kix apply",
             new: "kix deploy",
             id: "K9947",
-            note: "",
-        },
-    },
-    RemovedCommand {
-        name: "inspect",
-        removed: Removed {
-            old: "kix inspect",
-            new: "kix list resources",
-            id: "K0450",
             note: "",
         },
     },
@@ -395,31 +384,45 @@ pub struct RemovedFlag {
 pub const RUNNING: &str = "{running}";
 
 impl Removed {
-    /// Return the line that tells the user what to type instead.
-    pub fn message(&self) -> String {
+    /// Return the line that says what was removed, with the change record's
+    /// id.
+    fn headline(&self) -> String {
+        format!("[{}] `{}` was removed.", self.id, self.old)
+    }
+
+    /// Return what to type instead and why, or an empty string when the
+    /// removal has no replacement and no note.
+    fn advice(&self) -> String {
         let new = self
             .new
             .replace(RUNNING, &kix::version::running().release());
-        let message = if new.is_empty() {
-            format!("[{}] `{}` was removed.", self.id, self.old)
-        } else {
-            format!(
-                "[{}] `{}` was removed. Use `{new}` instead.",
-                self.id, self.old
-            )
-        };
-        if self.note.is_empty() {
-            message
-        } else {
-            format!("{message} {}", self.note)
+        let mut advice = Vec::new();
+        if !new.is_empty() {
+            advice.push(format!("Use `{new}` instead."));
+        }
+        if !self.note.is_empty() {
+            advice.push(self.note.to_string());
+        }
+        advice.join(" ")
+    }
+
+    /// Return the refusal as one line, for tests that quote it.
+    #[cfg(test)]
+    pub fn message(&self) -> String {
+        match self.advice() {
+            advice if advice.is_empty() => self.headline(),
+            advice => format!("{} {advice}", self.headline()),
         }
     }
 
-    /// Print the refusal and return the exit for a command line Kix no
-    /// longer accepts.
-    pub fn refuse(&self) -> Exit {
-        eprintln!("{} {}", crate::output::red("error:"), self.message());
-        Exit::Failure
+    /// Return the error for a command line Kix no longer accepts. It prints
+    /// like other refusals of what the user typed, with the advice under
+    /// `help:`.
+    pub fn refusal(&self) -> miette::Report {
+        match self.advice() {
+            advice if advice.is_empty() => miette::miette!("{}", self.headline()),
+            advice => miette::miette!(help = advice, "{}", self.headline()),
+        }
     }
 }
 
@@ -641,7 +644,17 @@ mod tests {
         let message = FLAGS[0].removed.message();
         assert!(message.starts_with("[K9002] "), "{message}");
         assert!(message.contains("`kix gc --full-scan`"), "{message}");
-        assert_eq!(FLAGS[0].removed.refuse(), Exit::Failure);
+        let refusal = FLAGS[0].removed.refusal();
+        assert_eq!(
+            refusal.to_string(),
+            "[K9002] `kix gc --everything` was removed."
+        );
+        assert!(
+            refusal
+                .help()
+                .is_some_and(|h| h.to_string().contains("`kix gc --full-scan`")),
+            "{refusal:?}"
+        );
     }
 
     /// Without the stub, clap would hand `kix lint` to the plugin lookup.
@@ -747,11 +760,6 @@ mod tests {
                 &["kix", "apply", "c"][..],
                 &["kix", "deploy", "c"][..],
                 "K9947",
-            ),
-            (
-                &["kix", "inspect", "c"],
-                &["kix", "list", "resources", "c"],
-                "K0450",
             ),
             (
                 &["kix", "images", "c", "--sources"],

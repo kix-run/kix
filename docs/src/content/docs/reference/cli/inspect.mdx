@@ -1,0 +1,114 @@
+---
+title: "`inspect`"
+description: "Summarize and verify a saved plan file (.kixplan) or bundle (.kixbundle), inspect individual sections as JSON or YAML, or unpack its contents."
+---
+
+import Command from '/src/components/Command.astro';
+
+`kix inspect` summarizes and verifies a saved
+[plan file](/docs/reference/cli/plan/#plan-file) (`.kixplan`, from
+`kix plan --out` or `kix diff --out`) or a bundle (`.kixbundle`, from
+`kix bundle`). It detects the file type automatically from the header's
+`format` field (`"kixplan"` or `"kix-bundle"`), runs offline, and works outside
+a project directory without contacting a cluster.
+
+Before Kix 0.10, `kix inspect <CLUSTER>` listed a cluster's rendered resources.
+Use [`kix list resources <CLUSTER>`](/docs/reference/cli/list/#list-resources)
+for that instead (`[K0450]`).
+
+This page is hand-maintained. Check `cli/kix-cli/src/cli/inspect.rs` and
+`cli/kix-cli/src/commands/inspect.rs` when in doubt.
+
+## Synopsis
+
+```text
+kix inspect <FILE> [-o text|json|yaml] [--no-color]
+kix inspect <FILE> --plan | --graph | --receipt | --warnings | --object <ID> [-o json|yaml]
+kix inspect <FILE> --unpack <DIR> [-q]
+```
+
+| Argument or flag | Meaning |
+| --- | --- |
+| `<FILE>` | Plan file (`.kixplan`) or bundle (`.kixbundle`) to inspect. |
+| `--plan` | Plan files only. Print [the `Plan` document](/docs/reference/cli/plan/#the-plan-document) (`cli/kix-cli/schema/plan.schema.json`). |
+| `--graph` | Print the dependency graph of the build (`{ nodes, edges }`), matching [`kix graph -o json`](/docs/reference/cli/graph/) (`cli/kix-cli/schema/graph.schema.json`). For a bundle, Kix computes the graph from the bundled manifests. |
+| `--receipt` | Bundles only. Print the build provenance (`{ source, inputs, builder }`) recorded for the [deploy receipt](/docs/reference/annotations-crds-and-receipts/#deploy-receipt-schema), or `null` when the bundle records none. |
+| `--warnings` | Bundles only. Print the Kix library's [warnings](/docs/reference/cli/check/#library-warnings) recorded for the build (`[]` when there are none). |
+| `--object <ID>` | Print one object (`cli/kix-cli/schema/inspect-object.schema.json`). `<ID>` uses `Kind.group/name@namespace`, omitting `.group` for core `v1` kinds and `@namespace` for cluster-scoped objects, as in `kix graph -o json`. From a plan file, prints `{ kind: "plan", id, package, rollout, old, new }` for an added, changed, or removed object (`old` is `null` when added; `new` is `null` when removed). From a bundle, prints `{ kind: "bundle", id, package, manifest }` for any object in the build. |
+| `--unpack <DIR>` | Extract the header to `DIR/header.json` and every embedded file to `DIR/files/<name>`. Plan files name each manifest by its SHA-256 digest; bundles name each file `<hash>-<name>` (its store path without the store directory). `DIR` must not exist or must be an empty directory. |
+| `-o`, `--output` | For the default summary, `text` (default), `json`, or `yaml`. For `--plan`, `--graph`, `--receipt`, `--warnings`, and `--object`, `json` (default) or `yaml`. `--unpack` accepts `text` only. |
+| `-q`, `--quiet` | Suppress the confirmation line written by `--unpack`. |
+
+`--plan`, `--graph`, `--receipt`, `--warnings`, `--object`, and `--unpack` are
+mutually exclusive.
+
+## Checks
+
+Every mode reads and verifies the entire file before returning data:
+
+- **Size and structure limits:** Kix rejects any file over 64 MiB before
+  reading it, and enforces each format's limits on header size, frame size,
+  file count, and total uncompressed size.
+- **Plan files:** Kix verifies that every embedded manifest is valid JSON and
+  matches its SHA-256 filename.
+- **Bundles:** Kix recomputes every file's content-addressed store path from
+  its bytes, references, and name, parses every manifest and package index, and
+  validates the cluster build, matching `kix plan --bundle`.
+
+When verification fails, default summary mode (`kix inspect <FILE>`) still
+prints what the header reports (if the header itself is readable), marks the
+check as failed with the error reason, and exits `1`. With `--plan`,
+`--graph`, `--receipt`, `--warnings`, `--object`, or `--unpack`, Kix prints or
+writes nothing and exits `1`.
+
+The container header has no separate checksum of its own; only the whole-file
+SHA-256 covers both the header and the embedded files. To confirm that a plan
+file matches the exact file a reviewer approved before running
+[`kix deploy --plan`](/docs/reference/cli/deploy/#deploy-a-reviewed-plan),
+verify that `kix inspect` passes and compare the printed `SHA-256` (`check.sha256`
+in JSON) with the reviewer's digest.
+
+## Summary
+
+In text mode, the summary shows the file type, format version, cluster name,
+embedded file count, uncompressed and compressed byte sizes, and the
+verification result (including the whole-file SHA-256 when verification
+passes). Plan files also show how the plan was made, the Kix version, package
+counts, planned writes and deletes, and how many objects have saved manifests.
+Bundles also show the Kix build that wrote the bundle, whether a receipt is
+present, the warning count, the object count, and each package instance.
+
+`-o json` and `-o yaml` output the same summary under
+`cli/kix-cli/schema/inspect.schema.json`:
+
+| Key | Content |
+| --- | --- |
+| `schema_version` | Date string (`YYYY-MM-DD`, currently `"2026-12-05"`). Changes only when a change to this summary document is not backward compatible. |
+| `kind` | `"plan"` or `"bundle"`. |
+| `path` | File path as passed on the command line. |
+| `format`, `version` | Header `format` (`"kixplan"` or `"kix-bundle"`) and format version (`1` or `3`). |
+| `stored_bytes`, `files`, `content_bytes` | Compressed file size on disk, number of embedded files listed in the header, and their total uncompressed byte size. |
+| `check` | `{ passed, sha256, error }`. `sha256` is the lowercase hex SHA-256 of the whole file when `passed` is `true`, and `null` otherwise. `error` gives the failure message when `passed` is `false`, and `null` otherwise. |
+| `plan` | Present when `kind` is `"plan"`: `cluster`, `made_by` (`"dry_run"`, `"live_read"`, or `"builds"`), `kix_version`, `packages` (`{ added, removed, changed, unchanged, replaced }`), `objects` (`{ writes, deletes }`, or `null` for a plan from [`kix diff`](/docs/reference/cli/diff/)), and `shown` (number of added, changed, or removed objects with saved manifests). |
+| `bundle` | Present when `kind` is `"bundle"`: `cluster`, `kix_rev`, `receipt` (boolean), `warnings` (count), `objects` (count), and `packages` (array of `{ key, version }`, where `key` is `namespace/instance`). `cluster`, `objects`, and `packages` are `null` when `check.passed` is `false`. |
+
+## Examples
+
+<Command commands={[
+  "kix inspect plan.kixplan",
+  "kix inspect plan.kixplan --plan",
+  "kix inspect plan.kixplan --object Deployment.apps/web@shop",
+  "kix inspect shop.kixbundle -o json",
+  "kix inspect shop.kixbundle --unpack ./shop-bundle",
+]} />
+
+With `--plan`, read `.packages.summary` in the JSON output for package counts;
+with `-o json` on a bundle, read `.bundle.packages` for the bundled package
+instances and versions.
+
+## Exit status
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Verification passed (and the requested section was printed or unpacked). |
+| `1` | Verification failed, the file could not be read, `<ID>` was not found, `<DIR>` could not be unpacked into, or a flag does not apply to this file type. |
