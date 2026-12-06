@@ -4,6 +4,6 @@
     "--flannel-backend=none",
     "--disable-network-policy",
     "--disable-kube-proxy",
-    "--disable=traefik,metrics-server"
+    "--disable=traefik"
   ]
 }

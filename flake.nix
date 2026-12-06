@@ -63,6 +63,7 @@
             # cluster moved to Gateway API for scripts/kix-rollback-check.sh.
             homelab-kind = ./clusters/homelab/cluster-kind.nix;
             homelab-kind-gateway-migrate = ./clusters/homelab/cluster-kind-gateway-migrate.nix;
+            homelab-k3s = ./clusters/homelab/cluster-k3s.nix;
 
             # Library features: two consumers of one platform.
             consumers-platform = ./clusters/test-consumers/platform.nix;
