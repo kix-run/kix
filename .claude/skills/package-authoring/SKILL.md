@@ -791,6 +791,7 @@ nix build .#checks.x86_64-linux.rules-cluster-<cluster> $F $P            # 4. pr
 nix build .#checks.x86_64-linux.{clickhouse,postgres,gateway}-swap $F $P # 5. the contract's swap check (contract changes only)
 nix shell nixpkgs#uv -c uv run --frozen scripts/vendor-crds.py --check   # 6. CRDs only
 nix run .#kix -- check homelab-kind                                       # 7. smoke over the full package set
+scripts/check-clusters.sh -j 4 /tmp/checks-<pkg> <cluster>...            # 8. run kix check on every cluster that uses the package (omit <cluster>... to check all clusters). Writes one log per cluster.
 ```
 
 `<cluster>` is the key under `clusters` in `flake.nix`. When `every-package-evaluates`

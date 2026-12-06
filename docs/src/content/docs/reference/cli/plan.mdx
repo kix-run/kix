@@ -27,7 +27,7 @@ This page is hand-maintained. Check `cli/kix-cli/src/cli.rs`,
 ## Synopsis
 
 ```text
-kix plan <CLUSTER> [--prune | --skip-orphan-check] [--reconcile]
+kix plan <CLUSTER> [--prune | --prune-first | --skip-orphan-check] [--reconcile]
          [--force-conflicts] [--accept-migrations] [--offline]
          [--only <NAMESPACE/INSTANCE>]... [--operator-removed]
          [--bundle <FILE> [--deployed-bundle <FILE>]...]
@@ -43,7 +43,8 @@ kix plan <CLUSTER> --read-only [--bundle <FILE>]
 | --- | --- |
 | `<CLUSTER>` | Cluster name to build from the flake. |
 | `--prune` | Plan the prune a `kix deploy --prune` would run: each orphan's delete is sent as a dry run. Without it, orphans are listed as kept. |
-| `--skip-orphan-check` | Do not look for orphans, and plan no prune. Not with `--prune`. |
+| `--prune-first` | Preview `kix deploy --prune-first` (implies `--prune`): dry-run each orphan deletion and list the resources that will be deleted before any changes are applied. Cannot be combined with `--skip-orphan-check`, `--only`, or `--read-only`. |
+| `--skip-orphan-check` | Skip checking for orphans and plan no deletions. Cannot be combined with `--prune` or `--prune-first`. |
 | `--reconcile` | Plan a re-apply of every resource, including unchanged resources that still match what Kix last applied. |
 | `--force-conflicts` | Plan the apply with forced field ownership. Fields another manager owns show as drift the deploy reverts instead of as conflicts. |
 | `--accept-migrations` | Accept the stateful migrations the plan lists, so they do not count as a reason the deploy would stop. |
@@ -53,7 +54,7 @@ kix plan <CLUSTER> --read-only [--bundle <FILE>]
 | `--read-only` | Read the live cluster instead of sending a dry run. See [Read-only plans](#read-only-plans). |
 | `--bundle <FILE>` | Read the build from a bundle written by `kix bundle` instead of building from the flake. Not with `--offline`. |
 | `--deployed-bundle <FILE>` | With `--bundle`, a bundle of a previously deployed build to use when that build is not in Kix's local store. Matched by the Activation record's identity hash. Repeatable. Not with `--read-only`. |
-| `-o`, `--output` | `text` (default) or `markdown`. With `markdown`, progress lines go to stderr so stdout holds the Markdown alone. With `--read-only`, also `json` or `yaml` (the JSON document as YAML). Without it, `json` and `yaml` are refused: write a [plan file](#plan-file) instead. |
+| `-o`, `--output` | `text` (default) or `markdown`. With `markdown`, progress lines go to stderr so stdout holds the Markdown alone. With `--read-only`, also `json` or `yaml` (the JSON document as YAML). Without `--read-only`, Kix refuses `json` and `yaml`. To get the plan as JSON or YAML, save a [plan file](#plan-file) with `--out <FILE>` and run [`kix inspect <FILE> --plan`](/docs/reference/cli/inspect/) (add `-o yaml` for YAML). |
 | `--detail <LEVEL>` | With `--read-only`, how much `json` and `yaml` say about each change: `plain` (default), `fields`, or `manifests`. See [`kix diff`](/docs/reference/cli/diff/#json-and-yaml). |
 | `--out <FILE>` | Also write the plan to `FILE` as a [plan file](#plan-file), which [`kix deploy --plan`](/docs/reference/cli/deploy/#deploy-a-reviewed-plan) reads. The file is written beside `FILE`, read back, and only then renamed, so a file that would be refused never appears at `FILE`. The text or Markdown output is printed as well. |
 | `--flake`, `--context`, `--override-input` | See [Global flags](/docs/reference/cli/global-flags/). |
@@ -234,7 +235,7 @@ Its JSON Schema is `cli/kix-cli/schema/plan.schema.json`.
 | `objects` | Every object the deploy writes or deletes: `{ writes, deletes }`. Each write is `{ kind, group, namespace, name, package, store_hash, change, reason, replaced }`, and each delete is `{ kind, group, namespace, name }`. `replaced` is `true` when the deploy [deletes and recreates the object](/docs/reference/cli/deploy/#objects-kix-replaces) because an immutable field changed, and is omitted otherwise. `objects_digest` covers `replaced`, so a saved plan that applied an object in place no longer matches a deploy that replaces it. `reason` is omitted when the new build changed the object, and otherwise explains why Kix writes it: `{ kind: "applied_by_record", record }` (applied by an earlier `Failed` or `Partial` deployment record), `{ kind: "left_by_degraded", record }` (missed by a `Degraded` deploy), `{ kind: "applied_hash_missing" }` (no recorded applied hash), `{ kind: "reverts_drift", changed_by }` (drifted fields taken back with force, with `changed_by` listing `{ manager, fields }`), `{ kind: "held_by_other_cluster", changed_by }` (changed fields owned by another Kix cluster, applied without force), or `{ kind: "unfinished_deploy", record }` (listed by an interrupted deploy of this Kix cluster with no recorded applied hash). Dependency-only changes and import markers never produce writes. `null` from `kix diff`. |
 | `metadata_rewrites` | Number of objects whose metadata the first deploy after upgrading updates to remove legacy annotations and rename the field manager. See [The first deploy after upgrading](/docs/reference/annotations-crds-and-receipts/#the-first-deploy-after-upgrading). Omitted when zero. |
 | `deployed` | The build the plan compares against: `{ activation, identity_hash, store_path }` from the cluster's current Activation record (the cached record with `--offline`). `null` on a first deploy. |
-| `flags` | The planning flags: `{ prune, reconcile, force_conflicts, accept_migrations, only, operator_removed }`. `prune` says what the deploy does with orphans: `delete` with `--prune`, `skip` with `--skip-orphan-check`, and `warn_only` otherwise. `only` lists the sorted instance names passed to `--only`, and is omitted when `--only` is not set. `operator_removed` is `true` with `--operator-removed`, and is omitted otherwise. `null` from `kix plan --read-only` and `kix diff`. |
+| `flags` | The planning flags: `{ prune, reconcile, force_conflicts, accept_migrations, only, operator_removed, prune_first }`. `prune` says what the deploy does with orphans: `delete` with `--prune` or `--prune-first`, `skip` with `--skip-orphan-check`, and `warn_only` otherwise. `only` lists the sorted instance names passed to `--only`, and is omitted when `--only` is not set. `operator_removed` is `true` with `--operator-removed`, and is omitted otherwise. `prune_first` is `true` with `--prune-first` and omitted otherwise. `null` from `kix plan --read-only` and `kix diff`. |
 | `left_alone` | With `--only`, `{ writes, orphans }`: `writes` counts resources in the build outside this step that differ from the active deployment record (earlier `--only` runs may already have applied some of them), and `orphans` counts removed resources left untouched for a full deploy. `packages`, `objects`, and `prune` include only what this step changes. Omitted without `--only`. |
 | `earlier_deploys` | Array of `{ resource, path, deployed, live, record, partly_deployed }`: each field where the live object differs from the active build and matches the build of an unfinished deployment record (`Failed`, or `Partial` from `kix deploy --only` with `partly_deployed: true`). These fields are excluded from `drift`. Omitted when empty. |
 | `only_needed` | With `--only`, sorted names of dependency instances that the selected instances require and that this step also deploys in full. Omitted when empty. |
@@ -461,7 +462,7 @@ could not make: admission webhooks and policies, field ownership conflicts,
 and what the deploy itself refuses.
 
 It cannot be combined with `--offline`, `--reconcile`, `--prune`,
-`--skip-orphan-check`, `--force-conflicts`, `--accept-migrations`, or
+`--prune-first`, `--skip-orphan-check`, `--force-conflicts`, `--accept-migrations`, or
 `--deployed-bundle`.
 
 For each managed resource, Kix reads only the fields it applied. Kubernetes

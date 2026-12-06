@@ -1106,6 +1106,7 @@ async fn run_locked(
     let leaving = (checked.flags().prune == PrunePolicy::Delete)
         .then(|| (checked.kinds_leaving(), checked.orphans().to_vec()))
         .filter(|(kinds, _)| !kinds.is_empty());
+    let pruned_first = checked.flags().prune_first;
     let left_client = target.client().clone();
     let (result, end) = run_plan(
         checked,
@@ -1183,6 +1184,16 @@ async fn run_locked(
             println!();
             println!("{}", observer::closing(counts, &closing));
         }
+    }
+    // Every run that did not succeed ends here, a fatal error included, so
+    // the warning shows whichever way the run stopped after its prune.
+    if json_log.is_none()
+        && !end.succeeded
+        && pruned_first
+        && let Some(text) = observer::prune_first_failed(counts.pruned, cluster_name)
+    {
+        println!();
+        println!("{text}");
     }
     if json_log.is_none()
         && let Some(text) = plan::render::left_behind_after_prune(&left)
@@ -1382,6 +1393,7 @@ fn ignored_by_operator(args: &DeployArgs) -> Vec<&'static str> {
         (args.on_error == OnError::Continue, "--on-error continue"),
         (args.plan.reconcile, "--reconcile"),
         (args.plan.skip_orphan_check, "--skip-orphan-check"),
+        (args.plan.prune_first, "--prune-first"),
         (args.plan.force_conflicts, "--force-conflicts"),
         (args.log_format != LogFormat::Pretty, "--log-format"),
         (args.group_by != GroupBy::Package, "--group-by"),

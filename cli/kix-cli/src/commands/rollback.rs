@@ -678,6 +678,7 @@ fn flags(prune: bool, force_conflicts: bool, accept_migrations: bool) -> PlanFla
         force_conflicts,
         accept_migrations,
         operator_removed: false,
+        prune_first: false,
         only: Vec::new(),
     }
 }

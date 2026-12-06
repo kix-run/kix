@@ -915,6 +915,50 @@ async fn a_run_that_changes_nothing_finalizes_with_its_orphans() {
     assert!(!calls.iter().any(|c| matches!(c, Call::Abort { .. })));
 }
 
+/// Under `--prune-first` the orphans are deleted, and gone, before the
+/// first apply, and the run still finalizes with nothing left over.
+#[tokio::test(start_paused = true)]
+async fn prune_first_deletes_the_orphans_before_the_first_apply() {
+    let manifests = vec![m("Deployment", "new", &[])];
+    let orphan = m("Deployment", "old", &[]);
+    let ops = Arc::new(ScriptedOps::new());
+    let cfg = config(quiet_watchdog());
+    let rec = Arc::new(Recorder::default());
+
+    let result = tokio::time::timeout(
+        secs(3600),
+        run_scripted(
+            ops.clone(),
+            plan_of(&manifests),
+            &[ResourceId::from_value(&orphan)],
+            std::slice::from_ref(&orphan),
+            Ending::PruneFirst,
+            &cfg,
+            rec.clone(),
+        ),
+    )
+    .await
+    .expect("engine parked")
+    .unwrap();
+    assert_eq!((result.created, result.pruned), (1, 1), "{result:?}");
+
+    let calls = ops.calls();
+    let old = rid("Deployment", "old");
+    let gone = first(&calls, |c| *c == Call::WaitGone(old.clone()));
+    let applied = first(&calls, |c| matches!(c, Call::ApplyStart(_)));
+    assert!(
+        gone < applied,
+        "the orphan must be gone before any apply: {calls:?}"
+    );
+    assert!(
+        calls.contains(&Call::Finalize {
+            had_failures: false,
+            orphans_left: false,
+        }),
+        "{calls:?}"
+    );
+}
+
 /// A record that cannot be begun stops the run before any node is
 /// applied, and the run does not abort a record it never began.
 #[tokio::test(start_paused = true)]
