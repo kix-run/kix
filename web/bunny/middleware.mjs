@@ -6,6 +6,8 @@
 //
 // A prototype: no workflow deploys it yet.
 
+import process from 'node:process';
+
 const DOCS_PREFIX = '/docs/';
 
 const ANALYTICS_ORIGIN = 'https://p.kix.run';
@@ -85,12 +87,20 @@ function legacyDocsRedirectLocation(url, accept) {
 }
 
 // The analytics host cannot see the visitor's address on a request from
-// this script, so the script sends it in x-visitor-ip.
+// this script, so the script sends it in x-visitor-ip. Bunny's edge servers
+// have no fixed address for the analytics host to trust, so the script also
+// sends the VISITOR_IP_KEY secret, and the host trusts x-visitor-ip only
+// when the key matches. A visitor's own x-visitor-ip-key is never passed on.
 async function forwardAnalytics(request, url) {
   const headers = new Headers(request.headers);
   headers.delete('host');
   headers.delete('cookie');
+  headers.delete('x-visitor-ip-key');
   headers.set('x-visitor-ip', request.bunny?.clientIp || '');
+  const key = process.env.VISITOR_IP_KEY;
+  if (key) {
+    headers.set('x-visitor-ip-key', key);
+  }
   return fetch(new URL(url.pathname, ANALYTICS_ORIGIN), {
     method: request.method,
     headers,
@@ -187,17 +197,12 @@ async function respond({ request, response }) {
     return new Response(null, { status: 308, headers: { location: `${url.pathname}/${url.search}` } });
   }
 
-  // The pull zone replaces Cache-Control on its way out (browser cache time
-  // 0), so these values reach browsers only if that override is removed.
+  // Storage serves both as application/octet-stream. Browser cache times are
+  // not set here, because the pull zone replaces Cache-Control on the way
+  // out. Its Edge Rules set them.
   if (url.pathname === '/install') {
-    response = withHeaders(response, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=300' });
-  } else if (url.pathname.startsWith('/releases/')) {
-    // The index and its signature must come from the same build, or the
-    // signature does not verify, so caches check both every time.
-    const indexPair = url.pathname === '/releases/index.json' || url.pathname === '/releases/index.json.sig';
-    response = withHeaders(response, { 'cache-control': indexPair ? 'public, no-cache' : 'public, max-age=300' });
+    response = withHeaders(response, { 'content-type': 'text/plain; charset=utf-8' });
   } else if (url.pathname.endsWith('.md')) {
-    // Storage serves .md as application/octet-stream.
     response = withHeaders(response, { 'content-type': 'text/markdown; charset=utf-8' });
   }
   return vary(response);

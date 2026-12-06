@@ -78,16 +78,52 @@ With `web/bunny/upload.py --concurrency 128`, the 2,455-file real build (82 MB) 
 `web/bunny/middleware.mjs` ports `web/public/_worker.js` to Bunny's middleware hooks, and `web/bunny/main.mjs` wires those hooks to the pull zone. `web/scripts/bunny-middleware.test.mjs` runs the same behavior suite as `worker.test.mjs` against a mock pull zone.
 
 - **`onClientRequest`** runs before the cache lookup (using the pull zone's before-cache execution phase, currently in preview). It forwards `/p/script.js` and `/p/event` to `p.kix.run`, redirects `/download/<version>/<file>` to GitHub, and rewrites `Accept: text/markdown` requests on `/` and docs pages to `/docs/llms.txt` or the page's `.md` path. Because Bunny keys its cache on the rewritten path, HTML and Markdown responses stay in separate cache entries; requesting Markdown and then HTML twice in a row returned the right format every time.
-- **`onClientResponse`** sets `Content-Type`, `Cache-Control`, and `Vary: Accept`, redirects `404` responses on legacy docs routes, and applies the four Pages compatibility behaviors in the table above.
-- **`request.bunny.clientIp`** supplies the visitor's IPv4 or IPv6 address for `x-visitor-ip`.
+- **`onClientResponse`** sets `Content-Type` and `Vary: Accept`, redirects `404` responses on legacy docs routes, and applies the four Pages compatibility behaviors in the table above.
+- **`request.bunny.clientIp`** supplies the visitor's IPv4 or IPv6 address for `x-visitor-ip`. The script also sends the script secret `VISITOR_IP_KEY` in `x-visitor-ip-key`, and drops any `x-visitor-ip-key` the visitor sent.
 
-One caching behavior still differs from Cloudflare. Bunny's pull zone overwrites every outgoing `Cache-Control` header with `public, max-age=0`, forcing browsers to revalidate every request. On Cloudflare, the Worker sets `max-age=300` on `/install` and `/releases/v*/*`, and `no-cache` on `/releases/index.json` and `/releases/index.json.sig`. Bunny's edge cache itself retains files until the next publish purges the pull zone.
+### Browser cache times
+
+Bunny's pull zone replaces every outgoing `Cache-Control` header, so Edge Rules set browser cache times, not the middleware script. `bunny sites` creates rules that give HTML and everything else `max-age=0`, and CSS, JavaScript, images, and fonts one day. The test added one rule of the same kind (`OverrideBrowserCacheTime`, 300 seconds, URL patterns `*/install` and `*/releases/v*/*`), so `/install` and the release files keep the five minutes they have on Cloudflare. The release index and its signature get `max-age=0` where Cloudflare sends `no-cache`. Both make the browser check every time, which keeps the two files from the same build.
+
+One difference remains. A JavaScript file without a content hash in its name, such as `/docs/pagefind/pagefind.js`, stays in browsers for a day on Bunny and four hours on Cloudflare. Bunny's edge cache keeps every file until the next publish purges it.
+
+## Cost
+
+Bunny's prices (bunny.net/pricing, December 2026):
+
+| Item | Price |
+|---|---|
+| CDN traffic, Standard network | $0.01/GB from Europe and North America, $0.03 Asia and Oceania, $0.045 South America, $0.06 Middle East and Africa. No request fees. |
+| CDN traffic, Volume network (10 locations) | $0.005/GB anywhere |
+| Storage, Standard tier | $0.01/GB a month in one region. No fees for API requests or uploads, and no charge for traffic from storage to the CDN. |
+| Edge Scripting | $0.20 per million requests and $0.02 per 1,000 s of CPU, billed in whole millions and whole 1,000 s, so at least $0.22 a month |
+| DNS | Free up to 500 zones |
+| Account | $1 a month minimum |
+
+What kix.run sends, measured on the live site:
+
+- A page view without video is about 0.1 to 0.2 MB compressed: the HTML, CSS, scripts, fonts, and a video poster image, in 8 to 11 requests.
+- The six homepage tour videos total 15 MB, and the dependency graph explainer in the docs is 15 MB. The homepage videos load nothing until someone presses play.
+
+| | Now | A launch day |
+|---|---|---|
+| Traffic | 2,200 visitors and 4,400 page views a month (500 and 1,000 a week) | 50,000 visitors and 100,000 page views in a day |
+| Pages, with crawlers at five times the people | about 5 GB | about 20 GB |
+| Video, if a third of visitors watch the tour | about 11 GB | about 250 GB |
+| Video, if every visitor watches it | about 33 GB | about 750 GB |
+| CDN traffic at about $0.015/GB (mostly Europe and North America) | $0.25 to $0.60 | $4 to $12 |
+| Edge Scripting | $0.22 | $0.40 |
+| Storage | under $0.05 | under $0.05 |
+
+At today's traffic the bill is the $1 account minimum. A launch day costs a few dollars, and about $12 if every visitor watches every video. Serving `media.kix.run` from a pull zone on the Volume network halves the video part. Bunny Stream is not needed: the videos are single MP4 files, not adaptive streams. Cloudflare charges nothing for this today.
+
+Uploads cost nothing. Bunny charges no fee per upload or API request, so the number of files affects how long a deploy takes, not what it costs. Each deploy stores a full copy of the site (about 83 MB). Thirty unpruned daily deploys would hold 2.5 GB, about $0.03 a month.
 
 ## Migration steps
 
-1. **Create the production site.** Run `bunny sites create`, attach `kix.run` as a custom hostname, and attach the middleware script with its execution phase set to run before the cache.
+1. **Create the production site.** Run `bunny sites create`, attach `kix.run` as a custom hostname, attach the middleware script with its execution phase set to run before the cache, and add the five-minute Edge Rule from Browser cache times.
 2. **Update `pages.yml`.** Keep the build and staging steps as they are. Replace the Wrangler step with `web/bunny/upload.py` followed by `bunny sites deployments publish`, and bundle and run `bunny scripts deploy` when `web/bunny/` changes. Store a scoped Bunny API key limited to the site's storage zone, pull zone, and Edge Script. `pages.yml` runs on self-hosted Spindle runners (ephemeral GCE VMs). The scoped key can be restricted by IP only if those Spindle VMs reach Bunny from a fixed address, which is not yet known.
-3. **Authenticate analytics requests.** Today `p.kix.run` trusts `x-visitor-ip` only from Cloudflare's fixed Worker IP. Bunny's Edge Scripts connect from many edge IPs, so the middleware script and `p.kix.run` need another trust check (such as a shared secret header) before `p.kix.run` accepts `x-visitor-ip`.
+3. **Authenticate analytics requests.** Today `p.kix.run` trusts `x-visitor-ip` only from Cloudflare's fixed Worker IP. Bunny's Edge Scripts connect from many edge IPs, so the trust check becomes a shared secret. Generate a random key, store it as the script secret `VISITOR_IP_KEY`, and give it to `p.kix.run`. There, Caddy trusts `X-Visitor-IP` when `X-Visitor-IP-Key` matches the key (keeping the Cloudflare address rule until the move), and removes `X-Visitor-IP-Key` before forwarding to Plausible. A list of Bunny's edge addresses was the alternative, but Bunny changes that list, and every Bunny customer's scripts share those addresses.
 4. **Move DNS.** Either move the `kix.run` zone to Bunny DNS or keep the zone on Cloudflare with unproxied DNS records pointing at the Bunny pull zone. `media.kix.run` and `p.kix.run` currently sit behind the Cloudflare proxy and will need separate migration steps.
 5. **Create a preview site.** Set up a second Bunny site and publish branch previews to it from `pages.yml`.
 6. **Verify deploys before publishing to production.** Run `web/bunny/check-site.py --stage _site` against the preview site to check routes, headers, and every staged file before publishing to `kix.run`.
@@ -97,9 +133,8 @@ One caching behavior still differs from Cloudflare. Bunny's pull zone overwrites
 
 1. **Uploader.** Should we keep `web/bunny/upload.py` (which depends on Bunny's undocumented `_bunny/site.json` state file) or ask Bunny to add a concurrency flag to `bunny sites deploy` so we can drop the script?
 2. **Daily full uploads.** `pages.yml` runs every day to sign a fresh release index and deploys the whole site to publish it. On Bunny, each daily run uploads every file again (under a minute) and stores another full copy of the site until old deploys are pruned. Is that acceptable as-is?
-3. **Analytics trust.** Should `p.kix.run` verify requests from the middleware script via a shared secret header, or by allowlisting Bunny's published list of edge IPs (which changes over time)?
-4. **DNS provider.** Should we move the `kix.run` zone to Bunny DNS, or leave DNS at Cloudflare with unproxied records (which keeps Cloudflare in the request path for DNS lookups)?
-5. **Release archive hosting.** Should `/download/<version>/<file>` continue redirecting to GitHub Releases, or serve release archives from a Bunny storage zone? Kix verifies every archive against the signed `SHA256SUMS`, so either storage host is safe.
-6. **Preview features on Bunny.** Bunny marks both `bunny sites` and before-cache middleware execution as previews, so their behavior or CLI interface could change. Are we comfortable depending on them now?
-7. **Browser cache TTLs.** Should we keep `public, max-age=0` on all browser responses, or add Bunny Edge Rules to restore the 5-minute `max-age=300` browser cache on `/install` and `/releases/v*/*`?
-8. **Monthly cost.** Storage holds at least two copies of the site (the live deploy and the previous one), and the middleware script runs on every request at $0.20 per million requests plus CPU time. We need a traffic estimate to turn those rates into a monthly dollar figure.
+3. **DNS provider.** Should we move the `kix.run` zone to Bunny DNS, or leave DNS at Cloudflare with unproxied records (which keeps Cloudflare in the request path for DNS lookups)?
+4. **Release archive hosting.** Should `/download/<version>/<file>` continue redirecting to GitHub Releases, or serve release archives from a Bunny storage zone? Kix verifies every archive against the signed `SHA256SUMS`, so either storage host is safe.
+5. **Preview features on Bunny.** Bunny marks both `bunny sites` and before-cache middleware execution as previews, so their behavior or CLI interface could change. Are we comfortable depending on them now?
+
+Decided on 6 December 2026: the shared secret for analytics trust, and five minutes of browser cache for `/install` and the release files.
