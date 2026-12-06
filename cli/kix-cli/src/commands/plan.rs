@@ -926,7 +926,7 @@ fn work_of(p: &Planned) -> Option<Work> {
 /// `kix deploy` says the same when it starts that run.
 fn record_only_line(work: Option<Work>) -> Option<&'static str> {
     (work == Some(Work::RecordOnly)).then_some(
-        "No objects need to change, but this build is not yet recorded as the active deployment. `kix deploy` will still run to record it.",
+        "This build is not yet recorded as the active deployment. `kix deploy` will record it without changing or deleting any objects.",
     )
 }
 
