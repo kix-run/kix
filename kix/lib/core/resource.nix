@@ -1221,16 +1221,16 @@ rec {
     if !builtins.isList listed then
       fail {
         message = "${declaredBy}: replaceOnChange for ${group}/${kind} must be a list of field paths, got ${builtins.typeOf listed}. Kix rejected this declaration.";
-        fix = "Set replaceOnChange to a list such as [ \"spec\" ], or [ [ \"metadata\" \"labels\" \"app.kubernetes.io/version\" ] ] for a key with a dot in it.";
+        fix = "Set replaceOnChange to a list of field paths such as [ \"spec\" ], or use a list of keys when a key contains a dot, such as [ [ \"metadata\" \"labels\" \"app.kubernetes.io/version\" ] ].";
       }
     else if wrong != [ ] then
       fail {
-        message = "${declaredBy}: replaceOnChange for ${group}/${kind} has an entry that is not a field path: ${builtins.toJSON (builtins.head wrong)}. Kix rejected this declaration.";
-        fix = "Write each entry as a dotted path such as \"spec.source\", or as a list of keys such as [ \"metadata\" \"labels\" \"app.kubernetes.io/version\" ].";
+        message = "${declaredBy}: replaceOnChange for ${group}/${kind} contains an invalid field path: ${builtins.toJSON (builtins.head wrong)}. Kix rejected this declaration.";
+        fix = "Write each entry as a non-empty dotted path such as \"spec.source\", or as a list of non-empty key strings such as [ \"metadata\" \"labels\" \"app.kubernetes.io/version\" ].";
       }
     else if listed != [ ] && !(facts.isForeignGroup "${group}/v1") then
       fail {
-        message = "${declaredBy}: replaceOnChange is not accepted for ${group}/${kind}, so Kix rejected this declaration. Kix treats ${group} as a built-in API group and keeps its own list of the fields Kubernetes does not let change.";
+        message = "${declaredBy}: replaceOnChange is not accepted for ${group}/${kind}, so Kix rejected this declaration. Kix treats ${group} as a built-in API group and already tracks immutable fields for its kinds.";
         fix = "Remove replaceOnChange from this declaration.";
       }
     else

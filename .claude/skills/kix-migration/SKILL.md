@@ -513,17 +513,18 @@ edge but NO netpol hole. Consequences when authoring:
   packages with `meta.lifecycle = "stateful"` fail to build if they render one. Built-in kinds need nothing: a PersistentVolumeClaim, a PersistentVolume,
   and a StatefulSet with `volumeClaimTemplates` are marked `"true"` from their shape, and
   `holdsData` for a built-in group (`kix/lib/core/api-groups.json`, which includes every `*.k8s.io`
-  group) is refused. `scope.mkResource` and `scope.mkCR` refuse a per-object `holdsData`. A Helm
-  chart's kinds take the same answers from `kinds.<Kind> = { holdsData; replaceOnChange; }` on
-  `scope.helm.importChart` (or `kix.helmChart`), which covers the chart's own objects of the kind and
-  the handle `crds.<Kind>`.
-- **Declare `replaceOnChange` for fields a controller will not change.** On `scope.mkCRD`,
-  `scope.mkCRDRef`, or `kinds.<Kind>`, `replaceOnChange = [ "spec" ]` (dotted paths, or a list of keys
-  when a key has dots, such as `[ [ "metadata" "labels" "app.kubernetes.io/version" ] ]`) makes a
-  deploy delete and recreate the custom resource when one of those fields changes, instead of
-  stopping at a refused write. Kix writes the fields to `kix.run/fixed-fields` like the immutable
-  fields of built-in kinds; a kind with `holdsData = true` then needs `--accept-migrations` for the
-  replacement. CDI `DataVolume` (`spec`) and arc `AutoscalingRunnerSet` (version label) use it.
+  group) is refused. `scope.mkResource` and `scope.mkCR` refuse a per-object `holdsData`. For custom
+  kinds defined or rendered by a Helm chart, set `kinds.<Kind> = { holdsData; replaceOnChange; }` on
+  `scope.helm.importChart` or `kix.helmChart`, which applies to both chart-rendered resources and
+  `crds.<Kind>`.
+- **Set `replaceOnChange` for custom resource fields that cannot change in place.** On `scope.mkCRD`,
+  `scope.mkCRDRef`, `kix.mkImport` `crds`, or `kinds.<Kind>`, `replaceOnChange = [ "spec" ]` makes
+  `kix deploy` and `kix rollback` delete and recreate the custom resource when a listed field changes
+  instead of failing on an in-place update. Write each field as a dotted path, or as a list of keys
+  when a key contains a dot (such as `[ [ "metadata" "labels" "app.kubernetes.io/version" ] ]`). Kix
+  records the field hashes in `kix.run/fixed-fields`, and requires `--accept-migrations` when replacing
+  a resource whose `holdsData` is `true`. Examples: `cdi` `DataVolume` (`"spec"`) and `arc`
+  `AutoscalingRunnerSet` (version label).
 
 ### Composition helpers (kix.*)
 

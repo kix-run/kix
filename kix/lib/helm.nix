@@ -805,8 +805,8 @@ rec {
       kindDeclarations =
         if !builtins.isAttrs kinds then
           failChart {
-            message = "${chartLabel}: `kinds` must be an attribute set keyed by kind, got ${builtins.typeOf kinds}. Kix stopped evaluation.";
-            fix = "Write `kinds.<Kind> = { holdsData = true; };` for each custom kind the chart ships or renders.";
+            message = "${chartLabel}: `kinds` must be an attribute set keyed by resource kind, got ${builtins.typeOf kinds}. Kix stopped the build.";
+            fix = "Set `kinds` to an attribute set such as `kinds.<Kind> = { holdsData = true; };`.";
           }
         else
           builtins.mapAttrs (
@@ -815,8 +815,8 @@ rec {
               declaredBy = "kinds.${kind} on ${chartLabel}";
               group =
                 groupsByKind.${kind} or (failChart {
-                  message = "${declaredBy}: the chart ships no CustomResourceDefinition of kind ${kind} and renders no object of it. Kix stopped evaluation.";
-                  fix = "Remove kinds.${kind}, or check the kind's spelling against the chart's CustomResourceDefinitions.";
+                  message = "${declaredBy}: the chart does not include a CustomResourceDefinition for ${kind} or render any ${kind} resources, so Kix stopped the build.";
+                  fix = "Remove kinds.${kind}, or check the spelling of ${kind} against the chart's CustomResourceDefinitions and rendered resources.";
                 });
               unknown = builtins.attrNames (
                 removeAttrs declaration [
@@ -827,13 +827,13 @@ rec {
             in
             if !builtins.isAttrs declaration then
               failChart {
-                message = "${declaredBy} must be an attribute set, got ${builtins.typeOf declaration}. Kix stopped evaluation.";
-                fix = "Write kinds.${kind} = { holdsData = true; }; or kinds.${kind} = { holdsData = false; };";
+                message = "${declaredBy} must be an attribute set, got ${builtins.typeOf declaration}. Kix stopped the build.";
+                fix = "Set kinds.${kind} to an attribute set, such as `kinds.${kind} = { holdsData = true; };` or `kinds.${kind} = { holdsData = false; };`.";
               }
             else if unknown != [ ] then
               failChart {
-                message = "${declaredBy} received unknown argument(s): ${builtins.concatStringsSep ", " unknown}. Kix stopped evaluation.";
-                fix = "Remove them. kinds.${kind} accepts holdsData and replaceOnChange.";
+                message = "${declaredBy} sets unknown attribute(s): ${builtins.concatStringsSep ", " unknown}. Kix stopped the build.";
+                fix = "Rename or remove the unknown attribute(s). kinds.${kind} accepts only holdsData and replaceOnChange.";
               }
             else
               {
