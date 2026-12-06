@@ -2,4 +2,4 @@
 kind = "fixed"
 packages = ["experimental/snapshot-controller"]
 +++
-No changes are needed. The `snapshot-controller` package named its Deployment as the controller of VolumeSnapshot and VolumeSnapshotContent, but Kix ignored it. A VolumeSnapshot is now created after the snapshot controller is ready and deleted before it, so a prune that removes both no longer leaves the snapshot stuck in `Terminating` on the controller's finalizer.
+No configuration changes are needed. Kix now waits for the `snapshot-controller` `Deployment` to be ready before creating `VolumeSnapshot` and `VolumeSnapshotContent` resources, and deletes them before the `Deployment` during pruning. Previously, `snapshot-controller` did not pass its controller setting to those CRD declarations, so pruning both a snapshot and `snapshot-controller` could delete the controller first and leave the snapshot stuck in `Terminating` with its finalizer intact.

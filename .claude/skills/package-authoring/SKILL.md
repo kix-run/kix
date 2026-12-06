@@ -102,12 +102,13 @@ rewrites the later ones.
   otherwise (C24). Check what the operator's delete handler removes, and use `true` if you cannot tell.
   When the resource spec determines whether data is lost (such as a `deletionPolicy`), set `holdsData`
   to a function `cr: bool`. A stateful package fails to build if it renders a custom resource with
-  `scope.mkResource` instead of `scope.mkCR`. Every declaration sets
-  `controller` (the build refuses one without it, `[K2788]`): the workload that
-  reconciles or reads the kind, usually `self.operator`, or `null` when
-  nothing in the cluster acts on it (C27). Kix then creates custom resources
-  after the operator, deletes them before the operator, and names the
-  operator if a delete gets stuck.
+  `scope.mkResource` instead of `scope.mkCR`. Every `scope.mkCRD` and `scope.mkCRDRef` declaration must also set
+  `controller` (omitting it fails the build with `[K2788]`): pass the workload
+  that reconciles or reads the kind (usually `self.operator`), or `null` when
+  no workload in the cluster handles it or another package runs the controller
+  (C27). Kix then creates custom resources after the controller is ready,
+  deletes them before the controller, and names the controller if a delete gets
+  stuck.
 - Admission webhooks: Kix applies webhook configurations in `requires` order,
   so the package sets the order. When the operator does not read or patch its
   webhook configuration at startup, the configuration `requires` the workload

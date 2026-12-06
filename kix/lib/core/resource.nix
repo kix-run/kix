@@ -1211,7 +1211,7 @@ rec {
     else
       fail {
         message = "${declaredBy}: controller for ${groupKind} must be a workload or list of workloads (got ${describe (builtins.head wrong)}).";
-        fix = "Set controller to the Deployment, StatefulSet, or DaemonSet that reconciles ${groupKind} objects (such as self.operator), an import marker for an external workload, or a list of them. Set it to null when nothing in the cluster reconciles this kind.";
+        fix = "Set controller to the Deployment, StatefulSet, or DaemonSet that reconciles or reads ${groupKind} objects (such as self.operator), a workload imported with kix.mkImport, or a list of them. Set controller to null when no workload in the cluster handles this kind, or when another package runs the controller and cannot be referenced here.";
       };
 
   # Stop the build for a `scope.mkCRD` or `scope.mkCRDRef` that does not set
@@ -1221,8 +1221,8 @@ rec {
     fail: declaredBy: groupKind:
     fail {
       id = "K2788";
-      message = "${declaredBy} does not set controller for ${groupKind}, so Kix rejected this CRD declaration. Kix creates each custom resource after the workload that reconciles it, and deletes the resource before that workload, so the workload can still remove the resource's finalizers.";
-      fix = "Set controller to the Deployment, StatefulSet, or DaemonSet that reconciles ${groupKind} objects (such as controller = self.operator;), an import marker for a workload outside Kix, or a list of them. Set controller = null; when nothing in the cluster reconciles this kind.";
+      message = "${declaredBy} does not set controller for ${groupKind}, so Kix rejected this CRD declaration. Kix creates custom resources after their controller is ready and deletes them before it, so the controller can remove their finalizers.";
+      fix = "Set controller to the Deployment, StatefulSet, or DaemonSet that reconciles or reads ${groupKind} objects (such as controller = self.operator;), a workload imported with kix.mkImport, or a list of them. Set controller = null; when no workload in the cluster handles this kind, or when another package runs the controller and cannot be referenced here.";
     };
 
   mkCRDBuilders =
