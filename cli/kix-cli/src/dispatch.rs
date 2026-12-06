@@ -220,11 +220,13 @@ impl FormatMode {
     pub fn hint(self) -> Option<String> {
         let plan = || {
             format!(
-                "To save the plan to a file, run `kix plan --out FILE.{}`. \
-                 For JSON output, run `kix plan --read-only -o json` for a read-only plan, \
-                 or `kix deploy --plan FILE --dry-run -o json` to check a saved plan \
-                 against the cluster.",
-                kix::plan::file::EXTENSION
+                "To get the plan as JSON or YAML, save a plan file with \
+                 `kix plan --out FILE.{ext}` and run `kix inspect FILE.{ext} --plan` \
+                 (add `-o yaml` for YAML). \
+                 For a read-only plan, run `kix plan --read-only -o json`. \
+                 To check a saved plan against the cluster, run \
+                 `kix deploy --plan FILE.{ext} --dry-run -o json`.",
+                ext = kix::plan::file::EXTENSION
             )
         };
         match self {
