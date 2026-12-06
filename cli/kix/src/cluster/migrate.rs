@@ -342,6 +342,33 @@ pub struct ClaimVolume {
     pub reclaim_policy: Option<String>,
 }
 
+/// Read the volume PersistentVolumeClaim `claim` is bound to, with its
+/// reclaim policy. Return `None` for any other kind, and for a claim that
+/// is not bound or that Kix cannot read. A volume Kix cannot read gives a
+/// reclaim policy of `None`.
+pub(crate) async fn read_claim_volume(
+    resources: &dyn crate::cluster::ops::ResourceIo,
+    claim: &ResourceId,
+) -> Option<ClaimVolume> {
+    if !claim.group.is_empty() || claim.kind != "PersistentVolumeClaim" {
+        return None;
+    }
+    let live = resources.get_live(claim).await.ok()??;
+    let name = live.pointer("/spec/volumeName")?.as_str()?.to_string();
+    let volume = ResourceId::new("", "PersistentVolume", types::CLUSTER_SCOPED, &name);
+    let reclaim_policy = match resources.get_live(&volume).await {
+        Ok(Some(pv)) => pv
+            .pointer("/spec/persistentVolumeReclaimPolicy")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        _ => None,
+    };
+    Some(ClaimVolume {
+        name,
+        reclaim_policy,
+    })
+}
+
 /// What happens to the data an object holds when Kix deletes it.
 #[derive(
     Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,

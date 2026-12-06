@@ -713,6 +713,7 @@ impl CheckedPlan {
         let mut answers = dry.take_answers();
         read_prune_controllers(&mut answers, &self.prune_order(), &*dry).await;
         read_prune_volumes(&mut answers, &*dry).await;
+        self.plan.prune_deletes_data = Some(prune_deletes_data(&self.orphan_data(), &answers));
         (result, answers)
     }
 
@@ -865,33 +866,31 @@ async fn read_prune_volumes(answers: &mut [DryRunAnswer], resources: &dyn Resour
         let DryRunOutcome::Pruned(PruneAnswer::Deleted(wait)) = &mut answer.outcome else {
             continue;
         };
-        if !answer.rid.group.is_empty() || answer.rid.kind != "PersistentVolumeClaim" {
-            continue;
-        }
-        let Ok(Some(claim)) = resources.get_live(&answer.rid).await else {
-            continue;
-        };
-        let Some(name) = claim.pointer("/spec/volumeName").and_then(Value::as_str) else {
-            continue;
-        };
-        let volume = ResourceId::new(
-            "",
-            "PersistentVolume",
-            crate::manifest::types::CLUSTER_SCOPED,
-            name,
-        );
-        let reclaim_policy = match resources.get_live(&volume).await {
-            Ok(Some(pv)) => pv
-                .pointer("/spec/persistentVolumeReclaimPolicy")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-            _ => None,
-        };
-        wait.volume = Some(crate::cluster::migrate::ClaimVolume {
-            name: name.to_string(),
-            reclaim_policy,
-        });
+        wait.volume = crate::cluster::migrate::read_claim_volume(resources, &answer.rid).await;
     }
+}
+
+/// Return the orphans whose delete deletes data, or may
+/// ([`crate::cluster::migrate::Judged::deletes_data`]), judged with the
+/// volume the dry run read for each claim. The plan lists these first, and
+/// the run reports the same set when its prune starts.
+fn prune_deletes_data(
+    data: &HashMap<ResourceId, crate::cluster::migrate::Judged>,
+    answers: &[DryRunAnswer],
+) -> HashSet<ResourceId> {
+    let volumes: HashMap<&ResourceId, &crate::cluster::migrate::ClaimVolume> = answers
+        .iter()
+        .filter_map(|a| match &a.outcome {
+            DryRunOutcome::Pruned(PruneAnswer::Deleted(wait)) => {
+                wait.volume.as_ref().map(|v| (&a.rid, v))
+            }
+            _ => None,
+        })
+        .collect();
+    data.iter()
+        .filter(|(rid, judged)| judged.deletes_data(volumes.get(rid).copied()))
+        .map(|(rid, _)| rid.clone())
+        .collect()
 }
 
 /// Everything a deploy decides before it writes. Made only by
