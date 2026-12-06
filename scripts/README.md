@@ -14,6 +14,7 @@ Helper scripts for building, testing, checking, and releasing Kix.
 | --- | --- | --- |
 | [`kix-manifests.sh`](#build-and-check-cluster-manifests) | Other scripts, by hand | Writes a cluster's manifests to a directory through `kix build`, including clusters that use Helm. |
 | [`cluster-checks.sh`](#build-and-check-cluster-manifests) | By hand | Runs the schema check and alert rule tests for one cluster on manifests from `kix-manifests.sh`. |
+| [`check-clusters.sh`](#run-kix-check-on-many-clusters) | By hand, agents | Runs `kix check` on several clusters, or all of them, and writes one log per cluster. |
 | `kix-rollback-check.sh` | By hand | Builds one cluster, a variant of it, and the first cluster again, then checks that the first and last builds are identical. |
 | `kind-gateway.sh`, `kind-mayastor.sh`, `kind-operators.sh`, `kind-spread.sh`, `kind-velero.sh`, `kind-virtualization.sh` | By hand | Each script creates a kind cluster, deploys the test cluster named in its header, and checks the result. `kind-spread-config.yaml` configures the three-zone cluster for `kind-operators.sh` and `kind-spread.sh`. |
 | `kind-secrets.sh` | By hand | Deploys `clusters/test-secrets.nix` to a new kind cluster and checks that `kix deploy` decrypts the SOPS secret and the pod can read it. |
@@ -77,6 +78,14 @@ scripts/cluster-checks.sh <flake-dir> <cluster> [<rules-test.yaml>]
 ```
 
 Builds the manifest directory with `kix-manifests.sh`, then runs both `kixChecks.schemaCheck` (`kubeconform`) and `kixChecks.rulesCheck` (`promtool`) against it.
+
+### Run `kix check` on many clusters
+
+```bash
+scripts/check-clusters.sh [-j N] <out-dir> [<cluster>...]
+```
+
+Runs `kix check` on each named cluster, or on every cluster `kix list clusters` prints, `N` at a time. It creates `<out-dir>`, which must be new or empty, and writes `<out-dir>/<cluster>.log`. It lists the clusters that failed and exits 1 if any did. It deletes nothing. It picks `kix` the way `kix-manifests.sh` does, but builds this repository's `kix` once instead of starting `nix run` for each cluster.
 
 ## Compare a build with a live cluster
 
