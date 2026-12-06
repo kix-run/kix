@@ -1,6 +1,6 @@
 # 185: Replace as a planned change, and deletes that lose data
 
-**Status:** Accepted 2026-12-05. Phase 1 shipped (kix#489, 2026-12-05). Phase 2: kix#524 (section 3.1) shipped; kix#516 (section 3.2) and kix#525 (section 3.3) are in review. Phase 3 item 1 shipped (kix#529); item 2 is in review (kix#531). For item 3 the maintainer chose option C on 2026-12-06 (section 8): deletes stay after the applies, and `kix deploy --prune-first` comes in its own pull request. Delete nodes are not planned.
+**Status:** Accepted 2026-12-05. Phase 1 shipped (kix#489, 2026-12-05). Phase 2 shipped: kix#524 (section 3.1), kix#516 (section 3.2), and kix#525 (section 3.3). Phase 3: item 1 shipped (kix#529); items 2 (kix#531) and 3 (kix#540) are in review. On 2026-12-06, the maintainer decided to keep pruning after applying changes by default and add `kix deploy --prune-first` in its own pull request (section 8). Delete nodes in the scheduler are deferred.
 **Related:** `176_housekeeping_design_read.md` (theme 3, which this doc turns into a design), `178_deletion_has_a_lifecycle.md` (waiting for deletes, delete nodes, the `controller` declaration), `81_deploy_as_lifecycle_engine.md` section 5, `67_stateful_migration_orchestration.md`, `ROADMAP.md` ("Delete nodes in the scheduler", "Interleaved prune waves", "Name the controller in the remaining operator packages")
 **Housekeeping phase 1 closed:** `headless-service-change-needs-manual-delete`, `priorityclass-value-change-fails-at-apply`, `selector-change-leaves-old-replicaset-running`, `conflict-on-rerun-job-stops-recreate`.
 **Housekeeping still open:** `datavolume-spec-change-halts-deploy`, `no-replace-on-change-for-custom-resources`, `dry-run-skips-checks-for-object-being-deleted` (in part), `prune-deletes-stateful-objects-unguarded`, `prune-has-no-per-object-keep`, `plan-prune-fate-delete-without-answer`, `orphan-without-manifest-not-marked-holds-data`, `chart-crd-handle-takes-no-holds-data`, `volume-snapshots-not-marked-as-holding-data`, `no-convention-orders-crs-before-operator-prune`, `prune-deletes-policies-before-operator-made-pods`, `prune-needs-successful-apply-to-free-capacity`.
@@ -92,7 +92,7 @@ Replacements and prunes share the same delete step and ordering rules:
 
 1. **Every custom kind names its controller.** `controller` becomes required on `scope.mkCRD` and `scope.mkCRDRef` (or `null` when a package installs only the CRD). Kix then creates each custom resource after its controller is ready and deletes it before removing the controller. Packages that set `crRequires = [ self.operator ]` only for ordering can remove it.
 2. **Network policies outlive the pods they select.** Custom kinds already declare which pods their controller creates (`factBehavior` with `podSelector`). Kix adds a graph dependency from the custom resource to each policy selecting those pods, so the policy is applied first and deleted last.
-3. **`kix deploy --prune-first`.** Deletes stay after the applies by default, so a renamed object keeps serving until its replacement is ready. The flag runs the whole prune before the applies, to free CPU, memory, or ports for newly added workloads in one deploy (`prune-needs-successful-apply-to-free-capacity`). The plan lists which objects go before their replacements start. Section 8 records the decision. Delete nodes in the scheduler (doc 178 phase 2) are not planned.
+3. **`kix deploy --prune-first`.** By default, Kix prunes removed objects after applying changes, so a renamed object keeps serving until its replacement is ready. Passing `--prune-first` runs the entire prune step before applying changes, freeing CPU, memory, or ports for new workloads in one deploy (`prune-needs-successful-apply-to-free-capacity`). The plan lists which objects will be deleted before Kix applies changes. See section 8 for why delete nodes in the scheduler (doc 178 phase 2) are deferred.
 
 Out of scope here: owned objects with `blockOwnerDeletion: false` that outlive their owner, and StackGres webhook teardown ordering (where the team accepted a brief window).
 
@@ -134,9 +134,9 @@ Skills to update with phase 2: `package-authoring`, `package-review`, and `kix-m
 
 1. `controller` required, across the packages in this repository, with the `error` record.
 2. The policy dependency for pods a controller makes.
-3. `kix deploy --prune-first` (section 3.4 item 3), with an `added` record, the CLI snapshot, and a kind test that a full cluster finishes in one deploy.
+3. `kix deploy --prune-first` (section 3.4 item 3), with an `added` change record, the CLI surface snapshot, and a kind test that frees capacity on a full cluster in one deploy.
 
-Phase 3 changes no decision of phases 1 and 2. Only `--prune-first` changes when a delete runs, and only when the user passes it.
+Phase 3 keeps all replacement, data-loss, and retention rules from phases 1 and 2. Items 1 and 2 add dependency ordering, and pruning still runs after applying changes unless you pass `--prune-first`.
 
 ## 7. Decisions
 
@@ -150,15 +150,15 @@ The maintainer approved all seven recommendations on 2026-12-05:
 6. `controller` becomes required on every custom kind.
 7. Kix maintains its own table of immutable fields for built-in kinds (shipped in phase 1).
 
-## 8. Decision on when deletes run
+## 8. Decision on when pruning runs
 
-Before deletes could run before the applies, the maintainer had to weigh a trade-off. A delete that runs first frees CPU, memory, or a port for a new workload in the same deploy. But the build cannot tell a rename from a removal, so a renamed Deployment, a renamed Service, or one ingress controller swapped for another would stop before its replacement is ready, and users would see an outage.
+Pruning removed objects before applying changes frees CPU, memory, or ports for new workloads in the same deploy. However, Kix cannot tell a rename from a removal. If Kix pruned first by default, renaming a Deployment or Service (or swapping one ingress controller for another) would delete the old resource before its replacement was ready, causing an outage.
 
-On 2026-12-06 the maintainer chose to keep deletes after the applies and to add `kix deploy --prune-first`. The default keeps today's safety for renames. A user on a full cluster passes the flag and finishes in one deploy. The flag moves the whole prune before the applies as one block, so it needs no delete nodes. The plan says which objects go before their replacements start.
+On 2026-12-06, the maintainer decided to keep pruning after applying changes by default and add `kix deploy --prune-first`. By default, renamed resources stay up until their replacements are ready; on a full cluster, passing `--prune-first` frees capacity in a single deploy. Because `--prune-first` runs the entire prune step as one block before applying changes, it does not need delete nodes in the scheduler. The plan lists which objects will be deleted before Kix applies changes.
 
-The other options were turned down:
+Rejected alternatives:
 
-- Run every delete that nothing depends on first: every rename has an outage, and no flag avoids it.
-- Run a delete first only when its package instance left the build: swapping one package for another still has an outage, and the user cannot see from the definition which rule applies.
+- **Prune objects before applying changes whenever nothing in the new build depends on them:** every rename causes an outage, with no flag to avoid it.
+- **Prune first only when an entire package instance leaves the build:** swapping one package for another still causes an outage, and you cannot tell from the cluster definition alone which rule applies.
 
-Delete nodes stay unbuilt until a change needs a delete ordered against a single apply, such as a replacement that must wait for an old object with the same NodePort (`ROADMAP.md`, "Interleaved prune waves").
+Delete nodes in the scheduler remain deferred until Kix must finish a specific delete before a specific apply, such as deleting an old Service before applying a new one with the same NodePort (`ROADMAP.md`, "Interleaved prune waves").
