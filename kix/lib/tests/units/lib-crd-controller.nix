@@ -1,11 +1,12 @@
 # Tests for `controller` on `scope.mkCRD` and `scope.mkCRDRef`: every custom
 # resource of the kind depends on the named workload through a
-# `controller:` entry of `kix.run/depends-on`, a kind without one keeps
-# today's entries, and a value that is not a workload fails when the kind is
-# declared.
+# `controller:` entry of `kix.run/depends-on`, a kind whose controller is
+# null keeps today's entries, and a missing controller or a value that is
+# not a workload fails when the kind is declared.
 
 {
   lib,
+  k8s,
   kixKeys,
   mkCluster,
   manifests,
@@ -77,6 +78,7 @@ let
     extra: scope: self:
     scope.mkCRD (
       {
+        controller = null;
         spec = widgetSpec;
         holdsData = false;
       }
@@ -87,6 +89,7 @@ let
     extra: scope: self:
     scope.mkCRDRef (
       {
+        controller = null;
         group = "example.test";
         kind = "Widget";
         plural = "widgets";
@@ -158,7 +161,28 @@ let
       }
     ];
 
+  # A cluster whose package declares the Widget kind with `declare`, given
+  # the scope, and builds nothing else.
+  declaring =
+    declare:
+    mkCluster [
+      {
+        namespaces.app = { };
+        instances.app.widgets.package = {
+          meta.version = "test";
+          build =
+            { self, scope, ... }:
+            {
+              widgetCrd = declare scope;
+              root = self.widgetCrd;
+            };
+        };
+      }
+    ];
+
   helpers = import ../caught.nix { inherit lib; };
+  # The record a missing controller fails with, returned as is.
+  missing = k8s.missingController (args: args) "scope.mkCRD widgets" "example.test/Widget";
   refusal =
     (helpers.caughtSentences ../../core/resource.nix { inherit lib; }).validateController
       (helpers.caughtSentences ../../core/error.nix { inherit lib; }).fail
@@ -208,8 +232,8 @@ in
     namesController both
     || throw "a Widget with the operator in crRequires and controller: ${builtins.toJSON (entriesOf both)}";
 
-  # Without controller, or with null, the Widget does not depend on the
-  # operator and writes no `controller:` entry.
+  # With controller null, on either declaration, the Widget does not depend
+  # on the operator and writes no `controller:` entry.
   lib-crd-controller-default-none =
     let
       unset = entriesOf (viaCRD (_: { }));
@@ -227,6 +251,59 @@ in
         nulled
       ]
     }";
+
+  # Both declarations refuse a kind that does not set controller, even when
+  # no custom resource of it is built. The controls set it to null.
+  lib-crd-controller-required =
+    let
+      crd =
+        extra: scope:
+        scope.mkCRD (
+          {
+            spec = widgetSpec;
+            holdsData = false;
+          }
+          // extra
+        );
+      ref =
+        extra: scope:
+        scope.mkCRDRef (
+          {
+            group = "example.test";
+            kind = "Widget";
+            plural = "widgets";
+            version = "v1";
+            holdsData = false;
+          }
+          // extra
+        );
+    in
+    (
+      evalFails (declaring (crd { }))
+      && evalFails (declaring (ref { }))
+      && !(evalFails (
+        declaring (crd {
+          controller = null;
+        })
+      ))
+      && !(evalFails (
+        declaring (ref {
+          controller = null;
+        })
+      ))
+    )
+    || throw "a kind declared without controller built, or a control failed";
+
+  # The refusal for a missing controller carries its change record id and
+  # says how to answer, including null.
+  lib-crd-controller-missing-message =
+    (
+      missing.id == "K2788"
+      && lib.hasPrefix "scope.mkCRD widgets does not set controller for example.test/Widget" missing.message
+      && lib.hasInfix "controller = self.operator;" missing.fix
+      && lib.hasInfix "controller = null;" missing.fix
+    )
+    || throw "missing controller message: ${builtins.toJSON missing}";
 
   # The refusal names the declaration, the kind, and what was given.
   lib-crd-controller-refusal-message =

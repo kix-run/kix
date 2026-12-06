@@ -378,11 +378,17 @@ changing the retention policy in the same deploy still requires
 `--accept-migrations`). The Kix operator also refuses replacements that delete
 stored data unless you submit the request with
 `kix deploy --operator --accept-migrations` or
-`kix rollback --operator --accept-migrations`, which sets
-`kix.run/migrations-accepted: "true"` on the `Activation` record. The operator
-honors this annotation only during a deploy or rollback. During drift repair,
-including when restoring the current build after a failed deploy, it always
-refuses replacements that delete stored data.
+`kix rollback --operator --accept-migrations`, which records the affected
+objects from that plan in the `kix.run/accepted-replaces` annotation on the
+`Activation` record. During a deploy or rollback, the operator allows
+data-deleting replacements only for the listed objects. Kix removes the
+annotation when a deploy finishes or marks the record `Failed` or `Partial`. If
+a failed deploy leaves the record's phase unchanged (for example, when
+redeploying the current build fails), the annotation stays on the record until a
+deploy of that record finishes or the next `--operator` request updates or
+removes it. During drift repair, including when restoring the current build
+after a failed deploy, the operator always refuses replacements that delete
+stored data.
 
 After upgrading Kix, deploy your current build once before changing any
 immutable field. At the start of each deploy, Kix records immutable-field

@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde_json::Value;
 
-use crate::cluster::revision::{Need, Revision, RevisionImport};
+use crate::cluster::revision::{InstanceName, Need, Revision, RevisionImport};
 use crate::cluster::tenancy::Tenancy;
 use crate::manifest::keys;
 use crate::manifest::types::ResourceId;
@@ -231,6 +231,10 @@ pub struct Prior {
     /// earlier revisions or builds give each object. A kept-orphans
     /// revision names an orphan with them.
     pub hashes: HashMap<ResourceId, BTreeSet<String>>,
+    /// The package instance whose revision named each object, from the
+    /// earlier instance revisions and kept-orphans lists. A kept-orphans
+    /// revision records it, so `kix gc` can name the package of an orphan.
+    pub instances: HashMap<ResourceId, InstanceName>,
 }
 
 impl Prior {
@@ -250,6 +254,7 @@ impl Prior {
             manifests,
             edges,
             hashes,
+            instances: HashMap::new(),
         }
     }
 
@@ -270,6 +275,7 @@ impl Prior {
                 .or_default()
                 .insert(object.hash.clone());
         }
+        let instances = instances_of(revisions.clone());
         let edges = Edges::of_revisions(revisions);
         for (rid, import) in &edges.imports {
             hashes
@@ -281,6 +287,7 @@ impl Prior {
             manifests,
             edges,
             hashes,
+            instances,
         }
     }
 }
@@ -314,6 +321,36 @@ fn annotated(manifests: &[Value], wanted: impl Fn(&ResourceId) -> bool) -> Edges
         edges.needs.insert(rid, needs.into_iter().collect());
     }
     edges
+}
+
+/// Return the package instance of each object that `revisions` name: the
+/// instance of the revision that names it, or the instance a kept-orphans
+/// list records for it. An instance revision wins over a kept-orphans list.
+pub fn instances_of<'a>(
+    revisions: impl IntoIterator<Item = &'a Revision>,
+) -> HashMap<ResourceId, InstanceName> {
+    let mut found: HashMap<ResourceId, InstanceName> = HashMap::new();
+    let mut kept: HashMap<ResourceId, InstanceName> = HashMap::new();
+    for revision in revisions {
+        match InstanceName::of_slot(&revision.spec.slot) {
+            Some(instance) => {
+                for object in &revision.spec.objects {
+                    found.insert(object.resource_id(), instance.clone());
+                }
+            }
+            None => {
+                for object in &revision.spec.objects {
+                    if let Some(instance) = &object.instance {
+                        kept.insert(object.resource_id(), instance.clone());
+                    }
+                }
+            }
+        }
+    }
+    for (rid, instance) in kept {
+        found.entry(rid).or_insert(instance);
+    }
+    found
 }
 
 #[cfg(test)]

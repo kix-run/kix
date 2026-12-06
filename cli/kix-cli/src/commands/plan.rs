@@ -35,7 +35,7 @@ use kix::plan::document::{
     PruneEntry, PruneFate, RefusalReason, UncheckedObject, UncheckedReason,
 };
 use kix::plan::server::comparable;
-use kix::plan::{CheckedPlan, ManifestIndex, OldSide, PlanEvent, Planned, Planner, Target};
+use kix::plan::{CheckedPlan, ManifestIndex, OldSide, PlanEvent, Planned, Planner, Target, Work};
 
 use crate::cli::{OutputFormat, PlanArgs, PlanCommandArgs};
 use crate::output;
@@ -89,7 +89,9 @@ pub fn run(args: &PlanArgs, save: Option<&Path>, ctx: &mut CommandContext) -> Re
     if doc.stops() || migrations_refused {
         return Ok(Exit::PlanWouldStop);
     }
-    if doc.has_changes() {
+    // A deploy that only records the build still writes to the cluster, so
+    // a job that deploys when the plan exits 2 makes the build current.
+    if doc.has_changes() || work_of(&p) == Some(Work::RecordOnly) {
         return Ok(Exit::PlanHasChanges);
     }
     Ok(Exit::Success)
@@ -224,7 +226,8 @@ fn new_build(args: &PlanArgs, ctx: &CommandContext) -> Result<InstallableBuild> 
 }
 
 /// Index the old and new graphs' manifests, overlaying live objects and
-/// dry-run results returned by the apiserver.
+/// dry-run results returned by the apiserver, and showing the old side of
+/// each of `unrecorded` as not recorded.
 ///
 /// Refused writes keep the build's manifest so diffs show what the deploy
 /// attempted to send.
@@ -232,8 +235,10 @@ fn manifest_index<'a>(
     old: &'a StoreGraph,
     new: &'a StoreGraph,
     answers: &[DryRunAnswer],
+    unrecorded: &[ResourceId],
 ) -> ManifestIndex<'a> {
     let mut index = ManifestIndex::new(old, new);
+    index.not_recorded(unrecorded);
     for answer in answers {
         let (live, result) = match &answer.outcome {
             DryRunOutcome::Applied(p) => (p.live.as_ref(), Some(&p.result)),
@@ -530,7 +535,12 @@ pub(crate) fn document(p: &mut Planned, report: Option<&DryRunReport>, manifests
                 &rebuilt
             }
         };
-        Some(manifest_index(old, p.build.graph(), answers))
+        Some(manifest_index(
+            old,
+            p.build.graph(),
+            answers,
+            p.baseline.unrecorded(),
+        ))
     } else {
         None
     };
@@ -905,6 +915,27 @@ pub(crate) fn print_text(p: &Planned, doc: &Plan, verbose: bool) {
     plan::print_checked(&p.checked, &fate, verbose);
 
     output::progress_text(&render::render_text(doc));
+    if let Some(line) = record_only_line(work_of(p)) {
+        output::progress_text(&format!("  {} {line}\n", output::dim("=")));
+    }
+}
+
+/// Return what a deploy of the plan would do, as `kix deploy` decides it
+/// ([`kix::plan::CheckedPlan::work`]), or `None` for a plan made without
+/// connecting, which has not read the last runs of the Jobs.
+fn work_of(p: &Planned) -> Option<Work> {
+    p.connected
+        .as_ref()
+        .map(|connected| p.checked.work(&connected.last_runs))
+}
+
+/// Return the line a plan prints when a deploy changes no object but still
+/// runs, because the build is not yet the cluster's active deployment.
+/// `kix deploy` says the same when it starts that run.
+fn record_only_line(work: Option<Work>) -> Option<&'static str> {
+    (work == Some(Work::RecordOnly)).then_some(
+        "This build is not yet recorded as the active deployment. `kix deploy` will record it without changing or deleting any objects.",
+    )
 }
 
 fn markdown(p: &Planned, doc: &Plan) -> String {
@@ -943,6 +974,10 @@ fn markdown(p: &Planned, doc: &Plan) -> String {
         let _ = writeln!(out, "{}\n", plan::TEMPORARY_NAME_NOTE);
     }
     out.push_str(&render::render_markdown(doc));
+    if let Some(line) = record_only_line(work_of(p)) {
+        use std::fmt::Write;
+        let _ = writeln!(out, "\n{line}");
+    }
     out
 }
 
@@ -950,6 +985,22 @@ fn markdown(p: &Planned, doc: &Plan) -> String {
 mod tests {
     use super::*;
     use kix::cluster::preview::DeleteWait;
+
+    /// A plan that changes nothing says that a deploy still records the
+    /// build when the build is not the active deployment, and says nothing
+    /// more when the deploy changes objects or the build is already active.
+    #[test]
+    fn a_plan_says_when_a_deploy_only_records_the_build() {
+        let line = record_only_line(Some(Work::RecordOnly)).expect("a line");
+        assert!(
+            line.contains("not yet recorded as the active deployment"),
+            "{line}"
+        );
+        for other in [Work::Nothing, Work::JobsOnly, Work::Changes] {
+            assert_eq!(record_only_line(Some(other)), None);
+        }
+        assert_eq!(record_only_line(None), None);
+    }
 
     /// What a deploy prints before it asks to go on (`deploy::preview`,
     /// then `deploy::confirm`) is the text of the plan document, and the

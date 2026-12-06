@@ -1103,6 +1103,7 @@ async fn status_leaves_out_the_imports_a_revision_lists() {
             name: "creds".into(),
         }),
         needs: Vec::new(),
+        manifest: None,
     };
     let instance = Revision::new(
         RevisionSpec::new(

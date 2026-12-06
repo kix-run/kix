@@ -657,6 +657,7 @@ let
             name = "test-operator";
           };
           crdRef = scope.mkCRDRef {
+            controller = null;
             holdsData = false;
             group = "test.io";
             kind = "TestCluster";
@@ -733,6 +734,7 @@ let
       }:
       {
         testClusterCrd = scope.mkCRDRef {
+          controller = null;
           holdsData = false;
           group = "test.io";
           kind = "TestCluster";
@@ -803,6 +805,7 @@ let
       { scope, ... }:
       let
         crdRef = scope.mkCRDRef {
+          controller = null;
           group = "cilium.io";
           kind = "CiliumNetworkPolicy";
           plural = "ciliumnetworkpolicies";
@@ -952,6 +955,7 @@ let
         ref =
           kind: plural:
           scope.mkCRDRef {
+            controller = null;
             group = "monitoring.coreos.com";
             inherit kind plural;
             version = "v1";
@@ -3691,6 +3695,7 @@ let
                 # A Knative Service is a custom resource, so its build needs
                 # a declaration of its kind (check 21).
                 knativeCrd = scope.mkCRDRef {
+                  controller = null;
                   holdsData = false;
                   group = "serving.knative.dev";
                   kind = "Service";

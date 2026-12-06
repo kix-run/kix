@@ -475,6 +475,7 @@ in
               };
             };
             crd = scope.mkCRDRef {
+              controller = null;
               holdsData = false;
               group = "example.com";
               kind = "Widget";
@@ -497,6 +498,7 @@ in
           { self, scope, ... }:
           {
             crd = scope.mkCRDRef {
+              controller = null;
               group = "snapshot.storage.k8s.io";
               kind = "VolumeSnapshot";
               plural = "volumesnapshots";

@@ -779,4 +779,53 @@ in
         }
     )
     || throw "rke2 platform intents, missing ${builtins.toJSON missing}: ${builtins.toJSON cnps}";
+
+  # With network policy on, the k3s flavour declares an intent for each
+  # component k3s installs in kube-system, so Cilium's default deny leaves
+  # them working. Without network policy it declares none.
+  cilium-flavour-k3s-platform-intents =
+    let
+      k3sCluster =
+        netpol:
+        stubEval.buildCluster {
+          name = "test";
+          modules = [
+            (import ../../flavors/k3s.nix)
+            {
+              cluster.roles.cni.binding = "absent";
+              networkPolicy.enable = netpol;
+              instances.kube-system.cilium.package = ciliumPackage;
+            }
+          ];
+        };
+      ms = manifests (k3sCluster true);
+      cnps = namesOf (ofKind "CiliumNetworkPolicy" ms);
+      expected = [
+        "kube-system-default-deny"
+        "k3s-coredns-egress"
+        "k3s-coredns-ingress"
+        "k3s-local-path-provisioner-egress"
+        "k3s-metrics-server-egress"
+        "k3s-metrics-server-ingress"
+        "k3s-traefik-egress"
+        "k3s-traefik-ingress"
+        "k3s-helm-install-traefik-egress"
+        "k3s-helm-install-traefik-crd-egress"
+      ];
+      missing = builtins.filter (n: !(builtins.elem n cnps)) expected;
+      provisioner = byName "k3s-local-path-provisioner-egress" ms;
+      helmInstall = byName "k3s-helm-install-traefik-egress" ms;
+      withoutNetpol = namesOf (ofKind "CiliumNetworkPolicy" (manifests (k3sCluster false)));
+    in
+    (
+      missing == [ ]
+      && provisioner.metadata.namespace == "kube-system"
+      && provisioner.spec.endpointSelector.matchLabels == { app = "local-path-provisioner"; }
+      &&
+        helmInstall.spec.endpointSelector.matchLabels == {
+          "helmcharts.helm.cattle.io/chart" = "traefik";
+        }
+      && builtins.filter (n: lib.hasPrefix "k3s-" n) withoutNetpol == [ ]
+    )
+    || throw "k3s platform intents, missing ${builtins.toJSON missing}: ${builtins.toJSON cnps}";
 }

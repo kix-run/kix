@@ -142,13 +142,20 @@ pub const OBJECT_HASH_LEN: usize = 32;
 /// makes the next deploy apply every object once.
 pub fn object_hash(manifest: &Value) -> String {
     use sha2::{Digest, Sha256};
-    let mut v = super::sent::of(manifest).into_owned();
-    super::sent::strip_retired_notes(&mut v);
-    strip_null_values(&mut v);
-    let canonical = serde_json::to_vec(&sort_keys(&v)).unwrap_or_default();
+    let canonical = serde_json::to_vec(&hashed_form(manifest)).unwrap_or_default();
     let mut hex = format!("{:x}", Sha256::digest(canonical));
     hex.truncate(OBJECT_HASH_LEN);
     hex
+}
+
+/// Return the form of the built manifest `manifest` that [`object_hash`]
+/// hashes: the manifest Kix sends for it, without retired notes or nulls,
+/// with its keys sorted.
+pub fn hashed_form(manifest: &Value) -> Value {
+    let mut v = super::sent::of(manifest).into_owned();
+    super::sent::strip_retired_notes(&mut v);
+    strip_null_values(&mut v);
+    sort_keys(&v)
 }
 
 #[cfg(test)]

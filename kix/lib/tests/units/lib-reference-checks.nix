@@ -41,6 +41,7 @@ let
         {
           widgetCrd = scope.mkCRDRef (
             {
+              controller = null;
               holdsData = false;
               group = "example.com";
               kind = "Widget";
@@ -63,6 +64,7 @@ let
       { self, scope, ... }:
       {
         gadgetCrd = scope.mkCRD {
+          controller = null;
           holdsData = false;
           spec = {
             group = "example.com";

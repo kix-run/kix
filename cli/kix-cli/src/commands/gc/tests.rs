@@ -1102,6 +1102,60 @@ mod revision_tests {
         }
     }
 
+    /// A full scan names the package of an orphan by the instance the
+    /// kept-orphans revision records for it. An entry written before the
+    /// revision recorded instances names no package.
+    #[test]
+    fn a_full_scan_names_the_package_the_kept_orphans_revision_records() {
+        use kix::cluster::revision::{InstanceName, Revision, RevisionObject, RevisionSpec, Slot};
+        let mut state = state(&recs(), |_| Written::Revisions);
+        let rid = |name: &str| ResourceId::new("", "ConfigMap", "d", name);
+        let entry = |name: &str| RevisionObject::of_id(&format!("h-{name}"), &rid(name));
+        let kept = Revision::new(RevisionSpec::new(
+            "a",
+            Slot::KeptOrphans,
+            vec![
+                RevisionObject {
+                    instance: Some(InstanceName {
+                        namespace: "d".into(),
+                        name: "old-app".into(),
+                    }),
+                    ..entry("left")
+                },
+                entry("stuck"),
+            ],
+        ));
+        let old = state.revision_named("a-cur", "keptOrphans");
+        state.remove_revision(&old);
+        state
+            .revisions
+            .push(kix::cluster::tenancy_fixture::revision_value(&kept));
+        state.records[0]["status"]["revisions"]["keptOrphans"] = json!(kept.name);
+        let tenancy = state.tenancy("a");
+        let live: Vec<_> = ["web", "left", "stuck"]
+            .iter()
+            .map(|n| state.object(n))
+            .collect();
+        let expected: HashSet<String> = [plan::live_identity(&state.object("web"))].into();
+        let judged = judge_hard(&live, &expected, &tenancy);
+        let mut packages: Vec<(&str, Option<&str>, Option<&str>)> = judged
+            .garbage
+            .iter()
+            .map(|g| {
+                (
+                    g.id.name.as_str(),
+                    g.package_namespace.as_deref(),
+                    g.package.as_deref(),
+                )
+            })
+            .collect();
+        packages.sort();
+        assert_eq!(
+            packages,
+            [("left", Some("d"), Some("old-app")), ("stuck", None, None)]
+        );
+    }
+
     /// Return the state of Kix cluster `a` whose current record kept a
     /// custom resource `a-widget` (written as a ConfigMap) and the operator
     /// that removes its finalizer, with the kept-orphans revision recording

@@ -38,6 +38,7 @@ let
         {
           gadgetCrd = scope.mkCRD (
             {
+              controller = null;
               spec = {
                 group = "example.com";
                 scope = "Namespaced";
@@ -64,6 +65,7 @@ let
           );
           widgetCrd = scope.mkCRDRef (
             {
+              controller = null;
               group = "example.com";
               kind = "Widget";
               plural = "widgets";
@@ -173,6 +175,7 @@ in
         extra: scope:
         scope.mkCRDRef (
           {
+            controller = null;
             group = "example.com";
             kind = "Widget";
             plural = "widgets";
@@ -240,6 +243,7 @@ in
               inherit lifecycle;
               extraParts = scope: rec {
                 probeCrd = scope.mkCRDRef {
+                  controller = null;
                   group = "monitoring.example.com";
                   kind = "Probe";
                   plural = "probes";
@@ -282,6 +286,7 @@ in
           { self, scope, ... }:
           {
             crd = scope.mkCRDRef {
+              controller = null;
               group = "example.com";
               kind = "Widget";
               plural = "widgets";
@@ -327,6 +332,7 @@ in
             // {
               extraParts = scope: rec {
                 probeCrd = scope.mkCRDRef {
+                  controller = null;
                   group = "monitoring.example.com";
                   kind = "Probe";
                   plural = "probes";
@@ -400,6 +406,7 @@ in
               extraParts = scope: rec {
                 ref = scope.mkCRDRef (
                   {
+                    controller = null;
                     inherit group;
                     kind = "Snapshot";
                     plural = "snapshots";

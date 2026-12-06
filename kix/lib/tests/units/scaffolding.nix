@@ -19,6 +19,7 @@ let
       { self, scope, ... }:
       {
         crds.fooThings = scope.mkCRD {
+          controller = null;
           holdsData = false;
           spec = {
             group = "example.com";

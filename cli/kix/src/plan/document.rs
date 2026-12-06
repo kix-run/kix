@@ -520,6 +520,8 @@ pub struct ChangedPackage {
 /// is. A manifest over [`super::MAX_SHOWN_MANIFEST_BYTES`] reads
 /// `"(N bytes, not shown)"`. `kix plan` shows the live object and the
 /// dry-run result of each object the apiserver answered for.
+/// The old side of an object whose old content Kix did not record reads
+/// [`super::OLD_NOT_RECORDED`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ManifestSides {
     /// Absent when the resource does not exist on the old side.
@@ -543,6 +545,8 @@ pub struct ModifiedResource {
 /// [`super::SECRET_NOT_SHOWN`], or [`super::SECRET_CHANGED_NOT_SHOWN`] on the
 /// new side when the old side differs; a value over
 /// [`super::MAX_SHOWN_VALUE_BYTES`] reads `"(N bytes, not shown)"`.
+/// An object whose old content Kix did not record has one change, at `$`,
+/// whose old side reads [`super::OLD_NOT_RECORDED`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct FieldChange {
     pub path: String,

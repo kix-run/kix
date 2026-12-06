@@ -88,8 +88,8 @@ fn each_definition_has_the_number_of_its_content() {
         ),
         (
             crate::cluster::revision::crd_name(),
-            2,
-            "6086e6e86d95a9d44801c588992dde97a7f158250e779acfc4f56919111d616e",
+            3,
+            "325f6d766802b12b4c755f39bd8ba4230f4a4f82d4112546c11e4a652afd64fa",
         ),
     ];
     let found: Vec<(String, u32, String)> = all()

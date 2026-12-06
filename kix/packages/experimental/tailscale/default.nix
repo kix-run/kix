@@ -443,6 +443,7 @@ in
           proxyGroupPolicies = scope.mkCRD {
             spec = vendored "proxygrouppolicies";
             holdsData = false;
+            controller = self.deployment;
             usesAtLeast = _: { };
           };
           proxyGroups = scope.mkCRD {

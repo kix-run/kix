@@ -1611,7 +1611,11 @@ impl<'a> Planner<'a> {
         let activation_identity_hash =
             record.and_then(|m| keys::get(m, keys::IDENTITY_HASH).map(str::to_string));
 
-        let mut pkg_diff = diff_sent(&baseline.diff_side(new_graph), new_graph);
+        let mut pkg_diff = diff_sent(
+            &baseline.diff_side(new_graph),
+            new_graph,
+            baseline.unrecorded(),
+        );
         pkg_diff.keep_shared(&shared_orphans);
         let aliased = pkg_diff.aliased_moves();
         if !aliased.is_empty() {
