@@ -1063,6 +1063,17 @@ in
           fix = "Review the `kix plan` output before deploying. To clear this warning, move the cluster to Kubernetes ${window.minVersion} to ${window.maxVersion} and update k8sVersion.";
         };
 
+      # Refuse a `k8sVersion` older than the oldest Kubernetes Kix runs
+      # against, so the build fails before a deploy would.
+      minimumAssertions =
+        lib.optional (cfg.k8sVersion != null && versions.atLeast cfg.k8sVersion kubernetes.minimum == false)
+          {
+            assertion = false;
+            id = "K7858";
+            message = "cluster '${name}' sets k8sVersion to ${cfg.k8sVersion}, but Kix requires Kubernetes ${kubernetes.minimum} or newer.";
+            fix = "Upgrade the cluster to Kubernetes ${kubernetes.minimum} or newer and update k8sVersion, or use Kix 0.11 or older with this cluster.";
+          };
+
       # Report missing DNS once for the cluster, however many instances
       # lack it.
       dnsWarnings = lib.optional (builtins.any (inst: inst._dnsMissing or false) allInstancesList) {
@@ -1520,6 +1531,7 @@ in
         extraAssertions =
           crossScorecardDiag.assertions
           ++ map (refusal: { assertion = false; } // refusal) autoResult.besideConsumerRefusals
+          ++ minimumAssertions
           ++ sharedClusterObjectAssertions
           ++ podSecurityAssertions
           ++ quotaAssertions

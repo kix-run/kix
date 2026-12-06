@@ -66,6 +66,9 @@ older. Commands still read `/version` when `KIX_PREFLIGHT=0` is set. If Kix
 cannot read `/version`, it continues, and stops with `[K7858]` during API
 discovery if the server does not return aggregated discovery.
 
+A cluster definition whose `k8sVersion` is older than 1.30 fails to build
+with the same error, so `kix check` reports it before any deploy.
+
 ## Compression
 
 Kix asks the API server for gzip-compressed responses on every request except

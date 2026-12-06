@@ -38,6 +38,8 @@ use super::errors::api_error;
 /// The oldest Kubernetes version Kix runs against, as `(major, minor)`. Kix
 /// reads the resource types a cluster serves from the aggregated discovery
 /// document only, which every Kubernetes from 1.30 serves.
+/// The library refuses a cluster whose `k8sVersion` is older, with the same
+/// id (`minimum` in `kix/lib/core/kubernetes.nix`).
 pub const MINIMUM: (u64, u64) = (1, 30);
 
 /// Why Kix does not run against the API server a command connected to.
@@ -420,6 +422,17 @@ pub async fn note(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The library refuses a `k8sVersion` older than the same minimum the
+    /// CLI refuses at connect.
+    #[test]
+    fn the_library_and_the_cli_agree_on_the_minimum() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../kix/lib/core/kubernetes.nix");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let want = format!("minimum = \"{}.{}\";", MINIMUM.0, MINIMUM.1);
+        assert!(text.contains(&want), "{} lacks {want}", path.display());
+    }
     use crate::cluster::fake_api::FakeApi;
 
     fn parts(text: &str) -> Option<Vec<u64>> {

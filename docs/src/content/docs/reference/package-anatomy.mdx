@@ -171,11 +171,11 @@ meta = {
     reason = "Requires Grafana 10+ data source provisioning format";
   };
   k8s = {
-    minVersion = "1.28";
-    reason = "The CRDs use a validation rule added in Kubernetes 1.28";
+    minVersion = "1.33";
+    reason = "Runs its log shipper as a native sidecar container, stable in Kubernetes 1.33";
     supported = {
-      minVersion = "1.30";
-      maxVersion = "1.32";
+      minVersion = "1.34";
+      maxVersion = "1.36";
       source = "the compatibility table in the upstream README";
     };
   };
