@@ -49,9 +49,27 @@ configMap = scope.mkResource {
 | `requires` | list of resources | `[ ]` | Explicit deployment dependencies that are not already referenced via `.out` string interpolation inside the manifest. |
 | `extraDeps` | list of resources | `[ ]` | Escape-hatch dependencies used when a dependency does not appear in the manifest and `requires` is not applicable. |
 | `extra` | attrset | `{ }` | Top-level manifest fields for kinds that place configuration outside `spec` (such as `rules`, `roleRef`, `subjects`, `webhooks`, or `provisioner`). |
+| `whenRemoved` | `"keep"` or `null` | `null` | `"keep"` leaves the object on the cluster when it leaves the build: no `kix deploy --prune`, Kix operator prune, or `kix gc` deletes it. See [`whenRemoved`](#whenremoved). Omitted from the rendered manifest. |
 | `ownership.cede` | list of strings | `[ ]` | Field paths ceded to in-cluster controllers during Server-Side Apply. Paths are dot-separated and can select list items with `[*]`, `[<index>]`, or `[<key>=<value>, ...]` (see [`kix.run/cede-fields`](/docs/reference/annotations-crds-and-receipts/#kixruncede-fields)). |
 | `factBehavior` | `{ endpoint?: "conduct" \| "terminate" }` | `{ }` | Overrides how the network-policy engine treats endpoints on custom resources (`"conduct"` forwards traffic to backing pods; `"terminate"` stops at the resource). |
 | `accept` | list of `{ rule; container?; reason; }` | `[ ]` | Scorecard findings to accept on this resource, each with a `reason` (see [`accept`](#accept)). Omitted from the rendered manifest. |
+
+### `whenRemoved`
+
+Some objects must outlive the package that made them. The `cilium` package writes a `HelmChartConfig` that RKE2 merges into the Cilium it installs, and deleting it resets the cluster's networking to RKE2's defaults. Set `whenRemoved = "keep"` on such an object, with `scope.mkResource` or `scope.mkCR`:
+
+```nix
+helmChartConfig = scope.mkCR helmChartConfigCrd {
+  name = "rke2-cilium";
+  whenRemoved = "keep";
+  spec.valuesContent = builtins.toJSON values;
+};
+```
+
+- While the object is in the build, nothing changes. Kix applies it like any other object.
+- When it leaves the build, because the package dropped it or the instance was removed, `kix plan` lists it with the prune fate `kept_declared`, and no prune deletes it. `kix gc` lists it as kept by its package and deletes nothing. Delete it with `kubectl` when it is no longer needed.
+- Kix decides from the last build that contained the object. Removing `whenRemoved` and the object in the same change still keeps it. To let a later prune delete it, deploy once without `whenRemoved` first.
+- Kix records the choice in the object's [`PackageInstanceRevision`](/docs/reference/annotations-crds-and-receipts/#packageinstancerevision) entry, so a deploy from another machine, or by the Kix operator, keeps the object too.
 
 ### Rules on `extra`
 

@@ -52,7 +52,8 @@ pub use convert::Conversion;
 pub use map::{FORMAT as MAP_FORMAT, RevisionMap, UnreadableMap};
 pub use spec::{
     AppliedKey, FORMAT, ImportedObject, MAX_BYTES, Need, REBUILT, ReadError, Revision,
-    RevisionImport, RevisionObject, RevisionSet, RevisionSpec, Slot, TooLarge, name_of,
+    RevisionImport, RevisionObject, RevisionSet, RevisionSpec, Slot, TooLarge, WhenRemoved,
+    kept_when_removed, name_of,
 };
 pub use store::{Created, Listed, RevisionError, Revisions};
 

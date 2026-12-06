@@ -738,24 +738,36 @@ mod never_pruned_tests {
         ResourceId::new(group, kind, CLUSTER_SCOPED, name)
     }
 
-    /// A CRD or Namespace dropped from the build is kept; everything else,
-    /// including custom resources of a kept CRD, is deleted in the given order.
+    /// A CRD or Namespace dropped from the build is kept, and so is an object
+    /// its package keeps when removed. Everything else, including custom
+    /// resources of a kept CRD, is deleted in the given order.
     #[test]
-    fn crds_and_namespaces_are_kept() {
+    fn crds_namespaces_and_declared_objects_are_kept() {
+        use crate::manifest::lifecycle::{KeptWhenRemoved, NeverPruned};
+        let declared = rid("ConfigMap", "settings");
+        let mut keep = KeptWhenRemoved::default();
+        keep.insert(declared.clone());
         let garbage = vec![
             rid("Widget", "w1"),
             rid("CustomResourceDefinition", "widgets.example.com"),
+            declared.clone(),
             rid("ConfigMap", "old"),
             rid("Namespace", "gone"),
         ];
-        let (delete, kept) = split_never_pruned(garbage);
+        let (delete, kept) = keep.split_kept(garbage);
         assert_eq!(delete, vec![rid("Widget", "w1"), rid("ConfigMap", "old")]);
         assert_eq!(
             kept,
             vec![
                 rid("CustomResourceDefinition", "widgets.example.com"),
+                declared.clone(),
                 rid("Namespace", "gone"),
             ]
+        );
+        assert_eq!(keep.never_pruned(&declared), Some(NeverPruned::Declared));
+        assert_eq!(
+            keep.never_pruned(&rid("Namespace", "gone")),
+            Some(NeverPruned::Kind)
         );
     }
 }

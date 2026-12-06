@@ -601,6 +601,7 @@ fn a_manifest_names_its_object_by_its_object_hash() {
             namespace: Some("apps".into()),
             name: "a".into(),
             needs: Vec::new(),
+            when_removed: None,
         }
     );
 }
@@ -641,6 +642,7 @@ fn a_revision_too_large_to_store_names_its_instance() {
             namespace: Some("data".into()),
             name: format!("config-{i}"),
             needs: Vec::new(),
+            when_removed: None,
         })
         .collect();
     let slot = set.instances["data/db"].spec.slot.clone();
@@ -809,6 +811,7 @@ fn the_size_estimate_counts_needs() {
         needs: (0..needs)
             .map(|i| Need::of(&dep, Some(&format!("role{i}"))))
             .collect(),
+        when_removed: None,
     };
     let bare = Revision::new(RevisionSpec::new(CLUSTER, slot.clone(), vec![object(0)]));
     let with = Revision::new(RevisionSpec::new(CLUSTER, slot, vec![object(3)]));
@@ -1160,6 +1163,7 @@ mod applied_tests {
             namespace: Some("app".into()),
             name: name.into(),
             needs: Vec::new(),
+            when_removed: None,
         }
     }
 
@@ -1702,4 +1706,39 @@ fn edges_pass_through_a_marker_no_manifest_stands_for() {
     assert_eq!(direct, std::slice::from_ref(&crd_ref));
     assert_eq!(edges.imports_reached([&cr]).len(), 1);
     assert!(edges.imports_reached([&a]).is_empty());
+}
+
+/// A revision records `whenRemoved: keep` for an object whose build marks it,
+/// leaves the field out for every other object, and reads it back.
+#[test]
+fn a_revision_records_what_its_package_keeps_when_removed() {
+    let object = |name: &str, keep: bool| {
+        let mut v = json!({
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "metadata": { "name": name, "namespace": "app" },
+        });
+        if keep {
+            v["metadata"]["annotations"] = json!({ keys::WHEN_REMOVED: keys::WHEN_REMOVED_KEEP });
+        }
+        RevisionObject::of_manifest(&v)
+    };
+    let kept = object("settings", true);
+    let plain = object("other", false);
+    assert_eq!(kept.when_removed, Some(WhenRemoved::Keep));
+    assert_eq!(plain.when_removed, None);
+    let written = serde_json::to_value(&kept).unwrap();
+    assert_eq!(written["whenRemoved"], "keep");
+    assert!(
+        serde_json::to_value(&plain)
+            .unwrap()
+            .get("whenRemoved")
+            .is_none()
+    );
+    let read: RevisionObject = serde_json::from_value(written).unwrap();
+    assert_eq!(read, kept);
+    // The mark is a graph note, so the object hash does not change with it.
+    assert_eq!(kept.hash, object("settings", false).hash);
+    let keep = kept_when_removed([&kept, &plain]);
+    assert!(keep.contains(&kept.resource_id()) && !keep.contains(&plain.resource_id()));
 }

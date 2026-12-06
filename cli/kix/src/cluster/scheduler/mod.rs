@@ -37,7 +37,6 @@ use std::time::Duration;
 use thiserror::Error;
 use tokio::task::JoinSet;
 
-use crate::manifest::lifecycle::never_pruned;
 use crate::manifest::types::ResourceId;
 #[cfg(test)]
 use crate::manifest::{keys, lifecycle, types::CLUSTER_SCOPED};
@@ -1213,7 +1212,7 @@ impl<'a> Run<'a> {
         } else {
             effective_orphans
                 .iter()
-                .filter(|rid| !never_pruned(rid.group_kind()))
+                .filter(|rid| self.prior.keep.never_pruned(rid).is_none())
                 .cloned()
                 .collect()
         };
@@ -1233,7 +1232,7 @@ impl<'a> Run<'a> {
             .ids()
             .iter()
             .cloned()
-            .partition(|r| never_pruned(r.group_kind()));
+            .partition(|r| self.prior.keep.never_pruned(r).is_some());
         let judged = crate::cluster::migrate::judge_deletes(&prunable, &self.prior.manifests);
         let deletes_data = prunable
             .iter()
@@ -1250,7 +1249,8 @@ impl<'a> Run<'a> {
         if prune == PrunePolicy::WarnOnly {
             return left;
         }
-        order.retain(|rid| !never_pruned(rid.group_kind()));
+        let keep = &self.prior.keep;
+        order.retain(|rid| keep.never_pruned(rid).is_none());
         if let Some(record) = &self.record
             && let Err(e) = record.before_prune().await
         {
@@ -1512,7 +1512,7 @@ impl<'a> Run<'a> {
         let never_pruned: Vec<ResourceId> = self
             .orphan_rids
             .iter()
-            .filter(|rid| never_pruned(rid.group_kind()))
+            .filter(|rid| self.prior.keep.never_pruned(rid).is_some())
             .cloned()
             .collect();
         let r = &self.result;

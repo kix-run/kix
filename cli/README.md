@@ -687,7 +687,7 @@ new Build (Build::of_flake, or --bundle → Build::carried; checked for a retire
   → head::take (the deploy lock, bound to the generation the plan read; see "Deploy lock"). Before planning, and again in `kix-cli`'s `lock::take`, a command refuses when an operator older than this Kix drives a current, queued, or deploying record of the Kix cluster (`operator::refuse_older_operator`)
   → CheckedPlan::run → scheduler::run_deploy (DAG-streaming, SSA + readiness per node, every write through Lock::guarded; the objects labelled `RevertsDrift` applied with force; the migration write right before an object's first apply)
     → record.begin: give records an older Kix wrote revisions (`revision::convert::run`), then create the Activation CR and the run's revisions; mark it Deploying
-  → the migration write to each unchanged object and kept orphan that needs it (`ResourceIo::migrate_unchanged`, best-effort) → release each orphan another Kix cluster still deploys (`ResourceIo::release`; a failed one stays in `left`) → DeployRecord::before_prune renews the lock → prune orphans (named in the plan and in `DeployEvent::PruneStart { resources, kept, delete }`, which carries the never-pruned Namespaces and CRDs in `kept` apart from `resources` under every policy, so each renderer lists them as kept; warn-only unless `--prune`) → finalize activation
+  → the migration write to each unchanged object and kept orphan that needs it (`ResourceIo::migrate_unchanged`, best-effort) → release each orphan another Kix cluster still deploys (`ResourceIo::release`; a failed one stays in `left`) → DeployRecord::before_prune renews the lock → prune orphans (named in the plan and in `DeployEvent::PruneStart { resources, kept, delete }`, which carries the never-pruned orphans in `kept` apart from `resources` under every policy: Namespaces, CRDs, and objects whose package set `whenRemoved = "keep"` (`Prior::keep`), so each renderer lists them as kept; warn-only unless `--prune`) → finalize activation
     (finalize: record_finish → Lock::commit → settle_phases; the caller releases the lock)
     (stopped before finalize? → record.abort marks the record Failed)
     (finalize failed? → DeployError::FinalizeFailed: exit non-zero, build not cached as current)
@@ -1318,7 +1318,7 @@ deploy` both refuse, naming the objects, a build whose plan leaves one out:
   same id (`--reconcile`, the repair of a stopped deploy, a rerun Job).
   Re-applies add no object and no file the cluster's recorded builds lack.
 - *Deletes* (D): the orphans the prune deletes under `--prune`
-  (`deletes_of`: not `never_pruned`). Each must be removed in the diff
+  (`deletes_of`: not `KeptWhenRemoved::never_pruned`). Each must be removed in the diff
   (`Shown::deletes`, kept and shared ones aside) or, when the plan read the
   cluster, in its `prune` section.
 - Outside the check, because Kix writes them and no build file describes
@@ -1572,8 +1572,21 @@ account may neither list nor get (`Live::Unread`) stops the plan with
 `inventory::ReadForbidden`, which names the resources and the verbs. `kix gc`
 rewrites the kept-orphans revision without an entry only when the object is
 known absent or its delete reported it gone (`KeptBaseline::unknown`). The
-kept-orphans revision also names the orphans of kinds Kix never prunes
-(`ops::Left::never_pruned`).
+kept-orphans revision also names the orphans Kix never prunes
+(`ops::Left::never_pruned`), and keeps `whenRemoved: keep` on each object
+whose package chose it.
+
+One type decides which orphans no prune deletes:
+`kix_core::manifest::lifecycle::KeptWhenRemoved`. `never_pruned(rid)` answers
+`Kind` for a Namespace or CRD and `Declared` for an object whose package set
+`whenRemoved = "keep"`. The choice reaches it from the build's
+`kix.run/when-removed` annotation (a graph note, so never sent and left out of
+the object hash) or from `RevisionObject::when_removed`, the revision entry a
+deploy writes from that annotation. `Prior::keep` holds it for a deploy and a
+plan (from the ledger's revisions and the baseline builds), `kix diff` reads it
+from the current record's revisions, and `kix gc` from the kept-orphans
+revision and the kept builds. The deploy's prune, the plan's `kept_declared`
+prune fate, `PackageDiff::keep_declared`, and `kix gc`'s kept list all ask it.
 
 An orphan is a live, prunable object that the new build does not make and that
 the current record's revisions, its kept-orphans revision, or a `Failed` or

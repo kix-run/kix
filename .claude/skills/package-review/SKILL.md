@@ -320,6 +320,7 @@ when a check fails or the path is not evaluated by default.
 - E11. Do Helm-parity knobs remain (`namePrefix`, `releaseName` options, `fullnameOverride`, `labelStyle = "helm"`)? Fix: delete; names from `scope.instanceName`.
 - E12. Do clusters `lib.mkForce` away a package default, or do several clusters repeat the same override? That means the default is wrong. Fix: change the default.
 - E13. Do `partsOverlays` in clusters rebuild builders the package could export? Fix: export them on `out`.
+- E14. Does an object stay in use after its instance is removed, so that a prune which deletes it breaks the cluster (a configuration another installer merges, such as RKE2's `HelmChartConfig` for its own Cilium)? Fix: `whenRemoved = "keep";` on its `scope.mkResource` or `scope.mkCR`, with a comment that says what deleting it breaks. Is `whenRemoved` set on anything else, such as an object that holds data? Fix: remove it. Data is `holdsData`'s job, and the plan warns before such a delete. A kept object stays until someone deletes it with `kubectl`.
 
 ### Naming and multiple instances (Na)
 

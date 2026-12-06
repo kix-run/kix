@@ -28,6 +28,7 @@ use serde_json::Value;
 use crate::cluster::revision::{Need, Revision, RevisionImport};
 use crate::cluster::tenancy::Tenancy;
 use crate::manifest::keys;
+use crate::manifest::lifecycle::KeptWhenRemoved;
 use crate::manifest::types::ResourceId;
 
 /// The recorded dependency edges of a set of objects, by object.
@@ -231,6 +232,10 @@ pub struct Prior {
     /// earlier revisions or builds give each object. A kept-orphans
     /// revision names an orphan with them.
     pub hashes: HashMap<ResourceId, BTreeSet<String>>,
+    /// The objects whose package set `whenRemoved = "keep"` on them, from
+    /// the builds' annotations or the revisions' entries. No prune deletes
+    /// them.
+    pub keep: KeptWhenRemoved,
 }
 
 impl Prior {
@@ -247,6 +252,7 @@ impl Prior {
                 .insert(crate::manifest::hash::object_hash(m));
         }
         Prior {
+            keep: KeptWhenRemoved::of_manifests(&manifests),
             manifests,
             edges,
             hashes,
@@ -270,6 +276,10 @@ impl Prior {
                 .or_default()
                 .insert(object.hash.clone());
         }
+        let mut keep = KeptWhenRemoved::of_manifests(&manifests);
+        keep.extend(&crate::cluster::revision::kept_when_removed(
+            revisions.clone().into_iter().flat_map(|r| &r.spec.objects),
+        ));
         let edges = Edges::of_revisions(revisions);
         for (rid, import) in &edges.imports {
             hashes
@@ -281,6 +291,7 @@ impl Prior {
             manifests,
             edges,
             hashes,
+            keep,
         }
     }
 }

@@ -402,7 +402,8 @@ impl ActivationRecord {
 /// `prior` gives it, or with [`crate::cluster::revision::REBUILT`] when
 /// `prior` gives none, and the edges `prior` records, the objects `unknown`
 /// names, and the objects of `carried`, the current record's kept-orphans
-/// revision when a run carries it forward unexamined.
+/// revision when a run carries it forward unexamined. An object `prior`
+/// keeps when removed stays marked, so later deploys keep it too.
 ///
 /// A run writes this revision when it finalizes, and a plan builds it from
 /// what it knows to refuse one too large to store before the lock.
@@ -426,7 +427,11 @@ pub(crate) fn kept_orphans_revision<'a>(
             };
             hashes
                 .into_iter()
-                .map(|hash| RevisionObject::of_id(hash, rid).with_needs(needs.clone()))
+                .map(|hash| {
+                    RevisionObject::of_id(hash, rid)
+                        .with_needs(needs.clone())
+                        .kept_when_removed(prior.keep.contains(rid))
+                })
                 .collect::<Vec<_>>()
         })
         .collect();
@@ -961,6 +966,7 @@ mod tests {
                 namespace: Some(ns.into()),
                 name: name.into(),
                 needs: Vec::new(),
+                when_removed: None,
             }
         }
 
@@ -1974,6 +1980,47 @@ mod tests {
             assert_eq!(kept_objects(&api, "one"), ["old-ns"]);
         }
 
+        /// An orphan its package keeps when removed is named by the
+        /// kept-orphans revision with `whenRemoved: keep`, so a later deploy
+        /// and `kix gc` keep it too.
+        #[tokio::test]
+        async fn the_kept_orphans_revision_marks_what_its_package_keeps() {
+            let api = FakeApi::new([activation("one", "Deploying", None)]);
+            let mut settings = left_manifest("settings", "2");
+            settings["metadata"]["annotations"][keys::WHEN_REMOVED] =
+                json!(keys::WHEN_REMOVED_KEEP);
+            let manifests = [left_manifest("stale", "1"), settings.clone()];
+            let lock = lock(&api, "one").await;
+            let one = run(&api, "one", Some(build("1")), Some(lock.clone())).await;
+            one.begin().await.unwrap();
+            one.finalize(
+                false,
+                Left {
+                    orphans: &[ResourceId::from_value(&manifests[0])],
+                    never_pruned: &[ResourceId::from_value(&settings)],
+                    prior: &crate::cluster::edges::Prior::of_build(manifests.to_vec()),
+                },
+            )
+            .await
+            .unwrap();
+            lock.release().await.unwrap();
+            let kept = stored_map(&api, "one").unwrap().kept_orphans.unwrap();
+            let obj = api.object(revision::KIND, &kept).unwrap();
+            let marks: Vec<(String, Option<String>)> = obj["spec"]["objects"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|o| {
+                    (
+                        o["name"].as_str().unwrap().to_string(),
+                        o["whenRemoved"].as_str().map(str::to_string),
+                    )
+                })
+                .collect();
+            assert!(marks.contains(&("settings".to_string(), Some("keep".to_string()))));
+            assert!(marks.contains(&("stale".to_string(), None)));
+        }
+
         /// The objects a plan could not find out about, because the cluster
         /// does not serve their kind, keep their place in the kept-orphans
         /// revision.
@@ -1989,6 +2036,7 @@ mod tests {
                 namespace: Some("app".into()),
                 name: "unserved".into(),
                 needs: Vec::new(),
+                when_removed: None,
             }];
             one.begin().await.unwrap();
             one.finalize(false, none_left()).await.unwrap();

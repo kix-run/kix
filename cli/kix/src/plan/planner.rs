@@ -80,6 +80,7 @@ use crate::cluster::scheduler::{
 use crate::cluster::session::LazySession;
 use crate::cluster::stream::{DeployObserver, DeployResult, NodeId};
 use crate::eval::store_graph::StoreGraph;
+use crate::manifest::lifecycle::KeptWhenRemoved;
 use crate::manifest::types::ResourceId;
 use crate::manifest::{keys, lifecycle};
 
@@ -446,6 +447,12 @@ impl CheckedPlan {
             let api = discovery::api_for(&target.client, ar, scope, rid);
             *taken = ask(&api, rid, &manager, &manifest).await;
         }
+    }
+
+    /// Return the objects whose package set `whenRemoved = "keep"` on them,
+    /// which no prune deletes.
+    pub fn keep(&self) -> &KeptWhenRemoved {
+        &self.prior.keep
     }
 
     /// Return the orphans that this cluster's prune may delete. Orphans that
@@ -1682,6 +1689,19 @@ impl<'a> Planner<'a> {
             )
         };
 
+        // The live object of an orphan says what it is now. An earlier
+        // build may name a different object with the same kind and name.
+        let baseline_manifests = baseline.manifests();
+        let orphan_markers = import_markers(&[&orphan_manifests, &baseline_manifests], &orphans);
+        let prior = {
+            let manifests =
+                crate::cluster::apply::baseline_manifests(&baseline_manifests, &[orphan_manifests]);
+            match ledger {
+                Some(ledger) => ledger.prior(manifests),
+                None => Prior::of_build(manifests),
+            }
+        };
+        pkg_diff.keep_declared(&prior.keep);
         let listed_deletes: &[ResourceId] = match client {
             Some(_) => &orphans,
             None => &[],
@@ -1690,7 +1710,7 @@ impl<'a> Planner<'a> {
             &pkg_diff.shown,
             new_graph,
             &plan,
-            &deletes_of(self.flags.prune, &orphans),
+            &deletes_of(self.flags.prune, &orphans, &prior.keep),
             listed_deletes,
             baseline.ran(),
         )
@@ -1706,25 +1726,14 @@ impl<'a> Planner<'a> {
             .map_err(|e| PlanError::RevisionTooLarge(Box::new(e)))?;
         // An orphan the prune deletes needs no migration write, and a deploy
         // with `--only` keeps none.
-        let deleted: HashSet<ResourceId> =
-            deletes_of(self.flags.prune, &orphans).into_iter().collect();
+        let deleted: HashSet<ResourceId> = deletes_of(self.flags.prune, &orphans, &prior.keep)
+            .into_iter()
+            .collect();
         migrations.objects.extend(
             orphan_migrations
                 .into_iter()
                 .filter(|rid| orphans.contains(rid) && !deleted.contains(rid)),
         );
-        // The live object of an orphan says what it is now. An earlier
-        // build may name a different object with the same kind and name.
-        let baseline_manifests = baseline.manifests();
-        let orphan_markers = import_markers(&[&orphan_manifests, &baseline_manifests], &orphans);
-        let prior = {
-            let manifests =
-                crate::cluster::apply::baseline_manifests(&baseline_manifests, &[orphan_manifests]);
-            match ledger {
-                Some(ledger) => ledger.prior(manifests),
-                None => Prior::of_build(manifests),
-            }
-        };
         check_kept_orphans_size(
             cluster,
             self.flags.prune,
@@ -2048,13 +2057,19 @@ fn check_kept_orphans_size(
     )))
 }
 
-pub(crate) fn deletes_of(prune: PrunePolicy, orphans: &[ResourceId]) -> Vec<ResourceId> {
+/// Return the orphans a run with prune policy `prune` deletes: none
+/// without `--prune`, and never one that `keep` leaves on the cluster.
+pub(crate) fn deletes_of(
+    prune: PrunePolicy,
+    orphans: &[ResourceId],
+    keep: &KeptWhenRemoved,
+) -> Vec<ResourceId> {
     if prune != PrunePolicy::Delete {
         return Vec::new();
     }
     orphans
         .iter()
-        .filter(|rid| !lifecycle::never_pruned(rid.group_kind()))
+        .filter(|rid| keep.never_pruned(rid).is_none())
         .cloned()
         .collect()
 }
@@ -2437,7 +2452,7 @@ mod tests {
                 dep_affected_resources: Vec::new(),
                 added_resources: Vec::new(),
                 removed_resources: Vec::new(),
-                shared_kept: Vec::new(),
+                kept_on_cluster: Vec::new(),
             });
         checked.relabel_reverted_writes();
         let changes: Vec<(&str, WriteChange)> = checked

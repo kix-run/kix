@@ -2002,15 +2002,16 @@ mod tests {
             );
         }
 
-        /// The eight retired notes, which no request may carry but the
+        /// The nine retired notes, which no request may carry but the
         /// Activation record's own.
-        const RETIRED: [&str; 8] = [
+        const RETIRED: [&str; 9] = [
             keys::IDENTITY_HASH,
             keys::DEPENDS_ON,
             keys::PACKAGE,
             keys::PACKAGE_NAMESPACE,
             keys::LIFECYCLE,
             keys::FIXED_FIELDS,
+            keys::WHEN_REMOVED,
             keys::ACTIVATIONS,
             keys::APPLIED_HASH,
         ];

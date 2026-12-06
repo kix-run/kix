@@ -82,6 +82,24 @@ pub struct RevisionObject {
     /// revision, where the edges are not recorded.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<Need>,
+    /// `keep` when the object's package set `whenRemoved = "keep"` on it:
+    /// no prune or `kix gc` deletes it once it leaves the build. Omitted
+    /// otherwise, so a revision without it reads as it always did.
+    #[serde(
+        default,
+        rename = "whenRemoved",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub when_removed: Option<WhenRemoved>,
+}
+
+/// What prune does with an object once it leaves the build, when its
+/// package chose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WhenRemoved {
+    /// Leave it on the cluster.
+    Keep,
 }
 
 /// One object a revision entry depends on, by name.
@@ -174,6 +192,7 @@ impl RevisionObject {
             namespace: _,
             name: _,
             needs: _,
+            when_removed: _,
         } = self;
         AppliedKey {
             rid: self.resource_id(),
@@ -223,8 +242,30 @@ impl RevisionObject {
             namespace: (rid.namespace != CLUSTER_SCOPED).then_some(rid.namespace),
             name: rid.name,
             needs: Vec::new(),
+            when_removed: lifecycle::keeps(manifest).then_some(WhenRemoved::Keep),
         }
     }
+
+    /// Return this object marked kept when it leaves the build, when `keep`
+    /// says so.
+    pub fn kept_when_removed(mut self, keep: bool) -> RevisionObject {
+        self.when_removed = keep.then_some(WhenRemoved::Keep);
+        self
+    }
+}
+
+/// Return the revision entries of `objects` that are kept when they leave
+/// the build ([`RevisionObject::when_removed`]).
+pub fn kept_when_removed<'a>(
+    objects: impl IntoIterator<Item = &'a RevisionObject>,
+) -> lifecycle::KeptWhenRemoved {
+    let mut keep = lifecycle::KeptWhenRemoved::default();
+    for object in objects {
+        if object.when_removed.is_some() {
+            keep.insert(object.resource_id());
+        }
+    }
+    keep
 }
 
 /// One import marker of a revision: an object of the build that stands for

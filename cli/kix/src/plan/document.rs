@@ -1127,6 +1127,9 @@ pub enum PruneFate {
     KeptSkipped,
     /// A Namespace or CRD: never deleted automatically.
     KeptNeverPruned,
+    /// Its package set `whenRemoved = "keep"` on it: never deleted
+    /// automatically.
+    KeptDeclared,
     /// Another Kix cluster's current build contains it.
     KeptShared,
     /// It changed since it was read; the next prune checks it again.

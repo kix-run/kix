@@ -347,7 +347,7 @@ fn diff_resource_maps(
         dep_affected_resources,
         added_resources,
         removed_resources,
-        shared_kept: Vec::new(),
+        kept_on_cluster: Vec::new(),
     }
 }
 

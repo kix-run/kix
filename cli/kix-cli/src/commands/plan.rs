@@ -27,7 +27,7 @@ use kix::cluster::stream::{
 };
 use kix::cluster::watchdog::StallPolicy;
 use kix::eval::store_graph::StoreGraph;
-use kix::manifest::lifecycle;
+use kix::manifest::lifecycle::{KeptWhenRemoved, NeverPruned};
 use kix::manifest::types::ResourceId;
 use kix::plan::document::{
     AdmissionRefusal, Build, Checked, Conflict, ConflictOwner, DataJudgement, DeployedBuild,
@@ -746,6 +746,7 @@ fn prune_entries(
         checked.orphans(),
         checked.orphan_markers(),
         &checked.orphan_data(),
+        checked.keep(),
         checked.flags().prune,
         answers,
         left_behind,
@@ -763,12 +764,13 @@ fn prune_entries(
 /// Return the [`PruneEntry`] of each of `orphans` under prune policy
 /// `policy`, with the dry run's `answers` and the objects `left_behind` that
 /// each orphan's kind leaves on the cluster. `markers` are the orphans that
-/// are import markers, and `data` says what Kix knows about each orphan's
-/// data.
+/// are import markers, `data` says what Kix knows about each orphan's data,
+/// and `keep` names the orphans their package keeps when removed.
 fn orphan_entries(
     orphans: &[ResourceId],
     markers: &HashSet<ResourceId>,
     data: &HashMap<ResourceId, Judged>,
+    keep: &KeptWhenRemoved,
     policy: PrunePolicy,
     answers: &HashMap<ResourceId, PruneAnswer>,
     left_behind: Option<&HashMap<ResourceId, LeftBehind>>,
@@ -777,7 +779,7 @@ fn orphan_entries(
         .iter()
         .map(|rid| {
             let answer = answers.get(rid);
-            let mut entry = prune_entry(rid, policy, answer);
+            let mut entry = prune_entry(rid, keep, policy, answer);
             entry.left_behind = left_behind.and_then(|l| l.get(rid)).cloned();
             entry.import_marker = markers.contains(rid);
             let volume = match answer {
@@ -794,17 +796,26 @@ fn orphan_entries(
         .collect()
 }
 
+/// The detail of an orphan whose package keeps it when removed.
+pub(crate) const KEPT_DECLARED_DETAIL: &str =
+    "its package sets `whenRemoved = \"keep\"`; delete it with `kubectl` if it is no longer needed";
+
 /// Return what a deploy with prune policy `policy` does with orphan `rid`,
-/// given the dry run's `answer` for its delete.
+/// given the dry run's `answer` for its delete. `keep` names the orphans
+/// their package keeps when removed.
 pub(crate) fn prune_entry(
     rid: &ResourceId,
+    keep: &KeptWhenRemoved,
     policy: PrunePolicy,
     answer: Option<&PruneAnswer>,
 ) -> PruneEntry {
-    let (fate, detail) = if lifecycle::never_pruned(rid.group_kind()) {
-        (PruneFate::KeptNeverPruned, None)
-    } else {
-        match policy {
+    let (fate, detail) = match keep.never_pruned(rid) {
+        Some(NeverPruned::Kind) => (PruneFate::KeptNeverPruned, None),
+        Some(NeverPruned::Declared) => (
+            PruneFate::KeptDeclared,
+            Some(KEPT_DECLARED_DETAIL.to_string()),
+        ),
+        None => match policy {
             PrunePolicy::Skip => (PruneFate::KeptSkipped, None),
             PrunePolicy::WarnOnly => (PruneFate::KeptWarnOnly, None),
             PrunePolicy::Delete => match answer {
@@ -817,7 +828,7 @@ pub(crate) fn prune_entry(
                 Some(PruneAnswer::Deleted(_)) => (PruneFate::Delete, None),
                 None => (PruneFate::DeleteNotChecked, None),
             },
-        }
+        },
     };
     let mut entry = PruneEntry::new(rid.display_id(), fate, detail);
     if fate == PruneFate::Delete
@@ -990,6 +1001,7 @@ mod tests {
             std::slice::from_ref(&crd),
             &HashSet::new(),
             &HashMap::new(),
+            &KeptWhenRemoved::default(),
             PrunePolicy::Delete,
             &HashMap::new(),
             Some(&found),
@@ -1029,6 +1041,7 @@ mod tests {
             std::slice::from_ref(&crd),
             &HashSet::new(),
             &HashMap::new(),
+            &KeptWhenRemoved::default(),
             PrunePolicy::Delete,
             &HashMap::new(),
             None,
@@ -1050,7 +1063,12 @@ mod tests {
             }],
             volume: None,
         });
-        let entry = prune_entry(&rid, PrunePolicy::Delete, Some(&answer));
+        let entry = prune_entry(
+            &rid,
+            &KeptWhenRemoved::default(),
+            PrunePolicy::Delete,
+            Some(&answer),
+        );
         assert_eq!(entry.fate, PruneFate::Delete);
         assert_eq!(entry.finalizers, ["finalizer.keda.sh"]);
         assert_eq!(
@@ -1066,12 +1084,41 @@ mod tests {
             }]
         );
 
-        let kept = prune_entry(&rid, PrunePolicy::WarnOnly, Some(&answer));
+        let kept = prune_entry(
+            &rid,
+            &KeptWhenRemoved::default(),
+            PrunePolicy::WarnOnly,
+            Some(&answer),
+        );
         assert_eq!(kept.fate, PruneFate::KeptWarnOnly);
         assert!(kept.finalizers.is_empty() && kept.controllers.is_empty());
         assert_eq!(kept.deleting_since, None);
-        let plain = prune_entry(&rid, PrunePolicy::Delete, None);
+        let plain = prune_entry(&rid, &KeptWhenRemoved::default(), PrunePolicy::Delete, None);
         assert!(plain.finalizers.is_empty() && plain.controllers.is_empty());
+    }
+
+    /// An orphan its package keeps when removed is kept under every prune
+    /// policy, with a detail that says why and how to delete it.
+    #[test]
+    fn an_orphan_its_package_keeps_is_kept_declared() {
+        let rid = ResourceId::new(
+            "helm.cattle.io",
+            "HelmChartConfig",
+            "kube-system",
+            "rke2-cilium",
+        );
+        let mut keep = KeptWhenRemoved::default();
+        keep.insert(rid.clone());
+        for policy in [
+            PrunePolicy::Delete,
+            PrunePolicy::WarnOnly,
+            PrunePolicy::Skip,
+        ] {
+            let entry = prune_entry(&rid, &keep, policy, None);
+            assert_eq!(entry.fate, PruneFate::KeptDeclared);
+            assert!(!entry.deleted());
+            assert_eq!(entry.detail.as_deref(), Some(KEPT_DECLARED_DETAIL));
+        }
     }
 
     /// An orphan the dry run did not try to delete is not marked as an
@@ -1079,7 +1126,7 @@ mod tests {
     #[test]
     fn an_orphan_without_a_dry_run_answer_is_not_checked() {
         let rid = ResourceId::new("", "ConfigMap", "app", "old");
-        let entry = prune_entry(&rid, PrunePolicy::Delete, None);
+        let entry = prune_entry(&rid, &KeptWhenRemoved::default(), PrunePolicy::Delete, None);
         assert_eq!(entry.fate, PruneFate::DeleteNotChecked);
         assert!(entry.deleted());
     }
@@ -1124,6 +1171,7 @@ mod tests {
             &[claim, unread, config],
             &HashSet::new(),
             &data,
+            &KeptWhenRemoved::default(),
             PrunePolicy::Delete,
             &answers,
             None,

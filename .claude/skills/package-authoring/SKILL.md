@@ -370,6 +370,10 @@ pattern table has each form.
   `kix.contracts.redis.helpers.requirePlaintext`, and pass only the
   dependency to `<contract>.assertions`, so errors report the instance and
   package automatically (Pr9).
+- Ask what happens to each object when the instance is removed. If
+  something outside the package still reads it and deleting it breaks the
+  cluster, set `whenRemoved = "keep"` on it, with a comment saying what
+  breaks (E14, cilium's `helmChartConfig`). Use it for nothing else.
 
 ### 8. Option surface
 

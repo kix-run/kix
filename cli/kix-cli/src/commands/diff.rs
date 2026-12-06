@@ -68,6 +68,10 @@ pub(crate) struct DiffResult {
     #[serde(skip)]
     #[schemars(skip)]
     markers: HashSet<ResourceId>,
+    /// The orphans their package keeps when removed.
+    #[serde(skip)]
+    #[schemars(skip)]
+    keep: kix::manifest::lifecycle::KeptWhenRemoved,
     /// Whether the text lists each import marker (`-v`).
     #[serde(skip)]
     #[schemars(skip)]
@@ -361,6 +365,15 @@ fn diff_graphs(old: &StoreGraph, new: &StoreGraph, side: &OldSide, detail: Detai
         OldSide::Build => kix::plan::diff_graphs(old, new),
     };
     packages.replaces = Replaced::of_changes(&replaces);
+    // An object whose package keeps it when removed stays on the cluster, so
+    // it is kept rather than removed. The old build's manifests say so, and
+    // against the cluster the current record's revisions do.
+    match side {
+        OldSide::Live(live) => packages.keep_declared(&live.keep),
+        OldSide::Build | OldSide::Manifests => packages.keep_declared(
+            &kix::manifest::lifecycle::KeptWhenRemoved::of_manifests(&old_manifests),
+        ),
+    }
     let cluster = &new.cluster_name;
 
     let doc = match side {
@@ -449,7 +462,8 @@ fn diff_graphs(old: &StoreGraph, new: &StoreGraph, side: &OldSide, detail: Detai
                 live.orphans
                     .iter()
                     .map(|rid| {
-                        let mut entry = super::plan::prune_entry(rid, PrunePolicy::WarnOnly, None);
+                        let mut entry =
+                            super::plan::prune_entry(rid, &live.keep, PrunePolicy::WarnOnly, None);
                         entry.left_behind = live.left_behind.get(rid).cloned();
                         entry.import_marker = live.markers.contains(rid);
                         if let Some(judged) = live.data.get(rid) {
@@ -462,9 +476,13 @@ fn diff_graphs(old: &StoreGraph, new: &StoreGraph, side: &OldSide, detail: Detai
             doc
         }
     };
-    let (orphans, markers) = match side {
-        OldSide::Live(live) => (live.orphans.clone(), live.markers.clone()),
-        _ => (Vec::new(), HashSet::new()),
+    let (orphans, markers, keep) = match side {
+        OldSide::Live(live) => (
+            live.orphans.clone(),
+            live.markers.clone(),
+            live.keep.clone(),
+        ),
+        _ => (Vec::new(), HashSet::new(), Default::default()),
     };
     DiffResult {
         command: "kix diff",
@@ -472,6 +490,7 @@ fn diff_graphs(old: &StoreGraph, new: &StoreGraph, side: &OldSide, detail: Detai
         migration_pairs,
         orphans,
         markers,
+        keep,
         list_markers: false,
         doc,
     }
@@ -577,6 +596,9 @@ struct LiveSide {
     /// object before [`LiveSide::set_aside_left_earlier`] takes some of
     /// them out of `manifests`.
     data: HashMap<ResourceId, kix::cluster::migrate::Judged>,
+    /// The objects the current record's revisions keep when they leave the
+    /// build, which no prune deletes.
+    keep: kix::manifest::lifecycle::KeptWhenRemoved,
     /// The replaces a deploy of the new build would make for a fixed field
     /// ([`kix::plan::fixed_replaces`]).
     replaces: Vec<kix::cluster::apply::ChangeAction>,
@@ -780,6 +802,16 @@ fn live_side(read: LiveRead, new_graph: &StoreGraph) -> LiveSide {
         }
         _ => Instances::default(),
     };
+    let keep = match current_record.as_ref().and_then(|r| r.revisions.as_ref()) {
+        Some(Ok(map)) => kix::cluster::revision::kept_when_removed(
+            map.instances
+                .values()
+                .chain(&map.kept_orphans)
+                .filter_map(|n| tenancy.revision(n))
+                .flat_map(|r| &r.spec.objects),
+        ),
+        _ => Default::default(),
+    };
     let manager = tenancy.manager_of(&new_graph.cluster_name);
     let preferred = current.as_ref().and_then(|c| c.metadata.name.clone());
     let (drifted, drift_unchecked) =
@@ -833,6 +865,7 @@ fn live_side(read: LiveRead, new_graph: &StoreGraph) -> LiveSide {
         connection,
         left_behind: HashMap::new(),
         data: HashMap::new(),
+        keep,
         replaces,
     }
 }
@@ -937,6 +970,7 @@ fn text_output(result: &DiffResult) -> String {
         out.push_str(&plan::render_plan_orphans(
             &result.orphans,
             &result.markers,
+            &result.keep,
             &holding_data,
             &plan::kept_orphans_fate(&result.doc.cluster),
             PrunePolicy::WarnOnly,
@@ -1124,6 +1158,7 @@ mod tests {
             connection: Some(Connection::InCluster),
             left_behind: HashMap::new(),
             data: HashMap::new(),
+            keep: Default::default(),
             replaces: Vec::new(),
         }));
         let result = diff_graphs(&old, &new, &side, Detail::Plain);
@@ -1202,6 +1237,7 @@ mod tests {
             connection: Some(Connection::InCluster),
             left_behind: HashMap::new(),
             data: HashMap::new(),
+            keep: Default::default(),
             replaces: Vec::new(),
         };
         live.set_aside_left_earlier(&new, Some(&deployed));
@@ -1306,6 +1342,7 @@ mod tests {
             connection: Some(Connection::InCluster),
             left_behind: HashMap::new(),
             data: HashMap::new(),
+            keep: Default::default(),
             replaces: Vec::new(),
         };
         live.set_aside_left_earlier(&new, None);
@@ -1909,6 +1946,7 @@ mod tests {
             connection: Some(Connection::InCluster),
             left_behind: HashMap::new(),
             data: HashMap::new(),
+            keep: Default::default(),
             replaces: Vec::new(),
         }
     }

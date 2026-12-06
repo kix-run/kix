@@ -34,6 +34,7 @@ pub(crate) fn definition() -> Value {
             "namespace": { "type": "string" },
             "name": { "type": "string" },
             "needs": { "type": "array", "items": need },
+            "whenRemoved": { "type": "string" },
         },
     });
     let import = json!({
