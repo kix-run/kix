@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check that a host serves kix.run the way kix.run's Cloudflare Worker does.
 
-Usage: check-site.py BASE_URL [--reference URL] [--stage DIR]
+Usage: check-site.py BASE_URL [--reference URL] [--stage DIR] [--connections N]
 
 BASE_URL is the host under test, such as the Bunny site's b-cdn.net address.
 The release files are compared byte for byte with --reference (default
@@ -181,7 +181,7 @@ def url_for(rel):
     return "/" + rel
 
 
-def compare_stage(base, stage):
+def compare_stage(base, stage, connections):
     files = sorted(
         os.path.relpath(os.path.join(d, f), stage).replace(os.sep, "/")
         for d, _, fs in os.walk(stage)
@@ -194,17 +194,21 @@ def compare_stage(base, stage):
             local.conn = http.client.HTTPSConnection(
                 urllib.parse.urlsplit(base).netloc, timeout=30
             )
-        local.conn.request(
-            "GET",
-            urllib.parse.quote(url_for(rel)),
-            headers={"User-Agent": "kix-site-check"},
-        )
-        r = local.conn.getresponse()
-        body = r.read()
+        try:
+            local.conn.request(
+                "GET",
+                urllib.parse.quote(url_for(rel)),
+                headers={"User-Agent": "kix-site-check"},
+            )
+            r = local.conn.getresponse()
+            body = r.read()
+        except (OSError, http.client.HTTPException) as e:
+            local.conn = None
+            return rel, type(e).__name__, False
         want = hashlib.sha256(open(os.path.join(stage, rel), "rb").read()).digest()
         return rel, r.status, hashlib.sha256(body).digest() == want
 
-    with concurrent.futures.ThreadPoolExecutor(32) as ex:
+    with concurrent.futures.ThreadPoolExecutor(connections) as ex:
         bad = [
             (rel, s) for rel, s, same in ex.map(fetch, files) if s != 200 or not same
         ]
@@ -219,12 +223,15 @@ def main():
     p.add_argument("base_url")
     p.add_argument("--reference", default="https://kix.run")
     p.add_argument("--stage")
+    # Stay under the pull zone's connections-per-IP limit, or the extra
+    # connections stall until they time out.
+    p.add_argument("--connections", type=int, default=8)
     a = p.parse_args()
     checks = Checks(a.base_url.rstrip("/"), a.reference.rstrip("/"))
     checks.run()
     failures = checks.failures
     if a.stage:
-        failures += compare_stage(a.base_url.rstrip("/"), a.stage)
+        failures += compare_stage(a.base_url.rstrip("/"), a.stage, a.connections)
     print("failures:", failures)
     sys.exit(1 if failures else 0)
 
