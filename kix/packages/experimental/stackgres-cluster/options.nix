@@ -40,7 +40,7 @@
           version = lib.mkOption {
             type = lib.types.nullOr lib.types.nonEmptyStr;
             default = null;
-            description = "Extension version. Null takes the repository's default.";
+            description = "Extension version. Null takes the newest version the operator offers. A stackgres-database on this cluster checks the installed version against the range its consumers request.";
           };
           publisher = lib.mkOption {
             type = lib.types.nullOr lib.types.nonEmptyStr;
@@ -58,9 +58,11 @@
     default = [ ];
     description = ''
       Extensions the operator installs (`spec.postgres.extensions`). A
-      `stackgres-database` instance on this cluster injects the extensions it
-      requests, so list here only extensions no database requests. Entries
-      with the same name are merged; `vchord` adds `vector` and is preloaded.
+      `stackgres-database` instance on this cluster injects the names of the
+      extensions it requests, so list one here only to install an extension
+      no database requests, or to set its `version`, `publisher`, or
+      `repository`. Entries with the same name are merged; `vchord` adds
+      `vector` and is preloaded.
     '';
   };
 

@@ -74,7 +74,9 @@
 #                           pods.
 #   out.database            the database name.
 #   out.username            the role name.
-#   out.extensions          the `extensions` option.
+#   out.extensions          the requested extension names, as
+#                           `{ name; version; }` where `extensionVersions`
+#                           states the version.
 #   out.credentials         the credentials Secret, for `out.mkEnv`: the
 #                           one this package renders, or the password
 #                           dependency.
@@ -92,9 +94,11 @@
 #
 # The role always owns the database. Removing the instance leaves the role
 # and the database in PostgreSQL (the operator's reclaim policy `retain`).
-# An extension must ship in the cluster's operand image; the operator
-# reports a missing one in the Database's status, and the deploy waits for
-# it.
+# An extension must ship in the cluster's operand image or in an extension
+# image the cluster mounts; the operator reports a missing one in the
+# Database's status, and the deploy waits for it. The image decides the
+# installed version. Kix checks a consumer's range only against a version
+# `extensionVersions` states, and the application checks its own at start.
 
 {
   scope,
@@ -106,39 +110,7 @@ let
   name = scope.instanceName;
   ns = scope.namespaceName;
 
-  # A plain name or `{ name; version; }`, as stackgres-database takes it.
-  normalizeExtension =
-    e:
-    if builtins.isString e then
-      { name = e; }
-    else
-      { inherit (e) name; } // lib.optionalAttrs (e.version != null) { inherit (e) version; };
-
-  # A consumer's `deps.database.config.extensions` is concatenated with the
-  # instance's own list, so one name can arrive twice (metabase asks for
-  # citext). CloudNativePG's webhook refuses a Database that lists a name
-  # twice, so entries merge by name; two different versions of one name
-  # cannot be merged.
-  uniqueExtensions =
-    exts:
-    let
-      normalized = map normalizeExtension exts;
-      pick =
-        extName:
-        let
-          versions = lib.unique (
-            lib.concatMap (e: lib.optional (e.name == extName && e ? version) e.version) normalized
-          );
-        in
-        if builtins.length versions > 1 then
-          scope.fail {
-            message = "extension ${extName} is requested at versions ${lib.concatStringsSep " and " versions}, by the instance's `extensions` and a consumer's deps.database.config.extensions.";
-            fix = "Request one version, or none to take the operand image's default.";
-          }
-        else
-          { name = extName; } // lib.optionalAttrs (versions != [ ]) { version = builtins.head versions; };
-    in
-    map pick (lib.unique (map (e: e.name) normalized));
+  postgresDatabase = kix.contracts.postgresDatabase;
 
   # The PostgreSQL identifiers stackgres-database admits, so an instance
   # moves between the two packages unchanged.
@@ -166,7 +138,20 @@ in
 
   assertions =
     { config, ... }:
-    [
+    let
+      requested = map (r: r.name) (postgresDatabase.helpers.requests config.extensions);
+      unrequested = builtins.filter (n: !builtins.elem n requested) (
+        builtins.attrNames config.extensionVersions
+      );
+    in
+    postgresDatabase.helpers.requestAssertions config.extensions
+    ++ [
+      {
+        assertion = unrequested == [ ];
+        option = "extensionVersions";
+        message = "extensionVersions names ${lib.concatStringsSep ", " unrequested}, which neither this instance's extensions nor a consumer requests.";
+        fix = "Remove ${lib.concatStringsSep ", " unrequested} from extensionVersions, or add it to extensions.";
+      }
       {
         # The Database CRD's validation rules on spec.name.
         assertion =
@@ -199,28 +184,31 @@ in
     };
 
     extensions = lib.mkOption {
-      type = lib.types.listOf (
-        lib.types.either lib.types.str (
-          lib.types.submodule {
-            options = {
-              name = lib.mkOption {
-                type = lib.types.nonEmptyStr;
-                description = "Extension name.";
-              };
-              version = lib.mkOption {
-                type = lib.types.nullOr lib.types.nonEmptyStr;
-                default = null;
-                description = "Extension version to create. Null takes the image's default version.";
-              };
-            };
-          }
-        )
-      );
+      type = lib.types.listOf postgresDatabase.helpers.extensionRequest;
       default = [ ];
       description = ''
         Extensions to create on the new database (the Database's
-        `spec.extensions`), as a name or `{ name; version; }`. They must ship
-        in the cluster's operand image.
+        `spec.extensions`), as a name or `{ name; minVersion; belowVersion;
+        source; }` with the range of versions the application accepts. They
+        must ship in the cluster's operand image or in an extension image the
+        cluster mounts.
+      '';
+    };
+
+    extensionVersions = lib.mkOption {
+      type = lib.types.attrsOf lib.types.nonEmptyStr;
+      default = { };
+      example = {
+        vchord = "0.5.3";
+      };
+      description = ''
+        The version of each requested extension that the cluster's image
+        ships, by extension name. It becomes the Database's
+        `spec.extensions[].version`, so after a new image the operator runs
+        `ALTER EXTENSION ... UPDATE TO` that version; without it the operator
+        creates the image's default version and never updates it. It is also
+        published in `out.extensions`, so a consumer's range is checked when
+        Kix builds.
       '';
     };
 
@@ -258,6 +246,7 @@ in
     let
       dbName = config.database;
       userName = config.user;
+      requests = postgresDatabase.helpers.requests config.extensions;
 
       cluster =
         if postgres.out ? clusterName then
@@ -428,8 +417,17 @@ in
           name = dbName;
           owner = userName;
         }
-        // lib.optionalAttrs (config.extensions != [ ]) {
-          extensions = map (e: e // { ensure = "present"; }) (uniqueExtensions config.extensions);
+        // lib.optionalAttrs (requests != [ ]) {
+          extensions = map (
+            r:
+            {
+              inherit (r) name;
+              ensure = "present";
+            }
+            // lib.optionalAttrs (config.extensionVersions ? ${r.name}) {
+              version = config.extensionVersions.${r.name};
+            }
+          ) requests;
         };
       };
     in
@@ -461,7 +459,16 @@ in
           port = self.pg.port;
           database = dbName;
           username = userName;
-          extensions = config.extensions;
+          extensions = map (
+            r:
+            if config.extensionVersions ? ${r.name} then
+              {
+                inherit (r) name;
+                version = config.extensionVersions.${r.name};
+              }
+            else
+              r.name
+          ) requests;
           inherit credentials;
           tls = postgres.out.tls or null;
         };

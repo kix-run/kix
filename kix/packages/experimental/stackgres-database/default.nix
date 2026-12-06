@@ -6,7 +6,10 @@
 # in the cluster's namespace a Secret with the role's password and a Job
 # that creates or updates the role, creates the database, grants the role
 # all privileges on it (and ownership with `owner`), and creates the
-# requested extensions. The Job logs in with the superuser Secret StackGres
+# requested extensions. It then logs each extension's installed version and
+# fails, without retrying, when a version is outside the range a request
+# states. The operator picks the version when it installs the extension, so
+# Kix can check it only here. The Job logs in with the superuser Secret StackGres
 # creates next to the SGCluster. The Job carries `kix.run/rerun: on-change`,
 # so the deploy runs it again when its own content changes. Its pod template
 # carries the content hashes of the password Secret, the superuser Secret,
@@ -20,8 +23,8 @@
 # Dependencies:
 #   postgres (required)  a stackgres-cluster, or an import of an SGCluster
 #                        whose out has name, fqdn, port, and extensions.
-#                        The `extensions` option is added to its
-#                        `extensions`.
+#                        The names in the `extensions` option are added
+#                        to its `extensions`.
 #   password (required)  the role's password, a secret with the key
 #                        `password` (kix.contracts.secret), in this
 #                        instance's namespace.
@@ -70,7 +73,7 @@
 #                           gets network policy to PostgreSQL.
 #   out.database            the database name.
 #   out.username            the role name.
-#   out.extensions          the `extensions` option.
+#   out.extensions          the names in the `extensions` option.
 #   out.credentials         the credentials Secret, for `out.mkEnv`: the
 #                           one this package renders, or the password
 #                           dependency.
@@ -102,13 +105,7 @@
 let
   name = scope.instanceName;
 
-  # A plain name or `{ name; version; }`, as stackgres-cluster takes it.
-  normalizeExtension =
-    e:
-    if builtins.isString e then
-      { name = e; }
-    else
-      { inherit (e) name; } // lib.optionalAttrs (e.version != null) { inherit (e) version; };
+  postgresDatabase = kix.contracts.postgresDatabase;
 
   # PostgreSQL identifiers the bootstrap script quotes: double quotes in SQL,
   # single quotes in the shell. The pattern admits neither quote nor `$`.
@@ -125,10 +122,16 @@ in
 
   # Adds this instance's extensions, including those a consumer injects
   # through deps.database.config.extensions, to the postgres dependency's
-  # `extensions`, so the operator installs them.
+  # `extensions`, so the operator installs them. Only names travel: the
+  # operator resolves the version, and the bootstrap Job checks it against
+  # the requested range.
   deps.postgres.config = consumerConfig: {
-    extensions = map normalizeExtension consumerConfig.extensions;
+    extensions = map (r: { inherit (r) name; }) (
+      postgresDatabase.helpers.requests consumerConfig.extensions
+    );
   };
+
+  assertions = { config, ... }: postgresDatabase.helpers.requestAssertions config.extensions;
 
   options = {
     database = lib.mkOption {
@@ -152,30 +155,17 @@ in
     };
 
     extensions = lib.mkOption {
-      type = lib.types.listOf (
-        lib.types.either lib.types.str (
-          lib.types.submodule {
-            options = {
-              name = lib.mkOption {
-                type = lib.types.nonEmptyStr;
-                description = "Extension name.";
-              };
-              version = lib.mkOption {
-                type = lib.types.nullOr lib.types.nonEmptyStr;
-                default = null;
-                description = "Extension version the cluster installs. Null takes the repository's default.";
-              };
-            };
-          }
-        )
-      );
+      type = lib.types.listOf postgresDatabase.helpers.extensionRequest;
       default = [ ];
       description = ''
         Extensions to CREATE EXTENSION IF NOT EXISTS on the new database, as
-        a name or `{ name; version; }`. They are added to the postgres
-        dependency's `extensions`, so a stackgres-cluster installs them. An
-        imported cluster must already have them and list them in its
-        `out.extensions`.
+        a name or `{ name; minVersion; belowVersion; source; }` with the range
+        of versions the application accepts. Only the names are added to the
+        postgres dependency's `extensions`, so a stackgres-cluster installs
+        them at the version the operator picks, or at the `version` set
+        there. The bootstrap Job logs each installed version and fails when
+        one is outside its range. An imported cluster must already have them
+        and list them in its `out.extensions`.
       '';
     };
 
@@ -234,7 +224,9 @@ in
     let
       dbName = config.database;
       userName = config.user;
-      extensionNames = map (e: (normalizeExtension e).name) config.extensions;
+      requests = postgresDatabase.helpers.requests config.extensions;
+      versionExitCode = 42;
+      extensionNames = map (r: r.name) requests;
 
       _extensionsCheck =
         let
@@ -433,13 +425,25 @@ in
         psql -v ON_ERROR_STOP=1 \
           -c "GRANT ALL PRIVILEGES ON DATABASE \"${dbName}\" TO \"${userName}\""
 
-        ${lib.optionalString (config.extensions != [ ]) ''
+        ${lib.optionalString (requests != [ ]) ''
             echo "ensuring extensions on \"${dbName}\"..."
             psql -v ON_ERROR_STOP=1 -d "${dbName}" <<'SQL'
           ${lib.concatMapStringsSep "\n" (
             n: "CREATE EXTENSION IF NOT EXISTS \"${n}\" CASCADE;"
           ) extensionNames}
           SQL
+
+            # psql exits 3 when the SQL raises an error, and 2 when the
+            # connection fails. Only a version outside its range exits
+            # ${toString versionExitCode}, which the Job's podFailurePolicy
+            # fails at once instead of retrying.
+            echo "checking extension versions on \"${dbName}\"..."
+            rc=0
+            psql -v ON_ERROR_STOP=1 -d "${dbName}" <<'SQL' || rc=$?
+          ${postgresDatabase.helpers.sqlCheck requests}
+          SQL
+            if [ "$rc" = 3 ]; then exit ${toString versionExitCode}; fi
+            if [ "$rc" != 0 ]; then exit "$rc"; fi
         ''}
 
         echo "stackgres-database bootstrap complete for ${userName}@${dbName}"
@@ -454,6 +458,17 @@ in
         labels = labels;
         spec = {
           backoffLimit = 20;
+          # A version outside its range does not change on a retry.
+          podFailurePolicy.rules = [
+            {
+              action = "FailJob";
+              onExitCodes = {
+                containerName = "bootstrap";
+                operator = "In";
+                values = [ versionExitCode ];
+              };
+            }
+          ];
           template = {
             metadata = {
               inherit labels;
@@ -462,7 +477,8 @@ in
               };
             };
             spec = {
-              restartPolicy = "OnFailure";
+              # podFailurePolicy needs Never.
+              restartPolicy = "Never";
               # The Job runs psql, a client, which needs no root. 70 is the
               # `postgres` user of the official Alpine postgres images.
               securityContext = {
@@ -482,6 +498,9 @@ in
                     ];
                     args = [ bootstrapScript ];
                     resources = config.bootstrap.resources;
+                    # The deploy prints the end of the log of a failed Job,
+                    # which holds the range error.
+                    terminationMessagePolicy = "FallbackToLogsOnError";
                     # psql writes no files; /tmp covers the shell's here-documents.
                     securityContext = {
                       allowPrivilegeEscalation = false;
@@ -563,7 +582,7 @@ in
             port = self.pg.port;
             database = dbName;
             username = userName;
-            extensions = config.extensions;
+            extensions = extensionNames;
             credentials = credentials;
             tls = postgres.out.tls or null;
           };
