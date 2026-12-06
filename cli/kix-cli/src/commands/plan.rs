@@ -919,7 +919,7 @@ pub(crate) fn print_text(p: &Planned, doc: &Plan, verbose: bool) {
 /// `kix deploy` says the same when it starts that run.
 fn record_only_line(has_changes: bool, record_current: bool) -> Option<&'static str> {
     (!has_changes && !record_current).then_some(
-        "No objects need to change, but this build is not yet the active deployment. `kix deploy` records it as the active deployment.",
+        "No objects need to change, but this build is not yet recorded as the active deployment. `kix deploy` will still run to record it.",
     )
 }
 
@@ -977,7 +977,10 @@ mod tests {
     #[test]
     fn a_plan_says_when_a_deploy_only_records_the_build() {
         let line = record_only_line(false, false).expect("a line");
-        assert!(line.contains("not yet the active deployment"), "{line}");
+        assert!(
+            line.contains("not yet recorded as the active deployment"),
+            "{line}"
+        );
         assert_eq!(record_only_line(false, true), None);
         assert_eq!(record_only_line(true, false), None);
     }

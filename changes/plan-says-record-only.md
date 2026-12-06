@@ -2,4 +2,4 @@
 kind = "fixed"
 cli = ["kix plan"]
 +++
-When no object needs to change but the build is not yet the cluster's active deployment, `kix plan` now says that `kix deploy` will record the build as the active deployment. Before, the plan showed nothing to do, while `kix deploy` still ran to record the build.
+`kix plan` now notes when `kix deploy` will still run to record the build as the cluster's active deployment even though no objects need to change. This can happen after an earlier deploy applied every object and then failed. Previously, `kix plan` showed nothing left to do even though `kix deploy` still ran.
