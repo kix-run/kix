@@ -11,7 +11,10 @@
 # cnpg-pooler in front of `pg` with metrics and a PgBouncer parameter.
 # `app-db` is a cnpg-database on that pooler, so its role and database are
 # created on `pg` and its `out.host` is the pooler's Service; it has an
-# extension by name and one with a version range. Metabase reads it
+# extension by name and one with a version range: `vector`, which `pg`
+# mounts from CloudNativePG's pgvector extension image on its minimal
+# operand image, so Kix checks the image's version against the range when
+# it builds. Metabase reads it
 # through `deps.database`, which under default deny gives Metabase egress
 # to the pooler and the pooler egress to the PostgreSQL pods on TCP 5432.
 # `pg-imported` copies `pg`'s `app` database when it is created, as from a
@@ -81,6 +84,23 @@ kix.buildCluster {
             config = {
               storage.size = "1Gi";
               metrics.enabled = true;
+              # The minimal image ships no pgvector, so `vector` comes from
+              # its own extension image.
+              image = {
+                tag = "18.7-minimal-trixie";
+                digest = "sha256:84dec7a9ef8f378ce785742f66dd5659ebcae8674c062298e74d8d3672dfebab";
+              };
+              extensions = [
+                {
+                  name = "vector";
+                  image = {
+                    repository = "ghcr.io/cloudnative-pg/pgvector";
+                    tag = "0.8.5-18-trixie";
+                    digest = "sha256:dcf7f7ebc7f11a5c21cdbad66dfc52b91c6beed8287ae18ff683fdca53729aa2";
+                  };
+                  version = "0.8.5";
+                }
+              ];
               extraSpec.postgresql.parameters.max_connections = "50";
               # Rows for pg-imported to copy, owned by the role it signs in as.
               extraSpec.bootstrap.initdb.postInitApplicationSQL = [

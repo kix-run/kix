@@ -136,7 +136,7 @@ When Kix checks version ranges depends on the database provider:
 
 | Provider | Installed version source | Range check |
 | --- | --- | --- |
-| `cnpg-database` | Cluster image default, or `extensionVersions` on `cnpg-database` | Build time, when `extensionVersions` sets a version |
+| `cnpg-database` | Cluster image default, `version` of an extension image in `extensions` on `cnpg-cluster`, or `extensionVersions` on `cnpg-database` | Build time, when either sets a version |
 | `stackgres-database` | StackGres operator default, or `version` in `extensions` on `stackgres-cluster` | Deploy time, in the bootstrap `Job` (fails without retrying if out of range) |
 | `db-operator-database` | PostgreSQL server default | Not checked by Kix |
 | `kix.mkImport` | External PostgreSQL server | Build time, for `{ name; version; }` entries in `out.extensions` |

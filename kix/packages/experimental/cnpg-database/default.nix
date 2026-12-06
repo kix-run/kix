@@ -162,7 +162,9 @@ in
       );
     in
     postgresDatabase.helpers.requestAssertions config.extensions (
-      lib.mapAttrsToList (name: version: { inherit name version; }) config.extensionVersions
+      lib.mapAttrsToList (name: version: { inherit name version; }) (
+        config.extensionVersions // clusterVersions deps
+      )
     )
     ++ [
       {
