@@ -311,6 +311,8 @@ in
 
       prometheus = scope.mkCR prometheusOperator.out.crds.Prometheus {
         inherit name spec;
+        # The policy for its pods applies before it and is deleted after it.
+        requires = lib.optional (self.serverEgress != null) self.serverEgress;
       };
 
       # The operator creates the server pods, so no workload policy is

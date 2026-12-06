@@ -15,6 +15,10 @@ let
       "warnings"
       "podSpec"
     ];
+    customResourceInterceptors = [
+      "requires"
+      "resources"
+    ];
     instanceProcessors = [
       "resources"
       "warnings"

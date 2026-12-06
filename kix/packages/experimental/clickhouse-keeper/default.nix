@@ -265,6 +265,11 @@ in
         {
           keeper = clickhouseOperator.out.mkKeeperInstallation scope {
             inherit name;
+            # The policies for its pods apply before it and are deleted after it.
+            requires = builtins.filter (p: p != null) [
+              self.peerEgress
+              self.peerIngress
+            ];
             spec = kix.mergeGuarded {
               inherit scope;
               # The replica count is the quorum, the pod template carries

@@ -406,6 +406,11 @@ in
         {
           installation = clickhouseOperator.out.mkClickHouseInstallation scope {
             inherit name;
+            # The policies for its pods apply before it and are deleted after it.
+            requires = builtins.filter (p: p != null) [
+              self.replicaEgress
+              self.replicaIngress
+            ];
             spec = kix.mergeGuarded {
               inherit scope;
               # The Keeper address carries the netpol edge, the password

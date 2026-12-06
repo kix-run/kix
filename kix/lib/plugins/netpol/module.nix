@@ -196,6 +196,22 @@ in
         resources = workloadResult.cnps;
       };
 
+    hooks.customResourceInterceptors.netpol =
+      ctx:
+      let
+        policies = derive.customResourcePolicies {
+          inherit (ctx) emit instanceName namespaceName;
+          r = ctx.resource;
+          inherit enforced;
+          defaultDenyNamespaces = defaultDenyNamespacesOf ctx.cluster;
+          networkPolicyEnforcer = resolveEnforcerOut { inherit (ctx) cluster instanceName namespaceName; };
+        };
+      in
+      {
+        requires = policies;
+        resources = policies;
+      };
+
     hooks.instanceProcessors.netpol =
       ctx:
       let
@@ -208,7 +224,6 @@ in
             packageMeta
             ;
           inherit enforced;
-          defaultDenyNamespaces = defaultDenyNamespacesOf ctx.cluster;
           networkPolicyEnforcer = resolveEnforcerOut { inherit (ctx) cluster instanceName namespaceName; };
         };
       in

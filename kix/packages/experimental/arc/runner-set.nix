@@ -128,7 +128,13 @@ rec {
 
   mkAutoscalingRunnerSet =
     consumerScope:
-    { name, spec }:
+    {
+      name,
+      spec,
+      # Objects the runner set waits for, such as the network policy for its
+      # runner pods. The runner set is deleted before them.
+      requires ? [ ],
+    }:
     let
       namespace = consumerScope.namespaceName;
       problem = refusal { inherit namespace name spec; };
@@ -187,7 +193,7 @@ rec {
           "actions.github.com/cleanup-manager-role-name" = managerRole.out.name;
           "actions.github.com/cleanup-no-permission-service-account-name" = runnerServiceAccount.out.name;
         };
-        requires = [ self.deployment ];
+        requires = [ self.deployment ] ++ requires;
         spec = lib.recursiveUpdate spec {
           githubConfigUrl = githubConfigUrl.trimTrailingSlashes spec.githubConfigUrl;
           template.spec.serviceAccountName = runnerServiceAccount.out.name;

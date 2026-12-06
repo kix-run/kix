@@ -1213,6 +1213,24 @@ in
           derived-by annotation (`kixKeys.derivedBy`) to the hook's name.
         '';
       };
+      customResourceInterceptors = lib.mkOption {
+        type = lib.types.attrsOf lib.types.raw;
+        default = { };
+        description = ''
+          Named custom resource interceptors, run inside scope.mkResource and
+          scope.mkClusterResource for a custom resource whose kind sets
+          `factBehavior.endpoint = "terminate"`, BEFORE the resource is
+          sealed.
+          fn :: ctx -> { requires ? [ ]; resources ? [ ]; }
+          `ctx.resource` is the custom resource built without the
+          interceptors' `requires`. Read its kind, name, namespace,
+          `rawManifest`, `factBehavior`, and `absorbedEndpointFacts`, never
+          its identity. `requires` is spliced into the custom resource, so a
+          policy for the pods its operator makes applies before the
+          resource and is deleted after it. `resources` ride the
+          `_injectedResources` sideband into the instance's part resources.
+        '';
+      };
       instanceProcessors = lib.mkOption {
         type = lib.types.attrsOf lib.types.raw;
         default = { };

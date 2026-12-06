@@ -55,6 +55,7 @@ in
       # This instance's pins from the cluster's pin file (eval/instance-pins.nix).
       instancePins ? null,
       workloadInterceptors ? [ ],
+      customResourceInterceptors ? [ ],
       instanceProcessors ? [ ],
       clusterCtx ? { },
       annotationDomainIndex ? { },
@@ -198,6 +199,7 @@ in
             clusterLabels
             peekedPackageMeta
             workloadInterceptors
+            customResourceInterceptors
             clusterCtx
             availability
             ;

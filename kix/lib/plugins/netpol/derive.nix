@@ -190,7 +190,6 @@ in
       allPartResources,
       enforced,
       packageMeta,
-      defaultDenyNamespaces ? [ ],
       networkPolicyEnforcer ? null,
     }:
     let
@@ -339,115 +338,6 @@ in
               ]
           ) workloads;
 
-      # For custom resources with `factBehavior.endpoint = "terminate"`, the
-      # operator's operand pods dial the endpoints referenced in the CR spec.
-      # Open egress on the operand pods selected by `factBehavior.podSelector`
-      # and caller ingress on the targets. These policies do not depend on the
-      # CR because the CR may require the network path to become Ready.
-      terminatingCrs =
-        if networkPolicyEnforcer == null then
-          [ ]
-        else
-          builtins.filter (
-            r:
-            ((r.factBehavior or null) != null)
-            && (r.factBehavior.endpoint or "") == "terminate"
-            && (r.absorbedEndpointFacts or [ ]) != [ ]
-          ) allPartResources;
-
-      operandPolicies = builtins.concatMap (
-        r:
-        let
-          beh = r.factBehavior;
-          operandSelector =
-            if builtins.isFunction beh.podSelector then beh.podSelector r.rawManifest else beh.podSelector;
-          crNamespace = core.nsOf r;
-          # `podNamespace` names where the operand pods run when that is not
-          # the custom resource's namespace (a controller in its own
-          # namespace serving every namespace, or a cluster-scoped kind).
-          operandNamespace =
-            if !(beh ? podNamespace) then
-              crNamespace
-            else if builtins.isFunction beh.podNamespace then
-              beh.podNamespace r.rawManifest
-            else
-              beh.podNamespace;
-          # A policy placed in another namespace carries this instance's
-          # namespace in its name, so two instances of one name in different
-          # namespaces do not collide there.
-          policyPrefix =
-            if operandNamespace == namespaceName then instanceName else "${namespaceName}-${instanceName}";
-
-          crEdges = map (f: {
-            inherit (f.payload) name ports;
-            targetSelector = f.payload.selector;
-            targetNamespace = f.payload.namespace;
-            targetDeployed = !(f.payload.imported or false);
-          }) r.absorbedEndpointFacts;
-
-          egressCnp =
-            if !enforced.egress then
-              [ ]
-            else
-              [
-                (enforcerApi.mkPolicy {
-                  mkResource =
-                    if operandNamespace == namespaceName then
-                      emit.mkResource
-                    else
-                      (emit.inNamespace operandNamespace).mkResource;
-                  selector = operandSelector;
-                  egress = [
-                    enforcerApi.dnsEgressRule
-                  ]
-                  ++ map (
-                    edge:
-                    enforcerApi.mkServiceEgressRule {
-                      selector = edge.targetSelector;
-                      namespace = edge.targetNamespace;
-                      sourceNamespace = operandNamespace;
-                      ports = edge.ports;
-                    }
-                  ) crEdges;
-                  extraArgs = {
-                    name = "${policyPrefix}-${lib.toLower r.kind}-${r.name}-egress";
-                    labels = {
-                      ${kixKeys.policyType} = "cr-operand";
-                    };
-                    extraDeps = [ ];
-                  };
-                })
-              ];
-
-          callerIngressCnps =
-            if !enforced.ingress then
-              [ ]
-            else
-              map (
-                edge:
-                enforcerApi.mkPolicy {
-                  mkResource = (emit.inNamespace edge.targetNamespace).mkResource;
-                  selector = edge.targetSelector;
-                  ingress = [
-                    (enforcerApi.mkCallerIngressRule {
-                      callerSelector = operandSelector;
-                      callerNamespace = operandNamespace;
-                      ports = edge.ports;
-                    })
-                  ];
-                  extraArgs = {
-                    name = "${policyPrefix}-${lib.toLower r.kind}-${r.name}-to-${edge.name}-ingress";
-                    labels = {
-                      ${kixKeys.policyType} = "caller-ingress";
-                    };
-                    extraDeps = [ ];
-                  };
-                }
-              ) (builtins.filter (writesIngressOver defaultDenyNamespaces) crEdges);
-        in
-        egressCnp ++ callerIngressCnps
-      ) terminatingCrs;
-
       warnings =
         map (w: {
           rule = "library.hostNetworkUnfiltered";
@@ -462,9 +352,120 @@ in
 
     in
     {
-      policies = apiServerSupplementPolicies ++ externalIngressSupplementPolicies ++ operandPolicies;
+      policies = apiServerSupplementPolicies ++ externalIngressSupplementPolicies;
       inherit warnings;
     };
+
+  # Return the network policies for the operand pods of `r`, a custom
+  # resource whose kind sets `factBehavior.endpoint = "terminate"`. They open
+  # egress from the pods its `podSelector` selects to the endpoints its spec
+  # names, and caller ingress on those targets. The custom resource requires them,
+  # so they apply before the operator starts the pods and are deleted only
+  # after the custom resource is gone. They do not depend on the custom
+  # resource, which may need the network path to become ready.
+  customResourcePolicies =
+    {
+      emit,
+      instanceName,
+      namespaceName,
+      r,
+      enforced,
+      defaultDenyNamespaces ? [ ],
+      networkPolicyEnforcer ? null,
+    }:
+    if networkPolicyEnforcer == null || (r.absorbedEndpointFacts or [ ]) == [ ] then
+      [ ]
+    else
+      let
+        enforcerApi = networkPolicyEnforcer.netpol;
+        beh = r.factBehavior;
+        operandSelector =
+          if builtins.isFunction beh.podSelector then beh.podSelector r.rawManifest else beh.podSelector;
+        crNamespace = core.nsOf r;
+        # `podNamespace` names where the operand pods run when that is not
+        # the custom resource's namespace (a controller in its own
+        # namespace serving every namespace, or a cluster-scoped kind).
+        operandNamespace =
+          if !(beh ? podNamespace) then
+            crNamespace
+          else if builtins.isFunction beh.podNamespace then
+            beh.podNamespace r.rawManifest
+          else
+            beh.podNamespace;
+        # A policy placed in another namespace carries this instance's
+        # namespace in its name, so two instances of one name in different
+        # namespaces do not collide there.
+        policyPrefix =
+          if operandNamespace == namespaceName then instanceName else "${namespaceName}-${instanceName}";
+
+        crEdges = map (f: {
+          inherit (f.payload) name ports;
+          targetSelector = f.payload.selector;
+          targetNamespace = f.payload.namespace;
+          targetDeployed = !(f.payload.imported or false);
+        }) r.absorbedEndpointFacts;
+
+        egressCnp =
+          if !enforced.egress then
+            [ ]
+          else
+            [
+              (enforcerApi.mkPolicy {
+                mkResource =
+                  if operandNamespace == namespaceName then
+                    emit.mkResource
+                  else
+                    (emit.inNamespace operandNamespace).mkResource;
+                selector = operandSelector;
+                egress = [
+                  enforcerApi.dnsEgressRule
+                ]
+                ++ map (
+                  edge:
+                  enforcerApi.mkServiceEgressRule {
+                    selector = edge.targetSelector;
+                    namespace = edge.targetNamespace;
+                    sourceNamespace = operandNamespace;
+                    ports = edge.ports;
+                  }
+                ) crEdges;
+                extraArgs = {
+                  name = "${policyPrefix}-${lib.toLower r.kind}-${r.name}-egress";
+                  labels = {
+                    ${kixKeys.policyType} = "cr-operand";
+                  };
+                  extraDeps = [ ];
+                };
+              })
+            ];
+
+        callerIngressCnps =
+          if !enforced.ingress then
+            [ ]
+          else
+            map (
+              edge:
+              enforcerApi.mkPolicy {
+                mkResource = (emit.inNamespace edge.targetNamespace).mkResource;
+                selector = edge.targetSelector;
+                ingress = [
+                  (enforcerApi.mkCallerIngressRule {
+                    callerSelector = operandSelector;
+                    callerNamespace = operandNamespace;
+                    ports = edge.ports;
+                  })
+                ];
+                extraArgs = {
+                  name = "${policyPrefix}-${lib.toLower r.kind}-${r.name}-to-${edge.name}-ingress";
+                  labels = {
+                    ${kixKeys.policyType} = "caller-ingress";
+                  };
+                  extraDeps = [ ];
+                };
+              }
+            ) (builtins.filter (writesIngressOver defaultDenyNamespaces) crEdges);
+      in
+      egressCnp ++ callerIngressCnps;
 
   generateDefaultDeny =
     {

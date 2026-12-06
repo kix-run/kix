@@ -727,7 +727,17 @@ in
         cluster = scope.mkCR crds.Cluster {
           inherit name spec;
           outputs.port = toString postgresPort;
-          inherit (identityMetadata) requires;
+          # The policies for the instance pods apply before the Cluster and
+          # are deleted after it, so the pods keep their network while the
+          # operator shuts them down.
+          requires =
+            identityMetadata.requires
+            ++ builtins.filter (r: r != null) [
+              self.backupEgress
+              self.identityEgress
+              self.operandEgress
+              self.operandIngress
+            ];
         };
 
         objectStore =

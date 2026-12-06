@@ -24,6 +24,7 @@ in
       validators,
       edgeAnalysis,
       workloadInterceptors,
+      customResourceInterceptors,
       peekedPackageMeta,
       clusterCtx,
       availability,
@@ -187,6 +188,40 @@ in
       # `scope.mkDeployment`.
       sealResource = builder: sealResourceWith { inherit builder; };
 
+      # Run the custom resource interceptors on `resourceArgs`, the arguments
+      # `mkFor` seals, when they describe a custom resource whose kind
+      # terminates endpoints. Return the arguments with the interceptors'
+      # `requires` added, and the resources the interceptors made. Each
+      # interceptor reads a probe built without those `requires`, so the
+      # custom resource can depend on what the interceptors derive from it.
+      interceptCustomResource =
+        mkFor: resourceArgs:
+        let
+          behavior = resourceArgs.factBehavior or null;
+          results =
+            if behavior == null || behavior.endpoint != "terminate" || customResourceInterceptors == [ ] then
+              [ ]
+            else
+              let
+                probe = mkFor resourceArgs;
+              in
+              map (
+                interceptor:
+                interceptor {
+                  resource = probe;
+                  inherit emitFor instanceName namespaceName;
+                  packageMeta = peekedPackageMeta;
+                  cluster = clusterCtx;
+                }
+              ) customResourceInterceptors;
+        in
+        {
+          args = resourceArgs // {
+            requires = (resourceArgs.requires or [ ]) ++ builtins.concatMap (r: r.requires or [ ]) results;
+          };
+          resources = builtins.concatMap (r: r.resources or [ ]) results;
+        };
+
       # Seal `args` for `builder`. With `derivedBy`, the hook of that name
       # built it, and the manifest says so.
       sealResourceWith =
@@ -252,13 +287,16 @@ in
                     builtins.seq metricsApiWarnings (
                       (
                         let
-                          res = k8s.mkResourceFor {
+                          mkFor = k8s.mkResourceFor {
                             inherit builder;
                             instance = builtBy;
-                          } resourceArgs;
+                          };
+                          intercepted = interceptCustomResource mkFor resourceArgs;
+                          res = mkFor intercepted.args;
                         in
                         res
                         // {
+                          _injectedResources = intercepted.resources;
                           packageLabels = labels;
                           _builtBy = builtBy;
                           # The checked `accept` entries of the builder call,
@@ -342,20 +380,23 @@ in
               labels = clusterLabels // instanceLabels // labels;
               factBehavior = resolveFactBehavior args;
             };
+          mkFor = k8s.mkResourceFor {
+            inherit builder;
+            instance = builtBy;
+          };
+          intercepted = interceptCustomResource mkFor resourceArgs;
         in
         builtins.seq (refuseOwnArguments builder clusterPlacementFixes args) (
           builtins.seq (refuseDerivedBy builder args) (
             builtins.seq (checkNoHoldsData args) (
               builtins.seq (builtins.deepSeq accepted (validators.checkResourceName { id = "K5984"; } args)) (
-                k8s.mkResourceFor {
-                  inherit builder;
-                  instance = builtBy;
-                } resourceArgs
+                mkFor intercepted.args
               )
             )
           )
         )
         // {
+          _injectedResources = intercepted.resources;
           packageLabels = labels;
           _builtBy = builtBy;
           _accept = accepted;

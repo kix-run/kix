@@ -481,6 +481,7 @@ in
       };
 
       workloadInterceptors = hooks.collectHooks cfg "workloadInterceptors";
+      customResourceInterceptors = hooks.collectHooks cfg "customResourceInterceptors";
       instanceProcessors = hooks.collectHooks cfg "instanceProcessors";
       clusterProcessors = hooks.collectHooks cfg "clusterProcessors";
 
@@ -613,7 +614,12 @@ in
               globalPartsOverlays = cfg.globalPartsOverlays;
               configInjections = resolveInjections nsName instName;
               instancePins = instancePinsOf nsName instName;
-              inherit workloadInterceptors instanceProcessors clusterCtx;
+              inherit
+                workloadInterceptors
+                customResourceInterceptors
+                instanceProcessors
+                clusterCtx
+                ;
               inherit annotationDomainIndex factBehaviorOverrides;
               isInstanceActive = isActive;
             }

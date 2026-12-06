@@ -352,7 +352,12 @@ in
         networkPolicyEnforcer.netpol.mkPolicy = { extraArgs, ... }: extraArgs;
         mkResource = null;
       };
+      # A built resource carries its identity fields beside its manifest.
       volume = namespace: {
+        apiVersion = "cdi.kubevirt.io/v1beta1";
+        kind = "DataVolume";
+        name = "disk";
+        inherit namespace;
         rawManifest = {
           apiVersion = "cdi.kubevirt.io/v1beta1";
           kind = "DataVolume";

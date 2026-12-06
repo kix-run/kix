@@ -304,6 +304,25 @@ in
             };
           };
 
+        # The Alertmanager spec, which the network policy for its pods also
+        # reads. The policy reads it here, not from the custom resource,
+        # because the custom resource requires the policy.
+        alertmanagerSpec = kix.mergeGuarded {
+          inherit scope;
+          option = "alertmanager.extraSpec";
+          locked = map lib.toList [
+            "configSecret"
+            "configRawYaml"
+            "image"
+            "replicaCount"
+            "retention"
+            "storage"
+            "secrets"
+            "configMaps"
+            "resources"
+          ];
+        } alertmanagerBaseSpec config.alertmanager.extraSpec;
+
         alertmanagerBaseSpec = {
           replicaCount = config.alertmanager.replicaCount;
           image = crImageVersionTag scope.fail "alertmanager.image" config.alertmanager.image;
@@ -371,25 +390,16 @@ in
 
         vmAlertmanager = vmOperator.out.mkVMAlertmanager scope {
           inherit name;
-          spec = kix.mergeGuarded {
-            inherit scope;
-            option = "alertmanager.extraSpec";
-            locked = map lib.toList [
-              "configSecret"
-              "configRawYaml"
-              "image"
-              "replicaCount"
-              "retention"
-              "storage"
-              "secrets"
-              "configMaps"
-              "resources"
-            ];
-          } alertmanagerBaseSpec config.alertmanager.extraSpec;
+          # The policy for its pods applies before it and is deleted after it.
+          requires = lib.optional (
+            self.operandPolicies.alertmanager != null
+          ) self.operandPolicies.alertmanager;
+          spec = alertmanagerSpec;
         };
 
         vmAlert = vmOperator.out.mkVMAlert scope {
           inherit name;
+          requires = lib.optional (self.operandPolicies.vmalert != null) self.operandPolicies.vmalert;
           spec = kix.mergeGuarded {
             inherit scope;
             locked = [
@@ -433,7 +443,7 @@ in
             # The port the operator serves Alertmanager on, which
             # alertmanager.extraSpec may change.
             amPort = {
-              port = lib.toInt (toString (self.vmAlertmanager.rawManifest.spec.port or 9093));
+              port = lib.toInt (toString (alertmanagerSpec.port or 9093));
               protocol = "TCP";
             };
             alertSelector = {
