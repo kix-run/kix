@@ -127,11 +127,11 @@ pub struct PlanArgs {
     #[arg(long, conflicts_with = "prune")]
     pub skip_orphan_check: bool,
 
-    /// Delete orphaned resources before applying anything, instead of after
-    /// every apply succeeds. Implies `--prune`. Use it when the cluster has
-    /// no room for new workloads until removed ones are gone. Each removed
-    /// object stops before anything that replaces it starts, so a renamed
-    /// Deployment or Service is unavailable until its new name is ready.
+    /// Delete orphaned resources before applying any changes (implies
+    /// `--prune`). Use this when a full cluster cannot start new workloads
+    /// until removed ones free CPU, memory, or ports. Removed resources stop
+    /// before new ones start, so a renamed Deployment or Service is
+    /// unavailable until the new resource is ready.
     #[arg(long, conflicts_with = "skip_orphan_check")]
     pub prune_first: bool,
 

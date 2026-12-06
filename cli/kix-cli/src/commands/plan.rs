@@ -153,10 +153,10 @@ pub(crate) fn refuse_with_only(flags: &PlanFlags, cluster: &str) -> Result<()> {
         "--prune"
     };
     Err(miette!(
-        "`--only` does not combine with `{flag}`. Nothing was planned or applied to \
-         the cluster. A `--only` deploy updates selected instances without deleting removed \
-         resources. Next: run the command again without `{flag}`, then deploy the full \
-         build with `kix deploy {cluster} {flag}` to delete removed resources."
+        "`--only` cannot be combined with `{flag}`. Nothing was planned or applied to \
+         the cluster. `--only` deploys only the selected instances and leaves removed \
+         resources untouched. Run the command again without `{flag}`, or remove `--only` \
+         to deploy the full build with `kix deploy {cluster} {flag}`."
     ))
 }
 

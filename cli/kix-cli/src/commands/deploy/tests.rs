@@ -965,7 +965,7 @@ mod only_flag_tests {
             .unwrap_err()
             .to_string();
         assert!(
-            err.contains("does not combine with `--prune-first`"),
+            err.contains("cannot be combined with `--prune-first`"),
             "{err}"
         );
         assert!(err.contains("without `--prune-first`"), "{err}");
@@ -980,7 +980,7 @@ mod only_flag_tests {
         let err = crate::commands::plan::refuse_with_only(&super::flags_of(&args.plan), "c")
             .unwrap_err()
             .to_string();
-        assert!(err.contains("does not combine with `--prune`"), "{err}");
+        assert!(err.contains("cannot be combined with `--prune`"), "{err}");
         assert!(err.contains("`kix deploy c --prune`"), "{err}");
         for extra in [
             &["--only", "app/a"][..],

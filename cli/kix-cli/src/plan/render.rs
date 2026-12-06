@@ -888,7 +888,7 @@ fn write_prune_first(out: &mut String, plan: &Plan) -> fmt::Result {
     writeln!(out)?;
     writeln!(
         out,
-        "{} `--prune-first` deletes {} object(s) before applying anything, so each one stops before any replacement starts:",
+        "{} `--prune-first` deletes {} object(s) before applying any changes, so removed resources stop before new ones start:",
         output::bold("Prune:"),
         deleted.len()
     )?;
@@ -1408,12 +1408,15 @@ fn write_markdown(out: &mut String, plan: &Plan) -> fmt::Result {
     }
     let first = prune_first_deletes(plan);
     if !first.is_empty() {
-        writeln!(out, "#### Deleted before any apply (`--prune-first`)")?;
+        writeln!(
+            out,
+            "#### Deleted before applying changes (`--prune-first`)"
+        )?;
         writeln!(out)?;
         writeln!(
             out,
-            "The deploy deletes these objects before it applies anything, so each one stops \
-             before any replacement starts:"
+            "The deploy will delete these objects before applying any changes, so removed \
+             resources stop before new ones start:"
         )?;
         writeln!(out)?;
         for p in &first {
@@ -1888,14 +1891,14 @@ mod tests {
         plan.flags = Some(flags(true));
         let text = render_text(&plan);
         assert!(
-            text.contains("`--prune-first` deletes 1 object(s) before applying anything"),
+            text.contains("`--prune-first` deletes 1 object(s) before applying any changes"),
             "{text}"
         );
         assert!(text.contains("Deployment.apps/old@app"), "{text}");
         assert!(!text.contains("Namespace/old"), "{text}");
         let markdown = render_markdown(&plan);
         assert!(
-            markdown.contains("#### Deleted before any apply (`--prune-first`)"),
+            markdown.contains("#### Deleted before applying changes (`--prune-first`)"),
             "{markdown}"
         );
         assert!(

@@ -567,10 +567,10 @@ pub(super) fn prune_first_failed(pruned: usize, cluster: &str) -> Option<String>
         return None;
     }
     Some(format!(
-        "{} `--prune-first` deleted {pruned} object(s) that left the build before the deploy \
-         applied anything, and they stay deleted. The plan listed them under `--prune-first`. To \
-         bring them back, deploy the definition that still contains them with `kix deploy {cluster}`. \
-         Otherwise fix the failure and run `kix deploy {cluster}` again.",
+        "{} `--prune-first` deleted {pruned} object(s) before applying any changes, and they \
+         stay deleted on the cluster (listed under `Prune:` in the plan above). To restore \
+         them, deploy a cluster definition that still includes them with `kix deploy {cluster}`. \
+         Otherwise, fix the failure above and run `kix deploy {cluster}` again.",
         output::yellow("!"),
     ))
 }
