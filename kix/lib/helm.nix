@@ -857,8 +857,8 @@ rec {
           keyGroup = lib.concatStringsSep "/" (lib.init parts);
           label = keyLabel attr key;
           notInChart = failChart {
-            message = "${label} on ${chartLabel}: the chart does not define a CustomResourceDefinition or render any custom resource matching ${key}, so Kix stopped the build.";
-            fix = "Remove `${label}` (built-in Kubernetes kinds do not use `${attr}`), or check the API group, spelling, and capitalization of `${key}` against the chart's CustomResourceDefinitions and rendered custom resources.";
+            message = "${label} on ${chartLabel}: the chart has no CustomResourceDefinition or rendered resource matching `${key}`, so Kix stopped the build.";
+            fix = "Check the spelling, capitalization, and API group of `${key}`, or remove `${label}`. Built-in Kubernetes kinds do not use `${attr}`.";
           };
           group =
             if lib.hasInfix "/" key then
@@ -868,10 +868,10 @@ rec {
             else if builtins.length groups > 1 then
               failChart {
                 id = "K6655";
-                message = "${label} on ${chartLabel}: the chart uses kind ${kind} in multiple API groups (${builtins.concatStringsSep ", " groups}), so Kix cannot tell which group `${label}` means. Kix stopped the build.";
-                fix = "Include the API group in the key instead of using bare `${label}`: ${
+                message = "${label} on ${chartLabel}: the chart has kind ${kind} in more than one API group (${builtins.concatStringsSep ", " groups}), so Kix cannot tell which group `${label}` refers to and stopped the build.";
+                fix = "Use ${
                   builtins.concatStringsSep " or " (map (g: "`${keyLabel attr (kindKey g kind)}`") groups)
-                }.";
+                } instead of `${label}`.";
               }
             else
               builtins.head groups;
