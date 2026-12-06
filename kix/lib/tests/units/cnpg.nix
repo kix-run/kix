@@ -1031,12 +1031,14 @@ in
           }
         ]
       && consumer { minVersion = "0.8"; } == [ ]
-      && says "extension vector at version 0.8.5, and the request accepts below 0.8.5." (consumer {
-        belowVersion = "0.8.5";
-      })
+      &&
+        says "extension vector version 0.8.5, which is outside the required range: below 0.8.5."
+          (consumer {
+            belowVersion = "0.8.5";
+          })
       && says "extensionVersions names vector, whose version the postgres dependency already states" restated
       &&
-        says "provides extension vector at version 0.8.5, and the request accepts below 0.8."
+        says "provides extension vector version 0.8.5, which is outside the required range: below 0.8."
           (failedMessagesWith {
             package = databasePackage;
             config.extensions = [
