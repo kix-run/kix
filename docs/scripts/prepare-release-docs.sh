@@ -6,10 +6,12 @@
 # 1. Copies this checkout's docs theme over the release: the stylesheet,
 #    the code colour theme, and the layout components. Page content,
 #    command output, snippets, the sidebar, and the llms.txt integration
-#    stay as the release shipped them. Every theme file must work with the
-#    oldest release that has docs (0.5). A theme change that needs a new
-#    import breaks the release builds, and the deploy fails before it
-#    publishes anything.
+#    stay as the release shipped them. It also copies the modules those
+#    files import that a release may lack or have an older copy of, and
+#    adds them where the release has none. Every copied file must build
+#    with each release that has docs (0.5 onward). docs-site.yml builds
+#    every release's docs on a pull request that changes one of these
+#    files, so a missing import fails there and not in the deploy.
 #
 # 2. Adds the snippets in docs/release-compat/snippets that a release's
 #    pages import but its rewritten history no longer contains. 0.5 to 0.7
@@ -29,11 +31,17 @@ theme=(
   docs/src/components/TwoColumnContent.astro
 )
 
+# Modules that the theme files import. A release may lack them, so they are
+# added as well as replaced.
+theme_imports=(
+  docs/src/lib/sidebar-videos.ts
+)
+
 root=$(cd "$(dirname "$0")/../.." && pwd)
 compat=docs/release-compat/snippets
 
 if [ "${1:-}" = --list ]; then
-  printf '%s\n' "${theme[@]}"
+  printf '%s\n' "${theme[@]}" "${theme_imports[@]}"
   (cd "$root" && find "$compat" -type f | sort)
   exit 0
 fi
@@ -42,6 +50,12 @@ dest=${1:?usage: prepare-release-docs.sh <release checkout root>}
 for f in "${theme[@]}"; do
   [ -f "$dest/$f" ] || { echo "$dest has no $f to replace" >&2; exit 1; }
   cp "$root/$f" "$dest/$f"
+done
+# The docs flake reads the checkout through Git, which skips untracked
+# files, so an added module goes into the release checkout's index.
+for f in "${theme_imports[@]}"; do
+  cp "$root/$f" "$dest/$f"
+  git -C "$dest" add --force "$f"
 done
 
 # The docs build copies its generated snippets into src/snippets/ without
