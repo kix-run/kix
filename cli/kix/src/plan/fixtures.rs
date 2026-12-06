@@ -208,7 +208,9 @@ pub fn stamp(graph: &StoreGraph) -> (StoreGraph, Vec<Value>) {
 /// Build a baseline whose Active objects are `manifests` without a local build.
 pub fn deployed_objects(manifests: Vec<Value>) -> Baseline {
     Baseline {
-        source: ActiveSource::Live,
+        source: ActiveSource::Live {
+            unrecorded: Vec::new(),
+        },
         active_manifests: manifests,
         ..Baseline::empty()
     }

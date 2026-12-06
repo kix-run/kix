@@ -87,6 +87,7 @@ fn revision_object(name: &str) -> RevisionObject {
         name: name.into(),
         needs: Vec::new(),
         when_removed: None,
+        instance: None,
     }
 }
 

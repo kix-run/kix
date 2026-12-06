@@ -107,8 +107,10 @@ in
         zone = 2;
       };
       description = ''
-        Connector replicas (>=2 for connection redundancy). Defaults from
-        the cluster's availability level.
+        Number of connector pods (at least `1`). Use `2` or more to keep the
+        tunnel connected during pod restarts. Defaults to `1` when the
+        `availability` level is `"none"`, and `2` at `"pod"`, `"node"`, or
+        `"zone"`.
       '';
     };
     resources = kix.options.resources {
@@ -154,7 +156,16 @@ in
         {
           inherit name;
           spec = {
-            replicas = config.replicas;
+            replicas =
+              if config.replicas >= 1 then
+                config.replicas
+              else
+                scope.fail {
+                  id = "K1277";
+                  option = "replicas";
+                  message = "replicas is ${toString config.replicas}. The connector Deployment needs at least 1 pod to open the tunnel, so Kix stopped the build.";
+                  fix = "Set replicas to 1 or higher, omit replicas to use the default, or remove this instance to stop the tunnel.";
+                };
             selector.matchLabels = scope.selectorLabels;
             template.metadata.annotations = lib.optionalAttrs kixBuilt {
               "checksum/tunnel-token" = token.out.contentHash;

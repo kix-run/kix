@@ -33,6 +33,11 @@ pub struct StatusDocument {
     /// Resource types this account may not list, such as `secrets`. Objects
     /// of these kinds that Kix cannot see are not checked.
     pub unreadable: Vec<String>,
+    /// API group versions the API server lists but could not reach, such as
+    /// an add-on API that is down (`metrics.k8s.io/v1beta1`). Objects of
+    /// kinds they may serve are not checked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unavailable: Vec<String>,
     pub clusters: Vec<ClusterStatus>,
     /// The counts over every cluster.
     pub summary: Summary,
@@ -427,6 +432,11 @@ pub fn build(
         kubernetes,
         checks: checks.to_vec(),
         unreadable: observation.unreadable.clone(),
+        unavailable: observation
+            .unavailable
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
         clusters,
         summary,
     })

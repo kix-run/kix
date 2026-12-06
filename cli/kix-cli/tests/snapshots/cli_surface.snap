@@ -163,6 +163,18 @@ kix bundle --out <value>
 kix bundle --verbose -v
 kix bundle --quiet -q
 kix bundle --no-color
+kix inspect
+kix inspect <file> required
+kix inspect --plan
+kix inspect --graph
+kix inspect --receipt
+kix inspect --warnings
+kix inspect --object <value>
+kix inspect --unpack <value>
+kix inspect --output -o <value> [text|json|yaml]
+kix inspect --verbose -v
+kix inspect --quiet -q
+kix inspect --no-color
 kix gc
 kix gc <cluster> required
 kix gc --yes -y
@@ -257,7 +269,7 @@ kix port-forward --flake <value>
 kix port-forward --override-input <value>
 kix snapshot
 kix snapshot <cluster> required
-kix snapshot --out <value> required
+kix snapshot --out <value>
 kix snapshot --verbose -v
 kix snapshot --quiet -q
 kix snapshot --no-color
@@ -395,6 +407,7 @@ kix self prune --verbose -v
 kix self prune --quiet -q
 kix self prune --no-color
 kix self upgrade
+kix self upgrade --dry-run
 kix self upgrade --verbose -v
 kix self upgrade --quiet -q
 kix self upgrade --no-color

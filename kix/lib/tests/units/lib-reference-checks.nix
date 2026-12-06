@@ -41,6 +41,7 @@ let
         {
           widgetCrd = scope.mkCRDRef (
             {
+              controller = null;
               holdsData = false;
               group = "example.com";
               kind = "Widget";
@@ -63,6 +64,7 @@ let
       { self, scope, ... }:
       {
         gadgetCrd = scope.mkCRD {
+          controller = null;
           holdsData = false;
           spec = {
             group = "example.com";
@@ -1984,7 +1986,8 @@ in
     };
 
   # cloudflared reads the token from its tunnelToken dependency and refuses
-  # one that does not declare the key `token`, naming the dependency.
+  # one that does not declare the key `token`, naming the dependency. It
+  # also refuses fewer than one replica.
   lib-reference-checks-cloudflared-token-dependency =
     let
       stubScope = {
@@ -2012,7 +2015,7 @@ in
         };
       };
       deploymentOf =
-        tunnelToken:
+        tunnelToken: replicas:
         (pkg.build {
           self = { };
           scope = stubScope;
@@ -2024,13 +2027,21 @@ in
               digest = null;
               pullPolicy = "IfNotPresent";
             };
-            replicas = 1;
+            inherit replicas;
             resources = { };
           };
           inherit tunnelToken;
         }).deployment;
-      builds = tunnelToken: (builtins.tryEval (builtins.deepSeq (deploymentOf tunnelToken) true)).success;
+      buildsWith =
+        replicas: tunnelToken:
+        (builtins.tryEval (builtins.deepSeq (deploymentOf tunnelToken replicas) true)).success;
+      builds = buildsWith 1;
     in
-    (builds (secret [ "token" ]) && !(builds (secret [ "nope" ])))
+    (
+      builds (secret [ "token" ])
+      && !(builds (secret [ "nope" ]))
+      && !(buildsWith 0 (secret [ "token" ]))
+      && !(buildsWith (-1) (secret [ "token" ]))
+    )
     || throw "cloudflared: the tunnelToken key check did not behave as expected";
 }

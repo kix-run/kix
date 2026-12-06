@@ -43,8 +43,19 @@ const OVERHEAD_BYTES: usize = 4096;
 pub const REBUILT: &str = "rebuilt";
 
 /// The format of the revisions this Kix writes. Format 1 has no `needs`
-/// and no `slot.lifecycle`, and its `spec` has no `format` field.
-pub const FORMAT: u32 = 2;
+/// and no `slot.lifecycle`, and its `spec` has no `format` field. Format 3
+/// adds these fields to format 2:
+///
+/// - `imports[].manifest`, the marker's manifest.
+/// - `objects[].instance`, the package instance of a kept orphan.
+/// - `objects[].whenRemoved`, `keep` for an object no prune deletes.
+///
+/// A revision's name is a hash of its `spec`, and a reader that drops a
+/// field it does not know computes another name. So a new field needs a new
+/// format, which an older Kix refuses with [`ReadError::Newer`]. Fields
+/// added before a release ships join that release's new format, and the
+/// list above names each of them.
+pub const FORMAT: u32 = 3;
 
 fn format_one() -> u32 {
     1
@@ -91,6 +102,34 @@ pub struct RevisionObject {
         skip_serializing_if = "Option::is_none"
     )]
     pub when_removed: Option<WhenRemoved>,
+    /// The package instance whose revision named the object before it left
+    /// the build. Only a kept-orphans list sets it, and only for an object
+    /// that an earlier instance revision named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<InstanceName>,
+}
+
+/// The namespace and name of a package instance.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct InstanceName {
+    pub namespace: String,
+    pub name: String,
+}
+
+impl InstanceName {
+    /// Return the instance that `slot` covers, or `None` for a slot that
+    /// covers no instance.
+    pub fn of_slot(slot: &Slot) -> Option<InstanceName> {
+        match slot {
+            Slot::Instance {
+                namespace, name, ..
+            } => Some(InstanceName {
+                namespace: namespace.clone(),
+                name: name.clone(),
+            }),
+            Slot::ClusterLevel | Slot::KeptOrphans => None,
+        }
+    }
 }
 
 /// What prune does with an object once it leaves the build, when its
@@ -193,6 +232,7 @@ impl RevisionObject {
             name: _,
             needs: _,
             when_removed: _,
+            instance: _,
         } = self;
         AppliedKey {
             rid: self.resource_id(),
@@ -243,6 +283,7 @@ impl RevisionObject {
             name: rid.name,
             needs: Vec::new(),
             when_removed: lifecycle::keeps(manifest).then_some(WhenRemoved::Keep),
+            instance: None,
         }
     }
 
@@ -290,6 +331,39 @@ pub struct RevisionImport {
     /// The objects the marker depends on, sorted.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<Need>,
+    /// The marker's manifest as Kix compares it
+    /// ([`crate::manifest::hash::hashed_form`]), so a comparison with a
+    /// later build can show what changed without the deployed build. `None`
+    /// in a revision written before format 3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest: Option<MarkerManifest>,
+}
+
+/// The manifest of an import marker. It compares and hashes by its JSON
+/// text, so an import that holds one still sorts.
+///
+/// A marker carries names, such as a Secret's name and its key names, and
+/// never a secret value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct MarkerManifest(pub Value);
+
+impl Ord for MarkerManifest {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.0.to_string().cmp(&other.0.to_string())
+    }
+}
+
+impl PartialOrd for MarkerManifest {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl std::hash::Hash for MarkerManifest {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.to_string().hash(state);
+    }
 }
 
 /// The object an import marker stands for.
@@ -337,6 +411,7 @@ impl RevisionImport {
             hash: crate::manifest::hash::object_hash(manifest),
             target,
             needs,
+            manifest: Some(MarkerManifest(crate::manifest::hash::hashed_form(manifest))),
         }
     }
 
@@ -405,6 +480,9 @@ impl RevisionSpec {
                 }
                 std::collections::btree_map::Entry::Occupied(mut e) => {
                     let held = e.get_mut();
+                    if held.instance.is_none() {
+                        held.instance = object.instance;
+                    }
                     held.needs.extend(object.needs);
                     held.needs.sort();
                     held.needs.dedup();
@@ -505,7 +583,7 @@ pub enum ReadError {
     #[error("{} `{name}` is invalid: {reason}", super::KIND)]
     Malformed { name: String, reason: String },
     #[error(
-        "{} `{name}` uses format {format}, which a newer version of Kix wrote (this version reads formats 1 and {FORMAT}). Upgrade Kix to read it",
+        "{} `{name}` uses format {format}, written by a newer version of Kix. This version supports only formats 1 to {FORMAT}, so Kix cannot use its object list. Upgrade Kix, for example with `kix upgrade` in a project or `kix self upgrade`",
         super::KIND
     )]
     Newer { name: String, format: u32 },

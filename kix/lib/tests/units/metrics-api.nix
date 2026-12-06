@@ -92,6 +92,7 @@ let
         {
           deployment = appDeployment scope;
           scaledObjects = scope.mkCRDRef {
+            controller = null;
             holdsData = false;
             group = "keda.sh";
             kind = "ScaledObject";

@@ -142,7 +142,7 @@ fn run_soft(args: &GcArgs, ctx: &mut CommandContext) -> Result<()> {
             Source::Revisions => discovery::discover_resources(records.client())
                 .await
                 .map_err(|e| miette!("{e}"))?,
-            Source::Records => Vec::new(),
+            Source::Records => discovery::Discovery::default(),
         };
         baseline::kept_of(
             records.client(),

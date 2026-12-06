@@ -689,6 +689,9 @@ in
           holdsData = true;
           version = "v1beta1";
           installedBy = self.cdiCR;
+          # cdi-operator runs the controller that reconciles DataVolumes and
+          # removes their finalizers, so a DataVolume goes before it.
+          controller = self.deployment;
         };
       };
 

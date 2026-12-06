@@ -16,3 +16,5 @@ The package's world:443 `model-download` intent is needed: without it
 Cilium drops the worker's connections to Hugging Face and the CLIP download
 never finishes. To test OCR on kind on such a host, set the Cilium MTU to
 the uplink's.
+
+Cannot be tested on kind: the cause is the host's uplink MTU, not Kix, so the result depends on the machine that runs kind. The entry records the workaround.

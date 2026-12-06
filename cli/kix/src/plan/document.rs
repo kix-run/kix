@@ -520,6 +520,8 @@ pub struct ChangedPackage {
 /// is. A manifest over [`super::MAX_SHOWN_MANIFEST_BYTES`] reads
 /// `"(N bytes, not shown)"`. `kix plan` shows the live object and the
 /// dry-run result of each object the apiserver answered for.
+/// The old side of an object whose old content Kix did not record reads
+/// [`super::OLD_NOT_RECORDED`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ManifestSides {
     /// Absent when the resource does not exist on the old side.
@@ -543,6 +545,8 @@ pub struct ModifiedResource {
 /// [`super::SECRET_NOT_SHOWN`], or [`super::SECRET_CHANGED_NOT_SHOWN`] on the
 /// new side when the old side differs; a value over
 /// [`super::MAX_SHOWN_VALUE_BYTES`] reads `"(N bytes, not shown)"`.
+/// An object whose old content Kix did not record has one change, at `$`,
+/// whose old side reads [`super::OLD_NOT_RECORDED`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct FieldChange {
     pub path: String,
@@ -650,6 +654,12 @@ pub struct Replaced {
     /// build changes the claims the object describes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub claims_unchanged: bool,
+    /// The fields of the new object that the check before the delete left
+    /// out, because only one object may hold them at a time and the old
+    /// object still held them, such as `spec.ports.*.nodePort`. Kubernetes
+    /// first checks them when the deploy creates the new object.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held_fields: Vec<String>,
 }
 
 impl Replaced {
@@ -669,6 +679,7 @@ impl Replaced {
                     owned: change.owned,
                     loses_data: change.loses_data,
                     claims_unchanged: change.claims_unchanged,
+                    held_fields: crate::manifest::fixed::FixedFields::held_by(manifest),
                 })
             })
             .collect();

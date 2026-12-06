@@ -269,7 +269,14 @@ rec {
         a: b: if a.priority != b.priority then a.priority < b.priority else a.name < b.name
       ) registered;
     in
-    map (h: ctx: checkResult h.name (h.fn ctx)) sorted;
+    map (h: ctx: checkResult h.name (h.fn (withEmit h.name ctx))) sorted;
+
+  # Give hook `name` its own `ctx.emit` from the `emitFor` its caller
+  # passes, so every object the hook builds names it in
+  # `kix.run/derived-by`. A context without `emitFor` stays as it is.
+  withEmit =
+    name: ctx:
+    if ctx ? emitFor then removeAttrs ctx [ "emitFor" ] // { emit = ctx.emitFor name; } else ctx;
 
   # Force each check in order. Each check is a lazy value that throws its own
   # error message on failure and evaluates to null on success.

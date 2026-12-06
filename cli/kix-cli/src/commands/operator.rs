@@ -38,7 +38,7 @@ pub async fn connect_and_verify(session: &LazySession) -> Result<(Client, Record
 
 /// Discover and open the cluster's Activation records, verifying read access.
 async fn open_records(client: &Client) -> Result<Records> {
-    let discovery = discovery::discover_resources(client)
+    let discovery = discovery::discover_kix_groups(client)
         .await
         .map_err(|e| miette!("{e}"))?;
     let records = Records::open_installed(client, &discovery).map_err(|e| miette!("{e}"))?;
@@ -112,8 +112,10 @@ pub async fn require_features(client: &Client) -> Result<()> {
 /// Kix operator older than this Kix
 /// ([`kix::cluster::activation::features::operator_without_revisions`]).
 /// A Kubernetes cluster that serves no Activation kind has no such record.
+/// Only Kix's own API groups are discovered, so an unavailable add-on API
+/// does not stop a deploy here.
 pub(crate) async fn refuse_older_operator(client: &Client, cluster: &str) -> Result<()> {
-    let discovery = kix::cluster::discovery::discover_resources(client)
+    let discovery = kix::cluster::discovery::discover_kix_groups(client)
         .await
         .map_err(|e| miette!("{e}"))?;
     let opened = Records::open(client, &discovery).map_err(|e| miette!("{e}"))?;
@@ -138,8 +140,9 @@ pub(crate) async fn refuse_older_operator(client: &Client, cluster: &str) -> Res
 /// The command holds no deploy lock, so it writes no revisions and no map of
 /// them. The operator writes both when it deploys the record.
 ///
-/// `migrations_accepted` says that the person who ran the command accepted
-/// the plan's stateful replacements, which the operator reads from the record.
+/// `accepted` lists the objects whose replace deletes their data and that the
+/// person who ran the command accepted. The operator reads the list from the
+/// record.
 #[allow(clippy::too_many_arguments)]
 pub async fn apply_activation(
     records: &Records,
@@ -149,7 +152,7 @@ pub async fn apply_activation(
     identity_hash: Option<&str>,
     kubernetes_uid: Option<&str>,
     receipt: Option<&Value>,
-    migrations_accepted: bool,
+    accepted: &std::collections::BTreeSet<kix::manifest::types::ResourceId>,
 ) -> Result<String> {
     let request = kix::cluster::activation::new_request();
     records
@@ -160,7 +163,7 @@ pub async fn apply_activation(
             identity_hash,
             kubernetes_uid,
             &request,
-            migrations_accepted,
+            accepted,
         )
         .await
         .map_err(|e| miette!("{e}"))?;
@@ -709,7 +712,7 @@ mod tests {
             Some("h"),
             None,
             Some(&json!({ "source": {} })),
-            false,
+            &Default::default(),
         )
         .await
         .unwrap();
@@ -719,16 +722,19 @@ mod tests {
         assert!(api.names(kix::cluster::revision::KIND).is_empty());
     }
 
-    /// A handoff that accepted the stateful replacements of its plan marks
-    /// the record, and a later handoff of the same record without the flag
-    /// takes the mark away, so an old acceptance never covers a new plan.
+    /// A handoff that accepted replaces that delete data lists their
+    /// objects on the record, and a later handoff of the same record that
+    /// accepts none takes the list away, so an old acceptance never covers a
+    /// new plan.
     #[tokio::test]
-    async fn a_handoff_marks_the_record_only_while_migrations_are_accepted() {
-        use kix::cluster::activation::migrations_accepted;
+    async fn a_handoff_lists_the_accepted_replaces_only_while_it_accepts_them() {
+        use kix::cluster::activation::accepted_replaces;
+        use kix::manifest::types::ResourceId;
+        use std::collections::BTreeSet;
         let api = FakeApi::new([]);
         let client = api.client();
         let records = open_records(&client).await.unwrap();
-        let submit = |accepted| {
+        let submit = |accepted: BTreeSet<ResourceId>| {
             let records = &records;
             async move {
                 apply_activation(
@@ -739,25 +745,28 @@ mod tests {
                     Some("h"),
                     None,
                     None,
-                    accepted,
+                    &accepted,
                 )
                 .await
                 .unwrap();
             }
         };
         let read = || serde_json::from_value(api.object(RECORD_KIND, "rec").unwrap()).unwrap();
-        submit(true).await;
-        assert!(migrations_accepted(&read()));
-        submit(false).await;
-        assert!(!migrations_accepted(&read()));
+        let store: BTreeSet<ResourceId> =
+            [ResourceId::new("", "PersistentVolumeClaim", "app", "store")].into();
+        submit(store.clone()).await;
+        assert_eq!(accepted_replaces(&read()), store);
+        submit(BTreeSet::new()).await;
+        assert!(accepted_replaces(&read()).is_empty());
 
-        // A mark someone added by hand goes too.
+        // A list someone added by hand goes too.
         api.track_owners();
         api.update_as("kubectl-edit", None, RECORD_KIND, "rec", |o| {
-            o["metadata"]["annotations"][keys::MIGRATIONS_ACCEPTED] = json!("true");
+            o["metadata"]["annotations"][keys::ACCEPTED_REPLACES] =
+                json!(serde_json::to_string(&store).unwrap());
         });
-        assert!(migrations_accepted(&read()));
-        submit(false).await;
-        assert!(!migrations_accepted(&read()));
+        assert_eq!(accepted_replaces(&read()), store);
+        submit(BTreeSet::new()).await;
+        assert!(accepted_replaces(&read()).is_empty());
     }
 }

@@ -27,13 +27,15 @@ use std::path::{Path, PathBuf};
 use std::collections::HashMap;
 
 use kube::api::DynamicObject;
-use kube::{client::Client, discovery::ApiResource};
+use kube::client::Client;
 use serde_json::Value;
 
 use super::{PlanError, PlanEvent};
 use crate::build_source::{Build, InstallableBuild};
 use crate::cluster::activation::{KeptOrphanSource, OpenedRecords, Record, Records};
 use crate::cluster::apply::{self, ChangeAction};
+use crate::cluster::discovery::Discovery;
+use crate::cluster::errors::FetchError;
 use crate::cluster::inventory::{Live, LiveObjects};
 use crate::cluster::revision::AppliedHashes;
 use crate::cluster::tenancy::{self, Kept, Tenancy};
@@ -73,8 +75,10 @@ pub(crate) enum ActiveSource {
     /// The Active record's build, from this machine.
     Build(Box<StoreGraph>),
     /// The Active record's objects as the cluster holds them: its build is
-    /// not on this machine.
-    Live,
+    /// not on this machine. `unrecorded` names the import markers that
+    /// changed and whose old content no revision recorded
+    /// ([`owned_view::DeployedImports`]).
+    Live { unrecorded: Vec<ResourceId> },
     /// The Active record's build is not on this machine, and nothing stands
     /// in for it.
     Unavailable,
@@ -165,7 +169,7 @@ impl Baseline {
         match &self.source {
             ActiveSource::Build(graph) => Cow::Borrowed(graph.as_ref()),
             ActiveSource::Unavailable => empty(),
-            ActiveSource::NoRecord | ActiveSource::Live => {
+            ActiveSource::NoRecord | ActiveSource::Live { .. } => {
                 let manifests = self.manifests();
                 if manifests.is_empty() {
                     empty()
@@ -173,6 +177,16 @@ impl Baseline {
                     Cow::Owned(self.synthesized(&manifests, new))
                 }
             }
+        }
+    }
+
+    /// Return the import markers of the old side whose content changed and
+    /// that no revision recorded, which the package diff shows as changed
+    /// with the old content not recorded.
+    pub fn unrecorded(&self) -> &[ResourceId] {
+        match &self.source {
+            ActiveSource::Live { unrecorded } => unrecorded,
+            _ => &[],
         }
     }
 
@@ -270,7 +284,7 @@ impl Baseline {
         report: &dyn Fn(PlanEvent<'_>),
     ) -> Result<Baseline, PlanError> {
         let cluster = build.graph().cluster_name.as_str();
-        let discovery = discovery::discover_resources(client)
+        let discovery = discovery::discover_available(client)
             .await
             .map_err(|e| PlanError::Discovery(Box::new(e)))?;
         let opened = Records::open(client, &discovery).map_err(PlanError::Domain)?;
@@ -319,7 +333,9 @@ impl Baseline {
                         tenancy = Some(read.tenancy);
                         Baseline {
                             active_manifests: read.manifests,
-                            source: ActiveSource::Live,
+                            source: ActiveSource::Live {
+                                unrecorded: read.unrecorded,
+                            },
                             active: Some(active),
                             ..Baseline::empty()
                         }
@@ -429,7 +445,7 @@ impl Baseline {
             Kept::Builds(sources) => load_kept(sources, None, cluster, report, None),
             Kept::Objects(_) => {
                 let client = records.client();
-                let discovery = discovery::discover_resources(client)
+                let discovery = discovery::discover_available(client)
                     .await
                     .map_err(|e| PlanError::Discovery(Box::new(e)))?;
                 kept_of(
@@ -988,6 +1004,9 @@ async fn deploy_in_flight(records: &Records, cluster: &str) -> InFlight {
 /// What [`of_live`] read.
 struct LiveRead {
     manifests: Vec<Value>,
+    /// The import markers among `manifests` whose old content no revision
+    /// recorded.
+    unrecorded: Vec<ResourceId>,
     closures: LiveClosures,
     tenancy: Tenancy,
 }
@@ -1014,16 +1033,23 @@ struct LiveRead {
 /// ([`Tenancy::with_rebuilt`]), and returned for the rest of the baseline.
 ///
 /// Returns an error if the sweep fails so the planner never falls back to an
-/// empty baseline when the apiserver is unhealthy.
+/// empty baseline when the apiserver is unhealthy, and when the API of a
+/// group version did not answer, because the objects behind it would be
+/// missing from the previous build.
 async fn of_live(
     client: &Client,
     new: &StoreGraph,
     opened: &OpenedRecords,
-    discovery: &[(ApiResource, kube::discovery::Scope)],
+    discovery: &Discovery,
     cluster: &str,
     active: &Record,
     report: &dyn Fn(PlanEvent<'_>),
 ) -> Result<LiveRead, PlanError> {
+    if !discovery.unavailable().is_empty() {
+        return Err(PlanError::Discovery(Box::new(FetchError::ApiUnavailable {
+            unavailable: discovery.unavailable().to_vec(),
+        })));
+    }
     let sweep = inventory::list_managed(client, discovery)
         .await
         .map_err(|e| PlanError::Reconstruct(e.to_string()))?;
@@ -1093,12 +1119,11 @@ async fn of_live(
         &tenancy,
         active.identity_hash.as_deref(),
     );
-    if let Some(index) = tenancy.index_of(active) {
-        let imports = owned_view::imports_as_built(&index, &built, &manifests);
-        manifests.extend(imports);
-    }
+    let imports = owned_view::imports_as_deployed(&tenancy.imports_of(active), &built, &manifests);
+    manifests.extend(imports.manifests);
     Ok(LiveRead {
         manifests,
+        unrecorded: imports.unrecorded,
         closures,
         tenancy,
     })
@@ -1124,7 +1149,7 @@ pub(crate) async fn read_tenancy(
 #[allow(clippy::too_many_arguments)]
 pub async fn kept_of(
     client: &Client,
-    discovery: &[(ApiResource, kube::discovery::Scope)],
+    discovery: &Discovery,
     tenancy: &Tenancy,
     active: &Record,
     build: Option<&Build>,
@@ -1223,7 +1248,9 @@ mod tests {
     ) -> Baseline {
         Baseline {
             active: Some(active),
-            source: ActiveSource::Live,
+            source: ActiveSource::Live {
+                unrecorded: Vec::new(),
+            },
             active_manifests: closure,
             failed,
             kept,
@@ -1923,7 +1950,7 @@ mod tests {
             let p = side
                 .packages
                 .values()
-                .find(|p| format!("{}/{}", p.namespace, p.instance_name) == key)
+                .find(|p| p.key() == key)
                 .unwrap_or_else(|| panic!("no package {key}"));
             let mut names: Vec<String> = p
                 .resource_paths

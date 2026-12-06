@@ -22,13 +22,12 @@ use std::sync::Arc;
 
 use kube::api::DynamicObject;
 use kube::client::Client;
-use kube::discovery::{ApiResource, Scope};
 use serde_json::Value;
 use thiserror::Error;
 
 use crate::cluster::activation::{Record, Records};
 use crate::cluster::apply::ChangeAction;
-use crate::cluster::discovery;
+use crate::cluster::discovery::{self, Discovery};
 use crate::cluster::edges::Prior;
 use crate::cluster::errors::FetchError;
 use crate::cluster::graph::{GraphError, ResourceGraph};
@@ -132,7 +131,7 @@ pub struct DriftNotReverted {
 /// [`LivePlan::run`].
 pub struct LivePlan {
     client: Client,
-    discovery: Vec<(ApiResource, Scope)>,
+    discovery: Discovery,
     cluster: String,
     record: Record,
     plan: DeployPlan,
@@ -197,7 +196,9 @@ impl LivePlan {
         deploys: bool,
     ) -> Result<LivePlan, LivePlanError> {
         let cluster = cluster_of(activation).unwrap_or_default();
-        let discovery = discovery::discover_resources(client)
+        // A group version whose API does not answer stops the plan only
+        // when an object it must judge has a kind that group may serve.
+        let discovery = discovery::discover_available(client)
             .await
             .map_err(|e| LivePlanError::Fetch(Box::new(e)))?;
         let records = Records::open(client, &discovery).map_err(LivePlanError::Domain)?;
@@ -216,6 +217,13 @@ impl LivePlan {
             use crate::cluster::revision::convert;
             let own = tenancy.own_records();
             let current = convert::current_of(tenancy.own_current(), own);
+            convert::refuse_partial_listing(
+                current,
+                own,
+                &tenancy.own_listed_revisions(),
+                &listed.unavailable,
+            )
+            .map_err(|e| LivePlanError::Conversion(Box::new(e)))?;
             let conversion = convert::plan(
                 &cluster,
                 current,
@@ -270,13 +278,19 @@ impl LivePlan {
         // Every manifest here is a live object, so the edges come from this
         // Kix cluster's revisions.
         // The operator asks no one. It replaces an object with its data
-        // only while it deploys a record that the CLI marked as accepted.
-        // The mark stays on the record after that deploy, and a repair the
-        // operator starts itself, such as the one that restores the current
-        // record after a newer deploy failed, was accepted by nobody.
+        // only while it deploys a record whose list names that object, which
+        // the CLI wrote from the plan the person saw. A repair the operator
+        // starts itself, such as the one that restores the current record
+        // after a newer deploy failed, was accepted by nobody.
         let losing = crate::cluster::migrate::replaces_losing_data(&decided.actions);
-        let accepted = deploys && crate::cluster::activation::migrations_accepted(activation);
-        let refused = crate::cluster::migrate::refused(&losing, accepted);
+        let accepted = if deploys {
+            crate::cluster::migrate::Accepted::Objects(
+                crate::cluster::activation::accepted_replaces(activation),
+            )
+        } else {
+            crate::cluster::migrate::Accepted::Nothing
+        };
+        let refused = crate::cluster::migrate::refused(&losing, &accepted);
         if !refused.is_empty() {
             let mut replaced: Vec<(ResourceId, Vec<String>)> = refused
                 .iter()
@@ -430,7 +444,7 @@ impl LivePlan {
         let (cluster, _) = Cluster::new(
             KubeResources::new(
                 lock.guarded(&self.client),
-                self.discovery,
+                self.discovery.into_resources(),
                 self.cluster,
                 // The operator runs unattended; surface conflicts in
                 // Activation status rather than silently clobbering fields
@@ -1736,6 +1750,16 @@ mod tests {
             m
         }
 
+        /// Return `record` with an accepted-replaces list that names
+        /// `objects`, as a handoff that accepted their replaces writes it.
+        fn accepting(mut record: DynamicObject, objects: &[ResourceId]) -> DynamicObject {
+            record.metadata.annotations.get_or_insert_default().insert(
+                keys::ACCEPTED_REPLACES.to_string(),
+                serde_json::to_string(objects).unwrap(),
+            );
+            record
+        }
+
         /// A build that changes a fixed field of an object that holds data
         /// is a replace that loses the data. The CLI's plan lists it, and
         /// the operator plans it only for a record that says the person who
@@ -1789,15 +1813,17 @@ mod tests {
                 "the refusal wrote something"
             );
 
-            let mut accepted = read();
-            accepted
-                .metadata
-                .annotations
-                .get_or_insert_default()
-                .insert(keys::MIGRATIONS_ACCEPTED.to_string(), "true".to_string());
+            // A list that names another object accepts nothing here.
+            let other = ResourceId::new("", "ConfigMap", "app", "other");
+            assert!(matches!(
+                sweep(accepting(read(), &[other])).await,
+                Err(LivePlanError::DataLoss(_))
+            ));
+            let store = ResourceId::new("", "ConfigMap", "app", "store");
+            let accepted = accepting(read(), &[store]);
             let planned = sweep(accepted.clone()).await.unwrap();
             assert_eq!(planned.applies(), 1);
-            // The mark is for the deploy that was handed over. A repair of
+            // The list is for the deploy that was handed over. A repair of
             // the same record later does not count as accepted.
             assert!(matches!(
                 sweep_as(accepted, false).await,
@@ -1835,9 +1861,12 @@ mod tests {
             assert!(deletes.is_empty(), "{deletes:?}");
             assert_eq!(api.object("ConfigMap", "store").unwrap()["data"]["k"], "f1");
             let message = &result.failures[0].message;
-            assert!(message.contains("was not deleted"), "{message}");
             assert!(
-                message.contains("delete the old ConfigMap/store@app with `kubectl delete`"),
+                message.contains("Kix did not delete the old ConfigMap/store@app"),
+                "{message}"
+            );
+            assert!(
+                message.contains("delete it with `kubectl delete` first"),
                 "{message}"
             );
         }
@@ -1853,16 +1882,12 @@ mod tests {
             cli_deploy(&api, &v1).await.unwrap();
             let v2 = release("a-v2", &[holding_data("store", "f2")]);
             let name = current_baseline(&api.client()).await.active.unwrap().name;
-            let mut record: DynamicObject = serde_json::from_value(
+            let record: DynamicObject = serde_json::from_value(
                 api.object(crate::manifest::lifecycle::RECORD_KIND, &name)
                     .unwrap(),
             )
             .unwrap();
-            record
-                .metadata
-                .annotations
-                .get_or_insert_default()
-                .insert(keys::MIGRATIONS_ACCEPTED.to_string(), "true".to_string());
+            let record = accepting(record, &[ResourceId::new("", "ConfigMap", "app", "store")]);
             let desired: Vec<Value> = manifests(&v2)
                 .into_iter()
                 .filter(|m| !crate::manifest::lifecycle::is_record(m))

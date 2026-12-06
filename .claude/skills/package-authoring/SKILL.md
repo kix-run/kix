@@ -102,10 +102,12 @@ rewrites the later ones.
   otherwise (C24). Check what the operator's delete handler removes, and use `true` if you cannot tell.
   When the resource spec determines whether data is lost (such as a `deletionPolicy`), set `holdsData`
   to a function `cr: bool`. A stateful package fails to build if it renders a custom resource with
-  `scope.mkResource` instead of `scope.mkCR`. When a workload reconciles the kind,
-  set `controller` on the declaration to that workload, usually
-  `self.operator` (C27). Kix then creates custom resources after the operator,
-  deletes them before the operator, and names the operator if a delete gets
+  `scope.mkResource` instead of `scope.mkCR`. Every `scope.mkCRD` and `scope.mkCRDRef` declaration must also set
+  `controller` (omitting it fails the build with `[K2788]`): pass the workload
+  that reconciles or reads the kind (usually `self.operator`), or `null` when
+  no workload in the cluster handles it or another package runs the controller
+  (C27). Kix then creates custom resources after the controller is ready,
+  deletes them before the controller, and names the controller if a delete gets
   stuck.
 - Admission webhooks: Kix applies webhook configurations in `requires` order,
   so the package sets the order. When the operator does not read or patch its
@@ -373,7 +375,7 @@ pattern table has each form.
 - Check what happens when the instance is removed. If another component on
   the cluster still reads an object and deleting it would break the cluster,
   set `whenRemoved = "keep"` on it with a comment explaining what would break
-  (E14, such as `cilium`'s `helmChartConfig`). Do not use `whenRemoved` for
+  (E15, such as `cilium`'s `helmChartConfig`). Do not use `whenRemoved` for
   stored data; declare `holdsData` instead.
 
 ### 8. Option surface
@@ -822,6 +824,15 @@ deploy is the slowest and most informative step.
    cross-namespace `untrackedRef`, a config-kind readiness condition, a
    missing grant, a runtime OOM-killed by its own `nofile` sizing. Fix real
    bugs in the package.
+
+   If what you are testing depends on k3s (such as ServiceLB or another
+   component k3s bundles), deploy on k3s too. Add
+   `clusters/test-<key>.k3s.json`, run `scripts/k3s-for-test.sh <key>`, and
+   run the deploy command it prints. Like `kind-for-test.sh`, the script
+   creates a k3s cluster in Docker with k3d, and its header lists the JSON
+   fields (such as `k3sArgs` for k3s server flags). See
+   `clusters/test-k3s-cilium.nix` for the Cilium values that k3s in Docker
+   needs, and `scripts/k3s-cilium.sh` for a complete test script.
 
    While the deploy waits out a CrashLoopBackOff, read the failing
    container's logs (`kubectl logs <pod> -c <init container> --previous`)

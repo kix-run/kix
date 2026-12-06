@@ -489,6 +489,9 @@ in
         version = "v2";
         crdScope = "Namespaced";
         inherit installedBy;
+        # The agent enforces each policy. Outside the chart delivery the
+        # environment runs Cilium, which Kix does not name.
+        controller = installedBy;
         readiness = rules.policyReadiness;
         holdsData = false;
         usesAtLeast = _: { };
@@ -501,6 +504,7 @@ in
         version = "v2";
         crdScope = "Cluster";
         inherit installedBy;
+        controller = installedBy;
         readiness = rules.policyReadiness;
         holdsData = false;
         usesAtLeast = _: { };
@@ -590,6 +594,8 @@ in
         plural = "helmchartconfigs";
         version = "v1";
         holdsData = false;
+        # The environment's helm-controller reads it, outside Kix.
+        controller = null;
         usesAtLeast = _: { };
       };
 

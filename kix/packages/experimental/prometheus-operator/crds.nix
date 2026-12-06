@@ -4,9 +4,9 @@
 # Prometheus, Alertmanager, PrometheusAgent, and ThanosRuler report an
 # `Available` condition, True once every replica the resource asks for is
 # ready, so a deploy waits for them. The operator reconciles those four into
-# StatefulSets, so they name it as their `controller`. The other kinds report
-# per-Prometheus `bindings` and no top-level conditions, and the operator
-# only reads them.
+# StatefulSets. The other kinds report per-Prometheus `bindings` and no
+# top-level conditions, and the operator only reads them. Every kind names
+# the operator as its `controller`.
 
 { operandSelectors }:
 {
@@ -105,6 +105,7 @@ let
     // {
       holdsData = false;
       usesAtLeast = _: { };
+      controller = self.operatorDeployment;
     };
 
 in

@@ -29,7 +29,7 @@ source, update this page in the same change.
 kix self install <VERSION>
 kix self list
 kix self prune [--keep <N>] [--dry-run]
-kix self upgrade
+kix self upgrade [--dry-run]
 ```
 
 ## `kix self install`
@@ -106,6 +106,10 @@ release for this machine and moves the `kix` link the script made to it
 ```text
 Kix 0.8.3 -> 0.8.4
 ```
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--dry-run` | `false` | Print the version Kix would upgrade to and the `kix` symlink it would update, without installing or changing anything. |
 
 When the running Kix is already the newest release, it prints
 `Kix <version> is the newest release` and changes nothing. A release never

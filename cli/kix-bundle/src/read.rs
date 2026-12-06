@@ -12,7 +12,7 @@ use kix::eval::store_graph::{StoreGraph, store_name};
 use kix::eval::store_path;
 use kix::manifest::{keys, lifecycle};
 use kix::text::printable;
-use kix_container::{Container, ContainerError};
+use kix_container::{Container, ContainerError, Files};
 use serde::de::{IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 
@@ -61,7 +61,7 @@ impl<R: Read + Seek> OpenBundle<R> {
             .header
             .position(path)
             .ok_or_else(|| BundleError::NotInBundle(path.to_string()))?;
-        self.file_at(i)
+        self.read_file(i)
     }
 
     /// Read and verify every file in the bundle, returning the complete
@@ -69,7 +69,7 @@ impl<R: Read + Seek> OpenBundle<R> {
     pub fn contents(&mut self) -> Result<Contents, BundleError> {
         let mut files = BTreeMap::new();
         for i in 0..self.header.files.len() {
-            let bytes = self.file_at(i)?;
+            let bytes = self.read_file(i)?;
             let references = self.header.references_of(i);
             files.insert(
                 self.header.files[i].path.clone(),
@@ -95,11 +95,28 @@ impl<R: Read + Seek> OpenBundle<R> {
             .collect();
         others
             .into_iter()
-            .map(|i| Ok((self.header.files[i].path.clone(), self.file_at(i)?)))
+            .map(|i| Ok((self.header.files[i].path.clone(), self.read_file(i)?)))
             .collect()
     }
+}
 
-    fn file_at(&mut self, i: usize) -> Result<Vec<u8>, BundleError> {
+/// Each file is named by its store path without the store directory:
+/// `<hash>-<name>`. `parse_header` checks that every path is a store path,
+/// whose name Nix's rules keep to one path component, and lists it once.
+impl<R: Read + Seek> Files for OpenBundle<R> {
+    type Error = BundleError;
+
+    fn count(&self) -> usize {
+        self.header.files.len()
+    }
+
+    fn name(&self, i: usize) -> &str {
+        let path = &self.header.files[i].path;
+        path.rsplit_once('/')
+            .map_or(path.as_str(), |(_, name)| name)
+    }
+
+    fn read_file(&mut self, i: usize) -> Result<Vec<u8>, BundleError> {
         let bytes = self.container.file(i)?;
         check_path(&self.header, i, &bytes)?;
         Ok(bytes)

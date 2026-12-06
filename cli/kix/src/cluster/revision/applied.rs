@@ -34,6 +34,7 @@ impl RevisionObject {
             name: rid.name.clone(),
             needs: Vec::new(),
             when_removed: None,
+            instance: None,
         }
     }
 }

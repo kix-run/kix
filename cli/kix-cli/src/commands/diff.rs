@@ -144,7 +144,7 @@ pub fn run(args: &DiffArgs, ctx: &mut CommandContext) -> Result<Exit> {
         (Some(path), _, _) => Baseline::FromBundle(path),
         (None, Some(from), _) => Baseline::From(from),
         (None, None, Some(_)) => Baseline::Empty,
-        (None, None, None) => return Ok(crate::removed::DIFF_WITHOUT_BASELINE.refuse()),
+        (None, None, None) => return Err(crate::removed::DIFF_WITHOUT_BASELINE.refusal()),
     };
     compare(
         &Comparison {
@@ -257,7 +257,10 @@ pub(super) fn compare(args: &Comparison, ctx: &mut CommandContext) -> Result<Exi
 
     // Plan files always store full manifests, so `--out` builds the document at
     // `Detail::Manifests` before trimming it to the requested `--detail` level.
-    let index = ManifestIndex::new(&old_graph, &new_graph);
+    let mut index = ManifestIndex::new(&old_graph, &new_graph);
+    if let OldSide::Live(live) = &side {
+        index.not_recorded(&live.unrecorded);
+    }
     let detail = match (args.detail, &args.out) {
         (_, Some(_)) | (DetailArg::Manifests, None) => Detail::Manifests(&index),
         (DetailArg::Fields, None) => Detail::Fields,
@@ -361,7 +364,8 @@ fn diff_graphs(old: &StoreGraph, new: &StoreGraph, side: &OldSide, detail: Detai
     // no graph notes, so a comparison that kept them would find every object
     // changed. Between two builds, a change of dependencies alone still shows.
     let mut packages = match side {
-        OldSide::Live(_) | OldSide::Manifests => kix::plan::diff_sent(old, new),
+        OldSide::Live(live) => kix::plan::diff_sent(old, new, &live.unrecorded),
+        OldSide::Manifests => kix::plan::diff_sent(old, new, &[]),
         OldSide::Build => kix::plan::diff_graphs(old, new),
     };
     packages.replaces = Replaced::of_changes(&replaces);
@@ -562,6 +566,12 @@ struct LiveSide {
     /// The package index of the current record's build: from its
     /// revisions, or its stored index ([`kix::cluster::tenancy::Tenancy::index_of`]).
     deployed: Option<RecordPackageIndex>,
+    /// The import markers of the current record's build
+    /// ([`kix::cluster::tenancy::Tenancy::imports_of`]).
+    imports: Vec<kix::cluster::revision::RevisionImport>,
+    /// The import markers that changed and whose old content no revision
+    /// recorded, set by [`LiveSide::old_graph`].
+    unrecorded: Vec<ResourceId>,
     /// The package instance and lifecycle the current record's revisions
     /// give each object, which a migration pair reads for a live object.
     instances: Instances,
@@ -654,16 +664,17 @@ impl LiveSide {
 
     /// Return the old side of the comparison with the build `new`: the
     /// compared objects, placed by the deployed build's package index
-    /// `deployed`, with each import marker that index lists taken as the
-    /// build has it ([`owned_view::imports_as_built`]). The imports join
-    /// only here, because Kix writes no object for one. The orphans are
-    /// objects read from the cluster, so they never include an import.
-    fn old_graph(&self, new: &StoreGraph, deployed: Option<&RecordPackageIndex>) -> StoreGraph {
+    /// `deployed`, with each import marker of the deployed build
+    /// ([`owned_view::imports_as_deployed`]). The imports join only here,
+    /// because Kix writes no object for one. The orphans are objects read
+    /// from the cluster, so they never include an import. Record the
+    /// markers whose old content is not known in `unrecorded`.
+    fn old_graph(&mut self, new: &StoreGraph, deployed: Option<&RecordPackageIndex>) -> StoreGraph {
         let mut manifests = self.manifests.clone();
-        if let Some(index) = deployed {
-            let built = new.manifests_by_hash();
-            manifests.extend(owned_view::imports_as_built(index, &built, &self.manifests));
-        }
+        let built = new.manifests_by_hash();
+        let imports = owned_view::imports_as_deployed(&self.imports, &built, &self.manifests);
+        manifests.extend(imports.manifests);
+        self.unrecorded = imports.unrecorded;
         StoreGraph::synthesize_placed(&manifests, new, &Vec::from_iter(deployed))
     }
 }
@@ -796,6 +807,10 @@ fn live_side(read: LiveRead, new_graph: &StoreGraph) -> LiveSide {
     let deployed = current_record
         .as_ref()
         .and_then(|record| tenancy.index_of(record));
+    let imports = current_record
+        .as_ref()
+        .map(|record| tenancy.imports_of(record))
+        .unwrap_or_default();
     let instances = match current_record.as_ref().and_then(|r| r.revisions.as_ref()) {
         Some(Ok(map)) => {
             Instances::of_revisions(map.instances.values().filter_map(|n| tenancy.revision(n)))
@@ -854,6 +869,8 @@ fn live_side(read: LiveRead, new_graph: &StoreGraph) -> LiveSide {
         namespaceless,
         current,
         deployed,
+        imports,
+        unrecorded: Vec::new(),
         instances,
         managed,
         manager,
@@ -1026,6 +1043,7 @@ fn markdown_output(result: &DiffResult) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kix::cluster::revision::RevisionImport;
     use kix::eval::store_graph::ResourceNode;
     use kix::plan::document::PruneFate;
     use kube::api::DynamicObject;
@@ -1147,6 +1165,8 @@ mod tests {
             namespaceless: Vec::new(),
             current: None,
             deployed: None,
+            imports: Vec::new(),
+            unrecorded: Vec::new(),
             instances: Instances::default(),
             managed: HashMap::new(),
             manager: FieldManager::unmigrated("a"),
@@ -1226,6 +1246,8 @@ mod tests {
             namespaceless: Vec::new(),
             current: None,
             deployed: None,
+            imports: Vec::new(),
+            unrecorded: Vec::new(),
             instances: Instances::default(),
             managed: HashMap::new(),
             manager: FieldManager::unmigrated("a"),
@@ -1331,6 +1353,8 @@ mod tests {
             namespaceless: Vec::new(),
             current: None,
             deployed: None,
+            imports: Vec::new(),
+            unrecorded: Vec::new(),
             instances: Instances::default(),
             managed: HashMap::new(),
             manager: FieldManager::unmigrated("a"),
@@ -1935,6 +1959,8 @@ mod tests {
             namespaceless: Vec::new(),
             current: None,
             deployed: None,
+            imports: Vec::new(),
+            unrecorded: Vec::new(),
             instances: Instances::default(),
             managed: HashMap::new(),
             manager: FieldManager::unmigrated("a"),
@@ -1957,8 +1983,9 @@ mod tests {
     /// object that left the build.
     #[test]
     fn a_live_diff_lists_no_import_a_revision_lists_as_left_the_build() {
-        let (new, web, _, deployed) = build_with_import();
+        let (new, web, marker, deployed) = build_with_import();
         let mut live = live_of(vec![web]);
+        live.imports = vec![RevisionImport::of_marker(&marker, Vec::new())];
         live.set_aside_left_earlier(&new, Some(&deployed));
         assert!(live.orphans.is_empty(), "{:?}", live.orphans);
 
@@ -1969,6 +1996,53 @@ mod tests {
         assert!(result.doc.prune.items().is_empty());
         let text = text_output(&result);
         assert!(!text.contains("left the build"), "{text}");
+    }
+
+    /// Return the live side of a cluster whose deployed build had
+    /// `build_with_import`'s marker with another target name, and the
+    /// comparison of it with that build. `recorded` says whether the
+    /// marker's revision recorded its manifest.
+    fn diff_with_changed_import(recorded: bool) -> DiffResult {
+        let (new, web, marker, deployed) = build_with_import();
+        let mut old_marker = marker.clone();
+        old_marker["metadata"]["annotations"][keys::IMPORT_NAME] = json!("kube-dns");
+        let mut import = RevisionImport::of_marker(&old_marker, Vec::new());
+        if !recorded {
+            import.manifest = None;
+        }
+        let mut live = live_of(vec![web]);
+        live.imports = vec![import];
+        live.set_aside_left_earlier(&new, Some(&deployed));
+        let old = live.old_graph(&new, Some(&deployed));
+        diff_graphs(&old, &new, &OldSide::Live(Box::new(live)), Detail::Fields)
+    }
+
+    /// Without the deployed build, a marker whose content changed shows as
+    /// changed, with the old content its revision recorded.
+    #[test]
+    fn a_live_diff_shows_a_changed_import_from_its_recorded_manifest() {
+        let result = diff_with_changed_import(true);
+        let json = result.doc.to_json();
+        assert!(result.has_diff(), "{json}");
+        assert!(json.contains("kube-dns"), "{json}");
+        assert!(!json.contains(kix::plan::OLD_NOT_RECORDED), "{json}");
+        let text = text_output(&result);
+        assert!(text.contains("platform-dns"), "{text}");
+        assert!(!text.contains("added"), "{text}");
+    }
+
+    /// Without the deployed build, a marker whose content changed and whose
+    /// revision recorded no manifest shows as changed with the old content
+    /// not recorded, and never as added.
+    #[test]
+    fn a_live_diff_shows_a_changed_import_without_a_recorded_manifest_as_not_recorded() {
+        let result = diff_with_changed_import(false);
+        let json = result.doc.to_json();
+        assert!(result.has_diff(), "{json}");
+        assert!(json.contains(kix::plan::OLD_NOT_RECORDED), "{json}");
+        let text = text_output(&result);
+        assert!(text.contains(kix::plan::OLD_NOT_RECORDED), "{text}");
+        assert!(!text.contains("added"), "{text}");
     }
 
     /// A marker an older Kix applied is on the cluster, and the build does

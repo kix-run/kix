@@ -126,6 +126,14 @@ pub struct PackageNode {
     pub cross_deps: Vec<CrossDep>,
 }
 
+impl PackageNode {
+    /// Return the instance's key, `namespace/instance`, as plans, workload
+    /// lookups, and `kix inspect` name it.
+    pub fn key(&self) -> String {
+        format!("{}/{}", self.namespace, self.instance_name)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResourceNode {
     pub store_path: PathBuf,
@@ -784,10 +792,7 @@ impl StoreGraph {
         let mut reference_members: HashMap<&PathBuf, Vec<String>> = HashMap::new();
         for p in reference.packages.values() {
             for res in &p.resource_paths {
-                reference_members
-                    .entry(res)
-                    .or_default()
-                    .push(format!("{}/{}", p.namespace, p.instance_name));
+                reference_members.entry(res).or_default().push(p.key());
             }
         }
         let place_by_id: HashMap<ResourceId, Place> = reference
@@ -795,9 +800,7 @@ impl StoreGraph {
             .iter()
             .map(|(path, node)| {
                 let place = match reference.packages.get(path) {
-                    Some(p) => {
-                        Place::PackageInstance(format!("{}/{}", p.namespace, p.instance_name))
-                    }
+                    Some(p) => Place::PackageInstance(p.key()),
                     None => match reference_members.get(path) {
                         Some(members) => Place::Members(members.clone()),
                         None => Place::ClusterLevel,
@@ -1343,12 +1346,7 @@ mod tests {
             let groups = |g: &StoreGraph| -> std::collections::BTreeMap<String, Vec<PathBuf>> {
                 g.packages
                     .values()
-                    .map(|p| {
-                        (
-                            format!("{}/{}", p.namespace, p.instance_name),
-                            p.resource_paths.clone(),
-                        )
-                    })
+                    .map(|p| (p.key(), p.resource_paths.clone()))
                     .collect()
             };
             let unowned = |g: &StoreGraph| -> std::collections::BTreeSet<PathBuf> {

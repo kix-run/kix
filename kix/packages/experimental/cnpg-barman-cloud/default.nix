@@ -356,6 +356,8 @@ in
         factBehavior.endpoint = "conduct";
         # Configuration only. The backups it points at outlive it.
         holdsData = false;
+        # The plugin reads each ObjectStore when a Cluster backs up.
+        controller = self.deployment;
         usesAtLeast = _: { };
       };
 

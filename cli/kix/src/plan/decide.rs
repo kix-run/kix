@@ -230,6 +230,8 @@ pub(crate) struct Ledger {
     /// The field manager of the Kix cluster the ledger is read for.
     manager: FieldManager,
     named: HashMap<ResourceId, Vec<Named>>,
+    /// The revisions that `named` comes from.
+    revisions: Vec<String>,
     applied: AppliedHashes,
     taken_in: Vec<String>,
     /// Which Kix clusters name each object, which decides whose fields the
@@ -262,6 +264,7 @@ impl Ledger {
         let mut ledger = Ledger {
             manager: FieldManager::of(&tenancy.cluster),
             named: HashMap::new(),
+            revisions: Vec::new(),
             applied: AppliedHashes::of(tenancy.own_records(), tenancy.revisions()),
             taken_in: Vec::new(),
             tenancy: tenancy.clone(),
@@ -317,6 +320,7 @@ impl Ledger {
             let Some(revision) = tenancy.revision(name) else {
                 continue;
             };
+            self.revisions.push(name.clone());
             for object in &revision.spec.objects {
                 self.named
                     .entry(object.resource_id())
@@ -490,11 +494,17 @@ impl Ledger {
                 keep.insert(rid.clone());
             }
         }
+        let instances = crate::cluster::edges::instances_of(
+            self.revisions
+                .iter()
+                .filter_map(|name| self.tenancy.revision(name)),
+        );
         Prior {
             edges: self.edges(&manifests),
             manifests,
             hashes,
             keep,
+            instances,
         }
     }
 

@@ -798,11 +798,14 @@ rec {
         };
 
       # Reference the external HTTPRoute CRD so the route is ordered after it.
+      # The gateway controller that reconciles the route belongs to the
+      # gateway's own package.
       routeCrd = scope.mkCRDRef {
         group = "gateway.networking.k8s.io";
         kind = "HTTPRoute";
         plural = "httproutes";
         version = "v1";
+        controller = null;
       };
 
       acmeSolverEdge = scope.networkPolicyEnforcer.netpol.mkPolicy {

@@ -296,7 +296,7 @@ fn label_build_changes(diff: &mut PackageDiff) {
 fn membership(graph: &StoreGraph) -> HashMap<ResourceId, (String, Option<String>)> {
     let mut out = HashMap::new();
     for pkg in graph.packages.values() {
-        let key = format!("{}/{}", pkg.namespace, pkg.instance_name);
+        let key = pkg.key();
         for path in pkg
             .resource_paths
             .iter()

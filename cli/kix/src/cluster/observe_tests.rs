@@ -1,6 +1,6 @@
 use super::*;
 use crate::cluster::activation::Records;
-use crate::cluster::discovery::discover_resources;
+use crate::cluster::discovery::{Discovery, discover_resources};
 use crate::cluster::fake_api::FakeApi;
 use crate::cluster::fieldsv1;
 use crate::eval::package_index::{FORMAT, IndexedPackage, ObjectName, RecordPackageIndex};
@@ -321,6 +321,32 @@ async fn an_object_of_a_kind_the_account_cannot_list_is_unknown() {
     assert!(at_risk(view).is_empty());
 }
 
+/// An object of a group whose API does not answer is not checked, never
+/// missing, and the observation names the group version.
+#[tokio::test]
+async fn an_object_behind_an_unavailable_api_is_unknown() {
+    let index = index(true);
+    let mut objects = live_objects();
+    objects.push(record(Some(&index), ""));
+    let api = FakeApi::new(objects);
+    api.fail_next("/apis/batch/v1", u32::MAX, 503);
+
+    let client = api.client();
+    let discovery = crate::cluster::discovery::discover_available(&client)
+        .await
+        .unwrap();
+    let records = Records::open(&client, &discovery).unwrap();
+    let seen = observe(&client, &discovery, &records, ObserveScope::All)
+        .await
+        .unwrap();
+
+    let names: Vec<String> = seen.unavailable.iter().map(ToString::to_string).collect();
+    assert_eq!(names, ["batch/v1"]);
+    let view = &seen.clusters[0];
+    assert_eq!(by_name(view, "web-migrate").presence, Presence::Unknown);
+    assert_eq!(by_name(view, "web-config").presence, Presence::Present);
+}
+
 /// A record written before names carries none. A missing object that this
 /// machine's store does not hold shows the start of its hash, and objects
 /// on the cluster take their names from the live objects.
@@ -603,14 +629,18 @@ fn state_with_index_without_groups() -> (Record, Value) {
     (record, deployment)
 }
 
-fn served(groups: &[&str], kind: &str) -> Vec<(ApiResource, Scope)> {
+fn served(groups: &[&str], kind: &str) -> Discovery {
     groups
         .iter()
         .map(|g| {
             let gvk = kube::api::GroupVersionKind::gvk(g, "v1", kind);
-            (ApiResource::from_gvk(&gvk), Scope::Namespaced)
+            (
+                kube::discovery::ApiResource::from_gvk(&gvk),
+                kube::discovery::Scope::Namespaced,
+            )
         })
-        .collect()
+        .collect::<Vec<_>>()
+        .into()
 }
 
 /// An index written before revisions may not say an object's API group. A
@@ -1073,6 +1103,7 @@ async fn status_leaves_out_the_imports_a_revision_lists() {
             name: "creds".into(),
         }),
         needs: Vec::new(),
+        manifest: None,
     };
     let instance = Revision::new(
         RevisionSpec::new(

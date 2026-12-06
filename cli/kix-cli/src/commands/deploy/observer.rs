@@ -54,10 +54,14 @@ impl DeployObserver for StreamCliObserver {
                 previous,
             } => {
                 if let Some(prev) = previous {
-                    crate::say!("  {} activation '{}' → Superseded", output::dim("•"), prev);
+                    crate::say!(
+                        "  {} deploy record '{}' → Superseded",
+                        output::dim("•"),
+                        prev
+                    );
                 }
                 crate::say!(
-                    "  {} activation '{}' → Active",
+                    "  {} deploy record '{}' → Active",
                     output::green("•"),
                     activation,
                 );

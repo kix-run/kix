@@ -140,12 +140,13 @@ pub const APPLIED_HASH: &str = key!("applied-hash");
 /// Name of the activation this one superseded.
 pub const PREVIOUS: &str = key!("previous");
 
-/// Set to `true` on an Activation record that `kix deploy --operator` or
-/// `kix rollback --operator` hands to the operator after the person who ran
-/// it accepted the stateful replacements of its plan with
-/// `--accept-migrations`. The operator replaces an object in a way that
-/// deletes its data only for a record that carries it.
-pub const MIGRATIONS_ACCEPTED: &str = key!("migrations-accepted");
+/// The objects whose replace deletes their data and that the person who ran
+/// `kix deploy --operator` or `kix rollback --operator` accepted with
+/// `--accept-migrations`, as a JSON list of resource ids, on the Activation
+/// record handed to the operator. The operator replaces an object in a way
+/// that deletes its data only while it deploys a record that lists that
+/// object. A finished deploy removes the list.
+pub const ACCEPTED_REPLACES: &str = key!("accepted-replaces");
 
 /// The version of a withdrawn Kix that wrote this record's deploy or
 /// rollback, because `KIX_ALLOW_WITHDRAWN` named it.

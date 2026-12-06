@@ -54,7 +54,7 @@ use crate::build_source::SopsSources;
 use crate::cluster::activation::{KeptOrphans, OpenedRecords, Record, Records, features};
 use crate::cluster::apply::ChangeAction;
 use crate::cluster::binding;
-use crate::cluster::discovery;
+use crate::cluster::discovery::{self, Discovery};
 use crate::cluster::edges::Prior;
 use crate::cluster::errors;
 use crate::cluster::errors::FetchError;
@@ -129,14 +129,17 @@ struct Changes {
 /// from what that cluster serves.
 pub struct Target {
     client: Client,
-    discovery: Vec<(ApiResource, Scope)>,
+    discovery: Discovery,
     sops: SopsSources,
 }
 
 impl Target {
-    /// Discover what the cluster behind `client` serves.
+    /// Discover what the cluster behind `client` serves. A group version
+    /// whose API does not answer stops the plan only when the build, or an
+    /// object the plan must judge, has a kind it may serve
+    /// ([`Discovery::require_kinds_of`]).
     pub async fn connect(client: Client, sops: SopsSources) -> Result<Target, FetchError> {
-        let discovery = discovery::discover_resources(&client).await?;
+        let discovery = discovery::discover_available(&client).await?;
         Ok(Target {
             client,
             discovery,
@@ -183,6 +186,10 @@ pub struct CheckedPlan {
     /// Failed records whose leftovers the plan folded in. Superseded when
     /// the run finalizes.
     consumed_failed: Vec<String>,
+    /// Whether the cluster's current record already names this build, so a
+    /// run that changes no object has no record to write. A plan made with
+    /// `--only` never makes its record current, so it counts as named.
+    record_current: bool,
     /// The Kix cluster the check found its records and shared orphans by.
     /// The run finalizes its record and prunes under it.
     cluster: String,
@@ -230,6 +237,11 @@ pub enum Work {
     /// It writes and prunes nothing, but it reports Jobs whose last run
     /// failed, or reads Jobs the plan could not read.
     JobsOnly,
+    /// It changes no object, but the cluster's current record does not name
+    /// this build, so the run makes this build's record current. The objects
+    /// on the cluster already match the build, as after a failed deploy that
+    /// applied everything.
+    RecordOnly,
     /// It writes or prunes.
     Changes,
 }
@@ -253,7 +265,7 @@ async fn supersede(client: &Client, names: &[String]) -> usize {
     if names.is_empty() {
         return 0;
     }
-    let Ok(discovery) = discovery::discover_resources(client).await else {
+    let Ok(discovery) = discovery::discover_available(client).await else {
         return 0;
     };
     let Some(records) = Records::open(client, &discovery)
@@ -566,8 +578,10 @@ impl CheckedPlan {
             return Work::Changes;
         }
         match last_runs {
-            LastRuns::Read { failed } if failed.is_empty() => Work::Nothing,
-            _ => Work::JobsOnly,
+            LastRuns::Read { failed } if !failed.is_empty() => Work::JobsOnly,
+            LastRuns::Unreadable => Work::JobsOnly,
+            LastRuns::Read { .. } if !self.record_current => Work::RecordOnly,
+            LastRuns::Read { .. } => Work::Nothing,
         }
     }
 
@@ -575,14 +589,16 @@ impl CheckedPlan {
     /// last runs found. A run that finalizes supersedes the failed records
     /// the plan folded in. When there is nothing to do, no run starts, so
     /// this supersedes them through `client` itself. A record it cannot
-    /// supersede is logged and folded in again by the next deploy.
+    /// supersede is logged and folded in again by the next deploy. Nothing
+    /// to do means the current record already names this build, so the
+    /// cluster keeps one current record that matches its objects.
     pub async fn start(&self, client: &Client, last_runs: &LastRuns) -> Start {
         match self.work(last_runs) {
             Work::Nothing => Start::Nothing {
                 superseded: supersede(client, &self.consumed_failed).await,
                 unchanged: self.plan.nodes().len(),
             },
-            Work::JobsOnly | Work::Changes => Start::Run,
+            Work::JobsOnly | Work::RecordOnly | Work::Changes => Start::Run,
         }
     }
 
@@ -593,7 +609,7 @@ impl CheckedPlan {
     /// prints the plan's reruns or decides whether to start.
     pub async fn read_last_runs(&mut self, client: &Client) -> Result<LastRuns, PlanError> {
         let last_runs = if self.plan.reads_last_runs() {
-            let discovery = discovery::discover_resources(client)
+            let discovery = discovery::discover_available(client)
                 .await
                 .map_err(|e| PlanError::Discovery(Box::new(e)))?;
             self.plan.read_last_runs(client, &discovery).await
@@ -678,7 +694,7 @@ impl CheckedPlan {
         self.ask_takes_back(&target).await;
         let dry = Arc::new(DryRun::new(
             target.client,
-            target.discovery,
+            target.discovery.into_resources(),
             self.cluster.clone(),
             self.force(),
             target.sops,
@@ -719,7 +735,7 @@ impl CheckedPlan {
         let (cluster, _) = Cluster::new(
             KubeResources::new(
                 lock.guarded(&target.client),
-                target.discovery,
+                target.discovery.into_resources(),
                 self.cluster,
                 force,
             )
@@ -1259,7 +1275,7 @@ impl<'a> Planner<'a> {
             cluster: cluster.to_string(),
             source: Box::new(e),
         };
-        let discovery = discovery::discover_resources(client)
+        let discovery = discovery::discover_available(client)
             .await
             .map_err(|e| PlanError::Discovery(Box::new(e)))?;
         let opened = Records::open(client, &discovery).map_err(PlanError::Domain)?;
@@ -1647,7 +1663,11 @@ impl<'a> Planner<'a> {
         let activation_identity_hash =
             record.and_then(|m| keys::get(m, keys::IDENTITY_HASH).map(str::to_string));
 
-        let mut pkg_diff = diff_sent(&baseline.diff_side(new_graph), new_graph);
+        let mut pkg_diff = diff_sent(
+            &baseline.diff_side(new_graph),
+            new_graph,
+            baseline.unrecorded(),
+        );
         pkg_diff.keep_shared(&shared_orphans);
         let aliased = pkg_diff.aliased_moves();
         if !aliased.is_empty() {
@@ -1746,6 +1766,9 @@ impl<'a> Planner<'a> {
 
         pkg_diff.replaces =
             super::document::Replaced::of_changes(plan.nodes().iter().map(|n| &n.action));
+        let record_current = partial
+            || activation_name.is_none()
+            || baseline.active().map(|a| &a.name) == activation_name.as_ref();
         Ok(CheckedPlan {
             flags: self.flags.clone(),
             build_hashes: crate::cluster::revision::convert::BuildHashes::of(new_manifests),
@@ -1760,6 +1783,7 @@ impl<'a> Planner<'a> {
             activation_identity_hash,
             record: record.cloned(),
             consumed_failed,
+            record_current,
             cluster: cluster.to_string(),
             prior,
             revisions,
@@ -1798,12 +1822,14 @@ async fn ledger_for(
     let conversion = if convert::targets(current, own, &listed).is_empty() {
         crate::cluster::revision::Conversion::default()
     } else {
-        let discovery = discovery::discover_resources(client)
+        let discovery = discovery::discover_available(client)
             .await
             .map_err(|e| PlanError::Discovery(Box::new(e)))?;
         let sweep = inventory::list_managed(client, &discovery)
             .await
             .map_err(|e| PlanError::Reconstruct(e.to_string()))?;
+        convert::refuse_partial_listing(current, own, &listed, &sweep.unavailable)
+            .map_err(|e| PlanError::Conversion(Box::new(e)))?;
         convert::plan(
             &tenancy.cluster,
             current,
@@ -1831,7 +1857,7 @@ async fn ledger_for(
 /// older than this Kix ([`crate::cluster::activation::features::operator_without_revisions`]),
 /// before a command that will take the lock plans anything.
 pub(crate) async fn refuse_older_operator(client: &Client, cluster: &str) -> Result<(), PlanError> {
-    let discovery = discovery::discover_resources(client)
+    let discovery = discovery::discover_available(client)
         .await
         .map_err(|e| PlanError::Discovery(Box::new(e)))?;
     let opened = Records::open(client, &discovery).map_err(PlanError::Domain)?;
@@ -1925,10 +1951,7 @@ fn select_only(
             .chain([&p.store_path])
             .filter_map(|path| graph.resources.get(path))
             .map(|node| NodeId::Resource(ResourceId::from_value(&node.manifest)));
-        members
-            .entry(format!("{}/{}", p.namespace, p.instance_name))
-            .or_default()
-            .extend(ids);
+        members.entry(p.key()).or_default().extend(ids);
     }
     let mut instances_of: HashMap<&NodeId, Vec<&str>> = HashMap::new();
     for (key, ids) in &members {
@@ -1998,7 +2021,7 @@ fn select_only(
 
 /// List each kind of `ids` on the cluster behind `client`, once.
 async fn read_live(client: &Client, ids: &[ResourceId]) -> Result<LiveObjects, PlanError> {
-    let discovery = discovery::discover_resources(client)
+    let discovery = discovery::discover_available(client)
         .await
         .map_err(|e| PlanError::Discovery(Box::new(e)))?;
     LiveObjects::list(client, &discovery, ids)
@@ -2093,7 +2116,7 @@ pub async fn keep_shared(
     if orphans.is_empty() {
         return Ok((orphans, Vec::new()));
     }
-    let discovery = discovery::discover_resources(client)
+    let discovery = discovery::discover_available(client)
         .await
         .map_err(|e| PlanError::Discovery(Box::new(e)))?;
     let records = Records::open(client, &discovery).map_err(PlanError::Domain)?;
@@ -2115,7 +2138,7 @@ pub async fn keep_held(
     if candidates.is_empty() {
         return Ok((candidates, Vec::new()));
     }
-    let discovery = discovery::discover_resources(client)
+    let discovery = discovery::discover_available(client)
         .await
         .map_err(|e| PlanError::Discovery(Box::new(e)))?;
     let records = Records::open(client, &discovery).map_err(PlanError::Domain)?;
@@ -2278,6 +2301,32 @@ mod tests {
         ResourceId::new("", kind, ns, name)
     }
 
+    /// An add-on API that does not answer stops the plan only when the plan
+    /// must read an object of its group. Objects of every other kind are
+    /// read as usual.
+    #[tokio::test]
+    async fn an_unavailable_api_stops_only_a_read_of_its_group() {
+        let api = FakeApi::new([]);
+        api.fail_next("/apis/batch/v1", u32::MAX, 503);
+        let config_map = rid("ConfigMap", "app", "c");
+        let job = ResourceId::new("batch", "Job", "app", "j");
+
+        let live = read_live(&api.client(), std::slice::from_ref(&config_map))
+            .await
+            .unwrap();
+        assert!(matches!(
+            live.get(&config_map),
+            crate::cluster::inventory::Live::Absent
+        ));
+
+        let err = read_live(&api.client(), &[config_map, job])
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("`batch/v1`"), "{err}");
+        assert!(err.contains("kubectl get apiservices"), "{err}");
+    }
+
     /// The plan reads the controller of each prune delete that waits for a
     /// finalizer, and reads nothing for a delete with no finalizer or an
     /// object whose kind names no controller.
@@ -2372,8 +2421,14 @@ mod tests {
                 },
             }),
         ]);
+        let cluster_role = ResourceId::new(
+            "rbac.authorization.k8s.io",
+            "ClusterRole",
+            CLUSTER_SCOPED,
+            "shared",
+        );
         let orphans = vec![
-            rid("ClusterRole", CLUSTER_SCOPED, "shared"),
+            cluster_role,
             rid("ConfigMap", CLUSTER_SCOPED, "shared-cm"),
             rid("ConfigMap", "app", "mine"),
         ];
@@ -2415,11 +2470,26 @@ mod tests {
 
     /// Plan a redeploy of the `kix-enterprise-test` build over itself, with
     /// the failed record `rec-failed` folded in.
-    fn unchanged_plan() -> CheckedPlan {
+    /// Return a plan that changes no object, of a build whose record
+    /// `current` names as the cluster's current record, with the failed
+    /// record `rec-failed` folded in.
+    fn plan_over(current: Option<&str>) -> CheckedPlan {
         let build = crate::plan::fixtures::kix_enterprise_test();
         let mut baseline = crate::plan::fixtures::deployed(Some(&build));
         baseline.failed.consumed = vec!["rec-failed".to_string()];
+        baseline.active = current.map(|name| crate::cluster::activation::Record {
+            name: name.to_string(),
+            ..Default::default()
+        });
         crate::plan::fixtures::plan(&baseline, &build, crate::plan::fixtures::flags(&[])).unwrap()
+    }
+
+    /// Return a plan that changes no object, of the build the cluster's
+    /// current record names.
+    fn unchanged_plan() -> CheckedPlan {
+        let build = crate::plan::fixtures::kix_enterprise_test();
+        let name = record_name(&crate::plan::fixtures::stamp(&build).0).unwrap();
+        plan_over(Some(&name))
     }
 
     /// After a stopped deploy, the dry run finds that the live object differs
@@ -2596,6 +2666,27 @@ mod tests {
             }
         );
         assert_eq!(phase(&client, "rec-failed").await, PHASE_SUPERSEDED);
+    }
+
+    /// A plan that changes no object still starts a run when the cluster's
+    /// current record names another build, or when there is none, as after
+    /// a failed first deploy that applied every object. The run's finalize
+    /// makes this build's record current and supersedes the failed records,
+    /// so `start` leaves them alone.
+    #[tokio::test]
+    async fn nothing_to_change_under_another_record_makes_this_record_current() {
+        let read = LastRuns::Read { failed: vec![] };
+        for current in [None, Some("rec-other")] {
+            let checked = plan_over(current);
+            assert_eq!(checked.work(&read), Work::RecordOnly, "{current:?}");
+            let api = FakeApi::new([failed_record("rec-failed")]);
+            let client = api.client();
+            assert_eq!(checked.start(&client, &read).await, Start::Run);
+            assert_eq!(
+                phase(&client, "rec-failed").await,
+                crate::manifest::lifecycle::PHASE_FAILED
+            );
+        }
     }
 
     /// A Job whose last run failed, or a Job Kix could not read, gives the
