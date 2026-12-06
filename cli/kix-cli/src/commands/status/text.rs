@@ -33,7 +33,7 @@ pub fn render(doc: &StatusDocument, detail: Detail, age: &dyn Fn(&str) -> String
             out,
             "\n{}",
             output::yellow(&format!(
-                "Warning: the Kubernetes API server cannot reach {}. Kix checked the rest of the cluster and marked any objects in an unreachable API group as not checked. Run `kubectl get apiservices` to see which APIService is unavailable.",
+                "Warning: the Kubernetes API server cannot reach {}. Kix checked the rest of the cluster and marked objects in any unreachable API group as not checked. Run `kubectl get apiservices` to inspect the unavailable APIService and its backing Service.",
                 doc.unavailable.join(", ")
             ))
         );

@@ -228,9 +228,9 @@ not fail the command:
   not report them as missing. A closing line names the resource types.
 - **A kind in an unreachable API group.** When the Kubernetes API server
   cannot reach an aggregated API (such as `metrics.k8s.io/v1beta1` when its
-  `APIService` is unavailable), Kix cannot list objects in that API group. Kix
-  marks those objects as `not checked` and prints a warning naming the
-  unreachable group version. The warning does not change the exit code.
+  `APIService` is unavailable), Kix cannot tell whether objects in that API
+  group are on the cluster, so it does not report them as missing. A warning
+  at the end of the output names the unreachable API group versions.
 - **No applied hash.** Kix has no recorded applied hash for the object (for
   example, if a deploy stopped after applying the object but before recording
   its hash). The next `kix deploy` reapplies the object and records its hash.

@@ -135,8 +135,8 @@ pub enum Refusal {
     #[error(
         "cannot upgrade deployment record `{record}` because the Kubernetes API server cannot reach {apis}. \
          Nothing was changed on the cluster. \
-         `{record}` was written by an earlier version of Kix, and upgrading it requires listing all Kix-managed objects on the cluster so none are missed. \
-         Next: run `kubectl get apiservices` to find the unavailable APIService, restore its backing Service, and run the command again"
+         Earlier versions of Kix wrote `{record}` without naming every object, so this one-time upgrade must list all Kix-managed objects on the cluster. \
+         Next: run `kubectl get apiservices` to inspect the unavailable APIService, restore its backing Service, and run the command again"
     )]
     Unavailable { record: String, apis: String },
 }
