@@ -843,17 +843,20 @@ rec {
       keyLabel = attr: key: if lib.hasInfix "/" key then "${attr}.\"${key}\"" else "${attr}.${key}";
 
       # Return `{ group; kind; }` for `key`, a key of `kinds` or `crds`
-      # (`attr`) that names one of the chart's custom kinds as `<Kind>` or as
-      # `"<group>/<Kind>"`. A bare kind the chart has in more than one API
-      # group, and a key that matches no kind of the chart, stop the build.
-      # Both attribute sets resolve their keys here, so they agree on what a
-      # key names.
+      # (`attr`) that names a custom kind as `<Kind>` or as
+      # `"<group>/<Kind>"`. `groupsOf` gives, by kind, the groups the
+      # attribute set can hold: every group the chart uses for `kinds`, and
+      # the groups of the shipped CRDs for `crds`. A bare kind with more than
+      # one group, and a key that matches no group, stop the build. Both
+      # attribute sets resolve their keys here, so they agree on what a key
+      # names.
       resolveKindKey =
-        attr: key:
+        { attr, groupsOf }:
+        key:
         let
           parts = lib.splitString "/" key;
           kind = lib.last parts;
-          groups = groupsByKind.${kind} or [ ];
+          groups = groupsOf.${kind} or [ ];
           keyGroup = lib.concatStringsSep "/" (lib.init parts);
           label = keyLabel attr key;
           notInChart = failChart {
@@ -895,7 +898,14 @@ rec {
               let
                 label = keyLabel "kinds" key;
                 declaredBy = "${label} on ${chartLabel}";
-                inherit (resolveKindKey "kinds" key) group kind;
+                inherit
+                  (resolveKindKey {
+                    attr = "kinds";
+                    groupsOf = groupsByKind;
+                  } key)
+                  group
+                  kind
+                  ;
                 unknown = builtins.attrNames (
                   removeAttrs declaration [
                     "holdsData"
@@ -1169,10 +1179,26 @@ rec {
             ) chartCrds
           );
 
+          # The groups of the CRDs the chart ships, by kind.
+          crdGroupsByKind = builtins.mapAttrs (_: map (e: e.group)) (
+            builtins.groupBy (e: e.kind) (
+              map (
+                target:
+                let
+                  parts = lib.splitString "/" target;
+                in
+                {
+                  kind = lib.last parts;
+                  group = lib.concatStringsSep "/" (lib.init parts);
+                }
+              ) (builtins.attrNames crdHandles)
+            )
+          );
+
           # `crds`: each handle under its bare kind, or under
-          # `"<group>/<Kind>"` when the chart has the kind in more than one
-          # API group. The bare kind of such a kind stays as a key whose
-          # value stops the build and names the keys to use instead.
+          # `"<group>/<Kind>"` when the chart ships CRDs of the kind in more
+          # than one API group. The bare kind of such a kind stays as a key
+          # whose value stops the build and names the keys to use instead.
           crdBuilders = builtins.listToAttrs (
             builtins.concatMap (
               target:
@@ -1181,11 +1207,14 @@ rec {
                 handleOf =
                   key:
                   let
-                    resolved = resolveKindKey "crds" key;
+                    resolved = resolveKindKey {
+                      attr = "crds";
+                      groupsOf = crdGroupsByKind;
+                    } key;
                   in
                   crdHandles.${kindKey resolved.group resolved.kind};
                 keys =
-                  if builtins.length (groupsByKind.${kind} or [ ]) > 1 then
+                  if builtins.length crdGroupsByKind.${kind} > 1 then
                     [
                       target
                       kind
