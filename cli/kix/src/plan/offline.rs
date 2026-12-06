@@ -776,6 +776,148 @@ mod tests {
         );
     }
 
+    /// Return an import marker of instance `app/dns` that stands for the
+    /// Service `target`.
+    fn dns_marker(target: &str) -> Value {
+        json!({
+            "apiVersion": keys::API_VERSION,
+            "kind": "PackageInstance",
+            "metadata": {
+                "name": "dns",
+                "namespace": "app",
+                // The test builds name a file by its content without Kix's
+                // annotations, so the label makes the two builds' files
+                // differ, as a real build's do.
+                "labels": { "app.kubernetes.io/managed-by": "kix", "example.com/target": target },
+                "annotations": {
+                    (keys::MODE): "import",
+                    (keys::IMPORT_KIND): "Service",
+                    (keys::IMPORT_API_VERSION): "v1",
+                    (keys::IMPORT_NAME): target,
+                },
+            },
+            "spec": { "instanceName": "dns", "namespaceName": "app", "mode": "import" },
+        })
+    }
+
+    /// Plan, without the deployed build, a build whose import marker names
+    /// another Service than the deployed one. With `recorded` false, the
+    /// deployed revisions are rewritten as a release before format 3 wrote
+    /// them, with no marker manifest. Assert that package `app/dns` is
+    /// changed and adds nothing, and return the name and differences of each
+    /// resource it changes.
+    async fn plan_changed_import(
+        recorded: bool,
+    ) -> Vec<(String, Vec<crate::manifest::diff::Difference>)> {
+        let deployed = build(&[config_map("web", "1"), dns_marker("kube-dns")], "a-cur");
+        let graph = deployed.graph().clone();
+        let live: Vec<Value> = live_of(&graph)
+            .into_iter()
+            .filter(|m| !lifecycle::is_marker(m))
+            .collect();
+        let api = cluster(&graph, None, &live, &[], &[]).await;
+        if !recorded {
+            let mut set = RevisionSet::of("a", &graph);
+            for revision in set.instances.values_mut() {
+                if revision.spec.imports.is_empty() {
+                    continue;
+                }
+                let mut spec = revision.spec.clone();
+                spec.format = 2;
+                for import in &mut spec.imports {
+                    import.manifest = None;
+                }
+                let older = crate::cluster::revision::Revision::new(spec);
+                api.patch_object(crate::cluster::revision::KIND, &revision.name, |o| {
+                    o["metadata"]["name"] = json!(older.name);
+                    o["spec"] = serde_json::to_value(&older.spec).unwrap();
+                });
+                *revision = older;
+            }
+            let record = graph.resources[&graph.activation_path].manifest["metadata"]["name"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            api.patch_object(RECORD_KIND, &record, |o| {
+                o["status"]["revisions"] = RevisionMap::of(&set).to_value();
+            });
+        }
+        let new = build(&[config_map("web", "1"), dns_marker("coredns")], "a-new");
+        let client = api.client();
+        let baseline = crate::plan::baseline::Baseline::of_cluster(&client, &new, &|_| {})
+            .await
+            .unwrap();
+        let checked = Planner::new(crate::plan::fixtures::flags(&[]), &|_| {})
+            .plan(new.graph(), "a", &baseline, Some(&client))
+            .await
+            .map_err(|e| e.to_string())
+            .unwrap();
+        let diff = checked.pkg_diff();
+        let added: Vec<&str> = diff.added.iter().map(|p| p.key.as_str()).collect();
+        assert!(!added.contains(&"app/dns"), "{added:?}");
+        let change = diff
+            .changed
+            .iter()
+            .find(|c| c.key == "app/dns")
+            .expect("app/dns is changed");
+        assert!(
+            change.added_resources.is_empty(),
+            "{:?}",
+            change.added_resources
+        );
+        change
+            .resource_diffs
+            .iter()
+            .map(|(rid, diffs)| (rid.name.clone(), diffs.clone()))
+            .collect()
+    }
+
+    /// Without the deployed build, an import marker whose content changed
+    /// shows as changed, with what changed, because its revision recorded
+    /// its manifest.
+    #[tokio::test]
+    async fn a_changed_import_shows_its_change_without_the_deployed_build() {
+        let changed = plan_changed_import(true).await;
+        let [(name, diffs)] = changed.as_slice() else {
+            panic!("{changed:?}");
+        };
+        assert_eq!(name, "dns");
+        let paths: Vec<(&str, Option<&Value>, Option<&Value>)> = diffs
+            .iter()
+            .map(|d| (d.path.as_str(), d.a_value.as_ref(), d.b_value.as_ref()))
+            .collect();
+        let import_name = format!("$.metadata.annotations.{}", keys::IMPORT_NAME);
+        assert!(
+            paths.contains(&(
+                import_name.as_str(),
+                Some(&json!("kube-dns")),
+                Some(&json!("coredns")),
+            )),
+            "{paths:?}"
+        );
+    }
+
+    /// Without the deployed build, an import marker whose content changed
+    /// and whose revision recorded no manifest shows as changed with the
+    /// old content not recorded, and never as added.
+    #[tokio::test]
+    async fn a_changed_import_without_a_recorded_manifest_shows_as_not_recorded() {
+        let changed = plan_changed_import(false).await;
+        let [(name, diffs)] = changed.as_slice() else {
+            panic!("{changed:?}");
+        };
+        assert_eq!(name, "dns");
+        let [d] = diffs.as_slice() else {
+            panic!("{diffs:?}");
+        };
+        assert_eq!(d.path, "$");
+        assert_eq!(d.a_value, Some(json!(crate::plan::OLD_NOT_RECORDED)));
+        assert_eq!(
+            d.b_value.as_ref().unwrap()["metadata"]["annotations"][keys::IMPORT_NAME],
+            "coredns"
+        );
+    }
+
     /// A drifted object, an object with no applied hash, and the leftover
     /// of a `Failed` record each make the live plan write what the offline
     /// plan did not, and the deploy is refused before it takes the lock.

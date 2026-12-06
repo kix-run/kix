@@ -380,6 +380,7 @@ fn imports_get_no_entry() {
         hash: "om".into(),
         target: None,
         needs: vec![Need::of(&rid("y"), None)],
+        manifest: None,
     }];
     let instance = Revision::new(instance.spec);
     let records = [record("r1", PHASE_ACTIVE, &instance, None)];

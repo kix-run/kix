@@ -90,7 +90,7 @@ enum Compare {
 /// dependency-affected, so `kix diff` between two builds still says that
 /// only its dependencies changed.
 pub fn diff_graphs(old: &StoreGraph, new: &StoreGraph) -> PackageDiff {
-    diff_graphs_as(old, new, Compare::Builds)
+    diff_graphs_as(old, new, Compare::Builds, &[])
 }
 
 /// Compare `old`, the deployed side of a plan, with the new build `new`, as
@@ -98,11 +98,32 @@ pub fn diff_graphs(old: &StoreGraph, new: &StoreGraph) -> PackageDiff {
 /// dependencies changed and whose own manifest did not is unchanged, because
 /// the deploy does not write it, so the diff lists no dependency-affected
 /// resource.
-pub fn diff_sent(old: &StoreGraph, new: &StoreGraph) -> PackageDiff {
-    diff_graphs_as(old, new, Compare::Sent)
+///
+/// `unrecorded` names the objects of `old` whose old content is not known,
+/// such as an import marker that changed and that no revision recorded
+/// ([`crate::cluster::owned_view::DeployedImports`]). Each of them shows as
+/// changed, with [`not_recorded`] as its one difference.
+pub fn diff_sent(old: &StoreGraph, new: &StoreGraph, unrecorded: &[ResourceId]) -> PackageDiff {
+    diff_graphs_as(old, new, Compare::Sent, unrecorded)
 }
 
-fn diff_graphs_as(old: &StoreGraph, new: &StoreGraph, compare: Compare) -> PackageDiff {
+/// Return the one difference of an object whose old content is not known:
+/// the whole object, from [`super::OLD_NOT_RECORDED`] to `new`.
+fn not_recorded(new: &Value) -> Difference {
+    Difference {
+        path: "$".to_string(),
+        kind: crate::manifest::diff::DiffKind::TypeMismatch,
+        a_value: Some(Value::String(super::OLD_NOT_RECORDED.to_string())),
+        b_value: Some(sent::of(new).into_owned()),
+    }
+}
+
+fn diff_graphs_as(
+    old: &StoreGraph,
+    new: &StoreGraph,
+    compare: Compare,
+    unrecorded: &[ResourceId],
+) -> PackageDiff {
     let config = DiffConfig::new("old", "new").in_order();
 
     let old_pkgs: BTreeMap<String, &PackageNode> =
@@ -119,8 +140,11 @@ fn diff_graphs_as(old: &StoreGraph, new: &StoreGraph, compare: Compare) -> Packa
     for (key, new_pkg) in &new_pkgs {
         let new_objects = objects_of_package(new_pkg, new);
         if let Some(old_pkg) = old_pkgs.get(key) {
+            // Equal paths mean equal manifests, except for an object whose
+            // old content is not known.
             let same_resources = old_pkg.resource_paths == new_pkg.resource_paths;
-            if same_resources && old_pkg.store_path == new_pkg.store_path {
+            let known = !new_objects.keys().any(|id| unrecorded.contains(id));
+            if same_resources && old_pkg.store_path == new_pkg.store_path && known {
                 unchanged += 1;
                 continue;
             }
@@ -129,7 +153,16 @@ fn diff_graphs_as(old: &StoreGraph, new: &StoreGraph, compare: Compare) -> Packa
             // sees it. Store paths that differ while every object compares
             // equal are no change: an object read from the cluster has a
             // synthesized path although it is what the build would send.
-            let change = diff_package_resources(key, old_pkg, new_pkg, old, new, &config, compare);
+            let change = diff_resource_maps(
+                key,
+                old_pkg.version.clone(),
+                new_pkg.version.clone(),
+                &resource_map_for_package(old_pkg, old),
+                &resource_map_for_package(new_pkg, new),
+                &config,
+                compare,
+                unrecorded,
+            );
             if !change.any() {
                 unchanged += 1;
                 continue;
@@ -177,6 +210,7 @@ fn diff_graphs_as(old: &StoreGraph, new: &StoreGraph, compare: Compare) -> Packa
             &values_of(&new_res),
             &config,
             compare,
+            unrecorded,
         );
         d.any().then(|| {
             shown.change(&d, &new_res);
@@ -258,29 +292,10 @@ fn record_name(graph: &StoreGraph) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Diff resources within a changed package.
-fn diff_package_resources(
-    key: &str,
-    old_pkg: &PackageNode,
-    new_pkg: &PackageNode,
-    old_graph: &StoreGraph,
-    new_graph: &StoreGraph,
-    config: &DiffConfig,
-    compare: Compare,
-) -> PackageChangeDiff {
-    diff_resource_maps(
-        key,
-        old_pkg.version.clone(),
-        new_pkg.version.clone(),
-        &resource_map_for_package(old_pkg, old_graph),
-        &resource_map_for_package(new_pkg, new_graph),
-        config,
-        compare,
-    )
-}
-
 /// Diff two resource maps keyed by identity into content changes,
-/// propagation-only bumps, additions, and removals.
+/// propagation-only bumps, additions, and removals. An object of
+/// `unrecorded` on both sides is a content change ([`not_recorded`]).
+#[allow(clippy::too_many_arguments)]
 fn diff_resource_maps(
     key: &str,
     old_version: Option<String>,
@@ -289,6 +304,7 @@ fn diff_resource_maps(
     new_res: &BTreeMap<ResourceId, &Value>,
     config: &DiffConfig,
     compare: Compare,
+    unrecorded: &[ResourceId],
 ) -> PackageChangeDiff {
     let mut resource_diffs = Vec::new();
     let mut dep_affected_resources = Vec::new();
@@ -297,6 +313,10 @@ fn diff_resource_maps(
 
     for (id, new_val) in new_res {
         if let Some(old_val) = old_res.get(id) {
+            if unrecorded.contains(id) {
+                resource_diffs.push((id.clone(), vec![not_recorded(new_val)]));
+                continue;
+            }
             // Pass `old_val` first because `config` labels side a "old" and
             // side b "new".
             let diffs = match compare {

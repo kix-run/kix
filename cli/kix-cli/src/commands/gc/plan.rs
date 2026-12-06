@@ -238,11 +238,18 @@ pub(super) fn judge_hard(
         }
 
         // A package instance record names its instance in its spec, not in
-        // its `kix.run/package` stamp.
+        // its `kix.run/package` stamp. The kept-orphans revision names the
+        // instance of an object this Kix wrote, and an older Kix stamped it.
         let (package, package_namespace) =
             match kix::eval::store_graph::instance_of_record(&to_manifest_value(obj)) {
                 Some((ns, name)) => (Some(name), Some(ns)),
-                None => (ann_get(keys::PACKAGE), ann_get(keys::PACKAGE_NAMESPACE)),
+                None => match tenancy.kept_instance_of(obj) {
+                    Some(instance) => (
+                        Some(instance.name.clone()),
+                        Some(instance.namespace.clone()),
+                    ),
+                    None => (ann_get(keys::PACKAGE), ann_get(keys::PACKAGE_NAMESPACE)),
+                },
             };
         garbage.push(GarbageEntry {
             id: kix::cluster::drift::resource_id(obj),
