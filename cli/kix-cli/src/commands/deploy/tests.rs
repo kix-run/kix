@@ -944,6 +944,34 @@ mod only_flag_tests {
         assert!(super::flags_of(&deploy_args(&[]).plan).only.is_empty());
     }
 
+    /// A `--prune-first` deploy that fails after its prune says the deleted
+    /// objects stay deleted and how to bring them back. One that deleted
+    /// nothing says nothing.
+    #[test]
+    fn a_failed_prune_first_deploy_says_what_it_deleted() {
+        let text = super::observer::prune_first_failed(2, "prod").unwrap();
+        assert!(text.contains("deleted 2 object(s)"), "{text}");
+        assert!(text.contains("stay deleted"), "{text}");
+        assert!(text.contains("`kix deploy prod`"), "{text}");
+        assert!(super::observer::prune_first_failed(0, "prod").is_none());
+    }
+
+    /// `--only` with `--prune-first` is refused with the flag the user
+    /// typed, not `--prune`.
+    #[test]
+    fn only_with_prune_first_names_that_flag() {
+        let args = deploy_args(&["--only", "app/a", "--prune-first"]);
+        let err = crate::commands::plan::refuse_with_only(&super::flags_of(&args.plan), "c")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("does not combine with `--prune-first`"),
+            "{err}"
+        );
+        assert!(err.contains("without `--prune-first`"), "{err}");
+        assert!(!err.contains("`--prune`"), "{err}");
+    }
+
     /// `--only` with `--prune` is refused before anything is built, with the
     /// command that prunes once the rest of the build is applied.
     #[test]

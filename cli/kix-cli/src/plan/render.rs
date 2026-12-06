@@ -874,11 +874,7 @@ fn prune_first_deletes(plan: &Plan) -> Vec<&PruneEntry> {
     if !plan.flags.as_ref().is_some_and(|f| f.prune_first) {
         return Vec::new();
     }
-    plan.prune
-        .items()
-        .iter()
-        .filter(|p| p.fate == PruneFate::Delete)
-        .collect()
+    plan.prune.items().iter().filter(|p| p.deleted()).collect()
 }
 
 /// Under `--prune-first`, write the objects the deploy deletes before it

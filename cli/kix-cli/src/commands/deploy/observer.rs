@@ -559,6 +559,22 @@ pub(super) fn partial_closing(r: &DeployResult, c: &PartialClosing<'_>) -> Strin
     out
 }
 
+/// Return the warning for a `--prune-first` deploy that did not succeed
+/// after its prune deleted `pruned` objects: they stay deleted, and the
+/// rest of the build may not be applied. `None` when nothing was deleted.
+pub(super) fn prune_first_failed(pruned: usize, cluster: &str) -> Option<String> {
+    if pruned == 0 {
+        return None;
+    }
+    Some(format!(
+        "{} `--prune-first` deleted {pruned} object(s) that left the build before the deploy \
+         applied anything, and they stay deleted. The plan listed them under `--prune-first`. To \
+         bring them back, deploy the definition that still contains them with `kix deploy {cluster}`. \
+         Otherwise fix the failure and run `kix deploy {cluster}` again.",
+        output::yellow("!"),
+    ))
+}
+
 /// Format the text that closes a deploy that did not succeed: the counts,
 /// the failed resources, what state the cluster is in, and what to do next.
 pub(super) fn closing(r: &DeployResult, c: &Closing<'_>) -> String {

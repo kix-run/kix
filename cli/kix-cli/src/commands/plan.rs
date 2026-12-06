@@ -126,9 +126,6 @@ pub(crate) fn flags_of(args: &PlanArgs) -> PlanFlags {
     }
 }
 
-/// Refuse planning flags that a deploy with `--only` cannot carry out:
-/// `--prune`, because such a deploy leaves every orphan for the deploy that
-/// finishes the build.
 /// Refuse to save a plan made with `--operator-removed`. `kix deploy --plan`
 /// takes the cluster back before it plans again, which raises the deploy
 /// lock's generation, so the deploy would refuse the saved plan.
@@ -142,15 +139,24 @@ pub(crate) fn refuse_saving_operator_removed(args: &PlanArgs, save: Option<&Path
     Ok(())
 }
 
+/// Refuse planning flags that a deploy with `--only` cannot carry out:
+/// `--prune`, because such a deploy leaves every orphan for the deploy that
+/// finishes the build.
+/// `--prune-first` is named when it is the flag given.
 pub(crate) fn refuse_with_only(flags: &PlanFlags, cluster: &str) -> Result<()> {
     if flags.only.is_empty() || flags.prune != PrunePolicy::Delete {
         return Ok(());
     }
+    let flag = if flags.prune_first {
+        "--prune-first"
+    } else {
+        "--prune"
+    };
     Err(miette!(
-        "`--only` does not combine with `--prune`. Nothing was planned or applied to \
+        "`--only` does not combine with `{flag}`. Nothing was planned or applied to \
          the cluster. A `--only` deploy updates selected instances without deleting removed \
-         resources. Next: run the command again without `--prune`, then deploy the full \
-         build with `kix deploy {cluster} --prune` to delete removed resources."
+         resources. Next: run the command again without `{flag}`, then deploy the full \
+         build with `kix deploy {cluster} {flag}` to delete removed resources."
     ))
 }
 
@@ -1087,6 +1093,70 @@ mod tests {
             None,
         );
         assert!(none[0].left_behind.is_none());
+    }
+
+    /// A plan made with `--prune-first` judges the data of each orphan it
+    /// deletes as one made with `--prune` does, so its "This deploy deletes
+    /// data" section names the same claim.
+    #[test]
+    fn a_prune_first_plan_names_the_data_it_deletes() {
+        use clap::Parser;
+        let claim = ResourceId::new("", "PersistentVolumeClaim", "app", "uploads");
+        let data = HashMap::from([(
+            claim.clone(),
+            Judged {
+                held: kix::cluster::migrate::DataHeld::Yes,
+                loses: Some(true),
+            },
+        )]);
+        let answers = HashMap::from([(
+            claim.clone(),
+            PruneAnswer::Deleted(DeleteWait {
+                finalizers: Vec::new(),
+                deleting_since: None,
+                controllers: Vec::new(),
+                volume: None,
+            }),
+        )]);
+        let banner = |flag: &str| {
+            let crate::cli::Command::Plan(args) =
+                crate::cli::Cli::try_parse_from(["kix", "plan", "c", flag])
+                    .expect("args parse")
+                    .command
+            else {
+                unreachable!()
+            };
+            let flags = flags_of(&args.plan);
+            let entries = orphan_entries(
+                std::slice::from_ref(&claim),
+                &HashSet::new(),
+                &data,
+                flags.prune,
+                &answers,
+                None,
+            );
+            let graph = kix::eval::store_graph::StoreGraph::empty("c");
+            let mut doc = Plan::new(
+                crate::plan::kix_build(),
+                MadeBy::DryRun,
+                "c",
+                Build::of(&graph),
+                &kix::plan::diff_graphs(&graph, &graph),
+                Detail::Plain,
+                &[],
+                NotCheckedReason::ReadOnly,
+            );
+            doc.flags = Some(flags);
+            doc.prune = Checked::found(entries);
+            assert_eq!(doc.deletes_data().len(), 1, "{flag}");
+            plan::render::render_data_loss(&doc)
+        };
+        let first = banner("--prune-first");
+        assert!(
+            first.contains("PersistentVolumeClaim/uploads@app"),
+            "{first}"
+        );
+        assert_eq!(first, banner("--prune"));
     }
 
     /// A delete's entry carries what the dry run found it will wait for. An
