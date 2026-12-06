@@ -52,12 +52,14 @@ under `rbac/`, the named roles), sort, write. CI runs `--check` on every pull re
    the velero package uses:
    ```nix
    crdFile = file: (builtins.fromJSON (builtins.readFile ./crds/${file})).spec;
-   crds.backups = scope.mkCRD { spec = crdFile "backups.velero.io.json"; holdsData = false; };
+   crds.backups = scope.mkCRD { spec = crdFile "backups.velero.io.json"; holdsData = false; controller = self.deployment; };
    ```
    Give the CRDs to the controller's `requires`, and set
    `controller = self.<controller>;` on each CRD declaration so Kix creates
    custom resources after the controller and deletes them before it
-   (package-review C27). A CRD in a `*.k8s.io` group
+   (package-review C27). Omitting `controller` fails the build with
+   `[K2788]` (use `controller = null;` only when no workload in the cluster
+   handles the kind, or when another package runs the controller). A CRD in a `*.k8s.io` group
    needs its `api-approved.kubernetes.io` annotation carried over (see
    snapshot-controller) or the apiserver refuses it.
 5. If a CRD only matters while an optional component runs, gate it on that

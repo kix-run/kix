@@ -538,6 +538,9 @@ in
                   inherit (ref) kind plural;
                   version = "v1";
                   crdScope = "Namespaced";
+                  # external-dns only reads routes. The gateway controller
+                  # that reconciles them is another package's.
+                  controller = null;
                 }
                 # A route runs no pods; a Gateway may, through its controller.
                 // lib.optionalAttrs (ref.kind != "Gateway") { usesAtLeast = _: { }; }

@@ -15,6 +15,7 @@ let
   widgetCrd =
     scope:
     scope.mkCRD {
+      controller = null;
       holdsData = false;
       spec = {
         group = "example.test";

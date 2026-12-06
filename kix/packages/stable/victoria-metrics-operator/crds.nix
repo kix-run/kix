@@ -494,6 +494,8 @@ let
         // {
           holdsData = false;
           usesAtLeast = _: { };
+          # The operator's converter reads them.
+          controller = self.operatorDeployment;
         }
       )
     );
@@ -510,6 +512,7 @@ let
       inherit (def) kind plural version;
       holdsData = false;
       usesAtLeast = _: { };
+      controller = self.operatorDeployment;
     };
 
   mkPromCompat =
