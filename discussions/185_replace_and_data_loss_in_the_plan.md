@@ -1,6 +1,6 @@
 # 185: Replace as a planned change, and deletes that lose data
 
-**Status:** Accepted 2026-12-05. Phase 1 shipped (kix#489, 2026-12-05). Phases 2 and 3 are open.
+**Status:** Accepted 2026-12-05. Phase 1 shipped (kix#489, 2026-12-05). Phase 2 is in review: kix#516 (section 3.2), kix#524 (section 3.1), kix#525 (section 3.3). Phase 3 items 1 and 2 are in review: kix#529, kix#531. Phase 3 item 3 waits on question 1 in section 8.
 **Related:** `176_housekeeping_design_read.md` (theme 3, which this doc turns into a design), `178_deletion_has_a_lifecycle.md` (waiting for deletes, delete nodes, the `controller` declaration), `81_deploy_as_lifecycle_engine.md` section 5, `67_stateful_migration_orchestration.md`, `ROADMAP.md` ("Delete nodes in the scheduler", "Interleaved prune waves", "Name the controller in the remaining operator packages")
 **Housekeeping phase 1 closed:** `headless-service-change-needs-manual-delete`, `priorityclass-value-change-fails-at-apply`, `selector-change-leaves-old-replicaset-running`, `conflict-on-rerun-job-stops-recreate`.
 **Housekeeping still open:** `datavolume-spec-change-halts-deploy`, `no-replace-on-change-for-custom-resources`, `dry-run-skips-checks-for-object-being-deleted` (in part), `prune-deletes-stateful-objects-unguarded`, `prune-has-no-per-object-keep`, `plan-prune-fate-delete-without-answer`, `orphan-without-manifest-not-marked-holds-data`, `chart-crd-handle-takes-no-holds-data`, `volume-snapshots-not-marked-as-holding-data`, `no-convention-orders-crs-before-operator-prune`, `prune-deletes-policies-before-operator-made-pods`, `prune-needs-successful-apply-to-free-capacity`.
@@ -149,3 +149,19 @@ The maintainer approved all seven recommendations on 2026-12-05:
 5. Kix uses "replace" in text and JSON for deleting and recreating the same object, and "stateful migration" when one data-holding object replaces another (shipped in phase 1).
 6. `controller` becomes required on every custom kind.
 7. Kix maintains its own table of immutable fields for built-in kinds (shipped in phase 1).
+
+## 8. Questions for the maintainer
+
+### Question 1: may a delete run before the applies?
+
+Section 3.4 item 3 says that deletes that nothing in the new build depends on can run before the applies. That frees CPU, memory, or a port for a new workload in the same deploy (`prune-needs-successful-apply-to-free-capacity`). It also changes what a rename costs. Today Kix deletes an orphan only after every apply succeeded, so a renamed Deployment, a renamed Service, or one ingress controller swapped for another keeps serving until its replacement is ready. If the delete runs first, the old one stops before the new one is ready, and users see an outage. The build cannot tell a rename from a removal, because nothing in the new build depends on either.
+
+The options:
+
+- **A. Keep deletes after the applies.** Nothing changes for users. A full cluster still needs two deploys: the removal first, then the addition. Delete nodes would only change how the log reports deletes, and kix#358 found that not worth building on its own.
+- **B. Run every such delete first, as section 3.4 says.** A full cluster deploys in one run. Every rename has an outage, and no flag avoids it.
+- **C. Keep deletes after the applies, and add `kix deploy --prune-first`.** The flag runs the prune before the applies. The user picks it when the cluster is full, and the plan says which objects go before their replacements start. It needs no delete nodes, because the whole prune moves as one block. It adds one flag.
+- **D. Run a delete first only when its package instance left the build.** Renames inside a package wait, as today. Swapping one package for another, such as one ingress controller for another, still has an outage, and the user cannot see from the definition which rule applies.
+
+Recommendation: C. The default keeps today's safety for renames, and a user on a full cluster can finish in one deploy. Delete nodes stay unbuilt until a change needs a delete ordered against a single apply, such as a replacement that must wait for an old object with the same NodePort (`ROADMAP.md`, "Interleaved prune waves").
+
