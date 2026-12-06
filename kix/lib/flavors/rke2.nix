@@ -45,20 +45,8 @@ let
         fix = "Give one primary CNI (canal, calico, cilium, flannel), optionally preceded by multus, or [ \"none\" ].";
       };
 
-  apiserver = {
-    to = "apiserver";
-  };
-  tcp = port: {
-    inherit port;
-    protocol = "TCP";
-  };
-  inKubeSystem =
-    podSelector: intent:
-    {
-      namespace = "kube-system";
-      inherit podSelector;
-    }
-    // intent;
+  intents = import ./k3s-family-intents.nix { inherit lib; };
+  inherit (intents) apiserver tcp inKubeSystem;
 
   # Non-bootstrap charts whose `helm-install` Jobs run on the pod network
   # rather than the host network.
@@ -214,62 +202,8 @@ in
 
     networkPolicy.platformIntents = lib.mkIf config.networkPolicy.enable (
       {
-        # Declare CoreDNS intents at the flavor level rather than on
-        # `platform-dns` because `platform-dns` is optional and may remain
-        # inactive while `kube-system` default-deny is active.
-        rke2-coredns-egress = inKubeSystem { "k8s-app" = "kube-dns"; } {
-          egress = [
-            apiserver
-            {
-              to = "world";
-              ports = [
-                {
-                  port = 53;
-                  protocol = "UDP";
-                }
-                (tcp 53)
-                (tcp 443)
-              ];
-            }
-          ];
-        };
-        # Pods and node resolvers query CoreDNS. The `cluster` entity names
-        # the nodes as well as the pods.
-        rke2-coredns-ingress = inKubeSystem { "k8s-app" = "kube-dns"; } {
-          ingress = [
-            {
-              from = "world";
-              entities = [ "cluster" ];
-              ports = [
-                {
-                  port = 53;
-                  protocol = "UDP";
-                }
-                (tcp 53)
-              ];
-            }
-          ];
-        };
-
         rke2-coredns-autoscaler-egress = inKubeSystem { "k8s-app" = "kube-dns-autoscaler"; } {
           egress = [ apiserver ];
-        };
-
-        # The `apiserver` egress target also permits `host` and `remote-node`
-        # identities on all ports, covering kubelet scraping on port 10250.
-        rke2-metrics-server-egress = inKubeSystem { app = "rke2-metrics-server"; } {
-          egress = [ apiserver ];
-        };
-        # The `cluster` entity includes the host-networked API server calling
-        # metrics-server.
-        rke2-metrics-server-ingress = inKubeSystem { app = "rke2-metrics-server"; } {
-          ingress = [
-            {
-              from = "world";
-              entities = [ "cluster" ];
-              ports = [ (tcp 10250) ];
-            }
-          ];
         };
 
         rke2-snapshot-controller-egress =
@@ -330,35 +264,6 @@ in
               egress = [ apiserver ];
             };
 
-        rke2-traefik-egress = inKubeSystem { "app.kubernetes.io/name" = "rke2-traefik"; } {
-          egress = [
-            apiserver
-            # Proxies to backends on any port in any namespace.
-            { to = "all-pods"; }
-          ];
-        };
-        rke2-traefik-ingress = inKubeSystem { "app.kubernetes.io/name" = "rke2-traefik"; } {
-          ingress = [
-            {
-              from = "world";
-              ports = [
-                (tcp 8000)
-                (tcp 8443)
-              ];
-            }
-            # In-cluster clients and NodePort traffic SNATed from a node. The
-            # `cluster` entity names the nodes as well as the pods.
-            {
-              from = "world";
-              entities = [ "cluster" ];
-              ports = [
-                (tcp 8000)
-                (tcp 8443)
-              ];
-            }
-          ];
-        };
-
         # Reports the RKE2 version to security-responder.version.rke2.io.
         rke2-security-responder-egress =
           inKubeSystem { "app.kubernetes.io/name" = "rke2-security-responder"; }
@@ -372,14 +277,19 @@ in
               ];
             };
       }
-      // lib.listToAttrs (
-        map (chart: {
-          name = "helm-install-${chart}-egress";
-          value = inKubeSystem { "helmcharts.helm.cattle.io/chart" = chart; } {
-            egress = [ apiserver ];
-          };
-        }) nonBootstrapCharts
-      )
+      // intents.coredns "rke2"
+      // intents.metricsServer {
+        prefix = "rke2";
+        selector.app = "rke2-metrics-server";
+      }
+      // intents.traefik {
+        prefix = "rke2";
+        selector."app.kubernetes.io/name" = "rke2-traefik";
+      }
+      // intents.helmInstall {
+        namePrefix = "helm-install-";
+        charts = nonBootstrapCharts;
+      }
     );
   };
 }
