@@ -305,12 +305,20 @@ rec {
   # another one with `$(NAME)` waits until that one is listed, because
   # Kubernetes expands a reference only to a variable earlier in the list.
   # Each step takes the first name whose references are listed, so a set
-  # that name order already serves keeps name order. Variables that refer
-  # to each other in a cycle come last, in name order.
+  # that name order already serves keeps name order. Fail when variables
+  # refer to each other in a cycle, a variable referring to itself
+  # included, because no order expands every reference in a cycle.
   envOrder =
     attrs:
     let
-      depsOf = name: builtins.filter (d: d != name && attrs ? ${d}) (envRefs attrs.${name});
+      depsOf = name: builtins.filter (d: attrs ? ${d}) (envRefs attrs.${name});
+      # Return the names reachable from `name` through references.
+      reach =
+        seen: name:
+        builtins.foldl' (acc: d: if builtins.elem d acc then acc else reach (acc ++ [ d ]) d) seen (
+          depsOf name
+        );
+      inCycle = name: builtins.elem name (reach [ ] name);
       step =
         done: rest:
         if rest == [ ] then
@@ -318,9 +326,16 @@ rec {
         else
           let
             ready = lib.findFirst (n: builtins.all (d: builtins.elem d done) (depsOf n)) null rest;
-            next = if ready == null then builtins.head rest else ready;
+            cycle = builtins.filter inCycle rest;
           in
-          step (done ++ [ next ]) (lib.remove next rest);
+          if ready == null then
+            fail {
+              id = "K7105";
+              message = "the environment variables ${lib.concatStringsSep ", " cycle} refer to each other with $(NAME) in a cycle. Kubernetes expands a reference only to a variable listed earlier, so no order expands them all, and at least one would keep the literal text $(NAME).";
+              fix = "Remove the reference that closes the cycle. If a value needs the literal text $(NAME), write $$(NAME).";
+            }
+          else
+            step (done ++ [ ready ]) (lib.remove ready rest);
     in
     step [ ] (builtins.attrNames attrs);
 

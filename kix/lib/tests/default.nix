@@ -5750,14 +5750,51 @@ let
       ]
       || throw "mkEnvVars rendered: ${builtins.toJSON rendered}";
 
+    # Variables that refer to each other in a cycle, or a variable that
+    # refers to itself, are refused with the record id.
+    t103c-mkenvvars-refuses-reference-cycles =
+      let
+        helpers = import ./caught.nix { inherit lib; };
+        caughtCompose = helpers.loadCaughtFull ../vocab/compose.nix { inherit lib; };
+        refusal =
+          attrs:
+          let
+            r = caughtCompose.envOrder attrs;
+          in
+          if builtins.isAttrs r && r ? thrown then builtins.head (helpers.records r.thrown) else null;
+        pair = refusal {
+          A = "$(B)";
+          B = "$(A)";
+          C = "1";
+        };
+        self = refusal { PATH = "/x:$(PATH)"; };
+      in
+      (
+        pair.id or null == "K7105"
+        && lib.hasInfix "A, B refer to each other" pair.message
+        && lib.hasInfix "$$(NAME)" pair.fix
+        && self.id or null == "K7105"
+        &&
+          refusal {
+            A = "$(B)";
+            B = "1";
+          } == null
+        && !(builtins.tryEval (builtins.deepSeq (kixlib.mkEnvVars { PATH = "$(PATH)"; }) true)).success
+      )
+      || throw "mkEnvVars cycles: ${
+        builtins.toJSON [
+          pair
+          self
+        ]
+      }";
+
     t103-mkenvvars-refuses-object-value =
       !(builtins.tryEval (builtins.deepSeq (kixlib.mkEnvVars { BAD.nested = "x"; }) true)).success
       || throw "mkEnvVars accepted an attrset with no valueFrom";
 
     # A value that uses `$(NAME)` comes after NAME, because Kubernetes
     # expands only references to earlier variables. `$$(NAME)` is an escape
-    # and orders nothing. A set that name order already serves keeps it, and
-    # variables in a cycle come last, in name order.
+    # and orders nothing. A set that name order already serves keeps it.
     t103b-mkenvvars-orders-references =
       let
         namesOf = attrs: map (e: e.name) (kixlib.mkEnvVars attrs);
@@ -5785,11 +5822,6 @@ let
             A = "$(HOSTNAME)";
             B = "1";
           };
-          cycle = namesOf {
-            A = "$(B)";
-            B = "$(A)";
-            C = "1";
-          };
         };
       in
       got == {
@@ -5813,11 +5845,6 @@ let
           "B"
         ];
         outside = [
-          "A"
-          "B"
-        ];
-        cycle = [
-          "C"
           "A"
           "B"
         ];
