@@ -171,6 +171,7 @@ that one edit both updates the extension and rechecks the ranges.
 | 3 | `stackgres-database`, `cnpg-database`, `db-operator-database`: take the contract's request type and strip the range fields before rendering. `cnpg-database` gains `extensionVersions`. |
 | 4 | `stackgres-database` Job: log `extversion`, run the rendered SQL check, and fail fast through `podFailurePolicy`. Test on kind: an out-of-range request fails the deploy. |
 | 5 | Docs (`dependency-contracts.mdx`, the DB Operator guide, the package pages), the package-authoring and package-review skills, the housekeeping entries, and an `error` change record. |
+| 6 | A second pull request: CloudNativePG extension images on `cnpg-cluster` (section 6). |
 
 **Change kind:** `error`. `postgresDatabase` is stable, and a request with
 `version` now fails the build. Every `immich` on StackGres also drops
@@ -195,29 +196,33 @@ with rolling tags such as `pgvector:0.8.1-18-trixie`: pgAudit, pgvector,
 PostGIS, pgRouting, TimescaleDB (Apache 2), pg_ivm, wal2json, and pg_crash.
 There is no VectorChord image. TensorChord publishes full operand images with
 VectorChord built in (`cloudnative-vectorchord`), not an extension-only
-image. The classic model, an operand image with extensions baked in, stays
-the only one that serves `immich`.
+image, so `immich` still needs an operand image with VectorChord baked in.
 
-**Now.** Nothing extra in the packages. A cluster author can already mount an
-extension image through `cnpg-cluster`'s `extraSpec.postgresql.extensions`,
-and states its version in `cnpg-database`'s `extensionVersions`, which gives
-the build-time range check and the in-database update.
+**What Kix does now** (a pull request after the range check): an
+`extensions` option on `cnpg-cluster`, `[ { name; image; version; } ]`.
 
-**Later** (a `ROADMAP.md` item): a first-class `extensions` option on
-`cnpg-cluster`, `{ name; image; version; }`, that renders
-`spec.postgresql.extensions`, publishes the versions on `out`, and lets
-`cnpg-database` fill `Database.spec.extensions[].version` from it, so the
-author states each version once beside the image. Because the image tag
-names the version, a build check could also compare the two. It waits for
-two things:
+- `image` is pinned like every other image in Kix, by tag and digest, so the
+  artifact stays verifiable. The package renders it into
+  `spec.postgresql.extensions`, and refuses `extraSpec.postgresql.extensions`
+  beside it.
+- `version` is the extension version the image ships, and the only place it
+  is stated. `cnpg-cluster` publishes `{ name; version; }` in
+  `out.extensions`. `cnpg-database` fills `Database.spec.extensions[].version`
+  from it and publishes it, so a consumer's range is checked when Kix builds,
+  and the operator updates the extension after a new image. `cnpg-database`
+  refuses an `extensionVersions` entry for an extension the cluster states a
+  version for.
+- The build refuses PostgreSQL older than 18. It also refuses a cluster whose
+  `k8sVersion` is older than 1.33, and warns on 1.33 and 1.34, where the
+  `ImageVolume` feature gate is off unless the administrator turns it on.
+  When `k8sVersion` is unset, Kix does not guess: the package docs state the
+  Kubernetes and container runtime requirements. Kix's minimum is 1.30, but
+  its support window (1.36 and 1.37) has image volumes GA.
 
-- Kix still accepts Kubernetes 1.30, and most clusters leave `k8sVersion`
-  unset, so the build cannot tell whether image volumes work. They are GA in
-  1.36, the oldest version in Kix's support window. The option fits once
-  Kix's minimum reaches 1.35, or if `cnpg-cluster` requires `k8sVersion` for
-  it.
-- No application in this repository needs an extension that ships this way
-  yet.
+Nothing in Kix's pins blocks this: the operator is 1.30 (the feature needs
+1.27) and the default image is PostgreSQL 18.7. Immich gains nothing yet,
+because no VectorChord extension image exists. pgvector, PostGIS, and the
+other published images work today.
 
 ## 7. Rejected variations on C
 
