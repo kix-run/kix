@@ -360,19 +360,19 @@ cannot see, and for how `kix deploy --offline` plans again once it connects.
 
 | Code | Meaning |
 | --- | --- |
-| `0` | The deploy would change nothing, delete nothing, and leave the active deployment unchanged |
-| `2` | The deploy would change something, prune objects no longer in the build, or record the build as the active deployment |
+| `0` | The deploy would not change or delete any objects, and would leave the active deployment unchanged |
+| `2` | The deploy would change or delete objects, or record the build as the active deployment |
 | `3` | The deploy would stop: a refused write, a refused prune delete, or a stateful migration (including a replacement that deletes data) without `--accept-migrations` |
 | `1` | Evaluation, build, or cluster error |
 
 Even when no objects need to change or be deleted, `kix plan` exits `2` if the
 build is not yet recorded as the cluster's active deployment. This can happen
-after an earlier deploy applied every object and then failed, or after `--only`
-deploys applied every change. Text and Markdown output note that `kix deploy`
-will record the build without changing or deleting any objects. With `--only`
-or `--offline`, `kix plan` exits `0` when there are no changes: `--only` leaves
-the active deployment unchanged, and `--offline` does not connect to the
-cluster.
+if an earlier deploy applied every object before failing, or if `--only` deploys
+already applied every change. In that case, text and Markdown output note that
+`kix deploy` will record the build without changing or deleting any objects.
+With `--only` or `--offline`, `kix plan` exits `0` when there are no changes,
+because `--only` leaves the active deployment unchanged and `--offline` does not
+connect to the cluster.
 
 The status is the same for every output format. A command line that cannot
 be parsed also exits `2`; see [Exit codes](/docs/reference/cli/exit-codes/).
