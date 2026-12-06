@@ -92,6 +92,13 @@ let
     );
 in
 rec {
+  # Return the version label for the controller image tag `tag`: its major
+  # and minor version only. The controller compares only those with its own
+  # (IsVersionAllowed in apis/actions.github.com/v1alpha1/version.go) and
+  # accepts a label without a patch version. A patch release then changes
+  # nothing on the runner set, so a deploy neither applies nor replaces it.
+  versionLabel = tag: builtins.head (builtins.match "([0-9]+\\.[0-9]+).*" tag);
+
   # The first constraint the arguments of mkAutoscalingRunnerSet break, as a
   # message without the instance prefix, or null.
   refusal =
@@ -133,7 +140,7 @@ rec {
       namespace = consumerScope.namespaceName;
       problem = refusal { inherit namespace name spec; };
 
-      objectLabels.${versionKey} = builtins.unsafeDiscardStringContext config.image.tag;
+      objectLabels.${versionKey} = versionLabel (builtins.unsafeDiscardStringContext config.image.tag);
 
       supporting =
         args:

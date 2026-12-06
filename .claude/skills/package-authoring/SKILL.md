@@ -102,7 +102,12 @@ rewrites the later ones.
   otherwise (C24). Check what the operator's delete handler removes, and use `true` if you cannot tell.
   When the resource spec determines whether data is lost (such as a `deletionPolicy`), set `holdsData`
   to a function `cr: bool`. A stateful package fails to build if it renders a custom resource with
-  `scope.mkResource` instead of `scope.mkCR`. Every `scope.mkCRD` and `scope.mkCRDRef` declaration must also set
+  `scope.mkResource` instead of `scope.mkCR`. If a CRD validation rule or admission webhook rejects
+  updates to a field, or the controller deletes the resource when a field changes, list that field in
+  `replaceOnChange` so Kix deletes and recreates the resource instead of updating it in place (C28).
+  For custom resource kinds in a Helm chart, set `holdsData` and `replaceOnChange` under `kinds.<Kind>`
+  on `scope.helm.importChart` or `kix.helmChart`.
+  Every `scope.mkCRD` and `scope.mkCRDRef` declaration must also set
   `controller` (omitting it fails the build with `[K2788]`): pass the workload
   that reconciles or reads the kind (usually `self.operator`), or `null` when
   no workload in the cluster handles it or another package runs the controller

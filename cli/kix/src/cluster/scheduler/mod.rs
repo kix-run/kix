@@ -111,9 +111,10 @@ pub const CONCURRENCY: usize = 64;
 /// every few seconds.
 const CHECKPOINT_BATCH: usize = 16;
 
-/// Timeout for best-effort writes awaited inline after the node phase (final
-/// checkpoint and finalization).
-const INLINE_BEST_EFFORT_TIMEOUT: Duration = Duration::from_secs(60);
+/// Timeout for best-effort cluster calls awaited inline after the node phase,
+/// such as the final checkpoint, finalization, and the reads that describe a
+/// prune.
+pub(crate) const INLINE_BEST_EFFORT_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Write the applied hashes of the objects the run applied to the revisions
 /// that name them, and tell `observer` if the write fails. A later call

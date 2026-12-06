@@ -1,0 +1,10 @@
+{
+  "k3sArgs": [
+    "--flannel-backend=none",
+    "--disable-network-policy"
+  ],
+  "env": {
+    "SOPS_AGE_KEY_FILE": "clusters/dev-secrets/age-key.txt"
+  },
+  "deployFlags": ["--timeout", "30m"]
+}

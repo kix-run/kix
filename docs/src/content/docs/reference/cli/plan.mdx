@@ -136,8 +136,7 @@ objects with fields owned by another Kix cluster, which the deploy applies
 without force. On the first deploy after upgrading to revisions, an `Upgrade:`
 line counts the objects whose metadata Kix updates once. Each object the
 deploy replaces gets its own `↻` line, such as `Deployment.apps/web@shop will
-be deleted and recreated because Kubernetes cannot change spec.selector in
-place. Its pods are deleted before the new object is created.`
+be deleted and recreated because spec.selector cannot change in place. Its pods are deleted before the new object is created.`
 After the packages come these sections, each only when it has something to
 say:
 

@@ -56,6 +56,7 @@ use crate::manifest::lifecycle::{Lifecycle, lifecycle_of};
 use crate::manifest::types::{self, ResourceId};
 
 use super::apply::ChangeAction;
+use super::scheduler::INLINE_BEST_EFFORT_TIMEOUT;
 
 /// The lifecycle value for resources whose data requires migration.
 const LIFECYCLE_STATEFUL: &str = "stateful";
@@ -345,7 +346,8 @@ pub struct ClaimVolume {
 /// Read the volume PersistentVolumeClaim `claim` is bound to, with its
 /// reclaim policy. Return `None` for any other kind, and for a claim that
 /// is not bound or that Kix cannot read. A volume Kix cannot read gives a
-/// reclaim policy of `None`.
+/// reclaim policy of `None`. A read with no answer within
+/// [`INLINE_BEST_EFFORT_TIMEOUT`] counts as one Kix cannot read.
 pub(crate) async fn read_claim_volume(
     resources: &dyn crate::cluster::ops::ResourceIo,
     claim: &ResourceId,
@@ -353,11 +355,12 @@ pub(crate) async fn read_claim_volume(
     if !claim.group.is_empty() || claim.kind != "PersistentVolumeClaim" {
         return None;
     }
-    let live = resources.get_live(claim).await.ok()??;
+    let read = |id| tokio::time::timeout(INLINE_BEST_EFFORT_TIMEOUT, resources.get_live(id));
+    let live = read(claim).await.ok()?.ok()??;
     let name = live.pointer("/spec/volumeName")?.as_str()?.to_string();
     let volume = ResourceId::new("", "PersistentVolume", types::CLUSTER_SCOPED, &name);
-    let reclaim_policy = match resources.get_live(&volume).await {
-        Ok(Some(pv)) => pv
+    let reclaim_policy = match read(&volume).await {
+        Ok(Ok(Some(pv))) => pv
             .pointer("/spec/persistentVolumeReclaimPolicy")
             .and_then(Value::as_str)
             .map(str::to_string),

@@ -290,14 +290,70 @@ rec {
     protocol = "TCP";
   };
 
+  # Return the names `$(NAME)` references in an env value, skipping the
+  # `$$` escape, as Kubernetes reads them.
+  envRefs =
+    value:
+    if !builtins.isString value then
+      [ ]
+    else
+      lib.concatMap (
+        m: if builtins.isList m && builtins.head m != null then [ (builtins.head m) ] else [ ]
+      ) (builtins.split "[$][$]|[$][(]([^)]*)[)]" (builtins.unsafeDiscardStringContext value));
+
+  # Order env names by name, except that a variable whose value refers to
+  # another one with `$(NAME)` waits until that one is listed, because
+  # Kubernetes expands a reference only to a variable earlier in the list.
+  # Each step takes the first name whose references are listed, so a set
+  # that name order already serves keeps name order. Fail when variables
+  # refer to each other in a cycle, a variable referring to itself
+  # included, because no order expands every reference in a cycle.
+  envOrder =
+    attrs:
+    let
+      depsOf = name: builtins.filter (d: attrs ? ${d}) (envRefs attrs.${name});
+      # Return the names reachable from `name` through references.
+      reach =
+        seen: name:
+        builtins.foldl' (acc: d: if builtins.elem d acc then acc else reach (acc ++ [ d ]) d) seen (
+          depsOf name
+        );
+      inCycle = name: builtins.elem name (reach [ ] name);
+      step =
+        done: rest:
+        if rest == [ ] then
+          done
+        else
+          let
+            ready = lib.findFirst (n: builtins.all (d: builtins.elem d done) (depsOf n)) null rest;
+            cycle = builtins.filter inCycle rest;
+          in
+          if ready == null then
+            fail {
+              id = "K7105";
+              message = "Circular $(NAME) environment variable reference: ${lib.concatStringsSep ", " cycle}. Kubernetes expands $(NAME) only when NAME appears earlier in the container's env list, so a cycle leaves $(NAME) as literal text. Kix stopped the build.";
+              fix = "Remove a $(NAME) reference to break the cycle. To keep the literal text $(NAME), write $$(NAME).";
+            }
+          else
+            step (done ++ [ ready ]) (lib.remove ready rest);
+    in
+    step [ ] (builtins.attrNames attrs);
+
   # Convert an attrset of environment variables into a Kubernetes `env` list,
   # dropping null entries. Each value may be a string or a `valueFrom` attrset
   # (such as `secret.out.keyRef "password"`), which preserves its dependency
-  # context so the workload is ordered after the referenced resource.
+  # context so the workload is ordered after the referenced resource. The list
+  # is in name order, except that a value using `$(NAME)` comes after `NAME`.
   mkEnvVars =
     attrs:
-    lib.mapAttrsToList (
-      name: value:
+    let
+      set = lib.filterAttrs (_: v: v != null) attrs;
+    in
+    map (
+      name:
+      let
+        value = set.${name};
+      in
       if !builtins.isAttrs value || value ? outPath || value ? __toString then
         { inherit name value; }
       else if value ? valueFrom then
@@ -307,7 +363,7 @@ rec {
           message = "kix.mkEnvVars: ${name} is an attrset with no `valueFrom`, which would render as an env var whose value is an object. Got: ${builtins.toJSON (builtins.attrNames value)}";
           fix = "Pass a string, or a source such as `secret.out.keyRef \"key\"`.";
         }
-    ) (lib.filterAttrs (_: v: v != null) attrs);
+    ) (envOrder set);
 
   mkEnv = attrs: raw: (mkEnvVars attrs) ++ raw;
 

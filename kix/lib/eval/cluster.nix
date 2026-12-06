@@ -1359,9 +1359,12 @@ in
                     "Set holdsData on ${builtins.concatStringsSep " and " declarations}, which declares the kind: ${answer}. "
                   )
                   + lib.optionalString (raw != [ ]) (
-                    "${builtins.concatStringsSep ", " (map (r: plain r.rawManifest.metadata.name) raw)} "
-                    + "is built with scope.mkResource, which carries no declaration. "
-                    + "Build it with scope.mkCR from the scope.mkCRD or scope.mkCRDRef of ${groupKind}, and set holdsData there: ${answer}."
+                    "Kix stopped the build because no holdsData declaration covers ${
+                      builtins.concatStringsSep ", " (map (r: plain r.rawManifest.metadata.name) raw)
+                    }. "
+                    + "For resources rendered by a Helm chart, set kinds.${kind}.holdsData on scope.helm.importChart or kix.helmChart. "
+                    + "Otherwise, build custom resources with scope.mkCR from a scope.mkCRD or scope.mkCRDRef declaration for ${groupKind}. "
+                    + "In either case, set holdsData to ${answer}."
                   );
               }
             ) byKind;
