@@ -1067,6 +1067,30 @@ mod revision_map_tests {
         }
     }
 
+    /// A call that leaves the phase as it is leaves the list too, so a
+    /// late `fail_queued` does not strip the list of a deploy in progress.
+    #[tokio::test]
+    async fn an_end_that_leaves_the_phase_leaves_the_accepted_replaces() {
+        let store = ResourceId::new("", "PersistentVolumeClaim", "app", "store");
+        let mut deploying = record("c-new");
+        deploying["metadata"]["annotations"] = json!({
+            (keys::ACCEPTED_REPLACES): serde_json::to_string(&[&store]).unwrap(),
+        });
+        deploying["status"] = json!({ "phase": PHASE_DEPLOYING });
+        let api = FakeApi::new([deploying]);
+        let records = records_with(&api).await;
+        records
+            .fail_queued("c-new", "bound elsewhere")
+            .await
+            .unwrap();
+        let read: DynamicObject = serde_json::from_value(
+            api.object(crate::manifest::lifecycle::RECORD_KIND, "c-new")
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(accepted_replaces(&read), [store].into());
+    }
+
     /// A record an earlier Kix wrote has a package index and no map. The
     /// index still reads, and a map in a format this release does not know
     /// reads as unreadable, not as no map.

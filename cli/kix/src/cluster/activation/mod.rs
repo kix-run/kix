@@ -693,6 +693,17 @@ impl Records {
         }
     }
 
+    /// Remove [`keys::ACCEPTED_REPLACES`] from record `name` after its
+    /// deploy ended without finishing and its phase says so. A failure is
+    /// logged and not returned, so the outcome stays recorded. The list
+    /// stays fail-closed: the next submit rewrites it, and a repair accepts
+    /// nothing.
+    async fn release_accepted_replaces(&self, name: &str) {
+        if let Err(e) = self.remove_accepted_replaces(name).await {
+            tracing::warn!(activation = %name, error = %e, "could not remove the accepted-replaces list");
+        }
+    }
+
     async fn patch_status(&self, name: &str, patch: &Value) -> Result<(), RecordsError> {
         self.api()
             .patch_status(name, &PatchParams::default(), &Patch::Merge(patch))
@@ -1255,7 +1266,6 @@ impl Records {
     /// Kubernetes cluster. Leaves a record that has already left `Queued`
     /// alone.
     pub async fn fail_queued(&self, name: &str, reason: &str) -> Result<(), RecordsError> {
-        self.remove_accepted_replaces(name).await?;
         let current = self.phase_of(name).await?;
         if !(current.is_empty() || current == PHASE_QUEUED) {
             tracing::debug!(activation = %name, phase = %current, "not Queued; left as is");
@@ -1275,6 +1285,7 @@ impl Records {
         )
         .await?;
         tracing::info!(activation = %name, reason, "marked as Failed before applying");
+        self.release_accepted_replaces(name).await;
         Ok(())
     }
 
@@ -1288,7 +1299,6 @@ impl Records {
         activation_name: &str,
         reason: &str,
     ) -> Result<(), RecordsError> {
-        self.remove_accepted_replaces(activation_name).await?;
         let current = self.phase_of(activation_name).await?;
         let Some(phase) = phase_on_abort(&current) else {
             tracing::debug!(
@@ -1311,6 +1321,7 @@ impl Records {
         self.patch_status(activation_name, &status_patch).await?;
 
         tracing::info!(activation = %activation_name, reason, "marked as Failed");
+        self.release_accepted_replaces(activation_name).await;
         Ok(())
     }
 
@@ -1329,7 +1340,6 @@ impl Records {
         name: &str,
         only: &[String],
     ) -> Result<(), RecordsError> {
-        self.remove_accepted_replaces(name).await?;
         let current = self.phase_of(name).await?;
         let Some(phase) = phase_on_end_partial(&current) else {
             tracing::debug!(activation = %name, phase = %current, "partial deploy of a record that is not Deploying; phase left as is");
@@ -1352,6 +1362,7 @@ impl Records {
         )
         .await?;
         tracing::info!(activation = %name, "marked as Partial");
+        self.release_accepted_replaces(name).await;
         Ok(())
     }
 
@@ -1375,7 +1386,6 @@ impl Records {
             json!({ "reason": reason, "at": chrono::Utc::now().to_rfc3339() }),
         );
         let failed = if give_up {
-            self.remove_accepted_replaces(name).await?;
             let current = self.phase_of(name).await?;
             let phase = if current == PHASE_QUEUED {
                 Some(PHASE_FAILED)
@@ -1391,6 +1401,9 @@ impl Records {
         };
         self.patch_status(name, &json!({ "status": status }))
             .await?;
+        if failed {
+            self.release_accepted_replaces(name).await;
+        }
         Ok(failed)
     }
 
