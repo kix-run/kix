@@ -364,6 +364,9 @@ struct Run<'a> {
     // Unchanged resources get the migration write the plan lists for them in
     // a batch after all nodes terminate (see `Run::migrate_unchanged`).
     skipped: Vec<ResourceId>,
+    /// The plan's judgement of which orphans' deletes delete data
+    /// ([`DeployPlan::prune_deletes_data`]).
+    prune_deletes_data: Option<HashSet<ResourceId>>,
 }
 
 impl<'a> Run<'a> {
@@ -426,6 +429,7 @@ impl<'a> Run<'a> {
             halting_reason: None,
             discovery_failed: None,
             skipped: Vec::new(),
+            prune_deletes_data: plan.prune_deletes_data.clone(),
         }
     }
 
@@ -1196,6 +1200,33 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// Return the objects of `prunable` whose delete deletes data, or may:
+    /// the plan's judgement when it made one, and otherwise the same
+    /// judgement made here, with the volume each claim is bound to read
+    /// through the same function the plan uses.
+    async fn prune_deletes_data(&self, prunable: &[ResourceId]) -> Vec<ResourceId> {
+        if let Some(judged) = &self.prune_deletes_data {
+            return prunable
+                .iter()
+                .filter(|rid| judged.contains(*rid))
+                .cloned()
+                .collect();
+        }
+        let judged = crate::cluster::migrate::judge_deletes(prunable, &self.prior.manifests);
+        let mut deletes_data = Vec::new();
+        for rid in prunable {
+            let Some(j) = judged.get(rid) else { continue };
+            if !j.held.may_hold() {
+                continue;
+            }
+            let volume = crate::cluster::migrate::read_claim_volume(&*self.resources, rid).await;
+            if j.deletes_data(volume.as_ref()) {
+                deletes_data.push(rid.clone());
+            }
+        }
+        deletes_data
+    }
+
     /// Prune orphaned resources after all plan nodes reach a terminal verdict.
     /// Returns the prunable orphans that remain on the cluster so
     /// finalization can record them and their source builds.
@@ -1234,12 +1265,7 @@ impl<'a> Run<'a> {
             .iter()
             .cloned()
             .partition(|r| never_pruned(r.group_kind()));
-        let judged = crate::cluster::migrate::judge_deletes(&prunable, &self.prior.manifests);
-        let deletes_data = prunable
-            .iter()
-            .filter(|rid| judged.get(*rid).is_some_and(|j| j.deletes_data(None)))
-            .cloned()
-            .collect();
+        let deletes_data = self.prune_deletes_data(&prunable).await;
         self.emit(DeployEvent::PruneStart {
             count: prunable.len(),
             resources: prunable,
