@@ -63,7 +63,7 @@ permissions:
   contents: read
 
 # A run on main is never cancelled once it starts, so a push that lands
-# during a release cannot stop it between publishing and tagging. A newer
+# during a release cannot stop it halfway through publishing. A newer
 # push can still replace a main run that is waiting to start; the newer run
 # then makes the release, from its own commit.
 concurrency:
@@ -680,19 +680,25 @@ jobs:
           cli/runtime/nix-builder.sh "$RUNNER_TEMP/kix-$VERSION-${{ matrix.system }}" .
 
   # Publishes the archives the release job built, once they ran without Nix.
-  # The binaries go to kix-run/kix-releases, which was the public home for
-  # releases while this repository was private. KIX_RELEASES_TOKEN is a
-  # fine-grained token with Contents read/write on that repository only.
+  # The binaries go to this repository's release `v<version>`, which kix.run
+  # links to. A copy goes to kix-run/kix-releases too, because the install
+  # command in the 0.7 docs downloads from its latest release. Stop the copy
+  # after 2027-06-06 (ROADMAP.md). KIX_RELEASES_TOKEN is a fine-grained token
+  # with Contents read/write on kix-run/kix-releases only.
   # A rehearsal (a manual run with the `rehearse` input) signs the archives
   # with the real release key, builds a copy of the release site the way
   # pages.yml does, and installs from it with the install script and with
   # `kix self install`, so the signing secret, the committed key, the index
   # generator, and both verifiers are checked before a real release. It
+  # uploads the release to a draft in this repository and deletes it, and
   # publishes nothing.
   rehearse-release:
     needs: [version, release]
     if: needs.version.outputs.rehearse == 'true'
     runs-on: ubuntu-latest
+    # Write, for the draft release.
+    permissions:
+      contents: write
     env:
       VERSION: ${{ needs.version.outputs.version }}
       PRERELEASE: ${{ needs.version.outputs.prerelease }}
@@ -767,12 +773,38 @@ jobs:
           fi
           cat refused-script.log
 
+      # A draft has no tag and nobody outside the repository sees it. This
+      # checks that the job's token can make a release here and upload every
+      # asset, which the publish job does with the same token.
+      - name: Upload the release to a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if draft=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null); then
+            test "$draft" = true || { echo "$GITHUB_REPOSITORY has a published release v$VERSION"; exit 1; }
+            gh release delete "v$VERSION" --repo "$GITHUB_REPOSITORY" --yes
+          fi
+          gh release create "v$VERSION" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --draft \
+            --target "$GITHUB_SHA" \
+            --title "kix $VERSION rehearsal" \
+            --notes "Rehearsal of the release job. The job deletes this draft."
+          (cd dist && ls) | sort > want.txt
+          gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | sort > got.txt
+          gh release delete "v$VERSION" --repo "$GITHUB_REPOSITORY" --yes
+          diff want.txt got.txt
+          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null; then
+            echo "the draft release created the tag v$VERSION"
+            exit 1
+          fi
+
   publish:
     needs: [version, release, without-nix, nix-builder]
     if: needs.version.outputs.release == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    # Write, to push the release tag to this repository and to start the
-    # docs deploy.
+    # Write, to publish the release and its tag in this repository, to push
+    # the version branch, and to start the docs deploy.
     permissions:
       contents: write
       actions: write
@@ -803,9 +835,21 @@ jobs:
         with:
           name: release-notes
 
+      # GitHub refuses release notes over 125,000 characters. The notes list
+      # breaking changes first, so cutting whole lines from the end drops
+      # fixes. The attached change records hold every entry.
+      - name: Fit the notes to GitHub's limit
+        run: |
+          max=120000
+          if [ "$(wc -c < release-notes.md)" -gt "$max" ]; then
+            head -c "$max" release-notes.md | sed '$d' > release-notes-cut.md
+            printf '\n\nThese notes stop here because GitHub limits their length. The file `kix-%s-changes.json`, attached to this release, lists every change.\n' "$VERSION" >> release-notes-cut.md
+            mv release-notes-cut.md release-notes.md
+          fi
+
       # A release that already exists in kix-releases is left alone, so a
-      # run that published and then failed to tag can be run again.
-      - name: Publish release
+      # run that failed after this step can be run again.
+      - name: Copy the release to kix-run/kix-releases
         env:
           GH_TOKEN: ${{ secrets.KIX_RELEASES_TOKEN }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
@@ -814,17 +858,6 @@ jobs:
             echo "kix-run/kix-releases already has v$VERSION."
             exit 0
           fi
-          # GitHub refuses release notes over 125,000 characters. The notes
-          # list breaking changes first, so cutting whole lines from the end
-          # drops fixes. The attached change records hold every entry.
-          max=120000
-          if [ "$(wc -c < release-notes.md)" -gt "$max" ]; then
-            head -c "$max" release-notes.md | sed '$d' > release-notes-cut.md
-            printf '\n\nThese notes stop here because GitHub limits their length. The file `kix-%s-changes.json`, attached to this release, lists every change.\n' "$VERSION" >> release-notes-cut.md
-            mv release-notes-cut.md release-notes.md
-          fi
-          # A prerelease is marked as one and never becomes GitHub's latest
-          # release, matching how kix.run lists it.
           if [ "$PRERELEASE" = true ]; then
             set -- --prerelease --latest=false
           else
@@ -836,12 +869,39 @@ jobs:
             --notes-file release-notes.md \
             "$@"
 
-      # Last, so a run that fails before this point leaves no tag and the
-      # next run tries the release again.
-      - name: Tag release
+      # Publishing the release creates the tag `v<version>` on this commit.
+      # The version job reads that tag as "released", so this step runs last
+      # of the publishing steps: a run that fails before it leaves no tag, and
+      # the next run tries the release again. gh uploads the assets to a draft
+      # and publishes it only once every upload is done. A draft that a failed
+      # run left behind is deleted and made again.
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
         run: |
-          git tag "v$VERSION" "$GITHUB_SHA"
-          git push origin "refs/tags/v$VERSION"
+          if draft=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft); then
+            if [ "$draft" != true ]; then
+              echo "$GITHUB_REPOSITORY already has v$VERSION."
+              exit 0
+            fi
+            gh release delete "v$VERSION" --repo "$GITHUB_REPOSITORY" --yes
+          fi
+          # A prerelease is marked as one and never becomes GitHub's latest
+          # release, matching how kix.run lists it.
+          if [ "$PRERELEASE" = true ]; then
+            set -- --prerelease --latest=false
+          else
+            set -- --latest
+          fi
+          gh release create "v$VERSION" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "kix $VERSION" \
+            --notes-file release-notes.md \
+            "$@"
+          git fetch -q origin "refs/tags/v$VERSION:refs/tags/v$VERSION"
+          test "$(git rev-parse "v$VERSION^{commit}")" = "$GITHUB_SHA"
 
       # Each minor release has a `<major>.<minor>` branch (`0.11`, `0.12`, ...)
       # that pages.yml builds its docs from. Prereleases get no docs branch.

@@ -6,10 +6,12 @@ description: Cut a Kix release. Picks the next version from the change records i
 # Releasing Kix
 
 Merging a change to the workspace version in `cli/Cargo.toml` releases Kix.
-After the merge, CI builds the binaries, publishes them to
-`kix-run/kix-releases` with that version's `CHANGELOG.md` section as the
-release notes and its change records as `kix-<version>-changes.json`, and
-tags the commit `v<version>`. `cli/README.md` § Releases
+After the merge, CI builds the release archives and publishes release
+`v<version>` in `kix-run/kix`, with that version's `CHANGELOG.md` section as
+the release notes and its change records attached as
+`kix-<version>-changes.json`. Publishing the release tags the commit
+`v<version>`. Until 2027-06-06, CI also publishes a copy in
+`kix-run/kix-releases`. `cli/README.md` § Releases
 explains how the job decides.
 
 You may merge the release pull request yourself once its checks pass.
@@ -181,11 +183,13 @@ The merge starts the CLI tests workflow on main, and its `runtime`, `build`,
 `release`, `without-nix`, and `publish` jobs build, verify, and publish the release.
 Follow the run with `gh run watch`. Then check:
 
-- `gh release view v<version> --repo kix-run/kix-releases` lists the three
+- `gh release view v<version> --repo kix-run/kix` lists the three
   platform release archives (`x86_64-linux`, `aarch64-linux`, `aarch64-darwin`),
   `kix-<version>-third-party-sources.tar.zst`,
   `kix-<version>-changes.json`, `SHA256SUMS`, and
   `SHA256SUMS.sig`, and shows the changelog section as the notes.
+  Until 2027-06-06, `gh release view v<version> --repo kix-run/kix-releases`
+  shows the same files and notes.
 - `git ls-remote --tags origin v<version>` shows the tag.
 - The site rebuild that `publish` starts writes `kix.run/releases/index.json`.
   Once the "Deploy site to Cloudflare Pages" run finishes,
@@ -214,8 +218,8 @@ script refuse to pick releases until a new index is signed.
 Give the person the release URL.
 
 If the job failed, read its log, fix the cause, and run the job again. A
-second run is safe: it skips a release that already exists in
-`kix-run/kix-releases` and creates the tag last. A later push to main can
+second run is safe: it skips any release that already exists, deletes any
+draft release left by a failed upload, and creates the tag last. A later push to main can
 replace the run for the merge commit while that run waits to start. The
 later run then publishes the release, from the later commit.
 
@@ -223,7 +227,7 @@ later run then publishes the release, from the later commit.
 
 Withdraw a release when it has a bug that can damage a cluster and users must
 not install or deploy with it. Withdrawing a release leaves its files in
-`kix-run/kix-releases` unchanged.
+`kix-run/kix` and `kix-run/kix-releases` unchanged.
 
 1. Make sure a newer, non-withdrawn release that fixes the problem is already
    in the release index, or cut one first. Every withdrawal entry must name
