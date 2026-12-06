@@ -33,6 +33,7 @@ let
           plural = "widgets";
           version = "v1";
           holdsData = false;
+          controller = null;
         };
         widget = scope.mkCR self.widgetCrd {
           name = "w";
