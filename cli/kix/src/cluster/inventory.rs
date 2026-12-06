@@ -1600,9 +1600,6 @@ mod tests {
         assert!(last_object_list < record_list, "{requests:#?}");
     }
 
-    /// Soft gc reads each candidate and keeps the ones a failed or partly
-    /// deployed record of its cluster names. A candidate only the current
-    /// or a Superseded record names, and one that is gone, may be deleted.
     /// A candidate whose group's API does not answer is not read as gone.
     /// Both splits refuse, naming the group version, so a plan neither lists
     /// it as prunable nor misses that another cluster or record keeps it.
@@ -1644,6 +1641,9 @@ mod tests {
         }
     }
 
+    /// Soft gc reads each candidate and keeps the ones a failed or partly
+    /// deployed record of its cluster names. A candidate only the current
+    /// or a Superseded record names, and one that is gone, may be deleted.
     #[tokio::test]
     async fn candidates_a_pending_record_names_are_held() {
         use crate::manifest::lifecycle::{PHASE_FAILED, PHASE_PARTIAL};
