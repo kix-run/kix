@@ -414,9 +414,9 @@ build = { self, scope, kix, cnpg, ... }: {
 
 `kix.operandPolicy` returns `null` when the cluster has no network policy enforcer or when all rules are filtered out by `networkPolicy.directions`, so filter out `null` values before adding policies to `requires`. Because Kix evaluates `ingress` and `egress` lazily only when an enforcer is present, those lists can reference `scope.networkPolicyEnforcer.netpol` directly without a null check.
 
-Passing a resource in `operandOf` does not add a dependency in either direction. Add the policy to the `requires` of the resource that creates the pods, as the example does. `kix deploy` then applies the policy before the resource, so the pods have network access as soon as they start. When the package is removed, Kix deletes the resource, waits until it is gone, and deletes the policy last, so the pods keep their network access while the operator shuts them down. The policy must not read the resource's `rawManifest` or `out` values, because the resource depends on the policy. Read the values both need from the package's own `let` bindings instead.
+Passing a resource in `operandOf` does not affect deploy or delete order. When a resource in your package creates pods at runtime, add the policy to that resource's `requires`, as the example does. `kix deploy` then applies the policy before the resource so the pods have network access as soon as they start. When you remove the package, Kix deletes the resource and waits until it is gone before deleting the policy, so the pods keep network access during shutdown. Because the resource depends on the policy, the policy cannot read the resource's `rawManifest` or `out` attributes; bind shared values in `let` instead.
 
-Kix adds this dependency itself for the policies it derives for a custom resource whose kind sets `factBehavior.endpoint = "terminate"`.
+Kix adds this dependency automatically for policies it derives when a custom resource's kind sets `factBehavior.endpoint = "terminate"`.
 
 Legacy calls may pass `spec` (a complete `CiliumNetworkPolicy` `spec` with `endpointSelector`) instead of `selector`, `ingress`, and `egress`. Passing both `spec` and `selector`, or omitting both, fails evaluation.
 

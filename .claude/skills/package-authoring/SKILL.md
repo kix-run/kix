@@ -627,7 +627,7 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | Migrations in an init container sharing the server's env and mounts (`kix.withMountsOn [ "migrate" "plausible" ]`) | plausible:685-690, 759; optional init container sharing only a mount, vaultwarden:227, 356 |
 | One volume written by an init container and read by the main containers (two mount records, one `readOnly`) | n8n:532-543, 712-713 |
 | Literal credentials refused in `env` | plausible:363-386 |
-| Config-derived egress (a port read from config) through `kix.operandPolicy`, setting `operandOf` to the resource that creates the pods (or `null` when a pod template in the build matches `selector`), and listing the policy in that resource's `requires` so it applies first and is deleted last | cnpg-cluster:476-492, 730-740, 772-790 |
+| Config-derived egress (a port read from config) through `kix.operandPolicy`, setting `operandOf` to the resource that creates the pods and adding the policy to that resource's `requires` so Kix applies it first and deletes it last (or setting `operandOf = null` when a pod template in the build matches `selector`) | cnpg-cluster:476-492, 730-740, 772-790 |
 | A step after the migrations on one replica of a dependency: an init container running a sibling script from a ConfigMap, with a checksum annotation | plausible:581-634, 670-671, 710, 763-772; `plausible/replicate.py` |
 | One alias, two implementations, a contract file | `kix/contracts/experimental/clickhouse.nix`; clickhouse:115, clickhouse-cluster:98 |
 | Renamed dependency with `renamedFrom` | immich:209-212; `kix/contracts/stable/redis.nix` (`helpers.renamedFrom`) |

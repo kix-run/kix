@@ -325,7 +325,7 @@ cluster.factBehavior."monitoring.coreos.com/Prometheus" = {
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `endpoint` | `"conduct" \| "terminate"` | yes | `"conduct"` forwards endpoint facts through the custom resource's `out.*`; `"terminate"` generates egress policies for the operator's operand pods and ingress policies on the target Service. The custom resource depends on those policies, so Kix applies them before it and deletes them after it. |
+| `endpoint` | `"conduct" \| "terminate"` | yes | `"conduct"` forwards endpoint facts through the custom resource's `out.*`; `"terminate"` generates egress policies for the operator's operand pods and ingress policies on the target Service. The custom resource depends on those policies: Kix applies them first and deletes them after the custom resource is gone. |
 | `podSelector` | `cr: attrsOf str` | when `endpoint = "terminate"` | Function from the rendered custom resource manifest to the pod selector labels of the pods the operator creates. |
 | `podNamespace` | `str` or `cr: str` | no | Namespace where the operand pods run, if different from the custom resource's own namespace. |
 
