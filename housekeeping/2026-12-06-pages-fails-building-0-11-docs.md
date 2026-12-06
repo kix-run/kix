@@ -1,0 +1,3 @@
+# 2026-12-06 · `.github/workflows/pages.yml` · The site deploy fails while it builds the 0.11 docs, so kix.run is not updated.
+
+Every push to main on 2026-12-06 from 14:32 UTC failed in the "Build release docs" step, for example run 47680174333. The step builds the `0.11` branch's docs with main's theme (`docs/scripts/prepare-release-docs.sh`). Main's `docs/src/components/Header.astro` imports `topicHasVideo` from `../lib/sidebar-videos`, and the copy of that file the 0.11 build gets does not export it, so the Astro build stops. Until it is fixed, no change reaches kix.run and the release index is not signed again; the index expires a week after it was last signed.
