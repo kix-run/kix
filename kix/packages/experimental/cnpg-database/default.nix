@@ -76,7 +76,8 @@
 #   out.username            the role name.
 #   out.extensions          the requested extension names, as
 #                           `{ name; version; }` where `extensionVersions`
-#                           states the version.
+#                           or the cluster's `extensions` states the
+#                           version.
 #   out.credentials         the credentials Secret, for `out.mkEnv`: the
 #                           one this package renders, or the password
 #                           dependency.
@@ -98,7 +99,8 @@
 # image the cluster mounts; the operator reports a missing one in the
 # Database's status, and the deploy waits for it. The image decides the
 # installed version. Kix checks a consumer's range only against a version
-# `extensionVersions` states, and the application checks its own at start.
+# that `extensionVersions` or the cnpg-cluster's `extensions` states, and
+# the application checks its own at start.
 
 {
   scope,
@@ -111,6 +113,18 @@ let
   ns = scope.namespaceName;
 
   postgresDatabase = kix.contracts.postgresDatabase;
+
+  # The extension versions the cluster states beside its extension images,
+  # by name. A cnpg-pooler forwards its Cluster's.
+  clusterVersions =
+    deps:
+    builtins.listToAttrs (
+      map (e: lib.nameValuePair e.name e.version) (
+        builtins.filter (e: builtins.isAttrs e && e ? version) (
+          (deps.postgres or { }).out.extensions or [ ]
+        )
+      )
+    );
 
   # The PostgreSQL identifiers stackgres-database admits, so an instance
   # moves between the two packages unchanged.
@@ -137,10 +151,13 @@ in
   };
 
   assertions =
-    { config, ... }:
+    { config, deps, ... }:
     let
       requested = map (r: r.name) (postgresDatabase.helpers.requests config.extensions);
       unrequested = builtins.filter (n: !builtins.elem n requested) (
+        builtins.attrNames config.extensionVersions
+      );
+      stated = builtins.filter (n: (clusterVersions deps) ? ${n}) (
         builtins.attrNames config.extensionVersions
       );
     in
@@ -148,6 +165,12 @@ in
       lib.mapAttrsToList (name: version: { inherit name version; }) config.extensionVersions
     )
     ++ [
+      {
+        assertion = stated == [ ];
+        option = "extensionVersions";
+        message = "extensionVersions names ${lib.concatStringsSep ", " stated}, whose version the postgres dependency already states in its extensions.";
+        fix = "Remove ${lib.concatStringsSep ", " stated} from extensionVersions. The version set beside the extension image on the cnpg-cluster applies.";
+      }
       {
         assertion = unrequested == [ ];
         option = "extensionVersions";
@@ -213,7 +236,8 @@ in
         version satisfies every connected application's required range
         (via `out.extensions`). When omitted for an extension, CloudNativePG
         installs the image's default version and leaves it unchanged across
-        upgrades.
+        upgrades. An extension from an extension image takes its version from
+        the cnpg-cluster's `extensions` instead.
       '';
     };
 
@@ -252,6 +276,7 @@ in
       dbName = config.database;
       userName = config.user;
       requests = postgresDatabase.helpers.requests config.extensions;
+      versions = config.extensionVersions // clusterVersions { inherit postgres; };
 
       cluster =
         if postgres.out ? clusterName then
@@ -429,8 +454,8 @@ in
               inherit (r) name;
               ensure = "present";
             }
-            // lib.optionalAttrs (config.extensionVersions ? ${r.name}) {
-              version = config.extensionVersions.${r.name};
+            // lib.optionalAttrs (versions ? ${r.name}) {
+              version = versions.${r.name};
             }
           ) requests;
         };
@@ -466,10 +491,10 @@ in
           username = userName;
           extensions = map (
             r:
-            if config.extensionVersions ? ${r.name} then
+            if versions ? ${r.name} then
               {
                 inherit (r) name;
-                version = config.extensionVersions.${r.name};
+                version = versions.${r.name};
               }
             else
               r.name

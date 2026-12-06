@@ -70,6 +70,7 @@
 # Exposes, the fields cnpg-database reads from its postgres dependency:
 #   out.name, out.fqdn, out.port  the pooler's Service (port 5432).
 #   out.clusterName               the pooled Cluster's name.
+#   out.extensions                the pooled Cluster's out.extensions.
 #   out.selector                  the pooler pods' labels.
 #   out.tls                       true: PgBouncer serves TLS with the
 #                                 Cluster's server certificate.
@@ -376,6 +377,7 @@ in
         out = {
           inherit (self.service.out) name fqdn port;
           inherit (cluster) clusterName;
+          extensions = cluster.extensions or [ ];
           selector = poolerSelector;
           tls = true;
           extraImages = [ (kix.image.ref config.image) ];

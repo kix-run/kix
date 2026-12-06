@@ -234,6 +234,51 @@
     '';
   };
 
+  extensions = lib.mkOption {
+    type = lib.types.listOf (
+      lib.types.submodule {
+        options = {
+          name = lib.mkOption {
+            type = lib.types.strMatching "[a-z0-9_-]+";
+            description = "Extension name, as `CREATE EXTENSION` takes it.";
+          };
+          image = kix.options.image {
+            description = "Extension image, such as `ghcr.io/cloudnative-pg/pgvector`, mounted read-only into each instance pod. Pin it by `tag` and `digest`.";
+          };
+          version = lib.mkOption {
+            type = lib.types.strMatching "[0-9]+(\\.[0-9]+)*";
+            description = "Extension version the image ships, such as \"0.8.1\". Published in `out.extensions`, where cnpg-database reads it.";
+          };
+        };
+      }
+    );
+    default = [ ];
+    example = lib.literalExpression ''
+      [
+        {
+          name = "vector";
+          image = {
+            repository = "ghcr.io/cloudnative-pg/pgvector";
+            tag = "0.8.1-18-trixie";
+            digest = "sha256:...";
+          };
+          version = "0.8.1";
+        }
+      ]
+    '';
+    description = ''
+      Extensions shipped as their own images (`spec.postgresql.extensions`).
+      The operator mounts each image into the instance pods, where PostgreSQL
+      finds it through `extension_control_path`. This needs PostgreSQL 18 or
+      newer, Kubernetes image volumes (on by default from 1.35; on 1.33 and
+      1.34 only with the `ImageVolume` feature gate), and containerd 2.1 or
+      CRI-O 1.31 or newer on the nodes. Kix checks the PostgreSQL version, and
+      the Kubernetes version when the cluster sets `k8sVersion`. It cannot see
+      the container runtime. A cnpg-database on this cluster creates the
+      extension at `version` and checks it against its consumers' ranges.
+    '';
+  };
+
   extraSpec = lib.mkOption {
     type = lib.types.attrsOf lib.types.anything;
     default = { };
