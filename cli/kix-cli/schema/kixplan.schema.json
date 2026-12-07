@@ -596,7 +596,21 @@
         "deployed": {
           "description": "The deployed value. Absent when the deployed manifest does not set\nthe field or is not on this machine."
         },
+        "deployed_sha256": {
+          "description": "The SHA-256 of the deployed value when `deployed` is a size note, as\n[`FieldChange::old_sha256`] is.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "live": true,
+        "live_sha256": {
+          "description": "The SHA-256 of the live value when `live` is a size note.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "managers": {
           "description": "Field managers other than Kix that own the field live. Empty when\nKubernetes recorded no other owner.",
           "items": {
@@ -650,8 +664,22 @@
         "deployed": {
           "description": "The deployed value. Absent when the deployed manifest does not set\nthe field."
         },
+        "deployed_sha256": {
+          "description": "The SHA-256 of the deployed value when `deployed` is a size note, as\n[`FieldChange::old_sha256`] is.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "live": {
           "description": "The live value, which the build of `record` has."
+        },
+        "live_sha256": {
+          "description": "The SHA-256 of the live value when `live` is a size note.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "partly_deployed": {
           "description": "`true` when that record is `Partial`, because `kix deploy --only`\napplied part of its build. `false` when it is `Failed`, because its\ndeploy stopped.",
@@ -677,7 +705,7 @@
       "type": "object"
     },
     "FieldChange": {
-      "description": "One field change, old to new. A secret value reads\n[`super::SECRET_NOT_SHOWN`], or [`super::SECRET_CHANGED_NOT_SHOWN`] on the\nnew side when the old side differs; a value over\n[`super::MAX_SHOWN_VALUE_BYTES`] reads `\"(N bytes, not shown)\"`.\nAn object whose old content Kix did not record has one change, at `$`,\nwhose old side reads [`super::OLD_NOT_RECORDED`].",
+      "description": "One field change, old to new. A secret value reads\n[`super::SECRET_NOT_SHOWN`], or [`super::SECRET_CHANGED_NOT_SHOWN`] on the\nnew side when the old side differs. An object, or a list added or\nremoved whole, over [`super::MAX_SHOWN_VALUE_BYTES`] is listed as one\nchange per member that differs, so the path of a change can be below the path the diff found.\nA value still over the limit reads `\"(N bytes, not shown)\"`, with its\nhash in `old_sha256` or `new_sha256`.\nAn object whose old content Kix did not record has one change, at `$`,\nwhose old side reads [`super::OLD_NOT_RECORDED`].",
       "properties": {
         "change": {
           "$ref": "#/$defs/ChangeKind"
@@ -695,8 +723,22 @@
         "new": {
           "description": "Absent when the new side has no value."
         },
+        "new_sha256": {
+          "description": "The SHA-256 of the new value when `new` is a size note, as\n`old_sha256` is.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "old": {
           "description": "Absent when the old side has no value."
+        },
+        "old_sha256": {
+          "description": "The SHA-256 of the old value when `old` is a size note, in lowercase\nhex, of the value in the JSON Canonicalization Scheme (RFC 8785).\nAbsent when the value is shown, and for a Secret.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "path": {
           "type": "string"
@@ -1182,6 +1224,7 @@
           ]
         },
         "diff_count": {
+          "description": "How many fields differ. A large value listed as several `changes`\ncounts once.",
           "format": "uint",
           "minimum": 0,
           "type": "integer"

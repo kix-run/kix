@@ -696,6 +696,65 @@ mod tests {
         );
     }
 
+    fn part_paths(d: &Difference) -> Vec<(String, DiffKind)> {
+        d.parts()
+            .expect("parts")
+            .into_iter()
+            .map(|p| (p.path, p.kind))
+            .collect()
+    }
+
+    #[test]
+    fn an_added_list_splits_into_items_named_as_the_diff_names_them() {
+        let named = json!({"versions": [{"name": "v1beta1"}, {"name": "v1"}]});
+        let diffs = structural_diff(&json!({}), &named, "$", &cfg());
+        assert_eq!(
+            part_paths(&diffs[0]),
+            [
+                ("$.versions[v1beta1]".to_string(), DiffKind::ExtraInB),
+                ("$.versions[v1]".to_string(), DiffKind::ExtraInB),
+            ]
+        );
+        let containers = Difference::missing_in_b(
+            "$.spec.containers".into(),
+            json!([{"name": "app", "image": "i"}]),
+        );
+        assert_eq!(
+            part_paths(&containers),
+            [("$.spec.containers[app]".to_string(), DiffKind::MissingInB)]
+        );
+        let args = Difference::extra_in_b("$.args".into(), json!(["a", "b"]));
+        assert_eq!(
+            part_paths(&args),
+            [
+                ("$.args[0]".to_string(), DiffKind::ExtraInB),
+                ("$.args[1]".to_string(), DiffKind::ExtraInB),
+            ]
+        );
+    }
+
+    #[test]
+    fn two_values_split_into_the_members_that_differ() {
+        let d = Difference::value_mismatch(
+            "$.spec".into(),
+            json!({"same": 1, "n": 1, "gone": true, "t": "x"}),
+            json!({"same": 1, "n": 2, "new": true, "t": [1]}),
+        );
+        assert_eq!(
+            part_paths(&d),
+            [
+                ("$.spec.gone".to_string(), DiffKind::MissingInB),
+                ("$.spec.n".to_string(), DiffKind::ValueMismatch),
+                ("$.spec.new".to_string(), DiffKind::ExtraInB),
+                ("$.spec.t".to_string(), DiffKind::TypeMismatch),
+            ]
+        );
+        let order = Difference::value_mismatch("$.l".into(), json!([1, 2]), json!([2, 1]));
+        assert_eq!(order.parts(), None);
+        let scalar = Difference::value_mismatch("$.s".into(), json!("a"), json!("b"));
+        assert_eq!(scalar.parts(), None);
+    }
+
     #[test]
     fn ignore_exact_path() {
         let a = json!({"metadata": {"annotations": {"x": "1"}}, "spec": {"replicas": 3}});

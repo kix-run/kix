@@ -21,6 +21,7 @@ use serde_json::Value;
 
 use super::document::{BeingDeleted, DriftChange, EarlierDeployChange, FieldNotKept};
 use super::origin::{ChangeLabel, FoldedBy, ThreeWay};
+use super::redact::Shown;
 use super::{CLUSTER_LEVEL_KEY, PackageChangeDiff, PackageDiff, partition_retired};
 
 /// Metadata the apiserver maintains on every write. A dry-run apply returns
@@ -59,20 +60,15 @@ pub fn comparable(obj: &Value) -> Value {
 }
 
 /// Diff `live` against the dry-run `result` with secret values redacted.
+/// Large values stay whole: the JSON plan splits or caps them
+/// ([`super::document::FieldChange::of`]) and the text plan prints them.
 pub(crate) fn field_changes(live: &Value, result: &Value) -> Vec<Difference> {
     let config = DiffConfig::new("live", "planned");
-    let mut diffs = structural_diff(&comparable(live), &comparable(result), "$", &config);
     let is_secret = types::is_secret(live) || types::is_secret(result);
-    let max = super::MAX_SHOWN_VALUE_BYTES;
-    for d in &mut diffs {
-        let old = d.a_value.clone();
-        for (side, before) in [(&mut d.a_value, None), (&mut d.b_value, old.as_ref())] {
-            if let Some(v) = side.as_mut() {
-                *v = super::shown_value(is_secret, &d.path, v, before, max);
-            }
-        }
-    }
-    diffs
+    structural_diff(&comparable(live), &comparable(result), "$", &config)
+        .iter()
+        .map(|d| super::without_secrets(is_secret, d))
+        .collect()
 }
 
 /// Return the fields the server would not keep as the build sets them, for
@@ -238,20 +234,26 @@ impl Overlay<'_> {
                             let (labels, drifted) = three.label(&real);
                             labelled.push((rid.clone(), labels));
                             for d in drifted {
+                                let (deployed, deployed_sha256) = Shown::unzip(d.deployed);
+                                let (live, live_sha256) = Shown::unzip(d.live);
                                 match d.by {
                                     Some(by) => found.earlier.push(EarlierDeployChange {
                                         resource: rid.display_id(),
                                         path: d.path,
-                                        deployed: d.deployed,
-                                        live: d.live,
+                                        deployed,
+                                        live,
+                                        deployed_sha256,
+                                        live_sha256,
                                         record: by.record,
                                         partly_deployed: by.partly_deployed,
                                     }),
                                     None => found.drift.push(DriftChange {
                                         resource: rid.display_id(),
                                         path: d.path,
-                                        deployed: d.deployed,
-                                        live: d.live,
+                                        deployed,
+                                        live,
+                                        deployed_sha256,
+                                        live_sha256,
                                         managers: d.managers,
                                         reverted: true,
                                     }),

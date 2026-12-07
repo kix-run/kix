@@ -187,7 +187,10 @@ objects the dry run did not check in a `<details>` block.
 [`kix deploy --plan`](/docs/reference/cli/deploy/#deploy-a-reviewed-plan)
 and Kix Enterprise read. It holds:
 
-- the `Plan` document, with each field change listed;
+- the `Plan` document, with each field change listed. Kix splits field changes
+  over 16 KiB into smaller field or list-item changes, and includes a SHA-256
+  hash for any non-Secret value that still exceeds 16 KiB (see
+  [`kix diff` JSON and YAML](/docs/reference/cli/diff/#json-and-yaml));
 - the new build's dependency graph, as
   [`kix graph -o json`](/docs/reference/cli/graph/) prints it;
 - the old and new manifest of each changed, added, or removed object, each

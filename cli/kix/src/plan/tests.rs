@@ -7,6 +7,7 @@ mod diff_graph_tests {
     use super::*;
     use crate::manifest::keys;
     use serde_json::{Value, json};
+    use sha2::Digest;
 
     /// Serialize the `packages` section of the plan document for `diff`.
     fn packages_json(diff: &PackageDiff, detail: document::Detail) -> Value {
@@ -363,9 +364,11 @@ mod diff_graph_tests {
             .find(|m| m["resource"] == resource)
             .unwrap_or_else(|| panic!("{resource} modified: {web}"))
             .clone();
-        assert_eq!(
-            modified["diff_count"].as_u64(),
-            Some(modified["changes"].as_array().unwrap().len() as u64)
+        // A large value split into its members is one difference and
+        // several changes.
+        assert!(
+            modified["diff_count"].as_u64().unwrap()
+                <= modified["changes"].as_array().unwrap().len() as u64
         );
         modified["changes"].clone()
     }
@@ -475,6 +478,33 @@ mod diff_graph_tests {
         assert_eq!(
             changes[0]["new"],
             json!(format!("({} bytes, not shown)", MAX_SHOWN_VALUE_BYTES + 3))
+        );
+        let hash = format!("{:x}", sha2::Sha256::digest(json!(big).to_string()));
+        assert_eq!(changes[0]["new_sha256"], json!(hash));
+        assert!(changes[0].get("old_sha256").is_none(), "{changes}");
+    }
+
+    /// A large object the new build adds is listed as its members, each
+    /// shown, so a reviewer sees every value.
+    #[test]
+    fn json_lists_a_large_added_object_as_its_members() {
+        let half = "x".repeat(MAX_SHOWN_VALUE_BYTES / 2 + 1);
+        let mut new = baseline();
+        new[3] = stamped(
+            "ConfigMap",
+            "app",
+            "web",
+            ("app", "web"),
+            &h("cm2"),
+            json!({"k": "v", "schema": {"a": half, "b": half}}),
+        );
+        let changes = json_changes(&diff_of(&baseline(), &new), "ConfigMap/web@app");
+        assert_eq!(
+            changes,
+            json!([
+                {"path": "$.spec.schema.a", "change": "added", "new": half},
+                {"path": "$.spec.schema.b", "change": "added", "new": half},
+            ])
         );
     }
 

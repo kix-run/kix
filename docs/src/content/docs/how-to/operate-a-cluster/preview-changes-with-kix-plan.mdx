@@ -156,8 +156,16 @@ At both levels, Secret values read `(secret, not shown)`, or
 `(secret, changed, not shown)` on the new side when the value changes. Secret
 hashes and `checksum/*` annotations read `(hash, not shown)` or
 `(hash, changed, not shown)`. A
-field value larger than 16 KiB, or a manifest larger than 3 MiB (the apiserver's limit on a request), reads
-`(N bytes, not shown)`. A password written as a literal container `env`
+field change larger than 16 KiB is split into smaller field or list-item
+changes. Any value that still exceeds 16 KiB (such as a long string) reads
+`(N bytes, not shown)` and puts its SHA-256 hash in `old_sha256` or
+`new_sha256` (omitted on Secrets). Kix hashes the redacted value (with any
+`checksum/*` annotations replaced by their markers), using the dry-run result
+on the new side for objects the dry run checked. A manifest
+larger than 3 MiB (the apiserver's limit on a request) reads
+`(N bytes, not shown)`. See the
+[`kix diff` JSON and YAML reference](/docs/reference/cli/diff/#json-and-yaml)
+for canonical JSON rules and split limits. A password written as a literal container `env`
 value or into a ConfigMap is shown as it is, so keep secrets in Secrets.
 
 ## Confirm a clean result

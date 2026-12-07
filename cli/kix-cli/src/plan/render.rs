@@ -2162,6 +2162,8 @@ mod tests {
             path: "$.spec.replicas".into(),
             deployed: Some(serde_json::json!(1)),
             live: Some(serde_json::json!(3)),
+            deployed_sha256: None,
+            live_sha256: None,
             managers: managers.iter().map(|m| m.to_string()).collect(),
             reverted,
         }
@@ -2279,6 +2281,8 @@ mod tests {
             path: "$.data.version".into(),
             deployed: Some(serde_json::json!("1")),
             live: Some(serde_json::json!("2")),
+            deployed_sha256: None,
+            live_sha256: None,
             record: "lab-abc".into(),
             partly_deployed: true,
         }];
