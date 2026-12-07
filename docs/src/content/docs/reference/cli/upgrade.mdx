@@ -149,8 +149,8 @@ Kix 0.10.0 -> 0.12.1 (dry run, no files changed)
     [K0005] echo-server (0.11.0): `port` was renamed to `servicePort`.
 
   Command changes (check scripts and CI):
-    [K0006] (0.12.0): `kix apply` was removed. Use `kix deploy`.
-      Check scripts and CI for `kix apply`.
+    [K0006] (0.12.0): `kix deploy --old-flag` was removed. Use `--new-flag`.
+      Check scripts and CI for `kix deploy --old-flag`.
 
   Behavior & data changes (builds cleanly; review before deploy if your clusters are affected):
     [K0009] (0.11.0): Cluster-wide default network policy mode now drops
