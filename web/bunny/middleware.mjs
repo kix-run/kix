@@ -14,6 +14,10 @@ const ANALYTICS_ORIGIN = 'https://lithus.eu';
 
 const CANONICAL_HOST = 'kix.run';
 const REDIRECTED_HOSTS = new Set(['www.kix.run']);
+// Bunny answers Let's Encrypt's HTTP challenge for each hostname's
+// certificate. This script runs first, so it must let the challenge through
+// on a redirected host, or the certificate can never be issued or renewed.
+const ACME_CHALLENGE = '/.well-known/acme-challenge/';
 const ANALYTICS_PATHS = new Set(['/p/script.js', '/p/event']);
 
 const DOWNLOAD_ORIGIN = 'https://github.com/kix-run/kix-releases/releases/download/';
@@ -148,7 +152,7 @@ async function notFound(request, url, response) {
 export async function onClientRequest({ request }) {
   const url = new URL(request.url);
 
-  if (REDIRECTED_HOSTS.has(url.hostname)) {
+  if (REDIRECTED_HOSTS.has(url.hostname) && !url.pathname.startsWith(ACME_CHALLENGE)) {
     return new Response(null, {
       status: 301,
       headers: { location: `https://${CANONICAL_HOST}${url.pathname}${url.search}` },
