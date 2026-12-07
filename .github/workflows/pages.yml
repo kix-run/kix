@@ -56,7 +56,7 @@ name: Deploy site to Cloudflare Pages
 # its DNS moves, each run also publishes the same build to the Bunny site,
 # with web/bunny/site.py, and checks it there with web/bunny/check-site.py.
 # A run on main publishes to the production site, and a manual run on a
-# branch to the preview site. The monorepo's Terraform (li0's kix-run
+# branch to the preview site. The monorepo's Terraform (its kix-run
 # component) makes both sites and writes what this needs: the variables
 # BUNNY_SITE and BUNNY_PREVIEW, and the secrets BUNNY_API_KEY,
 # BUNNY_STORAGE_PASSWORD and BUNNY_PREVIEW_STORAGE_PASSWORD.

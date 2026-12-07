@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Upload, publish and prune kix.run's deploys on bunny.net.
 
-The monorepo's Terraform (li0's kix-run component) makes the site: a storage
+The monorepo's Terraform (its kix-run component) makes the site: a storage
 zone that holds every deploy under deploys/<id>/, and a pull zone whose
 "Serve the live deploy" Edge Rule points at one of them. This script does
 what CI owns:
