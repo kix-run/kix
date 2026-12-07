@@ -287,6 +287,16 @@ test('answers a missing 404.html with the plain 404, without fetching it again',
   assert.deepEqual(sent, []);
 });
 
+test("passes Let's Encrypt's challenge on www.kix.run through to Bunny", async () => {
+  const { response, seen } = await serve('/.well-known/acme-challenge/abc', {
+    host: 'www.kix.run',
+    origin: () => new Response('abc.key', { status: 200 }),
+  });
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), 'abc.key');
+  assert.deepEqual(seen, ['/.well-known/acme-challenge/abc']);
+});
+
 test('redirects www.kix.run to kix.run, keeping the path and query', async () => {
   const { response, seen } = await serve('/docs/how-to/?x=1', { host: 'www.kix.run' });
   assert.equal(response.status, 301);
