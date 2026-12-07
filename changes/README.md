@@ -48,7 +48,7 @@ Every record requires `kind` (and `kind = "error"` also requires [`id`](#error-i
 | `kind` | string | Required. One of the values in [Which kind to choose](#which-kind-to-choose). |
 | `packages` | list of strings | Packages the change affects: `<name>` for a package in `kix/packages/stable/`, or `experimental/<name>` for one in `kix/packages/experimental/`. Leave this out when the change is not about particular packages. Include every package whose behavior, resources, or stored data changes. When a `silent` record sets `packages` without `library`, `cli`, or `state`, `kix upgrade` skips review and `--acknowledge` if the upgraded clusters do not install any listed package. |
 | `library` | list of strings | Symbols in the Kix library, such as `kix.contracts.redis`, or `kix.contracts.experimental.<name>` for an experimental contract. |
-| `cli` | list of strings | `kix` commands or flags removed or changed, written as a user types them: `--old-flag`, `kix oldcmd`. |
+| `cli` | list of strings | `kix` commands or flags removed or changed, written as a user types them: `kix deploy --old-flag`, `--old-flag`, `kix oldcmd`. Name the command with the flags that changed, and a flag's value when only that value changed (`kix plan -o json`). `kix upgrade` searches a project's scripts and CI files for lines that run that command with every flag and value listed, and tells users to check scripts and CI for exactly those entries. A command with no flag is searched for only in an `error` or `silent` record, because only then can existing uses break. Write a value the user chooses in capitals (`--out DIR`), and an environment variable as its name (`KIX_OUTPUT`). |
 
 ## Rare cases
 

@@ -109,8 +109,13 @@ pub fn note(a: &Applying, indent: usize, preview: bool) -> Vec<String> {
             a.reference()
         ));
     }
-    for c in &r.cli {
-        lines.push(format!("{more}Check scripts and CI for `{c}`."));
+    if !r.cli.is_empty() {
+        let cli = crate::cli::command();
+        for c in &r.cli {
+            if super::search::needle(c, r.kind, &cli).is_some() {
+                lines.push(format!("{more}Check scripts and CI for `{c}`."));
+            }
+        }
     }
     if r.required_stop {
         lines.push(format!(
