@@ -22,7 +22,8 @@
 # say otherwise. From 1.157 to 1.158 they say vmstorage writes only the
 # per-day index, and that "Downgrading makes data ingested by the new
 # version not searchable." Data 1.157 wrote stays searchable after the
-# upgrade and after a move back. To go back, deploy the previous Kix
+# upgrade and after a move back. On kind, 1.157 still found series 1.158
+# had written an hour before. To go back, deploy the previous Kix
 # release. The operator then restarts each component with the older image.
 #
 # Dependencies:
