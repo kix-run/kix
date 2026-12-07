@@ -11,7 +11,8 @@ what CI owns:
                        already there is not uploaded again.
   publish ID           point the rule at deploys/ID/ and purge the pull
                        zone's cache. Prints the deploy that was live before,
-                       so publishing that one undoes it.
+                       so publishing that one undoes it. ID "none" is the
+                       empty folder Terraform starts the rule on.
   live                 print the live deploy.
   prune --keep N       delete all but the newest N deploys, and never the
                        live one.
@@ -46,6 +47,9 @@ DEPLOYS = "deploys"
 # deploys/, where the pull zone never serves from.
 UPLOADED = "uploaded"
 DEPLOY_HEADER = "X-Site-Deploy"
+# Terraform creates the rule on deploys/none/, which holds nothing. Publishing
+# it takes the site back to before its first deploy.
+NO_DEPLOY = "none"
 # Bunny's storage API takes about 650 ms per upload, so many in flight.
 UPLOAD_CONCURRENCY = 128
 
@@ -214,7 +218,7 @@ def live(args):
 def publish(args):
     s = site()
     storage = Storage(s) if "BUNNY_STORAGE_PASSWORD" in os.environ else None
-    if storage:
+    if storage and args.deploy_id != NO_DEPLOY:
         status, _ = storage.request("GET", f"{UPLOADED}/{args.deploy_id}")
         if status != 200:
             sys.exit(

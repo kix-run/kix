@@ -345,6 +345,11 @@ jobs:
           # kix.run.
           command: pages deploy _site --project-name=kix-run --branch=${{ steps.site.outputs.pages_branch }}
 
+      # Cloudflare Pages reads these two files itself and never serves them.
+      # Bunny would serve them like any other file.
+      - name: Drop Cloudflare's own files
+        run: rm -f _site/_worker.js _site/_headers
+
       - name: Bundle the Bunny middleware script
         working-directory: kix/web
         run: npx esbuild bunny/main.mjs --bundle --format=esm --platform=neutral --external:node:process --outfile=bunny/dist/middleware.js
@@ -363,7 +368,7 @@ jobs:
           python3 "$site" deploy-script kix/web/bunny/dist/middleware.js --note "$GITHUB_SHA"
           previous=$(python3 "$site" publish "$deploy")
           url=$(jq -r .url <<<"$BUNNY_SITE")
-          if ! python3 kix/web/bunny/check-site.py "$url" --stage _site; then
+          if ! python3 kix/web/bunny/check-site.py "$url" --deploy "$deploy" --stage _site; then
             echo "::error::$url does not serve deploy $deploy as staged. Switched back to $previous."
             python3 "$site" publish "$previous"
             exit 1
