@@ -246,16 +246,17 @@ pub enum Work {
     Changes,
 }
 
-/// Whether a run of a [`CheckedPlan`] starts ([`CheckedPlan::start`]).
+/// What a deploy of a [`CheckedPlan`] does ([`CheckedPlan::start`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Start {
-    /// No run starts. `superseded` counts the failed records the plan
-    /// folded in that are now marked Superseded. `unchanged` counts the
-    /// plan's nodes, which a run would have reported unchanged.
-    Nothing {
-        superseded: usize,
-        unchanged: usize,
-    },
+    /// It writes nothing. `unchanged` counts the plan's nodes, which a run
+    /// would have reported unchanged.
+    Nothing { unchanged: usize },
+    /// It starts no run, and only marks Superseded the failed records the
+    /// plan folded in ([`CheckedPlan::supersede_failed`]). `unchanged` is as
+    /// for [`Start::Nothing`].
+    Supersede { unchanged: usize },
+    /// It runs the plan.
     Run,
 }
 
@@ -587,21 +588,36 @@ impl CheckedPlan {
         }
     }
 
-    /// Decide whether a run of the plan starts, given what reading its Jobs'
-    /// last runs found. A run that finalizes supersedes the failed records
-    /// the plan folded in. When there is nothing to do, no run starts, so
-    /// this supersedes them through `client` itself. A record it cannot
-    /// supersede is logged and folded in again by the next deploy. Nothing
-    /// to do means the current record already names this build, so the
-    /// cluster keeps one current record that matches its objects.
-    pub async fn start(&self, client: &Client, last_runs: &LastRuns) -> Start {
-        match self.work(last_runs) {
-            Work::Nothing => Start::Nothing {
-                superseded: supersede(client, &self.consumed_failed).await,
+    /// Return whether a deploy of the plan writes to the cluster, and so
+    /// takes the deploy lock and names this Kix as its writer.
+    pub fn writes(&self, last_runs: &LastRuns) -> bool {
+        self.start(last_runs)
+            != Start::Nothing {
                 unchanged: self.plan.nodes().len(),
-            },
+            }
+    }
+
+    /// Decide what a deploy of the plan does, given what reading its Jobs'
+    /// last runs found. Write nothing. A run that finalizes supersedes the
+    /// failed records the plan folded in. With nothing to do, no run starts,
+    /// so the deploy supersedes them itself. Nothing to do means the current
+    /// record already names this build, so the cluster keeps one current
+    /// record that matches its objects.
+    pub fn start(&self, last_runs: &LastRuns) -> Start {
+        let unchanged = self.plan.nodes().len();
+        match self.work(last_runs) {
+            Work::Nothing if self.consumed_failed.is_empty() => Start::Nothing { unchanged },
+            Work::Nothing => Start::Supersede { unchanged },
             Work::JobsOnly | Work::RecordOnly | Work::Changes => Start::Run,
         }
+    }
+
+    /// Mark Superseded, through `client`, the failed records the plan folded
+    /// in, for a deploy that [starts](Self::start) as [`Start::Supersede`].
+    /// Return how many were marked. A record it cannot supersede is logged
+    /// and folded in again by the next deploy.
+    pub async fn supersede_failed(&self, client: &Client) -> usize {
+        supersede(client, &self.consumed_failed).await
     }
 
     /// Read the last runs of the plan's Jobs on the cluster behind `client`.
@@ -2548,8 +2564,8 @@ mod tests {
         use crate::cluster::scheduler::{self, OnErrorPolicy, PrunePolicy, SchedulerConfig};
         let checked = unchanged_plan();
         let read = LastRuns::Read { failed: vec![] };
-        let api = FakeApi::new([failed_record("rec-failed")]);
-        let Start::Nothing { unchanged, .. } = checked.start(&api.client(), &read).await else {
+        let (Start::Nothing { unchanged } | Start::Supersede { unchanged }) = checked.start(&read)
+        else {
             panic!("the plan has nothing to do");
         };
         let config = SchedulerConfig {
@@ -2649,8 +2665,9 @@ mod tests {
     }
 
     /// A plan with nothing to do starts no run, so no finalize supersedes
-    /// the failed records it folded in. `start` supersedes them, as it does
-    /// for `kix deploy` and `kix rollback` alike.
+    /// the failed records it folded in. `start` says the deploy supersedes
+    /// them and writes nothing, and `supersede_failed` marks them, for
+    /// `kix deploy` and `kix rollback` alike.
     #[tokio::test]
     async fn nothing_to_do_supersedes_the_failed_records_the_plan_folded_in() {
         let checked = unchanged_plan();
@@ -2660,12 +2677,18 @@ mod tests {
         let api = FakeApi::new([failed_record("rec-failed")]);
         let client = api.client();
         assert_eq!(
-            checked.start(&client, &read).await,
-            Start::Nothing {
-                superseded: 1,
+            checked.start(&read),
+            Start::Supersede {
                 unchanged: checked.plan().nodes().len(),
             }
         );
+        assert!(checked.writes(&read));
+        assert_eq!(
+            phase(&client, "rec-failed").await,
+            crate::manifest::lifecycle::PHASE_FAILED,
+            "deciding writes nothing"
+        );
+        assert_eq!(checked.supersede_failed(&client).await, 1);
         assert_eq!(phase(&client, "rec-failed").await, PHASE_SUPERSEDED);
     }
 
@@ -2682,7 +2705,7 @@ mod tests {
             assert_eq!(checked.work(&read), Work::RecordOnly, "{current:?}");
             let api = FakeApi::new([failed_record("rec-failed")]);
             let client = api.client();
-            assert_eq!(checked.start(&client, &read).await, Start::Run);
+            assert_eq!(checked.start(&read), Start::Run);
             assert_eq!(
                 phase(&client, "rec-failed").await,
                 crate::manifest::lifecycle::PHASE_FAILED
@@ -2703,7 +2726,7 @@ mod tests {
             assert_eq!(checked.work(&last_runs), Work::JobsOnly);
             let api = FakeApi::new([failed_record("rec-failed")]);
             let client = api.client();
-            assert_eq!(checked.start(&client, &last_runs).await, Start::Run);
+            assert_eq!(checked.start(&last_runs), Start::Run);
             assert_eq!(
                 phase(&client, "rec-failed").await,
                 crate::manifest::lifecycle::PHASE_FAILED

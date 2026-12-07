@@ -39,7 +39,7 @@ KIND_NAMES = [kind for kind, _, _ in KINDS]
 BREAKING_KINDS = {kind for kind, _, breaking in KINDS if breaking}
 
 LIST_FIELDS = ("packages", "library", "cli", "cve")
-BOOL_FIELDS = ("state", "touches-data", "required-stop", "removed")
+BOOL_FIELDS = ("state", "touches-data", "required-stop", "older-cannot-read", "removed")
 STRING_FIELDS = ("kind", "id", "workaround", "remove-in")
 FIELDS = set(LIST_FIELDS) | set(BOOL_FIELDS) | set(STRING_FIELDS)
 
@@ -48,6 +48,9 @@ FIELDS = set(LIST_FIELDS) | set(BOOL_FIELDS) | set(STRING_FIELDS)
 EXPERIMENTAL_PACKAGE = "experimental/"
 EXPERIMENTAL_CONTRACT = "kix.contracts.experimental."
 EXPERIMENTAL_HEADING = "Breaking in experimental packages and contracts"
+# Records with `older-cannot-read = true` decide the order of an upgrade, so
+# the CHANGELOG lists them first under this heading, whatever their kind.
+BEFORE_UPGRADE_HEADING = "Before you upgrade"
 
 ID_RE = re.compile(r"^K[0-9]{4}$")
 # `remove-in` names the minor release that removes the record's refusal or
@@ -81,6 +84,7 @@ class Record:
     body: str
     remove_in: str | None = None
     removed: bool = False
+    older_cannot_read: bool = False
 
     @property
     def experimental(self) -> bool:
@@ -128,6 +132,7 @@ class Record:
             "state": self.state,
             "touchesData": self.touches_data,
             "requiredStop": self.required_stop,
+            "olderCannotRead": self.older_cannot_read,
             "id": self.id,
             "cve": self.cve,
             "workaround": self.workaround,
@@ -192,6 +197,8 @@ def parse_record(path: pathlib.Path, text: str, version: str | None = None) -> R
         problems.append('`touches-data` is only for `kind = "silent"`')
     if header.get("required-stop") is True and header.get("state") is not True:
         problems.append("`required-stop` needs `state = true`")
+    if header.get("older-cannot-read") is True and header.get("state") is not True:
+        problems.append("`older-cannot-read` needs `state = true`")
     remove_in = header.get("remove-in")
     if isinstance(remove_in, str) and not REMOVE_IN_RE.match(remove_in):
         problems.append(
@@ -246,6 +253,7 @@ def parse_record(path: pathlib.Path, text: str, version: str | None = None) -> R
         body=body.strip() + "\n",
         remove_in=remove_in,
         removed=header.get("removed", False),
+        older_cannot_read=header.get("older-cannot-read", False),
     )
 
 
@@ -480,6 +488,18 @@ def changelog(
     out: list[str] = []
     if version is not None and date is not None:
         out += [f"## {version} - {date}", ""]
+    # A breaking record here leaves its Breaking heading, so its bullet says
+    # it breaks for a reader who scans only those headings.
+    first = [
+        r.bullet().replace("- ", "- Breaking: ", 1)
+        if r.kind in BREAKING_KINDS
+        else r.bullet()
+        for r in records
+        if r.older_cannot_read
+    ]
+    if first:
+        out += [f"### {BEFORE_UPGRADE_HEADING}", "", *first, ""]
+    records = [r for r in records if not r.older_cannot_read]
     for kind, heading, breaking in KINDS:
         bullets = [
             r.bullet()

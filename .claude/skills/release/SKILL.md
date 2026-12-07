@@ -55,6 +55,11 @@ counts as breaking. The kind picks the `CHANGELOG.md` heading:
 5. `added`, `changed`, and `fixed`: `### Added`, `### Changed`, and
    `### Fixed`.
 
+A record with `older-cannot-read = true` goes first under
+`### Before you upgrade` regardless of its `kind`, because after a deploy with
+this release, older Kix versions cannot read the cluster at all. Under that
+heading, `error` and `silent` bullets start with `Breaking:`.
+
 Fix a record whose kind is wrong. Adding a field, event type, annotation,
 option, or command is not breaking. Removing or renaming one is. Each
 breaking record says what users change when they upgrade. If a `silent`
@@ -168,6 +173,11 @@ same unreleased records, with the version taken from the prerelease.
    deploying it is newer than that release's minor. Skip this for a prerelease.
    The test `required_stops_match_the_change_records` fails unless
    `REQUIRED_STOPS` matches the released change records.
+   Records with `older-cannot-read = true` are not added to `REQUIRED_STOPS`.
+   Make sure any record that introduces a new revision `spec.format` sets
+   `older-cannot-read = true`. Once step 4 moves the unreleased records,
+   `a_new_revision_format_has_a_record_that_older_kix_cannot_read` fails until
+   step 5 adds a cluster-state fixture folder written in the new format.
 
 ## 3. Open and merge the pull request
 

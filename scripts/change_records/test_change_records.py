@@ -168,6 +168,12 @@ class ValidationTest(RepoTest):
             "`touches-data` is only for",
         )
 
+    def test_older_cannot_read_needs_state(self):
+        self.assertProblem(
+            record('kind = "note"\nolder-cannot-read = true'),
+            "`older-cannot-read` needs `state = true`",
+        )
+
     def test_required_stop_needs_state(self):
         self.assertProblem(
             record('kind = "note"\nrequired-stop = true'),
@@ -298,6 +304,7 @@ class OutputTest(RepoTest):
                 "state": False,
                 "touchesData": False,
                 "requiredStop": False,
+                "olderCannotRead": False,
                 "id": "K0003",
                 "cve": [],
                 "workaround": None,
@@ -352,6 +359,50 @@ class OutputTest(RepoTest):
             record('kind = "silent"\npackages = ["experimental/plausible", "immich"]'),
         )
         self.assertEqual(self.repo.run("bump")[1], "minor\n")
+
+    def test_changelog_lists_state_older_kix_cannot_read_first(self):
+        self.repo.write(
+            "changes/d.md",
+            record(
+                'kind = "note"\nstate = true\nolder-cannot-read = true',
+                "Kix writes revisions in a new format.",
+            ),
+        )
+        _, out, _ = self.repo.run("changelog")
+        self.assertEqual(
+            out,
+            "### Before you upgrade\n\n- Kix writes revisions in a new format.\n\n"
+            "### Breaking (shows an error)\n\n- Renamed. [K0003]\n\n"
+            "### Added\n\n- New.\n\n"
+            "### Fixed\n\n- Fixed a thing. Second paragraph.\n",
+        )
+
+    def test_changelog_marks_a_breaking_record_listed_before_you_upgrade(self):
+        self.repo.write(
+            "changes/d.md",
+            record(
+                'kind = "silent"\nstate = true\nolder-cannot-read = true',
+                "Kix moved its records.",
+            ),
+        )
+        self.repo.write(
+            "changes/e.md",
+            record(
+                'kind = "error"\nid = "K0007"\npackages = ["experimental/plausible"]\n'
+                "state = true\nolder-cannot-read = true",
+                "Plausible records moved.",
+            ),
+        )
+        _, out, _ = self.repo.run("changelog")
+        self.assertTrue(
+            out.startswith(
+                "### Before you upgrade\n\n"
+                "- Breaking: Kix moved its records.\n"
+                "- Breaking: Plausible records moved. [K0007]\n\n"
+                "### Breaking (shows an error)\n\n- Renamed. [K0003]\n"
+            ),
+            out,
+        )
 
     def test_changelog_lists_experimental_breaks_under_their_own_heading(self):
         self.repo.write(

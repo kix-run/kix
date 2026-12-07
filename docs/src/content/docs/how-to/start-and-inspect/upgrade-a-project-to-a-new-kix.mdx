@@ -171,6 +171,20 @@ cluster before you deploy:
 
 <Command commands={["kix plan my-cluster"]} cwd="my-project/" />
 
+## Upgrade Kix everywhere you deploy the cluster
+
+When you upgrade to a newer minor version of Kix, the first deploy with that
+version blocks older minor versions from deploying, rolling back, or
+garbage-collecting the cluster. When a deploy will cross a minor version,
+`kix plan` and `kix deploy` print a `Kix version:` warning with the version
+that last deployed the cluster. Before you confirm the deploy, upgrade Kix in
+CI jobs, on other machines, and in the Kix operator as well.
+
+If `kix upgrade` listed any changes under `Cluster state unreadable by older
+Kix`, upgrade every tool that reads the cluster before or alongside that
+deploy. Once the new version deploys, older Kix versions cannot even run
+`kix plan` against the cluster.
+
 ## Acknowledge a change to stored data
 
 When a change moves or reinterprets the data a package stores, `kix deploy`

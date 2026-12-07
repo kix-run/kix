@@ -16,7 +16,7 @@ use kix::cluster::binding;
 use kix::cluster::discovery;
 use kix::plan::baseline;
 use kix::plan::document::PlanFlags;
-use kix::plan::{PlanEvent, Planned, Planner};
+use kix::plan::{PlanEvent, Planned, Planner, Start};
 
 use crate::cli::{HistoryArgs, RollbackArgs};
 use crate::exit::Exit;
@@ -374,7 +374,7 @@ fn run_direct(args: &RollbackArgs, cluster: &str, ctx: &CommandContext) -> Resul
     if output::shows_prompt_subject(skips_prompt) {
         print_header(cluster, &target);
     }
-    let doc = super::deploy::preview(&mut p, ctx, skips_prompt)?;
+    let doc = super::deploy::preview(&mut p, ctx, skips_prompt, Command::Rollback)?;
     if super::deploy::refused(&doc, Command::Rollback) {
         return Ok(Exit::Failure);
     }
@@ -388,25 +388,28 @@ fn run_direct(args: &RollbackArgs, cluster: &str, ctx: &CommandContext) -> Resul
         return Ok(Exit::Success);
     }
 
-    if let Some(connected) = &p.connected
-        && ctx
-            .runtime()?
-            .block_on(super::deploy::start(
-                &connected.client,
-                &p.checked,
-                &connected.last_runs,
-                Command::Rollback,
-                connected.head.as_ref(),
-            ))?
-            .is_some()
-    {
-        crate::say!(
-            "Nothing to change. The cluster already matches the target deployment. Nothing was applied to the cluster."
-        );
+    const NOTHING: &str = "Nothing to change. The cluster already matches the target deployment. Nothing was applied to the cluster.";
+    let start = p
+        .connected
+        .as_ref()
+        .map(|c| super::deploy::decide(&p.checked, &c.last_runs));
+    if matches!(start, Some(Start::Nothing { .. })) {
+        crate::say!("{NOTHING}");
         return Ok(Exit::Success);
     }
 
     if !super::deploy::confirm(Command::Rollback, cluster, args.yes, &doc)? {
+        return Ok(Exit::Success);
+    }
+
+    if let (Some(connected), Some(Start::Supersede { .. })) = (&p.connected, start) {
+        ctx.runtime()?.block_on(super::deploy::supersede(
+            &connected.client,
+            &p.checked,
+            Command::Rollback,
+            connected.head.as_ref(),
+        ))?;
+        crate::say!("{NOTHING}");
         return Ok(Exit::Success);
     }
 

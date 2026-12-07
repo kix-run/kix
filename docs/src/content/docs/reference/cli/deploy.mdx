@@ -95,11 +95,17 @@ Set `KIX_TUI_HEIGHT` to a number of rows to cap the live view of
    `This deploy deletes data` section; see
    [Data deleted by pruning](/docs/reference/cli/plan/#data-deleted-by-pruning).
 5. Repeats any resources from `This deploy deletes data` right before the
-   prompt (and still prints that warning line when `--yes` skips the
+   prompt, and warns when this deploy
+   [raises the cluster's minimum Kix version](#deploys-that-raise-the-kix-version)
+   (and still prints those warning lines when `--yes` skips the
    prompt). Asks for confirmation, then takes the cluster's
    [deploy lock](#the-deploy-lock), creates the Activation record and its
    revisions, and applies. Kix writes nothing to an unchanged resource. A
-   deploy with nothing to change exits without applying. After each apply,
+   deploy with nothing to change exits before the prompt without applying.
+   If no resources need to change, but earlier failed deployment records must
+   be marked `Superseded`, Kix still asks for confirmation (requiring `--yes`
+   when run without a terminal), marks those records under the deploy lock,
+   and applies no resources. After each apply,
    Kix records the hash of what it applied in the revision's
    `status.applied`. When a Secret carries `kix.run/sops-source`, the deploy
    decrypts the SOPS file and keeps any plain keys already in the Secret's
@@ -630,6 +636,40 @@ Other commands and flags handle this check as follows:
 - **`kix deploy --offline`**: Runs the check after connecting to apply, before
   changing the cluster. `KIX_ALLOW_DOWNGRADE` does not work with `--offline`;
   run `kix deploy` without `--offline` to downgrade.
+
+## Deploys that raise the Kix version
+
+Deploying to a cluster for the first time with a newer minor version of Kix
+locks out older minor versions: afterwards, older minor versions can no longer
+deploy, roll back, or garbage-collect that cluster (see
+[Deploys by an older Kix](#deploys-by-an-older-kix)). When the Kix version
+that last wrote to the cluster is an older minor version than the one running,
+`kix plan`, `kix deploy`, and `kix rollback` print a warning before changing
+anything:
+
+```text
+Kix version: Cluster prod was last deployed with Kix 0.10.0-rc.8 on 2026-11-20, and this is Kix 0.11.0.
+  After this deploy, Kix versions older than 0.11 can no longer deploy, roll back, or garbage-collect cluster prod. Upgrade Kix to 0.11 or newer in CI, the Kix operator, and anywhere else that deploys this cluster.
+```
+
+Right before the confirmation prompt, `kix deploy` and `kix rollback` repeat
+the line `After this deploy, Kix versions older than ... can no longer deploy,
+roll back, or garbage-collect cluster ...` (using `rollback` for a rollback).
+As with any other deploy, `--yes` skips the prompt and is required when running
+without a terminal. Kix always prompts before its first write, even when no
+resources change and the run only marks earlier failed deployment records
+`Superseded`.
+
+Kix omits the date if a later operation (such as `kix gc` or `kix rollback`)
+wrote to the cluster with a different Kix version than the one on the active
+deployment record, or if the record has no timestamp. No warning appears on a
+cluster with no recorded Kix version, when the last writer is the same minor
+version, or when a connected plan has nothing to write. JSON plans include the
+same details in `raises_kix`.
+
+Some releases also write cluster state in a format that older Kix versions
+cannot read at all, causing even `kix plan` to fail. `kix upgrade` lists those
+changes first; see [`kix upgrade`](/docs/reference/cli/upgrade/).
 
 ## Deploy a reviewed plan
 

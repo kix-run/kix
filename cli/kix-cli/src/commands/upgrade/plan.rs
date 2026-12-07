@@ -412,6 +412,7 @@ pub(super) mod tests {
             let key = match key.as_str() {
                 "touches-data" => "touchesData".to_string(),
                 "required-stop" => "requiredStop".to_string(),
+                "older-cannot-read" => "olderCannotRead".to_string(),
                 other => other.to_string(),
             };
             json[key] = serde_json::to_value(value).unwrap();

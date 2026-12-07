@@ -1221,3 +1221,51 @@ mod partial_closing_tests {
         assert!(!text.contains("dependency instance"), "{text}");
     }
 }
+
+mod confirm_tests {
+    use kix::eval::store_graph::StoreGraph;
+    use kix::plan::document::{Build, Detail, KixRaise, MadeBy, NotCheckedReason, Plan};
+
+    use super::super::reminders;
+
+    fn plan(raises_kix: Option<KixRaise>) -> Plan {
+        let graph = StoreGraph::empty("prod");
+        let mut plan = Plan::new(
+            crate::plan::kix_build(),
+            MadeBy::DryRun,
+            "prod",
+            Build::of(&graph),
+            &kix::plan::diff_graphs(&graph, &graph),
+            Detail::Plain,
+            &[],
+            NotCheckedReason::BuildsOnly,
+        );
+        plan.raises_kix = raises_kix;
+        plan
+    }
+
+    fn raise() -> KixRaise {
+        KixRaise {
+            last: "0.10.0-rc.8".into(),
+            last_deployed_at: None,
+            running: "0.11.0".into(),
+            oldest_allowed: "0.11".into(),
+        }
+    }
+
+    /// The raise is printed before the question whether or not one is
+    /// asked, so a run with `--yes` logs it too.
+    #[test]
+    fn a_raise_is_reminded_before_the_question() {
+        assert!(reminders(&plan(None), "deploy").is_empty());
+        assert_eq!(
+            reminders(&plan(Some(raise())), "deploy"),
+            vec![
+                "After this deploy, Kix versions older than 0.11 can no longer deploy, roll back, \
+                 or garbage-collect cluster prod."
+                    .to_string()
+            ]
+        );
+        assert!(reminders(&plan(Some(raise())), "rollback")[0].starts_with("After this rollback,"));
+    }
+}

@@ -116,6 +116,73 @@ pub fn data_loss_reminder(plan: &Plan, noun: &str) -> Option<String> {
     Some(format!("This {noun} deletes data: {}.", names.join(", ")))
 }
 
+/// Return the line a deploy or rollback prints right before it asks to go
+/// on, or logs when it does not ask, when the run raises the minor of Kix
+/// recorded on the cluster ([`Plan::raises_kix`]). `noun` names the run,
+/// such as "deploy".
+pub fn kix_raise_reminder(plan: &Plan, noun: &str) -> Option<String> {
+    let raise = plan.raises_kix.as_ref()?;
+    Some(format!(
+        "After this {noun}, Kix versions older than {minor} can no longer deploy, roll back, or garbage-collect cluster {cluster}.",
+        minor = raise.oldest_allowed,
+        cluster = plan.cluster,
+    ))
+}
+
+/// Return the date part of an RFC 3339 time, or `None` when it does not
+/// parse.
+fn date_of(at: &str) -> Option<String> {
+    chrono::DateTime::parse_from_rfc3339(at)
+        .ok()
+        .map(|t| t.format("%Y-%m-%d").to_string())
+}
+
+/// Render the section that says a run of the plan raises the minor of Kix
+/// recorded on the cluster, for the text view of `kix plan`, `kix deploy`,
+/// and `kix rollback`. `noun` names the run, such as "deploy". Empty when
+/// the run raises nothing.
+pub fn render_kix_raise(plan: &Plan, noun: &str) -> String {
+    written(|out| write_kix_raise(out, plan, noun, false))
+}
+
+/// Write that a run of the plan raises the minor of Kix recorded on the
+/// cluster, and what that stops older Kix from doing. Writes nothing when
+/// it raises nothing.
+fn write_kix_raise(out: &mut String, plan: &Plan, noun: &str, markdown: bool) -> fmt::Result {
+    let Some(raise) = &plan.raises_kix else {
+        return Ok(());
+    };
+    let cluster = &plan.cluster;
+    let minor = &raise.oldest_allowed;
+    let when = raise
+        .last_deployed_at
+        .as_deref()
+        .and_then(date_of)
+        .map(|d| format!(" on {d}"))
+        .unwrap_or_default();
+    let first = format!(
+        "Cluster {cluster} was last deployed with Kix {last}{when}, and this is Kix {running}.",
+        last = raise.last,
+        running = raise.running,
+    );
+    let then = format!(
+        "After this {noun}, Kix versions older than {minor} can no longer deploy, roll back, or garbage-collect cluster {cluster}. \
+         Upgrade Kix to {minor} or newer in CI, the Kix operator, and anywhere else that deploys this cluster."
+    );
+    if markdown {
+        writeln!(
+            out,
+            "#### :warning: This {noun} raises the cluster's minimum Kix version to {minor}"
+        )?;
+        writeln!(out)?;
+        writeln!(out, "{first} {then}")?;
+        return writeln!(out);
+    }
+    writeln!(out)?;
+    writeln!(out, "{} {first}", output::yellow("Kix version:"))?;
+    writeln!(out, "  {then}")
+}
+
 /// Render the text plan sections that follow the package diff.
 pub fn render_text(plan: &Plan) -> String {
     written(|out| {
@@ -1345,6 +1412,7 @@ pub fn render_markdown(plan: &Plan) -> String {
 }
 
 fn write_markdown(out: &mut String, plan: &Plan) -> fmt::Result {
+    write_kix_raise(out, plan, "deploy", true)?;
     write_lock_holder(out, plan)?;
     write_metadata_rewrites(out, plan, true)?;
     write_left_alone(out, plan, true)?;
@@ -1787,6 +1855,43 @@ mod tests {
         plan.prune = Checked::found(Vec::new());
         assert!(render_data_loss(&plan).is_empty());
         assert!(data_loss_reminder(&plan, "deploy").is_none());
+    }
+
+    #[test]
+    fn a_deploy_that_raises_the_kix_version_says_so() {
+        let mut plan = plan_with(Vec::new());
+        plan.cluster = "prod".into();
+        assert!(kix_raise_reminder(&plan, "deploy").is_none());
+        assert!(render_kix_raise(&plan, "deploy").is_empty());
+        plan.raises_kix = Some(kix::plan::document::KixRaise {
+            last: "0.10.0-rc.8".into(),
+            last_deployed_at: Some("2026-11-20T10:00:00Z".into()),
+            running: "0.11.0".into(),
+            oldest_allowed: "0.11".into(),
+        });
+        assert_eq!(
+            kix_raise_reminder(&plan, "deploy").as_deref(),
+            Some(
+                "After this deploy, Kix versions older than 0.11 can no longer deploy, roll back, \
+                 or garbage-collect cluster prod."
+            )
+        );
+        assert_eq!(
+            render_kix_raise(&plan, "deploy"),
+            "\nKix version: Cluster prod was last deployed with Kix 0.10.0-rc.8 on 2026-11-20, \
+             and this is Kix 0.11.0.\n  After this deploy, Kix versions older than 0.11 can no longer \
+             deploy, roll back, or garbage-collect cluster prod. Upgrade Kix to 0.11 or newer \
+             in CI, the Kix operator, and anywhere else that deploys this cluster.\n"
+        );
+        assert!(render_markdown(&plan).starts_with(
+            "#### :warning: This deploy raises the cluster's minimum Kix version to 0.11"
+        ));
+        assert!(
+            render_kix_raise(&plan, "rollback")
+                .contains("After this rollback, Kix versions older than 0.11")
+        );
+        plan.raises_kix.as_mut().unwrap().last_deployed_at = None;
+        assert!(render_kix_raise(&plan, "deploy").contains("Kix 0.10.0-rc.8, and this is"));
     }
 
     /// A prune delete that waits for a finalizer is listed with it, and a
