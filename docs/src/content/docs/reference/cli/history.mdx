@@ -1,13 +1,13 @@
 ---
 title: "`history`"
-description: "List a cluster's current deploy, the earlier deploys that kix rollback can go back to, and the deploys that did not finish."
+description: "List a cluster's current deploy, the earlier deploys that kix rollback can go back to, and any failed or partial deploys."
 ---
 
 import Command from '/src/components/Command.astro';
 
 `kix history` reads a cluster's Activation records and lists the deploy that
 runs now, the earlier deploys [`kix rollback`](/docs/reference/cli/rollback/)
-can go back to, and the deploys that did not finish. It changes nothing. Run it before a rollback to choose the
+can go back to, and any failed or partial deploys. It changes nothing. Run it before a rollback to choose the
 target and to check that this machine has its build.
 
 This page is hand-maintained. Check `cli/kix-cli/src/cli.rs` and
@@ -40,15 +40,20 @@ machine` when it finds none, and `build on this machine does not load` when it
 finds a build it cannot read. `kix rollback` can only go back to an
 `available` deploy. The numbers are the ones `kix rollback` asks for.
 
-Deploys that did not finish are listed among the others by time, marked
-`✗ failed` for a `Failed` record or `◐ partial` for a `Partial` record that
-[`kix deploy --only`](/docs/reference/cli/deploy/#deploy-one-instance-at-a-time)
-left, with when they stopped and why they failed or what `--only` applied. They
-have no number, because `kix rollback` cannot go back to them. One that stopped
-after the current deploy is listed above it. Its objects may still be on the
-cluster: [`kix status`](/docs/reference/cli/status/#deploys-that-did-not-finish)
-counts them. The next `kix deploy` or `kix rollback` reapplies them and marks
-the record `Superseded`, and then it is no longer listed.
+Failed and partial deploys appear in chronological order alongside completed
+deploys, marked `[not a rollback target]` and left unnumbered because
+`kix rollback` cannot restore them:
+
+- `✗ failed` marks a `Failed` record and shows when and why it failed.
+- `◐ partial` marks a `Partial` record from
+  [`kix deploy --only`](/docs/reference/cli/deploy/#deploy-one-instance-at-a-time)
+  and shows when it ran and which packages `--only` applied.
+
+Any failed or partial deploy newer than the current deploy appears above it.
+These deploys may still have changes on the cluster; run
+[`kix status`](/docs/reference/cli/status/#failed-and-partial-deploys) to count
+them. Completing a `kix deploy` or `kix rollback` reconciles those objects and
+marks the record `Superseded`, removing it from this list.
 
 How many records exist depends on [`kix gc`](/docs/reference/cli/gc/) retention.
 
@@ -60,7 +65,7 @@ JSON and YAML output is one object:
 | `kubernetes` | `{ context, server }` for the Kubernetes cluster read: the kubeconfig context and its API server URL, each `null` when not set in the kubeconfig. |
 | `current` | `{ name, identity_hash, built_via }` for the deploy live on the cluster, or `null` when there is none. `built_via` is the store path of the build. |
 | `superseded` | The earlier deploys, most recent first, each `{ name, identity_hash, deployed_at, built_via, previous_activation, available_locally }`. `deployed_at` is RFC 3339. `available_locally` says whether this machine has the build, which `kix rollback` needs. |
-| `stopped` | The deploys that did not finish, most recent first, each `{ name, phase, identity_hash, stopped_at, reason, only }`. `phase` is `Failed` or `Partial`. `stopped_at` is RFC 3339, or `null`. `reason` says why a deploy failed, or is `null`. `only` lists the packages a `--only` deploy applied, and is empty for `Failed`. `kix rollback` cannot go back to these. |
+| `stopped` | Failed and partial deploys, most recent first, each `{ name, phase, identity_hash, stopped_at, reason, only }`. `phase` is `Failed` or `Partial`. `stopped_at` is an RFC 3339 timestamp or `null`. `reason` gives the failure message (`null` for `Partial` or when not recorded). `only` lists the packages (`namespace/instance`) applied with `--only`, and is empty for `Failed`. Not available as `kix rollback` targets. |
 
 Its JSON Schema is `cli/kix-cli/schema/history.schema.json`.
 

@@ -279,14 +279,14 @@ fn write_stopped(out: &mut String, s: &StoppedDeploy) {
     let (mark, verb) = if s.only.is_empty() {
         (output::red("✗ failed "), "failed")
     } else {
-        (output::yellow("◐ partial"), "stopped")
+        (output::yellow("◐ partial"), "applied")
     };
     let _ = writeln!(
         out,
         "  {mark} {} ({})  {verb} {ts}  {}",
         s.name,
         hash_preview(s.identity_hash.as_deref()),
-        output::dim("[cannot roll back to it]"),
+        output::dim("[not a rollback target]"),
     );
     if let Some(reason) = s.reason.as_deref().and_then(|r| r.lines().next()) {
         let _ = writeln!(
@@ -413,7 +413,7 @@ impl CommandResponse for HistoryResponse {
                 out,
                 "\n{}",
                 output::dim(&format!(
-                    "No earlier deployment of '{cluster}' ran to completion. Nothing to roll back to."
+                    "No completed earlier deployments for '{cluster}'. Nothing to roll back to."
                 ))
             );
             return out;

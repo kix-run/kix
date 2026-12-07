@@ -248,15 +248,15 @@ fn render_cluster(
         if failed {
             let _ = writeln!(
                 out,
-                "Next: run `kix deploy {cluster}` to deploy your files over the cluster, after fixing \
-                 what made the deploy fail, or `kix rollback {cluster}` to go back to an earlier deploy."
+                "Next: fix what caused the failure and run `kix deploy {cluster}`, \
+                 or run `kix rollback {cluster}` to restore an earlier deploy."
             );
         }
         if partial {
             let _ = writeln!(
                 out,
-                "Next: run `kix deploy {cluster}` to deploy the rest of the build that `--only` \
-                 started, or to replace it if your files have changed."
+                "Next: run `kix deploy {cluster}` to deploy the rest of the build, \
+                 or to deploy your current configuration if it has changed."
             );
         }
         let s = &c.summary;
@@ -310,22 +310,24 @@ fn stopped_line(
         }
     } else {
         format!(
-            "Deploy {name} ({build}) applied only {} with `--only`{when}.",
+            "Deploy {name} ({build}) applied {} with `--only`{when}.",
             stopped.only.join(", ")
         )
     };
     let current = &c.deploy.name;
     let written = match stopped.objects_written {
-        Some(0) => {
-            "None of the objects it recorded applying still hold what it applied.".to_string()
-        }
+        Some(0) => "None of its recorded changes remain on the cluster.".to_string(),
+        Some(1) => format!(
+            "1 object on the cluster still has its changes, so the cluster is running \
+             objects from both {name} and the current deploy ({current})."
+        ),
         Some(n) => format!(
-            "{n} object(s) on the cluster still hold what it applied, so the cluster runs \
-             objects from {name} as well as from the current deploy {current}."
+            "{n} objects on the cluster still have its changes, so the cluster is running \
+             objects from both {name} and the current deploy ({current})."
         ),
         None => format!(
-            "Its record does not say which objects it applied, so some objects may hold \
-             what it applied rather than what the current deploy {current} applied."
+            "Kix cannot tell which objects it changed, so the cluster may still be running \
+             objects from {name} alongside the current deploy ({current})."
         ),
     };
     format!("Warning: {what} {written}")
@@ -504,9 +506,9 @@ fn summary_line(s: &Summary, all_clusters: bool) -> String {
     }
     match (all_clusters, s.stopped_deploys) {
         (_, 0) => {}
-        (_, 1) => line.push_str(" Objects of 1 failed deploy are still on the cluster."),
+        (_, 1) => line.push_str(" Changes from 1 failed deploy are still on the cluster."),
         (_, n) => line.push_str(&format!(
-            " Objects of {n} failed deploys are still on the cluster."
+            " Changes from {n} failed deploys are still on the cluster."
         )),
     }
     match s.leaving {

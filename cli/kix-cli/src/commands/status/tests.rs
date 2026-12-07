@@ -830,16 +830,16 @@ fn stopped_deploys_whose_writes_remain_are_reported() {
     assert_eq!(doc.exit(), Exit::Success);
     let text = text::render(&doc, text::Detail::Packages, &two_days_ago);
     assert!(
-        text.contains("5 object(s) on the cluster still hold what it applied"),
+        text.contains("5 objects on the cluster still have its changes"),
         "{text}"
     );
     assert!(
         text.contains(
-            "Next: run `kix deploy shop` to deploy the rest of the build that `--only` started"
+            "Next: run `kix deploy shop` to deploy the rest of the build, or to deploy your current configuration if it has changed."
         ),
         "{text}"
     );
-    assert!(!text.contains("after fixing"), "{text}");
+    assert!(!text.contains("fix what caused the failure"), "{text}");
     let quiet = text::render(&doc, text::Detail::Problems, &two_days_ago);
     assert!(!quiet.contains("shop-0nly0nly0nly"), "{quiet}");
 
@@ -848,10 +848,7 @@ fn stopped_deploys_whose_writes_remain_are_reported() {
     seen.clusters[0].stopped[0].written = None;
     let doc = build(&seen, kubernetes(), &BTreeMap::new(), &selected(&[]), None).unwrap();
     let text = text::render(&doc, text::Detail::Packages, &two_days_ago);
-    assert!(
-        text.contains("after fixing what made the deploy fail"),
-        "{text}"
-    );
+    assert!(text.contains("fix what caused the failure"), "{text}");
 }
 
 /// A deploy that failed after the current one is the headline, its own
