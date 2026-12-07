@@ -212,7 +212,7 @@ impl Run {
             &route.shipped,
         )
         .into_iter()
-        .filter(|a| a.record.kind == Kind::Error)
+        .filter(|a| a.record.kind == Kind::Error && plan::can_fail_build(&a.record))
         .collect();
         print_matching(&matching, previous_step, failing);
         println!();

@@ -176,6 +176,17 @@ pub fn touches_project(record: &Record, in_use: Option<&BTreeSet<String>>) -> bo
     in_use.is_none() || !only_packages || names_package_in_use(record, in_use)
 }
 
+/// Return whether `record` can make a build of the project fail. A record
+/// that changes only `kix` commands or flags cannot, because `kix upgrade`
+/// only builds. Its readers must check their scripts and CI instead.
+pub fn can_fail_build(record: &Record) -> bool {
+    let cli_only = !record.cli.is_empty()
+        && record.packages.is_empty()
+        && record.library.is_empty()
+        && !record.state;
+    !cli_only
+}
+
 /// One record in the range of an upgrade, with the release that shipped it.
 #[derive(Debug, Clone)]
 pub struct Applying {
@@ -267,6 +278,21 @@ pub(super) mod tests {
 
     fn today() -> NaiveDate {
         NaiveDate::from_ymd_opt(2026, 11, 11).unwrap()
+    }
+
+    #[test]
+    fn only_a_record_about_commands_alone_cannot_fail_a_build() {
+        let fails = |header: &str| {
+            can_fail_build(&record(
+                "r",
+                &format!("+++\nkind = \"error\"\nid = \"K0001\"\n{header}+++\nBody.\n"),
+            ))
+        };
+        assert!(!fails("cli = [\"kix apply\"]\n"));
+        assert!(fails("cli = [\"--old-flag\"]\npackages = [\"web\"]\n"));
+        assert!(fails("cli = [\"kix apply\"]\nlibrary = [\"kix.mkEnv\"]\n"));
+        assert!(fails("cli = [\"kix apply\"]\nstate = true\n"));
+        assert!(fails(""));
     }
 
     #[test]
