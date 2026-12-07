@@ -184,7 +184,7 @@ pub fn notes(applying: &[Applying], preview: bool, from: &Version, to: &Version)
     let groups = [
         (
             Group::Config,
-            "Config changes (the build fails if your clusters use what they change):",
+            "Config changes (the build fails if your clusters are affected):",
             "Config changes required:",
         ),
         (
@@ -194,7 +194,7 @@ pub fn notes(applying: &[Applying], preview: bool, from: &Version, to: &Version)
         ),
         (
             Group::Behavior,
-            "Behavior & data changes (builds cleanly; review before deploy if your clusters use what they change):",
+            "Behavior & data changes (builds cleanly; review before deploy if your clusters are affected):",
             "Behavior & data changes:",
         ),
         (

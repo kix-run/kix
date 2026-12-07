@@ -144,7 +144,7 @@ Kix 0.10.0 -> 0.12.1 (dry run, no files changed)
 7 changes between 0.10.0 and 0.12.1:
   (`--dry-run` does not build clusters; `kix upgrade` marks notes for packages you use with `*`)
 
-  Config changes (the build fails if your clusters use what they change):
+  Config changes (the build fails if your clusters are affected):
     [K0003] caddy (0.11.0): `replicaCount` was renamed to `replicas`.
     [K0005] echo-server (0.11.0): `port` was renamed to `servicePort`.
 
@@ -152,7 +152,7 @@ Kix 0.10.0 -> 0.12.1 (dry run, no files changed)
     [K0006] (0.12.0): `kix apply` was removed. Use `kix deploy`.
       Check scripts and CI for `kix apply`.
 
-  Behavior & data changes (builds cleanly; review before deploy if your clusters use what they change):
+  Behavior & data changes (builds cleanly; review before deploy if your clusters are affected):
     [K0009] (0.11.0): Cluster-wide default network policy mode now drops
       unmatched egress traffic in namespaces with at least one workload.
     [K0007] harbor (0.12.0, moves stored data): Registry blob metadata moved
@@ -170,20 +170,20 @@ Kix 0.10.0 -> 0.12.1 (dry run, no files changed)
 
   14 minor feature and bugfix changes between 0.10.0 and 0.12.1 are not shown (see CHANGELOG.md).
 
-If your clusters use what [K0003], [K0005] change, `kix upgrade` stops at the release that makes each change until you update your config.
+If any config change above ([K0003], [K0005]) affects your clusters, `kix upgrade` will stop at each failing release so you can update your config.
 Next: run `kix upgrade`.
 ```
 
 Because `--dry-run` does not build clusters, it cannot tell which built-in
 packages your clusters install. It leaves all notes unmarked and shows the
-`--acknowledge` notice on every stored-data change, though `kix upgrade` may
-require `--acknowledge` only for the ones your clusters use. It also cannot say
-which config changes will stop `kix upgrade`: a config change makes a build
-fail only if your clusters use what it changes. A change to `kix` commands or
-flags never makes a build fail, so it is listed under command changes and left
-out of the last line. When `kix upgrade` finishes, it collects the built-in
-package IDs from the builds on both the starting version and the new version,
-and marks matching notes with `*`. If a
+`--acknowledge` notice on every stored-data change, even for packages your
+clusters do not install. It also cannot tell which `Config changes` affect your
+clusters, because a config change stops `kix upgrade` only when a cluster build
+fails. Changes that affect only `kix` commands or flags never fail a cluster
+build, so Kix lists them under `Command changes` instead of `Config changes`.
+When `kix upgrade` finishes, it collects the built-in package IDs from the
+builds on both the starting version and the new version, and marks matching
+notes with `*`. If a
 package changes its ID within the range (for example, moving from
 `experimental/keycloak` to `keycloak`), Kix matches both IDs. If `kix upgrade`
 stops at a failing step, it marks config-change notes using the packages from

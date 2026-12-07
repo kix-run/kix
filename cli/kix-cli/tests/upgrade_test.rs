@@ -434,7 +434,7 @@ fn dry_run_lists_the_steps_and_records_and_changes_nothing() {
     // A dry run cannot tell which error records stop the build, so it says
     // when they do and claims no stop.
     assert!(
-        out.contains("  Config changes (the build fails if your clusters use what they change):\n"),
+        out.contains("  Config changes (the build fails if your clusters are affected):\n"),
         "{out}"
     );
     assert!(
@@ -444,7 +444,7 @@ fn dry_run_lists_the_steps_and_records_and_changes_nothing() {
         "{out}"
     );
     assert!(
-        out.contains("\nIf your clusters use what [K0001], [K0002] change, `kix upgrade` stops at the release that makes each change until you update your config.\n"),
+        out.contains("\nIf any config change above ([K0001], [K0002]) affects your clusters, `kix upgrade` will stop at each failing release so you can update your config.\n"),
         "{out}"
     );
     assert!(!out.contains("will stop for ["), "{out}");

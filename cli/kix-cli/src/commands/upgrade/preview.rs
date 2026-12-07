@@ -118,10 +118,10 @@ fn preview(p: &Preview) {
     match config.as_slice() {
         [] => {}
         [one] => println!(
-            "If your clusters use what [{one}] changes, `kix upgrade` stops at the release that makes the change until you update your config."
+            "If [{one}] affects your clusters, `kix upgrade` will stop at the failing release so you can update your config."
         ),
         many => println!(
-            "If your clusters use what [{}] change, `kix upgrade` stops at the release that makes each change until you update your config.",
+            "If any config change above ([{}]) affects your clusters, `kix upgrade` will stop at each failing release so you can update your config.",
             many.join("], [")
         ),
     }
