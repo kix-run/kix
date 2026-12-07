@@ -55,6 +55,13 @@
           },
           "type": "array"
         },
+        "stopped_deploys": {
+          "description": "Every deploy that stopped before it became current, oldest first:\neach `Failed` record, and each `Partial` record that a deploy with\n`--only` left. The next `kix deploy` or `kix rollback` reapplies the\nobjects they wrote and marks them `Superseded`.",
+          "items": {
+            "$ref": "#/$defs/StoppedDeployStatus"
+          },
+          "type": "array"
+        },
         "summary": {
           "$ref": "#/$defs/Summary"
         }
@@ -67,6 +74,7 @@
         "packages",
         "leaving",
         "failed_deploy",
+        "stopped_deploys",
         "lock",
         "summary"
       ],
@@ -720,6 +728,64 @@
       ],
       "type": "object"
     },
+    "StoppedDeployStatus": {
+      "description": "A deploy that stopped before it became current.",
+      "properties": {
+        "identity_hash": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "objects_written": {
+          "description": "How many objects on the cluster still hold what this deploy applied\nrather than what the current deploy applied, or `null` when its\nrevisions do not say what it applied (none listed, one not found, or\na deploy that stopped before recording its applied hashes). Above\nzero, the cluster runs objects from two builds.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "only": {
+          "description": "The packages (`namespace/instance`) a deploy with `--only` applied.\nEmpty for a `Failed` record.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "phase": {
+          "description": "`Failed`, or `Partial` after a deploy with `--only`.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why it failed, when the record says.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stopped_at": {
+          "description": "When the deploy stopped (RFC 3339), when the record says.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "phase",
+        "identity_hash",
+        "stopped_at",
+        "reason",
+        "only",
+        "objects_written"
+      ],
+      "type": "object"
+    },
     "Summary": {
       "description": "Counts of objects. An object with two problems counts under both.",
       "properties": {
@@ -771,6 +837,12 @@
           "format": "uint",
           "minimum": 0,
           "type": "integer"
+        },
+        "stopped_deploys": {
+          "description": "`Failed` deploys whose writes are still on the cluster\n(`objects_written` above zero). A `Partial` record that a deploy with\n`--only` left is not counted, because `--only` is deliberate.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -782,7 +854,8 @@
         "deleting",
         "leaving",
         "not_checked",
-        "failed_deploys"
+        "failed_deploys",
+        "stopped_deploys"
       ],
       "type": "object"
     }

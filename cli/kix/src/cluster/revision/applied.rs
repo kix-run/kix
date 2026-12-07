@@ -192,6 +192,40 @@ impl AppliedHashes {
             .any(|e| e.applied.as_deref() == Some(applied))
     }
 
+    /// Return the oldest of the records `among` ([`Record::stopped_order`])
+    /// whose revision holds the applied hash `live` for the object `rid`:
+    /// that record's deploy wrote what the live object holds. The order of
+    /// `among` does not matter.
+    pub fn written_by<'r>(
+        &self,
+        rid: &ResourceId,
+        live: &str,
+        among: &[&'r Record],
+    ) -> Option<&'r str> {
+        among
+            .iter()
+            .filter(|r| {
+                self.entries(rid)
+                    .any(|e| e.applied.as_deref() == Some(live) && e.record == r.name)
+            })
+            .min_by(|a, b| Record::stopped_order(a, b))
+            .map(|r| r.name.as_str())
+    }
+
+    /// Return the objects that a revision of record `record` names with an
+    /// applied hash, each with that hash.
+    pub fn applied_of<'a>(
+        &'a self,
+        record: &'a str,
+    ) -> impl Iterator<Item = (&'a ResourceId, &'a str)> + 'a {
+        self.named.iter().flat_map(move |(rid, entries)| {
+            entries
+                .iter()
+                .filter(move |e| e.record == record)
+                .filter_map(move |e| Some((rid, e.applied.as_deref()?)))
+        })
+    }
+
     /// Return the applied hash to judge the live object `obj` by, for a
     /// reader with no new build, such as `kix status`. `manager` is the
     /// field manager of the Kix cluster whose records were consulted, and

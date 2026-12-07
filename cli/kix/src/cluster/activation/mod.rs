@@ -34,8 +34,7 @@ use crate::cluster::revision::RevisionMap;
 use crate::legacy_domain::{self, LegacyDomainError};
 use crate::manifest::keys;
 use crate::manifest::lifecycle::{
-    PHASE_ACTIVE, PHASE_DEGRADED, PHASE_DEPLOYING, PHASE_FAILED, PHASE_PARTIAL, PHASE_QUEUED,
-    PHASE_SUPERSEDED,
+    PHASE_ACTIVE, PHASE_DEGRADED, PHASE_DEPLOYING, PHASE_FAILED, PHASE_QUEUED, PHASE_SUPERSEDED,
 };
 use crate::manifest::types::ResourceId;
 use kube::{
@@ -308,6 +307,9 @@ pub struct CurrentDeploy {
     /// The newest `Failed` record whose failure came after `current` was
     /// deployed, or `None`.
     pub failed_since: Option<Record>,
+    /// Every record of the cluster whose deploy stopped without making it
+    /// current, oldest first ([`Records::stopped`]).
+    pub stopped: Vec<Record>,
 }
 
 /// Return the objects that [`keys::ACCEPTED_REPLACES`] on `activation`
@@ -481,19 +483,7 @@ impl Records {
     /// them current, `Failed` and `Partial` ones, sorted oldest first so they
     /// fold into the baseline in the order they accumulated.
     pub async fn stopped(&self, cluster: &str) -> Result<Vec<Record>, RecordsError> {
-        let mut records: Vec<Record> = self
-            .list_of(cluster)
-            .await?
-            .iter()
-            .filter(|item| matches!(read_phase(item), PHASE_FAILED | PHASE_PARTIAL))
-            .map(Record::of)
-            .collect();
-        records.sort_by(|a, b| {
-            a.stopped_at()
-                .cmp(&b.stopped_at())
-                .then_with(|| a.name.cmp(&b.name))
-        });
-        Ok(records)
+        Ok(stopped_of(&self.list_of(cluster).await?))
     }
 
     /// List all `Deploying` records for `cluster`, sorted oldest first.
@@ -650,21 +640,22 @@ impl Records {
             .filter_map(|(cluster, items)| {
                 let current = Record::of(current_of(items, cluster)?);
                 let since = current.retention_time();
-                let failed_since = items
+                let stopped = stopped_of(items);
+                let failed_since = stopped
                     .iter()
-                    .filter(|item| read_phase(item) == PHASE_FAILED)
-                    .map(Record::of)
-                    .filter(|r| r.retention_time() > since)
+                    .filter(|r| r.phase == PHASE_FAILED && r.retention_time() > since)
                     .max_by(|a, b| {
                         a.retention_time()
                             .cmp(&b.retention_time())
                             .then_with(|| a.name.cmp(&b.name))
-                    });
+                    })
+                    .cloned();
                 Some((
                     cluster.clone(),
                     CurrentDeploy {
                         current,
                         failed_since,
+                        stopped,
                     },
                 ))
             })
@@ -1438,6 +1429,19 @@ impl Records {
         )
         .await
     }
+}
+
+/// Return the records among `items` whose deploy stopped without making
+/// them current ([`Record::is_stopped`]), sorted oldest first so they fold
+/// into a baseline in the order they accumulated.
+fn stopped_of(items: &[DynamicObject]) -> Vec<Record> {
+    let mut records: Vec<Record> = items
+        .iter()
+        .map(Record::of)
+        .filter(Record::is_stopped)
+        .collect();
+    records.sort_by(Record::stopped_order);
+    records
 }
 
 /// Return the current record for `cluster` from `items`, logging a warning if

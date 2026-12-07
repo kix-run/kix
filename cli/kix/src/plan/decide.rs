@@ -95,9 +95,7 @@ use crate::cluster::tenancy::{Problem, Tenancy};
 use crate::manifest::fixed::Stored;
 use crate::manifest::hash;
 use crate::manifest::keys;
-use crate::manifest::lifecycle::{
-    self, KeptWhenRemoved, PHASE_DEGRADED, PHASE_FAILED, PHASE_PARTIAL,
-};
+use crate::manifest::lifecycle::{self, KeptWhenRemoved, PHASE_DEGRADED};
 use crate::manifest::types::{ResourceId, to_manifest_value};
 
 /// Why a decision writes an object, or why it leaves it alone.
@@ -280,7 +278,7 @@ impl Ledger {
             let role = if Some(&record.name) == current.as_ref() {
                 Role::Current
             } else if take_in_stopped
-                && matches!(record.phase.as_str(), PHASE_FAILED | PHASE_PARTIAL)
+                && record.is_stopped()
                 && matches!(record.revisions, Some(Ok(_)))
             {
                 ledger.taken_in.push(record.name.clone());
@@ -394,9 +392,13 @@ impl Ledger {
     /// applied hash `live` for the object `rid`: that deploy wrote what the
     /// live object holds.
     fn applied_by(&self, rid: &ResourceId, live: &str) -> Option<&str> {
-        self.named(rid)
-            .find(|n| n.role == Role::Stopped && n.applied.as_deref() == Some(live))
-            .map(|n| n.record.as_str())
+        let among: Vec<&crate::cluster::activation::Record> = self
+            .tenancy
+            .own_records()
+            .iter()
+            .filter(|r| self.taken_in.contains(&r.name))
+            .collect();
+        self.applied.written_by(rid, live, &among)
     }
 
     /// Return the current `Degraded` record when its revision names `rid`
