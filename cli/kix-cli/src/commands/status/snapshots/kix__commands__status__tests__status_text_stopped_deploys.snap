@@ -1,0 +1,18 @@
+---
+source: kix-cli/src/commands/status/tests.rs
+expression: "text::render(&doc, text::Detail::Packages, &two_days_ago)"
+---
+Cluster shop on Kubernetes v1.33.1 (context prod, https://prod.example:6443)
+Last deploy: shop-zahi2s0k3wwq  Failed  2d0h ago
+  1 resource failed: Job/migrate@app
+  details
+Current deploy: shop-7f3a2b1c0d9e  Active  2d0h ago
+
+  ingress/ingress-nginx    1 resource   ok
+
+1 resource: 1 ok. Last deploy failed. Objects of 1 failed deploy are still on the cluster.
+Warning: Deploy shop-zahi2s0k3wwq (build zzzzzzzzzzzz) failed 2d0h ago. 40 object(s) on the cluster still hold what it applied, so the cluster runs objects from shop-zahi2s0k3wwq as well as from the current deploy shop-7f3a2b1c0d9e.
+Warning: Deploy shop-0nly0nly0nly (build oooooooooooo) applied only app/api with `--only` 2d0h ago. None of the objects it recorded applying still hold what it applied.
+Next: run `kix deploy shop` to deploy your files over the cluster, after fixing what made the deploy fail, or `kix rollback shop` to go back to an earlier deploy.
+
+This account may not list secrets, so Kix did not check objects of those kinds.

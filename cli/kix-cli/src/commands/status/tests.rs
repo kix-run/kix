@@ -4,6 +4,7 @@ use document::{Kubernetes, Problem, build, selected};
 use kix::cluster::drift::{DriftVerdict, ForeignOwner};
 use kix::cluster::observe::{
     ClusterView, Deleting, ExpectedFrom, FailedDeploy, Leaving, ObjectView, Presence, Readiness,
+    StoppedDeploy,
 };
 use kix::manifest::types::ResourceId;
 
@@ -255,6 +256,7 @@ fn shop() -> Observation {
             objects,
             leaving: vec![],
             failed: None,
+            stopped: vec![],
         }],
         unreadable: vec!["secrets".into()],
         unavailable: Vec::new(),
@@ -725,91 +727,131 @@ fn an_object_that_left_the_build_and_is_being_deleted_is_listed() {
     assert_eq!(other.exit(), Exit::Success);
 }
 
-/// `kix status` notes every Partial record, with its instances and build,
-/// and every Failed record, with the reason its deploy stopped, except the
-/// failed deploy its own section reports.
-#[tokio::test]
-async fn failed_and_partial_records_are_noted() {
-    use kix::cluster::fake_api::FakeApi;
-    use kix::manifest::keys;
-    let record = |name: &str, at: &str, status: serde_json::Value| {
-        serde_json::json!({
-            "apiVersion": keys::API_VERSION,
-            "kind": "Activation",
-            "metadata": {
-                "name": name,
-                "labels": {
-                    "app.kubernetes.io/managed-by": "kix",
-                    (keys::CLUSTER_LABEL): "prod",
-                },
-                "annotations": { (keys::IDENTITY_HASH): format!("{name}-0123456789abcdef") },
-                "creationTimestamp": at,
-            },
-            "status": status,
-        })
-    };
-    let api = FakeApi::new([
-        record(
-            "new",
-            "2026-11-25T10:00:00Z",
-            serde_json::json!({ "phase": "Partial", "partial": { "only": ["web/shop", "app/api"], "at": "2026-11-25T10:00:00Z" } }),
-        ),
-        record(
-            "broken",
-            "2026-11-25T09:00:00Z",
-            serde_json::json!({
-                "phase": "Failed",
-                "failure": { "reason": "Job/migrate@app failed\n  details", "at": "2026-11-25T09:00:00Z" },
-            }),
-        ),
-        record(
-            "old",
-            "2026-11-25T08:00:00Z",
-            serde_json::json!({ "phase": "Failed", "failure": { "reason": "interrupted", "at": "2026-11-25T08:00:00Z" } }),
-        ),
-    ]);
-    let client = api.client();
-    let discovery = kix::cluster::discovery::discover_resources(&client)
-        .await
-        .unwrap();
-    let records = Records::open_installed(&client, &discovery).unwrap();
-    let active = Record {
-        name: "prod-old".into(),
+/// A deploy that stopped after the current one and left objects holding
+/// what it applied is a problem: the cluster runs two builds. `kix status`
+/// names each stopped deploy, when it stopped, and how many objects still
+/// hold its writes, and exits 2 for a failed one. A stopped deploy none of
+/// whose writes remain is named and is not a problem, and neither is a
+/// `Partial` record that a deploy with `--only` left.
+#[test]
+fn stopped_deploys_whose_writes_remain_are_reported() {
+    use kix::cluster::activation::PartialDeploy;
+    let mut seen = shop();
+    let view = &mut seen.clusters[0];
+    view.objects
+        .retain(|o| o.package.as_deref() == Some("ingress/ingress-nginx"));
+    view.objects
+        .iter_mut()
+        .for_each(|o| o.readiness = Readiness::Ready);
+    let failed = Record {
+        name: "shop-zahi2s0k3wwq".into(),
+        phase: "Failed".into(),
+        identity_hash: Some(h('z')),
+        failed_at: Some("2026-11-20T10:00:00Z".into()),
+        failure_reason: Some("1 resource failed: Job/migrate@app\n  details".into()),
         ..Record::default()
     };
-    let notes = stopped_notes(&records, "prod", &active, None)
-        .await
-        .unwrap();
-    assert_eq!(notes.len(), 3, "{notes:?}");
-    assert!(
-        notes[0].starts_with("Deployment record old (build old-01234567) failed (interrupted)"),
-        "{notes:?}"
+    let partial = Record {
+        name: "shop-0nly0nly0nly".into(),
+        phase: "Partial".into(),
+        identity_hash: Some(h('o')),
+        partial: Some(PartialDeploy {
+            only: vec!["app/api".into()],
+            at: Some("2026-11-21T10:00:00Z".into()),
+        }),
+        ..Record::default()
+    };
+    view.failed = Some(FailedDeploy {
+        record: failed.clone(),
+        objects: vec![],
+    });
+    view.stopped = vec![
+        StoppedDeploy {
+            record: failed.clone(),
+            written: Some(40),
+        },
+        StoppedDeploy {
+            record: partial,
+            written: Some(0),
+        },
+    ];
+    let doc = build(&seen, kubernetes(), &BTreeMap::new(), &selected(&[]), None).unwrap();
+    assert_eq!(doc.summary.stopped_deploys, 1);
+    assert_eq!(doc.summary.failed_deploys, 1);
+    assert_eq!(doc.exit(), Exit::StatusFoundProblem);
+    let json = serde_json::to_value(&doc).unwrap();
+    assert_eq!(
+        json["clusters"][0]["stopped_deploys"],
+        serde_json::json!([
+            {
+                "name": "shop-zahi2s0k3wwq",
+                "phase": "Failed",
+                "identity_hash": h('z'),
+                "stopped_at": "2026-11-20T10:00:00Z",
+                "reason": "1 resource failed: Job/migrate@app\n  details",
+                "only": [],
+                "objects_written": 40,
+            },
+            {
+                "name": "shop-0nly0nly0nly",
+                "phase": "Partial",
+                "identity_hash": h('o'),
+                "stopped_at": "2026-11-21T10:00:00Z",
+                "reason": null,
+                "only": ["app/api"],
+                "objects_written": 0,
+            },
+        ])
     );
-    assert!(
-        notes[1].starts_with(
-            "Deployment record broken (build broken-01234) failed (Job/migrate@app failed)"
-        ),
-        "{notes:?}"
-    );
-    let partial = &notes[2];
-    assert!(
-        partial.starts_with("Deployment record new (build new-01234567) is in phase Partial: `kix deploy --only` applied app/api, web/shop, while prod-old remains the active deployment."),
-        "{partial}"
-    );
-    assert!(
-        partial.contains("Run `kix deploy prod` to deploy the rest of that build"),
-        "{partial}"
-    );
-    assert!(
-        partial.contains("or to replace it if your local files have changed."),
-        "{partial}"
+    insta::assert_snapshot!(
+        "status_text_stopped_deploys",
+        text::render(&doc, text::Detail::Packages, &two_days_ago)
     );
 
-    let notes = stopped_notes(&records, "prod", &active, Some("broken"))
-        .await
-        .unwrap();
-    assert_eq!(notes.len(), 2, "{notes:?}");
-    assert!(notes.iter().all(|n| !n.contains("broken")), "{notes:?}");
+    let quiet = text::render(&doc, text::Detail::Problems, &two_days_ago);
+    assert!(quiet.contains("shop-zahi2s0k3wwq"), "{quiet}");
+    assert!(
+        !quiet.contains("shop-0nly0nly0nly"),
+        "-q leaves out a deploy none of whose writes remain: {quiet}"
+    );
+
+    seen.clusters[0].failed = None;
+    seen.clusters[0].stopped[0].written = Some(0);
+    let doc = build(&seen, kubernetes(), &BTreeMap::new(), &selected(&[]), None).unwrap();
+    assert_eq!(doc.exit(), Exit::Success);
+    let text = text::render(&doc, text::Detail::Packages, &two_days_ago);
+    assert!(!text.contains("Next:"), "{text}");
+
+    // A deploy with `--only` is deliberate: its writes are reported and do
+    // not change the exit status, and `-q` leaves it out.
+    seen.clusters[0].stopped[1].written = Some(5);
+    let doc = build(&seen, kubernetes(), &BTreeMap::new(), &selected(&[]), None).unwrap();
+    assert_eq!(doc.summary.stopped_deploys, 0);
+    assert_eq!(doc.exit(), Exit::Success);
+    let text = text::render(&doc, text::Detail::Packages, &two_days_ago);
+    assert!(
+        text.contains("5 object(s) on the cluster still hold what it applied"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "Next: run `kix deploy shop` to deploy the rest of the build that `--only` started"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("after fixing"), "{text}");
+    let quiet = text::render(&doc, text::Detail::Problems, &two_days_ago);
+    assert!(!quiet.contains("shop-0nly0nly0nly"), "{quiet}");
+
+    // A deploy whose revisions cannot say what it applied still asks for
+    // a deploy.
+    seen.clusters[0].stopped[0].written = None;
+    let doc = build(&seen, kubernetes(), &BTreeMap::new(), &selected(&[]), None).unwrap();
+    let text = text::render(&doc, text::Detail::Packages, &two_days_ago);
+    assert!(
+        text.contains("after fixing what made the deploy fail"),
+        "{text}"
+    );
 }
 
 /// A deploy that failed after the current one is the headline, its own

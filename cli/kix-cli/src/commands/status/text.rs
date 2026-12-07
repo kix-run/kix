@@ -4,7 +4,7 @@ use std::fmt::Write;
 
 use super::document::{
     ClusterStatus, Drift, DriftState, FailedDeployStatus, LeavingStatus, ObjectsFrom,
-    PackageStatus, Present, Problem, ResourceStatus, StatusDocument, Summary,
+    PackageStatus, Present, Problem, ResourceStatus, StatusDocument, StoppedDeployStatus, Summary,
 };
 use crate::output;
 
@@ -221,11 +221,42 @@ fn render_cluster(
 
     if detail != Detail::Problems {
         let _ = writeln!(out, "\n{}", summary_line(&c.summary, false));
-        if c.failed_deploy.is_some() {
-            let cluster = &c.cluster;
+    }
+    for stopped in &c.stopped_deploys {
+        // `-q` shows problems only: a deploy none of whose writes remain is
+        // not one, and neither is a deliberate `--only` deploy.
+        if detail == Detail::Problems
+            && (!stopped.is_failed() || stopped.objects_written == Some(0))
+        {
+            continue;
+        }
+        let _ = writeln!(out, "{}", output::yellow(&stopped_line(c, stopped, age)));
+    }
+    if detail != Detail::Problems {
+        let cluster = &c.cluster;
+        let remains = |s: &&StoppedDeployStatus| s.objects_written != Some(0);
+        let failed = c.failed_deploy.is_some()
+            || c.stopped_deploys
+                .iter()
+                .filter(remains)
+                .any(|s| s.is_failed());
+        let partial = c
+            .stopped_deploys
+            .iter()
+            .filter(remains)
+            .any(|s| !s.is_failed());
+        if failed {
             let _ = writeln!(
                 out,
-                "Next: fix what caused the last deploy to fail and run `kix deploy {cluster}` again."
+                "Next: run `kix deploy {cluster}` to deploy your files over the cluster, after fixing \
+                 what made the deploy fail, or `kix rollback {cluster}` to go back to an earlier deploy."
+            );
+        }
+        if partial {
+            let _ = writeln!(
+                out,
+                "Next: run `kix deploy {cluster}` to deploy the rest of the build that `--only` \
+                 started, or to replace it if your files have changed."
             );
         }
         let s = &c.summary;
@@ -248,6 +279,56 @@ fn render_cluster(
     {
         let _ = writeln!(out, "{}", output::yellow(&format!("{}.", lock.describe())));
     }
+}
+
+/// Return the warning for `stopped`, a deploy of `c` that stopped before it
+/// became current: what it was, when it stopped, and how many objects on
+/// the cluster still hold what it applied. The reason a failed deploy
+/// stopped is left out when the header already shows it.
+fn stopped_line(
+    c: &ClusterStatus,
+    stopped: &StoppedDeployStatus,
+    age: &dyn Fn(&str) -> String,
+) -> String {
+    let name = &stopped.name;
+    let build = match stopped.identity_hash.as_deref() {
+        Some(hash) => format!("build {}", &hash[..12.min(hash.len())]),
+        None => "build unknown".to_string(),
+    };
+    let when = stopped
+        .stopped_at
+        .as_deref()
+        .map(|at| format!(" {}", age(at)))
+        .unwrap_or_default();
+    let what = if stopped.only.is_empty() {
+        let in_header = c.failed_deploy.as_ref().is_some_and(|f| &f.name == name);
+        match stopped.reason.as_deref().and_then(|r| r.lines().next()) {
+            Some(reason) if !in_header => {
+                format!("Deploy {name} ({build}) failed{when}: {reason}.")
+            }
+            _ => format!("Deploy {name} ({build}) failed{when}."),
+        }
+    } else {
+        format!(
+            "Deploy {name} ({build}) applied only {} with `--only`{when}.",
+            stopped.only.join(", ")
+        )
+    };
+    let current = &c.deploy.name;
+    let written = match stopped.objects_written {
+        Some(0) => {
+            "None of the objects it recorded applying still hold what it applied.".to_string()
+        }
+        Some(n) => format!(
+            "{n} object(s) on the cluster still hold what it applied, so the cluster runs \
+             objects from {name} as well as from the current deploy {current}."
+        ),
+        None => format!(
+            "Its record does not say which objects it applied, so some objects may hold \
+             what it applied rather than what the current deploy {current} applied."
+        ),
+    };
+    format!("Warning: {what} {written}")
 }
 
 /// Render the objects that only the failed deploy has. Outside `-q`, every
@@ -420,6 +501,13 @@ fn summary_line(s: &Summary, all_clusters: bool) -> String {
         (false, _) => line.push_str(" Last deploy failed."),
         (true, 1) => line.push_str(" Last deploy failed on 1 Kix cluster."),
         (true, n) => line.push_str(&format!(" Last deploy failed on {n} Kix clusters.")),
+    }
+    match (all_clusters, s.stopped_deploys) {
+        (_, 0) => {}
+        (_, 1) => line.push_str(" Objects of 1 failed deploy are still on the cluster."),
+        (_, n) => line.push_str(&format!(
+            " Objects of {n} failed deploys are still on the cluster."
+        )),
     }
     match s.leaving {
         0 => {}
