@@ -1,11 +1,11 @@
 # 188: Hosting kix.run on Bunny
 
-**Status:** Draft (hosting test on 5 December 2026; decisions recorded 6 December 2026)
-**Related:** `163_cli_install_versions_and_upgrades.md`, `.github/workflows/pages.yml`, `web/public/_worker.js`, `web/bunny/`
+**Status:** Accepted (hosting test on 5 December 2026; the move decided 7 December 2026)
+**Related:** `163_cli_install_versions_and_upgrades.md`, `.github/workflows/pages.yml`, `web/public/_worker.js`, `web/bunny/`, the monorepo's li0 `kix-run` Terraform component
 
 Cloudflare Pages and a Cloudflare Worker currently serve `kix.run`, the documentation, and the files that Kix and the install script download, while `media.kix.run` serves the site's videos behind Cloudflare. To move hosting to an EU company and reduce the number of services that see visitor requests, we tested serving both from Bunny (`bunny.net`, BunnyWay d.o.o., Slovenia).
 
-The real site build served byte for byte from Bunny, publishing switched the whole site at once, and rollback took 9 seconds. A middleware Edge Script (`web/bunny/`) reproduces the Cloudflare Worker and Cloudflare Pages behavior, and a parallel uploader (`web/bunny/upload.py`) cuts full-site uploads from about 8 minutes to under a minute. At current traffic, hosting both `kix.run` and `media.kix.run` on Bunny costs the $1 monthly account minimum, with pull-zone bandwidth caps and per-IP limits bounding worst-case spend. Before migrating, we still need to choose a DNS provider, decide where to store release archives, and decide whether to rely on `upload.py`, daily full-site uploads, and Bunny's preview features.
+The real site build served byte for byte from Bunny, publishing switched the whole site at once, and rollback took 9 seconds. A middleware Edge Script (`web/bunny/`) reproduces the Cloudflare Worker and Cloudflare Pages behavior, and a parallel uploader cuts full-site uploads from about 8 minutes to under a minute. At current traffic, hosting both `kix.run` and `media.kix.run` on Bunny costs the $1 monthly account minimum, with pull-zone bandwidth caps and per-IP limits bounding worst-case spend. On 7 December 2026 we decided to move, with Terraform making the Bunny resources; [Migration steps](#migration-steps) lists the order.
 
 ## How Cloudflare serves the site today
 
@@ -24,13 +24,13 @@ The real site build served byte for byte from Bunny, publishing switched the who
 
 | Cloudflare today | On Bunny |
 |---|---|
-| Pages direct upload | Storage zone and pull zone managed with `bunny sites` (Bunny CLI, in public preview) |
+| Pages direct upload | A storage zone and a pull zone made by Terraform, and `web/bunny/site.py` to upload and publish |
 | Cloudflare Worker | Middleware Edge Script on the pull zone, running before the cache |
 | `_headers` | Middleware script (`Content-Type`) and Edge Rules (`Cache-Control`) |
 | Cloudflare DNS | Bunny DNS (free) |
 | Preview deploys | A second Bunny site |
 
-`bunny sites` uploads each deploy to its own `deploys/<id>/` folder in the storage zone. Publishing points an Edge Rule at that folder and purges the pull zone cache. The CLI tracks state in `_bunny/site.json` inside the storage zone, recording all deploys, the live deploy, and the previous live deploy. Running `bunny sites deployments publish <id>` switches traffic to any recorded deploy, so rollback uses the same command.
+`bunny sites` uploads each deploy to its own `deploys/<id>/` folder in the storage zone. Publishing points an Edge Rule at that folder and purges the pull zone cache. The CLI tracks state in `_bunny/site.json` inside the storage zone, recording all deploys, the live deploy, and the previous live deploy. Running `bunny sites deployments publish <id>` switches traffic to any recorded deploy, so rollback uses the same command. The test used `bunny sites`. The move does not: Terraform makes the zones, and `web/bunny/site.py` uploads and publishes (see [Upload speed](#upload-speed)).
 
 ## Test setup and results
 
@@ -51,7 +51,7 @@ Bunny storage alone differed from Cloudflare in four ways that the middleware sc
 | Cloudflare today | Bunny storage alone | Middleware script |
 |---|---|---|
 | Serves `.md` as `text/markdown` and `/install` as `text/plain` | Serves both as `application/octet-stream` | Sets `Content-Type` on both |
-| Serves the nearest `404.html` above a missing path, giving each docs version its own 404 page | Serves the root `404.html` for every missing path | Fetches `<docs-root>/404.html` for missing paths under `/docs/` |
+| Serves the nearest `404.html` above a missing path, giving each docs version its own 404 page | Serves one 404 page for every missing path | Fetches `<docs-root>/404.html` for missing paths under `/docs/`, and `/404.html` elsewhere |
 | Redirects `/docs/how-to` (308) to `/docs/how-to/` so relative links resolve | Serves `index.html` at both URLs | Redirects extensionless HTML URLs (308) to add a trailing slash |
 | Adds `x-content-type-options`, `referrer-policy`, and `access-control-allow-origin: *` to every response | Omits all three headers | Adds all three headers |
 
@@ -66,24 +66,24 @@ Publishing switches the entire site at once. Polling `/releases/index.json` and 
 | Uploader | Concurrent uploads | 8,011 files (48 MB) |
 |---|---|---|
 | `bunny sites deploy` | 8 | 657 s (12 files/s) |
-| `web/bunny/upload.py` | 64 | 86 s (93 files/s) |
-| `web/bunny/upload.py` | 128 | 48 s (166 files/s) |
+| The test's `upload.py` | 64 | 86 s (93 files/s) |
+| The test's `upload.py` | 128 | 48 s (166 files/s) |
 
-With `web/bunny/upload.py --concurrency 128`, the 2,455-file real build (82 MB) uploaded in 21 seconds, and publishing took another 10 seconds. At that speed, uploading the full 5,732-file site takes under a minute.
+With 128 uploads at a time, the 2,455-file real build (82 MB) uploaded in 21 seconds, and publishing took another 10 seconds. At that speed, uploading the full 5,732-file site takes under a minute.
 
-`web/bunny/upload.py` replaces only the upload step. It hashes the local files, computes the same 12-character content hash ID as the Bunny CLI, skips uploading if a deploy with that hash already exists, sends each file's SHA-256 in `Checksum` for Bunny storage to verify, and writes the deploy record to `_bunny/site.json`. Afterward, `bunny sites deployments publish <id>` makes the deploy live, and the CLI's list, rollback, and prune commands work with it normally. The trade-off is relying on `_bunny/site.json`, which Bunny does not document. If Bunny adds a concurrency flag to `bunny sites deploy`, we can delete `upload.py`.
+The test's `upload.py` wrote its deploys into `bunny sites`' state file, `_bunny/site.json`, which Bunny does not document. `web/bunny/site.py` replaces it and needs no state file. It uploads 128 files at a time into `deploys/<id>/`, where `<id>` is a hash of the files, and marks the deploy complete in `uploaded/<id>`, which the pull zone never serves. `publish` points the "Serve the live deploy" Edge Rule at the deploy, purges the pull zone, and prints the deploy that was live before, so publishing that one rolls back. `prune` deletes all but the newest deploys and keeps the live one. `deploy-script` uploads the middleware script's bundle and publishes it when it changed. Against the test site, the 2,455-file build uploaded in 19 seconds.
 
 ### Middleware script
 
 `web/bunny/middleware.mjs` ports `web/public/_worker.js` to Bunny's middleware hooks, and `web/bunny/main.mjs` wires those hooks to the pull zone. `web/scripts/bunny-middleware.test.mjs` runs the same behavior suite as `worker.test.mjs` against a mock pull zone.
 
-- **`onClientRequest`** runs before the cache lookup (using the pull zone's before-cache execution phase, currently in preview). It forwards `/p/script.js` and `/p/event` to `p.kix.run`, redirects `/download/<version>/<file>` to GitHub, and rewrites `Accept: text/markdown` requests on `/` and docs pages to `/docs/llms.txt` or the page's `.md` path. Because Bunny keys its cache on the rewritten path, HTML and Markdown responses stay in separate cache entries; requesting Markdown and then HTML twice in a row returned the right format every time.
+- **`onClientRequest`** runs before the cache lookup (using the pull zone's before-cache execution phase, currently in preview). It forwards `/p/script.js` and `/p/event` to `lithus.eu`'s `/p/` paths, redirects `/download/<version>/<file>` to GitHub, and rewrites `Accept: text/markdown` requests on `/` and docs pages to `/docs/llms.txt` or the page's `.md` path. Because Bunny keys its cache on the rewritten path, HTML and Markdown responses stay in separate cache entries; requesting Markdown and then HTML twice in a row returned the right format every time.
 - **`onClientResponse`** sets `Content-Type` and `Vary: Accept`, redirects `404` responses on legacy docs routes, and applies the four Pages compatibility behaviors in the table above.
 - **Analytics IP forwarding** (in `onClientRequest`) copies `request.bunny.clientIp` (IPv4 or IPv6) into `x-visitor-ip`, sends the `VISITOR_IP_KEY` script secret in `x-visitor-ip-key`, and strips any `x-visitor-ip-key` header sent by the visitor.
 
 ### Browser cache times
 
-Bunny's pull zone replaces every outgoing `Cache-Control` header. `bunny sites` sets `CacheControlPublicMaxAgeOverride` to `0` on the pull zone, giving HTML and every other file `max-age=0`, and creates one Edge Rule that sets a browser cache time of one day on CSS, JavaScript, images, and fonts (by file extension). Our test added a second Edge Rule (`OverrideBrowserCacheTime`, 300 seconds) for `*/install` and `*/releases/v*/*`, which preserves the 5-minute browser cache that `/install` and per-release checksum files use on Cloudflare. `/releases/index.json` and `/releases/index.json.sig` fall under the `max-age=0` default (where Cloudflare sends `no-cache`); either header forces browsers to revalidate on every request so the index and its signature always come from the same deploy.
+Bunny's pull zone replaces every outgoing `Cache-Control` header. The pull zone gives HTML and every other file `max-age=0` (`CacheControlPublicMaxAgeOverride` set to `0`), and Edge Rules set a browser cache time of one day on CSS, JavaScript, images, and fonts (by file extension). A further Edge Rule (`OverrideBrowserCacheTime`, 300 seconds) for `*/install` and `*/releases/v*/*` preserves the 5-minute browser cache that `/install` and per-release checksum files use on Cloudflare. `/releases/index.json` and `/releases/index.json.sig` fall under the `max-age=0` default (where Cloudflare sends `no-cache`); either header forces browsers to revalidate on every request so the index and its signature always come from the same deploy.
 
 Bunny's edge cache holds all files until the next publish purges the pull zone. In browsers, unhashed JavaScript files such as `/docs/pagefind/pagefind.js` stay cached for 24 hours on Bunny instead of 4 hours on Cloudflare.
 
@@ -94,8 +94,8 @@ Bunny's edge cache holds all files until the next publish purges the pull zone. 
 We copied all 48 referenced media files (184 MB) into a second Bunny storage zone fronted by a Volume network pull zone, and published a test copy of the site pointing at it. Videos and captions played in a browser once the media pull zone was configured with:
 
 - **Built-in CORS headers disabled**, because Bunny's default sends `Access-Control-Allow-Origin: *` to every origin.
-- **Per-origin CORS Edge Rules:** one rule per allowed origin setting `Access-Control-Allow-Origin` to that origin and exposing `Content-Length` and `Content-Range`, plus a rule adding `Vary: Origin`. Because Bunny's edge cache stores the response headers from the first request, an unallowed origin can receive a cached `Access-Control-Allow-Origin` header naming an allowed origin; browsers still reject the response because the origin does not match.
-- **Caption MIME type:** an Edge Rule setting `Content-Type: text/vtt` on `.vtt` files. Bunny storage serves `.vtt` as `application/octet-stream`, which Firefox refuses for captions.
+- **Per-origin CORS Edge Rules:** one rule per allowed origin setting `Access-Control-Allow-Origin` to that origin and exposing `Content-Length` and `Content-Range`, plus a rule adding `Vary: Origin`. Bunny's edge cache stores the response headers from the first request, so the production pull zone keeps one cached copy per `Origin` header (`cache_vary_headers`). Without that, an origin would receive a cached `Access-Control-Allow-Origin` header naming another, and browsers would reject it.
+- **Caption MIME type:** the test's standard storage zone served `.vtt` as `application/octet-stream`, which Firefox refuses for captions, and needed an Edge Rule setting `Content-Type: text/vtt`. The production media zone is an S3 storage zone, which serves each file with the `Content-Type` it was uploaded with. Its S3 API also lets `kix-run/kix-videos` keep its boto3 upload code.
 - **1-year browser and edge cache TTLs**, safe because media paths are versioned.
 
 ## Cost
@@ -149,26 +149,34 @@ Because Bunny sends no alert before suspending a zone at its cap, our monitoring
 
 ## Migration steps
 
-1. **Create the production site.** Run `bunny sites create`, apply the 1 TB monthly cap and per-IP limits from [Limiting the bill](#limiting-the-bill), attach `kix.run` as a custom hostname, attach the middleware script in the before-cache execution phase, and add the 300-second `OverrideBrowserCacheTime` Edge Rule for `*/install` and `*/releases/v*/*`.
-2. **Update `pages.yml`.** Keep the build and staging steps unchanged. Replace the Wrangler upload step with `web/bunny/upload.py` followed by `bunny sites deployments publish`, and bundle and run `bunny scripts deploy` whenever `web/bunny/` changes. Store a scoped Bunny API key restricted to the site's storage zone, pull zone, and Edge Script. Because `pages.yml` runs on ephemeral GCE VMs managed by Spindle, that key can be IP-restricted only if Spindle VMs egress from a fixed IP (not yet verified).
-3. **Authenticate analytics requests.** Today `p.kix.run` trusts `x-visitor-ip` only from Cloudflare's fixed Worker IP. Because Bunny Edge Scripts connect from rotating edge IPs shared across all Bunny customers, switch to a shared secret: generate a random key, store it as the script secret `VISITOR_IP_KEY`, and configure Caddy on `p.kix.run` to trust `X-Visitor-IP` when `X-Visitor-IP-Key` matches (keeping the Cloudflare IP rule until cutover) and strip `X-Visitor-IP-Key` before forwarding to Plausible.
-4. **Move the media.** Copy the media bucket into a Bunny storage zone behind a Volume network pull zone configured as in [Media](#media), attach `media.kix.run`, and allow `https://kix.run` (plus the preview hostname from step 6).
-5. **Move DNS.** Either transfer the `kix.run` zone to Bunny DNS or keep DNS on Cloudflare with unproxied records pointing at the Bunny pull zones. `p.kix.run` is also proxied through Cloudflare today and needs a direct DNS record.
-6. **Create a preview site.** Set up a second Bunny site, publish branch previews to it from `pages.yml`, and add its hostname to the media pull zone's CORS Edge Rules so preview videos play.
-7. **Verify deploys before publishing to production.** Run `web/bunny/check-site.py --stage _site` against the preview site to check routes, headers, and every staged file before publishing to `kix.run`.
-8. **Retire Cloudflare.** Once `kix.run` is live on Bunny, delete `web/public/_worker.js`, `web/public/_headers`, and the Cloudflare Pages project.
+The monorepo's li0 `kix-run` Terraform component makes the Bunny resources. Its `bunny-site` module is written to serve `lithus.eu` later, so this move rehearses that one. Terraform owns the zones, their caps and per-IP limits, the hostnames, the Edge Rules, and the middleware script's secrets. CI owns only which deploy is live and the middleware script's code.
 
-## Decisions (6 December 2026)
+1. **Apply the Terraform component.** It makes the site, a preview site, and the media zones, all with caps and per-IP limits. It also makes the `VISITOR_IP_KEY` script secret, and writes the same key into Lithus Secrets for the website on li1. It makes a scoped API key for CI, which can only update and purge the two site pull zones and deploy their scripts. It writes that key, the storage passwords, and the sites' IDs into this repository's Actions secrets and variables. `pages.yml` runs on GitHub's hosted runners, which have no fixed address, so the key cannot be restricted by IP.
+2. **Authenticate analytics requests.** The website's Caddy on li1 trusts `X-Visitor-IP` when `X-Visitor-IP-Key` matches the key, as well as from Cloudflare's Worker address until the DNS moves. It strips `X-Visitor-IP-Key` before forwarding to Plausible. Bunny's edge addresses are shared by every Bunny customer, so the key proves the request came from our script. The middleware script forwards to `lithus.eu`'s `/p/` paths, so `p.kix.run` is no longer needed. Browsers still send their page views to `kix.run/p/`, on the site's own domain.
+3. **Publish from `pages.yml`.** Each run deploys to Cloudflare as before, then uploads the same build to Bunny with `web/bunny/site.py`, deploys the middleware script, publishes, and runs `web/bunny/check-site.py --stage _site` against what Bunny serves. If the check fails, it publishes the previous deploy again. A manual run on a branch publishes to the preview site.
+4. **Move the media.** Copy the R2 bucket's files into the media storage zone, write the upload key to 1Password with the component's `write-1password.py`, and point `kix-videos` at the zone's S3 endpoint.
+5. **Point DNS at Bunny.** `kix.run` is registered with Cloudflare Registrar, which allows only Cloudflare's nameservers. So for now, `kix.run`, `www.kix.run`, and `media.kix.run` become unproxied Cloudflare records pointing at the pull zones. Then Terraform adds the hostnames to the pull zones (`serve_custom_hostnames`), and Bunny issues their certificates. The middleware script redirects `www.kix.run` to `kix.run`.
+6. **Move the domain.** Transfer `kix.run` to an EU registrar and set the nameservers of the Bunny DNS zone that Terraform has already made. Cloudflare then holds nothing for `kix.run`.
+7. **Retire Cloudflare.** Remove the Cloudflare Pages deploy from `pages.yml`, delete `web/public/_worker.js`, `web/public/_headers`, the Pages project, and the R2 bucket. On li1, remove `p.kix.run` from the website, Caddy's Worker address rule, and `kix.run` from cert-manager's and external-dns' zones.
 
-- Authenticate analytics requests to `p.kix.run` with the `VISITOR_IP_KEY` shared secret.
+## Decisions
+
+6 December 2026:
+
+- Authenticate forwarded analytics requests with the `VISITOR_IP_KEY` shared secret.
 - Keep a 5-minute browser cache TTL on `/install` and `/releases/v*/*`.
 - Serve all `media.kix.run` files from Bunny's Volume network.
 - Host both `kix.run` and `media.kix.run` on Bunny with monthly bandwidth caps and per-IP rate and connection limits on every pull zone. If those caps prove insufficient, the fallback is serving `media.kix.run` from a Lithus dedicated server with unmetered bandwidth (included by Hetzner and OVHcloud), which removes per-GB bandwidth risk.
 
+7 December 2026:
+
+- Move `kix.run` and `media.kix.run` to Bunny, with Terraform in the monorepo making the resources, as a rehearsal for `lithus.eu`. The aim is to leave Cloudflare entirely.
+- Terraform owns the Bunny resources, and CI publishes with `web/bunny/site.py`. Nothing uses `bunny sites` or its state file.
+- Forward analytics to `lithus.eu`'s `/p/` paths and retire `p.kix.run`.
+- Move hosting first, with unproxied Cloudflare records, then transfer the domain and move DNS to Bunny DNS.
+
 ## Open questions
 
-1. **Uploader.** Should we keep `web/bunny/upload.py` (which depends on Bunny's undocumented `_bunny/site.json` state file) or ask Bunny to add a concurrency flag to `bunny sites deploy` so we can drop the script?
-2. **Daily full uploads.** `pages.yml` runs every day to sign a fresh release index and deploys the whole site to publish it. On Bunny, each daily run uploads every file again (under a minute) and stores another full copy of the site until old deploys are pruned. Is that acceptable as-is?
-3. **DNS provider.** Should we move the `kix.run` zone to Bunny DNS, or leave DNS at Cloudflare with unproxied records (which keeps Cloudflare in the request path for DNS lookups)?
-4. **Release archive hosting.** Should `/download/<version>/<file>` continue redirecting to GitHub Releases, or serve release archives from a Bunny storage zone? Kix verifies every archive against the signed `SHA256SUMS`, so either storage host is safe.
-5. **Preview features on Bunny.** Bunny marks both `bunny sites` and before-cache middleware execution as previews, so their behavior or CLI interface could change. Are we comfortable depending on them now?
+1. **Daily full uploads.** `pages.yml` runs every day to sign a fresh release index and deploys the whole site to publish it. On Bunny, each daily run uploads every file again (under a minute) and stores another full copy of the site until old deploys are pruned. Is that acceptable as-is?
+2. **Release archive hosting.** Should `/download/<version>/<file>` continue redirecting to GitHub Releases, or serve release archives from a Bunny storage zone? Kix verifies every archive against the signed `SHA256SUMS`, so either storage host is safe.
+3. **Before-cache middleware.** Bunny marks running a middleware script before the cache as a preview, so its behavior could change. The Markdown rewrite depends on it.

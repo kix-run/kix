@@ -51,6 +51,15 @@ name: Deploy site to Cloudflare Pages
 # The site is deployed to Cloudflare Pages by direct upload. It needs two
 # repository secrets: CLOUDFLARE_API_TOKEN (scoped to "Cloudflare Pages:
 # Edit") and CLOUDFLARE_ACCOUNT_ID.
+#
+# kix.run is moving to bunny.net (discussions/188_kix_run_on_bunny.md). Until
+# its DNS moves, each run also publishes the same build to the Bunny site,
+# with web/bunny/site.py, and checks it there with web/bunny/check-site.py.
+# A run on main publishes to the production site, and a manual run on a
+# branch to the preview site. The monorepo's Terraform (li0's kix-run
+# component) makes both sites and writes what this needs: the variables
+# BUNNY_SITE and BUNNY_PREVIEW, and the secrets BUNNY_API_KEY,
+# BUNNY_STORAGE_PASSWORD and BUNNY_PREVIEW_STORAGE_PASSWORD.
 
 on:
   push:
@@ -335,3 +344,28 @@ jobs:
           # how to check the Worker and the release files before they reach
           # kix.run.
           command: pages deploy _site --project-name=kix-run --branch=${{ steps.site.outputs.pages_branch }}
+
+      - name: Bundle the Bunny middleware script
+        working-directory: kix/web
+        run: npx esbuild bunny/main.mjs --bundle --format=esm --platform=neutral --external:node:process --outfile=bunny/dist/middleware.js
+
+      # Upload the build, deploy the middleware script, switch the site to the
+      # build, and check what it serves. If the check fails, switch back to
+      # the deploy that was live before.
+      - name: Publish to Bunny
+        env:
+          BUNNY_SITE: ${{ steps.site.outputs.prod == 'true' && vars.BUNNY_SITE || vars.BUNNY_PREVIEW }}
+          BUNNY_STORAGE_PASSWORD: ${{ steps.site.outputs.prod == 'true' && secrets.BUNNY_STORAGE_PASSWORD || secrets.BUNNY_PREVIEW_STORAGE_PASSWORD }}
+          BUNNY_API_KEY: ${{ secrets.BUNNY_API_KEY }}
+        run: |
+          site=kix/web/bunny/site.py
+          deploy=$(python3 "$site" upload _site)
+          python3 "$site" deploy-script kix/web/bunny/dist/middleware.js --note "$GITHUB_SHA"
+          previous=$(python3 "$site" publish "$deploy")
+          url=$(jq -r .url <<<"$BUNNY_SITE")
+          if ! python3 kix/web/bunny/check-site.py "$url" --stage _site; then
+            echo "::error::$url does not serve deploy $deploy as staged. Switched back to $previous."
+            python3 "$site" publish "$previous"
+            exit 1
+          fi
+          python3 "$site" prune --keep 10

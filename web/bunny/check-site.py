@@ -4,10 +4,10 @@
 Usage: check-site.py BASE_URL [--reference URL] [--stage DIR] [--connections N]
 
 BASE_URL is the host under test, such as the Bunny site's b-cdn.net address.
-The release files are compared byte for byte with --reference (default
-https://kix.run). With --stage, every file of the staged site directory is
-also fetched from BASE_URL and compared with the local bytes; an index.html
-is fetched at its folder URL. Exits 1 when any check fails.
+With --reference, such as https://kix.run, the release files are compared
+byte for byte with that host's. With --stage, every file of the staged site
+directory is also fetched from BASE_URL and compared with the local bytes;
+an index.html is fetched at its folder URL. Exits 1 when any check fails.
 """
 
 import argparse
@@ -77,7 +77,11 @@ class Checks:
             bad.append(f"location {h.get('location')!r}")
         if starts and not body.lstrip().startswith(starts.encode()):
             bad.append(f"body starts {body[:30]!r}")
-        if same_as_reference and get(self.reference, path, accept)[2] != body:
+        if (
+            same_as_reference
+            and self.reference
+            and get(self.reference, path, accept)[2] != body
+        ):
             bad.append(f"differs from {self.reference}")
         self.failures += bool(bad)
         print(f"{'FAIL' if bad else 'ok':<5} {label:<44} {path}  {'; '.join(bad)}")
@@ -221,13 +225,15 @@ def compare_stage(base, stage, connections):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("base_url")
-    p.add_argument("--reference", default="https://kix.run")
+    p.add_argument("--reference")
     p.add_argument("--stage")
     # Stay under the pull zone's connections-per-IP limit, or the extra
     # connections stall until they time out.
     p.add_argument("--connections", type=int, default=8)
     a = p.parse_args()
-    checks = Checks(a.base_url.rstrip("/"), a.reference.rstrip("/"))
+    checks = Checks(
+        a.base_url.rstrip("/"), a.reference.rstrip("/") if a.reference else None
+    )
     checks.run()
     failures = checks.failures
     if a.stage:

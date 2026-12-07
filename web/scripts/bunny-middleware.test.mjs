@@ -9,10 +9,10 @@ import { onClientRequest, onClientResponse } from '../bunny/middleware.mjs';
 // request hook, then the origin unless the hook answered, then the client
 // response hook. `origin` stands in for the storage zone; by default every
 // path is missing.
-async function serve(path, { method = 'GET', headers = {}, body, clientIp = '203.0.113.7', origin } = {}) {
+async function serve(path, { host = 'kix.run', method = 'GET', headers = {}, body, clientIp = '203.0.113.7', origin } = {}) {
   const seen = [];
   const answer = origin ?? (() => new Response('not found', { status: 404 }));
-  const request = new Request(`https://kix.run${path}`, { method, headers, body });
+  const request = new Request(`https://${host}${path}`, { method, headers, body });
   request.bunny = { clientIp };
   const forwarded = await onClientRequest({ request });
   if (forwarded instanceof Response) {
@@ -136,7 +136,7 @@ test('forwards a page view to the analytics host with the visitor address', asyn
   assert.deepEqual(seen, []);
   assert.equal(sent.length, 1);
   const { request, body } = sent[0];
-  assert.equal(request.url, 'https://p.kix.run/p/event');
+  assert.equal(request.url, 'https://lithus.eu/p/event');
   assert.equal(request.method, 'POST');
   assert.equal(request.headers.get('x-visitor-ip'), '2001:db8::7');
   assert.equal(request.headers.get('user-agent'), 'Visitor/1.0');
@@ -168,14 +168,14 @@ test('forwards the analytics script', async () => {
     () => serve('/p/script.js'),
   );
   assert.equal(response.status, 200);
-  assert.equal(sent[0].request.url, 'https://p.kix.run/p/script.js');
+  assert.equal(sent[0].request.url, 'https://lithus.eu/p/script.js');
   assert.equal(sent[0].request.method, 'GET');
 });
 
 test('leaves other /p/ paths to the origin', async () => {
   const { sent, seen } = await withFetch(
     () => new Response(null, { status: 500 }),
-    () => serve('/p/other.js'),
+    () => serve('/p/other.js', { origin: () => new Response('js', { status: 200 }) }),
   );
   assert.deepEqual(sent, []);
   assert.deepEqual(seen, ['/p/other.js']);
@@ -267,12 +267,29 @@ test('adds the headers Cloudflare Pages adds to every response', async () => {
   }
 });
 
-test('keeps the site 404 page outside the docs', async () => {
+test("serves the site's 404 page outside the docs", async () => {
+  const { response, sent } = await withFetch(
+    () => new Response('<html>site 404</html>', { status: 200, headers: { 'content-type': 'text/html' } }),
+    () => serve('/nope/'),
+  );
+  assert.equal(response.status, 404);
+  assert.equal(await response.text(), '<html>site 404</html>');
+  assert.deepEqual(sent.map((s) => s.request.url), ['https://kix.run/404.html']);
+});
+
+test('answers a missing 404.html with the plain 404, without fetching it again', async () => {
   const { response, sent } = await withFetch(
     () => new Response(null, { status: 500 }),
-    () => serve('/nope/'),
+    () => serve('/docs/404.html'),
   );
   assert.equal(response.status, 404);
   assert.equal(await response.text(), 'not found');
   assert.deepEqual(sent, []);
+});
+
+test('redirects www.kix.run to kix.run, keeping the path and query', async () => {
+  const { response, seen } = await serve('/docs/how-to/?x=1', { host: 'www.kix.run' });
+  assert.equal(response.status, 301);
+  assert.equal(response.headers.get('location'), 'https://kix.run/docs/how-to/?x=1');
+  assert.deepEqual(seen, []);
 });

@@ -3,14 +3,17 @@
 // zone. The pull zone must run the script before its cache, so that
 // onClientRequest sees cache hits too: the Markdown rewrite has to happen
 // before the cache lookup.
-//
-// A prototype: no workflow deploys it yet.
 
 import process from 'node:process';
 
 const DOCS_PREFIX = '/docs/';
 
-const ANALYTICS_ORIGIN = 'https://p.kix.run';
+// lithus.eu's Caddy proxies /p/script.js and /p/event to Plausible, as it
+// does for lithus.eu's own pages.
+const ANALYTICS_ORIGIN = 'https://lithus.eu';
+
+const CANONICAL_HOST = 'kix.run';
+const REDIRECTED_HOSTS = new Set(['www.kix.run']);
 const ANALYTICS_PATHS = new Set(['/p/script.js', '/p/event']);
 
 const DOWNLOAD_ORIGIN = 'https://github.com/kix-run/kix-releases/releases/download/';
@@ -126,13 +129,13 @@ function withVaryAccept(response) {
 }
 
 // Cloudflare Pages serves the nearest 404.html above a missing path, so each
-// docs version shows its own not-found page. Bunny serves the site's root
-// 404.html for every miss, so fetch the version's own page instead.
-async function docsNotFound(request, url, response) {
-  const root = url.pathname.match(DOCS_ROOT)?.[0];
-  if (!root) {
+// docs version shows its own not-found page. Bunny's storage serves a plain
+// page of its own, so fetch the docs version's 404.html, or the site's.
+async function notFound(request, url, response) {
+  if (url.pathname.endsWith('/404.html')) {
     return response;
   }
+  const root = url.pathname.match(DOCS_ROOT)?.[0] || '';
   const host = request.headers.get('host') || url.host;
   const page = await fetch(`https://${host}${root}/404.html`);
   if (!page.ok) {
@@ -145,6 +148,12 @@ async function docsNotFound(request, url, response) {
 export async function onClientRequest({ request }) {
   const url = new URL(request.url);
 
+  if (REDIRECTED_HOSTS.has(url.hostname)) {
+    return new Response(null, {
+      status: 301,
+      headers: { location: `https://${CANONICAL_HOST}${url.pathname}${url.search}` },
+    });
+  }
   if (ANALYTICS_PATHS.has(url.pathname)) {
     return forwardAnalytics(request, url);
   }
@@ -187,7 +196,7 @@ async function respond({ request, response }) {
     if (location) {
       return new Response(null, { status: 301, headers: { location } });
     }
-    return vary(await docsNotFound(request, url, response));
+    return vary(await notFound(request, url, response));
   }
 
   // Storage serves a folder's index.html at the URL without the slash too.
