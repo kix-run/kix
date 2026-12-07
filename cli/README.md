@@ -613,8 +613,19 @@ alone and changes no decision.
   line, refusals exit 1, and the user-facing text never says "change
   record". The preview's stepping plan and the removal of temporary
   versions print only with `-v`.
-- `search.rs`: `git ls-files` and a line search for each `cli` string of
-  the applying records.
+- `search.rs`: `git ls-files` and a line search of the scripts and CI files
+  (`script_by_name`, plus extensionless files with a shell `#!` line) for
+  each `cli` entry of the applying records. `needle(entry, kind, cli)` is
+  the one reader of a `cli` entry: `out.rs` prints "Check scripts and CI
+  for ..." only for entries it accepts. It turns an entry into a `kix`
+  command path and flags, each with its required value (the word after the
+  flag; a capitalised placeholder such as `FILE` means any value). Each
+  flag's other spellings come from the running Kix's clap tree, or the
+  flag matches literally when the tree lacks it. A match needs a `kix`
+  word, then the path words in order and every flag, before the next
+  `kix`, `&&`, `||`, `|`, or `;` (shell continuations joined). An entry
+  with no flag is a needle only for an `error` or `silent` record. An entry
+  that starts with neither `kix` nor `-` matches as a whole word.
 - `state.rs`: `kix-upgrade.json` (`kix.run/upgrade/v1`). The run writes it
   before the first pin (`fix-needed`, the step `started`) and after each
   step, so a project left part of the way always has one. A state that is

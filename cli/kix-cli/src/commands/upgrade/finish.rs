@@ -243,15 +243,17 @@ fn silent(applying: &[Applying]) -> impl Iterator<Item = &Applying> {
         .filter(|a| a.record.kind == Kind::Silent && a.touches_project)
 }
 
-/// Search the project's tracked files in `dir` for the commands and flags
-/// the `applying` records change, and print what matched.
+/// Search the project's scripts and CI files in `dir` for uses of the commands and
+/// flags the `applying` records change, and print what matched.
 fn cli_hits(dir: &Path, applying: &[Applying]) -> Vec<state::CliHit> {
-    let needles: Vec<String> = applying
+    let cli = crate::cli::command();
+    let mut needles: Vec<search::Needle> = applying
         .iter()
-        .flat_map(|a| a.record.cli.iter().cloned())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
+        .flat_map(|a| a.record.cli.iter().map(|c| (c, a.record.kind)))
+        .filter_map(|(entry, kind)| search::needle(entry, kind, &cli))
         .collect();
+    needles.sort_by(|a, b| a.entry.cmp(&b.entry));
+    needles.dedup();
     if needles.is_empty() {
         return Vec::new();
     }
