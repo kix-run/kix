@@ -383,23 +383,28 @@ pub fn compare(reviewed: &Plan, fresh: &Plan) -> Comparison {
     match &reviewed.drift {
         Checked::Checked { items } => {
             // A reverted field the reviewed plan showed, with the field
-            // managers that changed it and the live value it showed. A plan
-            // saved before drift entries carried values compares fields and
-            // managers only.
+            // managers that changed it and the live value it showed, or the
+            // hash of a live value too large to show. A plan saved before
+            // drift entries carried values compares fields and managers
+            // only.
             let sorted = |managers: &[String]| -> Vec<String> {
                 let mut m = managers.to_vec();
                 m.sort();
                 m.dedup();
                 m
             };
-            type Shown<'a> = (Vec<String>, Option<&'a Value>);
+            type Shown<'a> = (Vec<String>, Option<&'a Value>, Option<&'a str>);
             let known: BTreeMap<(&str, &str), Shown> = items
                 .iter()
                 .filter(|d| d.reverted)
                 .map(|d| {
                     (
                         (d.resource.as_str(), d.path.as_str()),
-                        (sorted(&d.managers), d.live.as_ref()),
+                        (
+                            sorted(&d.managers),
+                            d.live.as_ref(),
+                            d.live_sha256.as_deref(),
+                        ),
                     )
                 })
                 .collect();
@@ -416,7 +421,7 @@ pub fn compare(reviewed: &Plan, fresh: &Plan) -> Comparison {
                     };
                     match known.get(&(d.resource.as_str(), d.path.as_str())) {
                         None => Some(format!("{} {}{by}", d.resource, d.path)),
-                        Some((managers, _)) if *managers != sorted(&d.managers) => {
+                        Some((managers, _, _)) if *managers != sorted(&d.managers) => {
                             let had = if managers.is_empty() {
                                 "no other field manager".to_string()
                             } else {
@@ -427,14 +432,23 @@ pub fn compare(reviewed: &Plan, fresh: &Plan) -> Comparison {
                                 d.resource, d.path
                             ))
                         }
-                        Some((_, Some(shown))) if d.live.as_ref() != Some(*shown) => Some(format!(
-                            "{} {}{by}: live value is now {} (saved plan had {shown})",
-                            d.resource,
-                            d.path,
-                            d.live
-                                .as_ref()
-                                .map_or("absent".to_string(), Value::to_string),
-                        )),
+                        Some((_, Some(shown), _)) if d.live.as_ref() != Some(*shown) => {
+                            Some(format!(
+                                "{} {}{by}: live value is now {} (saved plan had {shown})",
+                                d.resource,
+                                d.path,
+                                d.live
+                                    .as_ref()
+                                    .map_or("absent".to_string(), Value::to_string),
+                            ))
+                        }
+                        Some((_, _, Some(hash))) if d.live_sha256.as_deref() != Some(*hash) => {
+                            Some(format!(
+                                "{} {}{by}: live value changed since the plan was saved \
+                                 (saved plan had SHA-256 {hash})",
+                                d.resource, d.path,
+                            ))
+                        }
                         Some(_) => None,
                     }
                 })
@@ -777,6 +791,8 @@ mod tests {
             path: path.into(),
             deployed: Some(serde_json::json!(2)),
             live: Some(serde_json::json!(live)),
+            deployed_sha256: None,
+            live_sha256: None,
             managers: vec!["kubectl-scale".into()],
             reverted: true,
         };
@@ -819,6 +835,24 @@ mod tests {
             ..drift("$.spec.replicas", "5")
         }]);
         assert!(compare(&older, &redrifted).matches);
+        // A live value too large to show compares by its hash, so a change
+        // that keeps the size is still found.
+        let large = |sha256: &str| DriftChange {
+            live: Some(serde_json::json!("(20000 bytes, not shown)")),
+            live_sha256: Some(sha256.into()),
+            ..drift("$.spec.replicas", "5")
+        };
+        let mut saved = plan();
+        saved.drift = Checked::found(vec![large("aa")]);
+        let mut resized = plan();
+        resized.drift = Checked::found(vec![large("bb")]);
+        assert!(compare(&saved, &saved).matches);
+        assert_eq!(
+            compare(&saved, &resized).mismatches[0].items,
+            [
+                "Deployment/a@app $.spec.replicas: changed by kubectl-scale: live value changed since the plan was saved (saved plan had SHA-256 aa)"
+            ]
+        );
         assert_eq!(
             rules(&compare(&plan(), &drifted)),
             vec![Rule::NewRevertedDrift]

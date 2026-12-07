@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::origin::ChangeLabel;
+use super::redact::SplitBudget;
 use super::{ManifestIndex, PackageChangeDiff, PackageDiff, PackageInfo, Side};
 
 /// Version of the document's shape: the date, `YYYY-MM-DD`, of its last
@@ -182,6 +183,13 @@ pub struct EarlierDeployChange {
     /// The live value, which the build of `record` has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live: Option<Value>,
+    /// The SHA-256 of the deployed value when `deployed` is a size note, as
+    /// [`FieldChange::old_sha256`] is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deployed_sha256: Option<String>,
+    /// The SHA-256 of the live value when `live` is a size note.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_sha256: Option<String>,
     /// The deploy record whose deploy wrote it.
     pub record: String,
     /// `true` when that record is `Partial`, because `kix deploy --only`
@@ -540,6 +548,8 @@ pub struct ManifestSides {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ModifiedResource {
     pub resource: String,
+    /// How many fields differ. A large value listed as several `changes`
+    /// counts once.
     pub diff_count: usize,
     /// Each field change, at `--detail fields` and `--detail manifests`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -548,8 +558,11 @@ pub struct ModifiedResource {
 
 /// One field change, old to new. A secret value reads
 /// [`super::SECRET_NOT_SHOWN`], or [`super::SECRET_CHANGED_NOT_SHOWN`] on the
-/// new side when the old side differs; a value over
-/// [`super::MAX_SHOWN_VALUE_BYTES`] reads `"(N bytes, not shown)"`.
+/// new side when the old side differs. An object, or a list added or
+/// removed whole, over [`super::MAX_SHOWN_VALUE_BYTES`] is listed as one
+/// change per member that differs, so the path of a change can be below the path the diff found.
+/// A value still over the limit reads `"(N bytes, not shown)"`, with its
+/// hash in `old_sha256` or `new_sha256`.
 /// An object whose old content Kix did not record has one change, at `$`,
 /// whose old side reads [`super::OLD_NOT_RECORDED`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -562,6 +575,15 @@ pub struct FieldChange {
     /// Absent when the new side has no value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new: Option<Value>,
+    /// The SHA-256 of the old value when `old` is a size note, in lowercase
+    /// hex, of the value in the JSON Canonicalization Scheme (RFC 8785).
+    /// Absent when the value is shown, and for a Secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_sha256: Option<String>,
+    /// The SHA-256 of the new value when `new` is a size note, as
+    /// `old_sha256` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_sha256: Option<String>,
     /// What made the change. Absent when the deployed build was not
     /// available to compare with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -896,6 +918,13 @@ pub struct DriftChange {
     pub deployed: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live: Option<Value>,
+    /// The SHA-256 of the deployed value when `deployed` is a size note, as
+    /// [`FieldChange::old_sha256`] is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deployed_sha256: Option<String>,
+    /// The SHA-256 of the live value when `live` is a size note.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_sha256: Option<String>,
     /// Field managers other than Kix that own the field live. Empty when
     /// Kubernetes recorded no other owner.
     pub managers: Vec<String>,
@@ -1328,7 +1357,8 @@ impl Packages {
             Detail::Plain | Detail::Fields => None,
         };
         let fields = !matches!(detail, Detail::Plain);
-        let changed = |c| ChangedPackage::of(c, fields, labels, manifests);
+        let shown = fields.then(|| FieldChange::all_of(diff));
+        let changed = |c| ChangedPackage::of(c, shown.as_ref(), labels, manifests);
         Packages {
             added: diff
                 .added
@@ -1427,7 +1457,7 @@ impl PackageEntry {
 impl ChangedPackage {
     fn of(
         c: &PackageChangeDiff,
-        fields: bool,
+        shown: Option<&ShownFieldChanges>,
         labels: Option<&HashMap<ResourceId, Vec<Vec<ChangeLabel>>>>,
         manifests: Option<&ManifestIndex>,
     ) -> Self {
@@ -1447,19 +1477,20 @@ impl ChangedPackage {
                     ModifiedResource {
                         resource: id.display_id(),
                         diff_count: diffs.len(),
-                        changes: fields.then(|| {
-                            diffs
-                                .iter()
-                                .enumerate()
-                                .map(|(i, d)| {
-                                    let mut change = FieldChange::of(
-                                        id.group_kind() == crate::manifest::kinds::SECRET,
-                                        d,
-                                    );
-                                    change.labels = resource_labels.map(|l| {
+                        changes: shown.map(|shown| {
+                            (0..diffs.len())
+                                .flat_map(|i| {
+                                    let labels = resource_labels.map(|l| {
                                         l.and_then(|l| l.get(i)).cloned().unwrap_or_default()
                                     });
-                                    change
+                                    let key = (c.key.clone(), id.display_id(), i);
+                                    let parts = shown.get(&key).cloned().expect(
+                                        "FieldChange::all_of shows every difference of the diff",
+                                    );
+                                    parts.into_iter().map(move |mut c| {
+                                        c.labels = labels.clone();
+                                        c
+                                    })
                                 })
                                 .collect()
                         }),
@@ -1484,29 +1515,62 @@ impl ChangedPackage {
     }
 }
 
+/// The field changes of each difference of a plan, by package key,
+/// resource, and the difference's index among the resource's differences.
+type ShownFieldChanges = BTreeMap<(String, String, usize), Vec<FieldChange>>;
+
 impl FieldChange {
-    /// Convert `d` into a [`FieldChange`] with secret values redacted.
-    /// `is_secret` indicates whether the resource is a Secret
-    /// (`types::is_secret`). Values outside Secret fields and `checksum/*`
-    /// annotations are shown as stored in the build and cluster.
-    pub(crate) fn of(is_secret: bool, d: &Difference) -> Self {
-        let change = match d.kind {
-            DiffKind::MissingInB => ChangeKind::Removed,
-            DiffKind::ExtraInB => ChangeKind::Added,
-            DiffKind::ValueMismatch | DiffKind::TypeMismatch => ChangeKind::Changed,
-        };
-        let max = super::MAX_SHOWN_VALUE_BYTES;
-        let old = d.a_value.as_ref();
-        FieldChange {
-            path: d.path.clone(),
-            change,
-            old: old.map(|v| super::shown_value(is_secret, &d.path, v, None, max)),
-            new: d
-                .b_value
-                .as_ref()
-                .map(|v| super::shown_value(is_secret, &d.path, v, old, max)),
-            labels: None,
-        }
+    /// Return the field changes of every difference in `diff`. The
+    /// differences share one [`SplitBudget`], spent in the order of the
+    /// map's keys, so the same diff always splits the same differences.
+    fn all_of(diff: &PackageDiff) -> ShownFieldChanges {
+        let differences: BTreeMap<(String, String, usize), (bool, &Difference)> = diff
+            .changed_with_cluster_level()
+            .flat_map(|c| {
+                c.resource_diffs.iter().flat_map(move |(id, diffs)| {
+                    let secret = id.group_kind() == crate::manifest::kinds::SECRET;
+                    diffs
+                        .iter()
+                        .enumerate()
+                        .map(move |(i, d)| ((c.key.clone(), id.display_id(), i), (secret, d)))
+                })
+            })
+            .collect();
+        let mut budget = SplitBudget::new();
+        differences
+            .into_iter()
+            .map(|(key, (secret, d))| (key, Self::of(secret, d, &mut budget)))
+            .collect()
+    }
+
+    /// Return the field changes a JSON plan lists for `d`, with secret
+    /// values redacted and large values split or capped
+    /// ([`super::redact::shown_changes`]). `is_secret` indicates whether
+    /// the resource is a Secret (`types::is_secret`). Values outside Secret
+    /// fields and `checksum/*` annotations are shown as stored in the build
+    /// and cluster.
+    pub(crate) fn of(is_secret: bool, d: &Difference, budget: &mut SplitBudget) -> Vec<Self> {
+        super::redact::shown_changes(is_secret, d, budget)
+            .into_iter()
+            .map(|c| {
+                let change = match c.kind {
+                    DiffKind::MissingInB => ChangeKind::Removed,
+                    DiffKind::ExtraInB => ChangeKind::Added,
+                    DiffKind::ValueMismatch | DiffKind::TypeMismatch => ChangeKind::Changed,
+                };
+                let (old, old_sha256) = c.old.map(|s| (s.value, s.sha256)).unzip();
+                let (new, new_sha256) = c.new.map(|s| (s.value, s.sha256)).unzip();
+                FieldChange {
+                    path: c.path,
+                    change,
+                    old,
+                    new,
+                    old_sha256: old_sha256.flatten(),
+                    new_sha256: new_sha256.flatten(),
+                    labels: None,
+                }
+            })
+            .collect()
     }
 }
 
