@@ -1,0 +1,5 @@
++++
+kind = "changed"
+cli = ["kix plan", "kix diff"]
++++
+The JSON plan and plan files now show large field changes instead of hiding them. A field change over 16 KiB, such as a new section of a CustomResourceDefinition's schema, used to read only `(N bytes, not shown)`, so a reviewer could not see what changed. Kix now lists it as one change for each smaller field or list item inside it that differs, each shown in full. A value that still cannot be shown, such as a string over 16 KiB, reads `(N bytes, not shown)` with its SHA-256 in the new `old_sha256` or `new_sha256` field (`deployed_sha256` and `live_sha256` on drift entries), hashed in the JSON Canonicalization Scheme (RFC 8785) as the plan would show it, so you can check it. One plan splits at most about 4 MiB of changes, which keeps plan files under their size limits, and a change past that reads as a size note with its hash. Secret values never get a hash. `kix deploy --plan` now compares a large live drift value by its hash, so it finds a change that keeps the same size. `kix plan` text output now prints large field changes from the dry run in full, as `kix diff` already did.

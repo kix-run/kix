@@ -196,7 +196,7 @@ describes the top-level keys, the checked-section shape, and the
 | `packages.added`, `packages.removed` | Arrays of `{ key, version, resources, kept_resources, manifests }`. `resources` counts every resource in the package; `kept_resources` lists the resources that stay on the cluster: Namespaces, CustomResourceDefinitions, and objects another Kix cluster's current build contains (always empty on `added`). `manifests` is present at `--detail manifests`: the new manifest of each resource of an added package, or the old manifest of each resource a removed package deletes |
 | `packages.changed` | Array of package changes: `key`, `old_version`, `new_version`, `added_resources`, `removed_resources`, `kept_resources`, `modified_resources`, `dep_affected_resources` (always empty in `kix plan` and `kix plan --read-only`), and at `--detail manifests` `manifests`. A resource that left the build and stays on the cluster is listed in `kept_resources`, not `removed_resources` |
 | `packages.changed[].manifests` | Object keyed by resource, each `{ old, new }`, for every modified, added, and removed resource. A side is absent when the resource does not exist there |
-| `packages.changed[].modified_resources` | Array of `{ resource, diff_count, changes }`. `changes` is present at `--detail fields` and `--detail manifests`. Each entry of `changes` is `{ path, change, old, new, labels }`; `change` is `added`, `removed`, or `changed`, `old` or `new` is absent when that side has no value, and `labels` is absent when the deployed build is not on this machine |
+| `packages.changed[].modified_resources` | Array of `{ resource, diff_count, changes }`. `changes` is present at `--detail fields` and `--detail manifests`. Each entry of `changes` is `{ path, change, old, new, old_sha256, new_sha256, labels }`; `change` is `added`, `removed`, or `changed`, `old` or `new` is absent when that side has no value, `old_sha256` and `new_sha256` are present only when that side is too large to show (see below), and `labels` is absent when the deployed build is not on this machine. `diff_count` counts each differing field once, so it can be smaller than the number of `changes` when a large value is listed as its parts |
 | `packages.cluster_level` | The same shape as one changed package, with key `_cluster`, or `null` |
 | `packages.activation` | `{ old, new }` record names, or `null` when unchanged |
 | `packages.unchanged` | Number of unchanged packages |
@@ -206,9 +206,40 @@ Stateful migrations are under the top-level `migrations` section, each
 
 A Secret value reads `(secret, not shown)`, or `(secret, changed, not shown)`
 on the new side when the value changes. Secret hashes and `checksum/*`
-annotations read `(hash, not shown)` or `(hash, changed, not shown)`. A
-field value larger than 16 KiB, or a manifest larger than 3 MiB (the apiserver's limit on a request), reads
-`(N bytes, not shown)`.
+annotations read `(hash, not shown)` or `(hash, changed, not shown)`.
+
+A field change whose value is larger than 16 KiB, such as a new section of a
+CustomResourceDefinition's schema, is listed as one change for each field or
+list item inside it that differs. This applies to an object or list that was
+added or removed, and to an object that changed. Kix splits each part again
+until every part is 16 KiB or less. A list item is named by its key, as in
+`$.spec.versions[v1beta1]`, or by its position, as in `$.args[0]`. A list whose
+items only changed order is not split, because its changed items are already
+listed on their own.
+
+A value that cannot be split, such as a string larger than 16 KiB, reads
+`(N bytes, not shown)`, and `old_sha256` or `new_sha256` beside it holds the
+SHA-256 of the value in lowercase hex. Kix hashes the value as the plan would
+show it without the size limit: after Secret values and `checksum/*`
+annotations inside it are replaced by the markers above. For `kix diff`, the
+value comes from the compared builds or the live object. For `kix plan`, the
+old side is the live object and the new side is the dry-run result, not the
+build. Before hashing, Kix writes the value in the JSON Canonicalization
+Scheme ([RFC 8785](https://www.rfc-editor.org/rfc/rfc8785)): UTF-8, no
+whitespace, object keys sorted by their UTF-16 code units, strings with only
+the escapes `JSON.stringify` writes, and numbers as ECMAScript prints them, so
+any RFC 8785 library reproduces the hash. A Secret's values never get a hash,
+because a hash of a short secret can be reversed by guessing. Drift entries
+carry the same hashes as `deployed_sha256` and `live_sha256`.
+
+Split changes add to the plan, so one plan splits at most about 4 MiB and
+250,000 JSON values of them, which keeps a plan file under its header limits.
+Kix spends that allowance in order of package key, resource, and field, so the
+same plan always splits the same changes. A change past the allowance stays
+whole and reads `(N bytes, not shown)` with its hash. A manifest larger than
+3 MiB (the apiserver's limit on a request) reads `(N bytes, not shown)`.
+
+The text output prints large field changes in full.
 
 Resource identifiers have the form `Kind.group/name@namespace`, such as `Deployment.apps/web@shop`. Core `v1` kinds omit `.group` (`Service/web@shop`), and cluster-scoped objects omit `@namespace` (`Namespace/shop`). Package keys have
 the form `namespace/name`.

@@ -795,6 +795,58 @@ mod tests {
         assert_eq!(file.header().files.len(), files.len() + 1);
     }
 
+    /// Several large added values share one budget for splitting, so the
+    /// plan file stays under its header limits. The first value in
+    /// resource order is listed as its fields, and the rest read as a size
+    /// note with a hash. Split whole, they would pass the 8 MiB header limit.
+    #[test]
+    fn several_large_splits_fit_the_header_and_read_back() {
+        let (mut old, mut new) = sides();
+        let schema: serde_json::Map<String, Value> = (0..20_000)
+            .map(|i| (format!("f{i:05}"), json!("x".repeat(100))))
+            .collect();
+        let schema = Value::Object(schema);
+        for n in 0..5 {
+            let config = |hash: &str, spec: Value| {
+                stamped(
+                    "ConfigMap",
+                    "app",
+                    &format!("big{n}"),
+                    ("app", "web"),
+                    hash,
+                    spec,
+                )
+            };
+            old.push(config(&h(&format!("big{n}a")), json!({"k": "v"})));
+            new.push(config(
+                &h(&format!("big{n}b")),
+                json!({"k": "v", "schema": schema}),
+            ));
+        }
+        let bytes = written(&old, &new);
+        let file = PlanFile::open(Cursor::new(bytes.as_slice())).unwrap();
+        let changes = |id: &str| -> Vec<FieldChange> {
+            file.header().plan.packages.changed[0]
+                .modified_resources
+                .iter()
+                .find(|m| m.resource == id)
+                .and_then(|m| m.changes.clone())
+                .unwrap_or_else(|| panic!("{id} modified"))
+        };
+        let first = changes("ConfigMap/big0@app");
+        assert_eq!(first.len(), 20_000);
+        assert!(first.iter().all(|c| c.new == Some(json!("x".repeat(100)))));
+        for n in 1..5 {
+            let rest = changes(&format!("ConfigMap/big{n}@app"));
+            assert_eq!(rest.len(), 1);
+            assert_eq!(rest[0].path, "$.spec.schema");
+            assert_eq!(
+                rest[0].new_sha256,
+                Some(crate::plan::redact::value_sha256(&schema))
+            );
+        }
+    }
+
     /// A manifest larger than the 1 MiB frame fill, as a large CRD is, is
     /// kept whole in a frame of its own. One over the apiserver's 3 MiB
     /// request limit, which no cluster can store, is replaced by a size
