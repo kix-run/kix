@@ -86,7 +86,7 @@
 }:
 let
   # ClickHouse versions have four parts, and the image tag is the version.
-  release = "26.8.54.12";
+  release = "26.8.58.3";
 
   name = scope.instanceName;
   passwordKey = "password";
@@ -132,7 +132,7 @@ in
     image = kix.options.image {
       repository = "docker.io/clickhouse/clickhouse-server";
       tag = release;
-      digest = "sha256:43b2eec275f1a83b035d6580b1d8174ab92ee12bb4169af465987adda2775dd7";
+      digest = "sha256:7688192a3311f664cc0ca0629a1f8e6b89ccfd37c13622e4e7cbd9a779155f82";
     };
 
     clusterName = lib.mkOption {
