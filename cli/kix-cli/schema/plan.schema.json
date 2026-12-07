@@ -797,6 +797,37 @@
       ],
       "type": "object"
     },
+    "KixRaise": {
+      "description": "A deploy that raises the minor version of Kix recorded on the cluster.",
+      "properties": {
+        "last": {
+          "description": "The Kix that wrote to the cluster last, such as `0.11.2`.",
+          "type": "string"
+        },
+        "last_deployed_at": {
+          "default": null,
+          "description": "When the cluster's current deploy record was deployed (RFC 3339),\nwhen `last` wrote it. `null` when not known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "oldest_allowed": {
+          "description": "The oldest minor of Kix that may write to the cluster after the\ndeploy, such as `0.12`.",
+          "type": "string"
+        },
+        "running": {
+          "description": "The Kix that made the plan, such as `0.12.0`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "last",
+        "running",
+        "oldest_allowed"
+      ],
+      "type": "object"
+    },
     "LeftAlone": {
       "description": "The changes of the build that a deploy with `--only` does not make.",
       "properties": {
@@ -2212,6 +2243,17 @@
     "prune": {
       "$ref": "#/$defs/Checked5",
       "description": "Resources that leave the build, and what the deploy does with each."
+    },
+    "raises_kix": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/KixRaise"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Set when a deploy of this plan by the Kix that made it raises the\nminor version of Kix recorded on the cluster. After that deploy, Kix\nolder than that minor can no longer deploy, roll back, or\ngarbage-collect the cluster. Left out when the deploy raises\nnothing, when the cluster names no Kix, and from `kix diff`."
     },
     "readiness": {
       "$ref": "#/$defs/Checked6",

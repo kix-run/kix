@@ -152,6 +152,40 @@ pub struct Plan {
     /// Left out when there are none.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub metadata_rewrites: usize,
+    /// Set when a deploy of this plan by the Kix that made it raises the
+    /// minor version of Kix recorded on the cluster. After that deploy, Kix
+    /// older than that minor can no longer deploy, roll back, or
+    /// garbage-collect the cluster. Left out when the deploy raises
+    /// nothing, when the cluster names no Kix, and from `kix diff`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raises_kix: Option<KixRaise>,
+}
+
+/// A deploy that raises the minor version of Kix recorded on the cluster.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct KixRaise {
+    /// The Kix that wrote to the cluster last, such as `0.11.2`.
+    pub last: String,
+    /// When the cluster's current deploy record was deployed (RFC 3339),
+    /// when `last` wrote it. `null` when not known.
+    #[serde(default)]
+    pub last_deployed_at: Option<String>,
+    /// The Kix that made the plan, such as `0.12.0`.
+    pub running: String,
+    /// The oldest minor of Kix that may write to the cluster after the
+    /// deploy, such as `0.12`.
+    pub oldest_allowed: String,
+}
+
+impl From<&crate::cluster::stops::Raise> for KixRaise {
+    fn from(r: &crate::cluster::stops::Raise) -> Self {
+        KixRaise {
+            last: r.last.release(),
+            last_deployed_at: r.at.clone(),
+            running: r.running.release(),
+            oldest_allowed: r.running.minor_text(),
+        }
+    }
 }
 
 /// The deploy lock of a Kix cluster, as a plan read it.
@@ -1276,6 +1310,7 @@ impl Plan {
             earlier_deploys: Vec::new(),
             head: None,
             metadata_rewrites: 0,
+            raises_kix: None,
         }
     }
 

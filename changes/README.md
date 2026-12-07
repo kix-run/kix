@@ -41,7 +41,7 @@ Each `kind` maps to a heading in `CHANGELOG.md`, in the order below:
 
 ## Common header fields
 
-Every record requires `kind` (and `kind = "error"` also requires [`id`](#error-ids)). All other fields are optional, and unknown fields fail validation. For `id`, `state`, `required-stop`, `touches-data`, `cve`, `workaround`, `remove-in`, and `removed`, see [Rare cases](#rare-cases).
+Every record requires `kind` (and `kind = "error"` also requires [`id`](#error-ids)). All other fields are optional, and unknown fields fail validation. For `id`, `state`, `required-stop`, `older-cannot-read`, `touches-data`, `cve`, `workaround`, `remove-in`, and `removed`, see [Rare cases](#rare-cases).
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -104,6 +104,7 @@ An experimental `error` or `silent` record is listed in `CHANGELOG.md` under `Br
 | --- | --- | --- | --- |
 | `state` | bool | any `kind` | The change touches cluster state: Activation records, `kix.run/*` annotations, PackageInstance, or Kix's CRDs. |
 | `required-stop` | bool | `state = true` | Clusters must deploy this release before upgrading further. This should be rare. |
+| `older-cannot-read` | bool | `state = true` | After a deploy with this release, older Kix versions cannot read the cluster state and fail with an error (including `kix plan`). Set this when the change writes a format older Kix versions refuse, such as a new revision `spec.format` (a test fails if a new revision format has no matching record). Leave it out when older Kix versions can read or skip the new state. `kix upgrade` lists these records first, and `CHANGELOG.md` lists them under `### Before you upgrade` ahead of every other heading instead of under their `kind` heading (`kind` still decides the version bump, and `error` or `silent` bullets start with `Breaking:`). |
 | `touches-data` | bool | `kind = "silent"` | The change moves or reinterprets stored data. |
 
 ### Security records

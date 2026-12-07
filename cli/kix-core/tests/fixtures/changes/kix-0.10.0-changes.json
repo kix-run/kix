@@ -27,6 +27,7 @@
       "state": true,
       "touchesData": false,
       "requiredStop": true,
+      "olderCannotRead": true,
       "id": null,
       "cve": [],
       "workaround": null,

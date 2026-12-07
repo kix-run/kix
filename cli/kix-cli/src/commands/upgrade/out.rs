@@ -123,6 +123,16 @@ pub fn note(a: &Applying, indent: usize, preview: bool) -> Vec<String> {
             a.release.release()
         ));
     }
+    if r.older_cannot_read {
+        lines.extend(wrap(
+            &more,
+            indent + 2,
+            &format!(
+                "After Kix {release} or newer deploys a cluster, Kix versions older than {release} cannot read that cluster (even `kix plan` fails). Upgrade Kix in CI, the Kix operator, and anywhere else that connects to it.",
+                release = a.release.release()
+            ),
+        ));
+    }
     lines
 }
 
@@ -137,9 +147,11 @@ fn gutter(indent: usize, marked: bool) -> String {
 }
 
 /// Return whether Kix lists `a` one by one: a breaking, security, or
-/// upgrade note, or a release every cluster must deploy.
+/// upgrade note, a release every cluster must deploy, or cluster state that
+/// older Kix cannot read.
 fn is_listed(a: &Applying) -> bool {
     a.record.required_stop
+        || a.record.older_cannot_read
         || matches!(
             a.record.kind,
             Kind::Error | Kind::Silent | Kind::Note | Kind::Security
@@ -152,8 +164,12 @@ pub fn listed(applying: &[Applying]) -> Vec<&Applying> {
 }
 
 /// The groups listed notes are shown under, in the order they are printed.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Group {
+    /// Cluster state that older Kix cannot read. It decides the order in
+    /// which a person upgrades every Kix that uses the clusters, so it comes
+    /// first, whatever the record's kind.
+    OlderCannotRead,
     Config,
     Command,
     Behavior,
@@ -165,6 +181,9 @@ enum Group {
 /// [cannot fail a build](plan::can_fail_build) is shown as a command
 /// change. A required stop of a minor kind is shown with the upgrade notes.
 fn group(a: &Applying) -> Group {
+    if a.record.older_cannot_read {
+        return Group::OlderCannotRead;
+    }
     match a.record.kind {
         Kind::Error if plan::can_fail_build(&a.record) => Group::Config,
         Kind::Error => Group::Command,
@@ -187,6 +206,11 @@ pub fn legend(applying: &[Applying]) -> Option<String> {
 /// count of the minor changes Kix does not list.
 pub fn notes(applying: &[Applying], preview: bool, from: &Version, to: &Version) -> Vec<String> {
     let groups = [
+        (
+            Group::OlderCannotRead,
+            "Cluster state unreadable by older Kix (upgrade CI and the Kix operator):",
+            "Cluster state unreadable by older Kix:",
+        ),
         (
             Group::Config,
             "Config changes (the build fails if your clusters are affected):",
@@ -527,6 +551,56 @@ pub fn data_item(a: &Applying) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Cluster state that older Kix cannot read is listed first, before
+    /// config changes, whatever the record's kind.
+    #[test]
+    fn state_older_kix_cannot_read_comes_first() {
+        use super::super::plan::tests::record;
+        let applying = |name: &str, text: &str| Applying {
+            release: "0.12.0".parse().unwrap(),
+            record: record(name, text),
+            packages_in_use: Vec::new(),
+            touches_project: true,
+        };
+        let all = [
+            applying(
+                "rename",
+                "+++\nkind = \"error\"\nid = \"K0001\"\n+++\nRenamed.\n",
+            ),
+            applying(
+                "revisions",
+                "+++\nkind = \"note\"\nstate = true\nolder-cannot-read = true\n+++\nNew format.\n",
+            ),
+            applying("feature", "+++\nkind = \"added\"\n+++\nNew.\n"),
+        ];
+        let (from, to) = ("0.11.0".parse().unwrap(), "0.12.0".parse().unwrap());
+        assert_eq!(
+            notes(&all, false, &from, &to),
+            [
+                "  Cluster state unreadable by older Kix:",
+                "    [revisions] (0.12.0): New format.",
+                "      After Kix 0.12.0 or newer deploys a cluster, Kix versions older than",
+                "      0.12.0 cannot read that cluster (even `kix plan` fails). Upgrade Kix",
+                "      in CI, the Kix operator, and anywhere else that connects to it.",
+                "  Config changes required:",
+                "    [K0001] (0.12.0): Renamed.",
+                "",
+                "  1 minor feature or bugfix change between 0.11.0 and 0.12.0 is not shown (see CHANGELOG.md).",
+            ]
+        );
+        // A record of a minor kind with the flag is listed too.
+        let added = applying(
+            "kept",
+            "+++\nkind = \"added\"\nstate = true\nolder-cannot-read = true\n+++\nKept.\n",
+        );
+        assert_eq!(listed(std::slice::from_ref(&added)).len(), 1);
+        let preview = notes(std::slice::from_ref(&added), true, &from, &to);
+        assert!(
+            preview[0].starts_with("  Cluster state unreadable by older Kix"),
+            "{preview:?}"
+        );
+    }
 
     /// A record that names many packages lists the ones in use and counts
     /// the rest. A short list is printed whole.

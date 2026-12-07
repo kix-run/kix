@@ -469,7 +469,8 @@ writes a release's records as `kix-<version>-changes.json`, which the
 release publishes. `kix-core/src/changes/` holds the serde types `kix
 upgrade` reads that file with (`Document`, `Record`, `Kind`, and the schema
 check). `kind`, `touchesData`, and `requiredStop` have no default, so a key
-the script renames fails to read. `kix-core/tests/changes_json.rs` reads a
+the script renames fails to read. `olderCannotRead` defaults to false,
+because releases before it existed leave it out. `kix-core/tests/changes_json.rs` reads a
 fixture the script wrote, so the two stay in step.
 
 A refusal for a removed or renamed option starts with the record's id in
@@ -601,10 +602,12 @@ alone and changes no decision.
   `Upgrading Kix <from> -> <to>` line, one line per phase (`Building 6
   clusters with current Kix 0.10.0 (prod, ...)... ok`, `Installing Kix
   0.12.1... ok`, `Pinned project to Kix 0.12.1 (updated flake.nix, flake.lock)`), the
-  release notes grouped as `Config changes required`, `Command changes`
-  (error records that change only `kix` commands or flags, which
-  `plan::can_fail_build` says cannot fail a build), `Behavior & data
-  changes`, `Security fixes`, and `Notes`, the `Manifest changes` lines
+  release notes grouped as `Cluster state unreadable by older Kix`
+  (records with `olderCannotRead`, whatever their kind),
+  `Config changes required`, `Command changes` (error records that change
+  only `kix` commands or flags, which `plan::can_fail_build` says cannot fail
+  a build), `Behavior & data changes`, `Security fixes`, and `Notes`, the
+  `Manifest changes` lines
   (`+`, `~`, `-`, `[review: <Kind>]`), and the
   numbered "review before deploying" list. `excerpt` keeps a failed
   build's output from its last `error:` line (miette's `│` gutter removed),
@@ -710,7 +713,7 @@ new Build (Build::of_flake, or --bundle → Build::carried; checked for a retire
     → Planner::plan: keep_shared, DeployPlan::from_graph_and_changes (no wave layer), the package diff
       → plan::objects::of: refuse unless every write and delete is one the package-grouped plan shows (see "Writes the plan shows")
   → when connected and there is something to write: the engine over the plan as a dry run (`kix plan`)
-  → show package-grouped plan, refused writes, drift → stop if a write would be refused (`--on-error stop`) → confirm
+  → show package-grouped plan, refused writes, drift, and whether this deploy raises the Kix minor recorded on the cluster (`stops::raises`, the other side of the `stops::check` refusal; plan field `raises_kix`, set only when `CheckedPlan::writes` says the run writes to the deploy lock) → stop if a write would be refused (`--on-error stop`) → `deploy::decide` (`CheckedPlan::start`, which writes nothing): `Start::Nothing` exits before asking → confirm → `Start::Supersede` takes the lock and marks the folded-in failed records Superseded (`deploy::supersede`, `CheckedPlan::supersede_failed`), applying nothing
   → `--offline` only: connect, `TargetChecks::run`, then `Planner::recheck` plans again from the live cluster, refuses with `PlanError::OfflinePlanDiffers` when that plan writes or deletes other objects than the confirmed one (`plan::offline::compare`), and otherwise the run uses it
   → head::take (the deploy lock, bound to the generation the plan read; see "Deploy lock"). Before planning, and again in `kix-cli`'s `lock::take`, a command refuses when an operator older than this Kix drives a current, queued, or deploying record of the Kix cluster (`operator::refuse_older_operator`)
   → CheckedPlan::run → scheduler::run_deploy (DAG-streaming, SSA + readiness per node, every write through Lock::guarded; the objects labelled `RevertsDrift` applied with force; the migration write right before an object's first apply)
@@ -956,8 +959,8 @@ the failed fold is skipped), and a `Deploying` record with no lock is
 Who takes it: `kix deploy` (with and without `--only`) and `kix rollback` in
 `deploy::run_deploy_async` after confirmation (`commands/lock.rs`, purpose
 from `Command::purpose`, `expect` from `Connected::head`, none for
-`--offline`), and `deploy::start` when a plan with nothing to do supersedes
-failed records; `kix gc` (soft and `--full-scan`) through
+`--offline`), and `deploy::supersede` after confirmation when a plan with
+nothing to do supersedes failed records; `kix gc` (soft and `--full-scan`) through
 `RecordRetirement::lock`, bound to the head it read with the records;
 `kix migrate domain`; and the operator's `run_reconcile` (`deploy` or
 `repair`) and teardown (`teardown`). A held lock makes the operator requeue
