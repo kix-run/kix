@@ -977,14 +977,16 @@ async fn needed_by_comes_from_the_revisions() {
 /// with two hashes and two applied hashes. `kix status`, which has no new
 /// build, finds the object by name and judges it by the applied hash it
 /// matches: a live object either deploy wrote is in sync, and one neither
-/// wrote has drifted from what the current record applied.
+/// wrote has drifted from what the current record applied. The stopped
+/// deploy counts the live object when it holds what that deploy wrote. A
+/// `Partial` record left by `--only` is read the same way.
 #[tokio::test]
 async fn status_judges_an_object_by_the_applied_hash_it_matches() {
     use crate::cluster::field_manager::FieldManager;
     use crate::cluster::revision::{
         Revision, RevisionMap, RevisionObject, RevisionSpec, Revisions, Slot,
     };
-    use crate::manifest::lifecycle::{PHASE_ACTIVE, PHASE_FAILED};
+    use crate::manifest::lifecycle::{PHASE_ACTIVE, PHASE_FAILED, PHASE_PARTIAL};
     let live = |v: &str| {
         json!({
             "apiVersion": "v1",
@@ -1042,10 +1044,16 @@ async fn status_judges_an_object_by_the_applied_hash_it_matches() {
             "status": { "phase": phase, "revisions": map.to_value() },
         })
     };
-    for (v, in_sync) in [("1", true), ("2", true), ("by hand", false)] {
+    let cases = [
+        (PHASE_FAILED, "1", true, 0),
+        (PHASE_FAILED, "2", true, 1),
+        (PHASE_FAILED, "by hand", false, 0),
+        (PHASE_PARTIAL, "2", true, 1),
+    ];
+    for (phase, v, in_sync, written) in cases {
         let api = FakeApi::new([
             record("a-cur", PHASE_ACTIVE, "2026-11-01T00:00:00Z", &cur),
-            record("a-failed", PHASE_FAILED, "2026-11-02T00:00:00Z", &failed),
+            record("a-failed", phase, "2026-11-02T00:00:00Z", &failed),
             live(v),
         ]);
         let store = Revisions::new(&api.client());
@@ -1057,7 +1065,12 @@ async fn status_judges_an_object_by_the_applied_hash_it_matches() {
         let [view] = seen.clusters.as_slice() else {
             panic!("one cluster: {:?}", seen.clusters);
         };
-        assert!(view.failed.is_some(), "{v}");
+        assert_eq!(view.failed.is_some(), phase == PHASE_FAILED, "{phase} {v}");
+        let [stopped] = view.stopped.as_slice() else {
+            panic!("one stopped deploy: {:?}", view.stopped);
+        };
+        assert_eq!(stopped.record.name, "a-failed");
+        assert_eq!(stopped.written, Some(written), "{phase} {v}");
         let web = by_name(view, "web");
         assert_eq!(web.presence, Presence::Present, "{v}");
         assert_eq!(
@@ -1279,4 +1292,154 @@ fn kixs_own_definitions_the_store_names_are_left_out() {
             .iter()
             .all(|o| o.hash != h(ACTIVATIONS) && o.hash != h(PACKAGE_INSTANCES))
     );
+}
+
+/// What [`observe`] counts for each stopped deploy of cluster `a`: the
+/// current record `a-cur` wrote `1` to the ConfigMap `web`, and each
+/// stopped record named in `stopped` wrote `2`. `live` is the value the
+/// ConfigMap holds, or `None` when it is gone. Each stopped record is
+/// `(name, failed at, has a map, its revision is stored, the revision holds
+/// its applied hash)`.
+async fn stopped_counts(
+    live: Option<&str>,
+    stopped: &[(&str, &str, bool, bool, bool)],
+) -> Vec<(String, Option<usize>)> {
+    use crate::cluster::field_manager::FieldManager;
+    use crate::cluster::revision::{
+        Revision, RevisionMap, RevisionObject, RevisionSpec, Revisions, Slot,
+    };
+    use crate::manifest::lifecycle::{PHASE_ACTIVE, PHASE_FAILED};
+    let object = |v: &str| {
+        json!({
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "metadata": {
+                "name": "web",
+                "namespace": "d",
+                "labels": { "app.kubernetes.io/managed-by": "kix", (keys::CLUSTER_LABEL): "a" },
+                "managedFields": [{
+                    "manager": "kix/a", "operation": "Apply", "apiVersion": "v1",
+                    "fieldsV1": { "f:data": { "f:k": {} } },
+                }],
+            },
+            "data": { "k": v },
+        })
+    };
+    let applied = |v: &str| {
+        let obj: DynamicObject = serde_json::from_value(object(v)).unwrap();
+        fieldsv1::applied_content_hash(&obj, &FieldManager::of("a")).unwrap()
+    };
+    let rid = ResourceId::new("", "ConfigMap", "d", "web");
+    let revision = |record: &str, hash: &str, v: &str| {
+        let mut r = Revision::new(RevisionSpec::new(
+            "a",
+            Slot::Instance {
+                namespace: "d".into(),
+                name: record.into(),
+                lifecycle: None,
+            },
+            vec![RevisionObject::of_id(hash, &rid)],
+        ));
+        r.applied.insert(hash.into(), applied(v));
+        r
+    };
+    let empty = Revision::new(RevisionSpec::new("a", Slot::ClusterLevel, Vec::new()));
+    let record = |name: &str, phase: &str, at: &str, instance: Option<&Revision>| {
+        let mut status = json!({ "phase": phase });
+        if phase == PHASE_FAILED {
+            status["failure"] = json!({ "reason": "stopped", "at": at });
+        }
+        if let Some(instance) = instance {
+            let map = RevisionMap {
+                instances: [("d/app".to_string(), instance.name.clone())].into(),
+                cluster_level: empty.name.clone(),
+                kept_orphans: None,
+            };
+            status["revisions"] = map.to_value();
+        }
+        json!({
+            "apiVersion": keys::API_VERSION,
+            "kind": RECORD_KIND,
+            "metadata": {
+                "name": name,
+                "creationTimestamp": at,
+                "labels": { (keys::CLUSTER_LABEL): "a" },
+                "annotations": { (keys::IDENTITY_HASH): format!("rec-{name}") },
+            },
+            "status": status,
+        })
+    };
+    let cur = revision("a-cur", "h-one", "1");
+    let mut objects = vec![record(
+        "a-cur",
+        PHASE_ACTIVE,
+        "2026-11-01T00:00:00Z",
+        Some(&cur),
+    )];
+    let mut stored = vec![cur.clone(), empty.clone()];
+    for &(name, at, mapped, kept, with_applied) in stopped {
+        let mut r = revision(name, "h-two", "2");
+        if !with_applied {
+            r.applied.clear();
+        }
+        objects.push(record(name, PHASE_FAILED, at, mapped.then_some(&r)));
+        if kept {
+            stored.push(r);
+        }
+    }
+    objects.extend(live.map(object));
+    let api = FakeApi::new(objects);
+    let store = Revisions::new(&api.client());
+    for r in &stored {
+        store.create(r).await.unwrap();
+        store.write_applied(&r.name, &r.applied).await.unwrap();
+    }
+    let seen = observe_fake(&api, ObserveScope::Cluster("a")).await;
+    seen.clusters[0]
+        .stopped
+        .iter()
+        .map(|s| (s.record.name.clone(), s.written))
+        .collect()
+}
+
+/// Two failed deploys that wrote the same content to one object count it
+/// once, on the older one, whatever their names. An object since deleted
+/// counts for none.
+#[tokio::test]
+async fn an_object_two_stopped_deploys_wrote_counts_for_the_older() {
+    let both = [
+        ("a-z-older", "2026-11-02T00:00:00Z", true, true, true),
+        ("a-b-newer", "2026-11-03T00:00:00Z", true, true, true),
+    ];
+    assert_eq!(
+        stopped_counts(Some("2"), &both).await,
+        [
+            ("a-z-older".to_string(), Some(1)),
+            ("a-b-newer".to_string(), Some(0)),
+        ]
+    );
+    assert_eq!(
+        stopped_counts(None, &both[..1]).await,
+        [("a-z-older".to_string(), Some(0))]
+    );
+}
+
+/// A failed deploy whose revisions cannot say what it applied has no
+/// count: its record lists no revisions, a revision it names is not on
+/// the cluster, or its revision holds no applied hashes because the deploy
+/// stopped before it wrote them.
+#[tokio::test]
+async fn a_stopped_deploy_whose_revisions_cannot_tell_has_no_count() {
+    let at = "2026-11-02T00:00:00Z";
+    for (case, mapped, kept, with_applied) in [
+        ("no map", false, true, true),
+        ("revision missing", true, false, true),
+        ("no applied hashes", true, true, false),
+    ] {
+        assert_eq!(
+            stopped_counts(Some("2"), &[("a-failed", at, mapped, kept, with_applied)]).await,
+            [("a-failed".to_string(), None)],
+            "{case}"
+        );
+    }
 }

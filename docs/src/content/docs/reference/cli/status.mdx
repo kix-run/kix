@@ -121,6 +121,39 @@ kind, namespace, and name) is checked the same way and listed under
 Objects present in both builds are checked once under the current deploy
 against the live cluster state.
 
+### Failed and partial deploys
+
+A failed deploy, or a [`kix deploy --only`](/docs/reference/cli/deploy/#deploy-one-instance-at-a-time)
+run that left a `Partial` deploy record, can leave changes on the cluster so
+that the cluster runs objects from two builds at once. For each `Failed` or
+`Partial` deploy record on the cluster, `kix status` prints a warning with the
+deploy's name and build, when it failed or ran, and how many live objects still
+have its changes instead of the current deploy's. Those objects count as
+unchanged under the current deploy because the warning already reports them.
+
+Kix cannot count the remaining objects if the deploy record lists no revisions,
+if a revision it names is missing from the cluster, or if the deploy stopped
+before recording what it applied. When changes remain (or Kix cannot tell), a
+`Next:` line follows. For a failed deploy, fix what caused the failure and run
+`kix deploy <cluster>`, or run `kix rollback <cluster>` to restore an earlier
+deploy. For a `Partial` record, run `kix deploy <cluster>` to deploy the rest of
+the build (or your current configuration if it has changed). Completing either
+command reconciles the remaining objects and marks the record `Superseded`.
+
+`kix status` exits `2` while known changes from any `Failed` deploy remain on
+the cluster. A `Partial` record does not change the exit code because
+`kix deploy --only` is intentional, keeping `kix status` usable as a health
+check while you roll out one package at a time. A `Failed` or `Partial` record
+with no remaining changes still appears as a warning in default output without
+failing the check. With `-q`, `kix status` prints warnings only for `Failed`
+deploys whose changes remain or cannot be counted.
+
+```text
+1 resource: 1 ok. Last deploy failed. Changes from 1 failed deploy are still on the cluster.
+Warning: Deploy shop-zahi2s0k3wwq (build zzzzzzzzzzzz) failed 2d0h ago. 40 objects on the cluster still have its changes, so the cluster is running objects from both shop-zahi2s0k3wwq and the current deploy (shop-7f3a2b1c0d9e).
+Next: fix what caused the failure and run `kix deploy shop`, or run `kix rollback shop` to restore an earlier deploy.
+```
+
 ## Deploy lock
 
 When another run holds the cluster's
@@ -282,12 +315,13 @@ fields and values they do not know.
 | `clusters[].cluster` | The Kix cluster name. |
 | `clusters[].deploy` | The current deploy record: `name`, `phase` (`Active` or `Degraded`), `identity_hash`, `deployed_at`, and `deployed_with` (the version of Kix that deployed, when the record says). |
 | `clusters[].objects_from` | Where Kix found the deploy's objects: `index` (the record's revisions, or `status.packageIndex` on older records), `depends_on` (the live objects' `kix.run/depends-on` annotations), or `unknown` (nowhere; no object was checked). |
-| `clusters[].notes` | Warnings about the cluster, such as a changed platform interface, a `Partial` deployment record from [`kix deploy --only`](/docs/reference/cli/deploy/#deploy-one-instance-at-a-time), or an earlier `Failed` deployment record (excluding the newest failed deploy already reported in [Failed deploys](#failed-deploys)). |
+| `clusters[].notes` | Warnings about the cluster, such as a changed platform interface. |
 | `clusters[].packages[]` | One entry for each package, with `name` (`namespace/instance`, or `null` for the cluster-level objects), `summary`, and `resources`. |
 | `clusters[].failed_deploy` | The newest deploy that failed since `deploy`, or `null`: `name`, `identity_hash`, `failed_at`, `reason`, `packages` (objects present only in the failed build, in the same shape as `clusters[].packages`), and `summary` (counts for those objects, which are excluded from the cluster's `summary`). |
+| `clusters[].stopped_deploys[]` | Every `Failed` or `Partial` deploy record for the cluster, oldest first (see [Failed and partial deploys](#failed-and-partial-deploys)): `name`, `phase` (`Failed` or `Partial`), `identity_hash`, `stopped_at` (RFC 3339 timestamp or `null`), `reason` (failure message, or `null`), `only` (packages as `namespace/instance` applied with `--only`; empty for `Failed`), and `objects_written` (live objects that still carry changes from this deploy instead of the current deploy, or `null` when Kix cannot tell because the record lists no revisions, a named revision is missing, or the deploy stopped before recording applied hashes). |
 | `clusters[].lock` | Current [deploy lock](/docs/reference/cli/deploy/#the-deploy-lock) holder, or `null` when the cluster is unlocked or this account cannot read `activationheads.kix.run`: `holder` (run ID), `hint` (human-readable caller), `purpose` (`deploy`, `rollback`, `gc`, `migrate`, `repair`, or `teardown`), `activation` (record being deployed, or `null`), `renewed` (RFC 3339 timestamp from the holder's clock), `seconds_since_renewal` (measured by this machine's clock, or `null`), and `probably_dead` (`true` when `seconds_since_renewal` exceeds the 30-second lease). |
 | `clusters[].leaving[]` | Kix-managed objects of this Kix cluster that are not in the current deploy and are still being deleted. Each entry has `kind`, `group` (omitted for core `v1` kinds), `namespace` (`null` when cluster-scoped), `name`, `package` (`namespace/instance`, or `null`), `deleting_since` (`metadata.deletionTimestamp`), and `finalizers`. |
-| `summary` | Counts over every cluster: `resources`, `ok`, `missing`, `changed`, `not_ready`, `deleting` (objects in the current deploy being deleted), `leaving` (objects in `leaving[]`, not counted in `resources`, and `0` on a package `summary`), `not_checked`, and `failed_deploys` (Kix clusters where a deploy failed since the current deploy; `0` on a package `summary`). Each cluster and package has the same object. `ok` counts only the objects that every selected check passed. An object with two problems counts under both. |
+| `summary` | Counts over every cluster: `resources`, `ok`, `missing`, `changed`, `not_ready`, `deleting` (objects in the current deploy being deleted), `leaving` (objects in `leaving[]`, not counted in `resources`, and `0` on a package `summary`), `not_checked`, `failed_deploys` (Kix clusters where a deploy failed since the current deploy; `0` on a package `summary`), and `stopped_deploys` (`Failed` entries in `stopped_deploys[]` with `objects_written` greater than `0`; `Partial` entries are excluded, and package summaries always report `0`). Each cluster and package has the same object. `ok` counts only the objects that every selected check passed. An object with two problems counts under both. |
 
 Each entry of `resources[]`:
 
@@ -321,7 +355,7 @@ Each entry of `resources[]`:
 | --- | --- |
 | `0` | Every selected check passed. Objects that were not checked do not count. |
 | `1` | Kix could not answer: no connection to the cluster, no current deploy for the named cluster, no Kix cluster deployed on the Kubernetes cluster, a `--package` that matches no package, or a record that lists no objects and whose own object is gone. |
-| `2` | An object is missing, changed, not ready, or being deleted (including objects outside the current deploy), or a deploy has failed since the current deploy. |
+| `2` | An object is missing, changed, not ready, or being deleted (including objects outside the current deploy), a deploy has failed since the current deploy, or changes from any `Failed` deploy remain on the cluster. |
 
 A command line Kix cannot use exits `1`, including `kix health`, `kix drift`,
 and `kix status --operator`, which 0.10 removed. So `2` always means that

@@ -1,4 +1,4 @@
-//! Revert to a Superseded activation.
+//! Revert to a Superseded activation, and list the deploys of a cluster.
 //!
 //! Finds the previous activation on the cluster, resolves its store path,
 //! and re-applies its manifests through the standard reconcile engine.
@@ -38,7 +38,8 @@ pub fn run(args: &RollbackArgs, ctx: &mut CommandContext) -> Result<Exit> {
     run_direct(args, &cluster, ctx)
 }
 
-/// Run `kix history`: list the deploys `kix rollback` can go back to.
+/// Run `kix history`: list the deploys `kix rollback` can go back to, and
+/// the deploys that stopped before they became current.
 pub fn history(args: &HistoryArgs, ctx: &mut CommandContext) -> Result<()> {
     let cluster = ctx.cluster_identity(&args.cluster, super::Lookup::ReadOnly)?;
     ctx.runtime()?.block_on(run_list_async(&cluster, ctx))
@@ -73,6 +74,7 @@ async fn run_list_async(cluster: &str, ctx: &CommandContext) -> Result<()> {
         .rollback_targets(cluster)
         .await
         .map_err(|e| miette!("{e}"))?;
+    let stopped = records.stopped(cluster).await.map_err(|e| miette!("{e}"))?;
 
     output::result(&HistoryResponse {
         cluster: cluster.to_string(),
@@ -82,9 +84,31 @@ async fn run_list_async(cluster: &str, ctx: &CommandContext) -> Result<()> {
             name: c.name,
             identity_hash: c.identity_hash,
             built_via: c.built_via,
+            deployed_at: c.deployed_at,
         }),
         superseded: earlier_deploys(cluster, superseded),
+        stopped: stopped_deploys(stopped),
     })
+}
+
+/// Describe the deploys that stopped before they became current, most
+/// recent first. `records` is sorted oldest first.
+fn stopped_deploys(records: Vec<Record>) -> Vec<StoppedDeploy> {
+    records
+        .into_iter()
+        .rev()
+        .map(|r| StoppedDeploy {
+            stopped_at: r.stopped_at().map(str::to_string),
+            only: r
+                .partly_deployed()
+                .map(|p| p.only.clone())
+                .unwrap_or_default(),
+            name: r.name,
+            phase: r.phase,
+            identity_hash: r.identity_hash,
+            reason: r.failure_reason,
+        })
+        .collect()
 }
 
 /// Describe the deploys a rollback can go back to, and whether this machine
@@ -145,6 +169,27 @@ pub(crate) struct HistoryResponse {
     current: Option<CurrentDeploy>,
     /// Earlier deploys that ran to completion, most recent first.
     superseded: Vec<EarlierDeploy>,
+    /// Deploys that stopped before they became current, most recent first:
+    /// `Failed` records, and `Partial` records that a deploy with `--only`
+    /// left. `kix rollback` cannot go back to them. The next deploy or
+    /// rollback reapplies the objects they wrote.
+    stopped: Vec<StoppedDeploy>,
+}
+
+#[derive(serde::Serialize, schemars::JsonSchema)]
+struct StoppedDeploy {
+    /// The name of the deploy record.
+    name: String,
+    /// `Failed`, or `Partial` after a deploy with `--only`.
+    phase: String,
+    identity_hash: Option<String>,
+    /// When the deploy stopped, in RFC 3339, when the record says.
+    stopped_at: Option<String>,
+    /// Why it failed, when the record says.
+    reason: Option<String>,
+    /// The packages (`namespace/instance`) a deploy with `--only` applied.
+    /// Empty for a `Failed` record.
+    only: Vec<String>,
 }
 
 #[derive(serde::Serialize, schemars::JsonSchema)]
@@ -154,6 +199,9 @@ struct CurrentDeploy {
     identity_hash: Option<String>,
     /// The store path of the build.
     built_via: Option<String>,
+    #[serde(skip)]
+    #[schemars(skip)]
+    deployed_at: Option<String>,
 }
 
 #[derive(serde::Serialize, schemars::JsonSchema)]
@@ -178,41 +226,113 @@ struct EarlierDeploy {
 /// `kix rollback` picker both show.
 fn write_earlier_deploys(out: &mut String, deploys: &[EarlierDeploy]) {
     for (i, s) in deploys.iter().enumerate() {
-        let ts = s
-            .deployed_at
-            .clone()
-            .filter(|at| !at.is_empty())
-            .unwrap_or_else(|| output::dim("unknown time").into_owned());
-        let availability = match s.build {
-            BuildState::Available => output::green("available"),
-            BuildState::Missing => output::red("build not on this machine"),
-            BuildState::Broken => output::red("build on this machine does not load"),
-        };
+        write_earlier_deploy(out, i + 1, s);
+    }
+}
+
+/// Write entry `number` of the list of earlier deploys.
+fn write_earlier_deploy(out: &mut String, number: usize, s: &EarlierDeploy) {
+    let ts = s
+        .deployed_at
+        .clone()
+        .filter(|at| !at.is_empty())
+        .unwrap_or_else(|| output::dim("unknown time").into_owned());
+    let availability = match s.build {
+        BuildState::Available => output::green("available"),
+        BuildState::Missing => output::red("build not on this machine"),
+        BuildState::Broken => output::red("build on this machine does not load"),
+    };
+    let _ = writeln!(
+        out,
+        "  {} {} ({})  deployed {}  [{}]",
+        output::bold(&format!("[{number}]")),
+        s.name,
+        hash_preview(s.identity_hash.as_deref()),
+        ts,
+        availability,
+    );
+    if let Some(path) = s.built_via.as_deref() {
         let _ = writeln!(
             out,
-            "  {} {} ({})  deployed {}  [{}]",
-            output::bold(&format!("[{}]", i + 1)),
-            s.name,
-            hash_preview(s.identity_hash.as_deref()),
-            ts,
-            availability,
+            "      {} {}",
+            output::dim("build:   "),
+            output::dim(path)
         );
-        if let Some(path) = s.built_via.as_deref() {
-            let _ = writeln!(
-                out,
-                "      {} {}",
-                output::dim("build:   "),
-                output::dim(path)
-            );
+    }
+    if let Some(prev) = s.previous_activation.as_deref() {
+        let _ = writeln!(
+            out,
+            "      {} {}",
+            output::dim("previous:"),
+            output::dim(prev)
+        );
+    }
+}
+
+/// Write the line for a deploy that stopped before it became current.
+fn write_stopped(out: &mut String, s: &StoppedDeploy) {
+    let ts = s
+        .stopped_at
+        .clone()
+        .filter(|at| !at.is_empty())
+        .unwrap_or_else(|| output::dim("unknown time").into_owned());
+    let (mark, verb) = if s.only.is_empty() {
+        (output::red("✗ failed "), "failed")
+    } else {
+        (output::yellow("◐ partial"), "applied")
+    };
+    let _ = writeln!(
+        out,
+        "  {mark} {} ({})  {verb} {ts}  {}",
+        s.name,
+        hash_preview(s.identity_hash.as_deref()),
+        output::dim("[not a rollback target]"),
+    );
+    if let Some(reason) = s.reason.as_deref().and_then(|r| r.lines().next()) {
+        let _ = writeln!(
+            out,
+            "      {} {}",
+            output::dim("reason:  "),
+            output::dim(reason)
+        );
+    }
+    if !s.only.is_empty() {
+        let _ = writeln!(
+            out,
+            "      {} {}",
+            output::dim("--only:  "),
+            output::dim(&s.only.join(", "))
+        );
+    }
+}
+
+/// Return the time `at` (RFC 3339) for ordering, or `None` when it is
+/// missing or does not parse.
+fn parsed(at: Option<&str>) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+    at.and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+}
+
+/// Write the earlier deploys numbered as `kix rollback` numbers them, with
+/// each stopped deploy of `stopped` placed among them by time. Both lists
+/// are most recent first. A deploy without a time goes last.
+fn write_earlier_with_stopped(
+    out: &mut String,
+    deploys: &[EarlierDeploy],
+    stopped: &[&StoppedDeploy],
+) {
+    let mut stopped = stopped.iter().peekable();
+    for (i, d) in deploys.iter().enumerate() {
+        let at = parsed(d.deployed_at.as_deref());
+        while let Some(s) = stopped.next_if(|s| {
+            let stopped_at = parsed(s.stopped_at.as_deref());
+            stopped_at.is_some() && stopped_at > at
+        }) {
+            write_stopped(out, s);
         }
-        if let Some(prev) = s.previous_activation.as_deref() {
-            let _ = writeln!(
-                out,
-                "      {} {}",
-                output::dim("previous:"),
-                output::dim(prev)
-            );
-        }
+        write_earlier_deploy(out, i + 1, d);
+    }
+    for s in stopped {
+        write_stopped(out, s);
     }
 }
 
@@ -230,6 +350,22 @@ impl CommandResponse for HistoryResponse {
             output::bold(cluster),
             self.connection.describe()
         );
+
+        // A deploy that stopped after the current one was deployed is
+        // listed above it.
+        let current_at = self
+            .current
+            .as_ref()
+            .and_then(|c| parsed(c.deployed_at.as_deref()));
+        let (newer, older): (Vec<&StoppedDeploy>, Vec<&StoppedDeploy>) =
+            self.stopped.iter().partition(|s| {
+                self.current.is_none()
+                    || current_at.is_none()
+                    || parsed(s.stopped_at.as_deref()) > current_at
+            });
+        for s in &newer {
+            write_stopped(&mut out, s);
+        }
 
         if let Some(c) = &self.current {
             let _ = writeln!(
@@ -251,7 +387,11 @@ impl CommandResponse for HistoryResponse {
             out.push('\n');
         }
 
-        if self.superseded.is_empty() {
+        if self.current.is_none() && !newer.is_empty() {
+            out.push('\n');
+        }
+
+        if self.superseded.is_empty() && older.is_empty() {
             let _ = writeln!(
                 out,
                 "{}",
@@ -267,7 +407,17 @@ impl CommandResponse for HistoryResponse {
             "  {}\n",
             output::bold("Earlier deployments (most recent first):")
         );
-        write_earlier_deploys(&mut out, &self.superseded);
+        write_earlier_with_stopped(&mut out, &self.superseded, &older);
+        if self.superseded.is_empty() {
+            let _ = writeln!(
+                out,
+                "\n{}",
+                output::dim(&format!(
+                    "No completed earlier deployments for '{cluster}'. Nothing to roll back to."
+                ))
+            );
+            return out;
+        }
         let _ = write!(
             out,
             "\nNext:\n  Run `kix rollback {cluster}` to choose a deployment interactively, or `kix rollback {cluster} -y` to restore [1].\n"
@@ -812,5 +962,94 @@ mod tests {
             "{text}"
         );
         assert!(lines[3].ends_with("[build not on this machine]"), "{text}");
+    }
+
+    /// `kix history` lists each deploy that stopped before it became
+    /// current, by time among the others: a failed deploy newer than the
+    /// current one above it, and an older one between the earlier deploys.
+    /// The numbers stay the ones `kix rollback` asks for, and the JSON lists
+    /// the stopped deploys apart from the rollback targets.
+    #[test]
+    fn history_lists_stopped_deploys_by_time() {
+        let earlier = |name: &str, at: &str| {
+            let mut r = record(name, Some("0123456789abcdef"), None);
+            r.deployed_at = Some(at.into());
+            r
+        };
+        let stopped = |name: &str, phase: &str, at: &str| {
+            let mut r = record(name, Some("fedcba9876543210"), None);
+            r.phase = phase.into();
+            r.failed_at = Some(at.into());
+            r.failure_reason = Some("1 resource failed: Job/migrate@app\n  details".into());
+            r
+        };
+        let connection = binding::Connection::Context {
+            name: Some("staging".into()),
+            server: None,
+        };
+        let response = HistoryResponse {
+            cluster: "staging".into(),
+            kubernetes: (&connection).into(),
+            connection,
+            current: Some(CurrentDeploy {
+                name: "staging-current".into(),
+                identity_hash: Some("aaaaaaaaaaaa".into()),
+                built_via: None,
+                deployed_at: Some("2026-11-03T10:00:00Z".into()),
+            }),
+            superseded: earlier_deploys_with(
+                vec![
+                    earlier("staging-second", "2026-11-01T10:00:00Z"),
+                    earlier("staging-first", "2026-10-01T10:00:00Z"),
+                ],
+                |_, _| Ok(None),
+            ),
+            stopped: stopped_deploys(vec![
+                stopped("staging-old-failure", "Failed", "2026-10-15T10:00:00Z"),
+                stopped("staging-zahi2s0k3wwq", "Failed", "2026-11-20T10:00:00Z"),
+            ]),
+        };
+        let text = response.text();
+        let order: Vec<&str> = text
+            .lines()
+            .filter_map(|l| l.split_whitespace().find(|w| w.starts_with("staging-")))
+            .collect();
+        assert_eq!(
+            order,
+            [
+                "staging-zahi2s0k3wwq",
+                "staging-current",
+                "staging-second",
+                "staging-old-failure",
+                "staging-first",
+            ],
+            "{text}"
+        );
+        assert!(
+            text.contains("[2] staging-first"),
+            "rollback numbering skips stopped deploys: {text}"
+        );
+        assert!(text.contains("✗ failed  staging-zahi2s0k3wwq"), "{text}");
+        assert!(
+            text.contains("reason:   1 resource failed: Job/migrate@app\n"),
+            "{text}"
+        );
+
+        let json = serde_json::to_value(&response).unwrap();
+        let names = |key: &str| -> Vec<String> {
+            json[key]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|d| d["name"].as_str().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(names("superseded"), ["staging-second", "staging-first"]);
+        assert_eq!(
+            names("stopped"),
+            ["staging-zahi2s0k3wwq", "staging-old-failure"]
+        );
+        assert_eq!(json["stopped"][0]["phase"], "Failed");
+        assert_eq!(json["stopped"][0]["stopped_at"], "2026-11-20T10:00:00Z");
     }
 }
