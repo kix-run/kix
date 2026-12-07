@@ -289,7 +289,29 @@ async fn document(client: &Client, path: &str) -> Result<APIGroupDiscoveryList, 
         }
         .into());
     }
-    serde_json::from_value(doc).map_err(|e| FetchError::DiscoveryError(kube::Error::SerdeError(e)))
+    decode(doc).map_err(|e| FetchError::DiscoveryError(kube::Error::SerdeError(e)))
+}
+
+/// Decode an aggregated discovery document, reading a `null` field as one
+/// the server left out. Go writes an empty list as `null`, and some
+/// aggregated APIs serve it, such as KubeVirt's `subresources.kubevirt.io`
+/// with `"verbs": null`. The document's list fields default to empty only
+/// when they are missing.
+fn decode(mut doc: serde_json::Value) -> Result<APIGroupDiscoveryList, serde_json::Error> {
+    drop_nulls(&mut doc);
+    serde_json::from_value(doc)
+}
+
+/// Remove every object field whose value is `null`, at any depth.
+fn drop_nulls(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            map.retain(|_, v| !v.is_null());
+            map.values_mut().for_each(drop_nulls);
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(drop_nulls),
+        _ => {}
+    }
 }
 
 /// Join the group versions of `unavailable` for a message:
@@ -512,6 +534,51 @@ mod tests {
             vec![pair("Gadget", "v1beta1"), pair("Gizmo", "v1beta1")]
         );
         assert!(found.unavailable().is_empty());
+    }
+
+    /// A `null` list in the document reads as an empty one. KubeVirt's
+    /// aggregated API serves `"verbs": null` for resources nobody lists.
+    #[test]
+    fn a_null_list_reads_as_empty() {
+        let doc = serde_json::json!({
+            "kind": "APIGroupDiscoveryList",
+            "apiVersion": "apidiscovery.k8s.io/v2",
+            "metadata": {},
+            "items": [{
+                "metadata": { "name": "subresources.kubevirt.io" },
+                "versions": [{
+                    "version": "v1",
+                    "freshness": "Current",
+                    "resources": [{
+                        "resource": "virtualmachines",
+                        "responseKind": { "group": "", "version": "", "kind": "VirtualMachine" },
+                        "scope": "Namespaced",
+                        "verbs": null,
+                        "subresources": [{ "subresource": "start", "verbs": null }],
+                    }],
+                }],
+            }, {
+                "metadata": { "name": "apps" },
+                "versions": [{
+                    "version": "v1",
+                    "freshness": "Current",
+                    "resources": [{
+                        "resource": "deployments",
+                        "responseKind": { "group": "", "version": "", "kind": "Deployment" },
+                        "scope": "Namespaced",
+                        "verbs": ["get", "list"],
+                        "shortNames": null,
+                    }],
+                }],
+            }],
+        });
+        let mut found = Discovery::default();
+        for group in decode(doc).unwrap().items {
+            let name = group.metadata.as_ref().and_then(|m| m.name.clone());
+            add_group(&mut found, &name.unwrap_or_default(), group);
+        }
+        let kinds: Vec<&str> = found.iter().map(|(ar, _)| ar.kind.as_str()).collect();
+        assert_eq!(kinds, ["Deployment"]);
     }
 
     /// A group version whose API does not answer (`Stale`) is named. The
