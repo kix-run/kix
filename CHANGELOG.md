@@ -24,6 +24,20 @@ Changes that are not released yet are in [`changes/`](changes/), one file per
 change. Each release moves its files to `changes/<version>/` and writes its
 section here from them.
 
+## 0.12.1 - 2026-12-07
+
+### Security
+
+- Kix uses serde_json 1.0.157, which fixes RUSTSEC-2026-0650: a crafted JSON document could bypass serde_json's nesting limit and crash Kix by overflowing its stack. Kix parses JSON from bundles, from the cluster's API and from records, so a malicious bundle or API answer could stop a command or the operator. The update also fixes RUSTSEC-2026-0649, which does not reach Kix.
+
+### Changed
+
+- Existing Kix installations and projects need no changes. If a script downloads new releases directly from `kix-run/kix-releases` (such as the install command in the Kix 0.7 documentation), update it to use `https://kix.run/install`, `https://kix.run/download/`, or `https://github.com/kix-run/kix/releases` before 2027-06-06. Kix now publishes releases in `kix-run/kix`, and `kix.run/download/` redirects there for the install script, automatic version installs, `kix self install`, `kix self upgrade`, and `kix upgrade`. Every release from Kix 0.5.0 onward is in `kix-run/kix` with the same files and signatures. `kix-run/kix-releases` keeps its existing releases and receives a copy of each new release until 2027-06-06.
+
+### Fixed
+
+- Kix reads the cluster's resource types when an API server sends `null` for a list, as KubeVirt's `subresources.kubevirt.io` does for `verbs`. Before, every command that reads the cluster stopped with "could not discover the resource types supported by the Kubernetes API: … invalid type: null, expected a sequence".
+
 ## 0.12.0 - 2026-12-06
 
 ### Breaking (shows an error)
