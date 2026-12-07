@@ -246,9 +246,36 @@ security, or upgrade notes, `--dry-run` prints
    Secret, Role, ClusterRole, RoleBinding, ClusterRoleBinding,
    NetworkPolicy, CiliumNetworkPolicy, CiliumClusterwideNetworkPolicy, or
    Certificate, or an Ingress or Gateway whose TLS settings changed.
-5. Searches the files git tracks in the project for each command or flag a
+5. Searches the project's scripts and CI files for each command or flag a
    release note says was removed or changed, and prints `file:line` for each.
-   It skips `flake.lock`, `CHANGELOG.md`, `changes/`, and files over 1 MB.
+   It checks only git-tracked files up to 1 MB in these groups, skipping
+   documentation, JSON files, and application source code:
+
+   - Shell scripts: `*.sh`, `*.bash`, `*.zsh`, `*.fish`, `*.ps1`, and files
+     without an extension that start with a shell `#!` line
+   - Build files: `*.nix`, `*.mk`, `Makefile`, `justfile`, `Taskfile.yml`,
+     `Dockerfile`, `Containerfile`, `Dockerfile.*`, and `*.Dockerfile`
+   - Environment files: `.envrc`, `.env`, and `.env.*`
+   - CI files: `Jenkinsfile`, `.gitlab-ci.yml`, `.circleci/config.yml`,
+     `azure-pipelines.yml`, `bitbucket-pipelines.yml`, `.drone.yml`,
+     `.woodpecker.yml`, `.pre-commit-config.yaml`, `lefthook.yml`, and files
+     under `.github/workflows/`, `.github/actions/`, `.forgejo/workflows/`,
+     `.gitea/workflows/`, `.woodpecker/`, `.buildkite/`, and `.tekton/`
+
+   A line matches when it runs `kix` with the command and every flag named in
+   the release note. If the note includes a flag value (such as `kix deploy
+   --log-format json`), the line must pass that value: `kix deploy prod
+   --log-format json` matches, while `--log-format text` does not. An uppercase
+   placeholder in the note, such as `FILE`, matches any value. Short forms,
+   long forms, and aliases of a flag match interchangeably, so `-o json` also
+   matches `--output json`. Lines ending in `\` continue onto the next line,
+   and each `kix` command stops at the next `&&`, `||`, `|`, `;`, or `kix`.
+   When a note names a command with no flags, Kix searches for it only if the
+   change is breaking. Other names, such as the environment variable
+   `KIX_OUTPUT`, match wherever they appear as a whole word.
+
+   Release notes print "Check scripts and CI for ..." only for entries that
+   this step searches for.
 6. Removes each version of Kix it installed only to build with, keeping the
    version the project used and the version it is now pinned to. It says so
    only with `-v`.
