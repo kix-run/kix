@@ -12,7 +12,7 @@ use crate::cli::UpgradeArgs;
 
 /// Print what the upgrade of `subject` along `route` would do, changing
 /// nothing. A dry run builds nothing, so it does not know which packages the
-/// clusters install, and every record counts.
+/// clusters install. It lists every record and marks none.
 pub(super) fn dry_run(subject: &Subject, route: &Route, args: &UpgradeArgs, verbose: bool) {
     let from = &route.from;
     let applying = plan::applying(&route.records, from, &route.goal, None, &route.shipped);
@@ -106,20 +106,22 @@ fn preview(p: &Preview) {
             ),
         }
     }
+    // A dry run does not know which packages or library functions the
+    // project uses, so it cannot tell which of these records stop the build.
     let config: Vec<String> = p
         .applying
         .iter()
-        .filter(|a| a.record.kind == Kind::Error)
+        .filter(|a| a.record.kind == Kind::Error && plan::can_fail_build(&a.record))
         .map(Applying::reference)
         .collect();
     println!();
     match config.as_slice() {
         [] => {}
         [one] => println!(
-            "`kix upgrade` will stop at the step for [{one}] until you make the config change above."
+            "If your clusters use what [{one}] changes, `kix upgrade` stops at the release that makes the change until you update your config."
         ),
         many => println!(
-            "`kix upgrade` will stop for [{}] until you make the config changes above.",
+            "If your clusters use what [{}] change, `kix upgrade` stops at the release that makes each change until you update your config.",
             many.join("], [")
         ),
     }

@@ -399,7 +399,14 @@ fn explained_change(s: &Setup) {
 #[test]
 fn dry_run_lists_the_steps_and_records_and_changes_nothing() {
     let s = Setup::new();
-    s.releases(vec![]);
+    // An error record that changes only a command cannot fail a build.
+    s.releases(vec![serde_json::json!({
+        "name": "drop-apply-alias",
+        "kind": "error",
+        "id": "K0003",
+        "cli": ["kix apply"],
+        "body": "`kix apply` is gone. Run `kix deploy`.",
+    })]);
     let (code, out) = s.upgrade(&["--dry-run"]);
     assert_eq!(code, 0, "{out}");
     assert!(
@@ -424,6 +431,23 @@ fn dry_run_lists_the_steps_and_records_and_changes_nothing() {
         out.contains("Check scripts and CI for `--old-flag`."),
         "{out}"
     );
+    // A dry run cannot tell which error records stop the build, so it says
+    // when they do and claims no stop.
+    assert!(
+        out.contains("  Config changes (the build fails if your clusters use what they change):\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains(
+            "  Command changes (check scripts and CI):\n    [K0003] (9.3.0): `kix apply` is gone."
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("\nIf your clusters use what [K0001], [K0002] change, `kix upgrade` stops at the release that makes each change until you update your config.\n"),
+        "{out}"
+    );
+    assert!(!out.contains("will stop for ["), "{out}");
     assert!(out.ends_with("Next: run `kix upgrade`.\n"), "{out}");
     // The steps are printed only with -v.
     assert!(!out.contains("Stepping plan"), "{out}");

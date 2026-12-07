@@ -7,7 +7,7 @@ use kix::changes::Kind;
 use kix::version::Version;
 
 use super::compare::{Change, ObjectChange};
-use super::plan::Applying;
+use super::plan::{self, Applying};
 
 /// The width prose is wrapped to.
 const WIDTH: usize = 76;
@@ -146,12 +146,26 @@ pub fn listed(applying: &[Applying]) -> Vec<&Applying> {
     applying.iter().filter(|a| is_listed(a)).collect()
 }
 
-/// Return the group a listed note is shown under. A required stop of a
-/// minor kind is shown with the upgrade notes.
-fn group(a: &Applying) -> Kind {
+/// The groups listed notes are shown under, in the order they are printed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Group {
+    Config,
+    Command,
+    Behavior,
+    Security,
+    Notes,
+}
+
+/// Return the group a listed note is shown under. An error record that
+/// [cannot fail a build](plan::can_fail_build) is shown as a command
+/// change. A required stop of a minor kind is shown with the upgrade notes.
+fn group(a: &Applying) -> Group {
     match a.record.kind {
-        Kind::Added | Kind::Changed | Kind::Fixed => Kind::Note,
-        kind => kind,
+        Kind::Error if plan::can_fail_build(&a.record) => Group::Config,
+        Kind::Error => Group::Command,
+        Kind::Silent => Group::Behavior,
+        Kind::Security => Group::Security,
+        Kind::Note | Kind::Added | Kind::Changed | Kind::Fixed => Group::Notes,
     }
 }
 
@@ -169,21 +183,26 @@ pub fn legend(applying: &[Applying]) -> Option<String> {
 pub fn notes(applying: &[Applying], preview: bool, from: &Version, to: &Version) -> Vec<String> {
     let groups = [
         (
-            Kind::Error,
-            "Config changes required (will fail the build until updated):",
+            Group::Config,
+            "Config changes (the build fails if your clusters use what they change):",
             "Config changes required:",
         ),
         (
-            Kind::Silent,
-            "Behavior & data changes (builds cleanly, requires review before deploy):",
+            Group::Command,
+            "Command changes (check scripts and CI):",
+            "Command changes (check scripts and CI):",
+        ),
+        (
+            Group::Behavior,
+            "Behavior & data changes (builds cleanly; review before deploy if your clusters use what they change):",
             "Behavior & data changes:",
         ),
         (
-            Kind::Security,
+            Group::Security,
             "Security fixes (builds cleanly, recommended for this upgrade):",
             "Security fixes:",
         ),
-        (Kind::Note, "Notes:", "Notes:"),
+        (Group::Notes, "Notes:", "Notes:"),
     ];
     let mut lines = Vec::new();
     for (kind, in_preview, in_run) in groups {

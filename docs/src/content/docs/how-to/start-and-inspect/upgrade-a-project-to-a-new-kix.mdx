@@ -109,8 +109,8 @@ upgrade changes. Then preview it:
 The preview opens with the version the project uses and the release it would
 move to, such as `Kix 0.10.0 -> 0.12.1 (dry run, no files changed)`. It lists
 the breaking, security, and upgrade notes between the two versions under
-`Config changes required`, `Behavior & data changes`, `Security fixes`, and
-`Notes`. Because `--dry-run` does not build your clusters, it cannot tell yet
+`Config changes`, `Command changes`, `Behavior & data changes`, `Security
+fixes`, and `Notes`. Because `--dry-run` does not build your clusters, it cannot tell yet
 which notes affect the packages you use. When you run `kix upgrade`, it builds
 your clusters and marks those notes with `*`.
 
