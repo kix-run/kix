@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Check that a host serves kix.run the way kix.run's Cloudflare Worker does.
+"""Verify that BASE_URL serves kix.run with the expected routing, headers, and files.
 
 Usage: check-site.py BASE_URL [--deploy ID] [--reference URL] [--stage DIR]
                      [--connections N]
 
-BASE_URL is the host under test, such as the Bunny site's b-cdn.net address.
-With --reference, such as https://kix.run, the release files are compared
-byte for byte with that host's. With --stage, every file of the staged site
-directory is also fetched from BASE_URL and compared with the local bytes;
-an index.html is fetched at its folder URL. With --deploy, the checks start
-once BASE_URL names that deploy in its X-Site-Deploy header: just after a
-publish, some edge servers still serve the deploy before for a few seconds.
-Exits 1 when any check fails.
+BASE_URL is the host to check, such as a Bunny pull zone's b-cdn.net URL.
+--deploy ID waits until BASE_URL returns ID in the X-Site-Deploy header before
+running checks, because edge servers can serve the previous deploy for a few
+seconds after a publish.
+--reference URL compares /releases/index.json (and index.json.sig, when signed)
+byte for byte against URL (for example, https://kix.run).
+--stage DIR fetches every file in DIR from BASE_URL (requesting each index.html
+at its folder URL) and compares it byte for byte with the local file.
+Exits with status 1 if any check fails.
 """
 
 import argparse
@@ -70,11 +71,11 @@ class Checks:
         s, h, body = get(self.base, path, accept)
         bad = []
         if status is not None and s != status:
-            bad.append(f"status {s}, wanted {status}")
+            bad.append(f"status {s}, expected {status}")
         if ctype and ctype not in h.get("content-type", ""):
-            bad.append(f"content-type {h.get('content-type')!r}")
+            bad.append(f"content-type {h.get('content-type')!r}, expected {ctype!r}")
         if vary and vary not in h.get("vary", ""):
-            bad.append(f"vary {h.get('vary')!r}")
+            bad.append(f"vary {h.get('vary')!r}, expected {vary!r}")
         # Compare the path only, since a host may give an absolute URL.
         got = urllib.parse.urlsplit(h.get("location", ""))
         if location is not None and location.startswith("/"):
@@ -84,15 +85,15 @@ class Checks:
         else:
             got_location = h.get("location")
         if location is not None and got_location != location:
-            bad.append(f"location {h.get('location')!r}")
+            bad.append(f"location {h.get('location')!r}, expected {location!r}")
         if starts and not body.lstrip().startswith(starts.encode()):
-            bad.append(f"body starts {body[:30]!r}")
+            bad.append(f"body starts with {body[:30]!r}, expected {starts!r}")
         if (
             same_as_reference
             and self.reference
             and get(self.reference, path, accept)[2] != body
         ):
-            bad.append(f"differs from {self.reference}")
+            bad.append(f"body differs from {self.reference}")
         self.failures += bool(bad)
         print(f"{'FAIL' if bad else 'ok':<5} {label:<44} {path}  {'; '.join(bad)}")
 
@@ -124,35 +125,35 @@ class Checks:
             c("site root as Markdown", "/", MD, 200)
             c("site root as HTML", "/", HTML, 200, "text/html", starts="<!DOCTYPE")
         c(
-            "old /explanation/ route",
+            "legacy /explanation/ redirect",
             "/docs/explanation/the-dependency-graph/",
             None,
             301,
             location="/docs/concepts/the-dependency-graph/",
         )
         c(
-            "old /explanation/ route on main",
+            "legacy /explanation/ redirect on main",
             "/docs/main/explanation/x/",
             None,
             301,
             location="/docs/main/concepts/x/",
         )
         c(
-            "folder URL without its slash",
+            "folder URL without trailing slash",
             "/docs/concepts/the-dependency-graph",
             HTML,
             308,
             location="/docs/concepts/the-dependency-graph/",
         )
         c(
-            "old coding agents page",
+            "legacy coding-agents redirect",
             "/docs/working-with-coding-agents/",
             HTML,
             301,
             location="/docs/#working-with-coding-agents",
         )
         c(
-            "release download",
+            "release download redirect",
             "/download/0.11.0/kix-x86_64-linux.tar.gz",
             None,
             302,
@@ -179,12 +180,12 @@ class Checks:
         c("llms.txt", "/docs/llms.txt", None, 200, "text/plain")
         c("missing page", "/nope/", HTML, 404, "text/html")
         c("missing docs page", "/docs/nope/", HTML, 404, "text/html")
-        c("Cloudflare Worker file", "/_worker.js", None, 404)
+        c("Cloudflare Worker script not served", "/_worker.js", None, 404)
         s, h, _ = get(self.base, "/docs/")
         missing = [k for k, v in PAGES_DEFAULT_HEADERS.items() if h.get(k) != v]
         self.failures += bool(missing)
         print(
-            f"{'FAIL' if missing else 'ok':<5} {'Pages default headers':<44} /docs/  {'missing ' + ', '.join(missing) if missing else ''}"
+            f"{'FAIL' if missing else 'ok':<5} {'Cloudflare Pages default headers':<44} /docs/  {'missing or wrong: ' + ', '.join(missing) if missing else ''}"
         )
 
 
@@ -227,7 +228,7 @@ def compare_stage(base, stage, connections):
         bad = [
             (rel, s) for rel, s, same in ex.map(fetch, files) if s != 200 or not same
         ]
-    print(f"{len(files)} staged files fetched, {len(bad)} differ")
+    print(f"Checked {len(files)} staged files: {len(bad)} failed or differed")
     for rel, s in bad[:40]:
         print(f"  {s} {url_for(rel)}")
     return len(bad)
@@ -243,7 +244,7 @@ def wait_for_deploy(base, deploy, timeout=120):
             return True
         if time.monotonic() > deadline:
             print(
-                f"FAIL  {base} still serves deploy {live} after {timeout}s, not {deploy}"
+                f"FAIL  Timed out after {timeout}s waiting for {base} to serve deploy {deploy} (last X-Site-Deploy: {live}); skipped site checks"
             )
             return False
         time.sleep(2)
