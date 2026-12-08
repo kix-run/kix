@@ -1,0 +1,5 @@
++++
+kind = "silent"
+packages = ["experimental/clickhouse", "experimental/clickhouse-cluster", "experimental/clickhouse-database"]
++++
+ClickHouse 26.8.58.3 refuses some queries and data that 26.8.54.12 accepted. `getServerSetting`, `getMergeTreeSetting`, and `getMacro` now need `SELECT` on `system.server_settings`, `system.merge_tree_settings`, or `system.macros`, and fail with `ACCESS_DENIED` when a row policy applies to that table. Before you upgrade, grant that `SELECT` to each user that calls them. A streaming table (`Kafka`, `RabbitMQ`, `NATS`, `Pulsar`, `S3Queue`, `AzureQueue`, `FileLog`) that feeds materialized views, and a dictionary with a `FILE`, `HTTP`, `EXECUTABLE`, or `EXECUTABLE_POOL` source, now accept only literals in `Values` data, and report any other value as a parsing error. Make the producers of such data write literals. `ATTACH MATERIALIZED VIEW ... AS SELECT` now checks its query the way `CREATE MATERIALIZED VIEW` does. To attach a view whose source tables do not exist yet, set `allow_materialized_view_with_bad_select`.
