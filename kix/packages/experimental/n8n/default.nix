@@ -130,7 +130,9 @@
 # restore the backup, and deploy the previous package. In our test, n8n
 # 2.49.9 also started on a database that 3.4.4 had migrated, ran its
 # workflows, and decrypted credentials that 3.4.4 had written, but upstream
-# does not support that path.
+# does not support that path. n8n 3.4.5 adds no database migrations to
+# 3.4.4, so going back from 3.4.5 to 3.4.4 is deploying the previous
+# package, which our test did.
 
 {
   scope,
@@ -140,7 +142,7 @@
 }:
 
 let
-  release = "3.4.4";
+  release = "3.4.5";
 
   name = scope.instanceName;
 
@@ -248,7 +250,7 @@ in
     image = kix.options.image {
       repository = "docker.io/n8nio/n8n";
       tag = release;
-      digest = "sha256:239af82b5092901ccf086942e1312a535faf6e329053ba653dad310eba119d19";
+      digest = "sha256:099941b764c43f6f3acd2683714fe32abb3a7eb3a2f3cb9ace1c7ad9bd0d668d";
       description = "The n8n image, for the main instance, the workers, and the init container that writes the task-runner token.";
     };
 
@@ -305,7 +307,7 @@ in
       image = kix.options.image {
         repository = "docker.io/n8nio/runners";
         tag = release;
-        digest = "sha256:0846ef45c5d45fb24d75cc30d501c50b6d4afbbc1acbb29d3c6ae73e091e1981";
+        digest = "sha256:31f52723e54b653c720056b38b6220bc074b82eaf3d81f48f42afcb0a0a87e9d";
         tagText = "config.image.tag";
         description = "The task-runner sidecar image. Its version must match the n8n image's, so its tag follows `image.tag`.";
       };
