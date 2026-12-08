@@ -45,8 +45,14 @@ rec {
           message = "meta.name is ${builtins.toJSON packageName}, which is not a valid package name. Kix stopped the build.";
           fix = "Set meta.name to lowercase letters, digits, and hyphens, starting and ending with a letter or digit, such as \"my-package\".";
         }
-        ++ lib.optional (!nameGiven && builtins.isAttrs declared && declared != { }) {
-          message = "meta.warnings declares ${quoted (builtins.attrNames declared)}, but meta.name is not set. Kix needs meta.name to form each full warning name (`package.<meta.name>.<shortName>`), so Kix stopped the build.";
+        # Checked whatever form `meta.warnings` has, so that a package with
+        # both problems hears about both in one build.
+        ++ lib.optional (!nameGiven && declared != { } && declared != [ ]) {
+          message =
+            if builtins.isAttrs declared then
+              "meta.warnings declares ${quoted (builtins.attrNames declared)}, but meta.name is not set. Kix needs meta.name to form each full warning name (`package.<meta.name>.<shortName>`), so Kix stopped the build."
+            else
+              "meta.warnings is set, but meta.name is not set. Kix needs meta.name to form each full warning name (`package.<meta.name>.<shortName>`), so Kix stopped the build.";
           fix = "Set meta.name to the package's name, such as \"my-package\".";
         };
 

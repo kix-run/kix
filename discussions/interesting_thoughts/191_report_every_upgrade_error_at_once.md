@@ -1,9 +1,23 @@
 # 191: Report every config change a cluster needs in one run
 
-**Status:** Draft
-**Related:** `80_structured_diagnostics.md` (proposed "collect, then throw once"; the collection half shipped), `archive/168_0_10_cleanup.md` (the `kix-error/1` contract)
+**Status:** Parked (8 December 2026)
+**Related:** `../80_structured_diagnostics.md` (proposed "collect, then throw once"; the collection half shipped), `../168_0_10_cleanup.md` (the `kix-error/1` contract)
 
 Design doc. Open questions for the maintainer are marked **Q**.
+
+## Why it is parked
+
+The maintainer weighed option B's cost against what it buys and parked it.
+
+- **A rebuild takes seconds.** `kix export homelab-kind` (282 objects) took 7 to 8 seconds after a source change, and about 2 seconds with nothing changed. Five retries on three clusters cost a couple of minutes of builds. What cost the user was five rounds of reading an error, fixing it, and running again.
+- **It helps only an upgrade that hits several breaking changes at once.** Breaking changes should grow rarer as Kix nears 1.0.
+- **It costs a lot and adds a new failure.** About 40 refusal sites need a stand-in each, and every future refusal needs one too. A record that never reaches the collector lets a build pass with the old form still in place.
+
+Option A2 is not worth building either, since a skipped rebuild saves seconds.
+
+What shipped: point 4 of option B. A missing `meta.name` is now reported in the same build as a `meta.warnings` that is not an attribute set.
+
+Come back to this doc if upgrade reports keep asking for every error in one run, or if builds of real clusters turn out to take minutes.
 
 ## Problem
 
