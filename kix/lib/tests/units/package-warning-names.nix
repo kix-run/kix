@@ -231,7 +231,8 @@ in
 
   # A declaration in the wrong form fails the build: no `meta.name`, a
   # name or a short name in the wrong form, no description, an unknown
-  # level, and an unknown key.
+  # level, and an unknown key. `meta.warnings` in a form other than an
+  # attribute set and a missing `meta.name` fail together.
   package-warning-names-bad-declaration-refused =
     let
       bad = meta: needles: refuses needles (modulesOf (package { inherit meta; }) { });
@@ -243,6 +244,12 @@ in
     bad { inherit (declares) warnings; } [
       "but meta.name is not set"
       "Set meta.name to the package's name"
+    ]
+    && bad { warnings = [ "The data volume is small" ]; } [
+      "meta.warnings must be an attribute set, got `list`."
+    ]
+    && bad { warnings = [ "The data volume is small" ]; } [
+      "meta.warnings is set, but meta.name is not set."
     ]
     && bad (declares // { name = "experimental/shop"; }) [
       "meta.name is \"experimental/shop\", which is not a valid package name. Kix stopped the build."
