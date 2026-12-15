@@ -130,10 +130,12 @@
 # other CRD schema and reads the objects 0.11.20 left behind. Upstream states
 # no upgrade path. Tested on kind from 0.11.20: the InfisicalAuth and
 # InfisicalStaticSecret written on 0.11.20 were reconciled by 0.11.22
-# unchanged. Going back to 0.11.20 is a deploy of the older package. It
-# prunes the InfisicalDynamicSecretLease CRD and every lease with it, and the
-# older operator ignores the kind. Delete each InfisicalDynamicSecretLease
-# first, while 0.11.22 still runs, so its finalizer revokes the lease.
+# unchanged. Going back to 0.11.20 is a deploy of the older package. Kix
+# keeps the InfisicalDynamicSecretLease CRD and every lease on the cluster,
+# and the older operator ignores the kind. It neither renews nor revokes a
+# lease, and a lease deleted under it stays on its finalizer. Delete each
+# InfisicalDynamicSecretLease while 0.11.22 still runs, so the operator
+# revokes the lease and removes the finalizer. Then delete the CRD by hand.
 # From 0.11.20, `spec.gcpIdToken.workloadIdentity` is in the InfisicalAuth
 # CRD. Going back to 0.11.19 drops it from every InfisicalAuth the next time
 # the object is written, and the older operator then signs in as its own
