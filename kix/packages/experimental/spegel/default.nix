@@ -85,20 +85,16 @@
 # KubeDaemonSetRolloutStuck). A mirror miss falls back the same way, so
 # hit and miss counts (`spegel_mirror_requests_total`) are for dashboards.
 #
-# Upgrades: From 0.8.1 to 0.8.2, Spegel's code, flags, and metrics do not
-# change. Only its Go toolchain and dependencies move, so the key and the
-# files below stay as they are, and going back to 0.8.1 works the same
-# way. Spegel keeps no data the version reads. Each node holds the
-# pod's libp2p key in /var/lib/spegel and the `hosts.toml` files the init
-# container writes. Spegel 0.8 reads the key 0.7 wrote, and its init
-# container rewrites each `hosts.toml` to name only the NodePort. During
-# the rolling update, a node that still runs 0.7 names hostPort 30020
-# first, and falls back to the NodePort, which stays at 30021 for that
-# reason. Spegel 0.8 replaces the metrics `spegel_advertised_images`,
-# `spegel_advertised_image_tags`, and `spegel_advertised_image_digests`
-# with `spegel_advertised_keys`. Upstream says nothing about going back. To
-# go back, deploy the previous Kix version: Spegel 0.7 reads the same key,
-# and its init container writes the two-mirror `hosts.toml` again.
+# Upgrades: From 0.8.2 to 0.8.3, Spegel's flags and metrics do not change.
+# Its dependencies move, including pion/dtls. Spegel now checks the
+# containerd registry config path that it is given against the path
+# containerd's CRI plugin reports, and exits when they differ. The kind
+# test cluster's containerd 2.2.0 passes that check. Each node keeps the
+# pod's libp2p key in /var/lib/spegel, and the `hosts.toml` files the init
+# container writes stay the same. Spegel 0.8.2 reads that key and writes
+# the same files, so going back to 0.8.2 works, as tested on kind. Upstream
+# says nothing about going back. To go back, deploy the previous Kix
+# version, which pins 0.8.2.
 
 {
   scope,
@@ -107,7 +103,7 @@
 }:
 let
   # meta.version and image.tag read this.
-  release = "v0.8.2";
+  release = "v0.8.3";
 
   name = scope.instanceName;
   ns = scope.namespaceName;
@@ -143,7 +139,7 @@ in
     # value that Kubernetes serves from 1.34 (the Spegel pull request that
     # added it names 1.34 as the version that introduced it), so an older
     # cluster is refused. Upstream states no Kubernetes range. Its
-    # integration tests run 1.35 to 1.37 at 0.8.2, and it states no failure
+    # integration tests run 1.35 to 1.37 at 0.8.3, and it states no failure
     # on a newer version, so none is refused. Move `supported` with
     # `release`.
     k8s = {
@@ -152,7 +148,7 @@ in
       supported = {
         minVersion = "1.35";
         maxVersion = "1.37";
-        source = "Spegel v0.8.2 Kubernetes integration tests (test/integration/kubernetes/kubernetes_test.go): 1.35.6, 1.36.2, and 1.37.0. Upstream states no Kubernetes support range.";
+        source = "Spegel v0.8.3 Kubernetes integration tests (test/integration/kubernetes/kubernetes_test.go): 1.35.6, 1.36.2, and 1.37.0. Upstream states no Kubernetes support range.";
       };
     };
     # The registry container reads the containerd socket and content store,
@@ -176,7 +172,7 @@ in
     image = kix.options.image {
       repository = "ghcr.io/spegel-org/spegel";
       tag = release;
-      digest = "sha256:b9897d9fca912fb667a794be7cb458b6002999c87e6c08db11c869fd685975f6";
+      digest = "sha256:c89c82cf699e160fb027d83e00e81547b77cbf083d0f8877a6992ecad49da6f4";
     };
 
     # Memory as upstream's chart sets it, a request equal to the limit;
@@ -287,8 +283,8 @@ in
               from = "cluster.containerd.contentPath, which the pod mounts";
               fix = "Remove it from extraArgs and set cluster.containerd.contentPath in the cluster definition instead.";
             }
-            # Spegel compares it with the path containerd 2.4 and later
-            # reports, and refuses to start when they differ.
+            # Spegel checks it against the path containerd's CRI plugin
+            # reports, and exits when they differ.
             {
               flags = [ "--containerd-registry-config-path=${containerd.registryConfigPath}" ];
               from = "cluster.containerd.registryConfigPath, which the init container writes";

@@ -619,7 +619,7 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | `mergeArgs` with `defaults` that `extraArgs` can override | node-exporter:115-150; a default kept first, `victoria-metrics-operator/operator.nix`:303-317 |
 | `mergeArgs` with `parser = "go"`, `parser = "paerser"`, and `families` | loki:351; traefik:442, 506-509 |
 | `mergeArgs` with `parser = "component-base"` | descheduler:269-272 |
-| `mergeArgs` with a flag and its value as two words, written as a list item of `flags` | `clickhouse-logs/vector-agent.nix`:213-229; several values, spegel:304-306 |
+| `mergeArgs` with a flag and its value as two words, written as a list item of `flags` | `clickhouse-logs/vector-agent.nix`:213-229; several values, spegel:307-309 |
 | `mergeArgs` on an attribute set of flags | victoria-metrics-agent:189-210 |
 | `argValues` to read what `extraArgs` gives a flag | external-dns:486; reloader:107-111 |
 | `argValues` with `boolean = true` for a boolean flag | `prometheus-operator/operator.nix`:20-45 |
