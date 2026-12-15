@@ -147,6 +147,13 @@
 # serves, or before the deploy when the Gateway's `addresses` keeps the old
 # one.
 #
+# Within the 1.10 line, a deploy of the new release replaces the
+# controller and reruns the certgen Job, which keeps the existing
+# certificates. The controller then rolls each Gateway's proxies once,
+# because their shutdown-manager sidecar runs the controller's image.
+# Deploying the earlier release goes back the same way: on kind, v1.10.0
+# to v1.10.1 and back kept every Gateway, route, and certificate Secret.
+#
 # Moving to another release: set `release` and the digest of `image`
 # (`crane digest docker.io/envoyproxy/gateway:<release>`), set
 # `operandImages` to the DefaultEnvoyProxyImage and DefaultRateLimitImage of
