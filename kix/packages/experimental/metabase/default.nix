@@ -76,9 +76,9 @@
 # went back to it and ran the questions saved on both versions. Metabase
 # 0.63.19 refuses a database that 0.65 migrated ("Downgrade detected") and
 # never becomes ready. To go back to an older major version, scale the
-# Deployment to zero, run the newer image once with the single argument `migrate down` (run_metabase.sh passes only its first
-# argument to Java) and the same database variables, then deploy the
-# older package version. Metabase 0.63.19 then started and kept a question
+# Deployment to zero, run the newer image once with the single argument
+# `migrate down` (run_metabase.sh passes only its first argument to Java)
+# and the same database variables, then deploy the older package version. Metabase 0.63.19 then started and kept a question
 # created on 0.65.5. Upstream recommends a backup of the application
 # database before every upgrade, and restoring it is the other way back.
 #
