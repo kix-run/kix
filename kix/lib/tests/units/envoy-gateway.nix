@@ -161,7 +161,7 @@ in
             "watch"
           ]
       ) clusterRole.rules
-      && lib.hasPrefix "docker.io/envoyproxy/gateway:v1.10.0@sha256:" container.image
+      && lib.hasPrefix "docker.io/envoyproxy/gateway:v1.10.1@sha256:" container.image
       && builtins.elem "envoyproxies.gateway.envoyproxy.io" crdNames
       && builtins.elem "gateways.gateway.networking.k8s.io" crdNames
       && cfg.gateway.controllerName == "gateway.envoyproxy.io/gatewayclass-controller"

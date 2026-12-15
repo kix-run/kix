@@ -120,6 +120,14 @@ let
         "1.37"
       ];
     };
+    "experimental/envoy-gateway-controller" = {
+      refuses = [ "1.33" ];
+      warns = [ "1.38" ];
+      accepts = [
+        "1.34"
+        "1.37"
+      ];
+    };
     "experimental/external-secrets" = {
       warns = [
         "1.36"
