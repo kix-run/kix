@@ -13,3 +13,9 @@ installation to appear in `system.clusters`. Options: make the Job wait until
 publishes, or have the clickhouse-cluster package publish readiness only
 after the operator reports every host in the cluster definition. A later
 deploy that reruns the Job repairs it.
+
+The later deploy then created `events` on replica 1 as a separate `Atomic`
+database, so its `events.events` got its own UUID and Keeper path
+(`/clickhouse/tables/{uuid}/{shard}`). The two replicas then held separate
+tables that did not replicate to each other. Rerunning the Job does not
+repair that part.
