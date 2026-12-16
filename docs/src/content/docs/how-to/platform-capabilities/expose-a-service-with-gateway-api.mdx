@@ -105,16 +105,18 @@ entry per element.
 
 ## Route TLS connections by hostname
 
-To forward encrypted TLS connections to backends by SNI hostname, configure a
-TLS passthrough listener on the Gateway and route traffic with a `TLSRoute`.
-Because the `traefik` package disables Traefik's CRD provider, this is the
-Gateway API replacement for a Traefik `IngressRouteTCP` that matches `HostSNI`.
+To forward encrypted TLS connections to backends by SNI hostname without
+terminating TLS at the Gateway, add a TLS passthrough listener to the Gateway
+and route traffic with a `TLSRoute`. On Traefik, this replaces a Traefik
+`IngressRouteTCP` matching `HostSNI` (the `traefik` package uses Gateway API
+only and disables Traefik's CRD provider).
 
-Both `traefik` and `envoy-gateway` accept `config.listeners`, a list of Gateway
-API v1 `Listener` entries using the upstream field names. Setting `listeners`
-replaces the default list (`HTTP` on port 80 and `HTTPS` on port 443, both with
-`allowedRoutes.namespaces.from = "All"`), so list every listener the Gateway
-should serve:
+Both `traefik` and `envoy-gateway` accept Gateway API v1 `Listener` entries
+under `config.listeners`, using the upstream field names. Setting
+`config.listeners` replaces the default listeners (`HTTP` on port 80 and
+`HTTPS` on port 443, both with `allowedRoutes.namespaces.from = "All"`), so
+include every listener the Gateway should serve. For example, on a `traefik`
+instance:
 
 ```nix
 instances.gateway-system.traefik.config.listeners = [
@@ -135,23 +137,24 @@ instances.gateway-system.traefik.config.listeners = [
 ];
 ```
 
-Listener constraints:
+Listener rules:
 
-- `tls.mode` accepts `"Terminate"` or `"Passthrough"`. `"Passthrough"` forwards
-  the encrypted TLS stream to the backend and is for `TLS` listeners only.
+- `tls.mode` accepts `"Terminate"` (decrypt TLS at the Gateway, the default) or
+  `"Passthrough"` (forward the encrypted TLS stream to the backend; `TLS`
+  listeners only).
 - `allowedRoutes.namespaces.from` accepts `"All"`, `"Same"` (the Gateway API
   default), or `"Selector"`.
-- Although the listener schema includes `HTTP`, `HTTPS`, `TLS`, `TCP`, and
-  `UDP`, the `traefik` package serves `HTTP`, `HTTPS`, and `TLS` listeners only
-  and fails evaluation on `TCP` or `UDP` listeners.
-- When the cluster enforces network policy, the `traefik` package opens only
-  ports 80 and 443 to clients and refuses a listener on any other port.
+- The `traefik` package supports `HTTP`, `HTTPS`, and `TLS` listeners only.
+  Setting `protocol` to `"TCP"` or `"UDP"` fails the build.
+- When network policy is enabled, the `traefik` package opens only ports 80 and
+  443 to clients and fails the build if a listener uses any other port.
 
-The `gateway-api` package installs the `TLSRoute` CRD
-(`gateway.networking.k8s.io/v1`), and Traefik watches `TLSRoute` objects. With
-the `traefik` package, the `Gateway` takes the instance name and lives in the
-instance's namespace (`gateway-system/traefik` here). A `TLSRoute` names that
-`Gateway` in `parentRefs`, lists SNI `hostnames`, and sends traffic to
+`kix.expose` creates `HTTPRoute` resources only on Gateway API, so create
+`TLSRoute` objects directly. The `gateway-api` package installs the `TLSRoute`
+CRD (`gateway.networking.k8s.io/v1`), and Traefik watches `TLSRoute` objects.
+Both `traefik` and `envoy-gateway` name the `Gateway` after the instance in the
+instance's namespace (`gateway-system/traefik` here). Point `parentRefs` at
+that `Gateway`, list the SNI `hostnames`, and set the target Service in
 `backendRefs`:
 
 ```yaml
@@ -172,8 +175,8 @@ spec:
           port: 8443
 ```
 
-`kix.expose` writes `HTTPRoute` resources only and does not write `TLSRoute`
-resources. A `TLSRoute` that application code creates at runtime is outside the
-Kix build: when network policy is enabled, Kix does not write a policy that
-lets the Traefik pods reach the backend of such a route, so whoever creates the
-route must also allow that traffic.
+Because `kix.expose` does not build `TLSRoute` resources, Kix does not generate
+an ingress network policy allowing the Gateway pods to reach a `TLSRoute`
+backend. When network policy is enabled (including when application code
+creates `TLSRoute` objects at runtime), add a network policy that allows traffic
+from the Gateway pods to the backend port.

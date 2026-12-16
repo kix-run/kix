@@ -3,7 +3,7 @@ title: "Composition helpers"
 description: "Helper functions on the kix argument for wiring environment variables, mounts, Services, routes, and monitoring."
 ---
 
-Writing raw Kubernetes manifests often means repeating the same boilerplate in multiple places, such as declaring a volume and its mount path separately or copying container ports into a matching Service. The `kix.*` composition helpers let you write each concern once: some transform container and workload specs directly, while others drop into a package's `build` list to wire ingress routes, Prometheus scraping, and post-deploy health checks. For RBAC rule and role-binding helpers (`scope.rbac.*`), which live on `scope`, see [RBAC helpers](/docs/reference/secrets-crds-and-rbac/#rbac-helpers).
+Writing raw Kubernetes manifests often means repeating the same boilerplate in multiple places, such as declaring a volume and its mount path separately or copying container ports into a matching Service. The `kix.*` composition helpers let you write each concern once: some transform container and workload specs directly, while others drop into a package's `build` list to wire ingress routes, Prometheus scraping, and post-deploy health checks. For RBAC rules and role bindings (`scope.rbac.*`), see [RBAC helpers](/docs/reference/secrets-crds-and-rbac/#rbac-helpers).
 
 :::note[Helpful background]
 - [07. Package anatomy and safe resource composition](/docs/tutorials/07-package-anatomy-and-safe-resource-composition/): see how `kix.withMounts`, `kix.mkEnvVars`, and `kix.service.fromWorkload` work together in a package.
