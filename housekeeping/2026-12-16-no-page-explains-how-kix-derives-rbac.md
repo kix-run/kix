@@ -1,0 +1,3 @@
+# 2026-12-16 · `docs/src/content/docs/concepts/` · The homepage says Kix builds RBAC, but no docs page explains how.
+
+`web/src/components/sections/RootIdea.astro:8` lists RBAC as something Kix builds from the access each package declares. The only RBAC docs are the `scope.rbac.*` and `mkRoleSet` reference tables in `reference/secrets-crds-and-rbac.mdx`. No Concepts page covers RBAC, and `composition-helpers.mdx` does not link to the RBAC tables. An outside user looked in the composition-helpers reference, found no RBAC helper, and could not tell what "derives RBAC" means. They also asked how to declare the API access of an application that calls the Kubernetes API next to its workload. Nothing in the docs answers that.
