@@ -42,7 +42,6 @@ const CONCEPTS_ORDER = [
   'concepts/dependency-injection',
   'concepts/availability-levels',
   'concepts/network-policy',
-  'concepts/rbac',
   'concepts/scorecard-levels',
   'concepts/helm-integration',
   'concepts/server-side-apply-and-drift',
