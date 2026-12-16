@@ -1,3 +1,0 @@
-# 2026-12-16 · `web/bunny/` · `https://kix.run/docs/llms.txt` sometimes returns 404.
-
-An outside user who ran the homepage agent prompt reported a 404 here, and so did one request at 17:45:44 UTC on 16 Dec 2026. Requests six seconds later, and every retry after that, returned 200 from BunnyCDN (`cdn-cachedat 17:45:50`). No pages.yml run was in progress at that time. The homepage prompt (`web/src/components/sections/AgentPrompt.astro`) starts by reading this file, so one 404 leaves an agent with no index of the docs. `/docs/v0.11/llms.txt` and `/docs/main/llms.txt` returned 200 throughout. Places to start looking: a cached 404 at one edge, and how `web/bunny/site.py publish` switches the edge rule and purges the cache.

@@ -39,7 +39,7 @@ The user-facing documentation lives in `docs/src/content/docs/` (deployed to `ht
 | Scorecard schemas and built-in rules | `docs/src/content/docs/reference/scorecard-and-rules.mdx` |
 | Always-on cross-resource validation checks | `docs/src/content/docs/reference/validation-checks.mdx` |
 | `kix.run/*` annotations/labels, `Activation`, `PackageInstance`, deploy receipts | `docs/src/content/docs/reference/annotations-crds-and-receipts.mdx` |
-| Core architecture & mental model explanations | `docs/src/content/docs/concepts/the-dependency-graph.mdx`, `docs/src/content/docs/concepts/dependency-injection.mdx`, `docs/src/content/docs/concepts/packages-and-clusters.mdx`, `docs/src/content/docs/concepts/network-policy.mdx`, `docs/src/content/docs/concepts/helm-integration.mdx` |
+| Core architecture & mental model explanations | `docs/src/content/docs/concepts/the-dependency-graph.mdx`, `docs/src/content/docs/concepts/dependency-injection.mdx`, `docs/src/content/docs/concepts/packages-and-clusters.mdx`, `docs/src/content/docs/concepts/network-policy.mdx`, `docs/src/content/docs/concepts/rbac.mdx`, `docs/src/content/docs/concepts/helm-integration.mdx` |
 
 ## Housekeeping: log what you notice
 

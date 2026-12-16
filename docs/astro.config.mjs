@@ -143,6 +143,7 @@ export default defineConfig({
                   items: [
                     'concepts/availability-levels',
                     'concepts/network-policy',
+                    'concepts/rbac',
                     'concepts/scorecard-levels',
                     'concepts/helm-integration',
                     'concepts/server-side-apply-and-drift',

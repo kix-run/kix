@@ -1,0 +1,30 @@
+---
+title: "Access control (RBAC)"
+description: "Package authors declare Kubernetes RBAC permissions by intent, and Kix wires ServiceAccounts, roles, bindings, deploy order, and reference checks."
+---
+
+Kix cannot tell from a container image which Kubernetes API calls a program makes at runtime, so it does not infer or derive RBAC permissions automatically. Package authors write the permissions a workload needs, and Kix turns those declarations into standard Kubernetes RBAC objects, wires them to the workload's ServiceAccount, orders their rollout and removal, and checks the wiring before deployment.
+
+## Declaring permissions by intent
+
+Writing raw Kubernetes Role and ClusterRole rules means repeating verb lists and remembering which subresources each controller updates. In a Kix package, authors express rules by intent instead: watching a resource, reconciling it (including its status subresource), owning it, reading and writing it, or emitting events. Kix expands those intents into standard Role and ClusterRole policy rules and merges duplicate rule groups automatically.
+
+A single helper call creates both the role and its RoleBinding or ClusterRoleBinding to the package's ServiceAccount, reading the ServiceAccount's name from Kix's object reference rather than a plain string. For several operators, the package copies the ClusterRole shipped by the upstream project instead of rewriting every rule, and a continuous integration check flags the package whenever that copy falls behind upstream.
+
+Because the binding references the ServiceAccount object and the pod template references that same ServiceAccount, Kix orders their rollout without extra dependency lists. During deployment, Kix creates the ServiceAccount first, applies the role and binding next, and starts each workload whose pods use that ServiceAccount only after its permissions are in place. When Kix removes them, it deletes the workloads first and removes the binding afterward so pods can finish shutting down before losing API access.
+
+## What Kix checks before deployment
+
+At build time, Kix runs two always-on reference checks on RBAC wiring across the cluster. Every workload's ServiceAccount must exist in the build unless it is unset or uses the default ServiceAccount. Every RoleBinding and ClusterRoleBinding must reference a Role or ClusterRole present in the build, apart from Kubernetes' built-in roles (names starting with "system:", along with admin, edit, view, and cluster-admin).
+
+Kix also gates full cluster access at evaluation time. Any ClusterRoleBinding to cluster-admin, or any ClusterRole that grants every verb on every resource in every API group, fails the build until the cluster definition approves it for that instance.
+
+Before applying changes, Kix's plan step sends every object to the Kubernetes API server as a server-side dry run. If the API server would refuse a role or binding, for example because a role grants more permissions than the person deploying holds, that refusal shows up during planning before the deploy runs.
+
+## What Kix does not check, and applications that call the Kubernetes API
+
+Kix verifies how RBAC objects connect, while leaving the contents of permission rules to the package author and the Kubernetes API server. Build checks do not verify whether rules name resources and API groups that exist, so a misspelled resource passes evaluation and the program then fails at runtime with a forbidden error. Kix also does not check whether a binding's subjects exist, whether rules are broader than needed short of full cluster access, or whether the declared rules cover every API call the program makes.
+
+For an application of your own that calls the Kubernetes API, such as a service that creates namespaces for new customers, declare its ServiceAccount, role, and binding in the same package as its Deployment. It then gets the rollout and removal order, the two reference checks, and the full-cluster approval gate above, while nothing checks the rules against what the application code does.
+
+Next, read [Scorecard levels](/docs/concepts/scorecard-levels/) to see how Kix separates always-on reference checks from phased security and reliability rules. For the RBAC rule builders, validation checks, and cluster approval settings, see [Secrets, CRDs, and RBAC: RBAC helpers](/docs/reference/secrets-crds-and-rbac/#rbac-helpers), [Validation checks](/docs/reference/validation-checks/), and [Cluster configuration: Pod security floor and approvals](/docs/reference/cluster-configuration/#pod-security-floor-and-approvals).
