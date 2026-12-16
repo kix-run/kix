@@ -168,14 +168,15 @@ let
   containerOf = name: sts: lib.findFirst (c: c.name == name) null sts.spec.template.spec.containers;
   envOf = c: lib.listToAttrs (map (e: lib.nameValuePair e.name e) c.env);
 
-  # The ports the stub enforcer's policies in `messaging` admit from
-  # `instance`'s pods.
+  # Return the ports the stub enforcer's policies in `messaging` admit from
+  # `instance`'s pods. `prefix` is the caller's namespace and a dash when the
+  # caller runs outside `messaging`, and empty otherwise.
   ingressPortsFrom =
-    instance: all:
+    prefix: instance: all:
     let
-      cnps = builtins.filter (m: lib.hasPrefix "${instance}-deployment-${instance}-to-" m.metadata.name) (
-        ofKind "CiliumNetworkPolicy" (inNs "messaging" all)
-      );
+      cnps = builtins.filter (
+        m: lib.hasPrefix "${prefix}${instance}-deployment-${instance}-to-" m.metadata.name
+      ) (ofKind "CiliumNetworkPolicy" (inNs "messaging" all));
     in
     lib.sort lib.lessThan (
       lib.concatMap (p: lib.concatMap (i: map (x: x.port) (i.ports or [ ])) p.spec.ingress) cnps
@@ -278,10 +279,10 @@ in
       && clientEnv.NATS_HOST.value == "nats.messaging.svc.cluster.local"
       && clientEnv.NATS_PORT.value == "4222"
       && pollerEnv.MONITOR.value == "nats-headless.messaging.svc.cluster.local:8222"
-      && ingressPortsFrom "consumer" (ms client) == [ 4222 ]
-      && ingressPortsFrom "consumer" (ms poller) == [ 8222 ]
-      && ingressPortsFrom "consumer" (ms remoteClient) == [ 4222 ]
-      && ingressPortsFrom "consumer" (ms remotePoller) == [ 8222 ]
+      && ingressPortsFrom "" "consumer" (ms client) == [ 4222 ]
+      && ingressPortsFrom "" "consumer" (ms poller) == [ 8222 ]
+      && ingressPortsFrom "apps-" "consumer" (ms remoteClient) == [ 4222 ]
+      && ingressPortsFrom "apps-" "consumer" (ms remotePoller) == [ 8222 ]
       && out.credentials != null
       && out.jetstream
       && out.version == "2.15.3"
@@ -289,8 +290,8 @@ in
     || throw "nats out: ${
       builtins.toJSON {
         inherit clientEnv pollerEnv;
-        clientPorts = ingressPortsFrom "consumer" (ms client);
-        pollerPorts = ingressPortsFrom "consumer" (ms poller);
+        clientPorts = ingressPortsFrom "" "consumer" (ms client);
+        pollerPorts = ingressPortsFrom "" "consumer" (ms poller);
       }
     }";
 

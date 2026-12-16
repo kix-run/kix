@@ -2209,7 +2209,7 @@ in
         modules = [ netpolOn ];
       });
       egress = byName "postgres-cluster-postgres-egress" withImport;
-      ingress = byName "postgres-cluster-postgres-to-old-db-ingress" withImport;
+      ingress = byName "data-postgres-cluster-postgres-to-old-db-ingress" withImport;
       toSource = builtins.filter (r: (r.stubRule or "") == "service-egress") egress.spec.egress;
       plain = policies (cnpg {
         database = null;

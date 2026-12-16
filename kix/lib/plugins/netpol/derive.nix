@@ -33,6 +33,14 @@ let
   writesIngressOver =
     defaultDenyNamespaces: edge:
     (edge.targetDeployed or true) || builtins.elem edge.targetNamespace defaultDenyNamespaces;
+
+  # Return the start of a policy's name for an instance. A policy written
+  # in another namespace than the instance's starts with the instance's
+  # namespace, so two instances of one name in two namespaces that call the
+  # same target get two policies.
+  namePrefix =
+    qualified: namespaceName: instanceName:
+    if qualified then "${namespaceName}-${instanceName}" else instanceName;
 in
 {
   workloadPolicies =
@@ -164,7 +172,9 @@ in
                     selector = edge.targetSelector;
                     ingress = [ ingressRule ];
                     extraArgs = {
-                      name = "${instanceName}-${lib.toLower workloadKind}-${wName}-to-${edge.name}-ingress";
+                      name = "${
+                        namePrefix (edge.targetNamespace != namespaceName) namespaceName instanceName
+                      }-${lib.toLower workloadKind}-${wName}-to-${edge.name}-ingress";
                       labels = {
                         ${kixKeys.policyType} = "caller-ingress";
                       };
@@ -379,8 +389,7 @@ in
           # A policy placed in another namespace carries this instance's
           # namespace in its name, so two instances of one name in different
           # namespaces do not collide there.
-          policyPrefix =
-            if operandNamespace == namespaceName then instanceName else "${namespaceName}-${instanceName}";
+          policyPrefix = namePrefix (operandNamespace != namespaceName) namespaceName instanceName;
 
           # The custom resource as `kix.run/operand-of` names it, in the
           # four-part form when the policy is in another namespace.
@@ -454,7 +463,11 @@ in
                     })
                   ];
                   extraArgs = {
-                    name = "${policyPrefix}-${lib.toLower r.kind}-${r.name}-to-${edge.name}-ingress";
+                    name = "${
+                      namePrefix (
+                        edge.targetNamespace != namespaceName || operandNamespace != namespaceName
+                      ) namespaceName instanceName
+                    }-${lib.toLower r.kind}-${r.name}-to-${edge.name}-ingress";
                     labels = {
                       ${kixKeys.policyType} = "caller-ingress";
                     };
