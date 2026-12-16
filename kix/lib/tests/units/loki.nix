@@ -52,6 +52,10 @@ let
       config ? { },
       bucket ? false,
       url ? "https://s3.example.net",
+      # The stand-in's `expireAfterDays` and `permissions`: "absent" leaves
+      # the field out.
+      expireAfterDays ? "absent",
+      permissions ? "absent",
     }:
     {
       storage = {
@@ -84,7 +88,9 @@ let
           bucket = "logs-${ns}";
           region = "eu-west-1";
           credentials = ref.${ns}.logs-bucket-key;
-        };
+        }
+        // lib.optionalAttrs (expireAfterDays != "absent") { inherit expireAfterDays; }
+        // lib.optionalAttrs (permissions != "absent") { inherit permissions; };
       };
     };
 
@@ -819,4 +825,43 @@ in
         }
       ];
     };
+
+  # A bucket whose provider reports an expiry is refused (K1846): it would
+  # delete Loki's index and cluster seed. No expiry (null), and a provider
+  # that does not say (the field left out), are accepted.
+  loki-bucket-expiry =
+    let
+      withExpiry = days: withBucket { } // { expireAfterDays = days; };
+    in
+    lokiFails (withExpiry 30)
+    && lokiFails (withExpiry 3650)
+    && !lokiFails (withExpiry null)
+    && !lokiFails (withBucket { })
+    && !lokiFails { };
+
+  # A key that may not read or write the bucket is refused (K4119): Loki
+  # reads and writes chunks and its index, and the compactor deletes them.
+  # A writer's rights, and a provider that does not say, are accepted.
+  loki-bucket-permissions =
+    let
+      withRights = permissions: withBucket { } // { inherit permissions; };
+    in
+    lokiFails (withRights {
+      read = true;
+      write = false;
+      owner = false;
+    })
+    && lokiFails (withRights {
+      read = false;
+      write = true;
+    })
+    && !lokiFails (withRights {
+      read = true;
+      write = true;
+      owner = false;
+    })
+    && !lokiFails (withRights {
+      owner = false;
+    })
+    && !lokiFails (withBucket { });
 }

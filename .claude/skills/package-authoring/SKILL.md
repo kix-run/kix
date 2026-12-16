@@ -263,7 +263,10 @@ the defaults fails there.
   result of `mkContract { name; alias; fields; remedyNoun ? ; extraProblems ? ;
   helpers ? { }; options ? null; }`. Every contract then has the same parts:
   `name`, `alias`, `fields`, `problems`, `check`, `assertions`, `require`,
-  `requireAs`, `helpers`, and `options`. A field without `required` is required. The
+  `requireAs`, `helpers`, and `options`. A field without `required` is required. Set
+  `required = false` and `providerMayOmit = true` when a provider may not know a
+  field's value and may omit it from `root.out`; omitting the field means
+  "unknown", which is distinct from `null`. The
   contract's own functions go under `helpers`
   (`kix/contracts/stable/redis.nix`).
 - A package that renames a dependency sets `deps.<arg>.renamedFrom = { name

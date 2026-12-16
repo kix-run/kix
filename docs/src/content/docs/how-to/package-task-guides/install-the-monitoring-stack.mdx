@@ -174,7 +174,13 @@ changed after its date began; its log prints the date to set.
 Do not configure object-expiration lifecycle rules on the bucket (such as
 `lifecycle.expireAfterDays` on `garage-bucket`). Loki's compactor deletes
 expired chunks itself, and bucket lifecycle rules delete long-lived index files
-that queries need.
+that queries need. The build refuses a bucket whose provider reports an expiry,
+such as a `garage-bucket` instance with `lifecycle.expireAfterDays` set. It
+cannot see a rule on a `kix.mkImport` that omits `expireAfterDays`, so check
+buckets outside the cluster yourself. To expire old logs, use Loki's
+`retention.period` and `retention.streams` instead. Loki also needs a key that
+can read and write the bucket, so the build refuses a read-only
+`garage-bucket` instance (`permissions.write = false`).
 
 On graceful shutdown, Loki flushes in-memory chunks to the bucket before
 exiting. If the pod stops abruptly and the volume claim is lost, Loki keeps all

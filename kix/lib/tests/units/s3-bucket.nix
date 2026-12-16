@@ -63,6 +63,28 @@ in
     && !checks (providerOut // { url = "https://s3.example.net:abc"; })
     && !checks (providerOut // { url = "https://s3.example.net?x=1"; })
     && !checks (providerOut // { bucket = ""; })
+    # A provider may leave expireAfterDays out (unknown), or give null or a
+    # positive number of days; another value is refused.
+    && checks (providerOut // { expireAfterDays = null; })
+    && checks (providerOut // { expireAfterDays = 30; })
+    && !checks (providerOut // { expireAfterDays = 0; })
+    && !checks (providerOut // { expireAfterDays = "30"; })
+    # `permissions` may be left out, or hold some of read, write, and owner
+    # as booleans; another key or value is refused.
+    && checks (
+      providerOut
+      // {
+        permissions = {
+          read = true;
+          write = false;
+          owner = false;
+        };
+      }
+    )
+    && checks (providerOut // { permissions.write = true; })
+    && !checks (providerOut // { permissions.write = "yes"; })
+    && !checks (providerOut // { permissions.delete = true; })
+    && !checks (providerOut // { permissions = [ "read" ]; })
     && !checks (
       providerOut
       // {
