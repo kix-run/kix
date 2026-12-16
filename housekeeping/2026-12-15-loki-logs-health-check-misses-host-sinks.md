@@ -1,3 +1,0 @@
-# 2026-12-15 · `kix/packages/experimental/loki-logs` · The health check watches only the pod log sink, so a failing host-auth or audit agent passes the deploy.
-
-`vectorAgent.healthCheck { sink = "loki"; }` scrapes the pod log agents behind `<name>-metrics`. The host-auth agents (`<name>-host-auth-metrics`) and the audit agents (`<name>-audit-metrics`) are not checked, and `kix.healthCheck` names its Job `<instance>-health`, so a package cannot add a second check. Host-auth events are rare, so "sent rose" cannot be required of that agent, but "errors flat" could be. The package's alerts cover both agents once Prometheus scrapes them.

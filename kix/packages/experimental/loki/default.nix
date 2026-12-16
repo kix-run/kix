@@ -98,7 +98,16 @@
 # such as garage-bucket's `lifecycle.expireAfterDays`. Such a rule deletes
 # index files and the cluster seed that Loki keeps for as long as the
 # store lives, and queries then fail. The compactor deletes expired chunks
-# itself.
+# itself. The build refuses an s3Bucket dependency whose `out` reports an
+# expiry (`expireAfterDays` set, [K1846]). It cannot see a rule on a
+# kix.mkImport that leaves the field out, so that is accepted and the
+# warning still applies.
+#
+# The key must read and write the bucket: Loki reads and writes chunks and
+# its index there, and the compactor deletes them. The build refuses an
+# s3Bucket dependency whose `out.permissions` sets `read` or `write` to
+# false ([K4119]), such as a read-only garage-bucket instance. A
+# kix.mkImport that leaves `permissions` out is accepted.
 #
 # Retention: `retention.period` keeps every stream for that long (7 days by
 # default). `retention.streams` keeps the streams that match a selector

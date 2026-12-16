@@ -30,10 +30,13 @@
   #
   # - `name`, `alias`, `fields`: as given. `alias` is the dependency name a
   #   consumer takes the contract under. A field without `required` is
-  #   required.
+  #   required. A field with `providerMayOmit = true` may be missing from a
+  #   provider's `out` too, for a fact a provider may not know; its absence
+  #   then means "unknown", which a consumer must treat apart from null.
   # - `check scope out`: validate that a provider's `root.out` defines every
-  #   field in `fields` with the expected shape, and return `out`. The error
-  #   names the provider instance in `scope`.
+  #   field in `fields` with the expected shape, apart from the fields a
+  #   provider may omit, and return `out`. The error names the provider
+  #   instance in `scope`.
   # - `problems out`: return the list of missing or malformed field messages
   #   for a consumer (requiring only fields with `required = true`, plus shape
   #   checks on optional fields when present).
@@ -67,7 +70,9 @@
             f = fields.${field};
           in
           if !(out ? ${field}) then
-            lib.optional (all || f.required or true) "${field} is missing (${f.shape})"
+            lib.optional (
+              (all && !(f.providerMayOmit or false)) || f.required or true
+            ) "${field} is missing (${f.shape})"
           else if !(f.test out.${field}) then
             [ "${field} is not ${f.shape}" ]
           else

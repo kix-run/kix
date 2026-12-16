@@ -3,9 +3,9 @@
 # consumer that takes the `s3Bucket` dependency.
 #
 # A provider package (garage-bucket) calls `check`, which requires every
-# field. A consumer validates its dependency with `assertions`, so a
-# `kix.mkImport` standing for a bucket elsewhere publishes the required
-# fields only.
+# field but `expireAfterDays` and `permissions`. A consumer validates its dependency with
+# `assertions`, so a `kix.mkImport` standing for a bucket elsewhere
+# publishes the required fields only.
 {
   mkContract,
   credentialsField,
@@ -41,6 +41,40 @@ let
       required = false;
       shape = "true or false for whether clients must put the bucket name in the URL path (<url>/<bucket>) instead of the hostname";
       test = builtins.isBool;
+    };
+    # The bucket's expiry rule. null: the provider says the store keeps each
+    # object until a client deletes it. A number: the store deletes every
+    # object in the bucket that many days after it was written. Absent: the
+    # provider does not say, as a kix.mkImport that leaves it out, or a
+    # provider that cannot see the rule, such as a read-only garage-bucket
+    # instance whose bucket another instance writes. A consumer that a
+    # whole-bucket expiry would break refuses a number.
+    expireAfterDays = {
+      required = false;
+      providerMayOmit = true;
+      shape = "null (no automatic object expiry) or a positive integer number of days";
+      test = v: v == null || (builtins.isInt v && v > 0);
+    };
+    # What the key may do on the bucket: `read` lists and reads objects,
+    # `write` writes and deletes them, and `owner` changes the bucket's
+    # settings. Absent, or a key absent from it: the provider does not say,
+    # as a kix.mkImport that leaves it out.
+    permissions = {
+      required = false;
+      providerMayOmit = true;
+      shape = "an attribute set of optional booleans (read, write, and owner, with no other keys)";
+      test =
+        v:
+        builtins.isAttrs v
+        && builtins.all (
+          k:
+          builtins.elem k [
+            "read"
+            "write"
+            "owner"
+          ]
+          && builtins.isBool v.${k}
+        ) (builtins.attrNames v);
     };
     credentials = credentialsField {
       keys = [
