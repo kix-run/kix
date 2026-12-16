@@ -292,6 +292,7 @@ together.
 | `version.nix` | Version grammar and comparison. |
 | `util.nix` | Small value helpers. |
 | `api-groups.json` | Built-in API groups and the CRD groups Kix knows (matched by the CLI). |
+| `rbac-resources.nix` | The resource names `scope.rbac` accepts in built-in API groups, read from `rbac-resources.json`, which `scripts/k8s-rbac-resources.py` writes from Kubernetes API discovery. |
 
 ### `vocab/`
 

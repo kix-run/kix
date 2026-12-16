@@ -4,10 +4,22 @@
 { lib }:
 
 let
-  mkRef = apiGroup: resource: {
-    inherit apiGroup resource;
-    resourceNames = null;
-  };
+  inherit (import ../core/error.nix { inherit lib; }) fail;
+
+  inherit (import ../core/rbac-resources.nix { inherit lib; }) resourceProblem;
+
+  mkRef =
+    apiGroup: resource:
+    let
+      problem = resourceProblem apiGroup resource;
+    in
+    if problem != null then
+      fail problem
+    else
+      {
+        inherit apiGroup resource;
+        resourceNames = null;
+      };
 
   rule =
     ref: verbs:
@@ -93,13 +105,7 @@ rec {
 
   restrictTo = names: ref: ref // { resourceNames = names; };
 
-  sub =
-    suffix: ref:
-    ref
-    // {
-      resource = "${ref.resource}/${suffix}";
-      resourceNames = null;
-    };
+  sub = suffix: ref: mkRef ref.apiGroup "${ref.resource}/${suffix}";
 
   watch = mkIntent (ref: [
     (rule ref [
