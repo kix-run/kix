@@ -132,7 +132,6 @@ let
             # Core resources the operator manages for operands
             (core.configmaps |> full)
             (core "configmaps/finalizers" |> allow [ "update" ])
-            (core "configmaps/status" |> watch)
             (core.endpoints |> full)
             (core.events |> full)
             (core.persistentvolumeclaims |> full)
