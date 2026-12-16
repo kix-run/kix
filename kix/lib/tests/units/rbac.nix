@@ -64,7 +64,7 @@ in
   rbac-misspelt-resource-is-refused =
     !(builds (group "apps" [ "deployment" ] |> (g: g.deployment) |> rbac.watch))
     && expectText [
-      "[K5209] scope.rbac received 'deployment', which is not a resource in API group 'apps'."
+      "[K5209] In scope.rbac, 'deployment' is not a resource in API group 'apps'."
       "Fix: Use 'deployments' instead of 'deployment'."
     ] (problemText "apps" "deployment")
     && expectText [ "Use 'configmaps' instead of 'configmap'." ] (problemText "" "configmap");
@@ -73,14 +73,14 @@ in
     !(builds (core "pods/logs" |> rbac.watch))
     && !(builds (core.pods |> sub "logs" |> rbac.watch))
     && expectText [
-      "scope.rbac received 'pods/logs' in the core API group, but 'pods' has no 'logs' subresource."
+      "In scope.rbac, 'pods/logs' is not a subresource in the core API group: 'pods' has no 'logs' subresource."
       "'log'"
     ] (problemText "" "pods/logs");
 
   rbac-resource-of-another-group-is-refused =
     !(builds (core "deployments" |> rbac.watch))
     && expectText [
-      "scope.rbac received 'deployments', which is not a resource in the core API group."
+      "In scope.rbac, 'deployments' is not a resource in the core API group."
       "'deployments' is in API group 'apps'."
     ] (problemText "" "deployments");
 

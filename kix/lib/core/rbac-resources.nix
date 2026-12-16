@@ -37,7 +37,7 @@ let
       otherGroups = builtins.filter (g: g != apiGroup && resourceData.groups.${g} ? ${base}) (
         builtins.attrNames resourceData.groups
       );
-      outcome = "Kix stopped the build. Kubernetes accepts unknown names in RBAC rules, so this rule would grant no permissions and any workload that needs it would fail at runtime with \"forbidden\".";
+      outcome = "Kix stopped the build. Kubernetes accepts unknown names in RBAC rules, so this rule would grant no permissions. Workloads that need it would fail at runtime with \"forbidden\".";
       list = xs: builtins.concatStringsSep ", " (map (x: "'${x}'") xs);
     in
     if known == null || lib.hasInfix "*" base then
@@ -45,7 +45,7 @@ let
     else if !(known ? ${base}) then
       {
         id = "K5209";
-        message = "scope.rbac received '${resource}', which is not a resource in ${groupText apiGroup}. ${outcome}";
+        message = "In scope.rbac, '${resource}' is not a resource in ${groupText apiGroup}. ${outcome}";
         fix =
           if suggestion != null then
             "Use '${withSub suggestion}' instead of '${resource}'. RBAC rules use lowercase plural resource names."
@@ -55,9 +55,9 @@ let
                 groupText (builtins.head otherGroups)
               else
                 "API groups ${list otherGroups}"
-            }. Pass its API group to scope.rbac.group instead, for example: scope.rbac.group \"${builtins.head otherGroups}\" [ \"${base}\" ]."
+            }. Use that API group with scope.rbac.group (for example, scope.rbac.group \"${builtins.head otherGroups}\" [ \"${base}\" ])."
           else
-            "Fix the spelling of '${resource}', or remove the rule. RBAC rules use lowercase plural resource names (such as 'deployments'), as listed by `kubectl api-resources`.";
+            "Fix the spelling of '${resource}', move it to its own API group with scope.rbac.group, or remove the rule. RBAC rules use lowercase plural resource names (such as 'deployments'), as listed by `kubectl api-resources`.";
       }
     else if
       sub == ""
@@ -70,16 +70,16 @@ let
     else
       {
         id = "K5209";
-        message = "scope.rbac received '${resource}' in ${groupText apiGroup}, but '${base}' has no '${sub}' subresource. ${outcome}";
+        message = "In scope.rbac, '${resource}' is not a subresource in ${groupText apiGroup}: '${base}' has no '${sub}' subresource. ${outcome}";
         fix =
           "Fix the subresource name '${sub}', or remove the rule. "
           + (
             if subs == [ ] then
-              "'${base}' only has the 'finalizers' subresource."
+              "'${base}' has only the 'finalizers' subresource."
             else
               "Valid subresources for '${base}': ${list (subs ++ resourceData.anyResourceSubresources)}."
           )
-          + " If this rule came from scope.rbac.reconcile (which adds 'status'), use scope.rbac.full or scope.rbac.allow instead.";
+          + " If you called scope.rbac.reconcile (which adds a 'status' rule), use scope.rbac.allow or scope.rbac.full instead.";
       };
 in
 {
