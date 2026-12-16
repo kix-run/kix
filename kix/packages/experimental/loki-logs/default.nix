@@ -50,7 +50,11 @@
 # Limits: each host agent's file lists its own. The Vector agent itself
 # (options, pod spec, RBAC, health check, supported Kubernetes versions,
 # and upgrade notes) comes from ../clickhouse-logs/vector-agent.nix, which
-# clickhouse-logs shares. The health check watches the pod log sink only.
+# clickhouse-logs shares. With `healthCheck.enabled`, the deploy waits until
+# the pod log agents' sink sent events, and fails when any agent's Loki sink
+# reports errors. The host agents need not send anything, because their
+# sources can be quiet for long. The check runs again when any agent's
+# DaemonSet changes.
 
 {
   scope,
@@ -260,6 +264,24 @@ in
     hostAuth.monitor
     audit.monitor
 
-    (vectorAgent.healthCheck { sink = "loki"; })
+    # The host agents' sources can be quiet for long, so their sinks are
+    # checked for errors only.
+    (vectorAgent.healthCheck {
+      sink = "loki";
+      quietAgents =
+        { self, ... }:
+        map
+          (key: {
+            sink = "loki";
+            service = self."${key}Service";
+            workload = self."${key}DaemonSet";
+          })
+          (
+            builtins.filter (key: self ? "${key}Service") [
+              "hostAuth"
+              "audit"
+            ]
+          );
+    })
   ];
 }

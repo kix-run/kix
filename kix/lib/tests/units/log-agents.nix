@@ -836,6 +836,94 @@ in
       }
     }";
 
+  # The health Job checks the host agents too, through VECTOR_QUIET_AGENTS,
+  # only for the host agents that are on, and runs again when the pod log
+  # DaemonSet or one of theirs changes. Without them its env is the pod log
+  # agents' alone. clickhouse-logs' Job runs again when its DaemonSet
+  # changes too.
+  log-agents-loki-logs-health-host-agents =
+    let
+      jobOf =
+        config:
+        byName "loki-logs-health" (
+          ofKind "Job" (
+            manifests (lokiLogsCluster {
+              config = config // {
+                healthCheck.enabled = true;
+              };
+            })
+          )
+        );
+      checksumsOf =
+        config:
+        builtins.filter (lib.hasPrefix "checksum/daemonset") (
+          builtins.attrNames (jobOf config).spec.template.metadata.annotations
+        );
+      envOf =
+        config:
+        let
+          job = byName "loki-logs-health" (
+            ofKind "Job" (
+              manifests (lokiLogsCluster {
+                config = config // {
+                  healthCheck.enabled = true;
+                };
+              })
+            )
+          );
+        in
+        builtins.listToAttrs (
+          map (
+            e: lib.nameValuePair e.name (e.value or null)
+          ) (builtins.head job.spec.template.spec.containers).env
+        );
+      path = "/var/log/kubernetes/audit/audit.log";
+      urlOf = service: "http://${service}.logs.svc.cluster.local:9598/metrics";
+      none = envOf { };
+      hostAuthOnly = envOf { hostAuth.enabled = true; };
+      both = envOf {
+        hostAuth.enabled = true;
+        apiServerAudit = {
+          enabled = true;
+          inherit path;
+        };
+      };
+    in
+    (
+      !(none ? VECTOR_QUIET_AGENTS)
+      && none.VECTOR_SINK == "loki"
+      && hostAuthOnly.VECTOR_QUIET_AGENTS == "loki@${urlOf "loki-logs-host-auth-metrics"}"
+      &&
+        both.VECTOR_QUIET_AGENTS
+        == "loki@${urlOf "loki-logs-host-auth-metrics"} loki@${urlOf "loki-logs-audit-metrics"}"
+      && both.VECTOR_METRICS_URL == none.VECTOR_METRICS_URL
+      && checksumsOf { } == [ "checksum/daemonset-loki-logs" ]
+      &&
+        checksumsOf {
+          hostAuth.enabled = true;
+          apiServerAudit = {
+            enabled = true;
+            inherit path;
+          };
+        } == [
+          "checksum/daemonset-loki-logs"
+          "checksum/daemonset-loki-logs-audit"
+          "checksum/daemonset-loki-logs-host-auth"
+        ]
+      &&
+        builtins.filter (lib.hasPrefix "checksum/daemonset") (
+          builtins.attrNames
+            (byName "clickhouse-logs-health" (
+              ofKind "Job" (
+                manifests (clickhouseLogsCluster {
+                  config.healthCheck.enabled = true;
+                })
+              )
+            )).spec.template.metadata.annotations
+        ) == [ "checksum/daemonset-clickhouse-logs" ]
+    )
+    || throw "loki-logs health host agents: ${builtins.toJSON { inherit none hostAuthOnly both; }}";
+
   # With a prometheus, each agent set gets its own ServiceMonitor, and each
   # selects only its own metrics Service. The host agents get alert rules.
   log-agents-loki-logs-service-monitors =
