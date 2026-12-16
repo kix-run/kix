@@ -350,16 +350,36 @@ in
     };
 
   # Post-deploy probe over the agents behind `self.root.out.metricsUrl`
-  # (health-check.py). `sink` is the component id it watches.
+  # (health-check.py). `sink` is the component id it watches. `quietAgents`
+  # returns more agent sets to check, as `{ sink; service; workload; }`:
+  # the agents' headless metrics Service and their DaemonSet. Their sink
+  # must not report errors, but need not send anything, because their
+  # source may be quiet. kix.healthCheck runs one Job per instance, so every
+  # agent set is checked from it. The Job runs again when the package's
+  # `self.daemonSet` or one of those DaemonSets changes.
   healthCheck =
-    { sink }:
+    {
+      sink,
+      quietAgents ? (_: [ ]),
+    }:
     kix.healthCheck {
       env =
-        { self, ... }:
+        args@{ self, ... }:
+        let
+          quiet = quietAgents args;
+        in
         {
           VECTOR_METRICS_URL = self.root.out.metricsUrl;
           VECTOR_SINK = sink;
+        }
+        // lib.optionalAttrs (quiet != [ ]) {
+          VECTOR_QUIET_AGENTS = lib.concatMapStringsSep " " (
+            a: "${a.sink}@${a.service.out.url { }}/metrics"
+          ) quiet;
         };
+      # The root is the metrics Service, whose content does not change with
+      # the agents, so the DaemonSets make the Job run again after a change.
+      requires = args@{ self, ... }: [ self.daemonSet ] ++ map (a: a.workload) (quietAgents args);
       script = builtins.readFile ./health-check.py;
     };
 }

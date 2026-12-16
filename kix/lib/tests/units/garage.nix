@@ -450,12 +450,32 @@ in
     )
     || throw "garage-bucket key sources: ${builtins.toJSON job}";
 
-  # The bucket's out passes the s3Bucket contract, path style included.
+  # The bucket's out passes the s3Bucket contract, path style included. A
+  # writer publishes its expiry, null without one; a read-only instance
+  # cannot see the writer's rule and leaves `expireAfterDays` out.
   garage-bucket-contract =
     let
-      out = (withBuckets { }).instances.apps.media.out;
+      outWith = config: (withBuckets { inherit config; }).instances.apps.media.out;
+      out = outWith { };
+      expiring = outWith { lifecycle.expireAfterDays = 7; };
+      reader = outWith { permissions.write = false; };
     in
-    contract.problems out == [ ] && out.pathStyle;
+    (
+      contract.problems out == [ ]
+      && out.pathStyle
+      && out ? expireAfterDays
+      && out.expireAfterDays == null
+      && expiring.expireAfterDays == 7
+      && !(reader ? expireAfterDays)
+      && contract.problems reader == [ ]
+    )
+    || throw "garage-bucket out: ${
+      builtins.toJSON {
+        out = out.expireAfterDays or "absent";
+        expiring = expiring.expireAfterDays or "absent";
+        reader = reader.expireAfterDays or "absent";
+      }
+    }";
 
   # Instances may share a bucket: one writer and any number of readers
   # evaluate. `lifecycle` on a reader fails the build, beside readers

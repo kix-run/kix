@@ -48,6 +48,41 @@ let
         }, but bucketFrom is not set. Kix cannot choose a start date automatically because a past date hides any logs already stored on the volume claim.";
         fix = "Set bucketFrom (\"YYYY-MM-DD\", in UTC) to the first day Loki should store in the bucket: the deploy date or earlier for a new instance, or at least tomorrow (UTC) if the volume claim already holds logs. If that bucket is meant for another workload, set aliases on the bucket instance so it does not bind as s3Bucket.";
       }
+    # Loki lists and reads chunks and the index, writes both, and the
+    # compactor deletes and rewrites them, so the key needs read and write.
+    # A provider that does not say (no `permissions`, or a right left out)
+    # is accepted.
+    else if
+      (s3Bucket.out.permissions.read or true) == false
+      || (s3Bucket.out.permissions.write or true) == false
+    then
+      let
+        missing = lib.filter (right: (s3Bucket.out.permissions.${right} or true) == false) [
+          "read"
+          "write"
+        ];
+      in
+      scope.fail {
+        id = "K4119";
+        dependency = "s3Bucket";
+        message = "deps.s3Bucket (${s3Bucket._meta.namespaceName or "?"}/${
+          s3Bucket._meta.instanceName or "?"
+        }) has permissions.${lib.concatStringsSep " and permissions." missing} = false. Loki reads and writes chunks and its index in the bucket, and its compactor deletes them, so it cannot run with this key.";
+        fix = "Connect deps.s3Bucket to the garage-bucket instance that writes this bucket, or set permissions.read = true and permissions.write = true on this one.";
+      }
+    # Loki keeps its index files and loki_cluster_seed.json in the bucket
+    # for as long as the store lives, and a rule over the whole bucket
+    # deletes them by age (operations/storage/retention.md upstream). A
+    # provider that does not say (no `expireAfterDays`) is accepted.
+    else if (s3Bucket.out.expireAfterDays or null) != null then
+      scope.fail {
+        id = "K1846";
+        dependency = "s3Bucket";
+        message = "deps.s3Bucket (${s3Bucket._meta.namespaceName or "?"}/${
+          s3Bucket._meta.instanceName or "?"
+        }) has expireAfterDays = ${toString s3Bucket.out.expireAfterDays}, so the store deletes every object in the bucket after that many days. That deletes Loki's index files and its cluster seed too, so older logs can no longer be read and the store breaks.";
+        fix = "Disable object expiry on the bucket (on garage-bucket, remove lifecycle.expireAfterDays or set it to null), or connect deps.s3Bucket to a separate bucket without object expiry. To expire old logs, set retention.period or retention.streams on this loki instance instead.";
+      }
     else
       {
         inherit (s3Bucket) out;
