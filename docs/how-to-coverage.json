@@ -840,7 +840,7 @@
         "how-to/platform-gateway/check",
         "how-to/platform-gateway/http-route"
       ],
-      "unverifiedNixBlocks": 1
+      "unverifiedNixBlocks": 2
     },
     {
       "page": "platform-capabilities/expose-a-service-with-ingress",

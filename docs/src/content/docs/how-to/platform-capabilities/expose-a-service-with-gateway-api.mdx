@@ -102,3 +102,81 @@ publishes through `out.port`:
 Kix renders one HTTPRoute with a rule per entry. In a cluster that routes
 through ingress-nginx, the same `paths` list renders one Ingress with a path
 entry per element.
+
+## Route TLS connections by hostname
+
+To forward encrypted TLS connections to backends by SNI hostname without
+terminating TLS at the Gateway, add a TLS passthrough listener to the Gateway
+and route traffic with a `TLSRoute`. On Traefik, this replaces a Traefik
+`IngressRouteTCP` matching `HostSNI` (the `traefik` package uses Gateway API
+only and disables Traefik's CRD provider).
+
+Both `traefik` and `envoy-gateway` accept Gateway API v1 `Listener` entries
+under `config.listeners`, using the upstream field names. Setting
+`config.listeners` replaces the default listeners (`HTTP` on port 80 and
+`HTTPS` on port 443, both with `allowedRoutes.namespaces.from = "All"`), so
+include every listener the Gateway should serve. For example, on a `traefik`
+instance:
+
+```nix
+instances.gateway-system.traefik.config.listeners = [
+  {
+    name = "http";
+    port = 80;
+    protocol = "HTTP";
+    allowedRoutes.namespaces.from = "All";
+  }
+  {
+    name = "tls";
+    port = 443;
+    protocol = "TLS";
+    hostname = "*.tenants.example.com";
+    tls.mode = "Passthrough";
+    allowedRoutes.namespaces.from = "All";
+  }
+];
+```
+
+Listener rules:
+
+- `tls.mode` accepts `"Terminate"` (decrypt TLS at the Gateway, the default) or
+  `"Passthrough"` (forward the encrypted TLS stream to the backend; `TLS`
+  listeners only).
+- `allowedRoutes.namespaces.from` accepts `"All"`, `"Same"` (the Gateway API
+  default), or `"Selector"`.
+- The `traefik` package supports `HTTP`, `HTTPS`, and `TLS` listeners only.
+  Setting `protocol` to `"TCP"` or `"UDP"` fails the build.
+- When network policy is enabled, the `traefik` package opens only ports 80 and
+  443 to clients and fails the build if a listener uses any other port.
+
+`kix.expose` creates `HTTPRoute` resources only on Gateway API, so create
+`TLSRoute` objects directly. The `gateway-api` package installs the `TLSRoute`
+CRD (`gateway.networking.k8s.io/v1`), and Traefik watches `TLSRoute` objects.
+Both `traefik` and `envoy-gateway` name the `Gateway` after the instance in the
+instance's namespace (`gateway-system/traefik` here). Point `parentRefs` at
+that `Gateway`, list the SNI `hostnames`, and set the target Service in
+`backendRefs`:
+
+```yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: TLSRoute
+metadata:
+  name: tenant-a
+  namespace: tenant-a
+spec:
+  parentRefs:
+    - name: traefik
+      namespace: gateway-system
+  hostnames:
+    - tenant-a.tenants.example.com
+  rules:
+    - backendRefs:
+        - name: tenant-a-backend
+          port: 8443
+```
+
+Because `kix.expose` does not build `TLSRoute` resources, Kix does not generate
+an ingress network policy allowing the Gateway pods to reach a `TLSRoute`
+backend. When network policy is enabled (including when application code
+creates `TLSRoute` objects at runtime), add a network policy that allows traffic
+from the Gateway pods to the backend port.

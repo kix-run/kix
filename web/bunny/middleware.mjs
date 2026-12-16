@@ -20,7 +20,7 @@ const REDIRECTED_HOSTS = new Set(['www.kix.run']);
 const ACME_CHALLENGE = '/.well-known/acme-challenge/';
 const ANALYTICS_PATHS = new Set(['/p/script.js', '/p/event']);
 
-const DOWNLOAD_ORIGIN = 'https://github.com/kix-run/kix-releases/releases/download/';
+const DOWNLOAD_ORIGIN = 'https://github.com/kix-run/kix/releases/download/';
 const DOWNLOAD_PATH = /^\/download\/(\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)\/([A-Za-z0-9_-][A-Za-z0-9._-]*)$/;
 
 const VERSION_ROOT = /^\/docs(?:\/(?:main|v\d+\.\d+))?(?=\/|$)/;
@@ -45,14 +45,22 @@ function markdownPathFor(pathname) {
   return path === root ? `${root}/index.md` : `${path}.md`;
 }
 
+// Return true for a docs page, which has a Markdown twin. A file such as
+// llms.txt or a stylesheet has none: its last segment has an extension, and
+// no docs page slug has a dot. A version root such as /docs/v0.11 is a page.
 function isNegotiablePage(pathname) {
   if (pathname === '/') {
     return true;
   }
-  if (!pathname.startsWith(DOCS_PREFIX) || pathname.endsWith('.md')) {
+  if (!pathname.startsWith(DOCS_PREFIX)) {
     return false;
   }
-  return VERSION_ROOT.test(pathname.replace(/\/+$/, ''));
+  const path = pathname.replace(/\/+$/, '');
+  const root = path.match(VERSION_ROOT)?.[0];
+  if (!root) {
+    return false;
+  }
+  return path === root || pathname.endsWith('/') || !path.slice(path.lastIndexOf('/') + 1).includes('.');
 }
 
 function lacksFolderSlash(pathname) {
