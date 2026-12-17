@@ -137,7 +137,7 @@ start at once:
 2. The `runtime` matrix job builds `.#kix-runtime-spec` for `x86_64-linux`,
    `aarch64-linux`, and `aarch64-darwin`, and runs
    `cli/runtime/assemble.py`. The `aarch64-darwin` entry also builds the
-   macOS `kix` binary natively on the `macos-latest` runner.
+   macOS `kix` binary natively on the `kix-macos-nix` runner.
 3. The `build` job builds the `x86_64-linux` and `aarch64-linux` `kix`
    binaries with `cargo zigbuild` targeting `musl`.
 
@@ -226,13 +226,15 @@ and its programs run. The `build` binaries take about ten minutes to
 build, so such a pull request runs `without-nix` and `nix-builder` only
 through a manual run.
 
-Every job runs on a standard GitHub-hosted runner: `ubuntu-latest` for
-x86_64 Linux, `ubuntu-24.04-arm` for arm64 Linux, and `macos-latest` for
-arm64 macOS. None of these images has Nix. A job that needs Nix installs it
-with `.github/actions/setup-nix`, which can also restore the Nix store from
-the GitHub Actions cache. Only runs on main save to that cache.
-`without-nix` installs no Nix. `nix-builder` installs Nix
-and then removes the runner user from the daemon's trusted users.
+Linux jobs run on standard GitHub-hosted runners: `ubuntu-latest` for
+x86_64 Linux and `ubuntu-24.04-arm` for arm64 Linux. Neither image has Nix.
+A Linux job that needs Nix installs it with `.github/actions/setup-nix`,
+which can also restore the Nix store from the GitHub Actions cache. Only runs
+on main save to that cache. GitHub's hosted macOS runners are not free, so
+arm64 macOS jobs run on the Mac Studio's self-hosted runners, which give each
+job a fresh macOS VM. `kix-macos-nix` has Nix in its image, and
+`kix-macos-nonix` has none. `without-nix` installs no Nix. `nix-builder`
+removes the runner user from the daemon's trusted users before it builds.
 
 The version reaches the build as `KIX_VERSION`. `kix::version::running()`
 parses it at compile time and falls back to the crate version, and
