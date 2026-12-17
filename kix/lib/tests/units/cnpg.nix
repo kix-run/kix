@@ -947,13 +947,13 @@ in
   cnpg-cluster-extension-images =
     let
       pgvector = {
-        name = "vector";
+        name = "pgvector";
         image = {
           repository = "ghcr.io/cloudnative-pg/pgvector";
           tag = "0.8.5-18-trixie";
           digest = "sha256:dcf7f7ebc7f11a5c21cdbad66dfc52b91c6beed8287ae18ff683fdca53729aa2";
         };
-        version = "0.8.5";
+        provides.vector = "0.8.5";
       };
       cluster = cnpg {
         clusterConfig.extensions = [ pgvector ];
@@ -990,7 +990,7 @@ in
     (
       spec.postgresql.extensions == [
         {
-          name = "vector";
+          name = "pgvector";
           image = {
             reference = "ghcr.io/cloudnative-pg/pgvector:0.8.5-18-trixie@sha256:dcf7f7ebc7f11a5c21cdbad66dfc52b91c6beed8287ae18ff683fdca53729aa2";
             pullPolicy = "IfNotPresent";
@@ -1054,12 +1054,12 @@ in
   cnpg-cluster-extension-images-refusals =
     let
       extension = {
-        name = "vector";
+        name = "pgvector";
         image = {
           repository = "ghcr.io/cloudnative-pg/pgvector";
           tag = "0.8.5-18-trixie";
         };
-        version = "0.8.5";
+        provides.vector = "0.8.5";
       };
       with18 = {
         extensions = [ extension ];
@@ -1077,6 +1077,21 @@ in
         );
       refusals = diagnostics "assertions";
       warnings = diagnostics "warnings";
+      # A definition written before provides replaced version.
+      removed = lib.head (
+        builtins.filter (a: !(a.assertion or false)) (
+          failedOf "assertions" {
+            package = clusterPackage;
+            config.extensions = [
+              {
+                name = "vector";
+                inherit (extension) image;
+                version = "0.8.5";
+              }
+            ];
+          }
+        )
+      );
       pg17 = refusals (
         with18
         // {
@@ -1097,7 +1112,7 @@ in
       && warnings with18 null == [ ]
       && refusals with18 null == [ ]
       && refusals { } "1.30" == [ ]
-      && says "extensions lists vector more than once" (
+      && says "extensions uses name pgvector on more than one entry" (
         refusals {
           extensions = [
             extension
@@ -1105,6 +1120,27 @@ in
           ];
         } null
       )
+      && says "More than one entry in extensions lists vector in provides." (
+        refusals {
+          extensions = [
+            extension
+            (extension // { name = "pgvector-copy"; })
+          ];
+        } null
+      )
+      && says "pgvector.ld_library_path" (
+        refusals {
+          extensions = [ (extension // { ld_library_path = [ "../lib" ]; }) ];
+        } null
+      )
+      && says "at most 59 characters" (
+        refusals {
+          extensions = [ (extension // { name = lib.fixedWidthString 60 "a" ""; }) ];
+        } null
+      )
+      && removed.id == "K6279"
+      && lib.hasInfix "extensions entry vector sets version, which was removed." removed.message
+      && lib.hasInfix "provides = { vector = \"0.8.5\"; }" removed.fix
       && evalFails (cnpg {
         database = null;
         clusterConfig = with18 // {
@@ -1112,7 +1148,62 @@ in
         };
       })
     )
-    || throw "cnpg-cluster extension image refusals: ${builtins.toJSON { inherit pg17; }}";
+    || throw "cnpg-cluster extension image refusals: ${builtins.toJSON { inherit pg17 removed; }}";
+
+  # One image can provide several extensions, and the CloudNativePG path
+  # fields and env pass through to the Cluster unchanged.
+  cnpg-cluster-extension-image-provides =
+    let
+      cluster = cnpg {
+        database = null;
+        clusterConfig.extensions = [
+          {
+            name = "bundle";
+            image = {
+              repository = "example.com/bundle";
+              tag = "1-18";
+            };
+            provides = {
+              pg_graphql = "1.5.11";
+              pg_net = "0.14.0";
+            };
+            ld_library_path = [ "lib" ];
+            env = [
+              {
+                name = "BUNDLE_HOME";
+                value = "\${image_root}/share";
+              }
+            ];
+          }
+        ];
+      };
+      rendered = lib.head (clusterSpec cluster).postgresql.extensions;
+      clusterOut = cluster.instances.data.postgres.raw.root.out;
+    in
+    (
+      rendered.ld_library_path == [ "lib" ]
+      &&
+        rendered.env == [
+          {
+            name = "BUNDLE_HOME";
+            value = "\${image_root}/share";
+          }
+        ]
+      && !(rendered ? dynamic_library_path)
+      && !(rendered ? provides)
+      &&
+        clusterOut.extensions == [
+          {
+            name = "pg_graphql";
+            version = "1.5.11";
+          }
+          {
+            name = "pg_net";
+            version = "0.14.0";
+          }
+        ]
+    )
+    || throw "cnpg-cluster extension image provides: ${builtins.toJSON { inherit rendered; }}";
 
   # The password checks of cnpg-database, and the reserved role and
   # database names.

@@ -208,7 +208,7 @@ let
     ++ map (r: {
       option = "extensions";
       message = "the database provides extension ${r.name} version ${versions.${r.name}}, which is outside the required range: ${rangeText r}. Kix stopped the build.";
-      fix = "To change the extension version, update image and version in extensions on cnpg-cluster, update extensionVersions on cnpg-database (and image on cnpg-cluster if needed), or install a version in range on the server and update out.extensions on kix.mkImport. Otherwise, use an application version that supports version ${versions.${r.name}}.";
+      fix = "For an extension image in extensions on cnpg-cluster, update image and provides to a version in range. For an extension in the cluster's PostgreSQL image, update extensionVersions on cnpg-database (and image on cnpg-cluster if needed). For an external database imported with kix.mkImport, install a version in range on the PostgreSQL server and update out.extensions. Otherwise, use an application version that supports ${r.name} ${versions.${r.name}}.";
     }) (builtins.filter (r: isVersion versions.${r.name} && !inRange r versions.${r.name}) stated);
 
   # Return error records for `requests` that `published` does not serve: a

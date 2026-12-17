@@ -97,13 +97,13 @@ kix.buildCluster {
               };
               extensions = [
                 {
-                  name = "vector";
+                  name = "pgvector";
                   image = {
                     repository = "ghcr.io/cloudnative-pg/pgvector";
                     tag = "0.8.5-18-trixie";
                     digest = "sha256:dcf7f7ebc7f11a5c21cdbad66dfc52b91c6beed8287ae18ff683fdca53729aa2";
                   };
-                  version = "0.8.5";
+                  provides.vector = "0.8.5";
                 }
               ];
               extraSpec.postgresql.parameters.max_connections = "50";
