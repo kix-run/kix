@@ -158,7 +158,7 @@
   availability,
 }:
 let
-  release = "7.86.1";
+  release = "7.86.2";
   name = scope.instanceName;
   ns = scope.namespaceName;
 
@@ -384,7 +384,7 @@ in
     image = kix.options.image {
       repository = "registry.datadoghq.com/agent";
       tag = release;
-      digest = "sha256:a5f6622e5414351d36e23ee42ec9ffec40903c6425425e438bfac0d4986bd94b";
+      digest = "sha256:592dee31a58f0812bf82980cc229ed4b52459bae251a4b2e950ffc0f30a8d2ab";
       description = "Container image for the Datadog Agent pods that run on each node.";
     };
 
@@ -392,7 +392,7 @@ in
       image = kix.options.image {
         repository = "registry.datadoghq.com/cluster-agent";
         tag = release;
-        digest = "sha256:259f62af01f2e89ad5f4bddfb80bd2985fc1c678c1dc6495a99159423051794f";
+        digest = "sha256:52455f0ce9863c1961f30526636b3a4c40aa67e6eb38c60bbe8befd8a5be3123";
         tagText = "config.image.tag";
         description = "Container image for the Datadog Cluster Agent. `tag` defaults to `image.tag`, and `repository` must use the same registry path as `image.repository`.";
       };
