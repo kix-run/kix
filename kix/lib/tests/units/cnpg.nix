@@ -440,15 +440,15 @@ in
       got = failedMessages {
         package = operatorPackage;
         instanceName = "cnpg-operator";
-        config.image.tag = "1.29.3";
+        config.image.tag = "1.30.2";
       };
       fine = failedMessages {
         package = operatorPackage;
         instanceName = "cnpg-operator";
-        config.image.tag = "1.30.0";
+        config.image.tag = "1.31.0";
       };
     in
-    (says ''image.tag "1.29.3" is not a 1.30 release'' got && fine == [ ])
+    (says ''image.tag "1.30.2" is not a 1.31 release'' got && fine == [ ])
     || throw "cnpg-operator image refusal: ${builtins.toJSON { inherit got fine; }}";
 
   # Operator variables the package owns or refuses fail the build; another
