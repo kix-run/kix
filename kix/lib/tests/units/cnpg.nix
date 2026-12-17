@@ -440,15 +440,15 @@ in
       got = failedMessages {
         package = operatorPackage;
         instanceName = "cnpg-operator";
-        config.image.tag = "1.29.3";
+        config.image.tag = "1.30.2";
       };
       fine = failedMessages {
         package = operatorPackage;
         instanceName = "cnpg-operator";
-        config.image.tag = "1.30.0";
+        config.image.tag = "1.31.0";
       };
     in
-    (says ''image.tag "1.29.3" is not a 1.30 release'' got && fine == [ ])
+    (says ''image.tag "1.30.2" is not a 1.31 release'' got && fine == [ ])
     || throw "cnpg-operator image refusal: ${builtins.toJSON { inherit got fine; }}";
 
   # Operator variables the package owns or refuses fail the build; another
@@ -555,8 +555,7 @@ in
     || throw "cnpg-operator resources: ${builtins.toJSON container.resources}";
 
   # At `node`, two or more instances get required anti-affinity on the
-  # instance labels per host, which CloudNativePG also gives its join job.
-  # One instance, and the `pod` and `zone` levels, get none.
+  # instance labels per host. One instance, and the `pod` and `zone` levels, get none.
   cnpg-cluster-node-level-separates-instances =
     let
       at =
@@ -2290,8 +2289,8 @@ in
       }
     }";
 
-  # Under default deny, the Cluster's pods, the import Job's among them, get
-  # egress to the source's pods on the port they listen on, and the source's
+  # Under default deny, the Cluster's pods, which run the import in an init
+  # container, get egress to the source's pods on the port they listen on, and the source's
   # pods admit them. Without import, no policy names the source.
   cnpg-cluster-import-network-policy =
     let

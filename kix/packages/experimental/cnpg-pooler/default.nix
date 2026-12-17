@@ -105,8 +105,8 @@ let
   name = scope.instanceName;
   ns = scope.namespaceName;
 
-  # The Pooler fields this package writes are those of CloudNativePG 1.30.
-  supportedRelease = "1.30";
+  # The Pooler fields this package writes are those of CloudNativePG 1.31.
+  supportedRelease = "1.31";
 
   postgresPort = 5432;
   # PgBouncer's exporter in the pooler pods (url.PgBouncerMetricsPort in
