@@ -48,7 +48,7 @@ scorecard.rules.organization.requiresOwner = {
 
 | Level | Runs once per | Context arguments passed to `appliesTo` and `check` | Location fields filled automatically |
 | --- | --- | --- | --- |
-| `manifest` | Emitted Kubernetes resource | `resource`, `meta`, `instanceName`, `namespaceName`, `acceptedSecretSources`, `defaultLimits` | `namespace`, `instance`, `kind`, `resource` |
+| `manifest` | Emitted Kubernetes resource | `resource`, `meta`, `instanceName`, `namespaceName`, `acceptedSecretSources`, `defaultLimits`, `availability` (the object's resolved availability level), `replicasPerDomain` (`{ count; reason; }` or `null`), `topology` (`cluster.topology`) | `namespace`, `instance`, `kind`, `resource` |
 | `package` | Active package instance | `resources`, `parts`, `config`, `meta`, `instanceName`, `namespaceName` | `namespace`, `instance` |
 | `namespace` | Cluster namespace | `instances`, `resources`, `namespaceName`, `networkPolicyKinds` | `namespace` |
 | `cluster` | Cluster build | `allInstances`, `allResources`, `clusterConfig`, `externalNames`, `derivedResources` (manifests generated at the cluster level outside any package instance, such as default-deny, scrape, and `platformIntents` network policies; omitted from `allResources`) | none (the rule's finding may supply `namespace` and `resource`) |
@@ -437,7 +437,7 @@ The `podSecurity.approve` guard check enforces approvals for privileged containe
 
 ## Built-in reliability rules
 
-Defined in `kix.rules.reliability` (`kix/lib/rules/reliability.nix`). All rules in this category run at the `manifest` level on `Deployment`, `StatefulSet`, and `DaemonSet` workloads.
+Defined in `kix.rules.reliability` (`kix/lib/rules/reliability.nix`). All rules in this category run at the `manifest` level on `Deployment`, `StatefulSet`, and `DaemonSet` workloads, except `reliability.replicasSeparated`, which checks only Deployments and StatefulSets.
 
 | Rule | Level | Declared severity | What it checks |
 | --- | --- | --- | --- |
@@ -448,6 +448,7 @@ Defined in `kix.rules.reliability` (`kix/lib/rules/reliability.nix`). All rules 
 | `reliability.hasLivenessProbe` | `manifest` | `warning` | Every regular container (excluding init containers) defines `livenessProbe`. |
 | `reliability.hasReadinessProbe` | `manifest` | `warning` | Every regular container (excluding init containers) defines `readinessProbe`. |
 | `reliability.hasTerminationGracePeriod` | `manifest` | `info` | The pod spec sets `terminationGracePeriodSeconds` to a positive integer. |
+| `reliability.replicasSeparated` | `manifest` | `error` | At availability `node` or `zone`, a Deployment or StatefulSet with more than one replica, or without `spec.replicas`, holds at most one replica per node (`cluster.topology.hostKey`) or zone (`cluster.topology.zoneKey`). It passes with a `DoNotSchedule` topology spread constraint on that key whose `minDomains` is at least 2147483647, as Kix derives and `kix.availability.spreadConstraints` builds, or with a required pod anti-affinity term on that key that selects the workload's own pods. It reports `ScheduleAnyway` spread, preferred anti-affinity, and a `DoNotSchedule` constraint with no or a smaller `minDomains`. A workload that sets `replicasPerDomain` is listed at `info` with its count and reason. The rule sees workloads that packages and Helm charts build, but not pods an operator creates from a custom resource. |
 
 ## Built-in governance rules
 

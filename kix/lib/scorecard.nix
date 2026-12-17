@@ -547,6 +547,12 @@ rec {
       acceptedSecretSources ? null,
       # The cluster's `cluster.defaultLimits`.
       defaultLimits ? (import ./core/default-limits.nix).default,
+      # The object's resolved availability level, its `replicasPerDomain`
+      # (`{ count; reason; }`), and the cluster's `cluster.topology`. Each
+      # is null when unknown.
+      availability ? null,
+      replicasPerDomain ? null,
+      topology ? null,
       # The checked `accept` entries of the call that built the object.
       accept ? [ ],
       # Keep the findings that the settings turn off, with a null
@@ -570,6 +576,9 @@ rec {
           meta
           acceptedSecretSources
           defaultLimits
+          availability
+          replicasPerDomain
+          topology
           ;
       };
       place = {

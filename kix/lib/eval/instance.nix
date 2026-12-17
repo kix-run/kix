@@ -624,6 +624,9 @@ in
               keepOff = true;
               acceptedSecretSources = clusterConfig.cluster.secrets.accept or null;
               inherit defaultLimits;
+              availability = (availabilityChecks.availabilityOf availability r).level;
+              replicasPerDomain = r._build.replicasPerDomain or null;
+              topology = clusterConfig.cluster.topology;
             };
           }
         ) (builtins.filter (r: (r.rawManifest or { }) ? kind) shippedResources);
