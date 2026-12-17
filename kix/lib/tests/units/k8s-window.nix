@@ -274,6 +274,13 @@ let
         "1.37"
       ];
     };
+    "experimental/clickhouse-operator" = {
+      refuses = [ "1.24" ];
+      accepts = [
+        "1.25"
+        "1.37"
+      ];
+    };
     "experimental/clickhouse-logs" = {
       refuses = [ "1.31" ];
       id = "K3359";

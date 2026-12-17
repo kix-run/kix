@@ -63,15 +63,27 @@
 #   out.version
 #       The operator version `image.tag` names.
 #
-# Upgrades: 0.27.4 takes over the installations 0.27.3 created. It keeps
-# the ClickHouse pods and replaces each Keeper pod once, one at a time, so
-# the quorum holds. Until it has reconciled each installation, about a
-# minute, it cannot log in to the servers, because their config still
-# allows the old operator pod's address only. To go back, deploy the older
-# package. 0.27.3 then recreates every StatefulSet of both kinds, because
-# their volumeClaimTemplates differ and cannot be updated in place, so
-# every ClickHouse and Keeper pod restarts once. The volumes and their data
-# stay.
+# Upgrades: 0.28.0 takes over the installations 0.27.4 created. It
+# changes which value wins when an installation, its templates, and the
+# operator's configuration set the same key: the installation's value now
+# wins. The installations clickhouse-cluster and clickhouse-keeper build
+# set no key the package's `operatorConfig` also sets, so their pods keep
+# running and the StatefulSets stay. An installation built with extraSpec, or one that uses
+# ClickHouseInstallationTemplates, can restart or have its StatefulSets
+# recreated once (upstream's docs/operator_configuration.md, "Upgrading
+# from 0.27"). The CRDs drop the pod-template field `distribution`,
+# which 0.27.4 accepted and never acted on, so delete it. Until the operator has reconciled each installation it
+# cannot log in to the servers, because their config allows the old
+# operator pod's address only. To go back, deploy the older package. The
+# CRDs return to the 0.27.4 schema, and 0.27.4 reconciles the
+# installations again.
+#
+# 0.28.0 adds three backup kinds (ClickHouseBackup,
+# ClickHouseBackupSchedule, ClickHouseRestore), which upstream marks
+# experimental. This package does not ship them. Without their CRDs the
+# operator logs a warning at startup, checks for them again every minute,
+# and does not start its backup controllers
+# (cmd/operator/app/thread_backup.go upstream).
 #
 # root = the operator Deployment.
 
@@ -85,7 +97,7 @@ let
   # The operator and its metrics exporter are released in lockstep under
   # one version. Both declared tags come from this binding, so the exporter
   # keeps its default digest until the instance moves `image.tag`.
-  release = "0.27.4";
+  release = "0.28.0";
   credentialKeys = [
     "username"
     "password"
@@ -102,6 +114,10 @@ in
     k8s = {
       minVersion = "1.25";
       reason = "Altinity clickhouse-operator ${release} supports Kubernetes 1.25 and later. Move the cluster to a supported Kubernetes version first";
+      supported = {
+        minVersion = "1.25";
+        source = "the Requirements section of the operator's README.md";
+      };
     };
   };
 
@@ -124,7 +140,7 @@ in
     image = kix.options.image {
       repository = "docker.io/altinity/clickhouse-operator";
       tag = release;
-      digest = "sha256:c60c872fedd85017f843167dfdd2b900bb06b668a3deaf02b21782e59af859e3";
+      digest = "sha256:d84ea399647fe95b59364b35ed747d194347b0c0749872a126de2e8f606e2efd";
     };
 
     # Second container of the operator pod. It serves the ClickHouse metrics
@@ -135,7 +151,7 @@ in
       repository = "docker.io/altinity/metrics-exporter";
       tag = release;
       tagText = "config.image.tag";
-      digest = "sha256:d257a72e6a6a9e1a9768b7a5a231b56901ea6dee668e41c7243b78bd298f631a";
+      digest = "sha256:519fd197832f4065ab234ee1074c898bf1a0f75e29d985f09c50943a82306e50";
     };
 
     operatorConfig = lib.mkOption {
