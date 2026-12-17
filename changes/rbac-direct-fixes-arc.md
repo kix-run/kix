@@ -2,4 +2,4 @@
 kind = "changed"
 packages = ["experimental/arc"]
 +++
-The `arc` controller's leader-election Role no longer grants every verb on every Lease in its namespace. It grants `create` on Leases, and `get` and `update` only on the Lease named by `--leader-election-id`, which are the calls leader election makes. You do not need to change anything.
+No action is needed. The `arc` controller's leader-election `Role` now grants only the `Lease` permissions leader election uses: `create` on `leases`, and `get` and `update` on the controller's `Lease` (named by `--leader-election-id`). Previously, it granted `get`, `list`, `watch`, `create`, `update`, `patch`, and `delete` on every `Lease` in its namespace.
