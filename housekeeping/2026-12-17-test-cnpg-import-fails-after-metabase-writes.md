@@ -1,0 +1,3 @@
+# 2026-12-17 · `clusters/test-cnpg.nix` · `pg-imported` fails to import once Metabase has written to `pg`'s `app` database.
+
+`pg-imported` dumps `pg`'s `app` database as the role `app`, and `app-db` gives Metabase the role `app_user` on that same database. Metabase creates its tables there as `app_user`, so a `pg-imported` created after Metabase first ran stops with `pg_dump: error: query failed: ERROR: permission denied for table databasechangelog`. The first deploy passes only because the import runs before Metabase starts. Recreating `pg-imported` on a cluster that has run for a while fails every time.

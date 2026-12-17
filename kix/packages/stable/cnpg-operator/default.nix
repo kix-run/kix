@@ -118,10 +118,13 @@
 # and the database is briefly unavailable. A cluster with replicas can set
 # `primaryUpdateMethod: switchover` to promote a replica first. With
 # `primaryUpdateStrategy: supervised`, the operator waits for someone to
-# update the primary by hand. Going back needs no data step: deploy the old
-# package over the new one. Upstream does not document going back. The
-# operator from 1.30.2 to 1.31.0 and back was tested on kind with a
-# one-instance and a two-instance cluster.
+# update the primary by hand. Upstream does not document going back. 1.31
+# sets automountServiceAccountToken false on the ServiceAccount it creates
+# for each Cluster, and 1.30 leaves it there and mounts no token, so after
+# a deploy of the 1.30 package every instance pod fails to start. Set
+# automountServiceAccountToken true on each of those ServiceAccounts and
+# delete the failing pods. This was tested on kind from 1.30.2 to 1.31.0
+# and back, with a one-instance and a two-instance cluster.
 
 {
   scope,
