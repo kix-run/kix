@@ -119,7 +119,7 @@
 # from the first boot. Evaluation warns about such a `storage.size`.
 # The rules derive from the cluster-operator 2.23.3 rules in
 # observability/prometheus/rules/rabbitmq, rewritten to select the instance.
-# Left out: the file descriptor alarm rule, whose metric RabbitMQ 4.4.1
+# Left out: the file descriptor alarm rule, whose metric RabbitMQ 4.4.2
 # does not report; queues without consumers, growing queues, unroutable
 # messages, and connection churn, which need per-queue metrics or depend on
 # the application; and nodes not ready, full volumes, and crash
