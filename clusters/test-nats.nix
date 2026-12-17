@@ -37,6 +37,10 @@
 { kix, packages }:
 
 let
+  approvals = import ./approvals.nix;
+in
+
+let
   natsBox = "docker.io/natsio/nats-box:0.20.2@sha256:5162fca0f56ebe6f78e612e1ded143ce978e088393476033020e6251358dba6f";
 
   # A nats-box Deployment running `script`, with the variables `env`
@@ -346,6 +350,7 @@ in
 kix.buildCluster {
   name = "test-nats";
   modules = [
+    (approvals.cilium { })
     kix.flavors.kind
     (
       { ref, ... }:

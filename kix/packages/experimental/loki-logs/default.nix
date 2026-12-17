@@ -1,5 +1,6 @@
 # loki-logs: every pod's logs into Loki, shipped by a Vector agent on every
-# node.
+# node, and optionally the nodes' login and privilege events and the API
+# server's audit log.
 #
 # A DaemonSet tails the kubelet's pod log files and pushes each line to the
 # Loki instance it depends on, labelled with `namespace`, `pod`,
@@ -15,26 +16,45 @@
 #   loki (required)           an in-cluster Loki; `out.serviceUrl` is the
 #                             base URL of its HTTP API
 #   priorityClass (optional)  a priority-class instance; the pods run at
-#                             its class, and the DaemonSet is ordered after
-#                             it. Wire it with deps.priorityClass = ref.<ns>.<name>.
-#   prometheus (optional)     ServiceMonitor on Vector's own metrics
+#                             its class, and the DaemonSets are ordered
+#                             after it. Connect it with deps.priorityClass = ref.<ns>.<name>.
+#   prometheus (optional)     ServiceMonitors on Vector's own metrics, and
+#                             the host agents' alerts
+#
+# Security logging standards ask for host login events and API audit
+# events, kept longer than application logs. `hostAuth` (host-auth.nix) and
+# `apiServerAudit` (audit.nix) each add a host agent that ships one of them
+# as its own Loki stream, `{job="host-auth"}` or `{job="k8s-audit"}`.
+# host-agent.nix holds what the two share.
+#
+# The agents run as uid 0 and mount host paths, so the cluster approves
+# each path in the instance's `approve.hostPath`, and the namespace runs at
+# the `privileged` Pod Security level. Every agent mounts its read
+# positions, /var/lib/vector/<namespace>.<DaemonSet name>, writable. The
+# pod log agent mounts the node's /var/log read-only, and each host agent
+# the one directory it reads. The agents tolerate every taint.
 #
 # `out`:
-#   out.metricsUrl  every agent's Prometheus endpoint, through the headless
-#                   metrics Service (root)
+#   out.metricsUrl  every pod log agent's Prometheus endpoint, through the
+#                   headless metrics Service (root). The host agents have
+#                   their own Services, `<name>-host-auth-metrics` and
+#                   `<name>-audit-metrics`.
 #   out.version     the Vector version `image.tag` names
 #
-# Escape hatches: `settings` (Vector's own config, merged over the
+# Escape hatches: `settings`, `hostAuth.settings`, and
+# `apiServerAudit.settings` (Vector's own config, merged over the
 # package's; a null removes an unlocked key), `extraArgs`, `env`, and the
-# instance's `partsOverlays` for tolerations, extra volumes and the rest.
+# instance's `partsOverlays` for tolerations, the audit agent's node
+# affinity, extra volumes and the rest.
 #
-# The agent runs as uid 0 to read the kubelet's log files and mounts host
-# paths, so the package declares the `run-as-root` grant and the namespace
-# runs at the `privileged` Pod Security level.
-#
-# The Vector agent itself (image, options, pod spec, RBAC, health check,
-# supported Kubernetes versions, and upgrade notes) comes from
-# ../clickhouse-logs/vector-agent.nix, which clickhouse-logs shares.
+# Limits: each host agent's file lists its own. The Vector agent itself
+# (options, pod spec, RBAC, health check, supported Kubernetes versions,
+# and upgrade notes) comes from ../clickhouse-logs/vector-agent.nix, which
+# clickhouse-logs shares. With `healthCheck.enabled`, the deploy waits until
+# the pod log agents' sink sent events, and fails when any agent's Loki sink
+# reports errors. The host agents need not send anything, because their
+# sources can be quiet for long. The check runs again when any agent's
+# DaemonSet changes.
 
 {
   scope,
@@ -44,40 +64,54 @@
 let
   name = scope.instanceName;
   vectorAgent = import ../clickhouse-logs/vector-agent.nix { inherit lib kix; };
+  hostAgent = import ./host-agent.nix { inherit lib kix vectorAgent; };
+  hostAuth = import ./host-auth.nix {
+    inherit
+      lib
+      kix
+      vectorAgent
+      hostAgent
+      name
+      ;
+  };
+  audit = import ./audit.nix {
+    inherit
+      lib
+      vectorAgent
+      hostAgent
+      name
+      ;
+  };
 in
 {
   meta = {
     inherit (vectorAgent) version k8s;
-    description = "Pod logs into Loki, shipped by a Vector agent on every node";
+    description = "Vector DaemonSets that ship pod logs, and optionally host login events and API server audit logs, to Loki";
     owner = "platform";
-    # The kubelet writes pod logs as root with mode 0640, so the agent reads
-    # them as uid 0, with no capabilities and a read-only root filesystem.
-    unsafe = [ "run-as-root" ];
-    # hostPath volumes (the node's /var/log and the read positions), which
-    # the baseline Pod Security level forbids.
-    podSecurity = "privileged";
   };
 
   options = vectorAgent.options // {
-    settings = lib.mkOption {
-      type = lib.types.attrsOf lib.types.anything;
-      default = { };
-      example = {
-        sinks.loki.tenant_id = "team-a";
-        sources.kubernetes_logs.extra_namespace_label_selector = "logs!=off";
-      };
-      description = ''
-        Vector configuration merged over the package's own: sources
-        `kubernetes_logs` and `internal_metrics`, sinks `loki` and `metrics`.
-        A null removes a key the package sets, such as one of the
-        `sinks.loki.labels`. The package locks `sinks.loki.endpoint`
-        (follows `deps.loki`), and `sinks.loki.type`,
-        `sinks.metrics.{type,inputs,address}`,
-        `sources.internal_metrics.type`, and `data_dir` (they feed the
-        probes, the metrics Service, and the health check); setting one, or
-        replacing a key above it, fails evaluation.
-      '';
-    };
+    settings =
+      hostAgent.settingsOption
+        ''
+          Extra Vector configuration for the pod log agents, merged into the
+          package defaults (sources `kubernetes_logs` and `internal_metrics`,
+          and sinks `loki` and `metrics`). Set a key to `null` to remove a
+          package default, such as an entry in `sinks.loki.labels`. Kix locks
+          `sinks.loki.endpoint` (set from `deps.loki`), `sinks.loki.type`,
+          `sinks.metrics.type`, `sinks.metrics.inputs`,
+          `sinks.metrics.address`, `sources.internal_metrics.type`, and
+          `data_dir` so the probes, metrics Service, and health check keep
+          working. Overriding a locked key or replacing one of its parent
+          keys fails the build.
+        ''
+        {
+          sinks.loki.tenant_id = "team-a";
+          sources.kubernetes_logs.extra_namespace_label_selector = "logs!=off";
+        };
+
+    hostAuth = hostAuth.options;
+    apiServerAudit = audit.options;
 
     metrics = kix.options.monitor;
     healthCheck = kix.options.healthCheck;
@@ -88,6 +122,7 @@ in
       {
         self,
         config,
+        clusterConfig,
         scope,
         kix,
         loki,
@@ -101,37 +136,35 @@ in
             fix = "Point deps.loki at a loki instance.";
           });
 
-        builtinSettings = lib.recursiveUpdate vectorAgent.baseConfig {
-          # Loki rejects lines older than reject_old_samples_max_age (168h
-          # by default) with a 400, and Vector drops them as sink errors. A
-          # file not written for six days holds only such lines, so it is
-          # not read.
-          sources.kubernetes_logs.ignore_older_secs = 6 * 24 * 3600;
-          sinks.loki = {
-            type = "loki";
-            inputs = [ "kubernetes_logs" ];
-            # Base URL; Vector appends `path` (/loki/api/v1/push). It
-            # carries the loki Service's context, so the ConfigMap gives
-            # the ordering and network-policy edge.
-            endpoint = lokiUrl;
-            encoding.codec = "text";
-            # Fields every kubernetes_logs event has. A template that fails
-            # to render is a sink error, so no label reads an optional pod
-            # label.
-            labels = {
-              namespace = "{{ kubernetes.pod_namespace }}";
-              pod = "{{ kubernetes.pod_name }}";
-              container = "{{ kubernetes.container_name }}";
-              node = "{{ kubernetes.pod_node_name }}";
-              stream = "{{ stream }}";
-            };
+        withPriorityClass =
+          spec:
+          spec
+          // lib.optionalAttrs (priorityClass != null) {
+            priorityClassName = priorityClass.out.name;
           };
-        };
 
-        mergedSettings = vectorAgent.mergeConfig {
-          inherit scope;
-          sink = "loki";
-        } builtinSettings config.settings;
+        mergedSettings =
+          vectorAgent.mergeConfig
+            {
+              inherit scope;
+              sink = "loki";
+            }
+            (lib.recursiveUpdate vectorAgent.baseConfig {
+              # A file not written for six days holds only lines Loki rejects,
+              # so it is not read.
+              sources.kubernetes_logs.ignore_older_secs = hostAgent.maxAgeSecs;
+              # The labels are fields every kubernetes_logs event has. A
+              # template that fails to render is a sink error, so no label
+              # reads an optional pod label.
+              sinks.loki = hostAgent.lokiSink lokiUrl [ "kubernetes_logs" ] "text" {
+                namespace = "{{ kubernetes.pod_namespace }}";
+                pod = "{{ kubernetes.pod_name }}";
+                container = "{{ kubernetes.container_name }}";
+                node = "{{ kubernetes.pod_node_name }}";
+                stream = "{{ stream }}";
+              };
+            })
+            config.settings;
       in
       {
         configMap = scope.mkResource {
@@ -159,7 +192,7 @@ in
               selector.matchLabels = scope.selectorLabels;
               template = {
                 metadata.annotations."checksum/config" = self.configMap.out.contentHash;
-                spec =
+                spec = withPriorityClass (
                   vectorAgent.podSpec {
                     inherit
                       scope
@@ -168,9 +201,7 @@ in
                       self
                       ;
                   }
-                  // lib.optionalAttrs (priorityClass != null) {
-                    priorityClassName = priorityClass.out.name;
-                  };
+                );
               };
             };
           }
@@ -183,12 +214,20 @@ in
           self.daemonSet
           |> kix.service.fromWorkload {
             name = "${name}-metrics";
+            # The name label of its pods. The other agents' Services carry
+            # theirs, so each ServiceMonitor selects one Service.
+            labels."app.kubernetes.io/name" = name;
             spec.clusterIP = "None";
           }
           |> scope.mkResource;
 
         root = {
           resource = self.service;
+          # The host agents are part of a ready instance too.
+          requires = builtins.filter (s: s != null) [
+            (self.hostAuthService or null)
+            (self.auditService or null)
+          ];
           out = {
             metricsUrl = "${self.service.out.url { }}/metrics";
             version = kix.image.version config.image;
@@ -196,6 +235,25 @@ in
         };
       }
       // vectorAgent.rbac { inherit scope self name; }
+      // hostAuth.parts {
+        inherit
+          scope
+          self
+          config
+          lokiUrl
+          withPriorityClass
+          ;
+      }
+      // audit.parts {
+        inherit
+          scope
+          self
+          config
+          clusterConfig
+          lokiUrl
+          withPriorityClass
+          ;
+      }
     )
 
     (kix.monitor {
@@ -203,6 +261,27 @@ in
       port = "metrics";
     })
 
-    (vectorAgent.healthCheck { sink = "loki"; })
+    hostAuth.monitor
+    audit.monitor
+
+    # The host agents' sources can be quiet for long, so their sinks are
+    # checked for errors only.
+    (vectorAgent.healthCheck {
+      sink = "loki";
+      quietAgents =
+        { self, ... }:
+        map
+          (key: {
+            sink = "loki";
+            service = self."${key}Service";
+            workload = self."${key}DaemonSet";
+          })
+          (
+            builtins.filter (key: self ? "${key}Service") [
+              "hostAuth"
+              "audit"
+            ]
+          );
+    })
   ];
 }

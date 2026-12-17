@@ -81,7 +81,6 @@ applies only with `--dry-run`.
 | `KIX_LOG` | A tracing filter, such as `kix=debug` or `debug`, that replaces the level chosen by `-v` and `-q`. |
 | `KIX_NO_INTERACTIVE` | Any value makes Kix treat the terminal as non-interactive, so commands that ask for confirmation refuse to prompt and need `--yes`. Stdin that is not a terminal has the same effect. |
 | `KIX_RUNTIME_DIR` | Directory that holds the Kix runtime (`nix`, `helm`, `kubectl`, `sops`) and `manifest.json`. See [`kix doctor`](/docs/reference/cli/doctor/#how-kix-locates-its-runtime). |
-| `KIX_OUTPUT` | Removed. Kix refuses to run while it is set. Pass `-o` to each command instead. |
 | `KIX_STORE_ROOT` | Root directory for Kix's local store under the default `kix` builder. Defaults to `$XDG_CACHE_HOME/kix/store` (or `~/.cache/kix/store` when `XDG_CACHE_HOME` is unset). Setting `KIX_STORE_ROOT` on a project that sets `builder = "nix"` in [`kix.toml`](/docs/reference/kix-toml/) is an error. |
 
 The variables that tune how Kix talks to the Kubernetes API are listed in

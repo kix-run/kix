@@ -30,7 +30,8 @@ Most `kix.run/*` metadata is stamped automatically by resource builders (`scope.
 | `kix.run/consumer` | `Namespace` resources in consumer clusters | Names the consumer cluster (built with `kix.interface`) that owns the namespace, allowing platform network policies to select consumer pods. |
 | `kix.run/policy-type` | Derived network policies | Rule category that produced a derived network policy (`"default-deny"`, `"caller-ingress"`, `"scrape"`, `"cr-operand"`, `"apiserver-supplement"`, `"external-ingress-supplement"`, `"gateway"`, `"ingress-controller"`, `"operator-managed-workload"`, or `"platform-intent"`). Basic per-workload egress and ingress policies omit this label. |
 | `kix.run/db-cluster` | `stackgres-database` and `cnpg-database` resources | Name of the target PostgreSQL cluster resource that the database belongs to. |
-| `pod-security.kubernetes.io/enforce` | `Namespace` resources | Pod Security Admission level (`privileged`, `baseline`, or `restricted`) set from `namespaces.<name>.podSecurity`, package `meta.podSecurity`, or a platform interface. |
+| `pod-security.kubernetes.io/enforce` | `Namespace` resources | Pod Security Admission level (`privileged`, `baseline`, or `restricted`) from `namespaces.<name>.podSecurity` or a platform interface. Otherwise, deployed namespaces use the widest level required by active instances' `approve` entries, or `cluster.podSecurity` (default `baseline`). Omitted on `kube-system`, `kube-public`, `kube-node-lease`, `networkPolicy.platformNamespaces`, and namespaces with no deployed packages. |
+| `pod-security.kubernetes.io/enforce-version` | `Namespace` resources with `pod-security.kubernetes.io/enforce` | Pins Pod Security Admission to `v1.36`, the Kubernetes version Kix checks at build time, so newer clusters enforce the same rules. |
 
 ### Build identity and live ownership annotations
 

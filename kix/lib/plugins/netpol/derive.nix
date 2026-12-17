@@ -1,3 +1,7 @@
+# Derive network policies from the edges edge analysis found, per workload,
+# per instance, and for the cluster. Each policy is built through the
+# enforcer's `out.netpol` (`interface.nix`).
+
 { lib }:
 
 let
@@ -17,21 +21,32 @@ let
     isService
     ;
   inherit (import ../../core/markers.nix { inherit lib; }) isProvidedLoadBalancerClass;
-  inherit (import ../../core/pod-spec.nix { inherit lib; }) podSpecOf podTemplateOf;
+  inherit (import ../../core/pod-spec.nix { inherit lib; }) podSpecOf podTemplateOf serviceAccountOf;
   inherit (import ./interface.nix { inherit lib; }) checkEntities checkIntentEntities;
 
   # Return whether Kix may write an ingress policy over the target of
-  # `edge`: Kix deploys the target pods, or a default deny in their
-  # namespace already isolates them, so an allow rule only restores the
-  # caller's path. An edge to an import elsewhere, such as a platform's
-  # pods in kube-system on a cloud flavour, gets none, because the policy
-  # would isolate pods Kix does not deploy.
+  # `edge`. The target's namespace must be in scope (`inScope`). Then Kix
+  # deploys the target pods, or a default deny in their namespace already
+  # isolates them, so an allow rule only restores the caller's path. An
+  # edge to an import elsewhere, such as a platform's pods in kube-system on
+  # a cloud flavour, gets none, because the policy would isolate pods Kix
+  # does not deploy.
   writesIngressOver =
-    defaultDenyNamespaces: edge:
-    (edge.targetDeployed or true) || builtins.elem edge.targetNamespace defaultDenyNamespaces;
+    { inScope, defaultDenyNamespaces }:
+    edge:
+    inScope edge.targetNamespace
+    && ((edge.targetDeployed or true) || builtins.elem edge.targetNamespace defaultDenyNamespaces);
+
+  # Return the start of a policy's name for an instance. A policy written
+  # in another namespace than the instance's starts with the instance's
+  # namespace, so two instances of one name in two namespaces that call the
+  # same target get two policies.
+  namePrefix =
+    qualified: namespaceName: instanceName:
+    if qualified then "${namespaceName}-${instanceName}" else instanceName;
 in
 {
-  buildWorkloadCnps =
+  workloadPolicies =
     {
       emit,
       instanceName,
@@ -47,10 +62,12 @@ in
       cloudIdentityEgress ? [ ],
       # The namespaces with `<namespace>-default-deny` (module.nix).
       defaultDenyNamespaces ? [ ],
+      # Whether Kix writes policy for the pods in a namespace (module.nix).
+      inScope ? _: true,
       networkPolicyEnforcer ? null,
     }:
     let
-      cnps =
+      policies =
         if networkPolicyEnforcer == null || hostNetwork then
           [ ]
         else
@@ -106,14 +123,14 @@ in
 
             ingressRules = lib.unique (selfIngress ++ intentRules.ingressRules);
 
-            wName = workloadInput.name or (fail "buildWorkloadCnps: workloadInput.name is required");
+            wName = workloadInput.name or (fail "workloadPolicies: workloadInput.name is required");
 
             # Edges from ServiceRef markers or indirect references have
             # `service = null`. When a backing Service resource exists,
             # store-path context still orders the policy after it.
             serviceDeps = builtins.filter (s: s != null) (map (e: e.service) edges);
 
-            egressCnp =
+            egressPolicy =
               if !enforced.egress then
                 null
               else
@@ -127,7 +144,7 @@ in
                   };
                 };
 
-            ingressCnp =
+            ingressPolicy =
               if !enforced.ingress || ingressRules == [ ] then
                 null
               else
@@ -141,7 +158,7 @@ in
                   };
                 };
 
-            callerIngressCnps =
+            callerIngressPolicies =
               if !enforced.ingress then
                 [ ]
               else
@@ -160,27 +177,29 @@ in
                     selector = edge.targetSelector;
                     ingress = [ ingressRule ];
                     extraArgs = {
-                      name = "${instanceName}-${lib.toLower workloadKind}-${wName}-to-${edge.name}-ingress";
+                      name = "${
+                        namePrefix (edge.targetNamespace != namespaceName) namespaceName instanceName
+                      }-${lib.toLower workloadKind}-${wName}-to-${edge.name}-ingress";
                       labels = {
                         ${kixKeys.policyType} = "caller-ingress";
                       };
                       extraDeps = lib.optional (edge.service != null) edge.service;
                     };
                   }
-                ) (builtins.filter (writesIngressOver defaultDenyNamespaces) edges);
+                ) (builtins.filter (writesIngressOver { inherit inScope defaultDenyNamespaces; }) edges);
 
           in
           builtins.filter (c: c != null) (
-            [
-              egressCnp
-              ingressCnp
+            lib.optionals (inScope namespaceName) [
+              egressPolicy
+              ingressPolicy
             ]
-            ++ callerIngressCnps
+            ++ callerIngressPolicies
           );
 
     in
     {
-      inherit cnps;
+      inherit policies;
     };
 
   processInstance =
@@ -192,6 +211,7 @@ in
       enforced,
       packageMeta,
       defaultDenyNamespaces ? [ ],
+      inScope ? _: true,
       networkPolicyEnforcer ? null,
     }:
     let
@@ -237,7 +257,7 @@ in
       workloadNeedsApiserver =
         w:
         let
-          saName = (podSpecOf w.rawManifest).serviceAccountName or "default";
+          saName = serviceAccountOf (podSpecOf w.rawManifest);
           wNs = w.rawManifest.metadata.namespace or null;
         in
         wNs != null && builtins.elem "${wNs}/${saName}" boundSAKeys;
@@ -351,15 +371,14 @@ in
         else
           builtins.filter (
             r:
-            ((r.factBehavior or null) != null)
-            && (r.factBehavior.endpoint or "") == "terminate"
-            && (r.absorbedEndpointFacts or [ ]) != [ ]
+            (r._build.kind.factBehavior.endpoint or "") == "terminate"
+            && (r._build.kind.absorbedFacts or [ ]) != [ ]
           ) allPartResources;
 
       operandPolicies = builtins.concatMap (
         r:
         let
-          beh = r.factBehavior;
+          beh = r._build.kind.factBehavior;
           operandSelector =
             if builtins.isFunction beh.podSelector then beh.podSelector r.rawManifest else beh.podSelector;
           crNamespace = core.nsOf r;
@@ -376,8 +395,7 @@ in
           # A policy placed in another namespace carries this instance's
           # namespace in its name, so two instances of one name in different
           # namespaces do not collide there.
-          policyPrefix =
-            if operandNamespace == namespaceName then instanceName else "${namespaceName}-${instanceName}";
+          policyPrefix = namePrefix (operandNamespace != namespaceName) namespaceName instanceName;
 
           # The custom resource as `kix.run/operand-of` names it, in the
           # four-part form when the policy is in another namespace.
@@ -392,10 +410,10 @@ in
             targetSelector = f.payload.selector;
             targetNamespace = f.payload.namespace;
             targetDeployed = !(f.payload.imported or false);
-          }) r.absorbedEndpointFacts;
+          }) r._build.kind.absorbedFacts;
 
-          egressCnp =
-            if !enforced.egress then
+          egressPolicy =
+            if !enforced.egress || !(inScope operandNamespace) then
               [ ]
             else
               [
@@ -434,7 +452,7 @@ in
                 })
               ];
 
-          callerIngressCnps =
+          callerIngressPolicies =
             if !enforced.ingress then
               [ ]
             else
@@ -451,33 +469,38 @@ in
                     })
                   ];
                   extraArgs = {
-                    name = "${policyPrefix}-${lib.toLower r.kind}-${r.name}-to-${edge.name}-ingress";
+                    name = "${
+                      namePrefix (
+                        edge.targetNamespace != namespaceName || operandNamespace != namespaceName
+                      ) namespaceName instanceName
+                    }-${lib.toLower r.kind}-${r.name}-to-${edge.name}-ingress";
                     labels = {
                       ${kixKeys.policyType} = "caller-ingress";
                     };
                     extraDeps = [ ];
                   };
                 }
-              ) (builtins.filter (writesIngressOver defaultDenyNamespaces) crEdges);
+              ) (builtins.filter (writesIngressOver { inherit inScope defaultDenyNamespaces; }) crEdges);
         in
-        egressCnp ++ callerIngressCnps
+        egressPolicy ++ callerIngressPolicies
       ) terminatingCrs;
 
-      warnings =
+      warnings = lib.optionals (inScope namespaceName) (
         map (w: {
           rule = "library.hostNetworkUnfiltered";
           object = { inherit (w) kind name; };
           message = "${w.kind}/${w.name} uses hostNetwork, so network policy does not filter its traffic.";
           fix = "Restrict access to its ports on the node's host network.";
         }) hostNetworkWorkloads
-        ++ lib.optional (packageMeta.isHelm or false) {
-          rule = "library.helmConnectionsUnverified";
-          message = "Kix may not detect every connection between workloads in this Helm chart. Review the generated network policies and add any missing rules";
-        };
+      );
 
     in
     {
-      policies = apiServerSupplementPolicies ++ externalIngressSupplementPolicies ++ operandPolicies;
+      policies =
+        lib.optionals (inScope namespaceName) (
+          apiServerSupplementPolicies ++ externalIngressSupplementPolicies
+        )
+        ++ operandPolicies;
       inherit warnings;
     };
 
@@ -556,4 +579,42 @@ in
           inherit (core) clusterScoped;
         }
       ) networkConfig.platformIntents;
+
+  # Return one ingress policy for each service a platform cluster grants a
+  # consumer. Each grant (`eval/consumers.nix`) gives the policy's `name`,
+  # `namespace`, and `labels`, the Service's pod `selector` and `ports`,
+  # and the `namespaceLabels` every consumer namespace carries.
+  consumerIngressPolicies =
+    {
+      mkResource,
+      grants,
+      nsResources,
+      enforced,
+      networkPolicyEnforcer ? null,
+    }:
+    if networkPolicyEnforcer == null || !enforced.ingress then
+      [ ]
+    else
+      let
+        enforcerApi = networkPolicyEnforcer.netpol;
+      in
+      map (
+        grant:
+        enforcerApi.mkPolicy {
+          inherit mkResource;
+          inherit (grant) selector;
+          ingress = [
+            (enforcerApi.mkNamespaceIngressRule {
+              inherit (grant) namespaceLabels ports;
+            })
+          ];
+          extraArgs = {
+            inherit (grant) name;
+            namespace = nsResources.${grant.namespace};
+            labels = grant.labels // {
+              "app.kubernetes.io/managed-by" = "kix";
+            };
+          };
+        }
+      ) grants;
 }

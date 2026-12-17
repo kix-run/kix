@@ -1,0 +1,3 @@
+# 2026-12-15 · `kix/lib/helm-dag.nix` · A chart's Service waits for the workload it selects, so a chart whose workload needs its own Service first never becomes ready.
+
+`serviceEdges` orders every chart Service after the workloads whose pods it selects. Some workloads look up their own Service at startup and exit without it: the vCluster chart's syncer does, so its StatefulSet crash-loops, the deploy waits for it, and the Service it is waiting for is never applied. A ClusterIP Service does no harm before its pods exist, so the edge buys little. The only workaround is `extraEdges`, and that closes a loop with the inferred edge (see the entry on `extraEdges` cycles).

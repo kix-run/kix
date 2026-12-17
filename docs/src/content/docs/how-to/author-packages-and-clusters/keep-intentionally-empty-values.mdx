@@ -87,20 +87,14 @@ volumes:
   emptyDir: {}
 ```
 
-The `volumeHasSource` scorecard rule backs this up for the volume case. It is
-part of the built-in rule set, which runs on every cluster by default, so a
-volume that would render without a source is reported with a message naming
-the volume and the fix.
-
-The rule's built-in level is `error`, capped by default at
-`scorecard.maxDefaultLevel` (`warning`). Set `scorecard.maxDefaultLevel = "error"`
-or `scorecard.levels."reliability.volumeHasSource" = "error"` when this finding
-should stop the build. See
-[Fail the build on scorecard findings](/docs/how-to/policy-ci-and-compliance/fail-the-build-on-scorecard-findings/).
+For pod volumes, the always-on validation check `validation.volumeHasSource`
+catches accidental collapse at build time. If a volume would render without a
+source (which the Kubernetes API server rejects), Kix stops the build and
+names the workload, the volume, and the fix.
 
 :::note[Reference]
 See [`kix.keep`](/docs/reference/resources-and-out/#keep) for exact semantics,
 including merge behavior and edge cases, and
-[built-in reliability rules](/docs/reference/scorecard-and-rules/#built-in-reliability-rules)
-for the `volumeHasSource` rule.
+[validation checks](/docs/reference/validation-checks/) for the
+`validation.volumeHasSource` check.
 :::

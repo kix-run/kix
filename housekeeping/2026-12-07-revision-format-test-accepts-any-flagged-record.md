@@ -1,0 +1,3 @@
+# 2026-12-07 · `cli/kix/src/cluster/state_fixtures.rs` · The revision format check accepts any flagged record, and reads format 0 from a folder without revisions.
+
+`a_new_revision_format_has_a_record_that_older_kix_cannot_read` passes when any unreleased `changes/*.md` record sets `older-cannot-read = true`, even one about another change, so a new format can ship next to an unrelated flagged record and go unmarked. It also takes the newest cluster-state folder's highest revision `spec.format`, and a newest folder with no `PackageInstanceRevision` objects gives 0, so the check then demands a flagged record for a format that released Kix already reads.

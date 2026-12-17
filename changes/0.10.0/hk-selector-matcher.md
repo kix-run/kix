@@ -1,6 +1,7 @@
 +++
 kind = "error"
 id = "K1895"
+permanent = true
 +++
 If a build fails or warns with `[K1895]`, update the reported label selector or
 the labels it targets. Every `matchExpressions` entry must be an object that

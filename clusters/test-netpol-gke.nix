@@ -18,10 +18,18 @@
 # Build:   kix check netpol-gke
 { kix, packages }:
 
+let
+  approvals = import ./approvals.nix;
+in
+
 kix.buildCluster {
   name = "netpol-gke";
   specialArgs = { inherit packages kix; };
   modules = [
+    (approvals.node-exporter {
+      namespace = "monitoring-system";
+      name = "node-exporter";
+    })
     kix.flavors.gke
     kix.modules.experimental.monitoring
 

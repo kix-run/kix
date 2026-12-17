@@ -10,9 +10,14 @@
 #
 { kix, packages }:
 
+let
+  approvals = import ./approvals.nix;
+in
+
 kix.buildCluster {
   name = "kind-probe";
   modules = [
+    (approvals.cilium { })
     kix.flavors.kind
 
     (

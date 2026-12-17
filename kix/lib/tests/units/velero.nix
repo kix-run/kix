@@ -1,6 +1,5 @@
-# Tests for the `cluster-admin` unsafe grant and the
-# `security.noClusterAdmin` rule that enforces its absence, for the
-# network policies derived for a terminate-declared CR (the velero
+# Tests for the approval of the velero server's cluster-admin binding, for
+# the network policies derived for a terminate-declared CR (the velero
 # BackupStorageLocation), and for the velero package's refusals.
 
 {
@@ -20,122 +19,12 @@
 }:
 
 let
-  # A ServiceAccount bound to cluster-admin, a ClusterRole with an
-  # all-wildcard rule, and two shapes the rule leaves alone: a wildcard
-  # limited to one API group and a namespaced RoleBinding to cluster-admin.
-  mkAdminPackage =
-    {
-      unsafe ? [ ],
-    }:
-    {
-      meta = {
-        version = "test";
-        inherit unsafe;
-      };
-      build =
-        { self, scope, ... }:
-        {
-          sa = scope.mkResource {
-            apiVersion = "v1";
-            kind = "ServiceAccount";
-            name = "backup";
-          };
-          binding = scope.mkClusterResource {
-            apiVersion = "rbac.authorization.k8s.io/v1";
-            kind = "ClusterRoleBinding";
-            name = "backup-admin";
-            extra = {
-              roleRef = {
-                apiGroup = "rbac.authorization.k8s.io";
-                kind = "ClusterRole";
-                name = "cluster-admin";
-              };
-              subjects = [
-                {
-                  kind = "ServiceAccount";
-                  name = "backup";
-                  namespace = scope.namespaceName;
-                }
-              ];
-            };
-          };
-          wildcardRole = scope.mkClusterResource {
-            apiVersion = "rbac.authorization.k8s.io/v1";
-            kind = "ClusterRole";
-            name = "backup-everything";
-            extra.rules = [
-              {
-                apiGroups = [ "*" ];
-                resources = [ "*" ];
-                verbs = [ "*" ];
-              }
-            ];
-          };
-          groupRole = scope.mkClusterResource {
-            apiVersion = "rbac.authorization.k8s.io/v1";
-            kind = "ClusterRole";
-            name = "backup-one-group";
-            extra.rules = [
-              {
-                apiGroups = [ "example.com" ];
-                resources = [ "*" ];
-                verbs = [ "*" ];
-              }
-            ];
-          };
-          namespacedBinding = scope.mkResource {
-            apiVersion = "rbac.authorization.k8s.io/v1";
-            kind = "RoleBinding";
-            name = "backup-local-admin";
-            extra = {
-              roleRef = {
-                apiGroup = "rbac.authorization.k8s.io";
-                kind = "ClusterRole";
-                name = "cluster-admin";
-              };
-              subjects = [
-                {
-                  kind = "ServiceAccount";
-                  name = "backup";
-                  namespace = scope.namespaceName;
-                }
-              ];
-            };
-          };
-          root = {
-            resource = self.sa;
-            requires = [
-              self.binding
-              self.wildcardRole
-              self.groupRole
-              self.namespacedBinding
-            ];
-          };
-        };
-    };
-
-  rules = import ../../rules { inherit lib; };
-
-  # Only the rule under test and the audit rule, so the base instances'
-  # other findings do not fail the cluster. Reading `scorecardReport` of a
-  # cluster whose cap lets an error through raises the error, so findings
-  # are read at the `warning` cap and failure is checked at `error`.
-  mkAdminCluster =
-    maxDefaultLevel: unsafe:
-    mkCluster [
-      baseInstances
-      {
-        scorecard = {
-          enable = true;
-          inherit maxDefaultLevel;
-          rules = {
-            security = { inherit (rules.security) noClusterAdmin; };
-            architecture = { inherit (rules.architecture) noUnsafeGrants; };
-          };
-        };
-        instances.backup.backup.package = mkAdminPackage { inherit unsafe; };
-      }
-    ];
+  evalCaught = (import ../caught.nix { inherit lib; }).loadCaught ../../eval {
+    inherit lib;
+    k8s = import ../../core { inherit lib; };
+    self = ../../../..;
+    kixlib = (import ../caught.nix { inherit lib; }).loadCaught ../../vocab { inherit lib; };
+  };
 
   # The velero package with its store wired to the base instances' db
   # Service, under network policy.
@@ -143,10 +32,6 @@ let
     withStore = true;
     netpol = true;
   };
-
-  findingsOf =
-    rule: cluster:
-    builtins.filter (f: f.rule == rule && f.instance == "backup") cluster.scorecardReport.findings;
 
   awsKeyPair = {
     AWS_ACCESS_KEY_ID = "id";
@@ -157,7 +42,9 @@ let
   # credentials Secret holding `cloud`, and a repository Secret named
   # `repository` (none when null). `withStore` wires the base instances' db Service as the store,
   # and `withPrometheus` adds a prometheus provider, so the alerts render.
-  mkVelero =
+  # `approve` defaults to what the server and, when it is on, the node agent
+  # use beyond the baseline floor.
+  veleroModules =
     {
       config ? { },
       cloud ? {
@@ -168,42 +55,54 @@ let
       netpol ? false,
       withPrometheus ? false,
       identity ? null,
-    }:
-    mkCluster (
-      [
-        baseInstances
-        (
-          { ref, ... }:
+      approve ? {
+        clusterAdmin = true;
+      }
+      // lib.optionalAttrs (config.nodeAgent.enabled or true) {
+        hostPath = [
           {
-            instances.velero = {
-              velero = {
-                package = import ../../../packages/experimental/velero;
-                config = lib.recursiveUpdate { backupStorageLocation.objectStorage.bucket = "b"; } config;
-              }
-              // lib.optionalAttrs withStore { deps.objectStorage = ref.dbns.db; }
-              // lib.optionalAttrs (identity != null) { deps.cloudCredentials = identity; };
+            path = "/var/lib/kubelet";
+            write = true;
+          }
+        ];
+      },
+    }:
+    [
+      baseInstances
+      (
+        { ref, ... }:
+        {
+          instances.velero = {
+            velero = {
+              package = import ../../../packages/experimental/velero;
+              config = lib.recursiveUpdate { backupStorageLocation.objectStorage.bucket = "b"; } config;
+              inherit approve;
             }
-            // lib.optionalAttrs (identity == null) {
-              cloud = {
-                package = import ../../../packages/stable/secret;
-                aliases = [ "cloudCredentials" ];
-                config.stringData = cloud;
-              };
-            }
-            // lib.optionalAttrs (repository != null) {
-              ${repository} = {
-                package = import ../../../packages/stable/secret;
-                aliases = [ "repositoryPassword" ];
-                config.stringData.repository-password = "key";
-              };
+            // lib.optionalAttrs withStore { deps.objectStorage = ref.dbns.db; }
+            // lib.optionalAttrs (identity != null) { deps.cloudCredentials = identity; };
+          }
+          // lib.optionalAttrs (identity == null) {
+            cloud = {
+              package = import ../../../packages/stable/secret;
+              aliases = [ "cloudCredentials" ];
+              config.stringData = cloud;
             };
           }
-        )
-      ]
-      ++ lib.optional (identity != null) (import ../../flavors/eks.nix)
-      ++ lib.optional netpol netpolOn
-      ++ lib.optional withPrometheus { instances.monitoring.prometheus.package = prometheusStub; }
-    );
+          // lib.optionalAttrs (repository != null) {
+            ${repository} = {
+              package = import ../../../packages/stable/secret;
+              aliases = [ "repositoryPassword" ];
+              config.stringData.repository-password = "key";
+            };
+          };
+        }
+      )
+    ]
+    ++ lib.optional (identity != null) (import ../../flavors/eks.nix)
+    ++ lib.optional netpol netpolOn
+    ++ lib.optional withPrometheus { instances.monitoring.prometheus.package = prometheusStub; };
+
+  mkVelero = args: mkCluster (veleroModules args);
 
   # The package's assertions, evaluated against `config` merged over a
   # bucket. A failed assertion fails the whole cluster before its
@@ -253,44 +152,32 @@ let
   builds = cluster: !(evalFails cluster);
 in
 {
-  # Without the grant, the binding and the all-wildcard ClusterRole each
-  # produce a finding naming the resource (and, for the binding, its
-  # subject), and the cluster fails at the `error` cap. The one-group
-  # wildcard and the RoleBinding produce none.
-  velero-no-cluster-admin-without-grant =
+  # The server's ClusterRoleBinding to cluster-admin builds when the
+  # instance approves `clusterAdmin`.
+  velero-cluster-admin-approved =
     let
-      found = findingsOf "security.noClusterAdmin" (mkAdminCluster "warning" [ ]);
-      messages = map (f: f.message) found;
-      has = needle: builtins.any (lib.hasInfix needle) messages;
+      bindings = builtins.filter (m: m.roleRef.name or null == "cluster-admin") (
+        ofKind "ClusterRoleBinding" (manifests (mkVelero { }))
+      );
     in
-    (
-      builtins.length found == 2
-      && rules.security.noClusterAdmin.severity == "error"
-      && has "ClusterRoleBinding 'backup-admin' grants cluster-admin to ServiceAccount backup/backup"
-      && has "ClusterRole 'backup-everything' grants every verb"
-      && has "scope.rbac"
-      && has "meta.unsafe"
-      && evalFails (mkAdminCluster "error" [ ])
-    )
-    || throw "noClusterAdmin without the grant: ${builtins.toJSON found}";
+    builtins.length bindings == 1 || throw "cluster-admin bindings: ${builtins.toJSON bindings}";
 
-  # With the grant, every finding of the rule is accepted by the grant, the
-  # cluster builds, and the grant is listed by architecture.noUnsafeGrants.
-  velero-no-cluster-admin-with-grant =
+  # Without the approval, the `podSecurity.approve` check refuses the
+  # binding and names `clusterAdmin`.
+  velero-cluster-admin-needs-approval =
     let
-      cluster = mkAdminCluster "error" [ "cluster-admin" ];
-      found = builtins.filter (f: f.rule == "security.noClusterAdmin") cluster.scorecardReport.accepted;
-      audit = findingsOf "architecture.noUnsafeGrants" cluster;
+      refused =
+        builtins.filter (a: (a.rule or "") == "podSecurity.approve")
+          (evalCaught.buildCluster {
+            name = "test";
+            modules = veleroModules { approve = { }; };
+          }).diagnostics.failedAssertions;
+      message = (builtins.head refused).message;
     in
     (
-      builtins.length found == 2
-      && findingsOf "security.noClusterAdmin" cluster == [ ]
-      && builtins.all (f: (f.accepted.by or null) == "grant") found
-      && cluster.scorecardReport.summary.errors == 0
-      && builtins.any (f: f.severity == "info" && lib.hasInfix "'cluster-admin'" f.message) audit
-      && builtins.length (manifests cluster) > 0
+      builtins.length refused == 1 && !(lib.hasInfix "[K" message) && lib.hasInfix "clusterAdmin" message
     )
-    || throw "noClusterAdmin with the grant: findings ${builtins.toJSON found}, audit ${builtins.toJSON audit}";
+    || throw "refused: ${builtins.toJSON refused}";
 
   # The policies derived for a terminate-declared CR do not require the CR:
   # the location's readiness (Available) needs the store connection those
@@ -303,7 +190,7 @@ in
       bslHash = builtins.unsafeDiscardStringContext veleroCluster.instances.velero.velero.raw.backupStorageLocation.out.identityHash;
       cnps = ofKind "CiliumNetworkPolicy" ms;
       egress = byName "velero-backupstoragelocation-default-egress" cnps;
-      ingress = byName "velero-backupstoragelocation-default-to-db-ingress" cnps;
+      ingress = byName "velero-velero-backupstoragelocation-default-to-db-ingress" cnps;
       dependsOn = m: m.metadata.annotations.${kixKeys.dependsOn} or "";
     in
     (
@@ -376,7 +263,8 @@ in
   # Each case differs from a building cluster by one setting that the build
   # refuses with a throw: an image of another minor release, a missing or
   # misnamed repository Secret, a flag or an env var the package owns, and
-  # an s3Url beside an objectStorage dependency.
+  # an s3Url beside an objectStorage dependency, and an s3Url inside the
+  # cluster where egress is enforced.
   velero-build-refusals =
     let
       cases = {
@@ -416,6 +304,22 @@ in
           withStore = true;
           config.backupStorageLocation.config.s3Url = "https://s3.example.com";
         });
+        # An s3Url inside the cluster is refused where egress is enforced
+        # (K0607); without enforcement it builds, and the refusal's fix, the
+        # store as deps.objectStorage, builds under enforcement.
+        in-cluster-s3-url-enforced = builds (mkVelero {
+          netpol = true;
+          config.backupStorageLocation.config.s3Url = "http://minio.store.svc:9000";
+        });
+        control-in-cluster-s3-url-unenforced =
+          !(builds (mkVelero {
+            config.backupStorageLocation.config.s3Url = "http://minio.store.svc:9000";
+          }));
+        control-store-enforced =
+          !(builds (mkVelero {
+            withStore = true;
+            netpol = true;
+          }));
       };
       wrong = lib.attrNames (lib.filterAttrs (_: bad: bad) cases);
     in

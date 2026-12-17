@@ -590,61 +590,6 @@ in
     (widget != null && widget.apiVersion == "example.com/v1" && widget.kind == "Widget")
     || throw "widget: ${builtins.toJSON widget}";
 
-  helm-import-crd-handle-refuses-top-level-mkcr =
-    let
-      oldForm = chartCrPackage // {
-        build =
-          { scope, ... }:
-          let
-            resources = stubHelm.importChart {
-              inherit chart scope;
-              releaseName = "stub";
-            };
-          in
-          resources.mkParts {
-            root = resources.get "ConfigMap" "stub-config";
-            extraParts.widget = resources.crds.Widget.mkCR scope {
-              name = "chart-widget";
-              spec = { };
-            };
-          };
-      };
-      # The same call through a helm.nix whose `fail` returns the error,
-      # with the error's ids written to a ConfigMap the test reads.
-      caughtHelm = (import ../caught.nix { inherit lib; }).loadCaughtFull ../../helm.nix {
-        inherit lib;
-        readRender = _: stubResources;
-      };
-      recorded = chartCrPackage // {
-        build =
-          { scope, ... }:
-          let
-            resources = caughtHelm.importChart {
-              inherit chart scope;
-              releaseName = "stub";
-            };
-            refusal = resources.crds.Widget.mkCR scope {
-              name = "chart-widget";
-              spec = { };
-            };
-          in
-          resources.mkParts {
-            root = resources.get "ConfigMap" "stub-config";
-            extraParts.ids = scope.mkResource {
-              apiVersion = "v1";
-              kind = "ConfigMap";
-              name = "refusal-ids";
-              data.ids = builtins.toJSON (
-                map (e: e.id or null) ((import ../caught.nix { inherit lib; }).records refusal.thrown)
-              );
-            };
-          };
-      };
-      ids = (byName "refusal-ids" (importedWith recorded)).data.ids;
-    in
-    (!(builtins.tryEval (builtins.deepSeq (importedWith oldForm) true)).success && ids == ''["K5888"]'')
-    || throw "ids: ${ids}";
-
   # An imported chart object keeps its finalizers, and drops its owner
   # references and the metadata fields only the API server sets.
   helm-import-keeps-chart-finalizers =

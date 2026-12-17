@@ -15,9 +15,11 @@ let
   # null when the object is a pod itself. `builder` is the scope builder a
   # package must use for the kind, or null when Kix has none. `serves` marks
   # a controller that keeps its pods running. `selector` marks a built kind
-  # whose `spec.selector` claims its pods. `replicas` marks a kind that runs
+  # whose `spec.selector` claims its pods, and `selectorRequired` one whose
+  # API requires that selector. `replicas` marks a kind that runs
   # `spec.replicas` pods. `spread` marks a kind whose replicas get topology
-  # spread constraints.
+  # spread constraints. `rerun` marks a kind whose scope builder sets the
+  # `kix.run/rerun` rule, because its pod template cannot change in place.
   kinds = {
     Pod = {
       group = "";
@@ -39,6 +41,7 @@ let
       builder = "scope.mkDeployment";
       serves = true;
       selector = true;
+      selectorRequired = true;
       replicas = true;
       spread = true;
     };
@@ -48,6 +51,7 @@ let
       builder = "scope.mkStatefulSet";
       serves = true;
       selector = true;
+      selectorRequired = true;
       replicas = true;
       spread = true;
     };
@@ -57,12 +61,14 @@ let
       builder = "scope.mkDaemonSet";
       serves = true;
       selector = true;
+      selectorRequired = true;
     };
     Job = {
       group = "batch";
       inherit template;
       builder = "scope.mkJob";
       selector = true;
+      rerun = true;
     };
     CronJob = {
       group = "batch";

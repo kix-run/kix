@@ -6,9 +6,9 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   annotations:
-    kix.run/depends-on: bfcarha5x1ni059z4y600221mwfb614l,lv7bvm9y8cc6a1ihdzwhwhsawdg7aj6k
+    kix.run/depends-on: 60c4lpz9yyn0973vp3cfhqm6wgxd02rr,j9lq433adw9ryczn5g788xq3wzxgsz8c
     kix.run/fixed-fields: "{\"fields\":{\"spec.selector\":{\"hash\":\"d8f000470f9a0423\",\"owned\":\"deleted\"}},\"version\":1}"
-    kix.run/identity-hash: hs032jxl24difxa08bar9dmzrzgcbq60
+    kix.run/identity-hash: sb0wvcyik9d4bm5wilrjknzpx0wdmmsv
     kix.run/package: store
     kix.run/package-namespace: fixture
   labels:
@@ -80,9 +80,9 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   annotations:
-    kix.run/depends-on: lv7bvm9y8cc6a1ihdzwhwhsawdg7aj6k,qzmqxfd7df8nmpcw51p2ya0smxdww4yn
+    kix.run/depends-on: 3bblchby5kbcjs82cbcffg680lh7r2c2,j9lq433adw9ryczn5g788xq3wzxgsz8c
     kix.run/fixed-fields: "{\"fields\":{\"spec.selector\":{\"hash\":\"f64f4eb37fbc5a69\",\"owned\":\"deleted\"}},\"version\":1}"
-    kix.run/identity-hash: m5936mh38ggqbfwn6k1vywmqbjp2j0sw
+    kix.run/identity-hash: qbin10gm65l6i3sqzwydps84bb17n26x
     kix.run/package: web
     kix.run/package-namespace: fixture
   labels:
@@ -143,15 +143,15 @@ apiVersion: kix.run/v1alpha1
 kind: Activation
 metadata:
   annotations:
-    kix.run/built-via: /nix/store/pg7vfcsgnsb0n6rkn7p291aa2dfl0n62-kix-activation-test-cli-fixture.json
-    kix.run/depends-on: 3givj5ccishk31860h52vwhw72lchvrh,ywjjjyrrs3zlak9njfb7crz3n3d4an42
-    kix.run/identity-hash: l5smbsycapg0qsraw1lima02jhgd6214
+    kix.run/built-via: /nix/store/igacslcr646hn2mbcn1b26n082jqpy0x-kix-activation-test-cli-fixture.json
+    kix.run/depends-on: 5qcxl9k688iqmy70apdnxkr5wrya1i0c,p9n6bf7m8sl762vvrl3kclzrw283p11z
+    kix.run/identity-hash: jmq9c27h54ywv4fkaslha8qn6c1yvxj3
     kix.run/package: _cluster
     kix.run/package-namespace: _cluster
   labels:
     app.kubernetes.io/managed-by: kix
     kix.run/cluster: test-cli-fixture
-  name: test-cli-fixture-l5smbsycapg0
+  name: test-cli-fixture-jmq9c27h54yw
 spec:
   instances:
     fixture:
@@ -162,8 +162,8 @@ apiVersion: kix.run/v1alpha1
 kind: PackageInstance
 metadata:
   annotations:
-    kix.run/depends-on: kaf59zlnjyqadz67vpa5vji7aa5kj8h0,lv7bvm9y8cc6a1ihdzwhwhsawdg7aj6k,qzmqxfd7df8nmpcw51p2ya0smxdww4yn
-    kix.run/identity-hash: ywjjjyrrs3zlak9njfb7crz3n3d4an42
+    kix.run/depends-on: 3bblchby5kbcjs82cbcffg680lh7r2c2,cndc43wf4nm254aqvlj83bqrblca2g0j,j9lq433adw9ryczn5g788xq3wzxgsz8c
+    kix.run/identity-hash: p9n6bf7m8sl762vvrl3kclzrw283p11z
     kix.run/inverse-deps: PodDisruptionBudget/store
     kix.run/package: _cluster
     kix.run/package-namespace: _cluster
@@ -182,8 +182,8 @@ apiVersion: kix.run/v1alpha1
 kind: PackageInstance
 metadata:
   annotations:
-    kix.run/depends-on: lv7bvm9y8cc6a1ihdzwhwhsawdg7aj6k,m5936mh38ggqbfwn6k1vywmqbjp2j0sw
-    kix.run/identity-hash: 3givj5ccishk31860h52vwhw72lchvrh
+    kix.run/depends-on: j9lq433adw9ryczn5g788xq3wzxgsz8c,qbin10gm65l6i3sqzwydps84bb17n26x
+    kix.run/identity-hash: 5qcxl9k688iqmy70apdnxkr5wrya1i0c
     kix.run/package: _cluster
     kix.run/package-namespace: _cluster
     kix.run/root: web
@@ -201,9 +201,9 @@ apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   annotations:
-    kix.run/depends-on: lv7bvm9y8cc6a1ihdzwhwhsawdg7aj6k
+    kix.run/depends-on: j9lq433adw9ryczn5g788xq3wzxgsz8c
     kix.run/derived-by: availability
-    kix.run/identity-hash: kaf59zlnjyqadz67vpa5vji7aa5kj8h0
+    kix.run/identity-hash: cndc43wf4nm254aqvlj83bqrblca2g0j
     kix.run/package: store
     kix.run/package-namespace: fixture
   labels:
@@ -224,8 +224,8 @@ data:
 kind: ConfigMap
 metadata:
   annotations:
-    kix.run/depends-on: lv7bvm9y8cc6a1ihdzwhwhsawdg7aj6k
-    kix.run/identity-hash: bfcarha5x1ni059z4y600221mwfb614l
+    kix.run/depends-on: j9lq433adw9ryczn5g788xq3wzxgsz8c
+    kix.run/identity-hash: 60c4lpz9yyn0973vp3cfhqm6wgxd02rr
     kix.run/package: store
     kix.run/package-namespace: fixture
   labels:
@@ -238,21 +238,23 @@ apiVersion: v1
 kind: Namespace
 metadata:
   annotations:
-    kix.run/identity-hash: lv7bvm9y8cc6a1ihdzwhwhsawdg7aj6k
+    kix.run/identity-hash: j9lq433adw9ryczn5g788xq3wzxgsz8c
     kix.run/package: _cluster
     kix.run/package-namespace: _cluster
   labels:
     app.kubernetes.io/managed-by: kix
     kubernetes.io/metadata.name: fixture
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/enforce-version: v1.36
   name: fixture
 ---
 apiVersion: v1
 kind: Service
 metadata:
   annotations:
-    kix.run/depends-on: hs032jxl24difxa08bar9dmzrzgcbq60,lv7bvm9y8cc6a1ihdzwhwhsawdg7aj6k
+    kix.run/depends-on: j9lq433adw9ryczn5g788xq3wzxgsz8c,sb0wvcyik9d4bm5wilrjknzpx0wdmmsv
     kix.run/fixed-fields: "{\"fields\":{\"spec.clusterIP\":{\"hash\":\"74234e98afe7498f\",\"owned\":\"none\"}},\"version\":1}"
-    kix.run/identity-hash: qzmqxfd7df8nmpcw51p2ya0smxdww4yn
+    kix.run/identity-hash: 3bblchby5kbcjs82cbcffg680lh7r2c2
     kix.run/package: store
     kix.run/package-namespace: fixture
   labels:

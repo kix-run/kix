@@ -111,8 +111,10 @@ let
   checkText =
     selector: templateLabels:
     ((helpers.loadCaught ../../scope/validators.nix { inherit lib; }).mkValidators {
-      instanceName = "shop";
       namespaceName = "apps";
+      fail = (helpers.caughtSentences ../../core/error.nix { inherit lib; }).failFor {
+        instance = "apps/shop";
+      };
       capabilities = { };
     }).checkSelectorSubset
       selector

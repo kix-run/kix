@@ -75,6 +75,90 @@ impl Difference {
             b_value: Some(b_value),
         }
     }
+
+    /// Return this difference as one difference per child key or list item
+    /// that differs, one level down, or `None` when it has no children to
+    /// split into.
+    ///
+    /// An added or removed object or list splits into its members, each
+    /// added or removed. Two objects split by key, leaving out the members
+    /// equal on both sides. A list item is named as the diff names it: by
+    /// its key in a list Kubernetes merges by key, by its name in a list of
+    /// named objects, and by its index otherwise.
+    ///
+    /// Two lists do not split. The diff reports two whole lists only when
+    /// their order differs, and lists each changed item on its own, so
+    /// splitting them by position would show changes that are not there.
+    pub fn parts(&self) -> Option<Vec<Difference>> {
+        let path = &self.path;
+        match (&self.a_value, &self.b_value) {
+            (None, Some(b)) => Some(
+                children(path, b)?
+                    .into_iter()
+                    .map(|(p, v)| Difference::extra_in_b(p, v.clone()))
+                    .collect(),
+            ),
+            (Some(a), None) => Some(
+                children(path, a)?
+                    .into_iter()
+                    .map(|(p, v)| Difference::missing_in_b(p, v.clone()))
+                    .collect(),
+            ),
+            (Some(Value::Object(a)), Some(Value::Object(b))) => {
+                let mut keys: Vec<&String> = a.keys().chain(b.keys()).collect();
+                keys.sort();
+                keys.dedup();
+                Some(
+                    keys.into_iter()
+                        .filter_map(|k| pair(format!("{path}.{k}"), a.get(k), b.get(k)))
+                        .collect(),
+                )
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Return the members of an object or list at `path` with their diff paths,
+/// or `None` for a scalar.
+fn children<'a>(path: &str, value: &'a Value) -> Option<Vec<(String, &'a Value)>> {
+    match value {
+        Value::Object(map) => Some(
+            map.iter()
+                .map(|(k, v)| (format!("{path}.{k}"), v))
+                .collect(),
+        ),
+        Value::Array(items) => {
+            let leaf = keyed_lists::path_leaf(path);
+            Some(match keyed_lists::try_key_lists(leaf, &[], items) {
+                Some((_, keyed)) => keyed
+                    .into_iter()
+                    .map(|(k, v)| (format!("{path}[{k}]"), v))
+                    .collect(),
+                None => items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| (format!("{path}[{i}]"), v))
+                    .collect(),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Return the difference at `path` between `a` and `b`, or `None` when they
+/// are equal.
+fn pair(path: String, a: Option<&Value>, b: Option<&Value>) -> Option<Difference> {
+    Some(match (a, b) {
+        (Some(a), Some(b)) if a == b => return None,
+        (Some(a), Some(b)) if std::mem::discriminant(a) == std::mem::discriminant(b) => {
+            Difference::value_mismatch(path, a.clone(), b.clone())
+        }
+        (Some(a), Some(b)) => Difference::type_mismatch(path, a.clone(), b.clone()),
+        (Some(a), None) => Difference::missing_in_b(path, a.clone()),
+        (None, Some(b)) => Difference::extra_in_b(path, b.clone()),
+        (None, None) => return None,
+    })
 }
 
 /// Configuration for the diff engine.

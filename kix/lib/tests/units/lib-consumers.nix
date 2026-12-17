@@ -367,24 +367,32 @@ in
     ])
     || throw "a service that is not an instance was granted";
 
+  # The enforcer builds the policy (the stub's kind here) from the grant.
   lib-consumers-ingress-by-label-only-with-network-policy =
     let
-      policy = cluster: named "NetworkPolicy" "kix-consumer-acme-db" (manifests cluster);
+      policy = cluster: named "CiliumNetworkPolicy" "kix-consumer-acme-db" (manifests cluster);
       on = policy (platformWith [
         grant
         netpolOn
       ]);
+      egressOnly = policy (platformWith [
+        grant
+        netpolOn
+        { networkPolicy.directions = "egress"; }
+      ]);
+      rule = builtins.head (builtins.head on).spec.ingress;
     in
     (
       policy platform == [ ]
+      && egressOnly == [ ]
       && builtins.length on == 1
       && (builtins.head on).metadata.namespace == "dbns"
-      &&
-        (builtins.head (builtins.head on).spec.ingress).from == [
-          { namespaceSelector.matchLabels.${consumerLabel} = "acme"; }
-        ]
+      && (builtins.head on).metadata.labels.${consumerLabel} == "acme"
+      && (builtins.head on).metadata.annotations.${kixKeys.derivedBy} == "netpol"
+      && rule.stubRule == "namespace-ingress"
+      && rule.namespaceLabels == { ${consumerLabel} = "acme"; }
     )
-    || throw "expected the ingress policy by label only with networkPolicy.enable; with it: ${builtins.toJSON on}";
+    || throw "expected the enforcer's ingress policy by label only with networkPolicy.enable and ingress enforced; with it: ${builtins.toJSON on}, egress only: ${builtins.toJSON egressOnly}";
 
   # Any name: the consumer chooses it.
   lib-consumers-consumer-builds =

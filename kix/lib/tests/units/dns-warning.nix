@@ -1,5 +1,5 @@
-# Tests for the warning a cluster raises when no instance answers the `dns`
-# alias (eval/instance.nix, eval/cluster.nix).
+# Tests for the warning a cluster raises when no instance claims the `dns`
+# role (eval/cluster.nix).
 
 {
   lib,
@@ -12,11 +12,7 @@ let
   plain = name: mkCmPackage { inherit name; };
   dns = mkCmPackage {
     name = "dns";
-    metaExtra = {
-      defaultAliases = [ "dns" ];
-      # A DNS provider serves every namespace.
-      scope = "cluster";
-    };
+    metaExtra.roles = [ "dns" ];
   };
   dnsWarningsOf =
     cluster: builtins.filter (w: lib.hasInfix "no DNS instance" w.message) cluster.diagnostics.warnings;
@@ -50,4 +46,18 @@ in
     in
     dnsWarningsOf cluster == [ ]
     || throw "unexpected DNS warning: ${builtins.toJSON (dnsWarningsOf cluster)}";
+
+  # An instance that answers `dns` only by its name does not claim the
+  # role, so it is not the cluster's DNS.
+  dns-warning-name-alone-is-not-dns =
+    let
+      cluster = mkCluster [
+        {
+          instances.a.one.package = plain "one";
+          instances.dns.dns.package = plain "dns";
+        }
+      ];
+    in
+    builtins.length (dnsWarningsOf cluster) == 1
+    || throw "expected one DNS warning, got ${builtins.toJSON cluster.diagnostics.warnings}";
 }

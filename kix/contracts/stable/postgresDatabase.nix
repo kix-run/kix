@@ -106,8 +106,7 @@ let
   # an attrset with `name` and optional `minVersion`, `belowVersion`, and
   # `source`. `requests` merges entries by name: the range is the
   # intersection of their ranges, and the sources are joined. `problems`
-  # lists error records for a refused `version`, a malformed bound, and an
-  # empty range.
+  # lists error records for a malformed bound and an empty range.
   analyse =
     list:
     let
@@ -118,19 +117,11 @@ let
         else
           lib.filterAttrs (_: v: v != null) {
             inherit (e) name;
-            version = e.version or null;
             minVersion = e.minVersion or null;
             belowVersion = e.belowVersion or null;
             source = e.source or null;
           }
       ) list;
-
-      versionProblems = map (e: {
-        id = "K5355";
-        option = "extensions";
-        message = "extension ${e.name} sets version = \"${e.version}\", which extension requests no longer accept. Extension requests only take a supported version range, because the database server chooses the installed version. Kix stopped the build.";
-        fix = "Omit version to accept any version, or replace it with minVersion (inclusive) and/or belowVersion (exclusive), such as { name = \"${e.name}\"; minVersion = \"${e.version}\"; }. To set the installed version on the database instead, use extensionVersions on cnpg-database, extensions on stackgres-cluster, or out.extensions on kix.mkImport.";
-      }) (builtins.filter (e: e ? version) entries);
 
       boundProblems = lib.concatMap (
         e:
@@ -179,10 +170,10 @@ let
         fix = "If multiple applications share this database, use versions whose supported ${r.name} ranges overlap, or connect them to separate databases. Otherwise fix minVersion and belowVersion in extensions so minVersion is below belowVersion.";
       }) (builtins.filter (r: r ? minVersion && r ? belowVersion && !inRange r r.minVersion) requests);
 
-      wellFormed = versionProblems == [ ] && boundProblems == [ ];
+      wellFormed = boundProblems == [ ];
     in
     {
-      problems = versionProblems ++ boundProblems ++ lib.optionals wellFormed emptyProblems;
+      problems = boundProblems ++ lib.optionals wellFormed emptyProblems;
       inherit requests;
     };
 
@@ -217,7 +208,7 @@ let
     ++ map (r: {
       option = "extensions";
       message = "the database provides extension ${r.name} version ${versions.${r.name}}, which is outside the required range: ${rangeText r}. Kix stopped the build.";
-      fix = "To change the extension version, update image and version in extensions on cnpg-cluster, update extensionVersions on cnpg-database (and image on cnpg-cluster if needed), or install a version in range on the server and update out.extensions on kix.mkImport. Otherwise, use an application version that supports version ${versions.${r.name}}.";
+      fix = "For an extension image in extensions on cnpg-cluster, update image and provides to a version in range. For an extension in the cluster's PostgreSQL image, update extensionVersions on cnpg-database (and image on cnpg-cluster if needed). For an external database imported with kix.mkImport, install a version in range on the PostgreSQL server and update out.extensions. Otherwise, use an application version that supports ${r.name} ${versions.${r.name}}.";
     }) (builtins.filter (r: isVersion versions.${r.name} && !inRange r versions.${r.name}) stated);
 
   # Return error records for `requests` that `published` does not serve: a
@@ -287,8 +278,7 @@ let
     '';
 
   # The option type of one entry of a provider's `extensions`: a name, or a
-  # request with a range. `version` stays declared so that `analyse` can
-  # refuse it by name.
+  # request with a range.
   extensionRequest = lib.types.either lib.types.nonEmptyStr (
     lib.types.submodule {
       options = {
@@ -311,12 +301,6 @@ let
           default = null;
           description = "Where this version range comes from (for example, the upstream source file that defines it). Kix includes this text in version-mismatch errors.";
         };
-        version = lib.mkOption {
-          type = lib.types.nullOr lib.types.str;
-          default = null;
-          visible = false;
-          description = "Removed. Setting version fails the build with [K5355]; use minVersion and belowVersion instead.";
-        };
       };
     }
   );
@@ -338,8 +322,8 @@ let
       # them, and reports problems in `list` with `requestAssertions`.
       requests = list: (analyse list).requests;
 
-      # Return the assertions for a provider's `assertions` that refuse an
-      # exact `version`, a malformed bound, or an empty range in `list`, and
+      # Return the assertions for a provider's `assertions` that refuse a
+      # malformed bound or an empty range in `list`, and
       # a version that `published`, the provider's `out.extensions`, states
       # outside its range.
       requestAssertions =

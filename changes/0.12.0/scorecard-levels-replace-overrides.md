@@ -4,6 +4,7 @@ id = "K1113"
 library = ["scorecard.ruleOverrides", "scorecard.maxSeverity", "scorecard.levels", "scorecard.exceptions", "scorecard.maxDefaultLevel"]
 packages = ["experimental/immich", "experimental/vaultwarden"]
 remove-in = "0.13"
+removed = true
 +++
 Replace `scorecard.ruleOverrides` with `scorecard.levels` and `scorecard.exceptions`, and replace `scorecard.maxSeverity` with `scorecard.maxDefaultLevel`. Clusters that still set either removed option fail evaluation with `[K1113]`, and the error prints your existing settings rewritten in the new syntax. Rewrite `scorecard.ruleOverrides.byRule.<rule>.severity = "<level>"` as `scorecard.levels."<rule>" = "<level>";`, or `{ level = "<level>"; reason = "..."; };` when lowering below the rule's built-in level. Rewrite `byRule.<rule>.enabled = false` as `scorecard.levels."<rule>" = { level = "off"; reason = "..."; };`. Rewrite `byNamespace.<namespace>.<rule>.severity = "<level>"` and `byOwner.<owner>.<rule>.severity = "<level>"` as entries in `scorecard.exceptions`, such as `{ rule = "<rule>"; namespace = "<namespace>"; level = "<level>"; reason = "..."; }` (or `owner = "<owner>"`), and rewrite `scorecard.maxSeverity = "<level>"` as `scorecard.maxDefaultLevel = "<level>";`. Turning a rule off or lowering its level now requires a `reason` string; raising a level does not.
 

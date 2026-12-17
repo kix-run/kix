@@ -1,0 +1,3 @@
+# 2026-12-16 · `docs/src/content/docs/reference/helm-and-imports.mdx` · The Helm reference says Kix always generates `CiliumNetworkPolicy`, which is wrong on GKE and EKS.
+
+Line 249 says that a chart's own NetworkPolicy objects apply alongside Kix's generated `CiliumNetworkPolicy` objects and that Cilium enforces both. With the `gke` flavor, or with `eks` and `cluster.flavor.eks.networkPolicy = "vpc-cni"`, Kix writes standard NetworkPolicy objects through `kix/lib/plugins/netpol/standard.nix`. An outside user on EKS with the VPC CNI read this line and concluded that derived policy needs Cilium. `concepts/network-policy.mdx` says it correctly, but the Helm page does not link to it.

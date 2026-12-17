@@ -20,6 +20,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::redact::Shown;
+
 /// Where a field change comes from. A change can carry both an intent label
 /// and a drift label: the commit changes a field someone also edited by hand.
 #[derive(
@@ -55,8 +57,8 @@ pub(crate) struct FoldedBy {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Drifted {
     pub path: String,
-    pub deployed: Option<Value>,
-    pub live: Option<Value>,
+    pub deployed: Option<super::redact::Shown>,
+    pub live: Option<super::redact::Shown>,
     /// Field managers other than Kix that own the field on the live object.
     pub managers: Vec<String>,
     /// The folded deploy whose build has the live value, when one does.
@@ -183,7 +185,7 @@ impl ThreeWay<'_> {
                 };
                 let max = super::MAX_SHOWN_VALUE_BYTES;
                 let shown = |v: Option<Value>, before: Option<&Value>| {
-                    v.map(|v| super::shown_value(self.secret, &d.path, &v, before, max))
+                    v.map(|v| super::redact::shown(self.secret, &d.path, &v, before, max))
                 };
                 Drifted {
                     path: d.path.clone(),
@@ -299,7 +301,7 @@ pub fn live_drift(
         let secret = types::is_secret(new);
         let max = super::MAX_SHOWN_VALUE_BYTES;
         let shown = |path: &str, v: Option<&Value>, before: Option<&Value>| {
-            v.map(|v| super::shown_value(secret, path, v, before, max))
+            Shown::unzip(v.map(|v| super::redact::shown(secret, path, v, before, max)))
         };
         let resource = report.rid.display_id();
         let first = out.len();
@@ -322,9 +324,13 @@ pub fn live_drift(
                 .or_else(|| field.diff_path(new))
                 .unwrap_or_else(|| format!("$.{path}"));
             let before = applied.as_deref().and_then(|a| field.value_in(a));
+            let (deployed, deployed_sha256) = shown(&path, before, None);
+            let (live, live_sha256) = shown(&path, field.value_in(&served), before);
             out.push(super::document::DriftChange {
-                deployed: shown(&path, before, None),
-                live: shown(&path, field.value_in(&served), before),
+                deployed,
+                live,
+                deployed_sha256,
+                live_sha256,
                 resource: resource.clone(),
                 path,
                 managers,
@@ -337,6 +343,8 @@ pub fn live_drift(
                 path: format!("$.{}", scale.path),
                 deployed: Some(Value::from(scale.deployed)),
                 live: Some(Value::from(scale.live)),
+                deployed_sha256: None,
+                live_sha256: None,
                 managers: Vec::new(),
                 reverted: applies,
             });
@@ -347,6 +355,8 @@ pub fn live_drift(
                 path: "$".to_string(),
                 deployed: None,
                 live: None,
+                deployed_sha256: None,
+                live_sha256: None,
                 managers: Vec::new(),
                 reverted: applies,
             });
@@ -538,8 +548,14 @@ mod tests {
         )));
         assert_eq!(drifted.len(), 1);
         assert_eq!(drifted[0].path, "$.spec.replicas");
-        assert_eq!(drifted[0].deployed, Some(json!(1)));
-        assert_eq!(drifted[0].live, Some(json!(3)));
+        assert_eq!(
+            Shown::unzip(drifted[0].deployed.clone()),
+            (Some(json!(1)), None)
+        );
+        assert_eq!(
+            Shown::unzip(drifted[0].live.clone()),
+            (Some(json!(3)), None)
+        );
         assert_eq!(drifted[0].managers, vec!["kubectl".to_string()]);
     }
 
@@ -773,6 +789,8 @@ mod tests {
                 path: "$.spec.template.spec.containers[web].image".into(),
                 deployed: Some(json!("web:1")),
                 live: Some(json!("web:2")),
+                deployed_sha256: None,
+                live_sha256: None,
                 managers: vec!["kubectl-edit".into()],
                 reverted: true,
             }]

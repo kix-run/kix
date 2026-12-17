@@ -1,7 +1,8 @@
 # Tests for the typed option helpers (vocab/quantity.nix, the option and
-# guard helpers in vocab/compose.nix), the option contract walker
-# (eval/options.nix), instance-config error locations (eval/resolve.nix),
-# and the options the sweep retyped in the monitoring packages and module.
+# guard helpers in vocab/args.nix, vocab/container-env.nix, and
+# vocab/merge-guarded.nix), the option contract walker (eval/options.nix),
+# instance-config error locations (eval/resolve.nix), and the options the
+# sweep retyped in the monitoring packages and module.
 # Loaded by ../default.nix with the other files in this directory.
 
 {
@@ -25,7 +26,7 @@ let
   ];
   evalFails' = ms: throws ms;
 
-  # The sentence every mergeArgs refusal ends with.
+  # The sentence every mergeArgs, mergeEnv, and mergeGuarded refusal ends with.
   overlayHint = "To modify the built resource after the package's checks, use partsOverlays on the instance.";
 
   # A scope whose `fail` returns `{ thrown; }` instead of throwing, as the
@@ -750,7 +751,7 @@ in
       merge = kixlib.mergeArgs (mergeArgs // { scope.fail = kixlib.fail; });
       refusal =
         helpers.records
-          ((helpers.caught ../../vocab/compose.nix { inherit lib; }).mergeArgs mergeArgs [
+          ((helpers.caught ../../vocab/args.nix { inherit lib; }).mergeArgs mergeArgs [
             "-Providers.KubernetesCrd.namespaces=a"
           ]).thrown;
       passed = [
@@ -869,7 +870,7 @@ in
     let
       helpers = import ../caught.nix { inherit lib; };
       got = helpers.records (
-        ((helpers.caught ../../vocab/compose.nix { inherit lib; }).mergeArgs {
+        ((helpers.caught ../../vocab/args.nix { inherit lib; }).mergeArgs {
           scope = caughtScope;
           parser = "go";
           id = "K0001";
@@ -884,6 +885,58 @@ in
     in
     map (r: r.id or null) got == [ "K0001" ] || throw "mergeArgs id: ${builtins.toJSON got}";
 
+  # An entry's own `id` reaches only the refusals of its flags, over the
+  # call's `id`; an entry without one keeps the call's.
+  lib-options-typing-merge-args-entry-id =
+    let
+      helpers = import ../caught.nix { inherit lib; };
+      refusals =
+        callId: words:
+        helpers.records (
+          ((helpers.caught ../../vocab/args.nix { inherit lib; }).mergeArgs {
+            scope = caughtScope;
+            parser = "go";
+            id = callId;
+            args = [
+              {
+                names = [ "-store.retention" ];
+                reason = "the package sets retention.";
+                id = "K0002";
+              }
+              {
+                flags = [ "--leader-elect" ];
+                reason = "the package sets it.";
+              }
+            ];
+          } words).thrown
+        );
+      both = refusals null [
+        "-store.retention=1h"
+        "-leader-elect=false"
+      ];
+      withCall = refusals "K0001" [
+        "-store.retention=1h"
+        "-leader-elect=false"
+      ];
+    in
+    (
+      map (r: r.id or null) both == [
+        "K0002"
+        null
+      ]
+      &&
+        map (r: r.id or null) withCall == [
+          "K0002"
+          "K0001"
+        ]
+    )
+    || throw "mergeArgs entry id: ${
+      builtins.toJSON [
+        both
+        withCall
+      ]
+    }";
+
   # A call the library cannot read is refused even when the user's
   # arguments are fine, and each refusal says what is wrong with the call.
   lib-options-typing-merge-args-refuses-bad-calls =
@@ -893,7 +946,7 @@ in
         args: extraArgs:
         (builtins.head (
           helpers.records
-            ((helpers.caught ../../vocab/compose.nix { inherit lib; }).mergeArgs (
+            ((helpers.caught ../../vocab/args.nix { inherit lib; }).mergeArgs (
               {
                 scope = caughtScope;
                 parser = "gnu";
@@ -980,7 +1033,7 @@ in
       refusal =
         args:
         helpers.records (
-          ((helpers.caught ../../vocab/compose.nix { inherit lib; }).mergeArgs mergeArgs args).thrown
+          ((helpers.caught ../../vocab/args.nix { inherit lib; }).mergeArgs mergeArgs args).thrown
         );
       allowed = {
         "dedup.minScrapeIntervalExtra" = "1m";
@@ -1137,10 +1190,14 @@ in
   # `reason` refuses a variable outright, and a group without `fix` tells
   # the user to remove it from the option. A mergeGuarded refusal tells the
   # user to remove the locked path, names `object`, and names no option when
-  # `option` is null. A storage.mkClasses refusal keeps its option.
+  # `option` is null. A locked path given with `use` also names the option
+  # that sets it. A storage.mkClasses refusal keeps its option.
   lib-options-typing-helper-refusal-records =
     let
-      compose = (import ../caught.nix { inherit lib; }).caught ../../vocab/compose.nix { inherit lib; };
+      inherit (import ../caught.nix { inherit lib; }) caught;
+      compose =
+        caught ../../vocab/container-env.nix { inherit lib; }
+        // caught ../../vocab/merge-guarded.nix { inherit lib; };
       records = (import ../caught.nix { inherit lib; }).records;
       envRefusal =
         (compose.mergeEnv
@@ -1170,6 +1227,21 @@ in
           option = "settings";
           locked = [ [ "auth_enabled" ] ];
         } { } { auth_enabled = true; }).thrown;
+      useRefusal =
+        (compose.mergeGuarded {
+          scope = caughtScope;
+          option = "settings";
+          locked = [
+            [ "a" ]
+            {
+              path = [
+                "b"
+                "c"
+              ];
+              use = "pathOption";
+            }
+          ];
+        } { } { b.c = "x"; }).thrown;
       objectRefusal =
         (compose.mergeGuarded {
           scope = caughtScope;
@@ -1199,14 +1271,14 @@ in
             package = "pkg";
             option = "runners.env";
             message = "runners.env sets CLIENT_ID, which this package does not accept: it selects workload identity.";
-            fix = "Wire deps.oauth.";
+            fix = "Wire deps.oauth. ${overlayHint}";
           }
           {
             instance = "ns/inst";
             package = "pkg";
             option = "runners.env";
             message = "runners.env sets DB_HOST, which comes from the database dependency.";
-            fix = "Remove it from runners.env.";
+            fix = "Remove it from runners.env. ${overlayHint}";
           }
         ];
         guarded = [
@@ -1215,7 +1287,16 @@ in
             package = "pkg";
             option = "settings";
             message = "settings overrides auth_enabled, which this package sets itself.";
-            fix = "Remove it from settings.";
+            fix = "Remove it from settings. ${overlayHint}";
+          }
+        ];
+        use = [
+          {
+            instance = "ns/inst";
+            package = "pkg";
+            option = "settings";
+            message = "settings overrides b.c, which this package sets itself.";
+            fix = "Remove it from settings. To change b.c, set pathOption instead. ${overlayHint}";
           }
         ];
         object = [
@@ -1228,7 +1309,7 @@ in
               namespace = "app";
             };
             message = "The overrides set trigger, which this package sets itself.";
-            fix = "Remove it.";
+            fix = "Remove it. ${overlayHint}";
           }
         ];
         classesOption = "classes";
@@ -1236,81 +1317,103 @@ in
       got = {
         env = records envRefusal;
         guarded = records guardedRefusal;
+        use = records useRefusal;
         object = records objectRefusal;
         classesOption = (builtins.head (records classesRefusal)).option or null;
       };
     in
     got == expected || throw "helper refusal records: ${builtins.toJSON got}";
 
-  # A helper called with `who` is refused with the change record id, and
-  # the refusal names the instance when the call also passes `scope`. A call
-  # without `scope`, and a mergeGuarded call with `what`, are refused too,
-  # even when nothing else is wrong.
-  lib-options-typing-helpers-refuse-who =
+  # A mergeEnv entry the library cannot read is refused with `[K1058]`, even
+  # when `env` sets none of its variables. An entry's `id` starts the
+  # refusals of its variables only.
+  lib-options-typing-merge-env-entries =
+    let
+      helpers = import ../caught.nix { inherit lib; };
+      refusals =
+        owned: env:
+        helpers.records
+          ((helpers.caught ../../vocab/container-env.nix { inherit lib; }).mergeEnv {
+            scope = caughtScope;
+            inherit owned;
+          } env).thrown;
+      firstMessage = owned: (builtins.head (refusals owned { })).message;
+      cases = {
+        "sets unknown attribute `name`" = firstMessage [
+          {
+            name = [ "A" ];
+            from = "x";
+          }
+        ];
+        "sets both `reason` and `from`" = firstMessage [
+          {
+            names = [ "A" ];
+            from = "x";
+            reason = "y.";
+          }
+        ];
+        "is missing `reason` or `from`" = firstMessage [ { vars.A = "1"; } ];
+        "has type string instead of an attribute set" = firstMessage [ "A" ];
+      };
+      wrong = lib.filterAttrs (expected: got: !lib.hasInfix expected got) cases;
+      ids = map (r: r.id or null) (
+        refusals
+          [
+            {
+              names = [ "A" ];
+              reason = "x.";
+              id = "K0002";
+            }
+            {
+              names = [ "B" ];
+              from = "y";
+            }
+          ]
+          {
+            A = "1";
+            B = "2";
+          }
+      );
+      invalidId = (builtins.head (refusals [ { names = [ "A" ]; } ] { })).id or null;
+    in
+    (
+      wrong == { }
+      &&
+        ids == [
+          "K0002"
+          null
+        ]
+      && invalidId == "K1058"
+    )
+    || throw "mergeEnv entries: ${
+      builtins.toJSON {
+        inherit wrong ids invalidId;
+      }
+    }";
+
+  # A helper called without `scope` is refused, even when nothing else is
+  # wrong.
+  lib-options-typing-helpers-need-scope =
     let
       caughtErrors = (import ../caught.nix { inherit lib; }).caught ../../core/error.nix { inherit lib; };
       records = (import ../caught.nix { inherit lib; }).records;
-      withWho =
-        (caughtErrors.failOf "mergeEnv" {
-          scope = null;
-          who = "pkg ns/inst";
-        }).thrown;
-      withWhoAndScope = builtins.head (
-        records
-          (caughtErrors.failOf "mergeEnv" {
-            scope = caughtScope;
-            who = "pkg ns/inst";
-          }).thrown
-      );
       realScope.fail = kixlib.fail;
-      classes =
-        args:
-        kixlib.storage.mkClasses (
-          {
-            scope = realScope;
-            clusterConfig = { };
-            optionPath = "classes";
-            classes.a.annotations = { };
-            parts.a.out.name = "a";
-          }
-          // args
-        );
-      withoutScope =
-        (caughtErrors.failOf "mergeEnv" {
-          scope = null;
-          who = null;
-        }).thrown;
+      classes = kixlib.storage.mkClasses {
+        scope = realScope;
+        clusterConfig = { };
+        optionPath = "classes";
+        classes.a.annotations = { };
+        parts.a.out.name = "a";
+      };
+      withoutScope = (caughtErrors.failOf "mergeEnv" null).thrown;
     in
     (
-      (builtins.head (records withWho)).id or null == "K6417"
-      && withWhoAndScope.id or null == "K6417"
-      && withWhoAndScope.instance or null == "ns/inst"
-      && lib.hasInfix "needs `scope`" (builtins.head (records withoutScope)).message
+      lib.hasInfix "needs `scope`" (builtins.head (records withoutScope)).message
+      && throws (kixlib.mergeGuarded { locked = [ ]; } { } { })
+      && throws (kixlib.mergeEnv { } { })
+      && classes.storageClassName == "a"
     )
-    && throws (
-      kixlib.mergeGuarded {
-        scope = realScope;
-        who = "pkg ns/inst";
-        locked = [ ];
-      } { } { }
-    )
-    && throws (
-      kixlib.mergeGuarded {
-        scope = realScope;
-        what = "settings";
-        locked = [ ];
-      } { } { }
-    )
-    && throws (
-      kixlib.mergeEnv {
-        scope = realScope;
-        who = "pkg ns/inst";
-      } { }
-    )
-    && (classes { }).storageClassName == "a"
-    && throws (classes { who = "pkg ns/inst"; }).storageClassName
-    && throws (classes { who = "pkg ns/inst"; }).resources
-    || throw "helpers accepted `who` or a missing scope: ${withWho} ${withoutScope}";
+    || throw "helpers accepted a missing scope: ${withoutScope}";
 
   # A package run through `kix.mkImport { from = ...; }` gets a scope with
   # `fail`, so the helpers work in an import as they do in an instance.
@@ -1456,16 +1559,6 @@ in
           package = "pkg";
           dependency = "creds";
         }
-      # Only an error with the change record id throws through this scope,
-      # so `throws` passes only for the refusal of `who`.
-      && throws (
-        kixlib.checkSecretKeys {
-          scope.fail = e: if (e.id or null) == "K6417" then throw "K6417" else e;
-          who = "pkg ns/inst";
-          arg = "creds";
-          dep = null;
-        }
-      )
     )
     || throw "checkSecretKeys passed or refused the wrong secrets: ${builtins.toJSON missing}";
 
@@ -2230,6 +2323,11 @@ in
             {
               instances.monitoring-system.node-exporter = {
                 package = pkg "node-exporter";
+                approve = {
+                  hostNetwork = true;
+                  hostPID = true;
+                  hostPath = [ "/" ];
+                };
                 inherit config;
               };
             }
@@ -2271,6 +2369,11 @@ in
               };
             };
             instances.monitoring-system.fast-class = storageClassImport "fast";
+            instances.monitoring-system.node-exporter.approve = {
+              hostNetwork = true;
+              hostPID = true;
+              hostPath = [ "/" ];
+            };
             instances.monitoring-system.grafana-admin = {
               package = pkg "secret";
               aliases = [ "grafanaAdmin" ];

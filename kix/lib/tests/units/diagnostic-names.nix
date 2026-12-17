@@ -13,7 +13,7 @@
 
 let
   errors = import ../../core/error.nix { inherit lib; };
-  inherit (errors) registry;
+  registry = import ../../rules/registry.nix { inherit lib; };
   sourceLines = import ../source-lines.nix { inherit lib; };
 
   fails = v: !(builtins.tryEval (builtins.deepSeq v v)).success;
@@ -130,7 +130,7 @@ in
     let
       listed = inGroup "validation";
     in
-    (lib.sort (a: b: a < b) checkNames == lib.sort (a: b: a < b) listed && builtins.length listed == 26)
+    (lib.sort (a: b: a < b) checkNames == lib.sort (a: b: a < b) listed && builtins.length listed == 28)
     || throw "validate.nix names ${builtins.toJSON checkNames}, the registry lists ${builtins.toJSON listed}";
 
   # A warning record must set `rule` to a `library.*` name in the registry.
@@ -157,16 +157,21 @@ in
         (
           rule:
           fails (
-            errors.warning null {
-              inherit rule;
-              message = "m";
-            }
+            errors.warningFor
+              {
+                instance = null;
+                ruleProblem = registry.ruleProblem { };
+              }
+              {
+                inherit rule;
+                message = "m";
+              }
           )
         )
         [
           "library.noSuchWarning"
           "validation.serviceAccountExists"
-          "security.noPrivileged"
+          "security.nonRoot"
           "podSecurity.level"
           "scorecard.unusedAcceptance"
         ];
@@ -213,6 +218,7 @@ in
         ];
       };
       misspelt = errors.text {
+        ruleProblem = registry.ruleProblem { };
         errors = [
           {
             rule = "validation.serviceAcountExists";
@@ -247,18 +253,11 @@ in
   # misspelt one, and nothing for a name that resembles none. It does not
   # offer new names that are not all valid where the old one was written.
   diagnostic-names-suggest =
-    registry.suggest registry.names "reliability.hasResourceLimits"
-    == "`reliability.hasResourceLimits` is now `reliability.hasCpuLimit` and `reliability.hasMemoryLimit`."
-    &&
-      registry.suggest registry.names "reliability.boundedResources"
-      == "`reliability.boundedResources` is now `reliability.hasCpuRequest`, `reliability.hasMemoryRequest`, `reliability.hasCpuLimit`, and `reliability.hasMemoryLimit`."
-    &&
-      registry.suggest registry.names "reliability.hasLivenesProbe"
-      == "Did you mean `reliability.hasLivenessProbe` instead of `reliability.hasLivenesProbe`?"
+    registry.suggest registry.names "reliability.hasLivenesProbe"
+    == "Did you mean `reliability.hasLivenessProbe` instead of `reliability.hasLivenesProbe`?"
     && registry.suggest registry.names "nothing-like-a-rule" == null
     &&
       registry.suggest [ "reliability.hasLivenessProbe" ] "dependencies.optionalInOtherNamespace" == null
-    && registry.suggest [ "reliability.hasLivenessProbe" ] "reliability.hasProbes" == null
     &&
       registry.suggest registry.names "dependencies.optionalInOtherNamespace"
       == "`dependencies.optionalInOtherNamespace` is now `library.optionalDependencyInOtherNamespace`.";
@@ -313,7 +312,7 @@ in
       [
         "library.noSuchWarning"
         "validation.serviceAccountExists"
-        "security.noPrivileged"
+        "security.nonRoot"
       ];
 
   # A warning of a cluster hook that sets no `rule` takes

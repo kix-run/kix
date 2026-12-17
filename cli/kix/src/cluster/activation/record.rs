@@ -304,6 +304,22 @@ impl Record {
             .or(self.created_at)
     }
 
+    /// Return whether the record's deploy stopped without making it current:
+    /// it is `Failed`, or `Partial` after a deploy with `--only`. The next
+    /// deploy or rollback takes in what such a record applied.
+    pub fn is_stopped(&self) -> bool {
+        matches!(self.phase.as_str(), PHASE_FAILED | PHASE_PARTIAL)
+    }
+
+    /// Order two stopped records ([`Record::is_stopped`]) oldest first: by
+    /// when their deploy stopped, then by name. Every reader that folds or
+    /// counts stopped records uses this order.
+    pub fn stopped_order(a: &Record, b: &Record) -> std::cmp::Ordering {
+        a.stopped_at()
+            .cmp(&b.stopped_at())
+            .then_with(|| a.name.cmp(&b.name))
+    }
+
     /// Return what `kix deploy --only` applied of the record's build when
     /// the record is `Partial`, and `None` in any other phase.
     pub fn partly_deployed(&self) -> Option<&PartialDeploy> {
@@ -317,7 +333,7 @@ impl Record {
     /// Return when the record's deploy stopped without making it current:
     /// `status.failure.at`, or `status.partial.at` for a deploy with
     /// `--only`.
-    pub(super) fn stopped_at(&self) -> Option<&str> {
+    pub fn stopped_at(&self) -> Option<&str> {
         self.failed_at
             .as_deref()
             .or_else(|| self.partial.as_ref().and_then(|p| p.at.as_deref()))

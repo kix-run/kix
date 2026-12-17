@@ -2,6 +2,7 @@
 kind = "error"
 id = "K7580"
 library = ["scorecard.levels", "scorecard.exceptions", "kix.rules", "kix.scorecard.effectiveSeverity"]
+permanent = true
 +++
 Remove or update any rule name or pattern in `scorecard.levels` or `scorecard.exceptions` that matches no rule in `scorecard.rules` or `kix.rules` and no `library.*` warning. Previously, Kix ignored unknown rule names, so settings for misspelled or removed rules had no effect; Kix now stops the build with `[K7580]` and suggests the closest known name.
 

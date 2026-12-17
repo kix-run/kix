@@ -261,10 +261,8 @@ fn summary(kind: Kind, path: &Path) -> Result<InspectResponse> {
 fn open(path: &Path) -> Result<BufReader<File>> {
     File::open(path).map(BufReader::new).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
-            // Before Kix 0.10, `kix inspect CLUSTER` listed a cluster's
-            // resources.
             miette!(
-                help = "Check the file path (`kix inspect` reads a `.kixplan` or `.kixbundle` file). To list a cluster's resources, run `kix list resources CLUSTER`. [K0450]",
+                help = "Check the file path (`kix inspect` reads a `.kixplan` or `.kixbundle` file). To list a cluster's resources, run `kix list resources CLUSTER`.",
                 "cannot read {}: {e}",
                 path.display()
             )

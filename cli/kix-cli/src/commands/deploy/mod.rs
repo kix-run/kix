@@ -104,7 +104,7 @@ pub fn run(args: &DeployArgs, ctx: &mut CommandContext) -> Result<Exit> {
         return Ok(Exit::Failure);
     }
 
-    let doc = preview(&mut p, ctx, args.yes)?;
+    let doc = preview(&mut p, ctx, args.yes, Command::Deploy)?;
 
     // Refuse to apply when a saved plan no longer matches the current plan.
     if let Some(s) = &saved {
@@ -133,15 +133,11 @@ pub fn run(args: &DeployArgs, ctx: &mut CommandContext) -> Result<Exit> {
 
     // A plan made from the local cache (`--offline`) has not read its Jobs,
     // so it decides once the run connects.
-    if let Some(connected) = &p.connected
-        && let Some(unchanged) = ctx.runtime()?.block_on(start(
-            &connected.client,
-            &p.checked,
-            &connected.last_runs,
-            Command::Deploy,
-            connected.head.as_ref(),
-        ))?
-    {
+    let start = p
+        .connected
+        .as_ref()
+        .map(|c| decide(&p.checked, &c.last_runs));
+    if let (Some(connected), Some(Start::Nothing { unchanged })) = (&p.connected, start) {
         say_nothing_to_apply(
             &p.checked,
             unchanged,
@@ -167,15 +163,24 @@ pub fn run(args: &DeployArgs, ctx: &mut CommandContext) -> Result<Exit> {
     }
 
     if !confirm(Command::Deploy, &cluster, args.yes, &doc)? {
-        // The log still ends with a summary line, so a program reading it
-        // can tell a declined deploy from one that died before it printed.
-        if args.log_format == LogFormat::Json {
-            let json = super::deploy_log::JsonObserver::new();
-            if let Some(connected) = &p.connected {
-                json.kubernetes(&connected.connection);
-            }
-            json.declined();
-        }
+        log_declined(&p, args.log_format);
+        return Ok(Exit::Success);
+    }
+
+    if let (Some(connected), Some(Start::Supersede { unchanged })) = (&p.connected, start) {
+        ctx.runtime()?.block_on(supersede(
+            &connected.client,
+            &p.checked,
+            Command::Deploy,
+            connected.head.as_ref(),
+        ))?;
+        say_nothing_to_apply(
+            &p.checked,
+            unchanged,
+            active_hash.as_deref(),
+            args.log_format,
+            &connected.connection,
+        );
         return Ok(Exit::Success);
     }
 
@@ -282,8 +287,13 @@ impl RunOptions {
 /// connected and the plan writes or prunes, then build the plan document and
 /// print it. The dry run decrypts the build's SOPS Secrets, as the run does.
 /// `skips_prompt` says the command will not ask to go on, which lets `-q`
-/// hide the plan.
-pub(crate) fn preview(p: &mut Planned, ctx: &CommandContext, skips_prompt: bool) -> Result<Plan> {
+/// hide the plan. `command` is the run the plan is for.
+pub(crate) fn preview(
+    p: &mut Planned,
+    ctx: &CommandContext,
+    skips_prompt: bool,
+    command: Command,
+) -> Result<Plan> {
     let writes = p
         .checked
         .plan()
@@ -299,7 +309,12 @@ pub(crate) fn preview(p: &mut Planned, ctx: &CommandContext, skips_prompt: bool)
     };
     let doc = document(p, report.as_ref(), false);
     if output::shows_prompt_subject(skips_prompt) {
-        print_text(p, &doc, ctx.global.verbose > 0);
+        print_text(
+            p,
+            &doc,
+            ctx.global.verbose > 0,
+            &command.noun().to_lowercase(),
+        );
     }
     Ok(doc)
 }
@@ -327,12 +342,13 @@ pub(crate) fn refused(doc: &Plan, command: Command) -> bool {
 
 /// Ask whether to go on with `command` on `cluster`, unless `yes` is set,
 /// and return false when the user declines. Refuse when no one can answer.
-/// The line before the question names each object whose delete deletes
-/// data in the plan `doc`. Without a question, the line is still printed.
+/// The lines before the question name each object whose delete deletes
+/// data in the plan `doc`, and say when the run raises the Kix version
+/// recorded on the cluster. Without a question, the lines are still printed.
 pub(crate) fn confirm(command: Command, cluster: &str, yes: bool, doc: &Plan) -> Result<bool> {
     let noun = command.noun().to_lowercase();
-    if let Some(line) = crate::plan::render::data_loss_reminder(doc, &noun) {
-        output::progress_text(&format!("\n{}\n", output::red(&line)));
+    for line in reminders(doc, &noun) {
+        output::progress_text(&format!("\n{line}\n"));
     }
     if yes {
         return Ok(true);
@@ -340,10 +356,7 @@ pub(crate) fn confirm(command: Command, cluster: &str, yes: bool, doc: &Plan) ->
     if !output::is_interactive() {
         return Err(output::refuse_unconfirmed(command.unconfirmed(), cluster));
     }
-    output::progress_text(&format!(
-        "\nProceed with {}? [y/N] ",
-        command.noun().to_lowercase()
-    ));
+    output::progress_text(&format!("\nProceed with {noun}? [y/N] "));
     std::io::stdout().flush().into_diagnostic()?;
     let mut input = String::new();
     std::io::stdin().read_line(&mut input).into_diagnostic()?;
@@ -356,6 +369,16 @@ pub(crate) fn confirm(command: Command, cluster: &str, yes: bool, doc: &Plan) ->
         return Ok(false);
     }
     Ok(true)
+}
+
+/// Return the lines [`confirm`] prints before it asks, colored: data the
+/// run deletes, then the Kix version it raises.
+pub(crate) fn reminders(doc: &Plan, noun: &str) -> Vec<String> {
+    let data =
+        crate::plan::render::data_loss_reminder(doc, noun).map(|l| output::red(&l).into_owned());
+    let raise =
+        crate::plan::render::kix_raise_reminder(doc, noun).map(|l| output::yellow(&l).into_owned());
+    data.into_iter().chain(raise).collect()
 }
 
 /// Run the plan of `p` for `command` with `options`, print how the run
@@ -425,22 +448,46 @@ pub(crate) fn last_write(p: &Planned) -> LastWrite {
     LastWrite::of(writer, p.baseline.active())
 }
 
-/// Decide whether a deploy or a rollback of `checked` starts its run
-/// ([`CheckedPlan::start`]), before it is confirmed. Return `None` when it
-/// does, or the number of unchanged objects when there is nothing to do.
-/// With nothing to do, the failed records the plan folded in are marked
-/// Superseded, under the deploy lock, which binds to `head`, the lock the
-/// plan read.
-pub(crate) async fn start(
+/// End the JSON log of a declined deploy with its summary line, so a
+/// program reading it can tell a declined deploy from one that died before
+/// it printed.
+fn log_declined(p: &Planned, log_format: LogFormat) {
+    if log_format == LogFormat::Json {
+        let json = super::deploy_log::JsonObserver::new();
+        if let Some(connected) = &p.connected {
+            json.kubernetes(&connected.connection);
+        }
+        json.declined();
+    }
+}
+
+/// Decide what a deploy or rollback of `checked` does
+/// ([`CheckedPlan::start`]), before it asks to go on. Write nothing. When a
+/// run starts with no object to change, say why.
+pub(crate) fn decide(checked: &CheckedPlan, last_runs: &LastRuns) -> Start {
+    let start = checked.start(last_runs);
+    if start == Start::Run {
+        match checked.work(last_runs) {
+            Work::JobsOnly => say_failed_jobs(last_runs),
+            Work::RecordOnly => crate::say!(
+                "{} No objects need to change, but this build is not yet the active deployment. This run records it as the active deployment.",
+                output::dim("="),
+            ),
+            Work::Nothing | Work::Changes => {}
+        }
+    }
+    start
+}
+
+/// Mark Superseded the failed records the plan of `checked` folded in, for
+/// a confirmed deploy or rollback that starts as [`Start::Supersede`]. The
+/// write holds the deploy lock, bound to `head`, the lock the plan read.
+pub(crate) async fn supersede(
     client: &kube::Client,
     checked: &CheckedPlan,
-    last_runs: &LastRuns,
     command: Command,
     head: Option<&HeadRead>,
-) -> Result<Option<usize>> {
-    if checked.work(last_runs) != Work::Nothing || checked.consumed_failed().is_empty() {
-        return Ok(start_locked(client, checked, last_runs).await);
-    }
+) -> Result<()> {
     let lock = super::lock::take(
         client,
         checked.cluster(),
@@ -450,45 +497,18 @@ pub(crate) async fn start(
         head.map(|h| h.generation),
     )
     .await?;
-    let started = start_locked(&lock.guarded(client), checked, last_runs).await;
+    let superseded = checked.supersede_failed(&lock.guarded(client)).await;
     super::lock::release(&lock).await;
-    Ok(started)
+    say_superseded(superseded);
+    Ok(())
 }
 
-/// Decide whether a run of `checked` starts, as [`start`] does, writing
-/// through `client`, which holds the deploy lock when there are records to
-/// supersede. With nothing to do, say how many failed deploy records were
-/// marked Superseded; the caller says that nothing was applied. When only
-/// Jobs or the record remain, say why the run still starts.
-async fn start_locked(
-    client: &kube::Client,
-    checked: &CheckedPlan,
-    last_runs: &LastRuns,
-) -> Option<usize> {
-    match checked.start(client, last_runs).await {
-        Start::Nothing {
-            superseded,
-            unchanged,
-        } => {
-            if superseded > 0 {
-                crate::say!(
-                    "  {} Marked {superseded} earlier failed deployment record(s) Superseded (nothing left to change).",
-                    output::dim("="),
-                );
-            }
-            Some(unchanged)
-        }
-        Start::Run => {
-            match checked.work(last_runs) {
-                Work::JobsOnly => say_failed_jobs(last_runs),
-                Work::RecordOnly => crate::say!(
-                    "{} No objects need to change, but this build is not yet the active deployment. This run records it as the active deployment.",
-                    output::dim("="),
-                ),
-                Work::Nothing | Work::Changes => {}
-            }
-            None
-        }
+fn say_superseded(superseded: usize) {
+    if superseded > 0 {
+        crate::say!(
+            "  {} Marked {superseded} earlier failed deployment record(s) Superseded (nothing left to change).",
+            output::dim("="),
+        );
     }
 }
 
@@ -1036,10 +1056,18 @@ async fn run_locked(
     // A plan made without connecting (`--offline`) learns only now whether
     // it has anything to do: it had not read its Jobs, and orphans another
     // Kix cluster deploys were still in its prune.
+    // The deploy is confirmed and holds the lock, so it supersedes here.
     if let Some(last_runs) = &offline_runs
-        && let Some(unchanged) =
-            start_locked(&lock.guarded(target.client()), &checked, last_runs).await
+        && let start @ (Start::Nothing { unchanged } | Start::Supersede { unchanged }) =
+            decide(&checked, last_runs)
     {
+        if matches!(start, Start::Supersede { .. }) {
+            say_superseded(
+                checked
+                    .supersede_failed(&lock.guarded(target.client()))
+                    .await,
+            );
+        }
         say_nothing_to_apply(
             &checked,
             unchanged,

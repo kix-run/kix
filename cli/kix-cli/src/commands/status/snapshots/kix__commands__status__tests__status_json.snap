@@ -42,7 +42,8 @@ expression: "serde_json::to_string_pretty(&doc).unwrap()"
             "deleting": 0,
             "leaving": 0,
             "not_checked": 2,
-            "failed_deploys": 0
+            "failed_deploys": 0,
+            "stopped_deploys": 0
           },
           "resources": [
             {
@@ -120,6 +121,7 @@ expression: "serde_json::to_string_pretty(&doc).unwrap()"
       ],
       "leaving": [],
       "failed_deploy": null,
+      "stopped_deploys": [],
       "lock": null,
       "summary": {
         "resources": 4,
@@ -130,7 +132,8 @@ expression: "serde_json::to_string_pretty(&doc).unwrap()"
         "deleting": 0,
         "leaving": 0,
         "not_checked": 2,
-        "failed_deploys": 0
+        "failed_deploys": 0,
+        "stopped_deploys": 0
       }
     }
   ],
@@ -143,6 +146,7 @@ expression: "serde_json::to_string_pretty(&doc).unwrap()"
     "deleting": 0,
     "leaving": 0,
     "not_checked": 2,
-    "failed_deploys": 0
+    "failed_deploys": 0,
+    "stopped_deploys": 0
   }
 }

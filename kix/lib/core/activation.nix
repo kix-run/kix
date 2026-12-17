@@ -1,3 +1,8 @@
+# Build the two records Kix writes into the cluster about a build: one
+# PackageInstance per instance (`mkPackageInstance`) and the cluster's
+# Activation (`mkActivation`), the root of the build's store graph. The CLI
+# reads both, so a field change here is a change to cluster state.
+
 { lib }:
 
 let

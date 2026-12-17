@@ -2,6 +2,8 @@
 kind = "error"
 packages = ["experimental/stackgres-database", "experimental/cnpg-database", "experimental/clickhouse-database"]
 id = "K9503"
+remove-in = "0.11"
+removed = true
 +++
 `stackgres-database`, `cnpg-database`, and `clickhouse-database` no longer take
 `password`, which put the password in plain text in Kix's local store and in

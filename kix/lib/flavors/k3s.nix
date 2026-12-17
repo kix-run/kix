@@ -33,6 +33,7 @@ let
 
   intents = import ./k3s-family-intents.nix { inherit lib; };
   inherit (intents) apiserver inKubeSystem;
+  platformStorage = import ./platform-storage.nix { inherit kix; };
 in
 {
   cluster.provider = lib.mkDefault "k3s";
@@ -90,17 +91,7 @@ in
       namespace = "kube-system";
     };
 
-    platform-storage = {
-      package = kix.mkImport {
-        kind = "StorageClass";
-        apiVersion = "storage.k8s.io/v1";
-        roles = [ "storageClasses" ];
-        out = {
-          storageClassName = "local-path";
-          name = "local-path";
-        };
-      };
-    };
+    platform-storage = platformStorage "local-path";
   };
 
   # Under Cilium's `always` enforcement every pod without an allow rule loses

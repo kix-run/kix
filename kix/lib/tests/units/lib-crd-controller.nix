@@ -184,7 +184,7 @@ let
   # The record a missing controller fails with, returned as is.
   missing = k8s.missingController (args: args) "scope.mkCRD widgets" "example.test/Widget";
   refusal =
-    (helpers.caughtSentences ../../core/resource.nix { inherit lib; }).validateController
+    (helpers.caughtSentences ../../core/kind-decl.nix { inherit lib; }).validateController
       (helpers.caughtSentences ../../core/error.nix { inherit lib; }).fail
       "scope.mkCRD widgets"
       "example.test/Widget"
@@ -328,11 +328,12 @@ in
   # the accepted names. The same declaration without it builds.
   lib-crd-unknown-argument-message =
     let
-      full = (helpers.loadCaughtFull ../../core/resource.nix) { inherit lib; };
+      full = (helpers.loadCaughtFull ../../core/kind-decl.nix) { inherit lib; };
       refused =
         site:
         full.refuseUnknownCrdArguments {
           inherit site;
+          inherit (helpers.caught ../../core/error.nix { inherit lib; }) fail;
           declares = "example.test/Widget";
           accepted = full.mkCRDArguments;
           args.controler = true;

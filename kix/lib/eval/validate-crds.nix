@@ -6,6 +6,9 @@ let
   kixAnnotations = import ../core/annotations.nix;
   kixKeys = kixAnnotations.keys;
 
+  # The namespaced kinds of built-in groups, by group. Check 18 refuses one
+  # without `metadata.namespace`. A CRD declaration gives the scope of a
+  # custom kind.
   builtInNamespacedKinds = {
     "" = [
       "ConfigMap"
@@ -48,32 +51,12 @@ let
     "storage.k8s.io" = [ "CSIStorageCapacity" ];
   };
 
-  builtInGroups = [
-    ""
-    "apps"
-    "batch"
-    "autoscaling"
-    "policy"
-    "networking.k8s.io"
-    "rbac.authorization.k8s.io"
-    "storage.k8s.io"
-    "scheduling.k8s.io"
-    "admissionregistration.k8s.io"
-    "apiextensions.k8s.io"
-    "apiregistration.k8s.io"
-    "coordination.k8s.io"
-    "discovery.k8s.io"
-    "events.k8s.io"
-    "node.k8s.io"
-    "certificates.k8s.io"
-    "flowcontrol.apiserver.k8s.io"
-    "resource.k8s.io"
-    "authentication.k8s.io"
-    "authorization.k8s.io"
-    "internal.apiserver.k8s.io"
-    "storagemigration.k8s.io"
-    kixAnnotations.group
-  ];
+  facts = import ../core/facts.nix { inherit lib; };
+
+  # Return true when the build needs no CRD or APIService for `group`: the
+  # API server serves it, or it is Kix's own group, whose CRDs Kix installs
+  # outside the build.
+  isBuiltInGroup = group: facts.isBuiltinGroup group || group == kixAnnotations.group;
 
   inherit (import ../core/util.nix { inherit lib; }) listOr splitList groupOf;
 
@@ -95,9 +78,7 @@ let
   instanceClause = owner: if owner == null then "" else " (instance ${owner})";
 in
 {
-  # The API groups the Kubernetes API server serves itself, plus Kix's own.
-  # A kind in any other group is a custom resource.
-  inherit builtInGroups;
+  inherit isBuiltInGroup;
 
   checkCrds =
     {
@@ -241,7 +222,7 @@ in
           provider = d: if d.e.owner == null then "" else " (instance ${d.e.owner})";
           chartSentence = "If a Helm chart renders it (a values toggle), turn the toggle off and build it with the owner's builder in a package of your own; a chart resource cannot take the dependency.";
         in
-        if builtins.elem group builtInGroups then
+        if isBuiltInGroup group then
           [ ]
         else if matching == [ ] then
           [

@@ -1,0 +1,6 @@
+# Audit policy for the log-agents kind cluster: the metadata of every
+# request, so the audit log has lines to ship.
+apiVersion: audit.k8s.io/v1
+kind: Policy
+rules:
+  - level: Metadata

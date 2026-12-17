@@ -1,11 +1,9 @@
-# Built-in scorecard rules for container resource bounds, probes, graceful
-# shutdown, and volume definitions.
+# Built-in scorecard rules for container resource bounds, probes, and
+# graceful shutdown.
 
 { lib }:
 
 let
-  normalize = import ../core/normalize.nix { inherit lib; };
-
   inherit (import ../core/util.nix { inherit lib; }) listOr;
   inherit (import ../core/pod-spec.nix { inherit lib; }) podSpecOf;
   workloadKinds = import ../core/workload-kinds.nix { inherit lib; };
@@ -142,42 +140,5 @@ in
         [ { message = "terminationGracePeriodSeconds is not set or is 0"; } ]
       else
         [ ];
-  };
-
-  # Normalize pod volumes before checking that each volume has a source. A
-  # volume source built from all-null optional fields is still present in
-  # `rawManifest`, but normalization strips it before rendering, leaving a
-  # sourceless volume that the API server rejects.
-  volumeHasSource = {
-    description = "Every pod volume must carry a source (emptyDir, configMap, secret, ...)";
-    level = "manifest";
-    severity = "error";
-    tags = [
-      "reliability"
-      "correctness"
-    ];
-    appliesTo = { resource, ... }: isWorkload resource;
-    check =
-      { resource, ... }:
-      let
-        volumes = resource.spec.template.spec.volumes or [ ];
-        rendered =
-          let
-            n = normalize.normalizeValue volumes;
-          in
-          if builtins.isList n then n else [ ];
-        sourceless = builtins.filter (
-          v: builtins.isAttrs v && builtins.attrNames (removeAttrs v [ "name" ]) == [ ]
-        ) rendered;
-      in
-      map (v: {
-        message =
-          "volume '${v.name or "unnamed"}' has no source, so the Kubernetes "
-          + "apiserver will reject this manifest. Give the volume a source "
-          + "such as emptyDir, configMap, secret, or persistentVolumeClaim. "
-          + "If you did set a source, its value was null or contained only "
-          + "nulls, so Kix removed it as unset: write a literal `{ }` for an "
-          + "intentionally empty source, or wrap helper output in `kix.keep`.";
-      }) sourceless;
   };
 }

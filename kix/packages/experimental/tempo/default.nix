@@ -57,12 +57,12 @@
 # Limits: single replica (`meta.availability.max = "none"`) and single tenant.
 #
 # Upgrades: upstream's upgrade guide has a section for each minor release and
-# none for patch releases, so 3.1.0 to 3.1.1 is one step. The 3.1.1 image is
-# built with a newer Go toolchain, and Tempo's own code is unchanged. In a
-# test on kind, 3.1.1 served the traces that 3.1.0 wrote, and 3.1.0 read the
-# traces that 3.1.1 wrote after the going-back deploy. Upstream documents no
-# way back to an older 3.1 release. To go back to 3.1.0, deploy the previous
-# package version.
+# none for patch releases, so 3.1.1 to 3.1.2 is one step. Tempo 3.1.2 is
+# built with Go 1.27.4 and newer dependencies, and fixes a race in reading
+# user-configurable overrides. In a test on kind, 3.1.2 served the traces
+# that 3.1.1 wrote, and 3.1.1 read the traces that 3.1.2 wrote after the
+# going-back deploy. Upstream documents no way back to an older 3.1 release.
+# To go back to 3.1.1, deploy the previous package version.
 
 {
   scope,
@@ -71,7 +71,7 @@
 }:
 let
   name = scope.instanceName;
-  release = "3.1.1";
+  release = "3.1.2";
 
   httpPort = 3200;
   otlpGrpcPort = 4317;
@@ -260,8 +260,6 @@ let
     "secretAccessKey"
   ];
 
-  matchEndpoint = builtins.match "(\\[[^]]*]|[^]/:?#[]+)(:([0-9]+))?";
-
   # Tempo applies flags after the config file, so a flag that sets a locked
   # path overrides it.
   ownedFlags =
@@ -324,6 +322,10 @@ in
     # and states no upper bound. Move the lower bound with `release`.
     k8s = {
       minVersion = "1.25";
+      supported = {
+        minVersion = "1.25";
+        source = "the Software requirements on the get-started page of Tempo's tempo-distributed Helm chart documentation";
+      };
       reason = "[K2763] Tempo ${release} requires Kubernetes 1.25 or later. Deploy a Kix release with an older tempo package, or move the cluster to Kubernetes 1.25 or later first";
     };
   };
@@ -520,12 +522,11 @@ in
                   message = "objectStorage is set with no endpointService dependency and no settings.storage.trace.s3.endpoint, and Tempo's S3 client has no default endpoint.";
                   fix = "Set settings.storage.trace.s3.endpoint to the store's host[:port] (s3.<region>.amazonaws.com for AWS S3), or wire a store in the cluster with deps.endpointService = ref.<namespace>.<instance>.";
                 });
-              m = if builtins.isString endpoint then matchEndpoint endpoint else null;
+              parsed = kix.endpoints.parseHostPort endpoint;
               insecure = s3.insecure or false;
-              host = lib.toLower (lib.removeSuffix "." (builtins.elemAt m 0));
-              domain = lib.toLower clusterConfig.clusterDomain;
+              host = lib.toLower (lib.removeSuffix "." parsed.host);
             in
-            if m == null then
+            if parsed == null then
               scope.fail {
                 option = "settings.storage.trace.s3.endpoint";
                 message = "settings.storage.trace.s3.endpoint ${builtins.toJSON endpoint} is not host[:port].";
@@ -537,18 +538,19 @@ in
                 message = "settings.storage.trace.s3.insecure is ${builtins.toJSON insecure}, and Tempo reads a boolean.";
                 fix = "Set it to true for a store that serves plain HTTP, or remove it.";
               }
-            else if
-              lib.hasSuffix ".svc" host
-              || lib.hasSuffix ".svc.${domain}" host
-              || (!lib.hasInfix "." host && !lib.hasPrefix "[" host)
-            then
-              scope.fail {
-                option = "settings.storage.trace.s3.endpoint";
-                message = "settings.storage.trace.s3.endpoint \"${endpoint}\" names a Service in the cluster, and the pod gets network policy only to stores outside it.";
-                fix = "Wire the store with deps.endpointService = ref.<namespace>.<instance> and remove the endpoint; set objectStorage.endpointScheme = \"https\" if it serves TLS.";
-              }
-            else if builtins.elemAt m 2 != null then
-              lib.toInt (builtins.elemAt m 2)
+            else if kix.endpoints.isClusterHost clusterConfig.clusterDomain host then
+              # Without egress enforcement the pod reaches the store anyway.
+              if !kix.endpoints.egressEnforced scope then
+                null
+              else
+                scope.fail {
+                  id = "K0607";
+                  option = "settings.storage.trace.s3.endpoint";
+                  message = "settings.storage.trace.s3.endpoint is \"${endpoint}\", a host inside the cluster. This cluster blocks outgoing traffic that no network policy allows, and Tempo's policy only opens stores outside the cluster.";
+                  fix = "Remove settings.storage.trace.s3.endpoint and connect the store with deps.endpointService = ref.<namespace>.<instance>. Set objectStorage.endpointScheme = \"https\" if the store uses TLS.";
+                }
+            else if parsed.port != null then
+              parsed.port
             else if insecure then
               80
             else

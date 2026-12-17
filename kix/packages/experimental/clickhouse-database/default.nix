@@ -240,29 +240,10 @@ in
       '';
     };
 
-    password = lib.mkOption {
-      type = lib.types.nullOr lib.types.anything;
-      default = null;
-      visible = false;
-      description = "Removed. Setting it fails the build with a message that names the `password` dependency.";
-    };
-    passwordSource = lib.mkOption {
-      type = lib.types.nullOr lib.types.anything;
-      default = null;
-      visible = false;
-      description = "Removed. Setting it fails the build with a message that names the `password` dependency.";
-    };
-    passwordHash = lib.mkOption {
-      type = lib.types.nullOr lib.types.anything;
-      default = null;
-      visible = false;
-      description = "Removed. Setting it fails the build with a message that names the `password` dependency.";
-    };
-
     image = kix.options.image {
       repository = "docker.io/clickhouse/clickhouse-server";
-      tag = "26.8.54.12";
-      digest = "sha256:43b2eec275f1a83b035d6580b1d8174ab92ee12bb4169af465987adda2775dd7";
+      tag = "26.8.67.13";
+      digest = "sha256:a7433e771c6901904613a4a7d5c125319afea8eba2c6aa8665f0bcd10df70b6f";
     };
   };
 
@@ -284,21 +265,7 @@ in
       passwordAdvice = "Give the password as the dependency `password`: a packages.secret instance in this namespace with source set to a SOPS file that holds `password`, and keys = [ \"password\" ], wired with deps.password = ref.<namespace>.<instance>. A secret that Kix does not fill from a SOPS file, such as a secret-ref or an external-secret, must also hold `username`, equal to the database's user, and list it in keys.";
 
       _passwordCheck =
-        if config.password != null then
-          scope.fail {
-            id = "K9503";
-            option = "password";
-            message = "password was removed, because it put the password in plain text in Kix's local store and in the built Secrets.";
-            fix = passwordAdvice;
-          }
-        else if config.passwordSource != null || config.passwordHash != null then
-          scope.fail {
-            id = "K6023";
-            option = "passwordSource";
-            message = "passwordSource and passwordHash were removed.";
-            fix = "${passwordAdvice} Use the same file.";
-          }
-        else if password == null then
+        if password == null then
           scope.fail {
             message = "This instance has no `password` dependency, which is required to set the database user's password.";
             fix = passwordAdvice;

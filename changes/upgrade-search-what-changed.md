@@ -1,0 +1,4 @@
++++
+kind = "fixed"
++++
+`kix upgrade` now searches only scripts, build files, environment files, and CI configurations (such as shell scripts, `Makefile`, Nix files, Dockerfiles, `.envrc`, and `.github/workflows/`) for changed commands and flags. It reports a line only when that line runs `kix` with the changed command and every changed flag and value, or names a changed environment variable. Short forms, long forms, and aliases of a flag (such as `-o` and `--output`) match interchangeably. Previously, `kix upgrade` matched plain text across every git-tracked file, flagging mentions such as `kix upgrade` in documentation, JSON files, and application source code. When a release note names a command without flags, `kix upgrade` now searches for it and asks you to check scripts and CI only if the change is breaking.

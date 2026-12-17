@@ -1,0 +1,42 @@
+{
+  "config": {
+    "kind": "Cluster",
+    "apiVersion": "kind.x-k8s.io/v1alpha4",
+    "networking": {
+      "disableDefaultCNI": true,
+      "podSubnet": "10.244.0.0/16"
+    },
+    "nodes": [
+      {
+        "role": "control-plane"
+      },
+      {
+        "role": "worker",
+        "labels": {
+          "topology.kubernetes.io/zone": "a"
+        }
+      },
+      {
+        "role": "worker",
+        "labels": {
+          "topology.kubernetes.io/zone": "b"
+        }
+      },
+      {
+        "role": "worker",
+        "labels": {
+          "topology.kubernetes.io/zone": "c"
+        }
+      }
+    ]
+  },
+  "env": {
+    "SOPS_AGE_KEY_FILE": "clusters/dev-secrets/age-key.txt"
+  },
+  "setup": [
+    "kubectl create namespace apps-readers",
+    "kubectl create namespace storage",
+    "kubectl -n apps-readers create secret generic models-key --from-literal=accessKeyId=GK00112233445566778899aabb --from-literal=secretAccessKey=c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ff",
+    "kubectl -n storage create secret generic models-apps-readers-access-key --from-literal=accessKeyId=GK00112233445566778899aabb --from-literal=secretAccessKey=c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ff"
+  ]
+}

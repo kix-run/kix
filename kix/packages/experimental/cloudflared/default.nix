@@ -38,19 +38,26 @@
 # Limits: the hostnames and target Services live in Cloudflare, so Kix
 # derives no dependency or network policy from them. Under a default-deny
 # policy the connector may reach any address on port 7844 (TCP and UDP),
-# where Cloudflare's network listens. The metrics port (2000) serves the
-# probes; the package renders no ServiceMonitor.
+# where Cloudflare's network listens, and on TCP port 443. The connector
+# calls api.cftunnel.com (api.fed.cftunnel.com for FedRAMP) on port 443
+# before its first connection, when Cloudflare has enrolled the tunnel's
+# account in tunnel bootstrap, and again after a region change. An egress
+# rule cannot name a host, so port 443 is open to any address. The metrics
+# port (2000) serves the probes; the package renders no ServiceMonitor.
 #
-# Upgrades: cloudflared keeps no state, so a pod on 2026.12.0 starts from
-# nothing that 2026.11.2 left, and each pod is replaced once. Both versions
+# Upgrades: cloudflared keeps no state, so a pod on 2026.12.1 starts from
+# nothing that 2026.12.0 left, and each pod is replaced once. All versions
 # take the same flags and the same token. From 2026.12.0, a connection the
 # edge rejects at the tunnel's connection limit stops instead of retrying,
-# and a connector whose connections have all stopped exits. Cloudflare
-# publishes no rule on which versions can upgrade to which. To go back, set
-# `image.tag` and `image.digest` to the older image, or deploy the previous
-# version of this package. Upstream publishes no range of supported
-# Kubernetes versions, and cloudflared does not call the Kubernetes API, so
-# the package sets no `meta.k8s`.
+# and a connector whose connections have all stopped exits. From 2026.12.1,
+# a named tunnel whose account Cloudflare has enrolled in tunnel bootstrap
+# fetches its edge settings from api.cftunnel.com on TCP 443 (or
+# api.fed.cftunnel.com for FedRAMP) before it connects, and retries while
+# that request fails. Cloudflare publishes no rule on which versions can
+# upgrade to which. To go back, set `image.tag` and `image.digest` to the
+# older image, or deploy the previous version of this package. Upstream
+# publishes no range of supported Kubernetes versions, and cloudflared
+# does not call the Kubernetes API, so the package sets no `meta.k8s`.
 
 {
   scope,
@@ -60,7 +67,7 @@
 }:
 
 let
-  release = "2026.12.0";
+  release = "2026.12.1";
   name = scope.instanceName;
 in
 {
@@ -71,8 +78,8 @@ in
     defaultAliases = [ "tunnel" ];
     # cloudflared reaches Cloudflare's network on port 7844, over UDP for
     # QUIC and TCP for HTTP/2 (Cloudflare's "Tunnel with firewall" page).
-    # Port 443 serves only optional features, such as update checks, which
-    # `--no-autoupdate` does not need.
+    # Port 443 reaches api.cftunnel.com for tunnel bootstrap and region
+    # changes.
     network.intents.cloudflare.egress = [
       {
         to = "world";
@@ -85,6 +92,10 @@ in
             port = 7844;
             protocol = "UDP";
           }
+          {
+            port = 443;
+            protocol = "TCP";
+          }
         ];
       }
     ];
@@ -94,7 +105,7 @@ in
     image = kix.options.image {
       repository = "docker.io/cloudflare/cloudflared";
       tag = release;
-      digest = "sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254";
+      digest = "sha256:f982e967f083fdb1c6da08954f21e839e117c269f914ec84bfb364f944788cc7";
     };
     replicas = lib.mkOption {
       type = lib.types.int;

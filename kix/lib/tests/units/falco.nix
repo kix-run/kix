@@ -24,6 +24,14 @@ let
       config ? { },
       prometheus ? false,
       modules ? [ ],
+      hostPath ? [
+        "/proc"
+        "/etc"
+        "/sys/kernel/tracing"
+        "/run/containerd"
+        "/run/crio"
+        "/run/k3s/containerd"
+      ],
     }:
     mkCluster (
       [
@@ -31,6 +39,16 @@ let
           instances.security.falco = {
             package = falcoPackage;
             inherit config;
+            approve = {
+              appArmorProfile = true;
+              capabilities = [
+                "BPF"
+                "PERFMON"
+                "SYS_RESOURCE"
+                "SYS_PTRACE"
+              ];
+              inherit hostPath;
+            };
           };
         }
         (lib.optionalAttrs prometheus {
@@ -241,6 +259,12 @@ in
           k3s = null;
           extra = "/run/containerd/other.sock";
         };
+        hostPath = [
+          "/proc"
+          "/etc"
+          "/sys/kernel/tracing"
+          "/run/containerd"
+        ];
       };
       plugin = builtins.head (falcoYaml c).plugins;
     in

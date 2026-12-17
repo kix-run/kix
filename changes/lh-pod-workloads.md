@@ -1,0 +1,5 @@
++++
+kind = "fixed"
+library = ["scope.mkJob", "scope.mkHelmWorkload", "scope.mkClusterResource", "hooks.workloadInterceptors"]
++++
+`scope.mkJob` now fails the build when `spec.template.metadata.labels` conflicts with `spec.selector.matchLabels`, matching `scope.mkDeployment`, `scope.mkStatefulSet`, and `scope.mkDaemonSet` instead of failing at deploy time (the typed builders merge `matchLabels` into pod template labels automatically), while `scope.mkHelmWorkload` now fails the build when a chart workload's `spec.template.metadata.labels` conflicts with or omits a key from `spec.selector.matchLabels`. A `hooks.workloadInterceptors` hook can now return `podSpec` fields for a `CronJob`, which Kix merges into `spec.jobTemplate.spec.template.spec` (previously, Kix looked only at `spec.template` and failed with a missing `template` attribute; built-in hooks return no `podSpec` for `CronJob`s). Cluster-scoped custom resources whose kind sets `factBehavior.endpoint = "terminate"` (such as an External Secrets `ClusterSecretStore`) now deploy after the cluster's DNS provider, matching namespaced custom resources.

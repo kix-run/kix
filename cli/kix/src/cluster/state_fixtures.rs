@@ -809,3 +809,57 @@ fn a_format_three_revision_reads_back_with_its_new_fields() {
     assert!(import["manifest"]["metadata"]["annotations"][keys::IDENTITY_HASH].is_null());
     assert_eq!(revision_view(&kept)["objects"][0]["instance"], "app/web");
 }
+
+/// A revision format newer than the newest cluster-state folder's is one
+/// that every released Kix refuses. Its release must say so with an
+/// unreleased change record that sets `older-cannot-read = true`, so that
+/// `kix upgrade` and `CHANGELOG.md` list it first. The release then adds a
+/// folder written in the new format, and this check passes on its own.
+///
+/// The record check is skipped when the change records are not there, so
+/// a packaged crate still tests clean.
+#[test]
+fn a_new_revision_format_has_a_record_that_older_kix_cannot_read() {
+    let newest = folders().pop().expect("at least one cluster-state folder");
+    let released = objects(&newest.path)
+        .iter()
+        .filter(|(_, o)| kind(o) == revision::KIND)
+        .map(|(_, o)| {
+            o.data
+                .pointer("/spec/format")
+                .and_then(Value::as_u64)
+                .unwrap_or(1)
+        })
+        .max()
+        .unwrap_or(0);
+    if u64::from(revision::FORMAT) <= released {
+        return;
+    }
+    let Some(root) = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .find(|p| p.join("changes/README.md").is_file())
+    else {
+        return;
+    };
+    let flagged = std::fs::read_dir(root.join("changes"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "md"))
+        .filter(|p| p.file_name().is_some_and(|n| n != "README.md"))
+        .any(|p| {
+            let text = std::fs::read_to_string(&p).unwrap();
+            let header = text
+                .strip_prefix("+++\n")
+                .and_then(|rest| rest.split_once("\n+++"))
+                .map_or("", |(header, _)| header);
+            let header: toml::Table = toml::from_str(header).unwrap();
+            header.get("older-cannot-read") == Some(&toml::Value::Boolean(true))
+        });
+    assert!(
+        flagged,
+        "revision format {} is newer than format {released} in {}, so released Kix versions cannot read it. \
+         Add `older-cannot-read = true` and `state = true` to an unreleased change record in `changes/` (or, during a release, add the new cluster-state fixture folder).",
+        revision::FORMAT,
+        newest.path.display()
+    );
+}

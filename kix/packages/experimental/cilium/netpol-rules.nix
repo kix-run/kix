@@ -322,8 +322,32 @@ let
         ) ports
       );
 
-    # Wrap matchLabels into Cilium's endpointSelector.
-    mkEndpointSelector = matchLabels: { endpointSelector.matchLabels = matchLabels; };
+    # Ingress from every pod in the namespaces that carry these labels.
+    # Cilium gives each endpoint its namespace's labels under
+    # `io.cilium.k8s.namespace.labels.`. The `Exists` match on the pod
+    # namespace keeps Cilium from limiting the peer to the policy's own
+    # namespace.
+    mkNamespaceIngressRule =
+      { namespaceLabels, ports }:
+      let
+        cp = ingressPortsToCilium ports;
+      in
+      {
+        fromEndpoints = [
+          {
+            matchLabels = lib.mapAttrs' (
+              k: v: lib.nameValuePair "k8s:io.cilium.k8s.namespace.labels.${k}" v
+            ) namespaceLabels;
+            matchExpressions = [
+              {
+                key = "k8s:io.kubernetes.pod.namespace";
+                operator = "Exists";
+              }
+            ];
+          }
+        ];
+      }
+      // lib.optionalAttrs (cp != [ ]) { toPorts = [ { ports = cp; } ]; };
 
     # Translate declarative intent rules to Cilium-native rules.
     translateIntentRules =

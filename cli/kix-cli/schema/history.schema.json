@@ -75,6 +75,54 @@
       ],
       "type": "object"
     },
+    "StoppedDeploy": {
+      "properties": {
+        "identity_hash": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "The name of the deploy record.",
+          "type": "string"
+        },
+        "only": {
+          "description": "The packages (`namespace/instance`) a deploy with `--only` applied.\nEmpty for a `Failed` record.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "phase": {
+          "description": "`Failed`, or `Partial` after a deploy with `--only`.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why it failed, when the record says.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stopped_at": {
+          "description": "When the deploy stopped, in RFC 3339, when the record says.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "phase",
+        "identity_hash",
+        "stopped_at",
+        "reason",
+        "only"
+      ],
+      "type": "object"
+    },
     "Target": {
       "description": "The Kubernetes cluster a command connected to, as its JSON output names\nit.",
       "properties": {
@@ -121,6 +169,13 @@
       "$ref": "#/$defs/Target",
       "description": "The Kubernetes cluster whose deploy records these are."
     },
+    "stopped": {
+      "description": "Deploys that stopped before they became current, most recent first:\n`Failed` records, and `Partial` records that a deploy with `--only`\nleft. `kix rollback` cannot go back to them. The next deploy or\nrollback reapplies the objects they wrote.",
+      "items": {
+        "$ref": "#/$defs/StoppedDeploy"
+      },
+      "type": "array"
+    },
     "superseded": {
       "description": "Earlier deploys that ran to completion, most recent first.",
       "items": {
@@ -133,7 +188,8 @@
     "cluster",
     "kubernetes",
     "current",
-    "superseded"
+    "superseded",
+    "stopped"
   ],
   "title": "HistoryResponse",
   "type": "object"

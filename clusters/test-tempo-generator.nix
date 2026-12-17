@@ -18,9 +18,14 @@
 { kix, packages }:
 
 let
+  approvals = import ./approvals.nix;
+in
+
+let
   cluster = kix.buildCluster {
     name = "test-tempo-generator";
     modules = [
+      (approvals.cilium { })
       kix.flavors.kind
       (
         { ref, ... }:

@@ -554,11 +554,14 @@ let
           ports = portsOf ports;
         };
 
-      # The interface's name for converting Service ports to this enforcer's
-      # port list.
-      portsToCilium = portsOf;
-
-      mkEndpointSelector = matchLabels: { podSelector.matchLabels = matchLabels; };
+      # Ingress from every pod in the namespaces that carry these labels.
+      mkNamespaceIngressRule =
+        { namespaceLabels, ports }:
+        mkRule {
+          direction = "ingress";
+          peers = [ { namespaceSelector.matchLabels = namespaceLabels; } ];
+          ports = portsOf ports;
+        };
 
       translateIntentRules =
         { intents }:
@@ -694,8 +697,7 @@ let
         mkHostNetworkEgressRule
         mkSelfRules
         mkCallerIngressRule
-        portsToCilium
-        mkEndpointSelector
+        mkNamespaceIngressRule
         translateIntentRules
         materializePlatformIntent
         ;

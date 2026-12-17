@@ -44,14 +44,14 @@ rule. Add `-v` to list the info findings too.
 
 ## Accepted findings and `--fail-on`
 
-Packages can accept scorecard findings they cannot fix, and `meta.unsafe`
-grants accept findings from the security rules they cover (see
+Packages can accept scorecard findings they cannot fix, and a cluster can
+accept findings in `scorecard.exceptions` (see
 [Accepted findings](/docs/reference/scorecard-and-rules/#accepted-findings)).
 `kix check` excludes accepted findings from the `scorecard` row's error,
 warning, and info counts and summarizes them below the findings list:
 
 ```text
-16 findings accepted (4 by packages, 12 by grants), 1 rule off. Run with -v to list them.
+16 findings accepted (4 by packages, 12 by this cluster), 1 rule off. Run with -v to list them.
 ```
 
 Pass `-v` to list each accepted finding with its source and reason, along with
@@ -60,7 +60,7 @@ any rules disabled in the cluster definition.
 In `-o json` and `-o yaml`, the `scorecard` entry keeps unaccepted findings in
 `findings` and puts accepted findings in `accepted`. Each item in `accepted`
 has the standard finding fields plus `accepted: { by, reason }`, where `by` is
-`"package"` or `"grant"`. The `scorecard` entry also includes
+`"package"` or `"cluster"`. The `scorecard` entry also includes
 `summary: { errors, warnings, info, accepted }` and, when rules are disabled,
 `rules_off`.
 

@@ -17,6 +17,14 @@
     ./platform.nix
     ./services.nix
     kix.modules.experimental.monitoring
+    ((import ../approvals.nix).node-exporter {
+      namespace = "monitoring-system";
+      name = "node-exporter";
+    })
+    ((import ../approvals.nix).vectorAgent {
+      namespace = "monitoring-system";
+      name = "loki-logs";
+    })
   ];
 
   # Auto-instantiate dependencies from the stable packages.

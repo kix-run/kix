@@ -53,7 +53,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     due = sub.add_parser(
         "due",
-        help="list the records whose remove-in is this release or earlier and not removed",
+        help="list the records whose remove-in is this release or earlier and not removed, "
+        "and the released error records that set neither permanent nor remove-in",
     )
     due.add_argument("version")
     sub.add_parser("next-id", help="print the next free id")

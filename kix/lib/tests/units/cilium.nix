@@ -60,7 +60,7 @@ let
       };
   };
   stubEval = import ../../eval {
-    inherit lib k8s;
+    inherit lib k8s kixlib;
     helm = stubHelm;
   };
 
@@ -69,6 +69,7 @@ let
     {
       podCidr ? "10.244.0.0/16",
       netpol ? false,
+      netpolNamespaces ? null,
       binding ? "absent",
       multiNode ? null,
       config ? { },
@@ -84,6 +85,7 @@ let
           };
           cluster.network.podCidr = podCidr;
           networkPolicy.enable = netpol;
+          networkPolicy.namespaces = netpolNamespaces;
           instances.kube-system.cilium = {
             package = ciliumPackage;
             inherit config;
@@ -664,6 +666,21 @@ in
         off = named off;
       }
     }";
+
+  # When `networkPolicy.namespaces` limits generated policy, pods in other
+  # namespaces have no allow rules, so Cilium stays in "default" mode and
+  # the instance writes no clusterwide policy.
+  cilium-scoped-netpol-keeps-default-enforcement =
+    let
+      cluster = chartCluster {
+        netpol = true;
+        netpolNamespaces = [ "kube-system" ];
+      };
+      mode = (chartValuesOf cluster).policyEnforcementMode;
+      clusterwide = namesOf (ofKind "CiliumClusterwideNetworkPolicy" (manifests cluster));
+    in
+    (mode == "default" && clusterwide == [ ])
+    || throw "scoped netpol: ${builtins.toJSON { inherit mode clusterwide; }}";
 
   # The build branches on values.policyEnforcementMode, so a value Cilium's
   # agent rejects fails evaluation. Control: "never" builds.

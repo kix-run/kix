@@ -21,7 +21,10 @@
 
 let
   operatorPackage = import ../../../packages/experimental/infisical-operator;
-  egress = import ../../../packages/experimental/infisical-operator/egress.nix { inherit lib; };
+  egress = import ../../../packages/experimental/infisical-operator/egress.nix {
+    inherit lib;
+    kix = kixlib;
+  };
 
   # The package header's consumer pattern, plus an InfisicalSecret and an
   # InfisicalPushSecret built from out.crds. `extraParts` adds parts for
@@ -373,13 +376,8 @@ in
       external = "http://infisical.example:8080";
       inCluster = "https://infisical.infisical.svc";
       message = egress.check {
-        clusterConfig = {
-          clusterDomain = "cluster.test";
-          networkPolicy = {
-            enable = true;
-            enforced.egress = true;
-          };
-        };
+        clusterConfig.clusterDomain = "cluster.test";
+        egressEnforced = true;
         address = external;
         namespace = "infisical";
         inherit selectorLabels;
@@ -625,7 +623,7 @@ in
     (
       builtins.length latest == 1
       && lib.hasPrefix "image.tag \"latest\" is not a v0.11 release" (builtins.head latest)
-      && lib.hasInfix "the CRDs and RBAC in kix/packages/experimental/infisical-operator are from v0.11.20" (
+      && lib.hasInfix "the CRDs and RBAC in kix/packages/experimental/infisical-operator are from v0.11.22" (
         builtins.head latest
       )
       && failed "v0.11.3" == [ ]
@@ -650,4 +648,20 @@ in
     in
     (urls != [ ] && lib.all (lib.hasInfix "/${release}/") urls)
     || throw "infisical-operator sources.txt is not at ${release}: ${builtins.toJSON urls}";
+
+  # A bracketed IPv6 address is outside the cluster: the remedy opens its
+  # port to the world, not to every pod.
+  infisical-operator-egress-ipv6 =
+    let
+      message = egress.check {
+        clusterConfig.clusterDomain = "cluster.test";
+        egressEnforced = true;
+        address = "https://[2001:db8::1]:8443";
+        namespace = "infisical";
+        selectorLabels."app.kubernetes.io/name" = "infisical-operator";
+        intentName = "infisical-operator-egress";
+      };
+    in
+    lib.hasInfix ''to = "world"; ports = [ { port = 8443;'' message
+    || throw "infisical-operator IPv6 egress: ${builtins.toJSON message}";
 }

@@ -1,0 +1,3 @@
+# 2026-12-15 · `kix/lib/eval/cluster.nix` · Each consumer of the instance list filters out inactive optional instances by hand.
+
+`resolvableInstances`, `rolesIndex`, `activeClusterInstances`, the scorecard's cluster rules and `allInstancesList` each repeat `lib.filterAttrs (instName: _: isActive nsName instName)`. A new reader of `mergedInstances` that forgets the filter treats an inactive optional instance as deployed. The namespace Pod Security level did exactly this until 2026-12-15. `mergedInstances` is still the easiest name to reach for, and nothing warns when code reads it for something that should only count deployed instances.

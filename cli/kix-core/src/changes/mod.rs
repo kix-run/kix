@@ -69,6 +69,12 @@ pub struct Record {
     /// Whether clusters must be deployed with this release before upgrading
     /// further.
     pub required_stop: bool,
+    /// Whether Kix older than this release cannot read the cluster state
+    /// that this release writes, so that it stops with an error on every
+    /// command that reads the cluster, `kix plan` included. Records from
+    /// releases before the field existed leave it out.
+    #[serde(default)]
+    pub older_cannot_read: bool,
     /// `K` and four digits, printed in brackets at the start of the error
     /// the change causes.
     #[serde(default)]

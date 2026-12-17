@@ -1,7 +1,13 @@
+# Check the fields of one object as a builder receives it: references across
+# namespaces, selectors, ports, container resources, object names, and the
+# capability gates (`checkLoadBalancer`, `requireMetricsApi`). A check either
+# fails through the scope's `fail` or returns a list of warnings, which the
+# builder adds to the resource's `_warnings`. Checks across objects live in
+# `eval/validate.nix`.
+
 { lib }:
 
 let
-  inherit (import ../core/error.nix { inherit lib; }) fail failFor;
   # Coerce null to an empty list because Helm charts often render unset list
   # fields such as `volumes` or `env` as null.
   lst = v: if v == null then [ ] else v;
@@ -51,6 +57,7 @@ let
   quantity = import ../vocab/quantity.nix { inherit lib; };
 
   markers = import ../core/markers.nix { inherit lib; };
+  podSpec = import ../core/pod-spec.nix { inherit lib; };
 
   # Return true when `spec.loadBalancerClass` was produced by
   # `kix.providedLoadBalancerClass`, indicating an in-cluster provider serves it.
@@ -59,20 +66,14 @@ in
 {
   mkValidators =
     {
-      instanceName,
       namespaceName,
-      packageId ? null,
+      # The scope's `fail`, which names the instance and its package on every
+      # error a validator raises.
+      fail,
       capabilities,
       roleStatus ? (_: "unknown"),
-      # Validated unsafe grants from peeked package meta (kix/lib/unsafe.nix).
-      unsafeGrants ? [ ],
     }:
     let
-      # Fail with `e`, naming this instance.
-      failHere = failFor {
-        instance = "${namespaceName}/${instanceName}";
-        package = packageId;
-      };
 
       # Validate a required cluster capability. Throw when the capability is
       # false, return a warning when it is null, and skip checks when
@@ -94,7 +95,7 @@ in
         if capabilities == { } then
           [ ]
         else if value == false then
-          failHere {
+          fail {
             inherit
               message
               fix
@@ -122,7 +123,7 @@ in
         { subject, id }:
         let
           status = roleStatus "metricsApi";
-          desc = "instance '${instanceName}': ${subject} requires the Kubernetes Metrics API (metrics.k8s.io), and";
+          desc = "${subject} requires the Kubernetes Metrics API (metrics.k8s.io), and";
         in
         if capabilities == { } then
           [ ]
@@ -200,7 +201,7 @@ in
               [ ]
             else
               [
-                (failHere {
+                (fail {
                   message = "Container '${c.name}' has duplicate env var name(s): [${builtins.concatStringsSep ", " d}].";
                 })
               ]
@@ -216,7 +217,7 @@ in
               [ ]
             else
               [
-                (failHere {
+                (fail {
                   message = "Container '${c.name}' has duplicate named port(s): [${builtins.concatStringsSep ", " d}].";
                 })
               ]
@@ -224,7 +225,7 @@ in
 
           containerNameCheck =
             if containerNameDups != [ ] then
-              failHere {
+              fail {
                 message = "Pod has duplicate container name(s): [${builtins.concatStringsSep ", " containerNameDups}].";
                 fix = "Container names must be unique within a pod.";
               }
@@ -233,7 +234,7 @@ in
 
           volumeNameCheck =
             if volumeNameDups != [ ] then
-              failHere {
+              fail {
                 message = "Pod has duplicate volume name(s): [${builtins.concatStringsSep ", " volumeNameDups}].";
                 fix = "Volume names must be unique within a pod. A common cause is multiple mounts auto-derived from resources with the same name.";
               }
@@ -283,33 +284,15 @@ in
         if kind == "" || name == "" || exempt then
           null
         else if tooLong then
-          failHere (withId {
+          fail (withId {
             message = "${kind} name '${name}' is ${toString (builtins.stringLength name)} characters; Kubernetes allows at most ${toString rule.max} for this kind${
               lib.optionalString (rule ? maxReason) ", because ${rule.maxReason}"
             }.";
           })
         else if malformed then
-          failHere (withId {
+          fail (withId {
             message = "${kind} name '${name}' is not valid. It must be ${rule.desc}.${hint}";
           })
-        else
-          null;
-
-      # Reject PersistentVolumeClaims built directly by a package unless the
-      # package declares `meta.unsafe = [ "raw-pvc" ]`. Packages should request
-      # storage through dependency injection instead.
-      checkRawPvc =
-        args:
-        if (args.kind or "") == "PersistentVolumeClaim" && !(builtins.elem "raw-pvc" unsafeGrants) then
-          failHere {
-            message = "PersistentVolumeClaim '${args.name or "unknown"}' is built directly by this package.";
-            fix =
-              "Declare a `storage` dependency and mount it with "
-              + "`kix.mount.pvc storage { mountPath = ...; }`, and add a "
-              + "`persistent-volume-claim` instance in the cluster definition. Packages that must author "
-              + "claims themselves, such as Helm charts with persistence, must declare "
-              + "`meta.unsafe = [ \"raw-pvc\" ]`. The scorecard will report this exception.";
-          }
         else
           null;
 
@@ -320,7 +303,7 @@ in
         let
           specType = args.spec.type or (args.extra.spec.type or null);
           status = roleStatus "loadBalancer";
-          serviceDesc = "instance '${instanceName}': Service '${args.name or "unknown"}' sets type = \"LoadBalancer\", and";
+          serviceDesc = "Service '${args.name or "unknown"}' sets type = \"LoadBalancer\", and";
         in
         if
           (args.kind or "") == "Service"
@@ -494,7 +477,7 @@ in
         if allowed == null || !critical || builtins.elem namespaceName allowed then
           [ ]
         else
-          failHere {
+          fail {
             id = "K7426";
             clusterOption = "cluster.capabilities.criticalPriorityNamespaces";
             message =
@@ -513,11 +496,10 @@ in
         {
           kind,
           name,
-          spec,
+          replicas,
+          templateSpec,
         }:
         let
-          replicas = spec.replicas or null;
-          templateSpec = spec.template.spec or { };
           hardAntiAffinity =
             lst (templateSpec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution or [ ])
             != [ ];
@@ -541,7 +523,7 @@ in
         if capabilities == { } || rule == null || !(builtins.isInt replicas) || replicas <= 1 then
           [ ]
         else if multiNode == false then
-          failHere {
+          fail {
             inherit message fix;
             clusterOption = "cluster.capabilities.multiNode";
           }
@@ -560,116 +542,71 @@ in
         else
           [ ];
 
+      # Check that every object pod spec `templateSpec` names carries the
+      # context of a Kix resource or reference, and lives in this
+      # namespace. A plain string gives Kix nothing to deploy first or check.
+      # Kubernetes resolves a pod's references in the pod's own namespace, so
+      # only a Secret a controller copies into every namespace may come from
+      # another. References in projected volumes refuse with `K1147`, the
+      # change that added them to this check.
       checkNamespacedRefs =
         templateSpec:
         let
-          allContainers =
-            (lst (templateSpec.containers or [ ])) ++ (lst (templateSpec.initContainers or [ ]));
-
-          validate =
-            kind: fieldDesc: fragment: refName:
+          mountHelper = {
+            Secret = "kix.mount.secret";
+            ConfigMap = "kix.mount.configMap";
+            PersistentVolumeClaim = "kix.mount.pvc";
+          };
+          check =
+            ref:
             let
-              plainName = builtins.unsafeDiscardStringContext refName;
-              refNs = fragment._kix.namespace or null;
-              refReflected = fragment._kix.reflected or false;
+              plainName = builtins.unsafeDiscardStringContext ref.name;
+              idOf = lib.optionalAttrs (ref.source == "projected") { id = "K1147"; };
             in
-            if builtins.getContext refName == { } then
-              fail {
-                message = "instance '${instanceName}': ${fieldDesc} uses a plain string \"${plainName}\" for a ${kind} name, so Kix cannot order the workload after the ${kind} or verify that it exists.";
-                fix =
-                  "Reference the ${kind} resource's .out.name (or use kix.mount.${kind} / .out.keyRef)."
-                  + "\nIf \"${plainName}\" is created outside Kix, wrap it in kix.untrackedRef \"${plainName}\".";
-              }
-            else if refNs != null && refNs != namespaceName && !refReflected then
-              fail {
-                message = "instance '${instanceName}': ${fieldDesc} references ${kind} \"${plainName}\" in namespace \"${refNs}\", while this workload is in namespace \"${namespaceName}\". Kubernetes requires a mounted or referenced ${kind} to be in the workload's own namespace.";
-                fix =
-                  "Create the ${kind} in namespace \"${namespaceName}\" (or in a dependency instance in \"${namespaceName}\")."
-                  + "\nIf this is a Secret replicated across namespaces by a controller such as Reflector, set reflect = true on its scope.mkSecretRef call.";
-              }
+            if builtins.getContext ref.name == { } then
+              fail (
+                idOf
+                // (
+                  if ref.kind == "ServiceAccount" then
+                    {
+                      message = "spec.template.spec.serviceAccountName uses a plain string (\"${plainName}\"), so Kix cannot deploy the ServiceAccount before this workload or check its namespace. Kix rejected this workload.";
+                      fix =
+                        "Pass the ServiceAccount resource as serviceAccount = self.<part>; in spec.template.spec (or set serviceAccountName = self.<part>.out.name;)."
+                        + "\nIf \"${plainName}\" is created outside Kix, set serviceAccountName = kix.untrackedRef \"${plainName}\";.";
+                    }
+                  else
+                    {
+                      message = "The pod's ${ref.where} uses a plain string (\"${plainName}\") for the ${ref.kind} name, so Kix cannot deploy the ${ref.kind} before this workload or check that it exists. Kix rejected this workload.";
+                      fix =
+                        "Reference the ${ref.kind} resource's .out.name (or use ${mountHelper.${ref.kind}} / .out.keyRef)."
+                        + "\nIf \"${plainName}\" is created outside Kix, wrap it in kix.untrackedRef \"${plainName}\".";
+                    }
+                )
+              )
+            else if ref.namespace != null && ref.namespace != namespaceName && !ref.reflected then
+              fail (
+                idOf
+                // (
+                  if ref.kind == "ServiceAccount" then
+                    {
+                      message = "spec.template.spec.serviceAccount references ServiceAccount \"${plainName}\" in namespace \"${ref.namespace}\", while this workload is in namespace \"${namespaceName}\". Kubernetes requires a pod's ServiceAccount to be in the same namespace, so Kix rejected this workload.";
+                      fix = "Define a ServiceAccount part in this package with `serviceAccount = scope.mkResource { apiVersion = \"v1\"; kind = \"ServiceAccount\"; ... };` and set `serviceAccount = self.serviceAccount;` in spec.template.spec.";
+                    }
+                  else
+                    {
+                      message = "The pod's ${ref.where} references ${ref.kind} \"${plainName}\" in namespace \"${ref.namespace}\", while this workload is in namespace \"${namespaceName}\". Kubernetes requires a pod's ${ref.kind} to be in the same namespace, so Kix rejected this workload.";
+                      fix =
+                        "Create the ${ref.kind} in namespace \"${namespaceName}\" (or in a dependency instance in \"${namespaceName}\")."
+                        + "\nIf this is a Secret replicated across namespaces by a controller such as Reflector, set reflect = true on its scope.mkSecretRef call.";
+                    }
+                )
+              )
             else
               null;
-
-          volumeChecks = builtins.concatMap (
-            v:
-            (lib.optional (v ? secret) (validate "secret" "volumes[].secret.secretName" v v.secret.secretName))
-            ++ (lib.optional (v ? configMap) (
-              validate "configMap" "volumes[].configMap.name" v v.configMap.name
-            ))
-            ++ (lib.optional (v ? persistentVolumeClaim) (
-              validate "pvc" "volumes[].persistentVolumeClaim.claimName" v v.persistentVolumeClaim.claimName
-            ))
-          ) (lst (templateSpec.volumes or [ ]));
-
-          envFromChecks = builtins.concatMap (
-            c:
-            builtins.concatMap (
-              ef:
-              (lib.optional (ef ? secretRef) (
-                validate "secret" "envFrom[].secretRef.name in container '${c.name}'" ef ef.secretRef.name
-              ))
-              ++ (lib.optional (ef ? configMapRef) (
-                validate "configMap" "envFrom[].configMapRef.name in container '${c.name}'" ef ef.configMapRef.name
-              ))
-            ) (lst (c.envFrom or [ ]))
-          ) allContainers;
-
-          keyRefChecks = builtins.concatMap (
-            c:
-            builtins.concatMap (
-              e:
-              if (e ? valueFrom) && (e.valueFrom ? secretKeyRef) then
-                [
-                  (validate "secret" "env '${e.name}' secretKeyRef in container '${c.name}'" e
-                    e.valueFrom.secretKeyRef.name
-                  )
-                ]
-              else if (e ? valueFrom) && (e.valueFrom ? configMapKeyRef) then
-                [
-                  (validate "configMap" "env '${e.name}' configMapKeyRef in container '${c.name}'" e
-                    e.valueFrom.configMapKeyRef.name
-                  )
-                ]
-              else
-                [ ]
-            ) (lst (c.env or [ ]))
-          ) allContainers;
-
-          pullSecretChecks = map (ps: validate "secret" "imagePullSecrets[].name" ps ps.name) (
-            lst (templateSpec.imagePullSecrets or [ ])
-          );
-
-          saChecks =
-            if templateSpec ? serviceAccountName then
-              let
-                saName = templateSpec.serviceAccountName;
-                plainName = builtins.unsafeDiscardStringContext saName;
-                saNs = templateSpec._kix.serviceAccountNamespace or null;
-              in
-              if builtins.getContext saName == { } then
-                [
-                  (fail {
-                    message = "instance '${instanceName}': spec.template.spec.serviceAccountName uses a plain string \"${plainName}\", so Kix cannot order the workload after the ServiceAccount or verify its namespace.";
-                    fix =
-                      "Pass the ServiceAccount resource as serviceAccount = self.<part>; in spec.template.spec (or set serviceAccountName = self.<part>.out.name;)."
-                      + "\nIf \"${plainName}\" is created outside Kix, set serviceAccountName = kix.untrackedRef \"${plainName}\";.";
-                  })
-                ]
-              else if saNs != null && saNs != namespaceName then
-                [
-                  (fail {
-                    message = "instance '${instanceName}': spec.template.spec.serviceAccount references ServiceAccount \"${plainName}\" in namespace \"${saNs}\", while this workload is in namespace \"${namespaceName}\". Kubernetes requires a pod's ServiceAccount to be in the pod's own namespace.";
-                    fix = "Define a ServiceAccount part in this package with `serviceAccount = scope.mkResource { apiVersion = \"v1\"; kind = \"ServiceAccount\"; ... };` and set `serviceAccount = self.serviceAccount;` in spec.template.spec.";
-                  })
-                ]
-              else
-                [ null ]
-            else
-              [ ];
-
-          allChecks = volumeChecks ++ envFromChecks ++ keyRefChecks ++ pullSecretChecks ++ saChecks;
         in
-        builtins.foldl' (acc: check: builtins.seq check acc) null allChecks;
+        builtins.foldl' (acc: ref: builtins.seq (check ref) acc) null (
+          builtins.filter (ref: ref.subPath == null) (podSpec.references templateSpec)
+        );
 
       # Check that the pod template labels carry every selector label with
       # the selector's value. The typed workload builders pass the labels
@@ -688,7 +625,7 @@ in
             "{ ${builtins.concatStringsSep ", " (lib.mapAttrsToList (k: v: "${k}=${toString v}") labels)} }";
         in
         if missingKeys != [ ] then
-          failHere {
+          fail {
             message =
               "${kind} pod labels do not include all labels in spec.selector.matchLabels: "
               + "selector key(s) ${builtins.concatStringsSep ", " missingKeys} are missing from template labels. "
@@ -696,7 +633,7 @@ in
             fix = "Add the missing selector labels to spec.template.metadata.labels. Kubernetes requires every selector label to match the pod template.";
           }
         else if mismatchedKeys != [ ] then
-          failHere {
+          fail {
             message =
               "${kind} spec.selector.matchLabels value mismatch on key(s) "
               + "${builtins.concatStringsSep ", " mismatchedKeys}: "
@@ -706,7 +643,12 @@ in
         else
           null;
 
+      # Check that every probe that names a port names one its container
+      # declares. `id` is the error id the refusal carries, or null.
       checkNamedPorts =
+        {
+          id ? null,
+        }:
         templateSpec:
         let
           containers = (lst (templateSpec.containers or [ ])) ++ (lst (templateSpec.initContainers or [ ]));
@@ -741,7 +683,7 @@ in
             else
               null;
 
-          containerChecks = builtins.concatMap (
+          undeclared = builtins.concatMap (
             c:
             let
               names = containerPortNames c;
@@ -751,24 +693,31 @@ in
               let
                 portName = probePortName p.value;
               in
-              if portName == null then
-                [ ]
-              else if !(builtins.elem portName names) then
-                [
-                  (failHere {
-                    message =
-                      "Container '${c.name}' ${p.name} references named port "
-                      + "\"${portName}\" which is not declared by the container. "
-                      + "Declared named ports: [${builtins.concatStringsSep ", " names}].";
-                    fix = "Add `ports = [ (kix.port \"${portName}\" <N>) ]` or use a numeric port.";
-                  })
-                ]
-              else
-                [ null ]
+              lib.optional (portName != null && !(builtins.elem portName names)) {
+                inherit
+                  c
+                  p
+                  portName
+                  names
+                  ;
+              }
             ) (probes c)
           ) containers;
         in
-        builtins.foldl' (acc: check: builtins.seq check acc) null containerChecks;
+        if undeclared == [ ] then
+          null
+        else
+          let
+            u = builtins.head undeclared;
+          in
+          fail {
+            inherit id;
+            message =
+              "Container '${u.c.name}' ${u.p.name} references named port "
+              + "\"${u.portName}\" which is not declared by the container. "
+              + "Declared named ports: [${builtins.concatStringsSep ", " u.names}].";
+            fix = "Add `ports = [ (kix.port \"${u.portName}\" <N>) ]` or use a numeric port.";
+          };
 
       checkContainerResources =
         templateSpec:
@@ -804,13 +753,13 @@ in
                     r = quantity.parse res requests.${res};
                   in
                   if limitProblem != null then
-                    failHere { message = limitProblem; }
+                    fail { message = limitProblem; }
                   else if requestProblem != null then
-                    failHere { message = requestProblem; }
+                    fail { message = requestProblem; }
                   else if l == null || r == null then
                     null
                   else if l < r then
-                    failHere {
+                    fail {
                       message = "Container '${c.name}' resources.limits.${res} (${toString limits.${res}}) is lower than resources.requests.${res} (${toString requests.${res}}).";
                       fix = "Increase the limit or lower the request. Kubernetes requires the limit to be at least the request.";
                     }
@@ -855,7 +804,7 @@ in
                 in
                 if fp != null && !(isAllowed fp) then
                   [
-                    (failHere {
+                    (fail {
                       message = "env '${e.name}' in container '${c.name}' uses unsupported fieldRef.fieldPath \"${fp}\".";
                       fix =
                         "Use one of: ${builtins.concatStringsSep ", " _allowedFieldPaths}, "

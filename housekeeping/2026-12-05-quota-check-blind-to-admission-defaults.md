@@ -1,4 +1,4 @@
-# 2026-12-05 · `kix/lib/vocab/quota-use.nix` · The `[K9285]` quota check refuses pods whose values something outside the build fills in.
+# 2026-12-05 · `kix/lib/eval/quota.nix` · The `[K9285]` quota check refuses pods whose values something outside the build fills in.
 
 Kix sees only the LimitRanges in the build (`namespaces.<name>.limitRange` or a package's own) and `cluster.capabilities.fillsContainerRequests`. It refuses a namespace whose quota limits a CPU or memory value when any of these fills that value in at admission:
 - GKE Autopilot without bursting, which sets each missing limit equal to the request (https://cloud.google.com/kubernetes-engine/docs/concepts/autopilot-resource-requests). Kix has no fact for limits that a platform fills in.

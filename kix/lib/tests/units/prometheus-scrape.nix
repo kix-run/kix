@@ -22,6 +22,29 @@
 }:
 
 let
+  # Build an operand policy from a whole Cilium spec, as the enforcer
+  # renders one. `kix.operandPolicy` selects pods by labels only, and these
+  # tests need `matchExpressions`.
+  specPolicy =
+    scope:
+    {
+      name,
+      spec,
+      operandOf ? null,
+    }:
+    if scope.networkPolicyEnforcer == null then
+      null
+    else
+      scope.networkPolicyEnforcer.netpol.mkPolicy {
+        mkResource = scope.mkResource;
+        extraArgs = {
+          inherit name spec;
+          annotations = lib.optionalAttrs (operandOf != null) { ${kixKeys.operandOf} = operandOf; };
+          labels.${kixKeys.policyType} = "operator-managed-workload";
+          extraDeps = [ ];
+        };
+      };
+
   pkg = name: (import ../../../packages/by-level.nix { inherit lib; }).byName.${name};
 
   # A Deployment with a named metrics port behind a Service whose
@@ -118,7 +141,7 @@ let
   operandPeers = operandPeersOn { matchLabels.app = "operand"; };
   operandPeersOn =
     endpointSelector:
-    { kix, ... }:
+    { ... }:
     {
       meta.version = "test";
       build =
@@ -126,10 +149,9 @@ let
         configMap scope "operand-cr"
         // {
           operator = operatorDeployment scope;
-          peers = kix.operandPolicy {
-            inherit scope;
+          peers = specPolicy scope {
             name = "operand-peers";
-            operandOf = self.operator;
+            operandOf = "apps/Deployment/operator";
             spec = {
               inherit endpointSelector;
               ingress = [ { fromEndpoints = [ { matchLabels.app = "operand"; } ]; } ];
@@ -224,10 +246,8 @@ let
             endpoints = [ { targetPort = 8081; } ];
           };
         };
-        peers = kix.operandPolicy {
-          inherit scope;
+        peers = specPolicy scope {
           name = "api-peers";
-          operandOf = null;
           spec = {
             inherit endpointSelector;
             ingress = [ { fromEndpoints = [ { matchLabels = podLabels; } ]; } ];
@@ -328,7 +348,9 @@ let
   # A host-network DaemonSet whose ServiceMonitor endpoint names a target
   # port no container declares, so the scrape port has no number.
   hostExporter = {
-    meta.version = "test";
+    meta = {
+      version = "test";
+    };
     build =
       {
         self,
@@ -465,7 +487,14 @@ let
             package = pkg "prometheus";
             config = server;
           };
-          node-exporter.package = pkg "node-exporter";
+          node-exporter = {
+            package = pkg "node-exporter";
+            approve = {
+              hostNetwork = true;
+              hostPID = true;
+              hostPath = [ "/" ];
+            };
+          };
         };
         instances.apps.scraped.package = scraped;
       }
@@ -1021,6 +1050,7 @@ in
       cluster = clusterWith {
         extra = noDefaultDeny // {
           instances.apps.hostexp.package = hostExporter;
+          instances.apps.hostexp.approve.hostNetwork = true;
         };
       };
       hostRules = rulesOf "host-network-egress" (egressRules cluster);
@@ -1035,6 +1065,7 @@ in
     failsUnderDefaultDeny "target apps/svc-hostexp runs on the host network"
       {
         instances.apps.hostexp.package = hostExporter;
+        instances.apps.hostexp.approve.hostNetwork = true;
       };
 
   # A Prometheus CRD without a podSelector (here through the cluster
@@ -1074,7 +1105,9 @@ in
       ) cnps;
       egress = lib.findFirst (p: p.metadata.name == "writer-prometheus-writer-egress") null crOperand;
       ingress = lib.findFirst (
-        p: p.metadata.namespace == "sink" && lib.hasPrefix "writer-prometheus-writer-to-" p.metadata.name
+        p:
+        p.metadata.namespace == "sink"
+        && lib.hasPrefix "monitoring-writer-prometheus-writer-to-" p.metadata.name
       ) null cnps;
       serviceRule = lib.findFirst (r: r.stubRule == "service-egress") null egress.spec.egress;
     in

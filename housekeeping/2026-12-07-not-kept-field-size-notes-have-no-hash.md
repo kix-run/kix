@@ -1,0 +1,3 @@
+# 2026-12-07 · `cli/kix/src/cluster/kept.rs` · A not-kept field over 16 KiB reads as a size note with no hash.
+
+`not_kept` caps `sent` and `stored` with `shown_value`, so a field the server did not keep as sent reads `(N bytes, not shown)` in the plan's `not_kept` list and in the deploy log's `FieldNotKept`. Field changes and drift entries now carry the value's SHA-256 beside the note (`old_sha256`, `live_sha256`), but these two do not. A reviewer cannot check a large not-kept value against the build. Adding the hash means a field on `NotKeptField`, the plan's `FieldNotKept`, and the deploy log's `FieldNotKept`, plus the deploy log schema.

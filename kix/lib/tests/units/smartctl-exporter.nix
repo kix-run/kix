@@ -6,6 +6,7 @@
 {
   lib,
   k8s,
+  kixlib,
   manifests,
   ofKind,
   byName,
@@ -63,7 +64,7 @@ let
       };
   };
   stubEval = import ../../eval {
-    inherit lib k8s;
+    inherit lib k8s kixlib;
     helm = stubHelm;
   };
 

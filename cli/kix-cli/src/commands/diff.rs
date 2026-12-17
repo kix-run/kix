@@ -144,7 +144,15 @@ pub fn run(args: &DiffArgs, ctx: &mut CommandContext) -> Result<Exit> {
         (Some(path), _, _) => Baseline::FromBundle(path),
         (None, Some(from), _) => Baseline::From(from),
         (None, None, Some(_)) => Baseline::Empty,
-        (None, None, None) => return Err(crate::removed::DIFF_WITHOUT_BASELINE.refusal()),
+        (None, None, None) => {
+            return Err(miette!(
+                help = format!(
+                    "`kix diff` compares builds without contacting the cluster: pass `--from <PATH>` (previous build or snapshot), `--from-bundle <FILE>` (bundle), or `--bundle <FILE>` (inspect a bundle, comparing against nothing if no baseline flag is given); to compare with the live cluster, run `kix plan {} --read-only`.",
+                    args.cluster
+                ),
+                "`kix diff` requires `--from`, `--from-bundle`, or `--bundle`."
+            ));
+        }
     };
     compare(
         &Comparison {

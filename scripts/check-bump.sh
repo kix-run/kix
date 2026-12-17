@@ -110,6 +110,38 @@ for digest in $old_digests; do
 done
 if [ "$stale" = 0 ]; then say ok "no old image digest remains"; else fail=1; fi
 
+# An image option whose default tag moved must pin a new digest too. A tag
+# built from the version moves by itself, and the old digest would keep the
+# old image running.
+level=$(basename "$(dirname "$pkgdir")")
+[ "$level" = experimental ] || level=stable
+name=$(basename "$pkgdir")
+images_of='tree: (import (tree + "/kix/packages/default-images.nix") { inherit lib; }).'"$level"'."'"$name"'" or [ ]'
+if same=$("${nix[@]}" eval --impure --raw --expr "
+  let
+    lib = (builtins.getFlake (toString ./.)).inputs.nixpkgs.lib;
+    imagesOf = $images_of;
+    tree = rev: builtins.fetchGit { url = toString ./.; inherit rev; };
+    before = builtins.listToAttrs (map (i: lib.nameValuePair i.path i) (imagesOf (tree \"$(git rev-parse "$base")\")));
+    kept = builtins.filter (
+      i: before ? \${i.path} && i.digest != null && i.digest == before.\${i.path}.digest && i.tag != before.\${i.path}.tag
+    ) (imagesOf (tree \"$(git rev-parse HEAD)\"));
+  in
+  lib.concatMapStrings (i: \"\${i.path}: tag \${before.\${i.path}.tag} -> \${i.tag}, digest \${i.digest}\n\") kept
+" 2>"$logs/moved-tags.log"); then
+  if [ -z "$same" ]; then
+    say ok "every image whose tag moved pins a new digest"
+  else
+    say FAIL "these images moved their tag and kept the old digest:"
+    sed 's/^/         /' <<<"${same%$'\n'}"
+    fail=1
+  fi
+else
+  say FAIL "could not compare the default images (full output: $logs/moved-tags.log)"
+  tail -8 "$logs/moved-tags.log" | sed 's/^/         /'
+  fail=1
+fi
+
 if git diff --name-only --diff-filter=A "$base" HEAD -- changes/ | grep -q .; then
   say ok "change record added"
 else

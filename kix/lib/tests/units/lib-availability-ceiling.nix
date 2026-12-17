@@ -294,7 +294,8 @@ in
               );
             };
         };
-      sealed = mods: instance: (clusterWith mods instance).instances.appns.app.raw.app._availability;
+      sealed =
+        mods: instance: (clusterWith mods instance).instances.appns.app.raw.app._build.availability;
       on = sealed [ multiZone ] {
         package = pkg;
         config.localCache = true;

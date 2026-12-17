@@ -1,3 +1,17 @@
+# Network policy as a plugin: declare the `networkPolicy.*` options and
+# register the netpol hooks. The workload interceptor writes each workload's
+# policies and returns them as `requires`, so they are in place before its
+# pods. The instance processor adds the policies that need the whole instance.
+# The cluster processor writes the default deny, the platform intents, the
+# scrape and consumer ingress policies, and the checks that an enforcer exists
+# and that every scrape path could be derived.
+#
+# `enforcerProviderOf` is the one lookup of the enforcer, the provider of the
+# `network-policy-enforcer` role. `enforcerFor` binds the cluster's DNS peers
+# and gives the enforcer's own instance none. The plugin publishes it and the
+# enforcer's policy kinds through the core options `networkPolicyEnforcer.*`,
+# which `eval/instance.nix` and `eval/cluster.nix` read.
+
 {
   config,
   lib,
@@ -16,6 +30,22 @@ let
 
   inherit (cfg) enforced;
 
+  # Return whether Kix writes network policy for the pods in `nsName`: in
+  # every namespace while `networkPolicy.namespaces` is null, otherwise in
+  # the listed ones. A namespaced policy selects pods only in its own
+  # namespace, so each hook checks the namespace it writes a policy into.
+  inScope = nsName: cfg.namespaces == null || builtins.elem nsName cfg.namespaces;
+
+  # Return the namespace whose pods a platform intent selects, or null for a
+  # clusterwide intent without `targetNamespace`, which selects pods in
+  # every namespace. A clusterwide intent ignores `namespace`.
+  intentNamespaceOf =
+    intent:
+    if (intent.scope or "namespaced") == "clusterwide" then
+      intent.targetNamespace or null
+    else
+      intent.namespace or null;
+
   # Return the namespaces where Kix isolates every pod with
   # `<namespace>-default-deny`: those that hold an active instance Kix
   # deploys (`cluster.deployedNsNames`) or that the cluster definition
@@ -30,6 +60,7 @@ let
         nsName:
         (builtins.elem nsName cluster.deployedNsNames || config.namespaces ? ${nsName})
         && !(builtins.elem nsName cfg.platformNamespaces)
+        && inScope nsName
       ) cluster.realNsNames
     );
 
@@ -53,20 +84,60 @@ let
     + "If you disabled the built-in CNI so Kix can install Cilium, set `cluster.roles.cni.binding = \"absent\"` and add `packages.experimental.cilium` under `instances`. "
     + "If the cluster already runs Cilium, set `cluster.roles.cni.binding = \"shadowable\"`, add a `platform-cilium` import, and add `packages.experimental.cilium` under `instances`.";
 
-  resolveEnforcerOut =
+  # Return the enforcer's role lookup, `{ ns, inst, out }`, or null when no
+  # instance claims the role.
+  enforcerProviderOf = cluster: cluster.findRoleProvider enforcerRole;
+
+  # Return the cluster's enforcer as an instance at
+  # `namespaceName`/`instanceName` uses it: its `out` with `netpol` bound to
+  # the cluster's DNS peers. Return null when network policy is off, when no
+  # instance claims the role, and for the enforcer's own instance, so that it
+  # does not depend on itself. A caller outside any instance passes no names.
+  enforcerFor =
+    cluster:
     {
-      cluster,
-      instanceName,
-      namespaceName,
+      namespaceName ? null,
+      instanceName ? null,
     }:
     let
-      provider = cluster.findRoleProvider enforcerRole;
+      provider = enforcerProviderOf cluster;
     in
-    # Return null for the enforcer's own instance so it does not depend on itself.
-    if provider == null || (provider.ns == namespaceName && provider.inst == instanceName) then
+    if
+      !cfg.enable || provider == null || (provider.ns == namespaceName && provider.inst == instanceName)
+    then
       null
     else
       interface.bindDnsPeers cluster.dnsPeers provider.out;
+
+  # Return the enforcer that package code at `namespaceName` sees as
+  # `scope.networkPolicyEnforcer`. Outside `networkPolicy.namespaces` it is
+  # null, so a package there builds as it does with network policy off.
+  packageEnforcerFor =
+    cluster: names:
+    if (names.namespaceName or null) != null && !(inScope names.namespaceName) then
+      null
+    else
+      enforcerFor cluster names;
+
+  # Return the policy kinds that count as a namespace's network policy:
+  # `NetworkPolicy` and the kinds the enforcer applies. The enforcer applies
+  # its kinds whether or not Kix writes policies, so this ignores `enable`.
+  policyKindsFor =
+    cluster:
+    let
+      provider = enforcerProviderOf cluster;
+    in
+    [ "NetworkPolicy" ] ++ (if provider == null then [ ] else provider.out.netpol.policyKinds or [ ]);
+
+  # The instances that set the removed `platformIntents` option.
+  instancesWithIntents = lib.concatLists (
+    lib.mapAttrsToList (
+      ns: insts:
+      lib.mapAttrsToList (inst: _: "instances.${ns}.${inst}") (
+        lib.filterAttrs (_: i: (i.platformIntents or { }) != { }) insts
+      )
+    ) config.instances
+  );
 in
 {
   options.networkPolicy = lib.mkOption {
@@ -78,6 +149,26 @@ in
             type = lib.types.bool;
             default = false;
             description = "Automatically generate network policies from the cluster's dependency graph using the active `network-policy-enforcer` provider (`CiliumNetworkPolicy` with Cilium, or standard `NetworkPolicy` on GKE and EKS).";
+          };
+          namespaces = lib.mkOption {
+            type = lib.types.nullOr (lib.types.listOf lib.types.str);
+            default = null;
+            example = [ "app-dev" ];
+            description = ''
+              Namespaces where Kix generates network policies, or `null` (the
+              default) for every namespace. Use this option to roll out network
+              policy one namespace at a time on a running cluster, then remove
+              it to enforce policy across every namespace.
+
+              When set, Kix omits `<namespace>-default-deny` and pod policies in
+              unlisted namespaces, and sets `scope.networkPolicyEnforcer` to
+              `null` for instances there. Pods in listed namespaces still get
+              allow rules for traffic to and from other namespaces. When Kix
+              configures Cilium, setting `namespaces` keeps Cilium's
+              `policyEnforcementMode` at `"default"` (unless
+              `values.policyEnforcementMode` overrides it), so Cilium enforces
+              policies only on pods that a policy selects.
+            '';
           };
           defaultDeny = lib.mkOption {
             type = lib.types.bool;
@@ -112,6 +203,17 @@ in
               deny and every derived policy cover. The netpol plugin's policy
               builders take it, and `kix.operandPolicy` reads it through
               `scope.networkPolicyEnforced`.
+            '';
+          };
+          coversEveryNamespace = lib.mkOption {
+            type = lib.types.bool;
+            readOnly = true;
+            internal = true;
+            default = config.enable && config.namespaces == null;
+            description = ''
+              Whether Kix generates network policy in every namespace. The
+              `cilium` package reads it to choose its default
+              `policyEnforcementMode`.
             '';
           };
           platformNamespaces = lib.mkOption {
@@ -169,140 +271,248 @@ in
     '';
   };
 
-  config = lib.mkIf cfg.enable {
-    hooks.workloadInterceptors.netpol =
-      ctx:
-      let
-        workloadResult = derive.buildWorkloadCnps {
-          inherit (ctx)
-            emit
-            instanceName
-            namespaceName
-            workloadInput
-            workloadKind
-            hostNetwork
-            edges
-            ;
-          wSelector = ctx.selector;
-          inherit enforced;
-          networkPolicyEnforcer = resolveEnforcerOut { inherit (ctx) cluster instanceName namespaceName; };
-          packageIntents = ctx.packageMeta.network.intents or { };
-          defaultDenyNamespaces = defaultDenyNamespacesOf ctx.cluster;
-          cloudIdentityEgress = ctx.cloudIdentityEgress or [ ];
-        };
-      in
-      {
-        requires = workloadResult.cnps;
-        resources = workloadResult.cnps;
+  # Refuse `instances.<ns>.<inst>.platformIntents`. The option stays declared,
+  # hidden, so the refusal can name its replacement.
+  options.instances = lib.mkOption {
+    type = lib.types.attrsOf (
+      lib.types.attrsOf (
+        lib.types.submodule {
+          options.platformIntents = lib.mkOption {
+            type = lib.types.attrsOf lib.types.anything;
+            default = { };
+            visible = false;
+            description = "Removed. Use `networkPolicy.platformIntents`.";
+          };
+        }
+      )
+    );
+  };
+
+  config = lib.mkMerge [
+    {
+      networkPolicyEnforcer = {
+        outFor = packageEnforcerFor;
+        inherit policyKindsFor;
       };
 
-    hooks.instanceProcessors.netpol =
-      ctx:
-      let
-        instanceResult = derive.processInstance {
-          inherit (ctx)
-            emit
-            instanceName
-            namespaceName
-            allPartResources
-            packageMeta
-            ;
-          inherit enforced;
-          defaultDenyNamespaces = defaultDenyNamespacesOf ctx.cluster;
-          networkPolicyEnforcer = resolveEnforcerOut { inherit (ctx) cluster instanceName namespaceName; };
-        };
-      in
-      {
-        resources = instanceResult.policies;
-        warnings = ownWarnings instanceResult.warnings;
-      };
-
-    hooks.clusterProcessors.netpol =
-      ctx:
-      let
-        provider = ctx.cluster.findRoleProvider enforcerRole;
-
-        defaultDenyNamespaces = defaultDenyNamespacesOf ctx.cluster;
-        enforcerOut =
-          if provider == null then null else interface.bindDnsPeers ctx.cluster.dnsPeers provider.out;
-
-        defaultDenyPolicies = map (
-          nsName:
-          derive.generateDefaultDeny {
-            inherit (ctx.emit) mkResource;
-            namespaceName = nsName;
-            nsResource = ctx.nsResources.${nsName};
-            inherit enforced;
-            networkPolicyEnforcer = enforcerOut;
-          }
-        ) defaultDenyNamespaces;
-
-        platformIntentPolicies = derive.materializePlatformIntents {
-          inherit (ctx.emit) mkResource;
-          networkConfig = cfg;
-          networkPolicyEnforcer = enforcerOut;
-          inherit (ctx) nsResources;
-        };
-
-        scrapePolicies =
-          if enforcerOut == null then
-            {
-              egressPolicies = [ ];
-              ingressPolicies = [ ];
-              warnings = [ ];
-              errors = [ ];
-            }
-          else
-            scrape.derive {
-              inherit (ctx.emit) mkResource;
-              inherit (ctx) resources nsResources realNsNames;
-              enforcerApi = enforcerOut.netpol;
-              inherit enforced defaultDenyNamespaces;
-              inherit (cfg) defaultDeny;
-              extraPolicies = platformIntentPolicies;
-            };
-      in
-      {
-        # This order flows into the Activation extraDeps and is
-        # content-addressed into the output.
-        resources =
-          defaultDenyPolicies
-          ++ platformIntentPolicies
-          ++ scrapePolicies.egressPolicies
-          ++ scrapePolicies.ingressPolicies;
-        warnings = ownWarnings scrapePolicies.warnings;
+      hooks.clusterProcessors.netpol-removed = _: {
         checks = [
           (
-            if provider == null then
-              fail {
-                clusterOption = "networkPolicy.enable";
-                message = "`networkPolicy.enable = true` but no instance declares `meta.roles = [\"network-policy-enforcer\"]`.";
-                fix = if cniExclusive then exclusiveCniFix else ciliumFix;
-              }
-            else
-              null
-          )
-          (
-            if scrapePolicies.errors == [ ] then
+            if instancesWithIntents == [ ] then
               null
             else
               fail {
-                clusterOption = "networkPolicy.defaultDeny";
-                message =
-                  "networkPolicy.defaultDeny is on, and Kix cannot derive these scrape paths:\n"
-                  + lib.concatMapStringsSep "\n" (e: "- ${e}") scrapePolicies.errors;
-              }
-          )
-          (
-            if enforcerOut == null then
-              null
-            else
-              interface.validateEnforcerInterface {
-                enforcerNetpol = enforcerOut.netpol or { };
-                enforcerName = "${provider.ns}/${provider.inst}";
+                id = "K4799";
+                message = "${lib.concatStringsSep ", " instancesWithIntents} ${
+                  if builtins.length instancesWithIntents == 1 then "sets" else "set"
+                } `platformIntents`, which was removed from instances. Kix stopped the build.";
+                fix = "Move each entry to `networkPolicy.platformIntents` under a cluster-unique name, and set `namespace` on namespaced entries.";
               }
           )
         ];
       };
-  };
+    }
+    (lib.mkIf cfg.enable {
+      hooks.workloadInterceptors.netpol =
+        ctx:
+        let
+          workloadResult = derive.workloadPolicies {
+            inherit (ctx)
+              emit
+              instanceName
+              namespaceName
+              workloadInput
+              workloadKind
+              hostNetwork
+              edges
+              ;
+            wSelector = ctx.selector;
+            inherit enforced;
+            networkPolicyEnforcer = enforcerFor ctx.cluster { inherit (ctx) instanceName namespaceName; };
+            inherit inScope;
+            packageIntents = ctx.packageMeta.network.intents or { };
+            defaultDenyNamespaces = defaultDenyNamespacesOf ctx.cluster;
+            cloudIdentityEgress = ctx.cloudIdentityEgress or [ ];
+          };
+        in
+        {
+          requires = workloadResult.policies;
+          resources = workloadResult.policies;
+        };
+
+      hooks.instanceProcessors.netpol =
+        ctx:
+        let
+          instanceResult = derive.processInstance {
+            inherit (ctx)
+              emit
+              instanceName
+              namespaceName
+              allPartResources
+              packageMeta
+              ;
+            inherit enforced inScope;
+            defaultDenyNamespaces = defaultDenyNamespacesOf ctx.cluster;
+            networkPolicyEnforcer = enforcerFor ctx.cluster { inherit (ctx) instanceName namespaceName; };
+          };
+        in
+        {
+          resources = instanceResult.policies;
+          warnings = ownWarnings instanceResult.warnings;
+        };
+
+      hooks.clusterProcessors.netpol =
+        ctx:
+        let
+          provider = enforcerProviderOf ctx.cluster;
+
+          defaultDenyNamespaces = defaultDenyNamespacesOf ctx.cluster;
+          enforcerOut = enforcerFor ctx.cluster { };
+
+          unknownScopeNamespaces = builtins.filter (n: !(builtins.elem n ctx.realNsNames)) (
+            if cfg.namespaces == null then [ ] else cfg.namespaces
+          );
+          unscopedIntents = lib.optionals (cfg.namespaces != null) (
+            builtins.attrNames (
+              lib.filterAttrs (_: intent: intentNamespaceOf intent == null) cfg.platformIntents
+            )
+          );
+
+          defaultDenyPolicies = map (
+            nsName:
+            derive.generateDefaultDeny {
+              inherit (ctx.emit) mkResource;
+              namespaceName = nsName;
+              nsResource = ctx.nsResources.${nsName};
+              inherit enforced;
+              networkPolicyEnforcer = enforcerOut;
+            }
+          ) defaultDenyNamespaces;
+
+          platformIntentPolicies = derive.materializePlatformIntents {
+            inherit (ctx.emit) mkResource;
+            networkConfig = cfg // {
+              platformIntents = lib.filterAttrs (
+                _: intent: inScope (intentNamespaceOf intent)
+              ) cfg.platformIntents;
+            };
+            networkPolicyEnforcer = enforcerOut;
+            inherit (ctx) nsResources;
+          };
+
+          consumerPolicies = derive.consumerIngressPolicies {
+            inherit (ctx.emit) mkResource;
+            grants = builtins.filter (grant: inScope grant.namespace) ctx.consumerIngressGrants;
+            inherit (ctx) nsResources;
+            inherit enforced;
+            networkPolicyEnforcer = enforcerOut;
+          };
+
+          scrapePolicies =
+            if enforcerOut == null then
+              {
+                egressPolicies = [ ];
+                ingressPolicies = [ ];
+                warnings = [ ];
+                errors = [ ];
+              }
+            else
+              scrape.derive {
+                inherit (ctx.emit) mkResource;
+                inherit (ctx) resources nsResources realNsNames;
+                enforcerApi = enforcerOut.netpol;
+                inherit enforced defaultDenyNamespaces inScope;
+                inherit (cfg) defaultDeny;
+                extraPolicies = platformIntentPolicies;
+              };
+        in
+        {
+          # This order flows into the Activation extraDeps and is
+          # content-addressed into the output.
+          resources =
+            defaultDenyPolicies
+            ++ platformIntentPolicies
+            ++ scrapePolicies.egressPolicies
+            ++ scrapePolicies.ingressPolicies
+            ++ consumerPolicies;
+          warnings = ownWarnings scrapePolicies.warnings;
+          checks = [
+            (
+              if provider == null then
+                fail {
+                  clusterOption = "networkPolicy.enable";
+                  message = "`networkPolicy.enable = true` but no instance declares `meta.roles = [\"network-policy-enforcer\"]`.";
+                  fix = if cniExclusive then exclusiveCniFix else ciliumFix;
+                }
+              else
+                null
+            )
+            (
+              if scrapePolicies.errors == [ ] then
+                null
+              else
+                fail {
+                  clusterOption = "networkPolicy.defaultDeny";
+                  message =
+                    "networkPolicy.defaultDeny is on, and Kix cannot derive these scrape paths:\n"
+                    + lib.concatMapStringsSep "\n" (e: "- ${e}") scrapePolicies.errors;
+                }
+            )
+            (
+              if enforcerOut == null then
+                null
+              else
+                interface.validateEnforcerInterface {
+                  enforcerNetpol = enforcerOut.netpol or { };
+                  enforcerName = "${provider.ns}/${provider.inst}";
+                }
+            )
+            (
+              if unknownScopeNamespaces == [ ] then
+                null
+              else
+                let
+                  unknownList = lib.concatMapStringsSep ", " (n: "`${n}`") unknownScopeNamespaces;
+                  singleUnknown = builtins.length unknownScopeNamespaces == 1;
+                in
+                fail {
+                  clusterOption = "networkPolicy.namespaces";
+                  message = "`networkPolicy.namespaces` lists ${unknownList}, which ${
+                    if singleUnknown then "is not a namespace" else "are not namespaces"
+                  } in this cluster. Kix stopped the build.";
+                  fix = "Correct ${
+                    if singleUnknown then "its" else "their"
+                  } spelling, remove ${unknownList} from `networkPolicy.namespaces`, or declare ${
+                    if singleUnknown then "the namespace" else "each namespace"
+                  } under `namespaces` or `instances`.";
+                }
+            )
+            (
+              if unscopedIntents == [ ] then
+                null
+              else
+                let
+                  singleIntent = builtins.length unscopedIntents == 1;
+                in
+                fail {
+                  clusterOption = "networkPolicy.namespaces";
+                  message = "${
+                    if singleIntent then
+                      "`networkPolicy.platformIntents.${builtins.head unscopedIntents}` does"
+                    else
+                      "`networkPolicy.platformIntents` entries ${
+                        lib.concatMapStringsSep ", " (n: "`${n}`") unscopedIntents
+                      } do"
+                  } not target a single namespace (`targetNamespace` when `scope = \"clusterwide\"`, or `namespace` otherwise), so ${
+                    if singleIntent then "it" else "they"
+                  } would select pods outside `networkPolicy.namespaces`. Kix stopped the build.";
+                  fix = "Set `targetNamespace` on ${
+                    if singleIntent then "a clusterwide intent" else "each clusterwide intent"
+                  } (or `namespace` on a namespaced intent), or remove `networkPolicy.namespaces`.";
+                }
+            )
+          ];
+        };
+    })
+  ];
 }

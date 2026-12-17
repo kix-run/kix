@@ -12,7 +12,7 @@
 { lib }:
 
 let
-  inherit (import ./error.nix { inherit lib; }) fail;
+  inherit (import ./error.nix { inherit lib; }) fail failFor;
   inherit (import ./util.nix { inherit lib; }) reasonSentence;
   levels = [
     "none"
@@ -32,12 +32,14 @@ let
       i;
 
   # Validate that `value` is a known availability level, or fail with an error
-  # pointing at `where` and `what`.
+  # about `what`. The error goes through `fail`, which by default names the
+  # instance `where`. A caller that holds a scope passes the scope's `fail`.
   checkCeiling =
     {
       value,
-      where,
       what,
+      where ? null,
+      fail ? failFor { instance = where; },
     }:
     let
       shown = if builtins.isString value then "\"${value}\"" else "a ${builtins.typeOf value}";
@@ -46,7 +48,6 @@ let
       value
     else
       fail {
-        instance = where;
         message = "${what} = ${shown} is not an availability level.";
         fix = "Use one of ${lib.concatMapStringsSep ", " (l: "\"${l}\"") levels}.";
       };
@@ -154,6 +155,28 @@ let
         certain = multiNode != null && zones != null;
       };
 
+  # Return the topology keys to spread pods across, outermost first. A
+  # confirmed single-node cluster has none. A multi-zone cluster spreads by
+  # zone and host, and any other cluster by host.
+  failureDomainKeys =
+    {
+      capabilities,
+      zoneKey,
+      hostKey,
+    }:
+    let
+      zones = capabilities.availabilityZones or null;
+    in
+    if (capabilities.multiNode or null) == false then
+      [ ]
+    else if zones != null && builtins.length zones > 1 then
+      [
+        zoneKey
+        hostKey
+      ]
+    else
+      [ hostKey ];
+
   # Build `topologySpreadConstraints` for pods at `level` selected by
   # `selector` (`matchLabels`). Returns one constraint per failure-domain key
   # in `topology`, or `[ ]` on a single-node cluster. Packages use this for
@@ -185,8 +208,11 @@ let
     }) topology.failureDomainKeys;
 
   # Resolve an instance's effective availability level from `instanceOverride`
-  # or `clusterDefault`, cap it at `ceiling` (`meta.availability.max`), and
-  # validate it against the cluster's capabilities.
+  # or `clusterDefault`, and cap it at `ceiling` (`meta.availability.max`).
+  # `substrateProblem` is the error for a level the cluster's capabilities
+  # cannot offer, or null. Resolving does not raise it, because an inactive
+  # optional instance deploys nothing. `eval/availability.nix` raises it for
+  # each instance Kix deploys.
   resolve =
     {
       capabilities,
@@ -211,7 +237,7 @@ let
       requested = if instanceOverride != null then instanceOverride else clusterDefault;
       requestedFrom =
         if instanceOverride != null then
-          "instances.${where}.availability"
+          "instances.${builtins.replaceStrings [ "/" ] [ "." ] where}.availability"
         else
           "cluster.availability.default";
       overSubstrate = rank requested > rank sub.level;
@@ -222,23 +248,24 @@ let
           "two or more cluster.capabilities.availabilityZones"
         else
           "cluster.capabilities.multiNode = true";
-      _substrateCheck =
+    in
+    {
+      inherit
+        level
+        requested
+        capped
+        ;
+      substrateProblem =
         if overSubstrate && sub.certain then
-          fail {
-            message = "${where}: ${requestedFrom} = \"${requested}\", which requires ${needs}, and this cluster's capabilities offer at most \"${sub.level}\".";
+          {
+            instance = where;
+            message = "${requestedFrom} is \"${requested}\", which requires ${needs}, but this cluster's capabilities support at most \"${sub.level}\". Kix stopped the build.";
             fix =
               "Lower ${requestedFrom} to \"${sub.level}\" (or lower)."
               + "\nIf this cluster has the required nodes or zones, declare ${needs} in your cluster definition.";
           }
         else
           null;
-    in
-    builtins.seq _substrateCheck {
-      inherit
-        level
-        requested
-        capped
-        ;
       ceiling = packageCeiling;
       ceilingReason = if packageCeiling == null then null else ceilingReason;
       substrate = sub;
@@ -270,6 +297,7 @@ in
     atLeast
     pick
     substrate
+    failureDomainKeys
     spreadConstraints
     resolve
     ;

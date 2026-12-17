@@ -216,8 +216,6 @@ the pod automatically).
 The `aws`, `aws-sd`, `google`, `azure`, `azure-dns`, and `azure-private-dns`
 providers require `deps.providerCredentials`, set to either a matching cloud
 identity or a Secret instance. Other providers do not accept a cloud identity.
-`deps.providerCredentials` replaces the removed
-`config.serviceAccountAnnotations` option (`[K0771]`).
 
 To share one external-dns definition across clusters that use cloud identities
 and clusters that use Secrets, set `deps.providerCredentials` in each cluster

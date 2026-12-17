@@ -11,6 +11,10 @@
 { kix, packages }:
 
 let
+  approvals = import ./approvals.nix;
+in
+
+let
   # Test values only: the fake provider serves them from the SecretStore
   # spec.
   fakeData = {
@@ -99,6 +103,11 @@ kix.buildCluster {
   name = "test-external-secrets-monitoring";
   specialArgs = { inherit packages kix; };
   modules = [
+    (approvals.cilium { })
+    (approvals.node-exporter {
+      namespace = "monitoring-system";
+      name = "node-exporter";
+    })
     kix.flavors.kind
     kix.modules.experimental.monitoring
 

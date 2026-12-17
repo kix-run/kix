@@ -1,37 +1,153 @@
-# loki: Grafana Loki as one single-binary pod on one volume.
+# loki: Grafana Loki as one single-binary pod on one volume, with its logs
+# on that volume or in an S3 bucket.
 #
 # One StatefulSet pod runs every Loki component in one process. It keeps its
-# write-ahead log, TSDB index, and chunks on the filesystem of the claim it
-# gets through the `storage` dependency. root = the client Service.
+# write-ahead log on the claim it gets through the `storage` dependency.
+# Without an `s3Bucket` dependency it keeps its TSDB index and chunks there
+# too. With one, it writes them to the bucket, and the claim keeps only the
+# write-ahead log, the index Loki is still building or has downloaded, and
+# the compactor's working files. root = the client Service.
+#
+# Dependencies:
+#   storage (required)     a persistent-volume-claim instance, mounted at
+#                          /var/loki
+#   s3Bucket (optional)    the `s3Bucket` contract
+#                          (kix.contracts.experimental.s3Bucket), such as a
+#                          garage-bucket instance. Loki stores its chunks and
+#                          TSDB index in the bucket from the day
+#                          `bucketFrom` names, and keeps its retention and
+#                          delete requests there too. Requires `bucketFrom`.
+#   prometheus (optional)  ServiceMonitor on Loki's /metrics and the
+#                          alerts below
 #
 #   instances.logs = {
 #     storage = { package = packages.persistent-volume-claim; config.size = "20Gi"; };
 #     loki.package = packages.experimental.loki;
 #   };
 #
-# Limits: one replica (`availability.max = "none"`), filesystem storage only
-# (no object store), and a single tenant.
+# Logs in a bucket, for long retention or to survive losing the claim:
 #
-# Upgrades: upstream asks users to upgrade one release at a time where
-# possible and allows skipping releases after a test in a development
-# environment. Upgrading from 3.7.8 to 3.7.10 in one deploy, which skips
-# 3.7.9, kept the logs and the index, and Grafana's Loki data source stayed
-# healthy. Upgrading from 3.7.10 to 3.7.11 kept the logs and the index in
-# a kind test, and the pod read them back. Upstream documents no way back.
-# In a test, 3.7.8 started on a claim that 3.7.10 had written, reported
-# ready, and read its logs. In a test, 3.7.10 did the same with a claim that
-# 3.7.11 had written. To go back, deploy the previous package version.
+#   instances.logs = {
+#     storage = { package = packages.persistent-volume-claim; config.size = "5Gi"; };
+#     logs-bucket = {
+#       package = packages.experimental.garage-bucket;
+#       deps.accessKey = ref.logs.logs-bucket-key;
+#     };
+#     logs-bucket-key = { package = packages.secret; config = { ... }; };
+#     loki = {
+#       package = packages.experimental.loki;
+#       config = {
+#         bucketFrom = "2026-12-16";
+#         retention.period = "720h";
+#       };
+#     };
+#   };
+#
+# Loki reads the bucket's URL, name, region, and path style from the
+# dependency's `out`. Its S3 client takes the key from the
+# AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY variables, which the package
+# sets from the dependency's Secret, so the key is never written to the
+# ConfigMap. A change to a Kix-rendered key restarts the pod; a new key in
+# a `secret-ref` Secret takes effect at the next restart.
+#
+# A bucket on a Service in the cluster, such as garage-bucket's, gets the
+# egress Kix derives from `out.url`. A bucket outside the cluster gets the
+# policy `<name>-object-storage`, to the world on the URL's port. Loki
+# cannot start while the bucket is unreachable: the pod stays unready, and
+# after about five minutes the compactor's delete request store gives up
+# ("init compactor: failed to init delete store") and the container
+# restarts, until the bucket answers. On kind, with an S3 store in a
+# container outside the cluster and Cilium denying by default, Loki stored
+# a line in it and read it back from a new claim; without the policy it
+# failed this way.
+#
+# `bucketFrom` is the first day, in UTC, whose logs go to the bucket. Loki
+# keeps one schema period per store (`schema_config.configs`): the
+# filesystem period from 2024-04-01, and the bucket period from
+# `bucketFrom`. A query for an earlier day reads the claim, and a query for
+# a later day reads the bucket. Loki applies retention to both.
+#   - A new instance: any date up to the day of the first deploy. A date on
+#     or before 2024-04-01 drops the filesystem period, so nothing is ever
+#     stored on the claim's chunk directory.
+#   - An instance that already holds logs on its claim: a date after the
+#     deploy, at least tomorrow in UTC. Logs from before that day stay on
+#     the claim and stay readable until retention removes them. Loki does
+#     not copy them to the bucket. A date in the past hides the logs on the
+#     claim from that day on, and Loki reads that part of the store from
+#     the bucket, where it finds nothing.
+# The build cannot tell a new instance from an old one, so it asks for the
+# date rather than guessing. A Loki instance whose namespace gains an
+# instance with the `s3Bucket` alias binds it as this dependency, and the
+# build stops until the instance sets `bucketFrom`. Give a bucket meant for
+# something else another alias.
+#
+# The `bucket-guard` init container (bucket-guard.py) checks the claim,
+# which the build cannot see. At the first start with a bucket, it refuses
+# a `bucketFrom` on or before a day for which the claim holds filesystem
+# index. It records `bucketFrom` on the claim (`/var/loki/bucket-from`),
+# and later refuses a different date when the recorded one or the new one
+# has begun. Its log names the date to set. A refused pod stays in
+# `Init:Error`, and the StatefulSet does not replace a pod that is not
+# ready: after correcting `bucketFrom` and deploying, delete the pod. A new,
+# empty claim accepts any date, so moving `bucketFrom` at the same time as
+# losing the claim goes unnoticed. On kind, a claim holding today's
+# filesystem index refused yesterday's date and took tomorrow's; a recorded
+# future date moved to a later one, and then to today, which was refused.
+#
+# Never give Loki's bucket a lifecycle rule that expires objects by age,
+# such as garage-bucket's `lifecycle.expireAfterDays`. Such a rule deletes
+# index files and the cluster seed that Loki keeps for as long as the
+# store lives, and queries then fail. The compactor deletes expired chunks
+# itself. The build refuses an s3Bucket dependency whose `out` reports an
+# expiry (`expireAfterDays` set, [K1846]). It cannot see a rule on a
+# kix.mkImport that leaves the field out, so that is accepted and the
+# warning still applies.
+#
+# The key must read and write the bucket: Loki reads and writes chunks and
+# its index there, and the compactor deletes them. The build refuses an
+# s3Bucket dependency whose `out.permissions` sets `read` or `write` to
+# false ([K4119]), such as a read-only garage-bucket instance. A
+# kix.mkImport that leaves `permissions` out is accepted.
+#
+# Retention: `retention.period` keeps every stream for that long (7 days by
+# default). `retention.streams` keeps the streams that match a selector
+# for another period, such as audit logs for a year. The compactor deletes
+# what has expired every `compactor.apply_retention_interval`, on the
+# claim or in the bucket.
+#
+# Sizing the claim: without a bucket, size it for the ingest rate times
+# the longest retention period. With a bucket, the claim holds no chunk
+# that Loki has flushed, so a few GiB is enough at any retention. It holds
+# the write-ahead log, up to two hours of ingest by default
+# (`ingester.chunk_max_age`), the index Loki is building, a cache of the
+# index it has downloaded, and the compactor's working copy of the index.
+#
+# Losing the claim, with a bucket: delete the claim and the pod, and deploy
+# again. Loki starts on an empty claim and reads from the bucket every
+# chunk it flushed. With a bucket, `ingester.wal.flush_on_shutdown` is on
+# (settings may turn it off), and the pod has 120 seconds to stop, so a
+# pod that stops normally flushes every chunk and uploads its index first.
+# On kind, a pod holding one million lines in 200 streams stopped in 2
+# seconds and the next one was ready 64 seconds later, well inside the 180
+# seconds a deploy waits for a workload. If the bucket is unreachable while
+# the pod stops, the flush fails until Kubernetes kills the pod at 120
+# seconds; the unflushed lines stay in the write-ahead log on the claim,
+# and the next pod replays them and flushes them once the bucket answers.
+# On kind, with Garage scaled to zero, the stop took 121 seconds and the
+# line read back after Garage returned.
+# A pod that does not stop normally (a lost node, a forced delete) loses
+# what it had not flushed: lines from the last two hours at most, and the
+# index for the current 15 minutes, which Loki uploads at each 15-minute
+# rotation. To keep those before a forced delete, call `POST /flush` on
+# Loki's HTTP port and wait for the next rotation. On kind, a line pushed
+# with no `/flush`, a normal pod delete, and a deleted claim: the bucket
+# went from 0 to 3 objects as the pod stopped, and the new claim read the
+# line back. Without a bucket, losing the claim loses every log.
 #
 # Beside a workload whose own `storage` dependency is optional (Grafana),
 # give Loki's claim another instance name and `aliases`, and wire
 # `deps.storage = ref.<ns>.<claim>` as kix.modules.experimental.monitoring does.
 # Otherwise both pods mount the one ReadWriteOnce claim.
-#
-# Dependencies:
-#   storage (required)     a persistent-volume-claim instance, mounted at
-#                          /var/loki
-#   prometheus (optional)  ServiceMonitor on Loki's /metrics and the
-#                          alerts below
 #
 # `out`:
 #   out.serviceUrl  "http://<name>.<ns>.svc.<clusterDomain>:3100"
@@ -44,15 +160,18 @@
 #
 # Escape hatches:
 #   settings       Loki's `config.yaml` keys, merged over `builtinConfig`
-#                  below. A null removes an unlocked key, a list replaces
-#                  the package's list whole, and the paths in `lockedPaths`
-#                  fail evaluation. Size the claim for the ingest rate times
-#                  `settings.limits_config.retention_period` (7 days by
-#                  default).
+#                  in config.nix. A null removes an unlocked key, a list
+#                  replaces the package's list whole, and the paths in
+#                  `lockedPaths` there fail evaluation. With a bucket, every schema period
+#                  before `bucketFrom` must use the filesystem store, one
+#                  must start on `bucketFrom`, and every later one must use
+#                  the bucket.
 #   extraArgs      flags after the package's own. The flags in `ownedFlags`
-#                  fail evaluation: Loki applies flags after the file, so
+#                  in config.nix fail evaluation: Loki applies flags after the file, so
 #                  each one would override a locked path.
 #   env            container env, for `${NAME}` expansion in `settings`.
+#                  With a bucket, the AWS key variables come from the
+#                  dependency and env may not set them.
 #   resources, partsOverlays, and each resource's `extra` for the rest.
 #
 # Alerts (PrometheusRule `<name>-alerts`, with metrics on and a prometheus
@@ -70,6 +189,9 @@
 #                                           `compactor.apply_retention_interval`,
 #                                           when `compactor.retention_enabled`
 #   LokiChunkFlushFailing         warning   chunks fail to reach the volume
+#                                           or the bucket
+#   LokiIndexUploadFailing        warning   index tables fail to reach the
+#                                           bucket, with a bucket
 #   LokiWALCheckpointFailing      warning   write-ahead log checkpoints fail
 #   LokiDiscardingLogs            warning   lines dropped at a rate or stream limit
 #   LokiRequestErrors             warning   5xx share of a route above
@@ -80,12 +202,40 @@
 # The disk rules read Loki's own gauge of the volume, which also works on
 # hostPath-backed claims where the kubelet reports no volume stats. Loki
 # updates that gauge only while `ingester.wal.disk_full_threshold` is above
-# 0, so setting it to 0 removes both disk rules. Left to
-# the generic rules: crash loops and restarts, a write-ahead log replay that
-# keeps the pod unready, and a claim filling up where kubelet stats exist.
-# Left to the site: query latency, lines dropped for client reasons (too
-# old, out of order, too long), and senders that stop sending, which their
-# own exporter alerts report.
+# 0, so setting it to 0 removes both disk rules. With a bucket, retention
+# frees little of the volume, so the disk rules say to grow the claim and
+# to check that chunks reach the bucket. Left to the generic rules: crash
+# loops and restarts, a write-ahead log replay that keeps the pod unready,
+# and a claim filling up where kubelet stats exist. Left to the site: query
+# latency, lines dropped for client reasons (too old, out of order, too
+# long), senders that stop sending, which their own exporter alerts report,
+# and the bucket's own space.
+#
+# Limits:
+#   - One replica (`availability.max = "none"`), with or without a bucket.
+#     Loki's other modes run several processes that find each other over
+#     memberlist gossip; this package runs one process with an in-memory
+#     ring and no gossip. The write-ahead log is on one ReadWriteOnce
+#     claim, so a second pod cannot share it.
+#   - A single tenant.
+#   - One bucket. Moving to another bucket, or from the bucket back to the
+#     claim, hides the logs in the old store. There is no setting for it.
+#   - Delete requests still within their cancel period
+#     (`compactor.delete_request_cancel_period`, 24h by default) when the
+#     deploy that wires the bucket starts Loki are never applied: from that
+#     start on, the compactor reads delete requests from the bucket only.
+#   - With a bucket, the ruler's storage moves to the bucket too, because
+#     Loki applies `common.storage` to it. The package configures no rules.
+#
+# Upgrades: upstream asks users to upgrade one release at a time where
+# possible and allows skipping releases after a test in a development
+# environment. Upgrading from 3.7.8 to 3.7.10 in one deploy, which skips
+# 3.7.9, kept the logs and the index, and Grafana's Loki data source stayed
+# healthy. Upgrading from 3.7.10 to 3.7.11 kept the logs and the index in
+# a kind test, and the pod read them back. Upstream documents no way back.
+# In a test, 3.7.8 started on a claim that 3.7.10 had written, reported
+# ready, and read its logs. In a test, 3.7.10 did the same with a claim that
+# 3.7.11 had written. To go back, deploy the previous package version.
 
 {
   scope,
@@ -100,139 +250,30 @@ let
   dataPath = "/var/loki";
   configDir = "/etc/loki";
 
-  builtinConfig = {
-    auth_enabled = false;
-    server = {
-      http_listen_port = httpPort;
-      grpc_listen_port = 9095;
-      log_level = "info";
-    };
-    common = {
-      # The components reach each other over gRPC inside the one process.
-      # On loopback that traffic never leaves the pod, so network policy
-      # has no pod-to-itself rule to allow.
-      instance_addr = "127.0.0.1";
-      path_prefix = dataPath;
-      replication_factor = 1;
-      ring.kvstore.store = "inmemory";
-      storage.filesystem = {
-        chunks_directory = "${dataPath}/chunks";
-        rules_directory = "${dataPath}/rules";
-      };
-    };
-    schema_config.configs = [
-      {
-        from = "2024-04-01";
-        store = "tsdb";
-        object_store = "filesystem";
-        schema = "v13";
-        index = {
-          prefix = "index_";
-          period = "24h";
-        };
-      }
-    ];
-    limits_config = {
-      retention_period = "168h";
-      allow_structured_metadata = true;
-      volume_enabled = true;
-    };
-    compactor = {
-      retention_enabled = true;
-      delete_request_store = "filesystem";
-    };
-    query_range.results_cache.cache.embedded_cache = {
-      enabled = true;
-      max_size_mb = 100;
-    };
-    # Grafana's Logs Drilldown app reads detected patterns from here.
-    pattern_ingester.enabled = true;
-    analytics.reporting_enabled = false;
-  };
-
-  lockedPaths = [
-    # Consumers send no X-Scope-OrgID header.
-    [ "auth_enabled" ]
-    # The Services, the probes, and `out` use httpPort.
-    [
-      "server"
-      "http_listen_port"
-    ]
-    # The claim is the only writable path that survives a restart.
-    [
-      "common"
-      "path_prefix"
-    ]
-    [
-      "common"
-      "storage"
-      "filesystem"
-    ]
-    [
-      "common"
-      "instance_addr"
-    ]
-    # The ring defaults for every component: no memberlist Service exists
-    # to gossip over, and the one pod holds every stream. A component's own
-    # ring keys (`ingester.lifecycler.ring`) take precedence over `common`
-    # in Loki and are not locked.
-    [
-      "common"
-      "ring"
-      "kvstore"
-    ]
-    [
-      "common"
-      "replication_factor"
-    ]
-  ];
-
-  # Loki applies flags after the config file, so a flag that sets a locked
-  # path overrides it.
-  ownedFlags =
-    let
-      locks = path: names: {
-        inherit names;
-        reason = "it overrides ${path} in config.yaml, which this package sets itself.";
-      };
-    in
-    [
-      {
-        names = [ "-target" ];
-        reason = "this package runs Loki in single-binary mode inside one pod.";
-      }
-      (locks "auth_enabled" [ "-auth.enabled" ])
-      (locks "server.http_listen_port" [ "-server.http-listen-port" ])
-      (locks "common.path_prefix" [ "-common.path-prefix" ])
-      (locks "common.storage.filesystem" [
-        "-common.storage.filesystem.chunk-directory"
-        "-common.storage.filesystem.rules-directory"
-      ])
-      (locks "common.instance_addr" [ "-common.storage.ring.instance-addr" ])
-      (locks "common.ring.kvstore" [ "-common.storage.ring.store" ])
-      (locks "common.replication_factor" [ "-common.storage.ring.replication-factor" ])
-    ];
-
-  # The rendered config.yaml: `settings` over `builtinConfig`, nulls removed.
-  mergeSettings =
-    config:
-    lib.filterAttrsRecursive (_: v: v != null) (
-      kix.mergeGuarded {
-        inherit scope;
-        option = "settings";
-        locked = lockedPaths;
-      } builtinConfig config.settings
-    );
+  inherit
+    (import ./config.nix {
+      inherit
+        scope
+        lib
+        kix
+        httpPort
+        dataPath
+        ;
+    })
+    bucketOf
+    mergeSettings
+    ownedFlags
+    ;
 in
 {
   meta = {
     version = release;
-    description = "Grafana Loki log store, single binary on one volume";
+    description = "Grafana Loki single-binary log store backed by a volume or an S3 bucket";
     owner = "platform";
     defaultAliases = [ "loki" ];
     availability = {
       max = "none";
-      reason = "This package runs Loki in single-binary mode and stores its write-ahead log, TSDB index, and chunks on a single PersistentVolumeClaim (`storage`), with no shared object storage.";
+      reason = "This package runs Loki as a single-process instance and writes its write-ahead log to one ReadWriteOnce PersistentVolumeClaim (`storage`), even when `deps.s3Bucket` stores log chunks and indexes.";
     };
     # Upstream's Helm install page for Loki 3.7.11 says "Kubernetes 1.25 or
     # later" and states no newest version, so no maxVersion is set.
@@ -246,92 +287,9 @@ in
     };
   };
 
-  options = {
-    image = kix.options.image {
-      repository = "docker.io/grafana/loki";
-      tag = release;
-      digest = "sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e";
-    };
+  options = import ./options.nix { inherit lib kix release; };
 
-    settings = lib.mkOption {
-      type = lib.types.attrsOf lib.types.anything;
-      default = { };
-      example = {
-        limits_config.retention_period = "720h";
-      };
-      description = ''
-        Loki configuration (`config.yaml` keys) merged over the package's
-        own. A null removes a key the package sets. A list replaces the
-        package's list whole, so a new `schema_config.configs` period
-        restates the earlier ones. The package locks `auth_enabled`,
-        `server.http_listen_port`, `common.path_prefix`,
-        `common.storage.filesystem`, `common.instance_addr`,
-        `common.ring.kvstore`, and `common.replication_factor`; setting
-        one, or replacing a key above it, fails evaluation. A component's
-        own key (for example `ingester.lifecycler.ring`) takes precedence
-        over its `common` default in Loki and is not locked.
-
-        Loki runs with `-config.expand-env=true`, so `''${NAME}` in a value
-        reads the container's env var NAME (set it through `env`); an unset
-        variable becomes an empty string. Write `$$` for a literal `$`.
-      '';
-    };
-
-    extraArgs = lib.mkOption {
-      type = lib.types.listOf lib.types.str;
-      default = [ ];
-      example = [ "-log.format=json" ];
-      description = ''
-        Flags appended after the package's own. Loki applies flags after
-        its config file, so the flags that would override a locked
-        `settings` path (`-auth.enabled`, `-server.http-listen-port`,
-        `-common.path-prefix`, `-common.storage.filesystem.*`,
-        `-common.storage.ring.{instance-addr,store,replication-factor}`),
-        `-config.file`, `-config.expand-env`, and `-target` fail
-        evaluation.
-      '';
-    };
-
-    env = kix.options.env;
-
-    # Loki 3.7.8 with this config, run outside Kubernetes: about 140 MB
-    # resident when idle, and a 484 MB peak over 21 minutes of 100 KB/s
-    # ingest across 150 streams with 24-hour queries. Unflushed chunks stay
-    # in memory for up to two hours, so heavier ingest needs a higher limit;
-    # an OOM kill replays the write-ahead log on restart.
-    resources = kix.options.resources {
-      requests = {
-        cpu = "100m";
-        memory = "256Mi";
-      };
-      limits = {
-        cpu = "1";
-        memory = "1Gi";
-      };
-    };
-
-    metrics = kix.options.monitor // {
-      maxCompactionAge = lib.mkOption {
-        type = lib.types.nullOr kix.types.promDuration;
-        default = null;
-        example = "6h";
-        description = "How long Loki may go without a successful compaction, or with retention on, a successful retention run, before LokiCompactionStale or LokiRetentionStale fires, as a Prometheus duration. Null derives each rule's threshold from the merged settings: twice `compactor.compaction_interval` (or `compactor.apply_retention_interval` for retention) plus one hour, and at least 3h, the Loki mixin's threshold. At the default 10m interval both are 3h.";
-      };
-      requestErrorRatio = lib.mkOption {
-        type = lib.types.numbers.between 0 1;
-        default = 0.1;
-        example = 0.05;
-        description = "Share of a route's HTTP requests that may answer 5xx before LokiRequestErrors fires. The default is the Loki mixin's.";
-      };
-      requestErrorMinRate = lib.mkOption {
-        type = lib.types.numbers.nonnegative;
-        default = 0.1;
-        example = 1;
-        description = "Requests per second a route must serve before LokiRequestErrors considers its error ratio, so a few failures on a rarely used route do not fire it.";
-      };
-    };
-    healthCheck = kix.options.healthCheck;
-  };
+  deps.s3Bucket.assertions = kix.contracts.experimental.s3Bucket.assertions;
 
   build = [
     (
@@ -341,10 +299,43 @@ in
         scope,
         kix,
         storage,
+        clusterConfig,
+        s3Bucket ? null,
         ...
       }:
       let
-        mergedConfig = mergeSettings config;
+        bucket = bucketOf config s3Bucket;
+        onBucket = bucket != null;
+        mergedConfig = mergeSettings config bucket;
+        credentials = if onBucket then bucket.out.credentials else null;
+        guardRuntime = kix.healthCheck.runtimes.python;
+        guardPy = builtins.readFile ./bucket-guard.py;
+
+        # A bucket outside the cluster gets egress to the world on its port.
+        # A bucket inside it gets the policy Kix derives from the edge its
+        # `out.url` carries, such as garage-bucket's. A URL inside the
+        # cluster with no edge would get no egress at all, so it is refused.
+        storeWorldPort =
+          let
+            url = bucket.out.url;
+            # The s3Bucket contract parses the URL with the same function.
+            parsed = kix.endpoints.parseUrl url;
+          in
+          if !onBucket then
+            null
+          else if !kix.endpoints.isClusterHost clusterConfig.clusterDomain parsed.host then
+            parsed.port
+          # Without egress enforcement, or with an edge Kix derives the
+          # policy from, nothing more is needed.
+          else if builtins.hasContext url || !kix.endpoints.egressEnforced scope then
+            null
+          else
+            scope.fail {
+              id = "K0607";
+              dependency = "s3Bucket";
+              message = "deps.s3Bucket has url \"${url}\", a host inside the cluster that no Kix instance provides. This cluster blocks outgoing traffic that no network policy allows, and Kix cannot write a policy for a host it does not run.";
+              fix = "Connect deps.s3Bucket to an in-cluster bucket instance managed by Kix (such as garage-bucket), or point kix.mkImport's out.url at an S3 endpoint outside the cluster.";
+            };
 
         # Loki parses flags with Go's flag package (pkg/util/cfg/flag.go
         # upstream).
@@ -362,7 +353,7 @@ in
               reason = "Loki must expand environment variables referenced in settings.";
             }
           ]
-          ++ ownedFlags;
+          ++ ownedFlags (bucket != null);
         } config.extraArgs;
       in
       {
@@ -388,6 +379,51 @@ in
           sizeLimit = "256Mi";
         };
 
+        guardScript =
+          if onBucket then
+            scope.mkResource {
+              apiVersion = "v1";
+              kind = "ConfigMap";
+              name = "${name}-bucket-guard";
+              data."bucket-guard.py" = guardPy;
+            }
+          else
+            null;
+        guardScriptMount =
+          if onBucket then
+            kix.mount.configMap self.guardScript {
+              name = "bucket-guard";
+              mountPath = "/bucket-guard";
+              readOnly = true;
+            }
+          else
+            null;
+
+        storeEgress =
+          if storeWorldPort == null then
+            null
+          else
+            kix.operandPolicy {
+              inherit scope;
+              name = "${name}-object-storage";
+              operandOf = null;
+              selector = scope.selectorLabels;
+              egress =
+                (scope.networkPolicyEnforcer.netpol.translateIntentRules {
+                  intents.store.egress = [
+                    {
+                      to = "world";
+                      ports = [
+                        {
+                          port = storeWorldPort;
+                          protocol = "TCP";
+                        }
+                      ];
+                    }
+                  ];
+                }).egressRules;
+            };
+
         serviceAccount = scope.mkResource {
           apiVersion = "v1";
           kind = "ServiceAccount";
@@ -399,19 +435,32 @@ in
           {
             inherit name;
             labels."app.kubernetes.io/name" = "loki";
+            # Loki cannot start without reaching its bucket.
+            requires = lib.optional (self.storeEgress != null) self.storeEgress;
             spec = {
               headlessService = self.headlessService;
               replicas = 1;
               selector.matchLabels = scope.selectorLabels;
               template = {
-                metadata.annotations."checksum/config" = self.configMap.out.contentHash;
+                metadata.annotations = {
+                  "checksum/config" = self.configMap.out.contentHash;
+                }
+                // lib.optionalAttrs onBucket {
+                  "checksum/bucket-guard" = self.guardScript.out.contentHash;
+                }
+                // lib.optionalAttrs (credentials != null && credentials.out ? contentHash) {
+                  "checksum/s3-credentials" = credentials.out.contentHash;
+                };
                 spec = {
                   serviceAccount = self.serviceAccount;
                   automountServiceAccountToken = false;
-                  # Enough to close the write-ahead log. In-memory chunks are
-                  # not flushed on shutdown; the next start replays them
-                  # from the log.
-                  terminationGracePeriodSeconds = 30;
+                  # Without a bucket, enough to close the write-ahead log; the
+                  # next start replays it. With one, Loki also flushes every
+                  # in-memory chunk to the bucket as it stops
+                  # (`ingester.wal.flush_on_shutdown`). 120 seconds leaves the
+                  # stop and the next pod's start inside the 180 seconds a
+                  # deploy waits for the workload.
+                  terminationGracePeriodSeconds = if onBucket then 120 else 30;
                   securityContext = {
                     runAsNonRoot = true;
                     runAsUser = 10001;
@@ -420,13 +469,70 @@ in
                     fsGroupChangePolicy = "OnRootMismatch";
                     seccompProfile.type = "RuntimeDefault";
                   };
+                  ${if onBucket then "initContainers" else null} = lib.singleton {
+                    name = "bucket-guard";
+                    image = kix.image.ref config.bucketGuard.image;
+                    imagePullPolicy = config.bucketGuard.image.pullPolicy;
+                    command = guardRuntime.interpreter ++ [
+                      "-I"
+                      "/bucket-guard/bucket-guard.py"
+                    ];
+                    env = kix.mkEnvVars (
+                      guardRuntime.env
+                      // {
+                        BUCKET_FROM = bucket.from;
+                        DATA_DIR = dataPath;
+                        MARKER_FILE = "${dataPath}/bucket-from";
+                      }
+                    );
+                    resources = {
+                      requests = {
+                        cpu = "10m";
+                        memory = "32Mi";
+                      };
+                      limits = {
+                        cpu = "100m";
+                        memory = "64Mi";
+                      };
+                    };
+                    securityContext = {
+                      allowPrivilegeEscalation = false;
+                      readOnlyRootFilesystem = true;
+                      capabilities.drop = [ "ALL" ];
+                    };
+                  };
                   containers = [
                     {
                       name = "loki";
                       image = kix.image.ref config.image;
                       imagePullPolicy = config.image.pullPolicy;
                       inherit args;
-                      env = kix.mkEnvVars (kix.mergeEnv { inherit scope; } config.env);
+                      env = kix.mkEnvVars (
+                        kix.mergeEnv {
+                          inherit scope;
+                          owned = lib.optionals onBucket [
+                            {
+                              vars = {
+                                AWS_ACCESS_KEY_ID = credentials.out.keyRef "accessKeyId";
+                                AWS_SECRET_ACCESS_KEY = credentials.out.keyRef "secretAccessKey";
+                              };
+                              # Loki's S3 client sends a session token from the
+                              # environment with the key above, and the store
+                              # then refuses the key.
+                              names = [ "AWS_SESSION_TOKEN" ];
+                              from = "the Secret provided by deps.s3Bucket";
+                            }
+                            {
+                              names = [
+                                "AWS_PROFILE"
+                                "AWS_CONFIG_FILE"
+                                "AWS_SHARED_CREDENTIALS_FILE"
+                              ];
+                              reason = "Loki must use the S3 credentials from deps.s3Bucket rather than external AWS profile or credential files.";
+                            }
+                          ];
+                        } config.env
+                      );
                       # gRPC (9095) stays inside the pod.
                       ports = [ (kix.port "http" httpPort) ];
                       readinessProbe = {
@@ -457,11 +563,20 @@ in
               };
             };
           }
-          |> kix.withMounts [
+          |> kix.withMountsOn "loki" [
             self.dataMount
             self.configMount
             self.tmpMount
           ]
+          |> (
+            if onBucket then
+              kix.withMountsOn "bucket-guard" [
+                self.dataMount
+                self.guardScriptMount
+              ]
+            else
+              lib.id
+          )
           |> scope.mkStatefulSet;
 
         # Governs the StatefulSet's pod DNS; nothing dials it. The component
@@ -491,183 +606,14 @@ in
       }
     )
 
-    # The alerts read the merged settings and the options, so the wrapper
-    # names every argument kix.monitor reads.
-    (
-      {
-        self,
-        config,
-        scope,
-        lib,
-        prometheus ? null,
-        ...
-      }@args:
-      let
-        sel = ''namespace="${scope.namespaceName}",service="${self.service.out.name}"'';
-        by = "by (namespace, service)";
-        instance = "Loki ${scope.namespaceName}/${name}";
-        merged = mergeSettings config;
-
-        # The alerts read these settings keys, so a value of the wrong type
-        # fails here with the key's name rather than in a PromQL string.
-        setting =
-          path: default: check: expected:
-          let
-            v = lib.attrByPath path default merged;
-          in
-          if check v then
-            v
-          else
-            scope.fail {
-              option = "settings.${lib.concatStringsSep "." path}";
-              message = "settings.${lib.concatStringsSep "." path} must be ${expected} (it is ${builtins.toJSON v}).";
-            };
-        isRatio = v: (builtins.isInt v || builtins.isFloat v) && v >= 0 && v <= 1;
-        walEnabled = setting [ "ingester" "wal" "enabled" ] true builtins.isBool "true or false";
-        # Loki's default. At this share of the volume the ingester refuses
-        # every push; 0 turns the refusal off.
-        fullAt = setting [ "ingester" "wal" "disk_full_threshold" ] 0.9 isRatio "a number from 0 to 1";
-        nearlyFullAt = fullAt - 0.1;
-        retentionEnabled = setting [
-          "compactor"
-          "retention_enabled"
-        ] false builtins.isBool "true or false";
-
-        percent = x: "${toString (builtins.floor (x * 100 + 0.5))}%";
-        memoryLimit = config.resources.limits.memory or null;
-        memoryBytes = if memoryLimit == null then null else kix.parseQuantity "memory" memoryLimit;
-        # Go durations in whole hours, minutes, and seconds, such as "10m"
-        # or "1h30m", which is how Loki's settings write intervals.
-        intervalSeconds =
-          path: default:
-          kix.durations.toSeconds (
-            setting path default (
-              v: builtins.isString v && builtins.match "([0-9]+[hms])+" v != null
-            ) "a duration in hours, minutes, and seconds, such as \"10m\" or \"1h30m\""
-          );
-        compactionInterval = intervalSeconds [ "compactor" "compaction_interval" ] "10m";
-        # Loki's default of 0 applies retention on every compaction run.
-        retentionInterval =
-          let
-            r = intervalSeconds [ "compactor" "apply_retention_interval" ] "0s";
-          in
-          if r > 0 then r else compactionInterval;
-        # One missed run does not fire; the hour covers a slow run.
-        staleAfter =
-          interval:
-          if config.metrics.maxCompactionAge != null then
-            config.metrics.maxCompactionAge
-          else
-            kix.durations.fromSeconds (lib.max (3 * 3600) (2 * interval + 3600));
-        compactionAge = staleAfter compactionInterval;
-        retentionAge = staleAfter retentionInterval;
-
-        # Loki creates a status="success" series at its first success, so
-        # the alert compares the success counter with a target that was
-        # scraped `age` ago and is up now.
-        noSuccessFor =
-          counter: age:
-          "(max ${by} (up{${sel}} offset ${age}) and on (namespace, service) max ${by} (up{${sel}} == 1)) unless on (namespace, service) (sum ${by} (increase(${counter}{${sel},status=\"success\"}[${age}])) > 0)";
-
-        requests =
-          filter:
-          "sum by (namespace, service, route) (rate(loki_request_duration_seconds_count{${sel}${filter}}[5m]))";
-        failed = requests '',status_code=~"5.."'';
-        total = requests "";
-      in
-      kix.monitor {
-        service = "service";
-        port = "http";
-        alerts = {
-          LokiDown = {
-            expr = "sum ${by} (up{${sel}}) == 0 or absent(up{${sel}})";
-            "for" = "10m";
-            severity = "critical";
-            summary = "Loki is down.";
-            description = "Prometheus has scraped no running ${instance} for 10 minutes, so it accepts no logs and answers no queries. Check statefulset/${name} and its pod's events.";
-          };
-          LokiCompactionStale = {
-            expr = noSuccessFor "loki_boltdb_shipper_compact_tables_operation_total" compactionAge;
-            "for" = "15m";
-            severity = "warning";
-            summary = "Loki has not compacted its index recently.";
-            description = "${instance} has completed no index compaction in ${compactionAge}. Queries slow down as index files accumulate. Check its log for \"failed to run compaction\".";
-          };
-          LokiChunkFlushFailing = {
-            expr = "sum ${by} (increase(loki_ingester_chunks_flush_failures_total{${sel}}[10m])) > 0";
-            "for" = "15m";
-            severity = "warning";
-            summary = "Loki fails to flush chunks to storage.";
-            description = "${instance} has failed to write chunks to its volume for 15 minutes. Unflushed chunks stay in memory and in the write-ahead log, so memory use grows. Check its log for \"failed to flush\" and the volume's free space.";
-          };
-          LokiWALCheckpointFailing = {
-            expr = "sum ${by} (increase(loki_ingester_checkpoint_creations_failed_total{${sel}}[15m])) > 0";
-            "for" = "15m";
-            severity = "warning";
-            summary = "Loki fails to checkpoint its write-ahead log.";
-            description = "${instance} has failed to write a write-ahead log checkpoint for 15 minutes. The log grows, and the next restart replays more of it. Check the volume's free space and the pod's log.";
-          };
-          LokiDiscardingLogs = {
-            expr = ''sum by (namespace, service, reason) (rate(loki_discarded_samples_total{${sel},reason=~"rate_limited|per_stream_rate_limit|stream_limit"}[5m])) > 0'';
-            "for" = "15m";
-            severity = "warning";
-            summary = "Loki drops log lines at a configured limit.";
-            description = "${instance} has dropped log lines for 15 minutes with reason {{ $labels.reason }}, {{ $value | humanize }} lines per second. Raise the matching limit in settings.limits_config, or reduce what the senders ship.";
-          };
-          LokiRequestErrors = {
-            expr = "${failed} / ${total} > ${toString config.metrics.requestErrorRatio} and ${total} > ${toString config.metrics.requestErrorMinRate}";
-            "for" = "15m";
-            severity = "warning";
-            summary = "Loki answers many requests with a server error.";
-            description = "{{ $value | humanizePercentage }} of ${instance}'s requests on route {{ $labels.route }} have failed with a 5xx status for 15 minutes. Check the pod's log for the route's errors.";
-          };
-          # A recovered panic is a single event; the 15-minute window keeps
-          # the alert active for 15 minutes after it, so `for` is omitted.
-          LokiPanics = {
-            expr = "sum ${by} (increase(loki_panic_total{${sel}}[15m])) > 0";
-            severity = "warning";
-            summary = "Loki recovered from a panic.";
-            description = "${instance} panicked while serving a request in the last 15 minutes and failed that request. The pod's log holds the stack trace.";
-          };
-        }
-        # Loki updates loki_ingester_wal_disk_usage_percent only while
-        # disk_full_threshold is above 0, so both disk rules need it.
-        // lib.optionalAttrs (walEnabled && fullAt > 0) {
-          LokiDiskNearlyFull = {
-            expr = "max ${by} (loki_ingester_wal_disk_usage_percent{${sel}}) > ${toString nearlyFullAt}";
-            "for" = "15m";
-            severity = "warning";
-            summary = "Loki's volume is nearly full.";
-            description = "${instance}'s volume is {{ $value | humanizePercentage }} full; at ${percent fullAt} Loki refuses every push. Shorten settings.limits_config.retention_period or grow the claim.";
-          };
-          LokiIngestionRefusedDiskFull = {
-            expr = "max ${by} (loki_ingester_wal_disk_usage_percent{${sel}}) >= ${toString fullAt}";
-            "for" = "5m";
-            severity = "critical";
-            summary = "Loki refuses all pushes because its volume is full.";
-            description = "${instance}'s volume is {{ $value | humanizePercentage }} full, at or above settings.ingester.wal.disk_full_threshold (${percent fullAt}), so Loki refuses every push and senders hold or drop the logs. Free space: shorten retention, delete data, or grow the claim.";
-          };
-        }
-        // lib.optionalAttrs retentionEnabled {
-          LokiRetentionStale = {
-            expr = noSuccessFor "loki_compactor_apply_retention_operation_total" retentionAge;
-            "for" = "15m";
-            severity = "warning";
-            summary = "Loki has not applied retention recently.";
-            description = "${instance} has completed no retention run in ${retentionAge}, so it deletes no expired logs and its volume keeps growing. Check its log for \"failed to apply retention\".";
-          };
-        }
-        // lib.optionalAttrs (memoryBytes != null && memoryBytes > 0) {
-          LokiMemoryNearLimit = {
-            expr = "max ${by} (process_resident_memory_bytes{${sel}}) / ${toString memoryBytes} > 0.9";
-            "for" = "15m";
-            severity = "warning";
-            summary = "Loki is near its memory limit.";
-            description = "${instance} uses {{ $value | humanizePercentage }} of its ${toString memoryLimit} memory limit. Unflushed chunks are held in memory; an OOM kill replays the write-ahead log on restart. Raise resources.limits.memory.";
-          };
-        };
-      } args
-    )
+    (import ./alerts.nix {
+      inherit
+        kix
+        name
+        bucketOf
+        mergeSettings
+        ;
+    })
 
     (kix.healthCheck {
       env =

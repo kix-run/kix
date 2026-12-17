@@ -24,13 +24,13 @@ let
       gadget ? { },
       widget ? { },
       lifecycle ? null,
-      unsafe ? [ ],
+      # The part the package's root names. A claim builds only as the root.
+      rootPart ? "gadgetCrd",
       extraParts ? _: { },
     }:
     {
       meta = {
         version = "test";
-        inherit unsafe;
       }
       // lib.optionalAttrs (lifecycle != null) { inherit lifecycle; };
       build =
@@ -75,7 +75,7 @@ let
           );
           gadgetCr = scope.mkCR self.gadgetCrd { name = "g"; };
           widgetCr = scope.mkCR self.widgetCrd { name = "w"; };
-          root = self.gadgetCrd;
+          root = self.${rootPart};
         }
         // extraParts scope;
     };
@@ -116,7 +116,7 @@ in
         k8s.holdsDataOf null { inherit apiVersion kind spec; };
       pvcCluster = build (gadgetsPackage {
         inherit (declared) gadget widget;
-        unsafe = [ "raw-pvc" ];
+        rootPart = "claim";
         extraParts = scope: {
           claim = scope.mkResource {
             apiVersion = "v1";
@@ -228,6 +228,27 @@ in
       && lib.hasInfix "Add holdsData = false when it does not" refusal.fix
     )
     || throw "missing holdsData message: ${builtins.toJSON refusal}";
+
+  # A custom `*.k8s.io` group, which earlier releases counted as built-in,
+  # refuses with its own change id.
+  holds-data-missing-in-custom-k8s-io-group =
+    let
+      refusal =
+        group:
+        k8s.validateHoldsData {
+          fail = args: args;
+          declaredBy = "scope.mkCRDRef";
+          inherit group;
+          kind = "BucketClaim";
+          required = true;
+        } null;
+    in
+    (
+      (refusal "objectstorage.k8s.io").id == "K2286"
+      && refusal "snapshot.storage.k8s.io" == null
+      && refusal "storage.k8s.io" == null
+    )
+    || throw "custom *.k8s.io refusal: ${builtins.toJSON (refusal "objectstorage.k8s.io")}";
 
   # A custom resource built with scope.mkResource carries no declaration, even
   # when its kind's mkCRDRef has one, so a stateful package that renders one
@@ -392,7 +413,7 @@ in
     )
     || throw "scope.mkResource or mkCR accepted a holdsData argument, or refused an object without one";
 
-  # Kinds in the groups Kix treats as built-in (`core/api-groups.json`) take
+  # Kinds in the groups whose kinds Kix knows (`core/api-groups.json`) take
   # their mark from their shape, so a declaration for one is refused,
   # `networking.k8s.io` included.
   holds-data-refuses-built-in-groups =
@@ -443,16 +464,23 @@ in
     )
     || throw "holdsData was accepted for a built-in group, or refused for a custom one";
 
-  # The group list is shared with the CLI's `is_known_api`.
+  # The group lists are shared with the CLI's `is_known_api`. A `*.k8s.io`
+  # group that is neither built in nor a known CRD group is custom.
   holds-data-built-in-groups =
     (
       !(k8s.facts.isForeignGroup "v1")
       && !(k8s.facts.isForeignGroup "apps/v1")
       && !(k8s.facts.isForeignGroup "networking.k8s.io/v1")
       && !(k8s.facts.isForeignGroup "gateway.networking.k8s.io/v1")
+      && !(k8s.facts.isForeignGroup "snapshot.storage.k8s.io/v1")
       && !(k8s.facts.isForeignGroup (import ../../core/annotations.nix).apiVersion)
       && k8s.facts.isForeignGroup "postgresql.cnpg.io/v1"
       && k8s.facts.isForeignGroup "extensions/v1beta1"
+      && k8s.facts.isForeignGroup "objectstorage.k8s.io/v1alpha1"
+      && k8s.facts.isForeignGroup "groupsnapshot.storage.k8s.io/v1beta1"
+      && k8s.facts.isForeignGroup "metrics.k8s.io/v1beta1"
+      && k8s.facts.isBuiltinGroup ""
+      && !(k8s.facts.isBuiltinGroup "gateway.networking.k8s.io")
     )
     || throw "isForeignGroup drew the built-in boundary wrongly";
 }

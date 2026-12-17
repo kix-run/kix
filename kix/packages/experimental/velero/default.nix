@@ -196,17 +196,6 @@ in
     owner = "platform";
     defaultAliases = [ "velero" ];
     conflictsWith = [ "cluster:velero" ];
-    # node-agent reads every pod's volumes under /var/lib/kubelet/pods, which
-    # needs uid 0. The server reads every kind for a backup and recreates any
-    # kind on restore, including custom resources installed after this build,
-    # so no rule list derived here covers it.
-    unsafe = [
-      "run-as-root"
-      "cluster-admin"
-    ];
-    # node-agent and the pods it launches mount hostPath volumes. meta cannot
-    # read config, so this holds with node-agent off too.
-    podSecurity = "privileged";
     # The matrix names no version that fails, so the package refuses none.
     k8s.supported = {
       minVersion = "1.18";

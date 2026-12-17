@@ -603,9 +603,6 @@ mod tests {
                         let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| {
                             panic!("{}: `{raw_cmd}` failed FromArgMatches: {e}", file.display())
                         });
-                        if let Some(removed) = crate::removed::refused(&cli.command) {
-                            panic!("{}: `{raw_cmd}`: {}", file.display(), removed.message());
-                        }
                         if let Command::Plugin(args) = &cli.command {
                             let plugin_name = args.first().and_then(|a| a.to_str()).unwrap_or("");
                             assert_eq!(

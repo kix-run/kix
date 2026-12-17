@@ -70,14 +70,24 @@
 # 0.65.6 needs no `migrate down`. Metabase 0.65.8 adds no migrations to
 # 0.65.7. It started on the database 0.65.7 left and kept a saved question
 # and a dashboard. A plain deploy of 0.65.7 then went back to it and ran the
-# questions saved on both versions. Metabase 0.63.19 refuses a database that
-# 0.65 migrated ("Downgrade detected") and never becomes ready. To go back
-# to an older major version, scale the Deployment to zero, run the newer image once with the
-# single argument `migrate down` (run_metabase.sh passes only its first
-# argument to Java) and the same database variables, then deploy the
-# older package version. Metabase 0.63.19 then started and kept a question
-# created on 0.65.5. Upstream recommends a backup of the application
-# database before every upgrade, and restoring it is the other way back.
+# questions saved on both versions. Metabase 0.65.9 adds no migrations to
+# 0.65.8. It started on the database 0.65.8 left and kept a saved question,
+# a dashboard, and a PostgreSQL data source. A plain deploy of 0.65.8 then
+# went back to it and ran the questions saved on both versions. Metabase
+# 0.66.1 migrates the application database. One of its migrations copies
+# each table's visibility into a new column and drops the old one. It
+# started on the database 0.65.9 left and kept a PostgreSQL data source, a
+# hidden table, saved questions, and a dashboard. Metabase 0.63.19 refuses a
+# database that 0.65 migrated ("Downgrade detected") and never becomes
+# ready. To go back to an older major version, scale the Deployment to
+# zero, run the newer image once with the single argument `migrate down`
+# (run_metabase.sh passes only its first argument to Java) and the same
+# database variables, then deploy the older package version. Metabase
+# 0.63.19 then started and kept a question created on 0.65.5. After a
+# `migrate down` with 0.66.1, Metabase 0.65.9 started, kept the hidden
+# table hidden, and ran the questions saved on both versions. Upstream
+# recommends a backup of the application database before every upgrade,
+# and restoring it is the other way back.
 #
 # `MB_SITE_URL` is the route's URL. When TLS terminates outside Kix (for
 # example behind cloudflared), set `env.MB_SITE_URL` to the public URL.
@@ -109,7 +119,7 @@
 }:
 
 let
-  release = "0.65.8";
+  release = "0.66.1";
   name = scope.instanceName;
 
   # The first start creates Metabase's schema. A pod killed during a
@@ -139,7 +149,7 @@ in
     image = kix.options.image {
       repository = "docker.io/metabase/metabase";
       tag = "v${release}";
-      digest = "sha256:6ae46d8f7719fd38098cdd79183ded16efe364a74b877dbccad4557396cb32a4";
+      digest = "sha256:15960a1cb1fcc196f40b00e1c7bab464cc0c49eea77956bd3f92efac761e3a8b";
     };
     # A memory limit also sizes the heap (see JAVA_OPTS).
     resources = kix.options.resources {

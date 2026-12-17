@@ -41,14 +41,14 @@ Each `kind` maps to a heading in `CHANGELOG.md`, in the order below:
 
 ## Common header fields
 
-Every record requires `kind` (and `kind = "error"` also requires [`id`](#error-ids)). All other fields are optional, and unknown fields fail validation. For `id`, `state`, `required-stop`, `touches-data`, `cve`, `workaround`, `remove-in`, and `removed`, see [Rare cases](#rare-cases).
+Every record requires `kind` (and `kind = "error"` also requires [`id`](#error-ids)). All other fields are optional, and unknown fields fail validation. For `id`, `state`, `required-stop`, `older-cannot-read`, `touches-data`, `cve`, `workaround`, `remove-in`, `removed`, and `permanent`, see [Rare cases](#rare-cases).
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `kind` | string | Required. One of the values in [Which kind to choose](#which-kind-to-choose). |
 | `packages` | list of strings | Packages the change affects: `<name>` for a package in `kix/packages/stable/`, or `experimental/<name>` for one in `kix/packages/experimental/`. Leave this out when the change is not about particular packages. Include every package whose behavior, resources, or stored data changes. When a `silent` record sets `packages` without `library`, `cli`, or `state`, `kix upgrade` skips review and `--acknowledge` if the upgraded clusters do not install any listed package. |
 | `library` | list of strings | Symbols in the Kix library, such as `kix.contracts.redis`, or `kix.contracts.experimental.<name>` for an experimental contract. |
-| `cli` | list of strings | `kix` commands or flags removed or changed, written as a user types them: `--old-flag`, `kix oldcmd`. |
+| `cli` | list of strings | `kix` commands, flags, or environment variables removed or changed, written as a user types them: `kix deploy --old-flag`, `--old-flag`, `kix oldcmd`, `KIX_OUTPUT`. Include the command with its changed flags (`kix deploy --old-flag`), or write the flag alone when it applies across commands (`--old-flag`). Include a flag's value when only that value changed (`kix plan -o json`), and write placeholder values in uppercase (`--out DIR`). `kix upgrade` searches the project's scripts and CI files for lines that run the listed command, flags, and values (or name a listed variable), and prompts users in the release note to check scripts and CI. Commands listed without flags are searched and prompted only on `error` and `silent` records, where existing uses can break. |
 
 ## Rare cases
 
@@ -61,6 +61,7 @@ A record with `kind = "error"` requires an `id` (`string`), such as `"K0001"`. P
 kind = "error"
 packages = ["echo-server", "experimental/dns-exporter"]
 id = "K0001"
+remove-in = "0.14"
 +++
 Replace `replicaCount` with `replicas` in `echo-server` and `dns-exporter`.
 Both packages renamed `replicaCount` to `replicas`.
@@ -78,14 +79,15 @@ For unreleased `error` records, `scripts/change-records.py check` fails until a 
 
 ### Scheduled code removals
 
-An error that rejects a removed or renamed form stays for at least one minor release (`.claude/rules/versioning.md`). Set `remove-in` to schedule the minor release that removes that error check or any temporary compatibility code.
+An error that rejects a removed or renamed form stays for at least one minor release (`.claude/rules/versioning.md`). Set `remove-in` to schedule the minor release that removes that error check or any temporary compatibility code. Set `permanent = true` instead when the error check stays permanently, such as a Kubernetes version range or a validation check. Every unreleased `kind = "error"` record must set either `remove-in` or `permanent = true`.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `remove-in` | string | Minor release (`MAJOR.MINOR`, such as `"0.13"`) that should remove the error check or compatibility code this record added. In an unreleased record, `remove-in` must be later than the minor release after the newest folder in `changes/` (`"0.13"` or later when the newest folder is `changes/0.11.x/`). |
 | `removed` | bool | `true` once that error check or compatibility code has been removed. Requires `remove-in`. Set this in the pull request that removes the code. |
+| `permanent` | bool | `true` when the error check stays permanently in Kix. Allowed only on `kind = "error"` records, and mutually exclusive with `remove-in`. |
 
-`scripts/change-records.py due <version>` lists every record (released or unreleased) with `remove-in` at or before `<version>`'s minor release and without `removed = true`. `check --release <version>` and `release <version>` fail while any record is due. Because `kix-<version>-changes.json` omits `remove-in` and `removed`, they are the only fields a pull request may edit in a released record.
+`scripts/change-records.py due <version>` lists every record (released or unreleased) with `remove-in` at or before `<version>`'s minor release and without `removed = true`. When `<version>` is in a later minor release than the release that shipped a record, `due` also lists any released `kind = "error"` record that sets neither `permanent` nor `remove-in`. `check --release <version>` and `release <version>` fail while any record is due. Because `kix-<version>-changes.json` omits `remove-in`, `removed`, and `permanent`, they are the only fields a pull request may edit in a released record.
 
 ### Experimental packages and contracts
 
@@ -104,6 +106,7 @@ An experimental `error` or `silent` record is listed in `CHANGELOG.md` under `Br
 | --- | --- | --- | --- |
 | `state` | bool | any `kind` | The change touches cluster state: Activation records, `kix.run/*` annotations, PackageInstance, or Kix's CRDs. |
 | `required-stop` | bool | `state = true` | Clusters must deploy this release before upgrading further. This should be rare. |
+| `older-cannot-read` | bool | `state = true` | After a deploy with this release, older Kix versions cannot read the cluster state and fail with an error (including `kix plan`). Set this when the change writes a format older Kix versions refuse, such as a new revision `spec.format` (a test fails if a new revision format has no matching record). Leave it out when older Kix versions can read or skip the new state. `kix upgrade` lists these records first, and `CHANGELOG.md` lists them under `### Before you upgrade` ahead of every other heading instead of under their `kind` heading (`kind` still decides the version bump, and `error` or `silent` bullets start with `Breaking:`). |
 | `touches-data` | bool | `kind = "silent"` | The change moves or reinterprets stored data. |
 
 ### Security records

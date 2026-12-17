@@ -2,6 +2,8 @@
 kind = "error"
 packages = ["experimental/caddy"]
 id = "K2263"
+remove-in = "0.11"
+removed = true
 +++
 `caddy` reads the Caddyfile only from its `caddyfile` dependency, which every
 `caddy` instance now needs. Kix no longer reads the Secret named by

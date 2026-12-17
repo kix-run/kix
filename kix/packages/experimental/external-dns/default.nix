@@ -351,14 +351,6 @@ in
       '';
     };
 
-    # Removed. A cloud identity in providerCredentials renders these annotations.
-    serviceAccountAnnotations = lib.mkOption {
-      type = lib.types.unspecified;
-      default = null;
-      visible = false;
-      description = "Removed. Set `deps.providerCredentials` to a cloud identity, such as `kix.cloudIdentity.aws { roleArn = \"...\"; }`.";
-    };
-
     extraArgs = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
@@ -413,13 +405,6 @@ in
       );
     in
     [
-      {
-        assertion = config.serviceAccountAnnotations == null;
-        id = "K0771";
-        option = "serviceAccountAnnotations";
-        message = "`config.serviceAccountAnnotations` was removed, so Kix rejected this instance. Configure cloud identities through `deps.providerCredentials` instead.";
-        fix = "Remove `config.serviceAccountAnnotations`. For cloud authentication, set `deps.providerCredentials` to `kix.cloudIdentity.aws { roleArn = \"arn:aws:iam::111122223333:role/external-dns\"; }`, `kix.cloudIdentity.gcp { serviceAccount = \"...\"; }` (or `kix.cloudIdentity.gcp { }`), or `kix.cloudIdentity.azure { clientId = \"...\"; }`. For custom ServiceAccount annotations, use `partsOverlays`.";
-      }
       # A provider on a cloud authenticates with the identity or the Secret
       # in providerCredentials, and needs one of them.
       {

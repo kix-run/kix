@@ -18,6 +18,10 @@
 { kix, packages }:
 
 let
+  approvals = import ./approvals.nix;
+in
+
+let
   disksPackage =
     { scope, ... }:
     {
@@ -82,6 +86,7 @@ in
 kix.buildCluster {
   name = "cdi-upgrade";
   modules = [
+    (approvals.cilium { })
     kix.flavors.kind
 
     {

@@ -55,6 +55,11 @@ counts as breaking. The kind picks the `CHANGELOG.md` heading:
 5. `added`, `changed`, and `fixed`: `### Added`, `### Changed`, and
    `### Fixed`.
 
+A record with `older-cannot-read = true` goes first under
+`### Before you upgrade` regardless of its `kind`, because after a deploy with
+this release, older Kix versions cannot read the cluster at all. Under that
+heading, `error` and `silent` bullets start with `Breaking:`.
+
 Fix a record whose kind is wrong. Adding a field, event type, annotation,
 option, or command is not breaking. Removing or renaming one is. Each
 breaking record says what users change when they upgrade. If a `silent`
@@ -82,6 +87,14 @@ removal in this release. For each listed record, do one of the following:
   request, merged before the release.
 - Move `remove-in` to a later minor version and explain why in the release pull
   request.
+
+`due` also lists each released `error` record from an earlier minor release
+that sets neither `permanent` nor `remove-in`, with the note "set
+`permanent = true` or `remove-in`". Inspect the check that emits its ID in
+`kix/` or `cli/`: set `permanent = true` when the check stays permanently
+(such as a Kubernetes version range or validation check), or set `remove-in`
+when it rejects a removed or renamed form (and add `removed = true` if that
+check has already been deleted).
 
 Ask the person which option to take unless the reason is clear.
 `scripts/change-records.py release <version>` fails while any record is still
@@ -168,6 +181,11 @@ same unreleased records, with the version taken from the prerelease.
    deploying it is newer than that release's minor. Skip this for a prerelease.
    The test `required_stops_match_the_change_records` fails unless
    `REQUIRED_STOPS` matches the released change records.
+   Records with `older-cannot-read = true` are not added to `REQUIRED_STOPS`.
+   Make sure any record that introduces a new revision `spec.format` sets
+   `older-cannot-read = true`. Once step 4 moves the unreleased records,
+   `a_new_revision_format_has_a_record_that_older_kix_cannot_read` fails until
+   step 5 adds a cluster-state fixture folder written in the new format.
 
 ## 3. Open and merge the pull request
 

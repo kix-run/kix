@@ -12,9 +12,18 @@
 
 { kix, packages }:
 
+let
+  approvals = import ./approvals.nix;
+in
+
 kix.buildCluster {
   name = "test-falco";
   modules = [
+    (approvals.cilium { })
+    (approvals.falco {
+      namespace = "security";
+      name = "falco";
+    })
     kix.flavors.kind
     {
       availablePackages = packages;

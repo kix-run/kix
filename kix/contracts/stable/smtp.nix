@@ -12,7 +12,7 @@
   lib,
   mkContract,
   credentialsField,
-  compose,
+  operandPolicy,
   ...
 }:
 let
@@ -96,12 +96,11 @@ let
       settings =
         {
           scope ? null,
-          who ? null,
           smtp,
           from ? null,
         }:
         let
-          scopeFail = failOf "contracts.smtp.helpers.settings" { inherit scope who; };
+          scopeFail = failOf "contracts.smtp.helpers.settings" scope;
           found = server { inherit scope smtp; };
           sender = if from != null then from else found.from;
         in
@@ -130,7 +129,7 @@ let
         if smtp == null || !smtp.external then
           null
         else
-          compose.operandPolicy {
+          operandPolicy {
             inherit scope name selector;
             # The pods are the caller's own workload, which has a pod
             # template in the build.
@@ -170,11 +169,10 @@ let
   server =
     {
       scope ? null,
-      who ? null,
       smtp,
     }:
     let
-      scopeFail = failOf "contracts.smtp.helpers.server" { inherit scope who; };
+      scopeFail = failOf "contracts.smtp.helpers.server" scope;
     in
     if builtins.seq scopeFail smtp == null then
       null

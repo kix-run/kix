@@ -4,7 +4,7 @@
   "metadata": {
     "annotations": {
       "controller-gen.kubebuilder.io/version": "v0.23.0",
-      "operator.prometheus.io/version": "0.95.2"
+      "operator.prometheus.io/version": "0.96.0"
     },
     "name": "alertmanagerconfigs.monitoring.coreos.com"
   },
@@ -4759,6 +4759,10 @@
                               "linkNames": {
                                 "type": "boolean"
                               },
+                              "messageText": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
                               "sendResolved": {
                                 "type": "boolean"
                               },
@@ -5513,6 +5517,9 @@
                                 "type": "array",
                                 "x-kubernetes-list-type": "atomic"
                               },
+                              "postUpdatesToThread": {
+                                "type": "boolean"
+                              },
                               "pretext": {
                                 "minLength": 1,
                                 "type": "string"
@@ -6160,6 +6167,10 @@
                                     ],
                                     "type": "object",
                                     "x-kubernetes-map-type": "atomic"
+                                  },
+                                  "serviceName": {
+                                    "minLength": 1,
+                                    "type": "string"
                                   },
                                   "useFIPSSTSEndpoint": {
                                     "type": "boolean"

@@ -10,9 +10,17 @@
 # Build:   kix check cloud-identity-velero-eks
 { kix, packages }:
 
+let
+  approvals = import ./approvals.nix;
+in
+
 kix.buildCluster {
   name = "cloud-identity-velero-eks";
   modules = [
+    (approvals.velero {
+      namespace = "velero";
+      name = "velero";
+    })
     kix.flavors.eks
 
     {

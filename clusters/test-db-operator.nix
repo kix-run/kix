@@ -34,6 +34,10 @@
 { kix, packages }:
 
 let
+  approvals = import ./approvals.nix;
+in
+
+let
   # A stand-in PostgreSQL client: psql runs `select 1` as the database's
   # role every ten seconds, and exits when it fails, so the pod restarts.
   psqlCheckPackage =
@@ -130,6 +134,7 @@ in
 kix.buildCluster {
   name = "test-db-operator";
   modules = [
+    (approvals.cilium { })
     kix.flavors.kind
     (
       { ref, ... }:

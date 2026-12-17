@@ -1,0 +1,5 @@
++++
+kind = "changed"
+cli = ["kix plan", "kix deploy", "kix rollback", "kix upgrade"]
++++
+Pass `--yes` in any non-interactive script that runs `kix deploy` or `kix rollback`: both commands now ask for confirmation even when no resources change and the run only marks earlier failed deployment records `Superseded` (runs that apply changes already required `--yes`). `kix plan`, `kix deploy`, and `kix rollback` also warn when a run would be the first write to a cluster by a newer minor version of Kix, after which older minor versions can no longer deploy, roll back, or garbage-collect that cluster. The plan shows the Kix version that last deployed the cluster and the date, `kix deploy` and `kix rollback` repeat the warning before the confirmation prompt (`--yes` still skips the prompt), and JSON plans include the same details in `raises_kix`. When a release writes cluster state that older Kix versions cannot read at all, `kix upgrade` now lists those changes first under `Cluster state unreadable by older Kix`, and `CHANGELOG.md` lists them first under `Before you upgrade`.

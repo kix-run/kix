@@ -18,6 +18,7 @@ let
   evalCaught = caughtLib.loadCaughtFull ../../eval {
     inherit lib k8s;
     self = ../../../..;
+    kixlib = caughtLib.loadCaughtFull ../../vocab { inherit lib; };
   };
 
   importScope =

@@ -20,6 +20,7 @@ let
   };
   platformCloudIdentity = import ./cloud-identity.nix { inherit kix; };
   mechanisms = import ../vocab/cloud-identity-mechanisms.nix { inherit lib; };
+  platformStorage = import ./platform-storage.nix { inherit kix; };
 in
 {
   cluster.provider = lib.mkDefault "aks";
@@ -66,16 +67,6 @@ in
 
     cloud-identity = platformCloudIdentity { mechanism = mechanisms.azureWorkloadId { }; };
 
-    platform-storage = {
-      package = kix.mkImport {
-        kind = "StorageClass";
-        apiVersion = "storage.k8s.io/v1";
-        roles = [ "storageClasses" ];
-        out = {
-          storageClassName = "managed-csi";
-          name = "managed-csi";
-        };
-      };
-    };
+    platform-storage = platformStorage "managed-csi";
   };
 }

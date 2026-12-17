@@ -70,7 +70,7 @@
 # routes that the previous one left behind. Traefik 3.8 needs Gateway API
 # v1.7.0, so a platform import of an older bundle is refused [K3665]. Going
 # back is a deploy of the previous package version. Both directions between
-# 3.7.19 and 3.8.0 were tested on kind with two HTTPRoutes serving traffic:
+# 3.8.0 and 3.8.2 were tested on kind with two HTTPRoutes serving traffic:
 # the Gateway stayed Programmed, and both routes returned 200 after each
 # deploy.
 #
@@ -97,7 +97,7 @@
 }:
 
 let
-  release = "v3.8.0";
+  release = "v3.8.2";
 
   # Traefik's GatewayClass controller, pkg/provider/kubernetes/gateway/kubernetes.go.
   controllerName = "traefik.io/gateway-controller";
@@ -169,7 +169,7 @@ in
     # Traefik's docs say it supports the latest three Kubernetes minor
     # versions (docs/content/includes/kubernetes-requirements.md). Nothing is
     # known to fail outside that range, so Kix only warns. Kubernetes v1.37
-    # is the newest minor release at Traefik 3.8.0. Move `supported`
+    # is the newest minor release at Traefik 3.8.2. Move `supported`
     # with `release`.
     k8s.supported = {
       minVersion = "1.35";
@@ -201,7 +201,7 @@ in
     image = kix.options.image {
       repository = "docker.io/library/traefik";
       tag = release;
-      digest = "sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17";
+      digest = "sha256:941d9c397e4e3a22376d0c7d188c441375f42ff6314330a67ab9ea5a21c32968";
       description = "Image of Traefik.";
     };
     replicas = lib.mkOption {

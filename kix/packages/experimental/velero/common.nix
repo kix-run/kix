@@ -28,24 +28,33 @@ rec {
   # labels, so the location's and the external store's policies reach them.
   dataPathLabels = scope.selectorLabels // componentLabels "data-path";
 
-  # The port of an http or https URL: the explicit one, else the scheme's.
+  # The port of an http or https URL outside the cluster: the explicit
+  # one, else the scheme's, or null for a host inside the cluster. Where
+  # the cluster enforces egress, such a host is refused, because no policy
+  # of this package would reach it.
   urlPort =
-    url:
+    clusterDomain: url:
     let
-      m = builtins.match "(https?)://(\\[[^]]*]|[^]/:?#[]*)(:([0-9]+))?([/?#].*)?" url;
+      parsed = kix.endpoints.parseUrl url;
     in
-    if m == null then
+    if parsed == null then
       scope.fail {
         option = "backupStorageLocation.config.s3Url";
         message = "s3Url \"${url}\" is not an http or https URL, so the package cannot tell which port the store listens on.";
         fix = "Write it as https://<host>[:<port>].";
       }
-    else if builtins.elemAt m 3 != null then
-      lib.toInt (builtins.elemAt m 3)
-    else if builtins.elemAt m 0 == "https" then
-      443
+    else if kix.endpoints.isClusterHost clusterDomain parsed.host then
+      if !kix.endpoints.egressEnforced scope then
+        null
+      else
+        scope.fail {
+          id = "K0607";
+          option = "backupStorageLocation.config.s3Url";
+          message = "backupStorageLocation.config.s3Url is \"${url}\", a host inside the cluster. This cluster blocks outgoing traffic that no network policy allows, and Velero's policy only opens stores outside the cluster.";
+          fix = "Remove backupStorageLocation.config.s3Url and connect the store with deps.objectStorage = ref.<namespace>.<instance>.";
+        }
     else
-      80;
+      parsed.port;
 
   # Velero decodes the policy file with unknown keys refused, and a refused
   # file fails every backup, so the conditions are a closed set.

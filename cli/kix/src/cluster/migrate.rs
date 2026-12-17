@@ -1411,9 +1411,6 @@ mod tests {
                 .collect()
         };
         assert_eq!(strings("builtinGroups"), types::BUILTIN_GROUPS);
-        assert_eq!(
-            strings("builtinGroupSuffixes"),
-            types::BUILTIN_GROUP_SUFFIXES
-        );
+        assert_eq!(strings("knownCrdGroups"), types::KNOWN_CRD_GROUPS);
     }
 }

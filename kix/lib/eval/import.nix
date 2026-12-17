@@ -1,3 +1,14 @@
+# Model something Kix does not deploy as an instance (`kix.mkImport`): an
+# externally managed service, a platform component, or a flavor's platform
+# import. An import has a marker in place of objects, which the CLI checks
+# exists and never writes.
+#
+# `mkImportScope` takes its names from `scope/default.nix` and fails on each it
+# does not implement, naming the import. `evaluateImportInstance` replaces each
+# `ref.<ns>.<instance>` in an import's `out` with that instance, and adds its
+# root to the marker's `extraDeps`, which is how an import carries a
+# credentials Secret.
+
 {
   lib,
   k8s,
@@ -8,10 +19,12 @@
   evaluateInstanceConfig,
   buildEntriesOf,
   discoverBuildDeps,
+  callBuild,
 }:
 
 let
   inherit (import ../core/error.nix { inherit lib; }) fail failFor;
+  registry = import ../rules/registry.nix { inherit lib; };
   meta = import ../meta.nix { inherit lib; };
   packageLib = import ../core/package.nix { inherit lib; };
   kixAnnotations = import ../core/annotations.nix;
@@ -203,7 +216,7 @@ rec {
           };
         };
 
-      instance = "${namespaceName}/${instanceName}";
+      instance = helpers.instKey namespaceName instanceName;
 
       # Every name the package scope offers. The import scope implements
       # some of them and refuses the rest with an error that names the
@@ -229,7 +242,10 @@ rec {
 
       scope = lib.genAttrs packageScopeNames unsupported // {
         inherit instanceName namespaceName selectorLabels;
-        fail = failFor { inherit instance; };
+        fail = failFor {
+          inherit instance;
+          ruleProblem = registry.ruleProblem { };
+        };
         labelStyle = "kix";
         namespace = namespaceResource;
         mkResource = mkRes namespaceResource;
@@ -265,7 +281,7 @@ rec {
       checkEntry =
         nsName: instName: entry:
         let
-          instance = "${nsName}/${instName}";
+          instance = helpers.instKey nsName instName;
         in
         if builtins.isAttrs entry && (entry._type or "") == "kix-ref" then
           let
@@ -303,9 +319,9 @@ rec {
         in
         if entries == [ ] then
           null
-        else if (instCfg.package._type or "") != "kix-import" then
+        else if !(packageLib.isImport instCfg.package) then
           fail {
-            instance = "${nsName}/${instName}";
+            instance = helpers.instKey nsName instName;
             message = "extraDeps is set, and this instance is not a kix.mkImport. Instance-level extraDeps orders only kix.mkImport instances.";
             fix = "Remove instances.${nsName}.${instName}.extraDeps, and set `requires` or `extraDeps` on the `scope.mk*` resource builder call in the package instead.";
           }
@@ -328,7 +344,6 @@ rec {
       namespaceResource,
       clusterLabels,
       clusterConfig ? { },
-      clusterCtx ? { },
       # Evaluated cluster instances and their activation predicate, used by
       # `extraDeps` to read `root` from referenced instances.
       allInstances,
@@ -340,7 +355,7 @@ rec {
 
       # Report an error about this import, naming it in the record's
       # `instance` field.
-      failHere = failFor { instance = "${namespaceName}/${instanceName}"; };
+      failHere = failFor { instance = helpers.instKey namespaceName instanceName; };
 
       derived =
         if importDef.from != null then
@@ -400,22 +415,15 @@ rec {
             # overlays do not apply to imports.
             buildDepProxies = lib.mapAttrs (name: _: mkDepProxy name) (discoverBuildDeps raw.build);
             callBuildFn =
-              self: fn:
-              let
-                args = builtins.functionArgs fn;
-              in
-              fn (
-                {
-                  inherit self clusterConfig;
-                  config = evaluatedConfig;
-                }
-                // lib.optionalAttrs (args ? scope) { scope = importScope; }
-                // lib.optionalAttrs (args ? lib) { inherit lib; }
-                // lib.optionalAttrs (args ? kix) { kix = kixlib; }
-                // lib.optionalAttrs (args ? deps) { deps = { }; }
-                // lib.optionalAttrs (args ? availability) { availability = "none"; }
-                // lib.intersectAttrs args buildDepProxies
-              );
+              self:
+              callBuild {
+                inherit self clusterConfig lib;
+                config = evaluatedConfig;
+                scope = importScope;
+                kix = kixlib;
+                deps = { };
+                availability = "none";
+              } buildDepProxies;
             parts = lib.fix (
               self:
               builtins.foldl' (
@@ -527,7 +535,8 @@ rec {
               };
             }
           );
-        inherit instanceName namespaceName failHere;
+        inherit instanceName namespaceName;
+        fail = failHere;
         site = "mkImport crds";
         requireController = false;
       };
@@ -621,62 +630,6 @@ rec {
         derived.out // lib.optionalAttrs (crdEntries != [ ]) { crds = crdHandles; }
       );
 
-      networkConfig = clusterConfig.networkPolicy or { enable = false; };
-      rawPlatformIntents = instCfg.platformIntents or { };
-
-      # Materialize platform network-policy intents here so they can be attached
-      # to `markerResource.extraDeps` when the marker is sealed, before
-      # `instanceProcessors` run.
-      intentProvider =
-        if rawPlatformIntents == { } || !networkConfig.enable || !(clusterCtx ? findRoleProvider) then
-          null
-        else
-          clusterCtx.findRoleProvider "network-policy-enforcer";
-
-      intentProviderOut =
-        if
-          intentProvider == null
-          || (intentProvider.ns == namespaceName && intentProvider.inst == instanceName)
-        then
-          null
-        else
-          intentProvider.out;
-
-      materializedIntentPolicies =
-        if intentProviderOut == null then
-          [ ]
-        else
-          let
-            enforcerApi = intentProviderOut.netpol;
-          in
-          lib.mapAttrsToList (
-            intentName: intent:
-            enforcerApi.materializePlatformIntent {
-              intent = intent // {
-                name = intentName;
-              };
-              # Mark materialized platform intent policies as Kix-managed
-              # because they are sealed outside a package scope. They select
-              # pods outside Kix, so they also say that the netpol plugin
-              # derived them, which check 12 reads.
-              mkResource =
-                args:
-                mkResource (
-                  args
-                  // {
-                    labels = (args.labels or { }) // {
-                      "app.kubernetes.io/managed-by" = "kix";
-                    };
-                    annotations = (args.annotations or { }) // {
-                      ${kixKeys.derivedBy} = "netpol";
-                    };
-                  }
-                );
-              inherit namespaceResource;
-              inherit (k8s) clusterScoped;
-            }
-          ) rawPlatformIntents;
-
       # Resolve an `extraDeps` entry to a resource. `checkExtraDeps` already
       # validated the entry shape, so a `ref` pointer resolves to the target
       # instance's `root` PackageInstance marker without activating optional
@@ -694,8 +647,7 @@ rec {
         else
           entry;
 
-      instanceExtraDeps =
-        map resolveExtraDep (instCfg.extraDeps or [ ]) ++ outRefTargets ++ materializedIntentPolicies;
+      instanceExtraDeps = map resolveExtraDep (instCfg.extraDeps or [ ]) ++ outRefTargets;
 
       markerResource = mkResource {
         apiVersion = kixAnnotations.apiVersion;
@@ -737,8 +689,12 @@ rec {
       _type = "k8s-instance";
       _isImport = true;
       _packageInstance = markerResource;
-      _hookResources = materializedIntentPolicies ++ map (h: h.handle) crdHandleList;
+      _hookResources = map (h: h.handle) crdHandleList;
       root = markerResource;
+      # An import has no parts. Its marker is the resource a dependent
+      # orders after.
+      _deployRoot = markerResource;
+      raw = { };
       inherit out;
       _meta = {
         inherit instanceName namespaceName;

@@ -72,10 +72,11 @@
 #
 # Extension images: each entry of `extensions` is an image the operator
 # mounts read-only into the instance pods, such as CloudNativePG's
-# `ghcr.io/cloudnative-pg/pgvector`. Its `version` is the one place the
-# extension's version is stated: a cnpg-database on this cluster creates the
-# extension at that version, and a consumer's range is checked against it
-# when Kix builds. A new image with a new `version` makes the operator
+# `ghcr.io/cloudnative-pg/pgvector`. Its `provides` names the extensions
+# the image holds and is the one place their versions are stated. A
+# cnpg-database on this cluster creates an extension at that version, and a
+# consumer's range is checked against it when Kix builds. A new image with a
+# new version in `provides` makes the operator
 # restart the instance pods and then run `ALTER EXTENSION ... UPDATE TO` in
 # each database. The Cluster can read as ready before that restart, so the
 # first deploy can fail on the Database and the next one finishes. Image
@@ -101,8 +102,8 @@
 #   out.selector                  Instance pod labels.
 #   out.tls                       true (PostgreSQL always serves TLS).
 #   out.extraImages               The operand image and the extension images.
-#   out.extensions                `{ name; version; }` for each entry of
-#                                 `extensions`, which cnpg-database reads.
+#   out.extensions                `{ name; version; }` for each extension that
+#                                 `provides` lists, which cnpg-database reads.
 
 {
   scope,
@@ -155,33 +156,6 @@ let
     "secretAccessKey"
   ];
 
-  matchUrl = builtins.match "(https?)://(\\[[^]]*]|[^]/:?#[]*)(:([0-9]+))?([/?#].*)?";
-
-  urlHostInCluster =
-    clusterDomain: url:
-    let
-      m = matchUrl url;
-      host = lib.toLower (lib.removeSuffix "." (builtins.elemAt m 1));
-    in
-    m != null && (lib.hasSuffix ".svc" host || lib.hasSuffix ".svc.${lib.toLower clusterDomain}" host);
-
-  urlPort =
-    url:
-    let
-      m = matchUrl url;
-    in
-    if m == null then
-      scope.fail {
-        option = "backup.extraSpec.configuration.endpointURL";
-        message = "backup.extraSpec.configuration.endpointURL \"${url}\" is not an http or https URL, so the package cannot tell which port the store listens on.";
-        fix = "Write it as https://<host>[:<port>].";
-      }
-    else if builtins.elemAt m 3 != null then
-      lib.toInt (builtins.elemAt m 3)
-    else if builtins.elemAt m 0 == "https" then
-      443
-    else
-      80;
 in
 {
   meta = {
@@ -225,32 +199,81 @@ in
     let
       k8s = clusterConfig.k8sVersion or null;
       pg = kix.image.version config.image;
-      extensionNames = map (e: e.name) config.extensions;
-      repeated = lib.unique (
-        builtins.filter (n: lib.count (m: m == n) extensionNames > 1) extensionNames
-      );
+      repeatedIn = names: lib.unique (builtins.filter (n: lib.count (m: m == n) names > 1) names);
+      repeated = repeatedIn (map (e: e.name) config.extensions);
+      repeatedProvided = repeatedIn (lib.concatMap (e: builtins.attrNames e.provides) config.extensions);
+      withVersion = builtins.filter (e: e.version != null) config.extensions;
+      longNames = builtins.filter (e: builtins.stringLength e.name > 59) config.extensions;
+      pathFields = [
+        "extension_control_path"
+        "dynamic_library_path"
+        "ld_library_path"
+        "bin_path"
+      ];
+      # CloudNativePG joins each path to the image's mount folder, so a path
+      # that climbs out with ".." would reach files outside the image.
+      badPaths = lib.concatMap (
+        e:
+        lib.concatMap (
+          field:
+          map (p: "${e.name}.${field} \"${p}\"") (
+            builtins.filter (p: p == "" || builtins.elem ".." (lib.splitString "/" p)) (
+              if e.${field} == null then [ ] else e.${field}
+            )
+          )
+        ) pathFields
+      ) config.extensions;
     in
-    lib.optionals (config.extensions != [ ]) [
-      {
-        assertion = pg == null || kix.versionAtLeast pg "18" != false;
-        id = "K2805";
-        option = "extensions";
-        message = "extensions on this Cluster requires PostgreSQL 18 or newer, but image.tag selects PostgreSQL ${toString pg}. Kix stopped the build.";
-        fix = "Update image.tag and image.digest to PostgreSQL 18 or newer, or remove extensions and use a PostgreSQL image that includes those extensions.";
-      }
-      {
-        assertion = k8s == null || kix.versionAtLeast k8s "1.33" != false;
-        id = "K2805";
-        option = "extensions";
-        message = "extensions on this Cluster requires Kubernetes 1.33 or newer for image volumes, but k8sVersion is ${toString k8s}. Kix stopped the build.";
-        fix = "Upgrade the cluster to Kubernetes 1.35 or newer (or to 1.33 or 1.34 with the ImageVolume feature gate enabled on the API server and kubelets) and update k8sVersion. Otherwise, remove extensions and use a PostgreSQL image that includes those extensions.";
-      }
-      {
-        assertion = repeated == [ ];
-        option = "extensions";
-        message = "extensions lists ${lib.concatStringsSep ", " repeated} more than once on this Cluster. Kix stopped the build. Keep only one entry per extension name in extensions.";
-      }
-    ]
+    map (e: {
+      assertion = false;
+      id = "K6279";
+      option = "extensions";
+      message = "extensions entry ${e.name} sets version, which was removed. Kix stopped the build.";
+      fix = "Replace version = \"${toString e.version}\" with provides = { ${e.name} = \"${toString e.version}\"; }, using the name you pass to CREATE EXTENSION as the key.";
+    }) withVersion
+    ++ lib.optionals (withVersion == [ ]) (
+      lib.optionals (config.extensions != [ ]) [
+        {
+          assertion = pg == null || kix.versionAtLeast pg "18" != false;
+          id = "K2805";
+          option = "extensions";
+          message = "extensions on this Cluster requires PostgreSQL 18 or newer, but image.tag selects PostgreSQL ${toString pg}. Kix stopped the build.";
+          fix = "Update image.tag and image.digest to PostgreSQL 18 or newer, or remove extensions and use a PostgreSQL image that includes those extensions.";
+        }
+        {
+          assertion = k8s == null || kix.versionAtLeast k8s "1.33" != false;
+          id = "K2805";
+          option = "extensions";
+          message = "extensions on this Cluster requires Kubernetes 1.33 or newer for image volumes, but k8sVersion is ${toString k8s}. Kix stopped the build.";
+          fix = "Upgrade the cluster to Kubernetes 1.35 or newer (or to 1.33 or 1.34 with the ImageVolume feature gate enabled on the API server and kubelets) and update k8sVersion. Otherwise, remove extensions and use a PostgreSQL image that includes those extensions.";
+        }
+        {
+          assertion = repeated == [ ];
+          option = "extensions";
+          message = "extensions uses name ${lib.concatStringsSep ", " repeated} on more than one entry in this Cluster. Kix stopped the build. Give each entry in extensions a unique name, or remove the duplicate entry.";
+        }
+        {
+          assertion = repeatedProvided == [ ];
+          option = "extensions";
+          message = "More than one entry in extensions lists ${lib.concatStringsSep ", " repeatedProvided} in provides. Kix stopped the build.";
+          fix = "Remove the duplicate image from extensions, or keep ${lib.concatStringsSep ", " repeatedProvided} in provides on only the image that provides it.";
+        }
+        {
+          assertion = longNames == [ ];
+          option = "extensions";
+          message = "CloudNativePG allows at most 59 characters for each name in extensions, exceeded by: ${
+            lib.concatMapStringsSep ", " (e: e.name) longNames
+          }. Kix stopped the build.";
+          fix = "Shorten name to 59 characters or fewer. It names only the image volume (/extensions/<name>), while provides names the PostgreSQL extensions.";
+        }
+        {
+          assertion = badPaths == [ ];
+          option = "extensions";
+          message = "Invalid directory path in extensions (paths cannot be empty or contain \"..\"): ${lib.concatStringsSep ", " badPaths}. Kix stopped the build.";
+          fix = "Use a non-empty path inside the image without \"..\" (such as \"lib\"), or remove the empty entry.";
+        }
+      ]
+    )
     ++ [
       {
         assertion =
@@ -513,6 +536,13 @@ in
         objectStoreBase = {
           configuration = {
             inherit (bk) destinationPath;
+            # The plugin stores WAL segments and base backups uncompressed by
+            # default. A segment is 16 MiB even when archive_timeout closes it
+            # nearly empty, and lz4 shrinks that to a few kilobytes at little
+            # CPU cost. A restore reads compressed and uncompressed files
+            # alike, so an existing archive keeps working.
+            wal.compression = "lz4";
+            data.compression = "lz4";
             # With an identity, the plugin's sidecar finds credentials
             # through the AWS SDK's default chain, which reads what the
             # cluster's webhook or the EKS Pod Identity agent gives the pod.
@@ -553,15 +583,27 @@ in
           else if objectStoreSpec.configuration ? endpointURL then
             let
               url = objectStoreSpec.configuration.endpointURL;
+              parsed = kix.endpoints.parseUrl url;
             in
-            if urlHostInCluster clusterConfig.clusterDomain url then
+            if parsed == null then
               scope.fail {
                 option = "backup.extraSpec.configuration.endpointURL";
-                message = "backup.extraSpec.configuration.endpointURL \"${url}\" names a Service in the cluster, and the instance pods get network policy only to stores outside it.";
-                fix = "Wire the store with deps.endpointService = ref.<namespace>.<instance> and remove endpointURL; set backup.endpointScheme = \"https\" if it serves TLS.";
+                message = "backup.extraSpec.configuration.endpointURL \"${url}\" is not an http or https URL, so the package cannot tell which port the store listens on.";
+                fix = "Write it as https://<host>[:<port>].";
               }
+            else if kix.endpoints.isClusterHost clusterConfig.clusterDomain parsed.host then
+              # Without egress enforcement the pods reach the store anyway.
+              if !kix.endpoints.egressEnforced scope then
+                null
+              else
+                scope.fail {
+                  id = "K0607";
+                  option = "backup.extraSpec.configuration.endpointURL";
+                  message = "backup.extraSpec.configuration.endpointURL is \"${url}\", a host inside the cluster. This cluster blocks outgoing traffic that no network policy allows, and the backup policy only opens stores outside the cluster.";
+                  fix = "Remove backup.extraSpec.configuration.endpointURL and connect the store with deps.endpointService = ref.<namespace>.<instance>. Set backup.endpointScheme = \"https\" if the store uses TLS.";
+                }
             else
-              urlPort url
+              parsed.port
           else
             443;
 
@@ -690,13 +732,25 @@ in
           imagePullPolicy = config.image.pullPolicy;
         }
         // lib.optionalAttrs (config.extensions != [ ]) {
-          postgresql.extensions = map (e: {
-            inherit (e) name;
-            image = {
-              reference = kix.image.ref e.image;
+          postgresql.extensions = map (
+            e:
+            {
+              inherit (e) name;
+              image = {
+                reference = kix.image.ref e.image;
+              }
+              // lib.optionalAttrs (e.image.pullPolicy != null) { inherit (e.image) pullPolicy; };
             }
-            // lib.optionalAttrs (e.image.pullPolicy != null) { inherit (e.image) pullPolicy; };
-          }) config.extensions;
+            // lib.filterAttrs (_: v: v != null) {
+              inherit (e)
+                extension_control_path
+                dynamic_library_path
+                ld_library_path
+                bin_path
+                ;
+            }
+            // lib.optionalAttrs (e.env != [ ]) { inherit (e) env; }
+          ) config.extensions;
         }
         // lib.optionalAttrs (spread != [ ]) {
           topologySpreadConstraints = spread;
@@ -956,7 +1010,9 @@ in
             tls = true;
             extraImages = [ (kix.image.ref config.image) ] ++ map (e: kix.image.ref e.image) config.extensions;
             version = postgresVersion;
-            extensions = map (e: { inherit (e) name version; }) config.extensions;
+            extensions = lib.concatMap (
+              e: lib.mapAttrsToList (name: version: { inherit name version; }) e.provides
+            ) config.extensions;
           };
         };
       }

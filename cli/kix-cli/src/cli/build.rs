@@ -73,10 +73,6 @@ pub struct BundleArgs {
     #[allow(rustdoc::invalid_html_tags)]
     #[arg(long, value_name = "FILE")]
     pub out: Option<std::path::PathBuf>,
-
-    /// The output path as a positional argument, which `main` refuses.
-    #[arg(hide = true)]
-    pub removed_file: Option<std::path::PathBuf>,
 }
 
 #[derive(clap::Args)]

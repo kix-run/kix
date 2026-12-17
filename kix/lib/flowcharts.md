@@ -124,9 +124,11 @@ JSON right before `toFile`:
 ```
    args ─▶ resolve namespace ─▶ build rawManifest (spec/data/labels + `extra`)
              │                          │
-             │                          ├─ scan its context for /nix/store paths   ┐
-             │                          │      → implicit dep hashes                │ door (a)
-             │                          ├─ requires/extraDeps → "requires:HASH"     ┘ door (b)
+             │                          ├─ scan its context for /nix/store paths   ─ door (a)
+             │                          │      → implicit dep hashes
+             │                          ├─ requires → "requires:HASH"              ┐
+             │                          │    (a CR's controllers → "controller:HASH")│ door (b)
+             │                          │  extraDeps → "extra:HASH"                ┘
              │                          │
              │                          ▼
              │                stamp kix.run/depends-on = join(all hashes)
@@ -148,10 +150,13 @@ only for sibling fields Kix doesn't manage.
 ## 4. Why workload dependencies get *spliced* (pre-seal assembly)
 
 A plain resource is sealed once and done. A **workload** (Deployment, StatefulSet,
-Job, or DaemonSet) is special: cross-cutting layers (DNS ordering, network policies)
-need to add dependencies to it. But per §1 you can't add a dep after the seal. So
-every workload goes through one assembly line (`sealWorkload`) that layers
-everything on, *then* seals exactly once.
+DaemonSet, Job, or CronJob) is special: cross-cutting layers (DNS ordering, network
+policies) need to add dependencies to it. But per §1 you can't add a dep after the
+seal. So every workload goes through one assembly line that layers everything on,
+*then* seals exactly once. A typed builder shapes the pod template
+(`shapeWorkload`), a chart workload arrives as the chart rendered it
+(`mkHelmWorkload`), and both run the same pod checks in `checkAndSealWorkload`
+before `sealWorkload`.
 
 ```
    workloadInput (the raw Deployment the package wrote)
@@ -161,7 +166,7 @@ everything on, *then* seals exactly once.
    │                                                                                     │
    │  1. edges   = who does this workload talk to?      (scan its context, §6)           │
    │  2. dnsDeps = if edges ≠ [] → depend on the DNS provider's root   [CORE, always]    │
-   │  3. interceptors (plugins, e.g. netpol) run → each returns extra `requires`         │
+   │  3. interceptors (plugins, e.g. netpol) run → extra `requires`, `podSpec`, `marks`  │
    │                                                                                     │
    │        requires  =  author's own  ++  interceptors'  ++  dnsDeps                     │
    │                     └──────────── spliced in THIS fixed order ───────────┘           │
@@ -172,7 +177,7 @@ everything on, *then* seals exactly once.
                                             │
      Plugins may also want to EMIT sibling resources (the netpol CRs themselves),
      which are NOT dependencies of the workload. Those ride a sideband:
-        workload._injectedResources = [...]
+        workload._build.injectedResources = [...]
      drained later (§8), because they must not re-enter the fixpoint that is
      still busy building this very workload. The plugin seals them with
      ctx.emit, which writes kix.run/derived-by; check 12 reads that, not the
@@ -254,7 +259,7 @@ exist:
                                                         • LoadBalancer Svc present →
                                                           allow ingress from "world"
                                                         • terminate-declared CR
-                                                          (meta.factBehavior) → operand
+                                                          (its kind's factBehavior) → operand
                                                           egress + caller-ingress from
                                                           its absorbed endpoint facts
 
@@ -276,9 +281,12 @@ its own policies (a firewall can't depend on itself booting).
 
 ## 7. Plugins attach through phases: netpol owns nothing in the core
 
-netpol is a plugin. It never appears in `eval/` or `scope/`; it registers one
-hook in each of the three phases above and reads a shared `ctx`. Any future
-cross-cutting layer plugs in the same way.
+netpol is a plugin. No file in `eval/` or `scope/` imports it; it registers one
+hook in each of the three phases above and reads a shared `ctx`. The pipeline
+reaches it only through those hooks and the core options
+`networkPolicyEnforcer.outFor` and `networkPolicyEnforcer.policyKindsFor`, which
+the plugin sets.
+Any future cross-cutting layer plugs in the same way.
 
 ```
         core pipeline                         netpol plugin (mkIf enable)
@@ -347,9 +355,10 @@ instance that satisfies it. Ambiguity is a link error, never a silent pick.
        else instances matching name/alias:
            managed beats imported             (a real deploy beats a mere reference)
            exactly one in my namespace?    → bind it
-           else exactly one anywhere?      → bind it
+           else exactly one elsewhere that serves
+             the whole cluster, or that a demand created?  → bind it
            more than one?                  → LINK ERROR (ambiguous: declare it)
-           none & arg optional?            → leave unbound
+           none & arg has a default?       → use the default
            none & required?                → LINK ERROR (undefined symbol)
 
    Roles are the same ladder for infrastructure symbols:
@@ -359,9 +368,10 @@ instance that satisfies it. Ambiguity is a link error, never a silent pick.
        an environment-owned "exclusive" role) = LINK ERROR.
 ```
 
-This is why §4's `dnsDeps` can find "the DNS root" with no wiring: `dns` is a
-role, the role name is an alias, the alias resolves to CoreDNS's instance, and
-its `root` resource is the thing every talking workload waits on.
+This is why §4's `dnsDeps` can find "the DNS root" with no wiring. The cluster
+looks up the provider of the `dns` role once, such as CoreDNS's instance, and
+its `root` resource is the thing every talking workload waits on. An instance
+named `dns` that does not claim the role is not the cluster's DNS.
 
 ---
 

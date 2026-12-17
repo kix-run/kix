@@ -11,17 +11,18 @@
 # `mergeConfig`, the DaemonSet from `podSpec` plus its own mounts, and the
 # metrics Service that `healthCheck` reads through `self.root.out.metricsUrl`.
 #
-# Upgrades: Vector keeps one file of state, the read position in each log
-# file (`kubernetes_logs/checkpoints.json` under the hostPath data
-# directory), and upstream says nothing about upgrading or going back
-# between releases. In a test, 0.63.0 took over the read positions 0.62.0
+# Upgrades: Vector keeps its read positions under the hostPath data
+# directory: `kubernetes_logs/checkpoints.json` for pod log files, and in
+# loki-logs a journal cursor and the audit log's position. Upstream says
+# nothing about upgrading or going back between releases. In a test of the
+# pod log positions, 0.64.0 took over the read positions 0.63.0
 # had written and shipped every line once, with none lost or repeated, and
-# 0.62.0 did the same with the positions 0.63.0 wrote. To go back, deploy
+# 0.63.0 did the same with the positions 0.64.0 wrote. To go back, deploy
 # the previous package version.
 
 { lib, kix }:
 let
-  version = "0.63.0";
+  version = "0.64.0";
   metricsPort = 9598;
   # Vector 0.59 moved `kubernetes_logs` to the Kubernetes 1.32 API bindings
   # and dropped 1.31, and names no upper bound. Move it with `version`.
@@ -39,6 +40,19 @@ let
   configFile = "vector.yaml";
   configPath = "${configDir}/${configFile}";
   dataDir = "/var/lib/vector";
+
+  # The config every agent needs: read positions under the hostPath
+  # `podSpec` mounts, and Vector's own metrics on `metricsPort` for the
+  # probes, the metrics Service, and the health check.
+  agentConfig = {
+    data_dir = dataDir;
+    sources.internal_metrics.type = "internal_metrics";
+    sinks.metrics = {
+      type = "prometheus_exporter";
+      inputs = [ "internal_metrics" ];
+      address = "0.0.0.0:${toString metricsPort}";
+    };
+  };
 
   # Vector's config sources (`vector --help`). The package's merged
   # `settings` is the only one, so locked paths cannot be overridden from a
@@ -67,13 +81,14 @@ in
     k8s
     configDir
     configFile
+    agentConfig
     ;
 
   options = {
     image = kix.options.image {
       repository = "docker.io/timberio/vector";
       tag = "${version}-distroless-libc";
-      digest = "sha256:5f46b23416108245581f8b87550ca1c1b23be78fb7dac9c4f51207ad03afc904";
+      digest = "sha256:f75f686abdee401e65ea3c09f8d7cb404ee26b06716ff205b83c2835ceba1ad3";
     };
 
     resources = kix.options.resources {
@@ -113,20 +128,10 @@ in
     };
   };
 
-  # The config every backend shares: read positions under the hostPath
-  # `podSpec` mounts, every pod's log files, and Vector's own metrics on
-  # `metricsPort` for the probes, the metrics Service, and the health check.
-  baseConfig = {
-    data_dir = dataDir;
-    sources = {
-      kubernetes_logs.type = "kubernetes_logs";
-      internal_metrics.type = "internal_metrics";
-    };
-    sinks.metrics = {
-      type = "prometheus_exporter";
-      inputs = [ "internal_metrics" ];
-      address = "0.0.0.0:${toString metricsPort}";
-    };
+  # `agentConfig` plus every pod's log files: the config every backend
+  # shares.
+  baseConfig = lib.recursiveUpdate agentConfig {
+    sources.kubernetes_logs.type = "kubernetes_logs";
   };
 
   # `base` (the package's config, built on `baseConfig`) with the instance's
@@ -136,19 +141,19 @@ in
   # egress. The `metrics` sink's `type`, `inputs`, and `address` and the
   # `internal_metrics` source's `type` are locked because the probes, the
   # metrics Service, and the health check read them; their other keys stay
-  # open. `locked` adds the package's own paths. A null in `settings`
-  # removes an unlocked key.
+  # open. `locked` adds the package's own paths, and `option` names the
+  # option `user` comes from. A null in `user` removes an unlocked key.
   mergeConfig =
     {
       scope,
       sink,
       locked ? [ ],
+      option ? "settings",
     }:
     base: user:
     lib.filterAttrsRecursive (_: v: v != null) (
       kix.mergeGuarded {
-        inherit scope;
-        option = "settings";
+        inherit scope option;
         locked = [
           [ "data_dir" ]
           [
@@ -187,32 +192,33 @@ in
     );
 
   # The DaemonSet's pod spec. The caller adds its config mount (and any
-  # other) with `kix.withMounts` on the DaemonSet body. `self.serviceAccount`
-  # must be the package's ServiceAccount part.
+  # other) with `kix.withMounts` on the DaemonSet body. `serviceAccount`
+  # defaults to the package's `self.serviceAccount` part, and `image` to
+  # `config.image`. `podLogs = false` leaves out the node's /var/log, for an
+  # agent that reads no pod logs.
   podSpec =
     {
       scope,
       name,
       config,
       self,
+      serviceAccount ? self.serviceAccount,
+      image ? config.image,
+      podLogs ? true,
     }:
     {
-      serviceAccount = self.serviceAccount;
-      # Every node's logs, the control plane's included.
-      tolerations = [
-        {
-          operator = "Exists";
-          effect = "NoSchedule";
-        }
-      ];
+      inherit serviceAccount;
+      # Every node's logs, the control plane's and those of nodes tainted
+      # NoExecute (CriticalAddonsOnly, dedicated system nodes) included.
+      tolerations = [ { operator = "Exists"; } ];
       securityContext.seccompProfile.type = "RuntimeDefault";
       # Long enough to flush the batch in hand.
       terminationGracePeriodSeconds = 30;
       containers = [
         {
           name = "vector";
-          image = kix.image.ref config.image;
-          imagePullPolicy = config.image.pullPolicy;
+          image = kix.image.ref image;
+          imagePullPolicy = image.pullPolicy;
           # Vector parses flags with clap (src/cli.rs upstream).
           args = kix.mergeArgs {
             inherit scope;
@@ -237,7 +243,7 @@ in
               owned = [
                 {
                   vars.VECTOR_SELF_NODE_NAME.valueFrom.fieldRef.fieldPath = "spec.nodeName";
-                  from = "the pod's node, which the kubernetes_logs source reads";
+                  from = "the pod's node (spec.nodeName), so Vector tags each log entry with its node";
                   fix = "Remove it.";
                 }
                 {
@@ -265,44 +271,47 @@ in
           };
           inherit (config) resources;
           # The kubelet writes pod logs as root, mode 0640, so reading them
-          # takes uid 0. Nothing else is granted: no capabilities, a
-          # read-only root, and the log directory itself mounted read-only.
+          # takes uid 0. The journal and the API server's audit log are
+          # root's files too. Nothing else is granted: no capabilities, a
+          # read-only root, and every host directory read mounted read-only.
           securityContext = {
             runAsUser = 0;
             allowPrivilegeEscalation = false;
             readOnlyRootFilesystem = true;
             capabilities.drop = [ "ALL" ];
           };
-          volumeMounts = [
-            {
+          volumeMounts =
+            lib.optional podLogs {
               name = "var-log";
               mountPath = "/var/log";
               readOnly = true;
             }
-            {
-              name = "data";
-              mountPath = dataDir;
-            }
-          ];
+            ++ [
+              {
+                name = "data";
+                mountPath = dataDir;
+              }
+            ];
         }
       ];
-      volumes = [
-        {
+      volumes =
+        lib.optional podLogs {
           name = "var-log";
           hostPath.path = "/var/log";
         }
-        # Read positions. On the node so a restarted agent resumes where it
-        # stopped and neither drops nor re-sends what it had already read.
-        # Named `<namespace>.<instance>` like the ClusterRole below, so it is
-        # unique to the instance.
-        {
-          name = "data";
-          hostPath = {
-            path = "${dataDir}/${scope.namespaceName}.${name}";
-            type = "DirectoryOrCreate";
-          };
-        }
-      ];
+        ++ [
+          # Read positions. On the node so a restarted agent resumes where it
+          # stopped and neither drops nor re-sends what it had already read.
+          # Named `<namespace>.<name>` like the ClusterRole below, so it is
+          # unique to the DaemonSet.
+          {
+            name = "data";
+            hostPath = {
+              path = "${dataDir}/${scope.namespaceName}.${name}";
+              type = "DirectoryOrCreate";
+            };
+          }
+        ];
     };
 
   # What the kubernetes_logs source watches to put a namespace, labels, and
@@ -341,16 +350,36 @@ in
     };
 
   # Post-deploy probe over the agents behind `self.root.out.metricsUrl`
-  # (health-check.py). `sink` is the component id it watches.
+  # (health-check.py). `sink` is the component id it watches. `quietAgents`
+  # returns more agent sets to check, as `{ sink; service; workload; }`:
+  # the agents' headless metrics Service and their DaemonSet. Their sink
+  # must not report errors, but need not send anything, because their
+  # source may be quiet. kix.healthCheck runs one Job per instance, so every
+  # agent set is checked from it. The Job runs again when the package's
+  # `self.daemonSet` or one of those DaemonSets changes.
   healthCheck =
-    { sink }:
+    {
+      sink,
+      quietAgents ? (_: [ ]),
+    }:
     kix.healthCheck {
       env =
-        { self, ... }:
+        args@{ self, ... }:
+        let
+          quiet = quietAgents args;
+        in
         {
           VECTOR_METRICS_URL = self.root.out.metricsUrl;
           VECTOR_SINK = sink;
+        }
+        // lib.optionalAttrs (quiet != [ ]) {
+          VECTOR_QUIET_AGENTS = lib.concatMapStringsSep " " (
+            a: "${a.sink}@${a.service.out.url { }}/metrics"
+          ) quiet;
         };
+      # The root is the metrics Service, whose content does not change with
+      # the agents, so the DaemonSets make the Job run again after a change.
+      requires = args@{ self, ... }: [ self.daemonSet ] ++ map (a: a.workload) (quietAgents args);
       script = builtins.readFile ./health-check.py;
     };
 }

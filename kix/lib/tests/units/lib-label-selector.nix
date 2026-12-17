@@ -111,8 +111,8 @@ in
     )
     || throw "problems: ${builtins.toJSON found}, describe: ${describe bad}";
 
-  # A finding's change record id reaches both the warning text and the
-  # failed assertion.
+  # An error finding becomes an error record that keeps its rule, object,
+  # and change record id. A warning finding fails nothing.
   lib-label-selector-scorecard-finding-keeps-id =
     let
       finding = severity: {
@@ -120,20 +120,29 @@ in
         inherit severity;
         namespace = "app";
         instance = null;
-        resource = "ServiceMonitor/cache";
+        kind = "ServiceMonitor";
+        resource = "cache";
         message = "m";
         id = "K1895";
       };
-      out = scorecard.scorecardToWarnings [
+      out = scorecard.errorAssertions [
         (finding "warning")
         (finding "error")
       ];
     in
-    (
-      out.warnings
-      == [ "[K1895] [scorecard:architecture.monitorSelectorMatchesService] app/ServiceMonitor/cache: m" ]
-      && (builtins.head out.assertions).id == "K1895"
-    )
+    out == [
+      {
+        assertion = false;
+        rule = "architecture.monitorSelectorMatchesService";
+        message = "m";
+        object = {
+          kind = "ServiceMonitor";
+          name = "cache";
+          namespace = "app";
+        };
+        id = "K1895";
+      }
+    ]
     || throw "scorecard id: ${builtins.toJSON out}";
 
   lib-label-selector-is-empty = check "isEmpty" [

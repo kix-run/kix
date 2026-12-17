@@ -124,7 +124,6 @@ in
     {
       scope,
       clusterConfig,
-      who ? null,
       optionPath,
       classes,
       parts,
@@ -132,7 +131,7 @@ in
       requires ? [ ],
     }:
     let
-      fail = failOf "storage.mkClasses" { inherit scope who; };
+      fail = failOf "storage.mkClasses" scope;
       names = builtins.attrNames classes;
       namesText = builtins.concatStringsSep ", " names;
       annotated = builtins.filter (n: isAnnotatedDefault classes.${n}) names;

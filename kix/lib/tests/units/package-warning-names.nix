@@ -17,8 +17,10 @@ let
   evalCaught = helpers.loadCaught ../../eval {
     inherit lib k8s;
     self = ../../../..;
+    kixlib = helpers.loadCaught ../../vocab { inherit lib; };
   };
   errors = import ../../core/error.nix { inherit lib; };
+  registry = import ../../rules/registry.nix { inherit lib; };
   sourceLines = import ../source-lines.nix { inherit lib; };
   caughtNames = helpers.caughtSentences ../../core/package-warnings.nix { inherit lib; };
   metaLib = import ../../meta.nix { inherit lib; };
@@ -231,7 +233,8 @@ in
 
   # A declaration in the wrong form fails the build: no `meta.name`, a
   # name or a short name in the wrong form, no description, an unknown
-  # level, and an unknown key.
+  # level, and an unknown key. `meta.warnings` in a form other than an
+  # attribute set and a missing `meta.name` fail together.
   package-warning-names-bad-declaration-refused =
     let
       bad = meta: needles: refuses needles (modulesOf (package { inherit meta; }) { });
@@ -243,6 +246,12 @@ in
     bad { inherit (declares) warnings; } [
       "but meta.name is not set"
       "Set meta.name to the package's name"
+    ]
+    && bad { warnings = [ "The data volume is small" ]; } [
+      "meta.warnings must be an attribute set, got `list`."
+    ]
+    && bad { warnings = [ "The data volume is small" ]; } [
+      "meta.warnings is set, but meta.name is not set."
     ]
     && bad (declares // { name = "experimental/shop"; }) [
       "meta.name is \"experimental/shop\", which is not a valid package name. Kix stopped the build."
@@ -327,6 +336,43 @@ in
       && !(builtins.elem full (errorsOf (modulesOf loud { })))
     )
     || throw "levels: ${builtins.toJSON (rulesOf default)} ${builtins.toJSON (reported default)} ${builtins.toJSON (rulesOf raisedInfo)}";
+
+  # `scorecard.enable = false` stops the policy rules and the report. The
+  # levels the cluster sets and the levels a package declares still apply
+  # to warnings.
+  package-warning-names-levels-with-scorecard-off =
+    let
+      off = {
+        enable = false;
+      };
+      errorsOf = modules: map (a: a.rule or null) (failedOf modules);
+      loud = package {
+        meta = declares // {
+          warnings.diskTooSmall = {
+            description = "d";
+            level = "error";
+          };
+        };
+        extra.warnings = _: [ small ];
+      };
+      # The package sets no `meta.description`, so `governance.hasDescription`
+      # reports it when the rules run.
+      described =
+        levels: modulesOf (package { }) (levels // { levels."governance.hasDescription" = "error"; });
+    in
+    (
+      builtins.elem "library.packageWarning" (
+        errorsOf (modulesOf (returns [ "unnamed" ]) (off // { levels."library.packageWarning" = "error"; }))
+      )
+      && builtins.elem full (errorsOf (modulesOf loud (off // { maxDefaultLevel = "error"; })))
+      && builtins.elem full (
+        errorsOf (modulesOf (returns [ small ]) (off // { levels.${full} = "error"; }))
+      )
+      && failedOf (described off) == [ ]
+      && (mkCluster (described off)).scorecardReport == null
+      && failedOf (described { }) != [ ]
+    )
+    || throw "levels with the scorecard off: ${builtins.toJSON (map textOf (failedOf (described off)))}";
 
   # An entry of `scorecard.exceptions` takes a declared name or a pattern
   # over a package's names.
@@ -508,6 +554,7 @@ in
     let
       fails = v: !(builtins.tryEval (builtins.deepSeq v v)).success;
       inError = errors.text {
+        ruleProblem = registry.ruleProblem { };
         errors = [
           {
             rule = full;
@@ -519,7 +566,7 @@ in
         ((helpers.loadCaughtFull ../../meta.nix { inherit lib; }).collectClusterDiagnostics {
           clusterName = "test";
           allInstancesList = [ ];
-          declaredWarnings.${full} = { };
+          ruleNames.${full} = { };
           extraAssertions = [
             (
               small
@@ -559,6 +606,32 @@ in
     )
     || throw "package names elsewhere: ${inError} / ${raised}";
 
+  # A package's warning with a declared name and a field in the wrong form
+  # stops evaluation with an error that keeps the name and refuses only the
+  # wrong field.
+  package-warning-names-declared-name-kept-in-refusal =
+    let
+      thrown =
+        ((helpers.caught ../../core/error.nix { inherit lib; }).warningFor
+          {
+            instance = "a/shop";
+            packageWarnings.${full} = { };
+            ruleProblem = registry.ruleProblem { ${full} = { }; };
+          }
+          {
+            rule = full;
+            option = "config.size";
+            message = "m";
+          }
+        ).thrown;
+    in
+    (
+      lib.hasPrefix "${full}: a/shop: m\n" thrown
+      && lib.hasInfix "`option` \"config.size\" starts with `config.`" thrown
+      && !(lib.hasInfix "is not a known finding name" thrown)
+    )
+    || throw "declared name in a refusal: ${thrown}";
+
   # Every short name a package of Kix's own set declares is the `rule` of
   # a warning in the package's source.
   package-warning-names-in-repo-names-are-used =
@@ -580,7 +653,7 @@ in
                   );
                 in
                 map (short: "${level}/${folder}: ${short}") (
-                  builtins.filter (short: !(lib.hasInfix "rule = \"${short}\";" source)) (
+                  builtins.filter (short: !(sourceLines.contains "rule = \"${short}\";" source)) (
                     builtins.attrNames (meta.warnings or { })
                   )
                 )

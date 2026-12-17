@@ -26,9 +26,14 @@
 
 { kix, packages }:
 
+let
+  approvals = import ./approvals.nix;
+in
+
 kix.buildCluster {
   name = "k3s-cilium";
   modules = [
+    (approvals.cilium { cgroupRoot = "/sys/fs/cgroup"; })
     kix.flavors.k3s
 
     {

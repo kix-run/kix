@@ -4,6 +4,7 @@
 
 let
   inherit (import ../core/error.nix { inherit lib; }) fail;
+
   resourceNamespace =
     resource:
     let
@@ -109,9 +110,10 @@ let
   # container name, or a list of names; both `containers` and
   # `initContainers` are searched. The pod template is
   # `spec.jobTemplate.spec.template.spec` when the workload has a
-  # `jobTemplate` (a CronJob), else `spec.template.spec`.
+  # `jobTemplate` (a CronJob), else `spec.template.spec`. Errors go
+  # through `fail`.
   _injectMounts =
-    target: mounts: attrs:
+    fail: target: mounts: attrs:
     let
       fn = if target == null then "kix.withMounts" else "kix.withMountsOn";
       workload =
@@ -367,7 +369,14 @@ in
       };
   };
 
-  inherit _injectMounts;
-  withMounts = _injectMounts null;
-  withMountsOn = containerName: _injectMounts containerName;
+  # Return `withMounts` and `withMountsOn` with errors raised through
+  # `fail`. Each instance's `kix` gets them with the instance's own `fail`,
+  # so a mount error names the instance.
+  mountsWith = fail: {
+    withMounts = _injectMounts fail null;
+    withMountsOn = containerName: _injectMounts fail containerName;
+  };
+
+  withMounts = _injectMounts fail null;
+  withMountsOn = containerName: _injectMounts fail containerName;
 }

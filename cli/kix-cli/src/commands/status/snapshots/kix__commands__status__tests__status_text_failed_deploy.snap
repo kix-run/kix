@@ -13,6 +13,6 @@ Only in the failed deploy shop-9a8b7c6d5e4f
   Service ingress/pending  not ready (no load balancer address in status.loadBalancer.ingress yet)
 
 1 resource: 1 ok. Last deploy failed.
-Next: fix what caused the last deploy to fail and run `kix deploy shop` again.
+Next: fix what caused the failure and run `kix deploy shop`, or run `kix rollback shop` to restore an earlier deploy.
 
 This account may not list secrets, so Kix did not check objects of those kinds.

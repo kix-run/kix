@@ -1,0 +1,3 @@
+# 2026-12-15 · `.claude/skills/package-review/SKILL.md` · Check M11a requires a pinned version in `needs` reasons, while `kix-migration` says to omit versions.
+
+Check M11a in `.claude/skills/package-review/SKILL.md` flags a `needs` reason that omits "the upstream behavior and literal pinned version". `.claude/skills/kix-migration/SKILL.md` tells authors to omit version numbers from `needs` reasons because they go stale on upgrade, and existing packages omit them. Reviewers following M11a ask authors to put version numbers back. Update M11a to require the upstream behavior without a version number.

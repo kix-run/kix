@@ -14,9 +14,18 @@
 
 { kix, packages }:
 
+let
+  approvals = import ./approvals.nix;
+in
+
 kix.buildCluster {
   name = "smartctl-exporter";
   modules = [
+    (approvals.cilium { })
+    (approvals.smartctl-exporter {
+      namespace = "monitoring";
+      name = "smartctl-exporter";
+    })
     kix.flavors.kind
     (
       { ref, ... }:

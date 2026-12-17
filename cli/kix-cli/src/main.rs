@@ -163,9 +163,6 @@ fn run() -> miette::Result<Exit> {
         Ok(cli) => cli,
         Err(e) => return Ok(exit::clap_error(&e)),
     };
-    if let Some(removed) = removed::refused(&cli.command).or_else(removed::refused_variable) {
-        return Err(removed.refusal());
-    }
     if cli.global.override_input.is_empty() {
         cli.global.override_input = cli::override_input_env()?;
     }

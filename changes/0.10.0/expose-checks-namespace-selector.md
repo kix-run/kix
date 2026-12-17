@@ -2,6 +2,7 @@
 kind = "error"
 library = ["kix.expose"]
 id = "K6232"
+permanent = true
 +++
 If a Gateway listener restricts namespaces by the `kubernetes.io/metadata.name`
 label, make sure `allowedRoutes.namespaces.selector` includes the namespace of

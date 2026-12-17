@@ -546,13 +546,15 @@ in
 
   # Grafana's token and userinfo requests go to keycloak's Service, so the
   # netpol plugin admits Grafana at keycloak.
-  oidc-grafana-egress-to-keycloak = hasName "grafana-deployment-grafana-to-keycloak-ingress" (
-    manifests (mkCluster [
-      keycloakInstances
-      netpolOn
-      ({ ref, ... }: grafanaWith true { oidcProvider = ref.auth.keycloak; })
-    ])
-  );
+  oidc-grafana-egress-to-keycloak =
+    hasName "monitoring-grafana-deployment-grafana-to-keycloak-ingress"
+      (
+        manifests (mkCluster [
+          keycloakInstances
+          netpolOn
+          ({ ref, ... }: grafanaWith true { oidcProvider = ref.auth.keycloak; })
+        ])
+      );
 
   # keycloak answers no alias, so two instances bind no client by
   # themselves: Grafana without a client evaluates, and its oidc-client

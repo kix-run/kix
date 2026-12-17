@@ -31,7 +31,8 @@
 # `partsOverlays` (the DaemonSet tolerates every NoSchedule taint and runs
 # on every Linux node).
 #
-# Limits: `meta.unsafe` declares `host-network`. The textfile collector
+# Limits: the pods use the node's network and PID namespaces and mount host
+# folders, so a cluster approves them in `approve`. The textfile collector
 # reads /var/lib/node_exporter/textfile_collector on each host when
 # `textfileCollector.enabled` is on.
 #
@@ -61,14 +62,6 @@ in
     owner = "platform";
     defaultAliases = [ "nodeExporter" ];
     k8s.minVersion = "1.25";
-    # A node-level exporter: host network and host PID namespace are what it
-    # is for.
-    unsafe = [
-      "host-network"
-    ];
-    # Host network, host PID namespace, and hostPath mounts, which the
-    # baseline Pod Security level forbids.
-    podSecurity = "privileged";
   };
 
   options = {

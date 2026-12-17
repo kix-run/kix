@@ -79,7 +79,7 @@ pub fn run(args: &PlanArgs, save: Option<&Path>, ctx: &mut CommandContext) -> Re
             if !output::quiet() {
                 print_migrations(&doc, p.checked.flags().accept_migrations);
                 // A plan exists to be read, so it always shows each change.
-                print_text(&p, &doc, true);
+                print_text(&p, &doc, true, "deploy");
             }
         }
     }
@@ -582,6 +582,18 @@ pub(crate) fn document(p: &mut Planned, report: Option<&DryRunReport>, manifests
     doc.left_alone = p.checked.left_alone();
     doc.only_needed = p.checked.needed().to_vec();
     doc.metadata_rewrites = p.checked.metadata_rewrites();
+    // A deploy that writes nothing leaves the deploy lock's writer alone, so
+    // it raises nothing. A plan made without connecting cannot tell.
+    let writes = p
+        .connected
+        .as_ref()
+        .is_none_or(|c| p.checked.writes(&c.last_runs));
+    if writes {
+        doc.raises_kix =
+            kix::cluster::stops::raises(&super::deploy::last_write(p), kix::version::running())
+                .as_ref()
+                .map(Into::into);
+    }
     doc.objects_digest = Some(kix::plan::objects::digest(p.checked.objects()));
     doc.objects = Some(p.checked.objects().clone());
     if !connected {
@@ -891,7 +903,9 @@ fn print_migrations(doc: &Plan, accepted: bool) {
 /// caller decides whether the plan shows.
 ///
 /// When `verbose` is `true`, lists each changed resource and field.
-pub(crate) fn print_text(p: &Planned, doc: &Plan, verbose: bool) {
+/// Print the text plan of `p`. `noun` names the run the plan is for, such
+/// as "deploy".
+pub(crate) fn print_text(p: &Planned, doc: &Plan, verbose: bool, noun: &str) {
     output::progress_text(&render::render_data_loss(doc));
     let fate = plan::orphans_fate(
         p.checked.flags(),
@@ -945,6 +959,7 @@ pub(crate) fn print_text(p: &Planned, doc: &Plan, verbose: bool) {
     // Shared orphans are listed with the prune section of `render::render_text`.
     plan::print_checked(&p.checked, &fate, verbose);
 
+    output::progress_text(&render::render_kix_raise(doc, noun));
     output::progress_text(&render::render_text(doc));
     if let Some(line) = record_only_line(work_of(p)) {
         output::progress_text(&format!("  {} {line}\n", output::dim("=")));

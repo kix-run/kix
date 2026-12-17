@@ -41,7 +41,7 @@
 #                            9127) while `metrics.enabled`.
 #
 # Defaults: `instances` from the availability level (1 at none, 2 above),
-# session pooling (`pgbouncer.poolMode`), PgBouncer 1.26.1, 100m CPU and
+# session pooling (`pgbouncer.poolMode`), PgBouncer 1.26.2, 100m CPU and
 # 128Mi requested per pod.
 #
 # Placement: with more than one instance, the pods spread over nodes and
@@ -82,8 +82,9 @@
 # drop and must reconnect. PgBouncer 1.26 tracks every parameter PostgreSQL
 # reports, so in transaction pooling a client's `SET search_path`
 # (PostgreSQL 18) or `SET default_transaction_read_only` no longer leaks to
-# other clients. Going back to 1.25.2 is the same rollout: set `image.tag`
-# and `image.digest`, or deploy the earlier Kix release.
+# other clients. Going back to 1.26.1 is the same rollout: set `image.tag`
+# and `image.digest`, or deploy the earlier Kix release. 1.26.1 has the
+# security issues that 1.26.2 fixes.
 #
 # Limits: one pooler type, `rw`, which sends every connection to the
 # primary. The package ships no alerts.
@@ -99,7 +100,7 @@
 
 let
   # meta.version and the default image.tag.
-  release = "1.26.1";
+  release = "1.26.2";
 
   name = scope.instanceName;
   ns = scope.namespaceName;
@@ -169,8 +170,8 @@ in
     image = kix.options.image {
       repository = "ghcr.io/cloudnative-pg/pgbouncer";
       tag = release;
-      digest = "sha256:6c91fd7383b8b098bc0c3b71dba4e98bd568c0d301b9fc66027fbc23259c6a7d";
-      description = "PgBouncer image, the operator's default for CloudNativePG 1.30.2 (DefaultPgbouncerImage in pkg/versions/versions.go upstream).";
+      digest = "sha256:8f0205cc5aa3d5ee98a28183f41459a4d47cf83c7fa1a9b93ee19734d5c3e18d";
+      description = "PgBouncer image. CloudNativePG 1.30.2 and 1.31.0 default to 1.26.1 (DefaultPgbouncerImage in pkg/versions/versions.go upstream), so this pins a newer release.";
     };
 
     resources = kix.options.resources {

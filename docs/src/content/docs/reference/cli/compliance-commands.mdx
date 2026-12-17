@@ -89,9 +89,7 @@ The directory contains:
 
 The audit bundle includes only unaccepted scorecard findings (`findings` in
 `kix-scorecard.json`); [accepted findings](/docs/reference/scorecard-and-rules/#accepted-findings)
-from package `accept` entries or `meta.unsafe` grants are omitted. Every
-`meta.unsafe` grant still appears as an `info` finding from
-`architecture.noUnsafeGrants`, which packages cannot accept.
+from package `accept` entries or cluster `scorecard.exceptions` are omitted.
 
 ## Exit status
 

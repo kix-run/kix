@@ -2,6 +2,8 @@
 kind = "error"
 packages = ["experimental/stackgres-database", "experimental/cnpg-database", "experimental/clickhouse-database"]
 id = "K6023"
+remove-in = "0.11"
+removed = true
 +++
 `stackgres-database`, `cnpg-database`, and `clickhouse-database` no longer
 take `passwordSource` and `passwordHash`. They take the password as a secret

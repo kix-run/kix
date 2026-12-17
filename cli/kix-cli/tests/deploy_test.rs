@@ -43,16 +43,6 @@ fn deploy_dry_run_shows_plan() {
         ));
 }
 
-#[test]
-fn apply_is_refused() {
-    kix()
-        .args(["apply", "cli-fixture", "--dry-run", "--yes", "--offline"])
-        .assert()
-        .code(1)
-        .stderr(predicate::str::contains("[K9947]"))
-        .stderr(predicate::str::contains("`kix deploy`"));
-}
-
 /// `kix plan --out` writes a plan file that reads back as a plan made
 /// from builds, with the build's graph and each added object's manifest.
 #[test]

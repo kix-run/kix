@@ -401,7 +401,7 @@ let
   };
 
   # Two packages that hold the same resource built outside any scope, so it
-  # carries no `_builtBy`.
+  # carries no `_build.builtBy`.
   holderPackage = shared: name: {
     build =
       { self, scope, ... }:
@@ -1395,6 +1395,42 @@ in
         ]
       );
 
+  # --- 27. Every pod volume has a source ---
+
+  # A source whose members are all null collapses when the manifest
+  # renders, so the volume is left with no source. A literal `{ }` stays.
+  v27-volume-whose-source-collapses-is-refused =
+    onlyFailure "volumeHasSource"
+      "Deployment a/web has volume 'b' with no source. The Kubernetes API server rejects volumes without a source, so Kix stopped the build."
+      [
+        (namespace "a")
+        (deployment "a" "web" {
+          spec.template.spec.volumes = [
+            {
+              name = "b";
+              emptyDir.medium = null;
+            }
+            {
+              name = "g";
+              emptyDir = { };
+            }
+          ];
+        })
+        (service "a" "web" podLabels { })
+      ];
+
+  # A CronJob keeps its pod spec under the job template.
+  v27-cronjob-volume-with-no-source-is-refused =
+    onlyFailure "volumeHasSource" "CronJob a/nightly has volume 'empty' with no source"
+      (
+        base "a"
+        ++ [
+          (lib.recursiveUpdate (cronJob "a" "nightly") {
+            spec.jobTemplate.spec.template.spec.volumes = [ { name = "empty"; } ];
+          })
+        ]
+      );
+
   v12c-networkpolicy-matchexpressions-selects-nothing =
     onlyFailure "networkPolicySelectsPods" "NetworkPolicy a/np podSelector"
       (
@@ -1991,7 +2027,7 @@ in
     else
       true;
 
-  # A resource with no `_builtBy` that two instances hold is listed under
+  # A resource with no `_build.builtBy` that two instances hold is listed under
   # the first holder by `<namespace>/<instance>`, so its owner does not
   # depend on store-path order either.
   v20-package-index-lists-an-unbuilt-shared-resource-once =

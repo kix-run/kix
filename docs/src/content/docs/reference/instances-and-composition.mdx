@@ -34,7 +34,8 @@ Each entry under `instances.<namespace>.<name>` places a managed package instanc
 
 | Field | Type | Default | Merge behavior across modules | Purpose |
 | --- | --- | --- | --- | --- |
-| `package` | raw function or attrset | required | single definition (conflict on duplicate) | Package function, evaluated package attribute set, or `kix.mkImport` marker. |
+| `package` | raw function or attrset | required (except in an `approve`-only block) | single definition (conflict on duplicate) | Package function, evaluated package attribute set, or `kix.mkImport` marker. |
+| [`approve`](#approve) | submodule | `{ }` | NixOS module merge | Privileged pod settings and `clusterAdmin` RBAC approved for this instance beyond `cluster.podSecurity`. |
 | [`config`](#config) | `deferredModule` | `{ }` | NixOS module merge (`lib.mkDefault`, `lib.mkForce`) | Values evaluated against the package's `options`. |
 | [`deps`](#deps) | `attrsOf anything` | `{ }` | collision on same key is an error | Explicit dependency bindings (`ref.<ns>.<inst>`, list of `ref`s, or direct values) keyed by build argument name. |
 | [`aliases`](#aliases) | `nullOr (listOf str)` | `null` | list merge | Dependency-resolution names for this instance. A list replaces `meta.defaultAliases`. |
@@ -44,14 +45,13 @@ Each entry under `instances.<namespace>.<name>` places a managed package instanc
 | `labelStyle` | `"kix" \| "helm"` | `"kix"` | single definition | Selector and metadata label convention: `"kix"` (`app.kubernetes.io/*`) or `"helm"` (`app` and `release`). |
 | `selectorLabels` | `nullOr (attrsOf str)` | `null` | attribute set merge | Explicit `spec.selector.matchLabels` override for adopting workloads with immutable live selectors. |
 | `extraDeps` | `listOf raw` | `[ ]` | lists concatenate | Additional deployment-ordering dependencies (`ref.<ns>.<inst>` or resource values) on a `kix.mkImport` instance's marker. |
-| `platformIntents` | `attrsOf anything` | `{ }` | attribute set merge | Network connectivity intents for a `kix.mkImport` instance's pre-installed pods. |
 | `version` | `nullOr str` | `null` | single definition | States the version the instance runs. Overrides the package's `out.version` and `meta.version`. |
 
-### `package`, `labelStyle`, `selectorLabels`, `extraDeps`, `platformIntents`, and `version`
+### `package`, `labelStyle`, `selectorLabels`, `extraDeps`, and `version`
 
-- **`package`**: Required for every instance. Takes a package function (`{ scope, lib, kix, ... }: { ... }`), an inline package attribute set (`{ meta?; options?; build = ...; }`), or a [`kix.mkImport`](/docs/reference/helm-and-imports/) marker. Built-in packages from `packages` (such as `packages.harbor` or `packages.experimental.coredns`) work like package functions and also carry a package ID (`.id`), which Kix writes to [`spec.package`](/docs/reference/annotations-crds-and-receipts/#packageinstance-spec-and-annotations) on the instance's `PackageInstance` resource. Do not redefine `package` when writing an override module for an instance declared in another module; set only `config`, `deps`, `aliases`, or `partsOverlays`.
+- **`package`**: Required for every instance, except in a block that sets only [`approve`](#approve) for an instance Kix adds automatically. Takes a package function (`{ scope, lib, kix, ... }: { ... }`), an inline package attribute set (`{ meta?; options?; build = ...; }`), or a [`kix.mkImport`](/docs/reference/helm-and-imports/) marker. Built-in packages from `packages` (such as `packages.harbor` or `packages.experimental.coredns`) work like package functions and also carry a package ID (`.id`), which Kix writes to [`spec.package`](/docs/reference/annotations-crds-and-receipts/#packageinstance-spec-and-annotations) on the instance's `PackageInstance` resource. Do not redefine `package` when writing an override module for an instance declared in another module; set only `config`, `deps`, `aliases`, or `partsOverlays`.
 - **`labelStyle` and `selectorLabels`**: Kubernetes forbids changing `spec.selector.matchLabels` on an existing Deployment or StatefulSet. When adopting a live workload that was installed with Helm (`app` and `release` labels), set `labelStyle = "helm"`. When the live workload uses custom selector keys, set `selectorLabels` to the exact label map from the cluster.
-- **`extraDeps` and `platformIntents`**: Valid only on `kix.mkImport` instances. Setting `extraDeps` on a managed instance fails evaluation. Each entry in `extraDeps` is a Kix resource or `ref.<namespace>.<instance>`; when the import is active, `ref` entries must point to active instances (an `extraDeps` reference does not activate a dormant `optional` instance). `platformIntents` uses the same schema as [`networkPolicy.platformIntents`](/docs/reference/cluster-configuration/#network-policy) and attaches the generated policies as dependencies of the import marker.
+- **`extraDeps`**: Valid only on `kix.mkImport` instances. Setting `extraDeps` on a managed instance fails evaluation. Each entry in `extraDeps` is a Kix resource or `ref.<namespace>.<instance>`; when the import is active, `ref` entries must point to active instances (an `extraDeps` reference does not activate a dormant `optional` instance). An instance cannot set `platformIntents` (`[K4799]`). Declare network policy intents for pods outside Kix in [`networkPolicy.platformIntents`](/docs/reference/cluster-configuration/#network-policy).
 - **`version`**: States the version the instance runs. Kix writes it onto the `PackageInstance` resource and checks it in the `meta.compatibleWith` constraints of the packages that depend on the instance. Without it, Kix uses the `out.version` the package builds, which most packages read from the image tag, and then the package's `meta.version`. Set it when the instance runs an image whose tag names no version, such as `latest` or a tag of your own build. See [The version an instance reports](/docs/reference/package-anatomy/#the-version-an-instance-reports).
 
 ### Stable and experimental packages
@@ -325,6 +325,46 @@ An optional build argument (`{ prometheus ? null, ... }`) never activates a dorm
 
 When activated, the instance is stamped with `kix.run/optional-activated: "true"` on its `PackageInstance` record and deployed normally. When dormant, it emits no manifests, skips dependency resolution, and injects no `deps.<arg>.config` into other instances, so an unmet dependency on a dormant instance does not fail evaluation.
 
+## approve
+
+`instances.<namespace>.<name>.approve` approves privileged pod settings and `cluster-admin` RBAC for this instance beyond [`cluster.podSecurity`](/docs/reference/cluster-configuration/#pod-security-floor-and-approvals). Kix inspects rendered pod specs and RBAC resources directly. The `podSecurity.approve` check fails evaluation if the instance uses a setting that `cluster.podSecurity` blocks without a matching `approve` entry, or if `approve` contains an unused entry or one that `cluster.podSecurity` already allows. When an approval is missing, the error prints a `Set:` line with the full `approve` value to add.
+
+```nix
+instances.logging.vector = {
+  package = packages.experimental.loki-logs;
+  approve.hostPath = [ "/var/log" { path = "/var/lib/vector"; write = true; } ];
+};
+```
+
+| Key | Type | Approves |
+| --- | --- | --- |
+| `privileged` | `bool` | Privileged containers (`securityContext.privileged = true`). |
+| `hostNetwork`, `hostPID`, `hostIPC` | `bool` | Pods that share the node's network, process, or IPC namespace. |
+| `hostProcess` | `bool` | Windows HostProcess containers. |
+| `runAsRoot` | `bool` | Containers that may run as root (UID 0). |
+| `allowPrivilegeEscalation` | `bool` | Containers that set `allowPrivilegeEscalation = true`. |
+| `seccompProfile` | `bool` | The `Unconfined` seccomp profile. |
+| `appArmorProfile` | `bool` | The `Unconfined` AppArmor profile. |
+| `procMount` | `bool` | A `procMount` other than `Default`. |
+| `clusterAdmin` | `bool` | A `ClusterRoleBinding` to `cluster-admin`, or a `ClusterRole` granting `*` on `apiGroups`, `resources`, and `verbs`. |
+| `capabilities` | `listOf str` | Listed Linux capabilities in `securityContext.capabilities.add`. |
+| `hostPorts` | `listOf port` | Listed host ports (`ports[*].hostPort`). |
+| `sysctls` | `listOf str` | Listed sysctls outside the Pod Security `baseline` safe list. |
+| `seLinuxOptions` | `listOf str` | Listed SELinux options outside the `baseline` defaults: an SELinux type, `user:<user>`, or `role:<role>`. |
+| `volumeTypes` | `listOf str` | Listed volume types outside the Pod Security `restricted` set (such as `"nfs"`). |
+| `hostPath` | `listOf (str or { path; write; })` | `hostPath` volumes at or under the listed node paths. A plain path string allows read-only mounts; `{ path = "..."; write = true; }` also allows read-write mounts. Prefix matching uses whole path segments, so `"/var/log"` covers `"/var/log/pods"` and not `"/var/logs"`. Paths must be absolute and contain no `..` segments. |
+| `createdPods` | submodule | Any of the keys above except `clusterAdmin`, for pods that the instance creates at runtime (such as pods launched by an operator) and declares with [`scope.createdPods`](/docs/reference/package-anatomy/#pod-security-needs). |
+
+Kix skips approval checks on inactive `optional` instances. To approve settings for an instance that Kix adds automatically from `availablePackages`, omit `package` and set only `approve`:
+
+```nix
+instances.monitoring.node-exporter.approve = {
+  hostNetwork = true;
+  hostPID = true;
+  hostPath = [ "/" ];
+};
+```
+
 ## availability
 
 `instances.<namespace>.<name>.availability` overrides `cluster.availability.default` for a single instance.
@@ -393,7 +433,7 @@ See [Patch package output with overlays](/docs/how-to/adopt-existing-resources/p
 
 ### `kix.mkEnv`
 
-`kix.mkEnv` stamps a reusable set of instances into environment-prefixed namespaces (`<envName>-<setName>`).
+`kix.mkEnv` stamps a reusable set of instances into environment-prefixed namespaces (`<envName>-<setName>`). It is available only in cluster definitions; calling it in a package fails the build with `[K0603]`. To build a container's `env` list in a package, use [`kix.mkEnvVars`](/docs/reference/composition-helpers/#kixmkenvvars).
 
 ```nix
 kix.mkEnv envName envConfig instanceSets

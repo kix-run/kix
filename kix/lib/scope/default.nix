@@ -1,3 +1,14 @@
+# Assemble the `scope` a package's `build` receives (`mkScope`): its names, the
+# labels from `labels.nix`, the checks from `validators.nix`, and the builders
+# from `builders.nix`, plus the `forNamespace` and `forService` subscopes.
+#
+# `mkScope` builds one `fail` that names the home instance and its package, and
+# passes it to the builders and validators, so every error a builder raises
+# names the instance, even from a `forNamespace` subscope. `mkScopeWithEmit`
+# also returns the hook emitters of the same instance, which stay out of the
+# scope a package sees. `eval/import.nix` builds the scope of an import from
+# the names `mkScope` defines.
+
 {
   lib,
   k8s,
@@ -13,8 +24,8 @@ let
   labelsMod = import ./labels.nix;
   validatorsMod = import ./validators.nix { inherit lib; };
   buildersMod = import ./builders.nix { inherit lib k8s; };
-  unsafe = import ../unsafe.nix { inherit lib; };
   errors = import ../core/error.nix { inherit lib; };
+  registry = import ../rules/registry.nix { inherit lib; };
 
   emptyEdgeAnalysis = {
     edgesFor = _: {
@@ -105,19 +116,23 @@ rec {
         else
           "unknown";
 
+      # Stop evaluation with an error for a person to fix, naming this
+      # instance and its package (`core/error.nix`). A scope from
+      # `forNamespace` names the same instance, because the instance that
+      # raised the error lives in `homeNamespaceName`.
+      fail = errors.failFor {
+        instance = "${homeNamespaceName}/${instanceName}";
+        package = packageId;
+        ruleProblem = registry.ruleProblem { };
+      };
+
       validators = validatorsMod.mkValidators {
         inherit
-          instanceName
           namespaceName
-          packageId
+          fail
           capabilities
           roleStatus
           ;
-        # A typo in this closed vocabulary throws during scope
-        # construction, naming the declaring instance.
-        unsafeGrants = map (unsafe.assertKnownGrant "meta.unsafe of instance ${instanceName}") (
-          peekedPackageMeta.unsafe or [ ]
-        );
       };
 
       # Return the arguments of this instance's scope in namespace `nsName`.
@@ -125,7 +140,7 @@ rec {
         nsName:
         let
           nsRes =
-            namespaces.${nsName} or (scopeObj.fail {
+            namespaces.${nsName} or (fail {
               message = "scope.forNamespace requested namespace '${nsName}', which does not exist in this cluster. Declared namespaces: ${builtins.concatStringsSep ", " (builtins.attrNames namespaces)}.";
               fix = "Check this instance's config for a misspelled namespace name, or declare the namespace in the cluster definition:\n  namespaces.${nsName} = { };";
             });
@@ -160,6 +175,7 @@ rec {
         inherit
           instanceName
           namespaceName
+          homeNamespaceName
           namespaceResource
           clusterLabels
           clusterDomain
@@ -173,6 +189,7 @@ rec {
           availability
           factBehaviorOverrides
           scopeObj
+          fail
           ;
         builtBy = "${homeNamespaceName}/${instanceName}";
       };
@@ -185,6 +202,7 @@ rec {
         mkJob
         mkCronJob
         mkHelmWorkload
+        createdPods
         mkOptional
         mkWebhookService
         mkCRD
@@ -213,12 +231,8 @@ rec {
         mkResource = scopeMkResource;
 
         # Stop evaluation with an error for a person to fix, naming this
-        # instance and its package (`core/error.nix`). Takes what `kix.fail`
-        # takes.
-        fail = errors.failFor {
-          instance = "${homeNamespaceName}/${instanceName}";
-          package = packageId;
-        };
+        # instance and its package. Takes what `kix.fail` takes.
+        inherit fail;
 
         # Check that the cluster serves `metrics.k8s.io` for `subject`, and
         # return a list of warnings. A package whose workloads read the
@@ -229,32 +243,34 @@ rec {
         # objects it does not build. Not part of the package-authoring API.
         _checkAccept = builders.checkAccept;
 
-        # Attach the ordering and endpoint-fact string context of `passengers`
-        # (implicit resource dependencies) to `value`.
+        # Attach the ordering and endpoint-fact string context of `prerequisites`
+        # (resources the consumer must also wait for) to `value`.
         augmentEdge =
-          passengers: value:
+          prerequisites: value:
           let
             extraCtx = builtins.foldl' (
               acc: p:
               acc
               // (if builtins.isAttrs p && p ? outPath then builtins.getContext "${p}" else { })
               // (builtins.foldl' (a: fc: a // fc) { } (builtins.attrValues (p.factTokens or { })))
-            ) { } passengers;
+            ) { } prerequisites;
           in
           builtins.appendContext (toString value) extraCtx;
 
         augmentAllEdges =
-          passengers: outAttrs:
-          lib.mapAttrs (_: v: if builtins.isString v then scopeObj.augmentEdge passengers v else v) outAttrs;
+          prerequisites: outAttrs:
+          lib.mapAttrs (
+            _: v: if builtins.isString v then scopeObj.augmentEdge prerequisites v else v
+          ) outAttrs;
 
-        # Re-export `dep.out` with the string context of `passengers` (additional
+        # Re-export `dep.out` with the string context of `prerequisites` (additional
         # resources the consumer must wait for) attached to every string value.
         # Also include any ServiceRef markers from `dep.raw` so network policy
         # analysis sees the target Service on the re-exporting package.
         forwardEdges =
-          dep: passengers:
+          dep: prerequisites:
           let
-            augmented = scopeObj.augmentAllEdges passengers (dep.out or { });
+            augmented = scopeObj.augmentAllEdges prerequisites (dep.out or { });
             depRaw = dep.raw or { };
             typed = builtins.filter (v: (v._type or "") == "k8s-resource") (
               collectTypedAttrs {
@@ -278,7 +294,7 @@ rec {
           dep:
           let
             depNs =
-              dep._meta.namespaceName or (errors.fail {
+              dep._meta.namespaceName or (fail {
                 message = "scope.forService: the dependency does not declare its namespace (_meta.namespaceName is missing).";
                 fix = "Use scope.forNamespace with the namespace name instead.";
               });
@@ -295,6 +311,10 @@ rec {
         mkStatefulSet = mkWorkload "apps/v1" "StatefulSet";
         mkDaemonSet = mkWorkload "apps/v1" "DaemonSet";
         inherit mkJob mkCronJob mkHelmWorkload;
+
+        # Declare the controls of pods the instance creates at runtime, which
+        # Kix never renders, such as an operator's pods.
+        inherit createdPods;
 
         inherit
           crd

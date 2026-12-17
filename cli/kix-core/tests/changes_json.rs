@@ -25,7 +25,8 @@ fn the_script_output_reads() {
     assert_eq!(data.kind, Kind::Silent);
     assert!(data.touches_data);
     let stop = by_name("move-state");
-    assert!(stop.state && stop.required_stop);
+    assert!(stop.state && stop.required_stop && stop.older_cannot_read);
+    assert!(!data.older_cannot_read);
     let security = by_name("tls-fix");
     assert_eq!(security.kind, Kind::Security);
     assert_eq!(security.cve, ["CVE-2026-0001"]);

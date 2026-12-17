@@ -10,6 +10,11 @@
 # a query for it shows that the Corefile the package renders is the one
 # CoreDNS serves.
 #
+# `dns-probe/resolver` is a workload in a default-deny namespace whose
+# readiness probe resolves probe.kix.test. It has no ordering edge on the
+# CoreDNS policies, so it becoming Ready on the first deploy shows that the
+# DNS egress every pod gets is enough.
+#
 # The kind data skips kubeadm's addon/coredns phase.
 #
 # Build:  kix build coredns
@@ -19,9 +24,14 @@
 
 { kix, packages }:
 
+let
+  approvals = import ./approvals.nix;
+in
+
 kix.buildCluster {
   name = "coredns";
   modules = [
+    (approvals.cilium { })
     kix.flavors.kind
 
     {
@@ -36,6 +46,7 @@ kix.buildCluster {
       networkPolicy.enable = true;
 
       namespaces.monitoring = { };
+      namespaces.dns-probe = { };
 
       instances = {
         kube-system = {
@@ -73,6 +84,59 @@ kix.buildCluster {
         };
 
         monitoring.prometheus-operator.package = packages.experimental.prometheus-operator;
+
+        # Ready only while the pod can resolve a name. The namespace is
+        # default deny, and the pod has no dependency, so its only way out
+        # is the DNS egress every pod gets.
+        dns-probe.resolver.package = {
+          meta.version = "test";
+          build =
+            { self, scope, ... }:
+            {
+              root = self.deployment;
+              deployment = scope.mkDeployment {
+                name = "resolver";
+                spec = {
+                  selector.matchLabels = scope.selectorLabels;
+                  template = {
+                    metadata.labels = scope.selectorLabels;
+                    spec.containers = [
+                      {
+                        name = "resolver";
+                        image = "busybox:1.36";
+                        command = [
+                          "sleep"
+                          "infinity"
+                        ];
+                        readinessProbe = {
+                          exec.command = [
+                            "nslookup"
+                            "probe.kix.test"
+                          ];
+                          periodSeconds = 5;
+                          timeoutSeconds = 5;
+                        };
+                        securityContext = {
+                          runAsNonRoot = true;
+                          runAsUser = 65534;
+                          readOnlyRootFilesystem = true;
+                          allowPrivilegeEscalation = false;
+                          capabilities.drop = [ "ALL" ];
+                        };
+                        resources = {
+                          requests = {
+                            cpu = "5m";
+                            memory = "8Mi";
+                          };
+                          limits.memory = "16Mi";
+                        };
+                      }
+                    ];
+                  };
+                };
+              };
+            };
+        };
       };
     }
   ];

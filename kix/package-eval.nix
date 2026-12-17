@@ -94,12 +94,7 @@ let
             inherit (kix) kixlib;
           };
         in
-        if
-          meta.servesCluster {
-            inherit packageMeta;
-            context = "availablePackages.${name}";
-          }
-        then
+        if meta.servesCluster packageMeta then
           {
             inherit package;
             namespace = name;
@@ -163,6 +158,20 @@ let
     };
   };
 
+  # The two secrets every garage instance takes, in its namespace.
+  garageSecrets = {
+    garage-rpc = {
+      package = packages.secret;
+      aliases = [ "rpcSecret" ];
+      config.stringData.secret = "0000000000000000000000000000000000000000000000000000000000000000";
+    };
+    garage-admin = {
+      package = packages.secret;
+      aliases = [ "adminToken" ];
+      config.stringData.token = "eval-only";
+    };
+  };
+
   # A `valkeyPassword` secret for packages that connect to valkey.
   valkeyPassword = {
     package = packages.secret;
@@ -173,6 +182,40 @@ let
   # Error-severity scorecard rules each package fails, with the file that
   # records why. A housekeeping file may cover several packages.
   knownFailures = { };
+
+  # The approvals a package's pods need with its default options, from the
+  # same table the repository's clusters use. Each entry takes the
+  # instance's namespace and name and returns a cluster module.
+  approvals =
+    let
+      shared = import ../clusters/approvals.nix;
+    in
+    {
+      inherit (shared)
+        cilium
+        node-exporter
+        mayastor
+        smartctl-exporter
+        falco
+        spegel
+        datadog-agent
+        kubevirt
+        tailscale
+        velero
+        ;
+      # The node options `settings.zfs-localpv` sets.
+      zfs-localpv =
+        instance:
+        shared.zfs-localpv (
+          instance
+          // {
+            kubeletDir = "/var/lib/k0s/kubelet";
+            encrKeysDir = "/home/keys";
+          }
+        );
+      loki-logs = shared.vectorAgent;
+      clickhouse-logs = shared.vectorAgent;
+    };
 
   # What a package needs beyond its defaults. `config` is the instance
   # config, `instances` are added to the package's namespace, and `module`
@@ -253,6 +296,27 @@ let
       postgres.package = packages.cnpg-cluster;
       prometheus-operator.package = packages.prometheus-operator;
     };
+    # The operator watches its own namespace, so the DatadogAgent sits
+    # beside it.
+    datadog-agent = {
+      config = {
+        site = "datadoghq.eu";
+        clusterName = "package-eval";
+      };
+      instances = {
+        datadog-operator.package = packages.datadog-operator;
+        api-key = {
+          package = packages.secret;
+          aliases = [ "apiKey" ];
+          config.stringData.api-key = "api-key";
+        };
+        cluster-agent-token = {
+          package = packages.secret;
+          aliases = [ "clusterAgentToken" ];
+          config.stringData.token = "0123456789abcdef0123456789abcdef";
+        };
+      };
+    };
     # The DbInstance the database is created on serves the whole cluster,
     # so it is added from the catalog in a namespace of its own, and its
     # admin login is declared there.
@@ -321,6 +385,20 @@ let
       instances.prometheus-operator.package = packages.prometheus-operator;
     };
     filebrowser.instances = { inherit storage; };
+    garage.instances = garageSecrets;
+    # Kix adds garage in a namespace of its own, since one instance serves
+    # the cluster, so its secrets go there.
+    garage-bucket = {
+      module = _: { instances.garage = garageSecrets; };
+      instances.access-key = {
+        package = packages.secret;
+        aliases = [ "accessKey" ];
+        config.stringData = {
+          accessKeyId = "GK0123456789abcdef01234567";
+          secretAccessKey = "eval-only-secret-access-key";
+        };
+      };
+    };
     # The administrator's login, and a Prometheus provider, so the
     # ServiceMonitor is built.
     grafana.instances = {
@@ -488,6 +566,16 @@ let
       };
       prometheus-operator.package = packages.prometheus-operator;
     };
+    # The package refuses a store that disagrees with the availability
+    # level, because vCluster copies no data between stores: SQLite at
+    # "none", deployed etcd at "zone".
+    vcluster.module =
+      name:
+      { config, ... }:
+      {
+        instances.${name}.${name}.config.store =
+          if config.cluster.capabilities.multiNode or false then "etcd" else "sqlite";
+      };
     # The static seal, the default, needs the key. A declared policy, role,
     # and engine give the reconcile Job data to apply.
     openbao = {
@@ -909,6 +997,10 @@ let
           // s.instances or { };
         }
         ((s.module or (_: { })) name)
+        ((approvals.${name} or (_: { })) {
+          namespace = name;
+          inherit name;
+        })
       ];
     };
 
@@ -949,6 +1041,7 @@ let
     ++ builtins.attrNames refusesWithoutDefaultLimits
     ++ sourceDomainLiteralExceptions
     ++ builtins.attrNames versionExceptions
+    ++ builtins.attrNames approvals
   );
 
   levels = builtins.attrNames levelModules;

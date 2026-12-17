@@ -1,0 +1,5 @@
+# 2026-12-07 · `cli/kix/src/plan/redact.rs` · Splitting large plan values costs O(size × depth), and `kix plan` text now prints large dry-run changes in full.
+
+`split` and `SplitBudget::spend` call `Value::to_string()` at every level to measure a part, and `Difference::parts` clones each subtree, so a 3 MiB CRD change is serialized and copied once per nesting level. Sizes computed once bottom-up would make it linear. Separately, `server::field_changes` no longer caps dry-run values, so `kix plan` text output prints a large change in full, as `kix diff` already did. A CRD upgrade can print megabytes to a terminal. A cap that applies only to terminal output is one option.
+
+Two related limits. The split budget charges only changes that were split, so a plan with many changes just under 16 KiB each can still pass the plan file's 8 MiB header limit; that was true before splitting existed. And the RFC 8785 hash reads every number as a double, so two integers above 2^53 that round to the same double get the same hash.

@@ -21,9 +21,14 @@
 
 { kix, packages }:
 
+let
+  approvals = import ./approvals.nix;
+in
+
 kix.buildCluster {
   name = "external-dns-upgrade";
   modules = [
+    (approvals.cilium { })
     kix.flavors.kind
 
     {

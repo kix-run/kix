@@ -1,8 +1,7 @@
 # Tests for the cluster's scorecard settings: `scorecard.levels`,
 # `scorecard.exceptions`, and `scorecard.maxDefaultLevel`. They cover the
 # order of precedence (`resolve` in `scorecard.nix`), the settings the build
-# refuses, the levels of library warnings, and the refusal of the options
-# these replaced.
+# refuses, and the levels of library warnings.
 # Loaded by ../default.nix with the other files in this directory.
 
 {
@@ -22,6 +21,7 @@ let
   evalCaught = helpers.loadCaught ../../eval {
     inherit lib k8s;
     self = ../../../..;
+    kixlib = helpers.loadCaught ../../vocab { inherit lib; };
   };
   scorecard = import ../../scorecard.nix { inherit lib; };
   rules = import ../../rules { inherit lib; };
@@ -112,33 +112,6 @@ let
     in
     own == [ ] || throw "expected no refusal, got: ${builtins.toJSON (map textOf own)}";
   ids = settings: map (a: a.id or null) (failed settings);
-
-  # The id of the refusal of `scorecard.ruleOverrides` and
-  # `scorecard.maxSeverity`.
-  removedId = "K1113";
-  # The text of that refusal for a cluster with `settings`.
-  rewriteText =
-    package: settings:
-    lib.concatMapStringsSep "\n" textOf (
-      builtins.filter (a: (a.id or null) == removedId) (failedOf package settings)
-    );
-  # True when the refusal holds every string in `needles`.
-  rewrites =
-    needles: settings:
-    let
-      text = rewriteText (web { }) settings;
-    in
-    (text != "" && builtins.all (n: lib.hasInfix n text) needles)
-    || throw "expected ${builtins.toJSON needles} in: ${text}";
-  # The settings that the refusal prints, read back as Nix. The refusal
-  # indents them, and nothing else in it.
-  pasted =
-    package: settings:
-    let
-      lines = builtins.filter (lib.hasPrefix "  ") (lib.splitString "\n" (rewriteText package settings));
-    in
-    (import (builtins.toFile "rewritten-settings.nix" "{\n${lib.concatStringsSep "\n" lines}\n}"))
-    .scorecard;
 
   ofRule = rule: builtins.filter (f: f.rule == rule);
   levelsOf = rule: report: lib.unique (map (f: f.severity) (ofRule rule report.findings));
@@ -615,7 +588,7 @@ in
     && passes {
       exceptions = [
         (exception {
-          rule = "architecture.noUnsafeGrants";
+          rule = nonRoot;
           namespace = "a";
         } { accept = true; })
       ];
@@ -712,9 +685,40 @@ in
     ] (at "library.noDnsInstanse")
     && refuses [ "Fix any typo" ] { levels."nothing.likeAnyRule" = "error"; };
 
+  # The name of a removed rule is refused, and the fix says what reports
+  # the problem now.
+  scorecard-levels-removed-rule-says-what-replaced-it =
+    let
+      noPrivileged.levels."security.noPrivileged" = "error";
+      volume.levels."reliability.volumeHasSource" = "warning";
+      helm.levels."library.helmConnectionsUnverified" = "off";
+      unsafeGrants.exceptions = [
+        (exception {
+          rule = "architecture.noUnsafeGrants";
+          namespace = "a";
+        } { accept = true; })
+      ];
+    in
+    refuses [
+      "`security.noPrivileged` names a rule that was removed"
+      "podSecurity.approve"
+    ] noPrivileged
+    && builtins.elem "K5880" (ids noPrivileged)
+    && refuses [
+      "`reliability.volumeHasSource` names a rule that was removed"
+      "validation.volumeHasSource"
+    ] volume
+    && builtins.elem "K4515" (ids volume)
+    && refuses [
+      "`library.helmConnectionsUnverified` names a warning that was removed"
+      "removed this warning"
+    ] helm
+    && builtins.elem "K9719" (ids helm)
+    && refuses [ "`architecture.noUnsafeGrants` names a rule that was removed" ] unsafeGrants
+    && builtins.elem "K5880" (ids unsafeGrants);
+
   # A rule's earlier name is refused in both options, and the fix gives the
-  # names it has now. A name that several rules replaced is refused with the
-  # id of that change. A pattern that matched only an earlier name is refused
+  # name it has now. A pattern that matched only an earlier name is refused
   # too.
   scorecard-levels-renamed-rule-gives-the-new-name =
     let
@@ -725,9 +729,7 @@ in
         old: _:
         let
           says =
-            refusal:
-            lib.hasPrefix "${registry.renamedSentence old} " refusal.fix
-            && refusal.id == (if registry.isSplit old then "K1272" else "K7580");
+            refusal: lib.hasPrefix "${registry.renamedSentence old} " refusal.fix && refusal.id == "K7580";
         in
         !(
           says (refusalOf {
@@ -744,20 +746,20 @@ in
           })
           && builtins.all (
             new:
-            lib.intersectLists [ "K7580" "K1272" ] (ids {
+            !(builtins.elem "K7580" (ids {
               levels.${new} = "error";
-            }) == [ ]
+            }))
           ) (registry.newNames old)
         )
       ) renames;
     in
     (
       wrong == { }
-      && builtins.length (builtins.attrNames renames) >= 16
+      && builtins.length (builtins.attrNames renames) >= 11
       && builtins.elem "K7580" (ids {
         exceptions = [
           {
-            rule = "architecture.unsafe*";
+            rule = "architecture.fqdn*";
             namespace = "a";
             level = "error";
           }
@@ -790,17 +792,14 @@ in
     }));
 
   # `honorPackageAcceptances = false` returns a finding that a package's
-  # `accept` entry or `meta.unsafe` grant accepted to its level, and the
-  # entry is not reported as unused.
+  # `accept` entry accepted to its level, and the entry is not reported as
+  # unused.
   scorecard-levels-can-ignore-package-acceptances =
     let
       ignore = rule: { levels.${rule}.honorPackageAcceptances = false; };
       byPackage = web { accept = accepting; };
-      byGrant = web { meta.unsafe = [ "run-as-root" ]; };
       honored = reportOf byPackage { };
       returned = reportOf byPackage (ignore probes);
-      granted = reportOf byGrant { };
-      ungranted = reportOf byGrant (ignore nonRoot);
     in
     (
       ofRule probes honored.findings == [ ]
@@ -808,12 +807,8 @@ in
       && builtins.length (ofRule probes returned.findings) == 2
       && returned.accepted == [ ]
       && ofRule "scorecard.unusedAcceptance" returned.findings == [ ]
-      && ofRule nonRoot granted.findings == [ ]
-      && builtins.length (ofRule nonRoot granted.accepted) == 2
-      && builtins.length (ofRule nonRoot ungranted.findings) == 2
-      && ofRule nonRoot ungranted.accepted == [ ]
     )
-    || throw "honorPackageAcceptances: ${builtins.toJSON returned.summary} ${builtins.toJSON ungranted.summary}";
+    || throw "honorPackageAcceptances: ${builtins.toJSON returned.summary}";
 
   # An accepting entry of `scorecard.exceptions` marks the findings it
   # matches as accepted by the cluster, down to one container. One that
@@ -940,50 +935,92 @@ in
       ])
     }";
 
-  # An entry of `scorecard.exceptions` that sets a level applies to a
-  # finding that a `meta.unsafe` grant covers, as it does to one a package
-  # accepts. A narrower accepting entry keeps the finding accepted.
-  scorecard-levels-exception-wins-over-a-grant =
+  # An entry that names an object matches a namespace or cluster finding
+  # about that object, as it matches a manifest finding.
+  scorecard-levels-object-target-matches-namespace-and-cluster-findings =
     let
-      granted = web { meta.unsafe = [ "run-as-root" ]; };
-      lowered = exception {
-        rule = "security.*";
-        namespace = "a";
-      } { level = "info"; };
-      kept = exception {
-        rule = nonRoot;
-        instance = "a/web";
-      } { accept = true; };
-      byGrant = reportOf granted { };
-      byEntry = reportOf granted { exceptions = [ lowered ]; };
-      byBoth = reportOf granted {
-        exceptions = [
-          lowered
-          kept
-        ];
-      };
-      raised = clusterOf granted {
-        exceptions = [
+      about = subject: {
+        description = "Reports one ConfigMap";
+        level = subject;
+        severity = "warning";
+        check = _: [
           {
-            rule = nonRoot;
             namespace = "a";
-            level = "error";
+            kind = "ConfigMap";
+            resource = "settings";
+            message = "The ${subject} rule reports ConfigMap/settings.";
           }
         ];
       };
-      by = report: lib.unique (map (f: f.accepted.by) (ofRule nonRoot report.accepted));
+      testRules = [
+        "test.ofCluster"
+        "test.ofNamespace"
+      ];
+      reportFor =
+        object:
+        (clusterWith evalCaught.buildCluster (web { }) {
+          rules = rules // {
+            test = {
+              ofNamespace = about "namespace";
+              ofCluster = about "cluster";
+            };
+          };
+          exceptions = map (rule: exception { inherit rule object; } { accept = true; }) testRules;
+        }).scorecardReport;
+      matching = reportFor "ConfigMap/settings";
+      elsewhere = reportFor "ConfigMap/other";
+      ruleNames =
+        fs:
+        lib.sort builtins.lessThan (map (f: f.rule) (builtins.filter (f: lib.hasPrefix "test." f.rule) fs));
     in
     (
-      by byGrant == [ "grant" ]
-      && ofRule nonRoot byGrant.findings == [ ]
-      && by byEntry == [ ]
-      && levelsOf nonRoot byEntry == [ "info" ]
-      && by byBoth == [ "cluster" ]
-      && ofRule nonRoot byBoth.findings == [ ]
-      && lib.unique (map (f: f.severity) (ofRule nonRoot byBoth.accepted)) == [ "info" ]
-      && evalFails raised
+      ruleNames matching.accepted == testRules
+      && ruleNames matching.findings == [ ]
+      && builtins.all (f: f.kind == "ConfigMap" && f.resource == "settings" && f.namespace == "a") (
+        builtins.filter (f: lib.hasPrefix "test." f.rule) matching.accepted
+      )
+      && ruleNames elsewhere.findings == testRules
+      && ruleNames elsewhere.accepted == [ ]
     )
-    || throw "grant against exception: ${builtins.toJSON byEntry.summary} ${builtins.toJSON byBoth.summary}";
+    || throw "accepted: ${builtins.toJSON (ruleNames matching.accepted)}, findings: ${builtins.toJSON (ruleNames matching.findings)}";
+
+  # An entry whose targets no finding of its rules can have is refused
+  # with its own id, because it would match nothing and say nothing.
+  scorecard-levels-unreachable-target-refused =
+    let
+      only = target: { exceptions = [ (exception target { level = "info"; }) ]; };
+      onNamespaceRule = only {
+        rule = "security.hasNetworkPolicy";
+        instance = "a/web";
+      };
+      onClusterRule = only {
+        rule = "architecture.noUntrackedReferences";
+        owner = "app-team";
+      };
+      onWarning = only {
+        rule = "library.packageWarning";
+        container = "web";
+      };
+    in
+    refuses [
+      "cannot match any finding"
+      "Valid target fields for namespace rules: `namespace`, `object`, `container`."
+    ] onNamespaceRule
+    && builtins.elem "K2638" (ids onNamespaceRule)
+    && refuses [ "Valid target fields for cluster rules:" ] onClusterRule
+    && refuses [
+      "Valid target fields for library and package warnings: `owner`, `namespace`, `instance`, `object`."
+    ] onWarning
+    # A target that some finding of the rule can have is allowed.
+    && passes (only {
+      rule = "security.hasNetworkPolicy";
+      object = "ConfigMap/settings";
+    })
+    # So is a pattern that also matches rules whose findings have it.
+    && passes (only {
+      rule = "security.*";
+      instance = "a/web";
+    });
 
   # A library warning takes the same settings as a rule. One that is off
   # leaves the build's warnings. One at `info` or accepted moves to the
@@ -1097,367 +1134,14 @@ in
       && builtins.elem own (rulesOf groups)
       && inReport groups == [ ]
       && levelsOf probes groups.scorecardReport == [ "info" ]
-      # With the scorecard off, no setting applies.
-      && builtins.elem own (rulesOf disabled)
+      # With the scorecard off, the settings still apply.
+      && !(builtins.elem own (rulesOf disabled))
+      && disabled.scorecardReport == null
     )
     || throw "library warnings: ${builtins.toJSON (rulesOf default)} ${builtins.toJSON (inReport info)} ${builtins.toJSON raised}";
 
-  # The `[K1113]` rewrite gives the setting of an earlier rule name to the
-  # names that replaced it, so the printed settings build as they are.
-  scorecard-levels-removed-options-use-the-new-names =
-    let
-      byRule.ruleOverrides.byRule."reliability.hasProbes".severity = "info";
-      byNamespace.ruleOverrides.byNamespace.a."reliability.hasProbes".severity = "error";
-      renamed.ruleOverrides.byRule."reliability.gracefulShutdown".severity = "warning";
-    in
-    rewrites [
-      "scorecard.levels.\"reliability.hasLivenessProbe\" = { level = \"info\"; reason = \"...\"; };"
-      "scorecard.levels.\"reliability.hasReadinessProbe\" = { level = \"info\"; reason = \"...\"; };"
-      "`reliability.hasProbes` is now `reliability.hasLivenessProbe` and `reliability.hasReadinessProbe`."
-    ] byRule
-    && passes (pasted (web { }) byRule)
-    && rewrites [
-      "{ rule = \"reliability.hasLivenessProbe\"; namespace = \"a\"; level = \"error\"; }"
-      "{ rule = \"reliability.hasReadinessProbe\"; namespace = \"a\"; level = \"error\"; }"
-    ] byNamespace
-    && passes (pasted (web { }) byNamespace)
-    && rewrites [
-      "scorecard.levels.\"reliability.hasTerminationGracePeriod\" = \"warning\";"
-    ] renamed
-    && passes (pasted (web { }) renamed);
-
-  # Each form of the two removed options fails with `[K1113]`, and the fix
-  # shows the cluster's own setting in the new form.
-  scorecard-levels-removed-options-refused =
-    let
-      capNote = "Previously, scorecard.maxSeverity (\"warning\", the default) capped";
-    in
-    rewrites
-      [
-        "scorecard.levels.\"${probes}\" = { level = \"info\"; reason = \"...\"; };"
-        "Replace each \"...\""
-      ]
-      {
-        ruleOverrides.byRule.${probes}.severity = "info";
-      }
-    &&
-      rewrites
-        [
-          "scorecard.levels.\"${probes}\" = \"error\";"
-          "${capNote} ${probes} at `warning`"
-        ]
-        {
-          ruleOverrides.byRule.${probes}.severity = "error";
-        }
-    && rewrites [ "scorecard.levels.\"${probes}\" = { level = \"off\"; reason = \"...\"; };" ] {
-      ruleOverrides.byRule.${probes}.enabled = false;
-    }
-    &&
-      rewrites
-        [
-          "{ rule = \"reliability.*\"; namespace = \"preview-*\"; level = \"info\"; reason = \"...\"; }"
-          "scorecard.exceptions = ["
-        ]
-        {
-          ruleOverrides.byNamespace."preview-*"."reliability.*".severity = "info";
-        }
-    && rewrites [ "{ rule = \"${probes}\"; owner = \"app-team\"; level = \"error\"; }" capNote ] {
-      ruleOverrides.byOwner."app-team".${probes}.severity = "error";
-    }
-    &&
-      rewrites
-        [ "scorecard.maxDefaultLevel = \"error\";" "caps only built-in rule and library warning levels" ]
-        {
-          maxSeverity = "error";
-        }
-    # With the old cap at `error`, a raised level did fail the build, so
-    # the note about the cap is left out. Both options are refused at once.
-    && (
-      let
-        both = failed {
-          maxSeverity = "error";
-          ruleOverrides.byRule.${probes}.severity = "error";
-          ruleOverrides.byNamespace.a.${nonRoot}.severity = "warning";
-        };
-        text = lib.concatMapStringsSep "\n" textOf both;
-      in
-      builtins.length (builtins.filter (a: (a.id or null) == removedId) both) == 2
-      && !(lib.hasInfix "Previously, scorecard.maxSeverity" text)
-      && lib.hasInfix "{ rule = \"${nonRoot}\"; namespace = \"a\"; level = \"warning\"; reason = \"...\"; }" text
-      || throw "both: ${text}"
-    )
-    # A removed option is refused with the scorecard off too. At `info` the
-    # new cap also lowers the library's warnings, and the fix says so.
-    &&
-      rewrites
-        [ "scorecard.maxDefaultLevel = \"info\";" "lowers them to `info` too" "library.noDnsInstance" ]
-        {
-          enable = false;
-          maxSeverity = "info";
-        }
-    && !(lib.hasInfix "lowers them to `info` too" (rewriteText (web { }) { maxSeverity = "error"; }))
-    && rewrites [ "Remove scorecard.ruleOverrides. Use `scorecard.levels." ] {
-      ruleOverrides.byRule.${probes}.enabled = true;
-    }
-    # A name is printed as a Nix string, so the lines can be pasted.
-    && rewrites [ "scorecard.levels.\"we\\\"ird\\\${x}\" = \"info\";" ] {
-      ruleOverrides.byRule."we\"ird\${x}".severity = "info";
-    }
-    && builtins.isAttrs (pasted (web { }) { ruleOverrides.byRule."we\"ird\${x}".severity = "info"; })
-    && evalFails (clusterOf (web { }) { ruleOverrides.byRule.${probes}.enabled = false; })
-    && !(builtins.elem removedId (ids { }));
-
-  # The settings that `[K1113]` prints give the result the old settings
-  # gave. Each expected result is what Kix reported for the old setting at
-  # the last commit that took it. Where the new form gives another result,
-  # the fix says so, and tells how to keep the old one.
-  scorecard-levels-rewrite-keeps-the-result =
-    let
-      grace = "reliability.hasTerminationGracePeriod";
-      granted = web { meta.unsafe = [ "run-as-root" ]; };
-
-      # What the old settings reported, as each rule's level, with who
-      # accepted it in brackets.
-      default = {
-        "governance.hasDescription" = "info";
-        ${probes} = "warning";
-        ${grace} = "info";
-        "security.hasNetworkPolicy" = "warning";
-        ${nonRoot} = "warning";
-        "security.readOnlyRootfs" = "warning";
-      };
-      allInfo = lib.mapAttrs (_: _: "info") default;
-
-      resultOf =
-        package: settings:
-        let
-          report = (clusterWith evalCaught.buildCluster package settings).scorecardReport;
-          show = f: f.severity + lib.optionalString (f ? accepted) " (${f.accepted.by})";
-        in
-        lib.mapAttrs (_: fs: lib.concatStringsSep ", " (lib.unique (map show fs))) (
-          builtins.groupBy (f: f.rule) (report.findings ++ report.accepted)
-        );
-
-      # True when the printed settings give `expected` and the fix names no
-      # difference.
-      keeps =
-        old: expected:
-        let
-          text = rewriteText (web { }) old;
-          got = resultOf (web { }) (pasted (web { }) old);
-        in
-        (got == expected && !(lib.hasInfix "Previously," text))
-        || throw "rewrite of ${builtins.toJSON old}: ${builtins.toJSON got}\n${text}";
-
-      # True when the fix holds every string in `needles`, the printed
-      # settings give `printed`, and `advised`, which is the printed settings
-      # changed as the fix says, gives `expected`.
-      differs =
-        {
-          package ? web { },
-          old,
-          needles,
-          printed,
-          advised,
-          expected,
-        }:
-        let
-          text = rewriteText package old;
-          new = pasted package old;
-          got = {
-            printed = resultOf package new;
-            advised = resultOf package (advised new);
-          };
-        in
-        (
-          builtins.all (n: lib.hasInfix n text) needles
-          && got.printed == printed
-          && got.advised == expected
-          && own (failedOf package (advised new)) == [ ]
-        )
-        || throw "rewrite of ${builtins.toJSON old}: ${builtins.toJSON got}\n${text}";
-      own = builtins.filter (a: lib.hasPrefix "scorecard." (a.clusterOption or ""));
-      without = name: settings: settings // { levels = removeAttrs (settings.levels or { }) [ name ]; };
-    in
-    keeps { ruleOverrides.byRule.${probes}.severity = "info"; } (default // { ${probes} = "info"; })
-    && keeps { ruleOverrides.byRule.${probes}.enabled = false; } (removeAttrs default [ probes ])
-    && keeps { ruleOverrides.byNamespace.a."reliability.*".severity = "info"; } (
-      default // { ${probes} = "info"; }
-    )
-    && keeps { ruleOverrides.byNamespace."a*".${grace}.severity = "warning"; } (
-      default // { ${grace} = "warning"; }
-    )
-    && keeps { ruleOverrides.byOwner."app-team".${probes}.severity = "info"; } (
-      default // { ${probes} = "info"; }
-    )
-    && keeps { maxSeverity = "error"; } (default // { ${nonRoot} = "error"; })
-    &&
-      keeps
-        {
-          maxSeverity = "error";
-          ruleOverrides.byRule.${probes}.severity = "error";
-        }
-        (
-          default
-          // {
-            ${nonRoot} = "error";
-            ${probes} = "error";
-          }
-        )
-    # The old cap lowered a level that is now used as written. The capped
-    # built-in level already is the old result for a rule built in at the
-    # cap or above, so the setting is removed.
-    && differs {
-      old.ruleOverrides.byRule.${probes}.severity = "error";
-      needles = [
-        "capped ${probes} at `warning`"
-        "To keep the previous behavior, remove the setting for ${probes}."
-      ];
-      printed = default // {
-        ${probes} = "error";
-      };
-      advised = without probes;
-      expected = default;
-    }
-    && differs {
-      old.ruleOverrides.byRule.${nonRoot}.severity = "error";
-      needles = [ "To keep the previous behavior, remove the setting for ${nonRoot}." ];
-      printed = default // {
-        ${nonRoot} = "error";
-      };
-      advised = without nonRoot;
-      expected = default;
-    }
-    # A rule built in below the cap takes the cap's level, with no reason.
-    && differs {
-      old.ruleOverrides.byRule.${grace}.severity = "error";
-      needles = [ "To keep the previous behavior, set ${grace} to \"warning\"." ];
-      printed = default // {
-        ${grace} = "error";
-      };
-      advised = new: new // { levels.${grace} = "warning"; };
-      expected = default // {
-        ${grace} = "warning";
-      };
-    }
-    # A pattern that matches rules on both sides of the cap needs a reason.
-    && differs {
-      old.ruleOverrides.byNamespace.a."*".severity = "error";
-      needles = [
-        "set * (namespace a) to \"warning\" with a `reason`"
-        "also matches `library.*` warnings for namespace a, so any matching library warning now fails the build"
-      ];
-      printed = lib.mapAttrs (_: _: "error") default;
-      advised = _: {
-        exceptions =
-          map
-            (rule: {
-              inherit rule;
-              namespace = "a";
-              level = "warning";
-              reason = why;
-            })
-            [
-              "architecture.*"
-              "governance.*"
-              "reliability.*"
-              "scorecard.*"
-              "security.*"
-            ];
-      };
-      expected = lib.mapAttrs (_: _: "warning") default;
-    }
-    # A byNamespace entry left a granted finding accepted. The entry of
-    # `scorecard.exceptions` does not, and a narrower acceptance does.
-    && differs {
-      package = granted;
-      old.ruleOverrides.byNamespace.a."security.*".severity = "info";
-      needles = [
-        "kept findings accepted when a package's `meta.unsafe` grant covered them"
-        "`${nonRoot}`"
-        "accept = true"
-      ];
-      printed = allInfo // {
-        "architecture.noUnsafeGrants" = "info";
-        ${probes} = "warning";
-        ${nonRoot} = "info";
-      };
-      advised =
-        new:
-        new
-        // {
-          exceptions = new.exceptions ++ [
-            {
-              rule = nonRoot;
-              instance = "a/web";
-              accept = true;
-              reason = why;
-            }
-          ];
-        };
-      expected = allInfo // {
-        "architecture.noUnsafeGrants" = "info";
-        ${probes} = "warning";
-        ${nonRoot} = "info (cluster)";
-      };
-    }
-    # Under one namespace, a pattern was first in attribute order and won
-    # over an exact name. Now the exact name wins.
-    && differs {
-      old.ruleOverrides.byNamespace.a = {
-        "*".severity = "info";
-        ${probes}.severity = "warning";
-      };
-      needles = [
-        "Now the exact rule name wins: ${probes} (namespace a) over * (namespace a)."
-        "`kix build`, `kix plan`, `kix diff`, and `kix deploy` stop printing them"
-      ];
-      printed = allInfo // {
-        ${probes} = "warning";
-      };
-      advised = new: new // { exceptions = builtins.filter (e: e.rule == "*") new.exceptions; };
-      expected = allInfo;
-    }
-    # Two patterns that gave different levels now stop the build where both
-    # match.
-    && (
-      let
-        old.ruleOverrides.byNamespace = {
-          a."reliability.*".severity = "info";
-          "a*"."*".severity = "warning";
-        };
-        text = rewriteText (web { }) old;
-      in
-      (
-        lib.hasInfix "fail the build when both match the same finding" text
-        && lib.hasInfix "reliability.* (namespace a) and * (namespace a*)" text
-        && evalFails (clusterOf (web { }) (pasted (web { }) old))
-      )
-      || throw "two patterns: ${text}"
-    )
-    # A byRule setting won over the other two sections, and byOwner won
-    # over byNamespace.
-    && (
-      let
-        text = rewriteText (web { }) {
-          ruleOverrides = {
-            byRule.${probes}.severity = "info";
-            byNamespace.a."reliability.*".severity = "warning";
-            byOwner."app-team".${nonRoot}.severity = "info";
-            byNamespace.a.${nonRoot}.severity = "warning";
-          };
-        };
-      in
-      (
-        lib.hasInfix "so these scoped entries now take effect: reliability.* (namespace a) for ${probes}." text
-        && lib.hasInfix "Now `namespace` overrides `owner` when both match: ${nonRoot} (namespace a) over ${nonRoot} (owner app-team)." text
-      )
-      || throw "sections: ${text}"
-    );
-
   # `kix.scorecard.effectiveSeverity` reads the new options, down to the
-  # place the caller names, and refuses the earlier name of a rule and the
-  # name of a rule that several rules replaced.
+  # place the caller names, and refuses the earlier name of a rule.
   scorecard-levels-effective-severity-reads-the-settings =
     let
       severityOf =
@@ -1491,14 +1175,6 @@ in
         reason = why;
       };
       old = builtins.tryEval (severityOf { } { rule = "reliability.gracefulShutdown"; });
-      split =
-        (helpers.loadCaughtFull ../../vocab/default.nix { inherit lib; }).scorecard.effectiveSeverity
-          {
-            rule = "reliability.hasProbes";
-            namespaceName = "a";
-            clusterConfig.scorecard.enable = true;
-          };
-      splitRecord = builtins.head (helpers.records split.thrown);
     in
     (
       severityOf { } { } == "error"
@@ -1520,8 +1196,6 @@ in
         } == null
       && severityOf { exceptions = [ accepted ]; } { instanceName = "web"; } == "error"
       && !old.success
-      && splitRecord.id == "K1272"
-      && lib.hasInfix "`reliability.hasProbes` is now `reliability.hasLivenessProbe` and `reliability.hasReadinessProbe`." splitRecord.message
       && severityOf { } { rule = "reliability.hasTerminationGracePeriod"; } == "info"
       && severityOf { } { rule = "reliability.hasReadinessProbe"; } == "warning"
     )

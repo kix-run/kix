@@ -11,345 +11,19 @@ use clap::parser::ValueSource;
 use clap::{Arg, ArgAction, ArgMatches};
 
 /// Commands that a release removed.
-pub const COMMANDS: &[RemovedCommand] = &[
-    RemovedCommand {
-        name: "health",
-        removed: Removed {
-            old: "kix health <cluster>",
-            new: "kix status <cluster> --check presence",
-            id: STATUS_MERGE,
-            note: "",
-        },
-    },
-    RemovedCommand {
-        name: "drift",
-        removed: Removed {
-            old: "kix drift",
-            new: "kix status [cluster] --check drift",
-            id: STATUS_MERGE,
-            note: "",
-        },
-    },
-    RemovedCommand {
-        name: "apply",
-        removed: Removed {
-            old: "kix apply",
-            new: "kix deploy",
-            id: "K9947",
-            note: "",
-        },
-    },
-    RemovedCommand {
-        name: "images",
-        removed: Removed {
-            old: "kix images",
-            new: "kix list images",
-            id: "K0450",
-            note: "",
-        },
-    },
-    RemovedCommand {
-        name: "snapshot save",
-        removed: Removed {
-            old: "kix snapshot save CLUSTER DIR",
-            new: "kix snapshot CLUSTER --out DIR",
-            id: "K2314",
-            note: "",
-        },
-    },
-    RemovedCommand {
-        name: "self update",
-        removed: Removed {
-            old: "kix self update",
-            new: "kix self upgrade",
-            id: "K4616",
-            note: "",
-        },
-    },
-    RemovedCommand {
-        name: "lib",
-        removed: Removed {
-            old: "kix lib update",
-            new: "kix upgrade --to {running}",
-            id: "K6054",
-            note: "A project whose `kix` input is a local folder or a branch, or that sets `library = \"self\"`, uses its library as it is, so it has nothing to update.",
-        },
-    },
-    RemovedCommand {
-        name: "secret",
-        removed: Removed {
-            old: "kix secret hash",
-            new: "",
-            id: "K4732",
-            note: "Kix now records the SHA-256 of each SOPS file itself, so there is nothing to compute. Delete any `hash` line from your SOPS secrets.",
-        },
-    },
-];
-
-/// `kix bundle CLUSTER FILE`, which names the file with a positional
-/// argument.
-pub const BUNDLE_FILE: Removed = Removed {
-    old: "kix bundle CLUSTER FILE",
-    new: "kix bundle CLUSTER --out FILE",
-    id: "K2314",
-    note: "",
-};
-
-/// `kix diff CLUSTER` with neither a bundle nor a build to compare against,
-/// which compared the build with the live cluster.
-pub const DIFF_WITHOUT_BASELINE: Removed = Removed {
-    old: "kix diff CLUSTER",
-    new: "kix plan CLUSTER --read-only",
-    id: "K3143",
-    note: "`kix diff` now only compares two builds, and needs `--from`, `--from-bundle`, or `--bundle`.",
-};
+pub const COMMANDS: &[RemovedCommand] = &[];
 
 /// Flags that a release removed from a command.
-pub const FLAGS: &[RemovedFlag] = &[
-    RemovedFlag {
-        command: "plan",
-        long: "current-activation",
-        takes_value: false,
-        removed: Removed {
-            old: "kix plan --current-activation",
-            new: "kix plan --offline",
-            id: "K3428",
-            note: "",
-        },
-    },
-    RemovedFlag {
-        command: "plan",
-        long: "prune-mode",
-        takes_value: true,
-        removed: Removed {
-            old: "kix plan --prune-mode",
-            new: "kix plan --skip-orphan-check",
-            id: "K4285",
-            note: "For `--prune-mode default`, leave the flag out.",
-        },
-    },
-    RemovedFlag {
-        command: "deploy",
-        long: "current-activation",
-        takes_value: false,
-        removed: Removed {
-            old: "kix deploy --current-activation",
-            new: "kix deploy --offline",
-            id: "K3428",
-            note: "",
-        },
-    },
-    RemovedFlag {
-        command: "deploy",
-        long: "prune-mode",
-        takes_value: true,
-        removed: Removed {
-            old: "kix deploy --prune-mode",
-            new: "kix deploy --skip-orphan-check",
-            id: "K4285",
-            note: "For `--prune-mode default`, leave the flag out.",
-        },
-    },
-    RemovedFlag {
-        command: "plan",
-        long: "save",
-        takes_value: true,
-        removed: Removed {
-            old: "kix plan --save FILE",
-            new: "kix plan --out FILE",
-            id: "K2314",
-            note: "",
-        },
-    },
-    RemovedFlag {
-        command: "diff",
-        long: "save",
-        takes_value: true,
-        removed: Removed {
-            old: "kix diff --save FILE",
-            new: "kix diff --out FILE",
-            id: "K2314",
-            note: "",
-        },
-    },
-    RemovedFlag {
-        command: "deploy",
-        long: "tui",
-        takes_value: false,
-        removed: Removed {
-            old: "kix deploy --tui",
-            new: "kix deploy --log-format tui",
-            id: "K5429",
-            note: "",
-        },
-    },
-    RemovedFlag {
-        command: "deploy",
-        long: "group-by-ns",
-        takes_value: false,
-        removed: Removed {
-            old: "kix deploy --group-by-ns",
-            new: "kix deploy --group-by namespace",
-            id: "K5429",
-            note: "",
-        },
-    },
-    RemovedFlag {
-        command: "deploy",
-        long: "fold-height",
-        takes_value: true,
-        removed: Removed {
-            old: "kix deploy --fold-height N",
-            new: "KIX_TUI_HEIGHT=N kix deploy",
-            id: "K5429",
-            note: "",
-        },
-    },
-    RemovedFlag {
-        command: "rollback",
-        long: "list",
-        takes_value: false,
-        removed: Removed {
-            old: "kix rollback CLUSTER --list",
-            new: "kix history CLUSTER",
-            id: "K5914",
-            note: "",
-        },
-    },
-    RemovedFlag {
-        command: "gc",
-        long: "hard",
-        takes_value: false,
-        removed: Removed {
-            old: "kix gc --hard",
-            new: "kix gc --full-scan",
-            id: "K9205",
-            note: "",
-        },
-    },
-    RemovedFlag {
-        command: "gc",
-        long: "include-unstamped",
-        takes_value: false,
-        removed: Removed {
-            old: "kix gc --include-unstamped",
-            new: "kix gc --full-scan --include unattributed",
-            id: "K9205",
-            note: "",
-        },
-    },
-    RemovedFlag {
-        command: "gc",
-        long: "include-unattributed",
-        takes_value: false,
-        removed: Removed {
-            old: "kix gc --include-unattributed",
-            new: "kix gc --full-scan --include unattributed",
-            id: "K9205",
-            note: "",
-        },
-    },
-    RemovedFlag {
-        command: "gc",
-        long: "include-copies",
-        takes_value: false,
-        removed: Removed {
-            old: "kix gc --include-copies",
-            new: "kix gc --full-scan --include copies",
-            id: "K9205",
-            note: "",
-        },
-    },
-    RemovedFlag {
-        command: "list packages",
-        long: "cluster",
-        takes_value: true,
-        removed: Removed {
-            old: "kix list packages --cluster CLUSTER",
-            new: "kix list packages CLUSTER",
-            id: "K0450",
-            note: "",
-        },
-    },
-    RemovedFlag {
-        command: "export",
-        long: "for",
-        takes_value: true,
-        removed: Removed {
-            old: "kix export --for",
-            new: "kix export --with-kix-metadata",
-            id: "K6794",
-            note: "That keeps Kix's annotations and records, as `--for audit` did. For `--for exit`, leave the flag out.",
-        },
-    },
-    RemovedFlag {
-        command: "upgrade",
-        long: "preview",
-        takes_value: false,
-        removed: Removed {
-            old: "kix upgrade --preview",
-            new: "kix upgrade --dry-run",
-            id: "K4616",
-            note: "",
-        },
-    },
-    RemovedFlag {
-        command: "upgrade",
-        long: "ack",
-        takes_value: true,
-        removed: Removed {
-            old: "kix upgrade --ack ID",
-            new: "kix upgrade --acknowledge ID",
-            id: "K4616",
-            note: "",
-        },
-    },
-    RemovedFlag {
-        command: "check",
-        long: "sarif",
-        takes_value: false,
-        removed: Removed {
-            old: "kix check --sarif",
-            new: "kix check -o sarif",
-            id: "K0719",
-            note: "",
-        },
-    },
-    RemovedFlag {
-        command: "graph",
-        long: "format",
-        takes_value: true,
-        removed: Removed {
-            old: "kix graph --format",
-            new: "kix graph -o tree|dot|json",
-            id: "K4721",
-            note: "",
-        },
-    },
-    RemovedFlag {
-        command: "status",
-        long: "operator",
-        takes_value: false,
-        removed: Removed {
-            old: "kix status --operator",
-            new: "kix status <cluster>",
-            id: STATUS_MERGE,
-            note: "",
-        },
-    },
-];
-
-/// The id of the change record that merged `kix health` and `kix drift`
-/// into `kix status`. The refusal prints it as `[K6116]`.
-const STATUS_MERGE: &str = "K6116";
+pub const FLAGS: &[RemovedFlag] = &[];
 
 /// What a user typed that no longer works, and what to type instead.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Removed {
     /// The old form as the user would type it, such as `kix gc --hard`.
     pub old: &'static str,
-    /// The form that replaces it, such as `kix gc --full-scan`, or "" when
-    /// nothing does. Kix puts its own version in place of [`RUNNING`].
+    /// The form that replaces it, such as `kix gc --full-scan`. Every removal
+    /// names one, because the refusal must tell the user what to type
+    /// instead. Kix puts its own version in place of [`RUNNING`].
     pub new: &'static str,
     /// The id of the change record that removed it, such as `K1234`.
     pub id: &'static str,
@@ -390,39 +64,30 @@ impl Removed {
         format!("[{}] `{}` was removed.", self.id, self.old)
     }
 
-    /// Return what to type instead and why, or an empty string when the
-    /// removal has no replacement and no note.
+    /// Return what to type instead, followed by the note when there is one.
     fn advice(&self) -> String {
         let new = self
             .new
             .replace(RUNNING, &kix::version::running().release());
-        let mut advice = Vec::new();
-        if !new.is_empty() {
-            advice.push(format!("Use `{new}` instead."));
+        let advice = format!("Use `{new}` instead.");
+        if self.note.is_empty() {
+            advice
+        } else {
+            format!("{advice} {}", self.note)
         }
-        if !self.note.is_empty() {
-            advice.push(self.note.to_string());
-        }
-        advice.join(" ")
     }
 
     /// Return the refusal as one line, for tests that quote it.
     #[cfg(test)]
     pub fn message(&self) -> String {
-        match self.advice() {
-            advice if advice.is_empty() => self.headline(),
-            advice => format!("{} {advice}", self.headline()),
-        }
+        format!("{} {}", self.headline(), self.advice())
     }
 
     /// Return the error for a command line Kix no longer accepts. It prints
     /// like other refusals of what the user typed, with the advice under
     /// `help:`.
     pub fn refusal(&self) -> miette::Report {
-        match self.advice() {
-            advice if advice.is_empty() => miette::miette!("{}", self.headline()),
-            advice => miette::miette!(help = advice, "{}", self.headline()),
-        }
+        miette::miette!(help = self.advice(), "{}", self.headline())
     }
 }
 
@@ -501,52 +166,6 @@ fn flag_id(flag: &RemovedFlag) -> &'static str {
     Box::leak(format!("removed-{}", flag.long).into_boxed_str())
 }
 
-/// Return the removed form that a parsed command uses, for the forms that
-/// [`find`] cannot see: a removed positional argument, and `kix diff` with
-/// nothing to compare against.
-pub fn refused(command: &crate::cli::Command) -> Option<&'static Removed> {
-    use crate::cli::Command;
-    match command {
-        Command::Bundle(args) if args.removed_file.is_some() => Some(&BUNDLE_FILE),
-        Command::Gc(args) if args.includes(crate::cli::Include::Unstamped) => {
-            Some(&GC_INCLUDE_UNSTAMPED)
-        }
-        Command::Diff(args)
-            if args.from.is_none() && args.from_bundle.is_none() && args.bundle.is_none() =>
-        {
-            Some(&DIFF_WITHOUT_BASELINE)
-        }
-        _ => None,
-    }
-}
-
-/// `kix gc --include unstamped`. Kix decides that an object is its own from
-/// its field managers, so no object Kix wrote is left out for lacking its
-/// identity hash annotation.
-pub const GC_INCLUDE_UNSTAMPED: Removed = Removed {
-    old: "kix gc --include unstamped",
-    new: "kix gc --full-scan --include unattributed",
-    id: "K5538",
-    note: "Kix now identifies its objects from Kubernetes field-manager metadata instead of Kix's identity hash annotation, so `kix gc --full-scan` already checks objects belonging to this cluster. Pass `--include unattributed` only when no deployment record or `kix/<cluster>` field manager ties the object to a Kix cluster.",
-};
-
-/// The variable `KIX_OUTPUT`, which set `-o` for every command.
-pub const OUTPUT_VARIABLE: Removed = Removed {
-    old: "KIX_OUTPUT",
-    new: "-o FORMAT",
-    id: "K8738",
-    note: "Unset KIX_OUTPUT, and pass -o to each command whose output a script reads.",
-};
-
-/// Return the removed environment variable that is set, if any.
-///
-/// An empty value counts as unset, as it does for the variables Kix reads.
-pub fn refused_variable() -> Option<&'static Removed> {
-    std::env::var_os("KIX_OUTPUT")
-        .is_some_and(|v| !v.is_empty())
-        .then_some(&OUTPUT_VARIABLE)
-}
-
 /// Return the removed command or flag that `matches` uses, if any.
 pub fn find<'a>(
     matches: &ArgMatches,
@@ -619,27 +238,6 @@ mod tests {
     }
 
     #[test]
-    fn lib_update_names_the_running_version() {
-        let lib = super::COMMANDS.iter().find(|c| c.name == "lib").unwrap();
-        assert_eq!(
-            lib.removed.message(),
-            format!(
-                "[K6054] `kix lib update` was removed. Use `kix upgrade --to {}` instead. A project whose `kix` input is a local folder or a branch, or that sets `library = \"self\"`, uses its library as it is, so it has nothing to update.",
-                kix::version::running().release()
-            )
-        );
-    }
-
-    #[test]
-    fn secret_hash_says_there_is_nothing_to_compute() {
-        let secret = super::COMMANDS.iter().find(|c| c.name == "secret").unwrap();
-        assert_eq!(
-            secret.removed.message(),
-            "[K4732] `kix secret hash` was removed. Kix now records the SHA-256 of each SOPS file itself, so there is nothing to compute. Delete any `hash` line from your SOPS secrets."
-        );
-    }
-
-    #[test]
     fn the_refusal_names_the_replacement_and_the_change_record() {
         let message = FLAGS[0].removed.message();
         assert!(message.starts_with("[K9002] "), "{message}");
@@ -693,37 +291,24 @@ mod tests {
     }
 
     #[test]
-    fn the_old_format_flags_are_refused() {
-        let found = |args: &[&str]| {
-            let matches = crate::cli::command()
-                .try_get_matches_from(args)
-                .expect("parses");
-            find(&matches, super::COMMANDS, super::FLAGS).map(|r| r.id)
-        };
-        assert_eq!(found(&["kix", "check", "c", "--sarif"]), Some("K0719"));
-        assert_eq!(
-            found(&["kix", "graph", "c", "--format", "dot"]),
-            Some("K4721")
-        );
-        assert_eq!(found(&["kix", "graph", "c", "-o", "dot"]), None);
-        let messages: Vec<String> = super::FLAGS.iter().map(|f| f.removed.message()).collect();
-        assert!(
-            messages.iter().any(|m| m.starts_with("[K0719] ")),
-            "{messages:?}"
-        );
-        assert!(
-            messages.iter().any(|m| m.starts_with("[K4721] ")),
-            "{messages:?}"
-        );
-    }
-
-    #[test]
     fn stubs_stay_out_of_help() {
         let help = command().render_long_help().to_string();
         assert!(!help.contains("lint"), "{help}");
         let mut gc = command();
         let gc = gc.find_subcommand_mut("gc").expect("gc");
         assert!(!gc.render_long_help().to_string().contains("everything"));
+    }
+
+    /// A refusal must say what to type instead.
+    #[test]
+    fn every_real_removal_names_a_replacement() {
+        let removals = super::COMMANDS
+            .iter()
+            .map(|c| &c.removed)
+            .chain(super::FLAGS.iter().map(|f| &f.removed));
+        for r in removals {
+            assert!(!r.new.trim().is_empty(), "{} names no replacement", r.old);
+        }
     }
 
     /// A stub must not shadow a live command or flag.
@@ -738,158 +323,5 @@ mod tests {
             assert!(cmd.is_none(), "{}", c.name);
         }
         register(live, super::COMMANDS, super::FLAGS).debug_assert();
-    }
-
-    fn refused_id(args: &[&str]) -> Option<&'static str> {
-        let matches = crate::cli::command()
-            .try_get_matches_from(args)
-            .expect("parses");
-        if let Some(r) = find(&matches, super::COMMANDS, super::FLAGS) {
-            return Some(r.id);
-        }
-        let cli = crate::cli::Cli::from_arg_matches(&matches).expect("converts");
-        refused(&cli.command).map(|r| r.id)
-    }
-
-    /// Each renamed command and flag of 0.10 is refused with its record's id,
-    /// and its replacement parses.
-    #[test]
-    fn the_0_10_renames_are_refused() {
-        for (old, new, id) in [
-            (
-                &["kix", "apply", "c"][..],
-                &["kix", "deploy", "c"][..],
-                "K9947",
-            ),
-            (
-                &["kix", "images", "c", "--sources"],
-                &["kix", "list", "images", "c", "--sources"],
-                "K0450",
-            ),
-            (
-                &["kix", "list", "packages", "--cluster", "c"],
-                &["kix", "list", "packages", "c"],
-                "K0450",
-            ),
-            (
-                &["kix", "snapshot", "save", "c", "d"],
-                &["kix", "snapshot", "c", "--out", "d"],
-                "K2314",
-            ),
-            (
-                &["kix", "bundle", "c", "f"],
-                &["kix", "bundle", "c", "--out", "f"],
-                "K2314",
-            ),
-            (
-                &["kix", "plan", "c", "--save", "f"],
-                &["kix", "plan", "c", "--out", "f"],
-                "K2314",
-            ),
-            (
-                &["kix", "diff", "c", "--from", "x", "--save", "f"],
-                &["kix", "diff", "c", "--from", "x", "--out", "f"],
-                "K2314",
-            ),
-            (
-                &["kix", "diff", "c"],
-                &["kix", "plan", "c", "--read-only"],
-                "K3143",
-            ),
-            (
-                &["kix", "plan", "c", "--current-activation"],
-                &["kix", "plan", "c", "--offline"],
-                "K3428",
-            ),
-            (
-                &["kix", "deploy", "c", "--current-activation"],
-                &["kix", "deploy", "c", "--offline"],
-                "K3428",
-            ),
-            (
-                &["kix", "deploy", "c", "--prune-mode", "no"],
-                &["kix", "deploy", "c", "--skip-orphan-check"],
-                "K4285",
-            ),
-            (
-                &["kix", "deploy", "c", "--tui"],
-                &["kix", "deploy", "c", "--log-format", "tui"],
-                "K5429",
-            ),
-            (
-                &["kix", "deploy", "c", "--group-by-ns"],
-                &["kix", "deploy", "c", "--group-by", "namespace"],
-                "K5429",
-            ),
-            (
-                &["kix", "deploy", "c", "--fold-height", "9"],
-                &["kix", "deploy", "c"],
-                "K5429",
-            ),
-            (
-                &["kix", "rollback", "c", "--list"],
-                &["kix", "history", "c"],
-                "K5914",
-            ),
-            (
-                &["kix", "gc", "c", "--hard"],
-                &["kix", "gc", "c", "--full-scan"],
-                "K9205",
-            ),
-            (
-                &["kix", "gc", "c", "--hard", "--include-unstamped"],
-                &[
-                    "kix",
-                    "gc",
-                    "c",
-                    "--full-scan",
-                    "--include",
-                    "unattributed,copies",
-                ],
-                "K9205",
-            ),
-            (
-                &[
-                    "kix",
-                    "gc",
-                    "c",
-                    "--full-scan",
-                    "--include",
-                    "copies,unstamped",
-                ],
-                &[
-                    "kix",
-                    "gc",
-                    "c",
-                    "--full-scan",
-                    "--include",
-                    "copies,unattributed",
-                ],
-                "K5538",
-            ),
-            (
-                &["kix", "export", "c", "--for", "audit"],
-                &["kix", "export", "c", "--with-kix-metadata"],
-                "K6794",
-            ),
-            (
-                &["kix", "self", "update"],
-                &["kix", "self", "upgrade"],
-                "K4616",
-            ),
-            (
-                &["kix", "upgrade", "--preview"],
-                &["kix", "upgrade", "--dry-run"],
-                "K4616",
-            ),
-            (
-                &["kix", "upgrade", "--ack", "m"],
-                &["kix", "upgrade", "--acknowledge", "m"],
-                "K4616",
-            ),
-        ] {
-            assert_eq!(refused_id(old), Some(id), "{old:?}");
-            assert_eq!(refused_id(new), None, "{new:?}");
-        }
     }
 }

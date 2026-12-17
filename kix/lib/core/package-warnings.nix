@@ -9,7 +9,7 @@
 { lib }:
 let
   errors = import ./error.nix { inherit lib; };
-  inherit (errors) registry;
+  inherit (import ./util.nix { inherit lib; }) nearest;
 
   defaultName = "library.packageWarning";
 
@@ -45,8 +45,14 @@ rec {
           message = "meta.name is ${builtins.toJSON packageName}, which is not a valid package name. Kix stopped the build.";
           fix = "Set meta.name to lowercase letters, digits, and hyphens, starting and ending with a letter or digit, such as \"my-package\".";
         }
-        ++ lib.optional (!nameGiven && builtins.isAttrs declared && declared != { }) {
-          message = "meta.warnings declares ${quoted (builtins.attrNames declared)}, but meta.name is not set. Kix needs meta.name to form each full warning name (`package.<meta.name>.<shortName>`), so Kix stopped the build.";
+        # Checked whatever form `meta.warnings` has, so that a package with
+        # both problems hears about both in one build.
+        ++ lib.optional (!nameGiven && declared != { } && declared != [ ]) {
+          message =
+            if builtins.isAttrs declared then
+              "meta.warnings declares ${quoted (builtins.attrNames declared)}, but meta.name is not set. Kix needs meta.name to form each full warning name (`package.<meta.name>.<shortName>`), so Kix stopped the build."
+            else
+              "meta.warnings is set, but meta.name is not set. Kix needs meta.name to form each full warning name (`package.<meta.name>.<shortName>`), so Kix stopped the build.";
           fix = "Set meta.name to the package's name, such as \"my-package\".";
         };
 
@@ -144,7 +150,7 @@ rec {
     let
       r = if builtins.isString w then { message = w; } else w;
       rule = r.rule or null;
-      near = if builtins.isString rule then registry.nearest shorts rule else null;
+      near = if builtins.isString rule then nearest shorts rule else null;
       message = if builtins.isString (r.message or null) then r.message else "(no message)";
     in
     if !builtins.isAttrs r then

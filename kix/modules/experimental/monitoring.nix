@@ -30,7 +30,9 @@
 # `monitoring.loki.enabled` adds Loki (the loki package) and its claim
 # `loki-storage` to the same namespace, and Grafana gets a Loki datasource
 # from it. Tune Loki through its own options:
-#   instances.monitoring-system.loki.config.settings.limits_config.retention_period = "720h";
+#   instances.monitoring-system.loki.config.retention.period = "720h";
+# To keep Loki's logs in a bucket, wire `deps.s3Bucket` on that instance
+# and set `bucketFrom` (see the loki package's header).
 # `monitoring.lokiLogs.enabled` (on with Loki) adds the loki-logs agent,
 # which ships every pod's logs to that Loki.
 #
@@ -194,7 +196,7 @@ in
       storageSize = lib.mkOption {
         type = quantity.type;
         default = "10Gi";
-        description = "Size of the claim behind Loki, which holds every log line for the retention period. For a StorageClass, set `instances.<monitoring.namespace>.loki-storage.config.storageClassName`.";
+        description = "Size of Loki's PersistentVolumeClaim (`loki-storage`). Without `deps.s3Bucket` on the `loki` instance, this volume holds all stored logs for the retention period. With `deps.s3Bucket`, it holds only the write-ahead log and working index files, so a few GiB is enough. To set a StorageClass, configure `instances.<monitoring.namespace>.loki-storage.config.storageClassName`.";
       };
     };
 

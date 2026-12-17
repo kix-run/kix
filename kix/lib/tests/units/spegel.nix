@@ -43,7 +43,28 @@ let
       flavor
       { inherit instances; }
       module
+      approval
     ];
+
+  # Approve the host mounts of spegel/spegel at the flavour's containerd
+  # paths.
+  approval =
+    { config, ... }:
+    let
+      inherit (config.cluster) containerd;
+      rw = path: {
+        inherit path;
+        write = true;
+      };
+    in
+    {
+      instances.spegel.spegel.approve.hostPath = [
+        (rw containerd.registryConfigPath)
+        (rw containerd.socket)
+        containerd.contentPath
+        (rw "/var/lib/spegel")
+      ];
+    };
 
   withArgs = extraArgs: {
     spegel.spegel = {

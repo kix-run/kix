@@ -129,12 +129,6 @@ in
     owner = "platform";
     # securityContext.appArmorProfile is served from 1.30.
     k8s.minVersion = "1.30";
-    # The eBPF driver is loaded by root with BPF, PERFMON, SYS_RESOURCE, and
-    # SYS_PTRACE added to the runtime's default capabilities; the container
-    # is not privileged.
-    unsafe = [ "run-as-root" ];
-    # hostPath mounts and capabilities beyond the baseline set.
-    podSecurity = "privileged";
   };
 
   options = {

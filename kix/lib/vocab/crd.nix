@@ -1,3 +1,6 @@
+# Build CustomResourceDefinition specs with pipeable helpers (`fromKind`,
+# `withVersion`, `withSchema`, and the rest), which `scope.mkCRD` seals.
+
 { lib }:
 
 let

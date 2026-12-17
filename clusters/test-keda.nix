@@ -50,6 +50,10 @@
 { kix, packages }:
 
 let
+  approvals = import ./approvals.nix;
+in
+
+let
   # The scale target, the Job that creates the stream and consumer the
   # trigger reads, and the ScaledObject.
   workerPackage =
@@ -266,6 +270,7 @@ in
 kix.buildCluster {
   name = "keda";
   modules = [
+    (approvals.cilium { })
     kix.flavors.kind
 
     (

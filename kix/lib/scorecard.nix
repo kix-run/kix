@@ -1,10 +1,25 @@
+# Decide the level of every finding and build the scorecard report.
+#
+# `resolve` is the one function that decides what a cluster reports for a
+# finding. It takes the most specific matching entry of `scorecard.exceptions`,
+# then the package's acceptance unless
+# `scorecard.levels.<rule>.honorPackageAcceptances` is false, then
+# `scorecard.levels`, then the rule's built-in level capped at
+# `scorecard.maxDefaultLevel`. The four `evaluate*Rules` functions share one
+# body, `evaluate`, and `resolveWarnings` puts the library's warnings through
+# `resolve` too.
+#
+# A builder call's `accept` entries are checked here (`checkAcceptances`), and
+# an entry that covers no finding becomes a `scorecard.unusedAcceptance`
+# finding. `settingProblems` checks the cluster's own settings, and
+# `errorAssertions` turns each finding at `error` into a failed assertion.
+
 { lib }:
 
 let
   inherit (import ./core/error.nix { inherit lib; }) fail;
   inherit (import ./core/util.nix { inherit lib; }) discardContextDeep;
   registry = import ./rules/registry.nix { inherit lib; };
-  unsafe = import ./unsafe.nix { inherit lib; };
   builtInRules = import ./rules { inherit lib; };
   # The levels a cluster may write, lowest first. `off` means that the
   # finding is not reported at all. A rule's own `severity` is one of the
@@ -115,6 +130,8 @@ let
         flattenRules builtInRules ++ flattenRules reservedRules ++ flattenRules clusterRules
       )
     );
+
+  builtInNames = map (r: r.name) (flattenRules builtInRules);
 
   libraryNames = builtins.filter (lib.hasPrefix "library.") registry.names;
 
@@ -233,8 +250,8 @@ let
   #
   # 1. The entry of `scorecard.exceptions` that matches `target` and that
   #    `narrowest` picks.
-  # 2. `acceptance`, which is the package's `accept` entry or `meta.unsafe`
-  #    grant for the finding, unless `scorecard.levels.<rule>` sets
+  # 2. `acceptance`, which is the package's `accept` entry for the
+  #    finding, unless `scorecard.levels.<rule>` sets
   #    `honorPackageAcceptances = false`.
   # 3. `scorecard.levels.<rule>`.
   # 4. The rule's built-in level, capped at `scorecard.maxDefaultLevel`.
@@ -320,19 +337,6 @@ let
   checkAppliesTo =
     rule: ctx: if rule ? appliesTo && rule.appliesTo != null then rule.appliesTo ctx else true;
 
-  # Return the acceptance a `meta.unsafe` grant gives a finding.
-  grantAcceptance = grant: {
-    by = "grant";
-    reason = "The package declares the meta.unsafe grant \"${grant}\", so it ${
-      unsafe.registry.${grant}.description or "is exempt from this rule"
-    }.";
-  };
-
-  # Return the grant that excuses `rule` for a package with `meta`, or null.
-  heldGrant =
-    rule: meta:
-    if rule ? grant && builtins.elem rule.grant (meta.unsafe or [ ]) then rule.grant else null;
-
   # Build the finding a report holds from what a rule's check returned and
   # from `resolved`, the result of `resolve` for it.
   mkFinding =
@@ -378,18 +382,15 @@ let
     f.rule == entry.rule && (entry.container == null || (f.container or null) == entry.container);
 
   # Return the acceptance a package gives finding `finding` of rule
-  # `ruleName`, or null: its `meta.unsafe` grant for the rule, or else the
-  # first of its `accept` entries that covers the finding.
+  # `ruleName`, or null: the first of its `accept` entries that covers the
+  # finding.
   packageAcceptance =
     {
       ruleName,
-      rule,
-      meta,
       accept,
       finding,
     }:
     let
-      grant = heldGrant rule meta;
       entry = lib.findFirst (
         e:
         covers e {
@@ -398,15 +399,103 @@ let
         }
       ) null accept;
     in
-    if grant != null then
-      grantAcceptance grant
-    else if entry != null then
+    if entry != null then
       {
         by = "package";
         inherit (entry) reason;
       }
     else
       null;
+
+  # The targets an entry of `scorecard.exceptions` can match, for each
+  # subject of a finding. Any finding can name its namespace, an object,
+  # and a container. The instance and its owner are known only where one
+  # instance holds the finding. A library or package warning names no
+  # container (`resolveWarnings`). `settingProblems` refuses an entry whose
+  # targets no finding of its rules can have.
+  targetsOf = {
+    manifest = reachOrder;
+    package = reachOrder;
+    namespace = [
+      "container"
+      "object"
+      "namespace"
+    ];
+    cluster = [
+      "container"
+      "object"
+      "namespace"
+    ];
+    warning = [
+      "object"
+      "instance"
+      "namespace"
+      "owner"
+    ];
+  };
+
+  # Run the rules of one subject and return their findings. `rules` is what
+  # `rulesBySubject` returns, and `ctx` is what each rule's `appliesTo` and
+  # `check` receive. `place` holds what the subject knows about where every
+  # finding is: `namespace`, `instance` (the instance's name), `owner`, and
+  # for a manifest rule the object's `kind` and `resource` name. A finding
+  # gives the rest itself, as `namespace`, `kind`, `resource`, and
+  # `container`. `resolve` receives every target the finding has, so an
+  # entry of `scorecard.exceptions` can name the object of a cluster
+  # finding as it names the object of a manifest finding.
+  evaluate =
+    {
+      subject,
+      rules,
+      ctx,
+      settings,
+      place ? { },
+      accept ? [ ],
+      keepOff ? false,
+    }:
+    let
+      fromPlace = f: k: if (place.${k} or null) != null then place.${k} else f.${k} or null;
+      findingsOf =
+        { name, rule }:
+        map (
+          f:
+          let
+            namespace = fromPlace f "namespace";
+            kind = fromPlace f "kind";
+            resource = fromPlace f "resource";
+            instance = place.instance or null;
+          in
+          mkFinding {
+            ruleName = name;
+            resolved = resolve {
+              inherit settings rule;
+              ruleName = name;
+              target = {
+                inherit namespace;
+                owner = place.owner or null;
+                instance = if instance == null then null else "${namespace}/${instance}";
+                object = if kind == null || resource == null then null else "${kind}/${resource}";
+                container = f.container or null;
+              };
+              acceptance = packageAcceptance {
+                inherit accept;
+                ruleName = name;
+                finding = f;
+              };
+            };
+            level = subject;
+            finding = f;
+            namespaceName = namespace;
+            instanceName = instance;
+            resourceKind = kind;
+            resourceName = resource;
+            tags = rule.tags or [ ];
+          }
+        ) (if mayReport settings name && checkAppliesTo rule ctx then rule.check ctx else [ ]);
+    in
+    builtins.filter (f: keepOff || !(isOff f)) (
+      builtins.concatMap findingsOf (rules.${subject} or [ ])
+    );
 
   # Rules that Kix reports itself and that no rule set defines. They take
   # the same cluster settings as a rule in `scorecard.rules`.
@@ -433,8 +522,20 @@ rec {
     reservedRules
     ;
 
+  # Return the rules of `rules`, a rule set such as `scorecard.rules`, as
+  # `flattenRules` lists them, grouped by subject: `{ manifest = [ ... ];
+  # package = [ ... ]; namespace = [ ... ]; cluster = [ ... ]; }`. The
+  # evaluators take this set, so a cluster flattens its rules once.
+  rulesBySubject = rules: lib.groupBy (r: r.rule.level) (flattenRules rules);
+
+  # Return whether the cluster's `scorecard` options run the policy rules.
+  # The levels and exceptions for library and package warnings apply
+  # whatever this returns.
+  enabled = settings: (settings.enable or false) && (settings.rules or { }) != { };
+
   evaluateManifestRules =
     {
+      # The cluster's rules, as `rulesBySubject` returns them.
       rules,
       resource,
       instanceName,
@@ -452,60 +553,33 @@ rec {
       # `severity`, for `reportUnusedAcceptances`.
       keepOff ? false,
     }:
-    let
-      manifestRules = builtins.filter (r: (r.rule.level or "") == "manifest") (flattenRules rules);
-    in
-    builtins.filter (f: keepOff || !(isOff f)) (
-      builtins.concatMap (
-        { name, rule }:
-        let
-          # Include package metadata so a cluster's own rule can read it.
-          ctx = {
-            inherit
-              resource
-              instanceName
-              namespaceName
-              meta
-              acceptedSecretSources
-              defaultLimits
-              ;
-          };
-          findings = if mayReport settings name && checkAppliesTo rule ctx then rule.check ctx else [ ];
-        in
-        map (
-          f:
-          mkFinding {
-            ruleName = name;
-            resolved = resolve {
-              inherit settings rule;
-              ruleName = name;
-              target = {
-                namespace = namespaceName;
-                inherit owner;
-                instance = "${namespaceName}/${instanceName}";
-                object =
-                  if resource ? kind && (resource.metadata.name or null) != null then
-                    "${resource.kind}/${resource.metadata.name}"
-                  else
-                    null;
-                container = f.container or null;
-              };
-              acceptance = packageAcceptance {
-                inherit rule meta accept;
-                ruleName = name;
-                finding = f;
-              };
-            };
-            level = "manifest";
-            finding = f;
-            inherit namespaceName instanceName;
-            resourceKind = resource.kind or null;
-            resourceName = resource.metadata.name or null;
-            tags = rule.tags or [ ];
-          }
-        ) findings
-      ) manifestRules
-    );
+    evaluate {
+      subject = "manifest";
+      inherit
+        rules
+        settings
+        accept
+        keepOff
+        ;
+      # Include package metadata so a cluster's own rule can read it.
+      ctx = {
+        inherit
+          resource
+          instanceName
+          namespaceName
+          meta
+          acceptedSecretSources
+          defaultLimits
+          ;
+      };
+      place = {
+        namespace = namespaceName;
+        instance = instanceName;
+        inherit owner;
+        kind = resource.kind or null;
+        resource = resource.metadata.name or null;
+      };
+    };
 
   evaluatePackageRules =
     {
@@ -530,56 +604,34 @@ rec {
       accept ? [ ],
       keepOff ? false,
     }:
-    let
-      packageRules = builtins.filter (r: (r.rule.level or "") == "package") (flattenRules rules);
-    in
-    builtins.filter (f: keepOff || !(isOff f)) (
-      builtins.concatMap (
-        { name, rule }:
-        let
-          ctx = {
-            inherit
-              resources
-              resourceObjects
-              parts
-              config
-              meta
-              instanceName
-              namespaceName
-              annotationDomainIndex
-              resolvedDepTargets
-              knownAnnotationDomains
-              ;
-          };
-          findings = if mayReport settings name && checkAppliesTo rule ctx then rule.check ctx else [ ];
-        in
-        map (
-          f:
-          mkFinding {
-            ruleName = name;
-            resolved = resolve {
-              inherit settings rule;
-              ruleName = name;
-              target = {
-                namespace = namespaceName;
-                inherit owner;
-                instance = "${namespaceName}/${instanceName}";
-                container = f.container or null;
-              };
-              acceptance = packageAcceptance {
-                inherit rule meta accept;
-                ruleName = name;
-                finding = f;
-              };
-            };
-            level = "package";
-            finding = f;
-            inherit namespaceName instanceName;
-            tags = rule.tags or [ ];
-          }
-        ) findings
-      ) packageRules
-    );
+    evaluate {
+      subject = "package";
+      inherit
+        rules
+        settings
+        accept
+        keepOff
+        ;
+      ctx = {
+        inherit
+          resources
+          resourceObjects
+          parts
+          config
+          meta
+          instanceName
+          namespaceName
+          annotationDomainIndex
+          resolvedDepTargets
+          knownAnnotationDomains
+          ;
+      };
+      place = {
+        namespace = namespaceName;
+        instance = instanceName;
+        inherit owner;
+      };
+    };
 
   evaluateNamespaceRules =
     {
@@ -592,43 +644,21 @@ rec {
       # including kinds emitted by the active network-policy-enforcer provider.
       networkPolicyKinds ? [ "NetworkPolicy" ],
     }:
-    let
-      nsRules = builtins.filter (r: (r.rule.level or "") == "namespace") (flattenRules rules);
+    evaluate {
+      subject = "namespace";
+      inherit rules settings;
       # Without string context, a rule can key an attribute set by a
       # manifest field. Namespace and cluster rules read no context.
-      plainResources = discardContextDeep resources;
-    in
-    builtins.filter (f: !(isOff f)) (
-      builtins.concatMap (
-        { name, rule }:
-        let
-          ctx = {
-            inherit
-              instances
-              namespaceName
-              networkPolicyKinds
-              ;
-            resources = plainResources;
-          };
-          findings = if mayReport settings name && checkAppliesTo rule ctx then rule.check ctx else [ ];
-        in
-        map (
-          f:
-          mkFinding {
-            ruleName = name;
-            resolved = resolve {
-              inherit settings rule;
-              ruleName = name;
-              target.namespace = namespaceName;
-            };
-            level = "namespace";
-            finding = f;
-            inherit namespaceName;
-            tags = rule.tags or [ ];
-          }
-        ) findings
-      ) nsRules
-    );
+      ctx = {
+        inherit
+          instances
+          namespaceName
+          networkPolicyKinds
+          ;
+        resources = discardContextDeep resources;
+      };
+      place.namespace = namespaceName;
+    };
 
   evaluateClusterRules =
     {
@@ -644,46 +674,19 @@ rec {
       # scrape network policies, which `allResources` does not hold.
       derivedResources ? [ ],
     }:
-    let
-      clusterRules = builtins.filter (r: (r.rule.level or "") == "cluster") (flattenRules rules);
-      plainAllResources = discardContextDeep allResources;
-      plainDerivedResources = discardContextDeep derivedResources;
-    in
-    builtins.filter (f: !(isOff f)) (
-      builtins.concatMap (
-        { name, rule }:
-        let
-          ctx = {
-            inherit
-              allInstances
-              clusterConfig
-              externalNames
-              ;
-            allResources = plainAllResources;
-            derivedResources = plainDerivedResources;
-          };
-          findings = if mayReport settings name && checkAppliesTo rule ctx then rule.check ctx else [ ];
-        in
-        map (
-          f:
-          mkFinding {
-            ruleName = name;
-            resolved = resolve {
-              inherit settings rule;
-              ruleName = name;
-              target.namespace = f.namespace or null;
-            };
-            level = "cluster";
-            finding = f;
-            tags = rule.tags or [ ];
-            # Preserve an optional resource identity on cluster-level findings
-            # so reports distinguish equal names in different namespaces.
-            namespaceName = f.namespace or null;
-            resourceName = f.resource or null;
-          }
-        ) findings
-      ) clusterRules
-    );
+    evaluate {
+      subject = "cluster";
+      inherit rules settings;
+      ctx = {
+        inherit
+          allInstances
+          clusterConfig
+          externalNames
+          ;
+        allResources = discardContextDeep allResources;
+        derivedResources = discardContextDeep derivedResources;
+      };
+    };
 
   # Validate the `accept` argument of a builder call and return its entries
   # as `{ rule; container; reason; }`, with `container` null when the entry
@@ -716,7 +719,7 @@ rec {
 
       # Names an entry may use: every policy rule of the scorecard.
       scorecardNames = lib.unique (
-        map (r: r.name) (flattenRules builtInRules)
+        builtInNames
         ++ lib.concatLists (
           lib.mapAttrsToList (
             category: rules:
@@ -737,25 +740,26 @@ rec {
           near = registry.nearest scorecardNames name;
           scope = definition.level or null;
         in
-        if entry == null && definition == null then
-          failWith (
-            {
-              message = "${subject}: `accept` names unknown scorecard rule `${name}`. Kix stopped evaluation.";
-              fix =
-                (
-                  if registry.isSplit name then
-                    "${registry.renamedSentence name} Replace this entry with a separate `accept` entry for each new rule that reports a finding here, keeping `reason`. "
-                  else if renamedTo != null then
-                    "Replace `${name}` with `${renamedTo}`. "
-                  else if near != null then
-                    "Did you mean `${near}`? "
-                  else
-                    ""
-                )
-                + "Use a rule name from `kix check` or the \"Scorecard and rules\" reference page.";
-            }
-            // lib.optionalAttrs (registry.isSplit name) { id = "K1272"; }
-          )
+        if entry == null && definition == null && registry.removed ? ${name} then
+          failWith {
+            inherit (registry.removed.${name}) id;
+            fix = "Remove this `accept` entry. ${registry.removed.${name}.now}";
+            message = "${subject}: `accept` names `${name}`, a scorecard rule that was removed. Kix stopped evaluation.";
+          }
+        else if entry == null && definition == null then
+          failWith {
+            message = "${subject}: `accept` names unknown scorecard rule `${name}`. Kix stopped evaluation.";
+            fix =
+              (
+                if renamedTo != null then
+                  "Replace `${name}` with `${renamedTo}`. "
+                else if near != null then
+                  "Did you mean `${near}`? "
+                else
+                  ""
+              )
+              + "Use a rule name from `kix check` or the \"Scorecard and rules\" reference page.";
+          }
         else if entry != null && entry.class == "guard" then
           failWith {
             message = "${subject}: `accept` cannot suppress `${name}`. Validation and Pod Security checks report objects that would be rejected by Kubernetes, would do nothing, or break a rule Kix depends on, and no package or setting can waive one, so Kix stopped evaluation.";
@@ -774,11 +778,7 @@ rec {
         else if level == "error" then
           failWith {
             message = "${subject}: `accept` cannot suppress `${name}` because its default severity is `error`. Packages can accept only `warning` and `info` scorecard rules, so Kix stopped evaluation.";
-            fix =
-              if definition.grant or null != null then
-                "Remove this `accept` entry. Fix the resource, or add \"${definition.grant}\" to the package's `meta.unsafe` (with a comment explaining why) if the software requires it."
-              else
-                "Remove this `accept` entry and fix the resource.";
+            fix = "Remove this `accept` entry and fix the resource. If the software requires this behavior, accept the finding in the cluster's `scorecard.exceptions` with `accept = true`.";
           }
         else if scope == "namespace" || scope == "cluster" then
           failWith {
@@ -881,6 +881,7 @@ rec {
     {
       objects,
       packageFindings ? [ ],
+      # The cluster's rules, as `rulesBySubject` returns them.
       rules,
       instanceName,
       namespaceName,
@@ -889,14 +890,14 @@ rec {
       reportEveryUnused ? false,
     }:
     let
-      definitions = builtins.listToAttrs (map (r: lib.nameValuePair r.name r.rule) (flattenRules rules));
+      definitions = builtins.listToAttrs (
+        map (r: lib.nameValuePair r.name r.rule) (lib.concatLists (builtins.attrValues rules))
+      );
 
       reportsUnused = name: reportEveryUnused || !(definitions.${name}.dependsOnClusterSettings or false);
       ruleRuns = name: definitions ? ${name} && mayReport settings name;
 
-      # A finding that a grant covers is the grant's, and no entry is used
-      # by it.
-      usedBy = e: f: covers e f && (f.accepted.by or null) != "grant";
+      usedBy = covers;
 
       unusedFor =
         o:
@@ -1099,30 +1100,23 @@ rec {
       quoted = lib.concatMapStringsSep ", " (n: "`${n}`");
       nix = lib.strings.escapeNixString;
 
-      # A name that several rules replaced gets its own record, with the id
-      # of that change. `place` names the option, or the entry of
+      # A name of a removed rule gets its own record, with the id of that
+      # change. `place` names the option, or the entry of
       # `scorecard.exceptions`, that holds `names`.
       unknown =
         option: place: names:
         let
-          split = builtins.filter registry.isSplit names;
+          gone = builtins.filter (n: registry.removed ? ${n}) names;
         in
-        unknownNames option place (lib.subtractLists split names)
-        ++ lib.optional (split != [ ]) {
-          id = "K1272";
+        unknownNames option place (lib.subtractLists gone names)
+        ++ map (n: {
+          inherit (registry.removed.${n}) id;
+          fix = "Remove `${n}` from ${place}. ${registry.removed.${n}.now}";
           clusterOption = "scorecard.${option}";
-          message = "In ${place}, ${quoted split} ${
-            if builtins.length split == 1 then "was" else "were"
-          } split into separate rules. Kix stopped the build.";
-          fix =
-            lib.concatMapStrings (n: "${registry.renamedSentence n} ") split
-            + (
-              if option == "levels" then
-                "Replace each old rule in scorecard.levels with the new rules, using the same setting."
-              else
-                "Replace each old rule in scorecard.exceptions with entries for the new rules you want to match."
-            );
-        };
+          message = "In ${place}, `${n}` names a ${
+            if lib.hasPrefix "library." n then "warning" else "rule"
+          } that was removed. Kix stopped the build.";
+        }) gone;
 
       unknownNames =
         option: place: names:
@@ -1207,6 +1201,17 @@ rec {
           patterned = builtins.filter (t: (e.${t} or null) != null && isPattern e.${t}) (
             lib.subtractLists patternTargets reachOrder
           );
+          named = builtins.filter (t: (e.${t} or null) != null) reachOrder;
+          # Library and package warnings are in no rule set.
+          subjects = lib.unique (map (n: definitions.${n}.level or "warning") matched);
+          reachable = builtins.any (s: lib.all (t: builtins.elem t targetsOf.${s}) named) subjects;
+          findingsOf = {
+            manifest = "manifest rules";
+            package = "package rules";
+            namespace = "namespace rules";
+            cluster = "cluster rules";
+            warning = "library and package warnings";
+          };
         in
         if reachOf e == null then
           [
@@ -1250,6 +1255,12 @@ rec {
           ++ lib.optional (patterned != [ ]) (
             problem "uses a `*` wildcard in ${quoted patterned}. Only `rule`, `namespace`, and `owner` support `*` wildcards." "Use an exact name in ${quoted patterned}, or match by `namespace` or `owner` instead."
           )
+          ++ lib.optional (!reachable) (
+            problem "cannot match any finding: no matched rule or warning supports every target field set here. ${lib.concatMapStringsSep " " (s: "Valid target fields for ${findingsOf.${s}}: ${quoted (lib.reverseList targetsOf.${s})}.") subjects}" "Change this entry to use only valid target fields, or remove the entry."
+            // {
+              id = "K2638";
+            }
+          )
           ++ lib.optional (accept && builtins.all (n: !(clusterMayAccept (definitionOf n))) matched) (
             problem "accepts `${e.rule}`, which cannot be accepted." "Remove the entry, or set `level` instead of `accept = true`."
           )
@@ -1264,289 +1275,6 @@ rec {
       ) (exceptionsOf settings);
     in
     levelProblems ++ exceptionProblems;
-
-  # Return one error record for each removed option that `settings`, the
-  # cluster's `scorecard` option set, still sets: `ruleOverrides` and
-  # `maxSeverity`. The fix shows the cluster's own settings in the form of
-  # the options that replaced them, and says where the new form gives
-  # another result than the old one did.
-  removedOptionProblems =
-    settings:
-    let
-      id = "K1113";
-      overrides = settings.ruleOverrides or null;
-      oldCap = settings.maxSeverity or null;
-      definitions = definitionsOf (settings.rules or { });
-      known = builtins.attrNames definitions;
-      builtIn = name: builtInLevel settings name definitions.${name};
-      validLevel = s: builtins.isString s && isValidSeverity s;
-      lowers = level: name: levelRank.${level} < levelRank.${builtIn name};
-      section = name: if builtins.isAttrs (overrides.${name} or null) then overrides.${name} else { };
-      nix = lib.strings.escapeNixString;
-      quoted = lib.concatMapStringsSep ", " (n: "`${n}`");
-      present = builtins.filter (e: e != null);
-
-      # Give the setting of each earlier rule name in `rules` to the names
-      # that replaced it, so the rewritten settings name current rules. A
-      # setting that names a current rule itself wins.
-      currentNames =
-        rules:
-        let
-          old = builtins.filter (n: registry.newNames n != [ ]) (builtins.attrNames rules);
-        in
-        builtins.foldl' (acc: name: acc // lib.genAttrs (registry.newNames name) (_: rules.${name})) { } old
-        // removeAttrs rules old;
-      renamedIn = rules: builtins.filter (n: registry.newNames n != [ ]) (builtins.attrNames rules);
-      oldNames = lib.unique (
-        renamedIn (section "byRule")
-        ++
-          builtins.concatMap
-            (
-              name:
-              builtins.concatMap (rules: lib.optionals (builtins.isAttrs rules) (renamedIn rules)) (
-                builtins.attrValues (section name)
-              )
-            )
-            [
-              "byNamespace"
-              "byOwner"
-            ]
-      );
-      capBefore = if validLevel oldCap then oldCap else "warning";
-      aboveCap = level: levelRank.${level} > levelRank.${capBefore};
-
-      # Say how to keep the result of a level that the old cap lowered, for
-      # the rules `names` that the setting matches. The capped default
-      # already is that result for a rule built in at the cap or above.
-      keepUnderCap =
-        names:
-        if names != [ ] && builtins.all (n: levelRank.${builtIn n} >= levelRank.${capBefore}) names then
-          "remove"
-        else if builtins.any (lowers capBefore) names then
-          "reason"
-        else
-          "write";
-
-      # Each `byRule` entry as `{ name; result; line; reason; }`, or null
-      # for an entry that sets nothing. `result` is a level or `off`.
-      ofRule =
-        name: o:
-        let
-          severity = o.severity or null;
-          off = builtins.isAttrs o && !(o.enabled or true);
-          needsReason = builtins.elem name known && lowers severity name;
-        in
-        if off then
-          {
-            inherit name;
-            result = "off";
-            what = name;
-            matched = [ ];
-            line = "scorecard.levels.${nix name} = { level = \"off\"; reason = \"...\"; };";
-            reason = true;
-          }
-        else if validLevel severity then
-          {
-            inherit name;
-            result = severity;
-            what = name;
-            matched = lib.optional (builtins.elem name known) name;
-            line =
-              if needsReason then
-                "scorecard.levels.${nix name} = { level = ${nix severity}; reason = \"...\"; };"
-              else
-                "scorecard.levels.${nix name} = ${nix severity};";
-            reason = needsReason;
-          }
-        else
-          null;
-
-      # Each `byNamespace` or `byOwner` entry as `{ target; pattern; rule;
-      # result; line; reason; }`.
-      ofTarget =
-        target: pattern: rules:
-        lib.mapAttrsToList (
-          rule: o:
-          let
-            severity = o.severity or null;
-            matched = builtins.filter (matchPattern rule) known;
-            needsReason = builtins.any (lowers severity) matched;
-          in
-          if validLevel severity then
-            {
-              inherit
-                target
-                pattern
-                rule
-                matched
-                ;
-              result = severity;
-              what = "${rule} (${target} ${pattern})";
-              line = "  ${exceptionText {
-                  inherit rule;
-                  ${target} = pattern;
-                  level = severity;
-                } needsReason}";
-              reason = needsReason;
-            }
-          else
-            null
-        ) (if builtins.isAttrs rules then currentNames rules else { });
-
-      levelEntries = present (lib.mapAttrsToList ofRule (currentNames (section "byRule")));
-      ofSection =
-        target: name: present (lib.concatLists (lib.mapAttrsToList (ofTarget target) (section name)));
-      namespaceEntries = ofSection "namespace" "byNamespace";
-      ownerEntries = ofSection "owner" "byOwner";
-      exceptionEntries = namespaceEntries ++ ownerEntries;
-      entries = levelEntries ++ exceptionEntries;
-      rewritten = lib.concatMapStringsSep "\n" (line: "  ${line}") (
-        map (e: e.line) levelEntries
-        ++ lib.optionals (exceptionEntries != [ ]) (
-          [ "scorecard.exceptions = [" ] ++ map (e: e.line) exceptionEntries ++ [ "];" ]
-        )
-      );
-
-      # The settings whose level the old cap lowered, by what keeps the
-      # earlier result.
-      raised = builtins.filter (e: e.result != "off" && aboveCap e.result) entries;
-      raisedBy = kind: map (e: e.what) (builtins.filter (e: keepUnderCap e.matched == kind) raised);
-      keepAdvice = lib.concatStringsSep ", and " (
-        lib.optional (
-          raisedBy "remove" != [ ]
-        ) "remove the setting for ${lib.concatStringsSep ", " (raisedBy "remove")}"
-        ++ lib.optional (
-          raisedBy "write" != [ ]
-        ) "set ${lib.concatStringsSep ", " (raisedBy "write")} to \"${capBefore}\""
-        ++ lib.optional (
-          raisedBy "reason" != [ ]
-        ) "set ${lib.concatStringsSep ", " (raisedBy "reason")} to \"${capBefore}\" with a `reason`"
-      );
-
-      # A byNamespace or byOwner entry left a finding that a `meta.unsafe`
-      # grant covers accepted. The entry of `scorecard.exceptions` does not.
-      grantRules = lib.unique (
-        builtins.concatMap (
-          e: builtins.filter (n: (definitions.${n}.grant or null) != null) e.matched
-        ) exceptionEntries
-      );
-
-      # A pattern such as `*` matched no library warning under
-      # `ruleOverrides`, and matches them all now. A warning is built in at
-      # `warning`, so only another level changes what is reported.
-      reachesLibrary = builtins.filter (
-        e: e.result != "warning" && builtins.any (matchPattern e.rule) libraryNames
-      ) exceptionEntries;
-      groupsOf = e: lib.unique (map (n: "${builtins.head (lib.splitString "." n)}.*") e.matched);
-
-      # Two target patterns overlap when some name matches both.
-      overlap = a: b: matchPattern a b || matchPattern b a;
-      shareRule = a: b: builtins.any (n: builtins.elem n b.matched) a.matched;
-      pairs =
-        list: lib.concatLists (lib.imap0 (i: a: map (b: { inherit a b; }) (lib.drop (i + 1) list)) list);
-
-      # A byRule setting used to win over a byNamespace or byOwner entry.
-      underByRule = builtins.concatMap (
-        e:
-        let
-          hidden = builtins.filter (l: matchPattern e.rule l.name && e.result != l.result) levelEntries;
-        in
-        lib.optional (hidden != [ ]) "${e.what} for ${lib.concatMapStringsSep ", " (l: l.name) hidden}"
-      ) exceptionEntries;
-
-      # A byOwner entry used to win over a byNamespace entry.
-      ownerOverNamespace = builtins.concatMap (
-        o:
-        map (n: "${n.what} over ${o.what}") (
-          builtins.filter (n: shareRule n o && n.result != o.result) namespaceEntries
-        )
-      ) ownerEntries;
-
-      # Of two keys of one section that matched, the first in attribute
-      # order used to win. The entries are in that order.
-      clashes = builtins.filter (
-        p: overlap p.a.pattern p.b.pattern && p.a.result != p.b.result && shareRule p.a p.b
-      ) (pairs namespaceEntries ++ pairs ownerEntries);
-      exactWins = p: isPattern p.a.rule != isPattern p.b.rule;
-      # The pattern is first in attribute order wherever both keys are under
-      # one namespace or owner, so there the exact name is the second.
-      exactNowWins = map (p: "${p.b.what} over ${p.a.what}") (
-        builtins.filter (p: exactWins p && isPattern p.a.rule) clashes
-      );
-      nowConflict = map (p: "${p.a.what} and ${p.b.what}") (builtins.filter (p: !(exactWins p)) clashes);
-
-      notes =
-        lib.optional (oldNames != [ ]) (
-          lib.concatMapStringsSep " " registry.renamedSentence oldNames
-          + " The settings above use the new names."
-        )
-        ++
-          lib.optional (builtins.any (e: e.reason) entries)
-            "Replace each \"...\" with your reason (required whenever you turn a rule off or lower its level)."
-        ++
-          lib.optional (raised != [ ])
-            "Previously, scorecard.maxSeverity (\"${capBefore}\"${
-              lib.optionalString (!(validLevel oldCap)) ", the default"
-            }) capped ${
-              lib.concatStringsSep ", " (map (e: e.what) raised)
-            } at `${capBefore}`. Levels set in scorecard.levels or scorecard.exceptions are no longer capped${
-              lib.optionalString (builtins.any (
-                e: e.result == "error"
-              ) raised) ", so `error` now fails the build when the rule reports a finding"
-            }. To keep the previous behavior, ${keepAdvice}."
-        ++
-          lib.optional (grantRules != [ ])
-            "Previously, byNamespace and byOwner kept findings accepted when a package's `meta.unsafe` grant covered them. A `level` entry in scorecard.exceptions now overrides `meta.unsafe` grants for ${quoted grantRules}, reporting those findings (and failing the build at `error`). To keep a grant-covered finding accepted, add a narrower exception with `accept = true`, such as `{ rule = ${nix (builtins.head grantRules)}; instance = \"<namespace>/<name>\"; accept = true; reason = \"...\"; }`."
-        ++ map (
-          e:
-          "Previously, `${e.rule}` in ${
-            if e.target == "namespace" then "byNamespace" else "byOwner"
-          } matched only scorecard rules. In scorecard.exceptions, `rule = ${nix e.rule};` also matches `library.*` warnings for ${e.target} ${e.pattern}, so ${
-            if e.result == "error" then
-              "any matching library warning now fails the build"
-            else
-              "`kix build`, `kix plan`, `kix diff`, and `kix deploy` stop printing them (use `kix check -v` to list them)"
-          }. To match scorecard rules only, replace `${e.rule}` with separate entries for ${quoted (groupsOf e)}."
-        ) reachesLibrary
-        ++
-          lib.optional (underByRule != [ ])
-            "Previously, byRule overrode byNamespace and byOwner. Now scorecard.exceptions overrides scorecard.levels, so these scoped entries now take effect: ${lib.concatStringsSep "; " underByRule}."
-        ++
-          lib.optional (ownerOverNamespace != [ ])
-            "Previously, byOwner overrode byNamespace. Now `namespace` overrides `owner` when both match: ${lib.concatStringsSep ", " ownerOverNamespace}."
-        ++
-          lib.optional (exactNowWins != [ ])
-            "Previously, the first matching key in Nix attribute order won (`*` sorts before letters and digits), so a `*` pattern beat an exact rule name. Now the exact rule name wins: ${lib.concatStringsSep ", " exactNowWins}."
-        ++
-          lib.optional (nowConflict != [ ])
-            "Previously, the first matching key in Nix attribute order won. Now two entries with equally specific targets and different levels fail the build when both match the same finding. Remove one entry from each pair, or give one a narrower target: ${lib.concatStringsSep ", " nowConflict}."
-        ++ [ "See [${id}] in CHANGELOG.md for full migration details." ];
-    in
-    lib.optional (overrides != null && overrides != { }) {
-      inherit id;
-      clusterOption = "scorecard.ruleOverrides";
-      message = "scorecard.ruleOverrides was replaced by scorecard.levels and scorecard.exceptions. Kix stopped the build.";
-      fix =
-        (
-          if entries == [ ] then
-            "Remove scorecard.ruleOverrides. Use `scorecard.levels.\"<rule>\" = \"<level>\";` for cluster-wide rule levels, and `scorecard.exceptions` for scoped overrides."
-          else
-            "Remove scorecard.ruleOverrides and write:\n${rewritten}"
-        )
-        + "\n"
-        + lib.concatStringsSep "\n" notes;
-    }
-    ++ lib.optional (oldCap != null) {
-      inherit id;
-      clusterOption = "scorecard.maxSeverity";
-      message = "scorecard.maxSeverity was replaced by scorecard.maxDefaultLevel. Kix stopped the build.";
-      fix = "Remove scorecard.maxSeverity and write:\n  scorecard.maxDefaultLevel = ${
-        if builtins.isString oldCap then nix oldCap else "\"<level>\""
-      };\nscorecard.maxDefaultLevel caps only built-in rule and library warning levels; levels set in scorecard.levels or scorecard.exceptions apply directly.${
-        lib.optionalString (oldCap == "info")
-          "\nPreviously, scorecard.maxSeverity did not affect library warnings. Setting `maxDefaultLevel = \"info\"` lowers them to `info` too, so `kix build`, `kix plan`, `kix diff`, and `kix deploy` stop printing them (use `kix check -v` to list them). To keep a warning visible, set its level explicitly, such as `scorecard.levels.\"library.noDnsInstance\" = \"warning\";`."
-      }\nSee [${id}] in CHANGELOG.md for full migration details.";
-    };
 
   # Build the report written to `kix-scorecard.json`. `findings` and the
   # counts in `summary` hold only the findings that are not accepted. The
@@ -1594,37 +1322,39 @@ rec {
       };
     };
 
-  # Turn findings into the instance's warnings and build assertions. An
-  # accepted finding becomes neither.
-  scorecardToWarnings =
-    allFindings:
-    let
-      findings = builtins.filter (f: !(isAccepted f)) allFindings;
-      errors = builtins.filter (f: f.severity == "error") findings;
-      nonErrors = builtins.filter (f: f.severity != "error") findings;
-      text =
-        f:
-        let
-          loc = lib.concatStringsSep "/" (
-            builtins.filter (x: x != null) [
-              f.namespace
-              f.instance
-              f.resource
-            ]
-          );
-        in
-        "[scorecard:${f.rule}] ${loc}: ${f.message}";
-    in
-    {
-      # An error record prints its id first, so a warning does the same.
-      warnings = map (f: lib.optionalString (f ? id) "[${f.id}] " + text f) nonErrors;
-      assertions = map (
-        f:
-        {
-          assertion = false;
-          message = text f;
+  # Return the error findings of `findings` as failed build assertions. Each
+  # is an error record that names the finding's rule, its instance, and the
+  # object at fault. A namespace finding names the Namespace. An accepted
+  # finding is no error, and the scorecard report carries the others.
+  #
+  # The namespace of an instance's finding is the instance's, which a
+  # cluster-scoped object does not have, so only a finding with no instance
+  # gives the object a namespace.
+  errorAssertions =
+    findings:
+    map (
+      f:
+      let
+        owned = f.instance != null && f.namespace != null;
+      in
+      {
+        assertion = false;
+        inherit (f) rule message;
+      }
+      // lib.optionalAttrs owned { instance = "${f.namespace}/${f.instance}"; }
+      // lib.optionalAttrs (f.kind != null && f.resource != null) {
+        object = {
+          inherit (f) kind;
+          name = f.resource;
         }
-        // lib.optionalAttrs (f ? id) { inherit (f) id; }
-      ) errors;
-    };
+        // lib.optionalAttrs (!owned && f.namespace != null) { inherit (f) namespace; };
+      }
+      // lib.optionalAttrs ((f.kind == null || f.resource == null) && f.namespace != null) {
+        object = {
+          kind = "Namespace";
+          name = f.namespace;
+        };
+      }
+      // lib.optionalAttrs (f ? id) { inherit (f) id; }
+    ) (builtins.filter (f: f.severity == "error" && !(isAccepted f)) findings);
 }

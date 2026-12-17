@@ -14,7 +14,7 @@
 # errors.
 {
   lib,
-  compose,
+  checkSecretKeys,
   mkContract,
   ...
 }:
@@ -74,7 +74,6 @@ let
       use =
         {
           scope ? null,
-          who ? null,
           arg,
           dep,
           keys ? [ ],
@@ -94,7 +93,7 @@ let
               "the ${kind}${lib.optionalString (builtins.isString name) " ${name}"}"
             else
               "something else";
-          scopeFail = failOf "contracts.secret.helpers.use" { inherit scope who; };
+          scopeFail = failOf "contracts.secret.helpers.use" scope;
         in
         if dep == null then
           builtins.seq scopeFail null
@@ -109,7 +108,7 @@ let
             fix = "Wire a secret instance, such as packages.secret (plain text or a SOPS file) or packages.secret-ref (a Secret something else writes), with deps.${arg} = ref.<ns>.<instance>.";
           }
         else
-          compose.checkSecretKeys {
+          checkSecretKeys {
             inherit
               scope
               arg

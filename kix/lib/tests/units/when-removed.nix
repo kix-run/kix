@@ -15,7 +15,6 @@ let
   package = whenRemoved: {
     meta = {
       version = "test";
-      unsafe = [ ];
     };
     build =
       { self, scope, ... }:

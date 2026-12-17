@@ -2,6 +2,7 @@
 kind = "error"
 packages = ["experimental/envoy-gateway", "experimental/envoy-gateway-controller", "experimental/traefik"]
 id = "K5531"
+permanent = true
 +++
 Add `instances.<namespace>.gateway-api.package = packages.experimental.gateway-api;`
 to clusters that use `envoy-gateway` or `traefik`, and remove any `kubectl` or

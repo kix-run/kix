@@ -1,10 +1,8 @@
 # Build instance sets under namespaces named "${envName}-${setName}".
 # Each set function receives { env = { name; config; }; ref = {}; }.
 # Per-instance overrides shallow-merge config and replace parts when supplied.
-#
-# In eval/auto.nix, non-role dependencies default to the requester's namespace.
-# An availablePackages namespace or cluster autoNamespace overrides that default.
-# Role providers are shared across environments.
+# The result is a plain `instances` attrset. Auto-instantiation treats its
+# namespaces like any other.
 
 { lib }:
 

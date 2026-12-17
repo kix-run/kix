@@ -109,8 +109,7 @@ in
     stampOf inlineAndSops == "username=inline,password=sops" || throw "stamp: ${stampOf inlineAndSops}";
 
   # A SOPS Secret records the SHA-256 of its encrypted file, and publishes it
-  # as out.sops.digest. `hash` on scope.mkSecret or on a secret instance, and
-  # reading out.sops.hash, fail the build.
+  # as out.sops.digest.
   secret-sources-sops-digest =
     let
       digest = builtins.hashFile "sha256" ./secret-sources.nix;
@@ -151,17 +150,10 @@ in
       annotations.${kixKeys.sopsDigest} == digest
       && !(builtins.any (lib.hasSuffix "/content-hash") (builtins.attrNames annotations))
       && published.data.d == digest
-      && evalFails (clusterOf (reading "hash") null)
-      && evalFails (clusterOf (secretPackage (inlineAndSops // { hash = "sha256-x"; })) null)
       && !(evalFails (secretInstance {
         source = ./secret-sources.nix;
         keys = [ "password" ];
       }))
-      && evalFails (secretInstance {
-        source = ./secret-sources.nix;
-        hash = "sha256-x";
-        keys = [ "password" ];
-      })
     )
     || throw "sops digest: ${builtins.toJSON annotations}";
 

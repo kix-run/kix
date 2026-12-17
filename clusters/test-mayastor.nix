@@ -1,12 +1,14 @@
 # clusters/test-mayastor.nix: Mayastor's data path on kind, under Cilium
 # default-deny.
 #
-# Three kind workers: io-engine runs on the two labelled
-# `openebs.io/engine=mayastor`, each with a file-backed pool, and the
-# first also holds an encrypted pool. etcd runs three members on kind's
-# `standard` class (availability `node`). The classes give volumes two
-# replicas, or one replica on the encrypted pool, and the snapshot class
-# needs the snapshot-controller instance.
+# Three kind workers, each in its own zone (scripts/kind-mayastor.sh
+# labels them `topology.kubernetes.io/zone` a, b, and c): io-engine runs on
+# the two labelled `openebs.io/engine=mayastor`, each with a file-backed
+# pool, and the first also holds an encrypted pool. etcd runs three members
+# on kind's `standard` class (availability `zone`). The classes give
+# volumes two replicas in two zones, which runs the node-labels Job, or one
+# replica on the encrypted pool, and the snapshot class needs the
+# snapshot-controller instance.
 #
 # Host prerequisites (scripts/kind-mayastor.sh checks them): the
 # `nvme_tcp` module loaded, at least 2048 free 2 MiB hugepages before the
@@ -18,15 +20,29 @@
 
 { kix, packages }:
 
+let
+  approvals = import ./approvals.nix;
+in
+
 kix.buildCluster {
   name = "mayastor";
   modules = [
+    (approvals.cilium { })
+    (approvals.mayastor {
+      namespace = "mayastor";
+      name = "mayastor";
+    })
     kix.flavors.kind
 
     (
       { ref, ... }:
       {
         cluster.capabilities.multiNode = true;
+        cluster.capabilities.availabilityZones = [
+          "a"
+          "b"
+          "c"
+        ];
         # kind runs with the default CNI disabled (scripts/kind-mayastor.sh);
         # the managed cilium instance fills the vacant role.
         cluster.roles.cni = {
@@ -69,7 +85,7 @@ kix.buildCluster {
 
             mayastor = {
               package = packages.experimental.mayastor;
-              availability = "node";
+              availability = "zone";
               deps.poolEncryptionKey = ref.mayastor.pool-key;
               config = {
                 ioEngine.cpuCount = 1;

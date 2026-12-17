@@ -1,5 +1,6 @@
 mod phase_tests {
     use super::super::*;
+    use crate::manifest::lifecycle::PHASE_PARTIAL;
 
     #[test]
     fn begin_marks_anything_that_is_not_already_current() {
@@ -1194,6 +1195,7 @@ mod attempt_tests {
 mod partial_tests {
     use super::super::*;
     use crate::cluster::fake_api::FakeApi;
+    use crate::manifest::lifecycle::PHASE_PARTIAL;
 
     async fn records_with(api: &FakeApi) -> Records {
         let client = api.client();

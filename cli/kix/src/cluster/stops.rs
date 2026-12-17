@@ -7,6 +7,8 @@
 //!
 //! Every program that writes to a cluster calls [`check`] before it changes
 //! anything: `kix deploy`, `kix rollback`, `kix gc`, and the operator.
+//! [`raises`] is the other side of the same rule: it names the write after
+//! which [`check`] refuses Kix that could write to the cluster before.
 //!
 //! The Kix that wrote last is the head's `status.writer`
 //! ([`crate::cluster::head`]) when the head names one, else the version in
@@ -144,6 +146,9 @@ pub struct LastWrite {
     /// The commit of the current record's build, when that record was
     /// written by this version.
     pub commit: Option<String>,
+    /// The current record's `kix.run/deployed-at` (RFC 3339), when that
+    /// record was written by this version.
+    pub at: Option<String>,
 }
 
 impl LastWrite {
@@ -152,15 +157,19 @@ impl LastWrite {
     /// record.
     pub fn of(writer: Option<&Writer>, active: Option<&Record>) -> LastWrite {
         match writer {
-            Some(writer) => LastWrite {
-                version: Some(writer.version.clone()),
-                commit: active
-                    .filter(|a| a.deployed_with.as_deref() == Some(writer.version.as_str()))
-                    .and_then(|a| a.deployed_from.clone()),
-            },
+            Some(writer) => {
+                let same =
+                    active.filter(|a| a.deployed_with.as_deref() == Some(writer.version.as_str()));
+                LastWrite {
+                    version: Some(writer.version.clone()),
+                    commit: same.and_then(|a| a.deployed_from.clone()),
+                    at: same.and_then(|a| a.deployed_at.clone()),
+                }
+            }
             None => LastWrite {
                 version: active.and_then(|a| a.deployed_with.clone()),
                 commit: active.and_then(|a| a.deployed_from.clone()),
+                at: active.and_then(|a| a.deployed_at.clone()),
             },
         }
     }
@@ -171,11 +180,44 @@ impl LastWrite {
 /// nothing.
 pub fn older_kix(last: &LastWrite, running: &Version) -> Option<OlderKix> {
     let version = last_version(last)?;
-    (version.minor_key() > running.minor_key()).then(|| OlderKix {
+    locks_out(&version, running).then(|| OlderKix {
         last: version,
         commit: last.commit.clone(),
         running: running.clone(),
     })
+}
+
+/// A write that raises the minor of Kix recorded on the cluster. Once it
+/// has written, [`check`] refuses every Kix older than `running`'s minor,
+/// including `last`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Raise {
+    /// The Kix that wrote to the cluster last.
+    pub last: Version,
+    /// When the current record of `last` was deployed, as RFC 3339, when
+    /// known.
+    pub at: Option<String>,
+    /// The Kix that would make this write.
+    pub running: Version,
+}
+
+/// Return the raise a write with Kix `running` makes, when `last` was made
+/// by an older minor of Kix. A version that is missing or does not parse
+/// says nothing, as for a cluster no Kix has deployed.
+pub fn raises(last: &LastWrite, running: &Version) -> Option<Raise> {
+    let version = last_version(last)?;
+    locks_out(running, &version).then(|| Raise {
+        last: version,
+        at: last.at.clone(),
+        running: running.clone(),
+    })
+}
+
+/// Return whether, once Kix `newer` has written to a cluster, [`check`]
+/// refuses Kix `older`. Only the minor counts, so any patch or prerelease
+/// of a minor may write after any other.
+fn locks_out(newer: &Version, older: &Version) -> bool {
+    newer.minor_key() > older.minor_key()
 }
 
 /// Return whether [`ALLOW_DOWNGRADE_VAR`], set to `allow`, lets `refusal`
@@ -438,6 +480,61 @@ mod tests {
             LastWrite::of(None, Some(&rec)).version.as_deref(),
             Some("0.9.1")
         );
+    }
+
+    #[test]
+    fn a_write_by_a_newer_minor_raises_the_recorded_version() {
+        let mut active = record(Some("0.10.0-rc.8"), Some("0eea0b7"));
+        active.deployed_at = Some("2026-11-20T10:00:00Z".into());
+        let last = LastWrite::of(None, Some(&active));
+        assert_eq!(
+            raises(&last, &v("0.11.0")),
+            Some(Raise {
+                last: v("0.10.0-rc.8"),
+                at: Some("2026-11-20T10:00:00Z".into()),
+                running: v("0.11.0"),
+            })
+        );
+        // The write it names is the one after which the block refuses the
+        // Kix that wrote last.
+        let after = deployed(Some("0.11.0"), None);
+        assert!(older_kix(&after, &v("0.10.0-rc.8")).is_some());
+    }
+
+    #[test]
+    fn the_same_minor_raises_nothing() {
+        assert_eq!(raises(&last("0.12.0"), &v("0.12.0")), None);
+        assert_eq!(raises(&last("0.12.0"), &v("0.12.1")), None);
+        assert_eq!(raises(&last("0.12.0-rc.1"), &v("0.12.0")), None);
+        assert_eq!(raises(&last("0.12.1"), &v("0.12.0")), None);
+    }
+
+    #[test]
+    fn an_older_kix_raises_nothing() {
+        assert_eq!(raises(&last("0.12.0"), &v("0.11.3")), None);
+    }
+
+    #[test]
+    fn a_cluster_with_no_recorded_kix_raises_nothing() {
+        assert_eq!(raises(&LastWrite::default(), &v("0.12.0")), None);
+        assert_eq!(raises(&deployed(None, Some("abc")), &v("0.12.0")), None);
+        assert_eq!(raises(&last("unknown"), &v("0.12.0")), None);
+    }
+
+    /// The time is the current record's only when that record is the last
+    /// writer's, as for the commit.
+    #[test]
+    fn the_time_of_another_kix_record_is_left_out() {
+        use crate::cluster::head::Program;
+        let mut rec = record(Some("0.10.2"), Some("abc"));
+        rec.deployed_at = Some("2026-11-20T10:00:00Z".into());
+        let gc = Writer {
+            version: "0.11.0".into(),
+            program: Program::Cli,
+        };
+        let raise = raises(&LastWrite::of(Some(&gc), Some(&rec)), &v("0.12.0")).unwrap();
+        assert_eq!(raise.last, v("0.11.0"));
+        assert_eq!(raise.at, None);
     }
 
     #[test]

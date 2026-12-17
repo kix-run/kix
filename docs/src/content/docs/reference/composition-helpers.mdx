@@ -3,7 +3,7 @@ title: "Composition helpers"
 description: "Helper functions on the kix argument for wiring environment variables, mounts, Services, routes, and monitoring."
 ---
 
-Writing raw Kubernetes manifests often means repeating the same boilerplate in multiple places, such as declaring a volume and its mount path separately or copying container ports into a matching Service. The `kix.*` composition helpers let you write each concern once: some transform container and workload specs directly, while others drop into a package's `build` list to wire ingress routes, Prometheus scraping, and post-deploy health checks.
+Writing raw Kubernetes manifests often means repeating the same boilerplate in multiple places, such as declaring a volume and its mount path separately or copying container ports into a matching Service. The `kix.*` composition helpers let you write each concern once: some transform container and workload specs directly, while others drop into a package's `build` list to wire ingress routes, Prometheus scraping, and post-deploy health checks. For RBAC rules and role bindings (`scope.rbac.*`), see [RBAC helpers](/docs/reference/secrets-crds-and-rbac/#rbac-helpers).
 
 :::note[Helpful background]
 - [07. Package anatomy and safe resource composition](/docs/tutorials/07-package-anatomy-and-safe-resource-composition/): see how `kix.withMounts`, `kix.mkEnvVars`, and `kix.service.fromWorkload` work together in a package.
@@ -14,33 +14,36 @@ Writing raw Kubernetes manifests often means repeating the same boilerplate in m
 
 ## Env helpers
 
-Kubernetes expects a container's `env` field to be a list of `{ name, value }` or `{ name, valueFrom }` objects. `kix.mkEnvVars` and `kix.mkEnv` let you write concise attribute sets while supporting secret and downward-API `valueFrom` references and conditional `null` entries.
+Kubernetes expects a container's `env` field to be a list of `{ name, value }` or `{ name, valueFrom }` objects. `kix.mkEnvVars` builds that list from an attribute set of strings, `valueFrom` references, and optional `null` entries.
 
-### `kix.mkEnvVars` and `kix.mkEnv`
+### `kix.mkEnvVars`
 
 | Function | Signature | Description |
 | --- | --- | --- |
 | `kix.mkEnvVars` | `attrs -> list` | Converts an attribute set `{ KEY = value; ... }` into a list of Kubernetes `env` entries, dropping any key whose value is `null`. Sorts entries by name, but places any entry that references another key in `attrs` with `$(VAR)` after `VAR` so Kubernetes expands it (`$$(VAR)` keeps literal `$(VAR)`). Circular or self-referencing `$(VAR)` values fail the build (`[K7105]`). |
-| `kix.mkEnv` | `attrs -> list -> list` | Equivalent to `(kix.mkEnvVars attrs) ++ rawList`. Combines an attribute set of env vars with an explicit list of `{ name; ... }` objects. |
 
-Each value in `attrs` passed to `kix.mkEnvVars` or `kix.mkEnv` can be:
+Each value in `attrs` can be:
 - **A string**: becomes `{ name = KEY; value = "..."; }`.
 - **An attribute set containing `valueFrom`** (such as `self.secret.out.keyRef "password"`): becomes `{ name = KEY; valueFrom = value.valueFrom; }`. Any attribute set without `valueFrom` throws an evaluation error.
 - **`null`**: omitted from the returned list.
 
+To add raw Kubernetes `env` entries, append a list with `++`:
+
 ```nix
-env = kix.mkEnv {
+env = kix.mkEnvVars {
   PORT = "8080";
   LOG_LEVEL = config.logLevel;
   DB_PASSWORD = self.dbSecret.out.keyRef "password";
   OPTIONAL_FEATURE = if config.enableFeature then "true" else null;
-} [
+} ++ [
   {
     name = "POD_IP";
     valueFrom.fieldRef.fieldPath = "status.podIP";
   }
 ];
 ```
+
+Packages cannot call `kix.mkEnv` (`[K0603]`). That function is available only in cluster definitions, where it creates instances for an environment (see [`kix.mkEnv`](/docs/reference/instances-and-composition/#kixmkenv)).
 
 When merging user-supplied environment variables from `kix.options.env` (`config.env`), use [`kix.mergeEnv`](/docs/reference/package-anatomy/#escape-hatches-and-guard-helpers) so operators cannot overwrite environment variables owned by typed package options.
 
@@ -207,7 +210,7 @@ In `"ingress"` mode, when a `clusterIssuer` dependency is bound, `kix.expose` ap
 
 When a package needs custom routing outside `kix.expose`, use the lower-level builders directly with `scope.mkResource` or `scope.mkCR`:
 - `kix.ingress.fromService { name, host, path ? "/", pathType ? "Prefix", port ? null, className ? null, tls ? [ ], ... } svc` (returns an `Ingress` attribute set for `scope.mkResource`; extra attributes such as `annotations` and `labels` are forwarded)
-- `kix.httpRoute.fromService { name, host, parentRef, path ? "/", pathType ? "PathPrefix", port ? null, timeouts ? null, ... } svc` (returns an `HTTPRoute` attribute set for `scope.mkCR` or `scope.mkResource`)
+- `kix.httpRoute.fromService { name, host, parentRef, path ? "/", pathType ? "Prefix", port ? null, timeouts ? null, ... } svc` (returns an `HTTPRoute` attribute set for `scope.mkCR` or `scope.mkResource`; `pathType` accepts `"Prefix"` or `"PathPrefix"` for `PathPrefix`, `"Exact"`, or `"RegularExpression"`, and any other value fails the build)
 - `kix.httpRoute.fromPaths { name, host, parentRef, timeouts ? null, paths }` where `paths` is a list of `{ path; pathType ? "Prefix"; svc; port ? null; }` (returns an `HTTPRoute` attribute set for `scope.mkCR` or `scope.mkResource`)
 
 ---
@@ -410,11 +413,43 @@ build = { self, scope, kix, ... }: {
 | `ingress` | list | `[ ]` | Ingress rules from `scope.networkPolicyEnforcer.netpol` builders (such as `mkCallerIngressRule` or `mkSelfRules`). |
 | `egress` | list | `[ ]` | Egress rules from `scope.networkPolicyEnforcer.netpol` builders (such as `dnsEgressRule`, `mkServiceEgressRule`, or `translateIntentRules`). |
 
-`kix.operandPolicy` returns `null` when the cluster has no network policy enforcer or when all rules are filtered out by `networkPolicy.directions`, so filter out `null` values before adding policies to `root.requires`. Because Kix evaluates `ingress` and `egress` lazily only when an enforcer is present, those lists can reference `scope.networkPolicyEnforcer.netpol` directly without a null check.
+`kix.operandPolicy` returns `null` when the cluster has no network policy enforcer, when `networkPolicy.namespaces` excludes the instance's namespace, or when `networkPolicy.directions` filters out every rule. Filter out `null` values before adding policies to `root.requires`. Because Kix evaluates `ingress` and `egress` lazily only when an enforcer is present, those lists can reference `scope.networkPolicyEnforcer.netpol` directly without a null check.
 
 Passing a resource in `operandOf` does not add a deploy-order dependency. `kix deploy` can apply the policy before that resource so the new pods have network access as soon as they start.
 
-Legacy calls may pass `spec` (a complete `CiliumNetworkPolicy` `spec` with `endpointSelector`) instead of `selector`, `ingress`, and `egress`. Passing both `spec` and `selector`, or omitting both, fails evaluation.
+Omitting `selector` fails evaluation when the cluster has a network policy enforcer. Passing the removed `spec` argument fails evaluation with `[K9152]`; use `selector`, `ingress`, and `egress` instead.
+
+## endpoints
+
+`kix.endpoints` reads the address of a store that a package's pods reach, such as an S3 URL from a dependency's `out` or a backup URL in `config`. The package then decides what network policy it needs. Every package that opens outgoing traffic from such an address uses these functions, so all of them read addresses and classify hosts the same way.
+
+| Function | Returns |
+|---|---|
+| `kix.endpoints.parseUrl url` | `{ scheme; host; port; }` for an `http://` or `https://` URL, or `null` for anything else. `port` comes from the URL, or is 443 or 80 from the scheme. A bracketed IPv6 host keeps its brackets. A path, query, or fragment after the host is ignored. Another scheme, an empty host, or a port that is not digits gives `null`. |
+| `kix.endpoints.parseHostPort address` | `{ host; port; }` for `host[:port]` without a scheme, the form some S3 clients take, or `null` for anything else. `port` is `null` when the address has none. |
+| `kix.endpoints.isClusterHost clusterDomain host` | Whether `host` is inside the cluster. Kix lowercases the host and drops a final dot. The host is inside when it ends in `.svc` or `.<clusterDomain>`, or when it has no dot and is not an IP address. |
+| `kix.endpoints.egressEnforced scope` | Whether the cluster blocks outgoing traffic from the package's pods unless a network policy allows it. That needs a network policy enforcer, with `networkPolicy.directions` covering egress. |
+| `kix.endpoints.platformIntentCovers { clusterConfig; namespace; selectorLabels; targets; port ? null; }` | Whether a `networkPolicy.platformIntents` entry already opens outgoing traffic from the pods with `selectorLabels` in `namespace`. The entry must allow one of `targets`, such as `"world"` or `"all-pods"`, on `port`, or on any port when `port` is `null`. |
+
+`isClusterHost` leans toward inside. A host wrongly taken as outside gets a `world` policy that never matches a pod, and the pod silently fails to reach it. A host wrongly taken as inside gets an error at build time instead. The function cannot tell `<service>.<namespace>` from a public domain, so that short form counts as outside. Write the full `<service>.<namespace>.svc` name.
+
+A package opens `world` traffic only to a host outside the cluster. For a host inside it, Kix writes the policy from the dependency the address comes from, as with a URL from another instance's `out` (`builtins.hasContext` is true). An address inside the cluster that comes from no dependency, such as a literal URL in `config` or on a `kix.mkImport`, gets no policy. Where the cluster blocks outgoing traffic, the package refuses it at build time and names the dependency to use instead. Where the cluster does not, nothing blocks the traffic, and the package accepts it. Every refusal's `fix` must be a change that makes the build pass:
+
+```nix
+storeWorldPort =
+  let
+    parsed = kix.endpoints.parseUrl url;
+  in
+  if !kix.endpoints.isClusterHost clusterConfig.clusterDomain parsed.host then
+    parsed.port
+  else if builtins.hasContext url || !kix.endpoints.egressEnforced scope then
+    null # Kix writes the policy from the dependency, or nothing blocks the traffic.
+  else
+    scope.fail {
+      message = "backup.url is \"${url}\", a host inside the cluster. This cluster blocks outgoing traffic that no network policy allows.";
+      fix = "Remove backup.url and connect the store as a dependency instead: deps.store = ref.<namespace>.<instance>.";
+    };
+```
 
 ## cloudIdentity
 

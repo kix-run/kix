@@ -138,15 +138,24 @@ async function forwardAnalytics(request, url) {
   });
 }
 
-/** A route with a Markdown representation worth serving, not the `.md` asset itself. */
+/**
+ * True for a docs page, which has a Markdown twin. A file such as llms.txt or
+ * a stylesheet has none: its last segment has an extension, and no docs page
+ * slug has a dot. A version root such as /docs/v0.11 is a page.
+ */
 function isNegotiablePage(url) {
   if (url.pathname === '/') {
     return true;
   }
-  if (!url.pathname.startsWith(DOCS_PREFIX) || url.pathname.endsWith('.md')) {
+  if (!url.pathname.startsWith(DOCS_PREFIX)) {
     return false;
   }
-  return VERSION_ROOT.test(url.pathname.replace(/\/+$/, ''));
+  const path = url.pathname.replace(/\/+$/, '');
+  const root = path.match(VERSION_ROOT)?.[0];
+  if (!root) {
+    return false;
+  }
+  return path === root || url.pathname.endsWith('/') || !path.slice(path.lastIndexOf('/') + 1).includes('.');
 }
 
 /** Map a legacy docs pathname to its current route, or return null. */

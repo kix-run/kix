@@ -22,9 +22,12 @@
 # instance's `partsOverlays`.
 #
 # Upgrades: kube-state-metrics keeps no data, so any version replaces any
-# other, and going back is deploying the older package. From 2.20,
-# `kube_pod_status_reason` has a series only for the reason a pod has, not a
-# zero-valued series for every other reason.
+# other, and going back is deploying the older package. From 2.21, the
+# admission webhook and admission policy metrics have no `namespace` label,
+# the init container resource metrics have no `node` label, and only
+# `kube_serviceaccount_info` has `uid`. Queries that read those labels join
+# on the matching `_info` metric instead. 2.21 also exits at start on flag
+# values it accepted before, such as a malformed allowlist in `extraArgs`.
 #
 # Kubernetes versions: when the cluster sets `k8sVersion`, the package
 # leaves out the collectors whose API that version does not serve, and
@@ -41,7 +44,7 @@
   kix,
 }:
 let
-  release = "v2.20.0";
+  release = "v2.21.0";
   name = scope.instanceName;
   metricsPort = 8080;
   telemetryPort = 8081;
@@ -60,8 +63,8 @@ in
     k8s = {
       minVersion = "1.25";
       supported = {
-        minVersion = "1.36";
-        maxVersion = "1.36";
+        minVersion = "1.37";
+        maxVersion = "1.37";
         source = "the compatibility matrix in kube-state-metrics' README";
       };
     };
@@ -71,7 +74,7 @@ in
     image = kix.options.image {
       repository = "registry.k8s.io/kube-state-metrics/kube-state-metrics";
       tag = release;
-      digest = "sha256:42cfe3723a5f058171c627537fb57a3ea0f26e4380fa18555a95cb1a1b4cfc5b";
+      digest = "sha256:f087de8d12aa88c73469aaec9e72371c299bab95ee662144ba7a31ce848b0b47";
     };
     resources = kix.options.resources {
       requests = {
@@ -215,11 +218,15 @@ in
         ];
         autoscaling = group "autoscaling" [ "horizontalpodautoscalers" ];
         policy = group "policy" [ "poddisruptionbudgets" ];
-        certs = group "certificates.k8s.io" [ "certificatesigningrequests" ];
+        certs = group "certificates.k8s.io" [
+          "certificatesigningrequests"
+          "clustertrustbundles"
+        ];
         discovery = group "discovery.k8s.io" [ "endpointslices" ];
         storage = group "storage.k8s.io" [
           "storageclasses"
           "volumeattachments"
+          "volumeattributesclasses"
         ];
         admReg = group "admissionregistration.k8s.io" [
           "mutatingadmissionpolicies"
@@ -235,6 +242,13 @@ in
           "ingressclasses"
         ];
         coord = group "coordination.k8s.io" [ "leases" ];
+        dra = group "resource.k8s.io" [
+          "deviceclasses"
+          "devicetaintrules"
+          "resourceclaims"
+          "resourceclaimtemplates"
+          "resourceslices"
+        ];
         rbacGroup = group "rbac.authorization.k8s.io" [
           "clusterroles"
           "clusterrolebindings"
@@ -279,8 +293,10 @@ in
                 (autoscaling.horizontalpodautoscalers |> watch)
                 (policy.poddisruptionbudgets |> watch)
                 (certs.certificatesigningrequests |> watch)
+                (certs.clustertrustbundles |> watch)
                 (storage.storageclasses |> watch)
                 (storage.volumeattachments |> watch)
+                (storage.volumeattributesclasses |> watch)
                 (admReg.mutatingwebhookconfigurations |> watch)
               ]
               # Grant the admission policy kinds only where a collector reads
@@ -296,6 +312,11 @@ in
                 (net.ingresses |> watch)
                 (net.ingressclasses |> watch)
                 (coord.leases |> watch)
+                (dra.deviceclasses |> watch)
+                (dra.devicetaintrules |> watch)
+                (dra.resourceclaims |> watch)
+                (dra.resourceclaimtemplates |> watch)
+                (dra.resourceslices |> watch)
                 (rbacGroup.clusterroles |> watch)
                 (rbacGroup.clusterrolebindings |> watch)
                 (rbacGroup.roles |> watch)

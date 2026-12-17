@@ -17,6 +17,7 @@ let
     inherit lib kix;
     inherit (config) clusterDomain;
   };
+  platformStorage = import ./platform-storage.nix { inherit kix; };
 in
 {
   cluster.provider = lib.mkDefault "ovh";
@@ -48,18 +49,8 @@ in
       namespace = "kube-system";
     };
 
-    platform-storage = {
-      package = kix.mkImport {
-        kind = "StorageClass";
-        apiVersion = "storage.k8s.io/v1";
-        roles = [ "storageClasses" ];
-        out = {
-          # Default StorageClass on OVH MKS. Override per cluster to use another
-          # `csi-cinder-*` class or a local provisioner.
-          storageClassName = "csi-cinder-high-speed";
-          name = "csi-cinder-high-speed";
-        };
-      };
-    };
+    # Default StorageClass on OVH MKS. Override per cluster to use another
+    # `csi-cinder-*` class or a local provisioner.
+    platform-storage = platformStorage "csi-cinder-high-speed";
   };
 }

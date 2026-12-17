@@ -44,15 +44,19 @@ let
               egress = true;
             };
             platformIntents = { };
+            namespaces = null;
           };
           cluster.roles = lib.optionalAttrs (cniRole != null) { cni = cniRole; };
         };
       };
-      result = m.config.content.hooks.clusterProcessors.netpol {
+      # The second entry of the module's `mkMerge` holds the hooks that
+      # `networkPolicy.enable` turns on.
+      result = (builtins.elemAt m.config.contents 1).content.hooks.clusterProcessors.netpol {
         cluster.findRoleProvider = _: null;
         nsResources = { };
         realNsNames = [ ];
         resources = [ ];
+        consumerIngressGrants = [ ];
       };
     in
     (builtins.head result.checks).thrown or null;
@@ -236,9 +240,103 @@ in
     )
     || throw "missing-enforcer error: exclusive ${toString exclusive}; shadowable ${toString shadowable}; unset ${toString unset}";
 
-  # `selector`, `ingress`, and `egress` render the same Cilium spec as the
-  # older `spec` form. Without an enforcer the helper returns null and never
-  # reads the rules.
+  # `platformIntents` on an instance is refused with the change id, whether
+  # or not network policy is on.
+  netpol-clouds-instance-platform-intents-refused =
+    let
+      checkOf =
+        instances:
+        let
+          m = (helpers.loadCaughtFull ../../plugins/netpol/module.nix) {
+            inherit lib;
+            config = {
+              networkPolicy.enable = false;
+              inherit instances;
+            };
+          };
+        in
+        builtins.head ((builtins.head m.config.contents).hooks.clusterProcessors.netpol-removed { }).checks;
+      refusal = checkOf {
+        kube-system.platform-dns.platformIntents.coredns-egress = { };
+        kube-system.other.platformIntents = { };
+      };
+      record = builtins.head (helpers.records refusal.thrown);
+    in
+    (
+      checkOf { kube-system.other.platformIntents = { }; } == null
+      && record.id == "K4799"
+      && lib.hasInfix "instances.kube-system.platform-dns" record.message
+      && !(lib.hasInfix "instances.kube-system.other" record.message)
+      && lib.hasInfix "networkPolicy.platformIntents" record.fix
+    )
+    || throw "instance platformIntents refusal: ${builtins.toJSON refusal}";
+
+  # The standard enforcer and Cilium admit a consumer's namespaces by label.
+  netpol-clouds-namespace-ingress-rule =
+    let
+      args = {
+        namespaceLabels."example.com/consumer" = "acme";
+        ports = [
+          {
+            port = 5432;
+            targetPort = 5433;
+          }
+        ];
+      };
+      standard =
+        ((import ../../plugins/netpol/standard.nix { inherit lib; }).mkNetpol {
+          platform = {
+            provider = "gke";
+            ipBlockSelectsPods = false;
+            ipBlockSelectsNodes = false;
+            ipBlockSeesServiceAddress = false;
+            podRangeHoldsOnlyPods = true;
+            nodeRangeHoldsOnlyNodes = true;
+            podStartsBeforePolicy = false;
+          };
+          network = { };
+        }).mkNamespaceIngressRule
+          args;
+    in
+    (
+      standard == {
+        from = [ { namespaceSelector.matchLabels."example.com/consumer" = "acme"; } ];
+        ports = [
+          {
+            port = 5433;
+            protocol = "TCP";
+          }
+        ];
+      }
+      &&
+        cilium.mkNamespaceIngressRule args == {
+          fromEndpoints = [
+            {
+              matchLabels."k8s:io.cilium.k8s.namespace.labels.example.com/consumer" = "acme";
+              matchExpressions = [
+                {
+                  key = "k8s:io.kubernetes.pod.namespace";
+                  operator = "Exists";
+                }
+              ];
+            }
+          ];
+          toPorts = [
+            {
+              ports = [
+                {
+                  port = "5433";
+                  protocol = "TCP";
+                }
+              ];
+            }
+          ];
+        }
+    )
+    || throw "namespace ingress rule: standard ${builtins.toJSON standard}, cilium ${builtins.toJSON (cilium.mkNamespaceIngressRule args)}";
+
+  # `selector`, `ingress`, and `egress` render a Cilium spec. Without an
+  # enforcer the helper returns null and never reads the rules.
   netpol-clouds-operand-policy-selector =
     let
       off = operandPolicyIn (operandCluster [ ] peerRules);
@@ -283,7 +381,7 @@ in
     )
     || throw "kix.operandPolicy directions: egress ${builtins.toJSON egressOnly}, ingress ${builtins.toJSON ingressOnly}, dropped ${builtins.toJSON dropped}";
 
-  # A call with both `selector` and `spec`, or with neither, is refused.
+  # A call that passes the removed `spec`, or no `selector`, is refused.
   netpol-clouds-operand-policy-selector-refusals =
     let
       both = operandCluster [ netpolOn ] (
@@ -299,20 +397,11 @@ in
     (evalFails both && evalFails neither && !(evalFails fine))
     || throw "kix.operandPolicy refusals: both ${toString (evalFails both)}, neither ${toString (evalFails neither)}, fine ${toString (evalFails fine)}";
 
-  # `kix.keys.derived` was removed, and reading it fails. The other keys
-  # still evaluate.
-  netpol-clouds-derived-key-refused =
-    let
-      inherit (import ../../vocab/compose.nix { inherit lib; }) keys;
-    in
-    (!(builtins.tryEval keys.derived).success && (builtins.tryEval keys.policyType).success)
-    || throw "kix.keys.derived should fail and kix.keys.policyType should not";
-
   # A call without `operandOf` is refused with the id of its change record,
   # with or without an enforcer.
   netpol-clouds-operand-policy-needs-operand-of =
     let
-      compose = import ../../vocab/compose.nix { inherit lib; };
+      compose = import ../../vocab/operand-policy.nix { inherit lib; };
       refusal = compose.operandPolicy {
         scope = {
           fail = record: record;
@@ -341,7 +430,7 @@ in
   # `caller`, the function the package called.
   netpol-clouds-operand-policy-namespace-form =
     let
-      compose = import ../../vocab/compose.nix { inherit lib; };
+      compose = import ../../vocab/operand-policy.nix { inherit lib; };
       scope = {
         fail = record: record;
         namespaceName = "app";
@@ -687,8 +776,8 @@ in
       callerIngress "kube-system" == [ ]
       &&
         callerIngress "dbns" == [
-          "app-deployment-app-to-db-ingress"
-          "legacy-caller-deployment-app-to-legacy-ingress"
+          "appns-app-deployment-app-to-db-ingress"
+          "legacy-calls-legacy-caller-deployment-app-to-legacy-ingress"
         ]
       && builtins.any (
         r: (r.stubRule or null) == "service-egress" && r.namespace == "kube-system"

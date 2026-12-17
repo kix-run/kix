@@ -1,15 +1,16 @@
 # Built-in scorecard rules for architecture and dependency injection.
 #
-# These rules find operator annotations without matching dependencies, Service
-# selectors detached from workloads, internal Service names without dependency
-# context, and uses of declared unsafe grants.
+# These rules find operator annotations without matching dependencies,
+# controllers not ordered after their CRDs, untracked references, selectors and
+# labels that overlap between workloads or Services, Service and monitor
+# selectors detached from their targets, and internal Service names or cluster
+# domains written as literals.
 
 { lib }:
 
 let
   kixAnnotations = import ../core/annotations.nix;
   kixKeys = kixAnnotations.keys;
-  unsafe = import ../unsafe.nix { inherit lib; };
   kinds = import ../core/workload-kinds.nix { inherit lib; };
   inherit (import ../core/pod-spec.nix { inherit lib; }) podSpecOf podTemplateOf;
   inherit (import ../core/util.nix { inherit lib; }) listOr;
@@ -251,28 +252,6 @@ in
             + "an operator that mints it at runtime, or a step outside Kix.";
         }
       ) (builtins.attrNames (lib.filterAttrs (_: v: !(v.creatorNamed or false)) externalNames));
-  };
-
-  # Report each meta.unsafe grant at info severity so exceptions remain visible
-  # in the scorecard without producing a warning.
-  noUnsafeGrants = {
-    description = "Audit: packages holding unsafe grants (meta.unsafe)";
-    level = "package";
-    severity = "info";
-    # The findings are the record of the package's grants, which an audit
-    # reads.
-    acceptable = false;
-    tags = [
-      "architecture"
-      "unsafe"
-    ];
-    check =
-      { meta, instanceName, ... }:
-      map (grant: {
-        message = "'${instanceName}' declares the '${grant}' exception in meta.unsafe: ${
-          (unsafe.registry.${grant} or { description = "unknown grant"; }).description
-        }";
-      }) (meta.unsafe or [ ]);
   };
 
   # Reject workloads whose `spec.selector` matches another workload's pod
@@ -633,7 +612,6 @@ in
             scraped = builtins.filter (scrapesService mon) matched;
             external = (mon.metadata.annotations.${kixKeys.monitorsExternalService} or "") == "true";
             skip = external || labelSelector.isEmpty sel || !allTargetsManaged;
-            monId = "${mon.kind or "?"}/${mon.metadata.name or "?"}";
             svcId = svc: "${svc.metadata.namespace or "?"}/${svc.metadata.name or "?"}";
           in
           if skip then
@@ -642,7 +620,8 @@ in
             [
               {
                 namespace = mon.metadata.namespace or null;
-                resource = monId;
+                inherit (mon) kind;
+                resource = mon.metadata.name or "?";
                 message =
                   "${mon.kind or "?"} '${mon.metadata.name or "?"}' selects "
                   + "{ ${labelSelector.describe sel} }, "
@@ -660,7 +639,8 @@ in
             [
               {
                 namespace = mon.metadata.namespace or null;
-                resource = monId;
+                inherit (mon) kind;
+                resource = mon.metadata.name or "?";
                 message =
                   "${mon.kind or "?"} '${mon.metadata.name or "?"}' selects "
                   + "${lib.concatStringsSep ", " (map svcId matched)} by labels, but none of "
@@ -682,7 +662,8 @@ in
             [
               {
                 namespace = mon.metadata.namespace or null;
-                resource = monId;
+                inherit (mon) kind;
+                resource = mon.metadata.name or "?";
                 message =
                   "${mon.kind or "?"} '${mon.metadata.name or "?"}' matches ${toString (builtins.length scraped)} Services "
                   + "on its scrape port: ${lib.concatStringsSep ", " (map svcId scraped)}. "
@@ -811,6 +792,7 @@ in
           in
           lib.optional (offending != [ ]) {
             namespace = r.metadata.namespace or null;
+            kind = r.kind or null;
             resource = r.metadata.name or "?";
             message =
               "${r.kind or "?"} '${r.metadata.name or "?"}' in namespace '${

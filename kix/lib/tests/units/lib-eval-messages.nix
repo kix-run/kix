@@ -31,6 +31,7 @@ let
   evalCaught = helpers.loadCaught ../../eval {
     inherit lib k8s;
     self = ../../../..;
+    kixlib = helpers.loadCaught ../../vocab { inherit lib; };
   };
   mkClusterCaught =
     modules:
@@ -49,13 +50,13 @@ let
   evalRaw = loadRaw ../../eval {
     inherit lib k8s;
     self = ../../../..;
+    kixlib = loadRaw ../../vocab { inherit lib; };
   };
 
   contractCaught = helpers.caught ../../vocab/contract.nix { inherit lib; };
   gatewayLike = contractCaught.mkContract {
     name = "gateway";
     alias = "gateway";
-    path = "contracts.gateway";
     here = "test";
     fields.gatewayRef = {
       shape = "a string";
@@ -237,8 +238,7 @@ in
 
   # A contract error raised through `require` names the dependency by the
   # contract's alias, and through `requireAs` by the name the consumer gives.
-  # Both name the instance and its package from `scope`. Text in place of
-  # `scope` is refused with the change record id.
+  # Both name the instance and its package from `scope`.
   lib-eval-messages-require-names-dependency =
     let
       scope.fail = (helpers.caught ../../core/error.nix { inherit lib; }).failFor {
@@ -248,7 +248,6 @@ in
       recordsOf = r: helpers.records (r.thrown or "");
       byAlias = gatewayLike.require scope { out = { }; };
       byGivenName = gatewayLike.requireAs "edge" scope { out = { }; };
-      byText = gatewayLike.require "kix.expose (a/web)" { out = { }; };
       fields = e: {
         inherit (e) instance package dependency;
       };
@@ -263,37 +262,8 @@ in
       ]
       && map (e: e.dependency) (recordsOf byGivenName) == [ "edge" ]
       && lib.hasPrefix "`out` from" (builtins.head (recordsOf byAlias)).message
-      && map (e: e.id) (recordsOf byText) == [ "K6417" ]
     )
-    || throw "require: ${byAlias.thrown or ""} / ${byGivenName.thrown or ""} / ${byText.thrown or ""}";
-
-  # A contract function that takes `scope` or the dependency refuses text in
-  # its place, the `who` of the removed form, with the change record id.
-  lib-eval-messages-contract-who-refusals =
-    let
-      contracts = helpers.loadCaughtFull ../../../contracts/default.nix { inherit lib; };
-      idsOf = r: map (e: e.id or null) (helpers.records (r.thrown or ""));
-      got = {
-        check = idsOf (gatewayLike.check "kix.expose (a/web)" { });
-        assertions = idsOf (gatewayLike.assertions "a/web");
-        requirePlaintext = idsOf (contracts.redis.helpers.requirePlaintext "a/web" { out = { }; });
-        errorsFor = idsOf (
-          contracts.experimental.gatewayApi.helpers.errorsFor {
-            who = "a/web";
-            gatewayApi = null;
-            kinds = [ ];
-            minVersion = "1.0";
-          }
-        );
-      };
-    in
-    got == {
-      check = [ "K6417" ];
-      assertions = [ "K6417" ];
-      requirePlaintext = [ "K6417" ];
-      errorsFor = [ "K6417" ];
-    }
-    || throw "contract who refusals: ${builtins.toJSON got}";
+    || throw "require: ${byAlias.thrown or ""} / ${byGivenName.thrown or ""}";
 
   # A package that runs once per cluster, demanded from two namespaces, is
   # refused with the same message form and fix as the refusal beside one

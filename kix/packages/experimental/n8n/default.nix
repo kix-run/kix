@@ -130,7 +130,14 @@
 # restore the backup, and deploy the previous package. In our test, n8n
 # 2.49.9 also started on a database that 3.4.4 had migrated, ran its
 # workflows, and decrypted credentials that 3.4.4 had written, but upstream
-# does not support that path.
+# does not support that path. n8n 3.6.6 adds 22 database migrations to
+# 3.4.5. Some delete rows that 3.4.5 kept: type availability policies on
+# personal projects, the execution ledger backlog, and data of the opt-in
+# apps and execution limits modules. Upstream says nothing about going back
+# from 3.6.6. In our test, 3.4.5 started on a database that 3.6.6 had
+# migrated, ran its workflows, and decrypted credentials that 3.6.6 had
+# written, so going back was deploying the previous package. To keep the
+# deleted rows, back up the database before the upgrade.
 
 {
   scope,
@@ -140,7 +147,7 @@
 }:
 
 let
-  release = "3.4.4";
+  release = "3.6.6";
 
   name = scope.instanceName;
 
@@ -232,7 +239,6 @@ in
   # routes to read-only replicas, so n8n asks its valkey for a standalone
   # pod.
   deps.redis = {
-    renamedFrom = kix.contracts.redis.helpers.renamedFrom;
     config.sentinel.enabled = false;
     # An import is not reached by the injection above.
     assertions =
@@ -248,7 +254,7 @@ in
     image = kix.options.image {
       repository = "docker.io/n8nio/n8n";
       tag = release;
-      digest = "sha256:239af82b5092901ccf086942e1312a535faf6e329053ba653dad310eba119d19";
+      digest = "sha256:fa684c10c77035ade488097fb854fbe172685c4274471f10226b28ee46a6c2ec";
       description = "The n8n image, for the main instance, the workers, and the init container that writes the task-runner token.";
     };
 
@@ -305,7 +311,7 @@ in
       image = kix.options.image {
         repository = "docker.io/n8nio/runners";
         tag = release;
-        digest = "sha256:0846ef45c5d45fb24d75cc30d501c50b6d4afbbc1acbb29d3c6ae73e091e1981";
+        digest = "sha256:4dd30d1b26f4239f719c1d8f4ef9ae5a7d7b70ff69564c9b1ebdd70845c30d38";
         tagText = "config.image.tag";
         description = "The task-runner sidecar image. Its version must match the n8n image's, so its tag follows `image.tag`.";
       };

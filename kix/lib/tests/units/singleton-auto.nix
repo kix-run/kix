@@ -7,7 +7,7 @@
 # every namespace. A declared instance that claims the same key without
 # answering the consumer is refused by conflictsWith. Two instances that
 # render the same cluster-scoped object, such as a CRD, fail evaluation
-# (eval/cluster.nix sharedClusterObjectAssertions).
+# (eval/checks/shared-objects.nix).
 
 {
   lib,

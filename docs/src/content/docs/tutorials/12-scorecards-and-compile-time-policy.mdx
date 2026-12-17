@@ -147,7 +147,7 @@ Now run `kix check 19-scorecards`:
 Because `custom.proxyMaxBodySizeMustBeExplicit` has `severity = "error"` and `scorecard.maxDefaultLevel = "error"` is set, evaluation fails and prints:
 
 ```text
-[scorecard:custom.proxyMaxBodySizeMustBeExplicit] app-v1/gateway: instance 'gateway' uses the default maxBodySize '1m'. nginx rejects larger request bodies - set this explicitly.
+custom.proxyMaxBodySizeMustBeExplicit: app-v1/gateway: instance 'gateway' uses the default maxBodySize '1m'. nginx rejects larger request bodies - set this explicitly.
 ```
 
 Uncomment `maxBodySize = "10m";` in `instances.app-v1.gateway`.
@@ -174,7 +174,7 @@ Run `kix check 19-scorecards` again:
 This time, `custom.noProxyPathCollision` catches the cross-namespace conflict at build time:
 
 ```text
-[scorecard:custom.noProxyPathCollision] : 2 reverse-proxy gateways share proxyPath '/v1/': app-v1/gateway, app-v2/gateway
+custom.noProxyPathCollision: 2 reverse-proxy gateways share proxyPath '/v1/': app-v1/gateway, app-v2/gateway
 ```
 
 Change `app-v2`'s `proxyPath` back to `"/v2/"` and remove `maxDefaultLevel = "error";` from `tutorials/19-scorecards/scorecard.nix` so the example returns to its checked-in state, then run `kix check 19-scorecards` to verify the cluster passes again.

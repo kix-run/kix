@@ -52,7 +52,9 @@ pub const REBUILT: &str = "rebuilt";
 ///
 /// A revision's name is a hash of its `spec`, and a reader that drops a
 /// field it does not know computes another name. So a new field needs a new
-/// format, which an older Kix refuses with [`ReadError::Newer`]. Fields
+/// format, which an older Kix refuses with [`ReadError::Newer`]. The change
+/// record of a new format sets `older-cannot-read = true`, and a test in
+/// `state_fixtures` fails until it does. Fields
 /// added before a release ships join that release's new format, and the
 /// list above names each of them.
 pub const FORMAT: u32 = 3;

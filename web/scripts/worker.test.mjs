@@ -82,6 +82,15 @@ test('still serves the Markdown twin of a docs page', async () => {
   assert.deepEqual(seen, ['/docs/how-to.md', '/docs/how-to/']);
 });
 
+test('serves a docs file as it is to a client that asks for Markdown', async () => {
+  for (const path of ['/docs/llms.txt', '/docs/v0.11/llms.txt', '/docs/_astro/x.css']) {
+    const { seen } = await get(path, { headers: { accept: 'text/markdown' } });
+    assert.deepEqual(seen, [path], path);
+  }
+  const { seen } = await get('/docs/v0.11', { headers: { accept: 'text/markdown' } });
+  assert.equal(seen[0], '/docs/v0.11/index.md');
+});
+
 test('serves the install script as text, release files with a short cache, and the index revalidated', async () => {
   const seen = [];
   const env = {

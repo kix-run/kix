@@ -152,8 +152,6 @@ in
   # A consumer's assertion accepts an import with only the connection
   # fields, and refuses one without `credentials` with a message naming the
   # provider instance and the field. Kix names the consumer on the record.
-  # A `who` text in place of the dependency is refused with the change
-  # record id.
   postgres-database-assertions-name-instance-and-field =
     let
       missing = messagesOf (
@@ -164,8 +162,7 @@ in
     && messagesOf (contract.assertions (depOf providerOut)) == [ ]
     && builtins.length missing == 1
     && lib.hasInfix "data/app-db" (builtins.head missing)
-    && lib.hasInfix "credentials is missing" (builtins.head missing)
-    && !(builtins.tryEval (contract.assertions "metabase bi/metabase")).success;
+    && lib.hasInfix "credentials is missing" (builtins.head missing);
 
   # An optional field is still checked when present, and a credentials
   # Secret that declares keys must declare username and password.

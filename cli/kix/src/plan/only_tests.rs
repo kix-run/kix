@@ -498,3 +498,25 @@ mod chain {
         assert_eq!(lines[1], "  Did you mean lab/mid?", "{message}");
     }
 }
+
+/// A deploy with nothing to do still writes when it supersedes failed
+/// records the plan folded in, and writes nothing otherwise.
+#[test]
+fn a_deploy_with_nothing_to_do_writes_when_it_supersedes_failed_records() {
+    let build = kix_enterprise_test();
+    let read = LastRuns::Read { failed: vec![] };
+    let mut baseline = current(deployed(Some(&build)));
+    let name = plan(&baseline, &build, flags(&[]))
+        .unwrap()
+        .activation_name()
+        .map(str::to_string);
+    baseline.active.as_mut().unwrap().name = name.unwrap();
+    let quiet = plan(&baseline, &build, flags(&[])).unwrap();
+    assert_eq!(quiet.work(&read), Work::Nothing);
+    assert!(!quiet.writes(&read));
+    baseline.failed.consumed = vec!["c-failed".into()];
+    let superseding = plan(&baseline, &build, flags(&[])).unwrap();
+    assert_eq!(superseding.work(&read), Work::Nothing);
+    assert_eq!(superseding.consumed_failed(), ["c-failed"]);
+    assert!(superseding.writes(&read));
+}

@@ -1,14 +1,16 @@
 # Validate cross-resource references and selectors across a cluster's rendered
 # manifests.
 #
-# `crossResourceFailures { manifests, identityHashes, owners, externalNames }`
+# `crossResourceFailures { manifests, identityHashes, owners, externalNames, createdPods }`
 # returns a list of failures. A failure is `{ rule; message; fix ? ; id ? ; }`.
 # `rule` is the check's name in the registry of findings
 # (`rules/registry.nix`), and `fix` is set when the check knows what to change. `identityHashes` and `owners` align with
 # `manifests` and record the store hash used in `kix.run/depends-on` and the
 # `<namespace>/<instance>` owner of each resource. `externalNames` contains
 # `<namespace>/<name>` entries marked with `kix.untrackedRef` before string
-# context is stripped. Import markers (`PackageInstance` resources with
+# context is stripped. `createdPods` lists `{ ns; labels; }` for pods that
+# packages declare with `scope.createdPods`, which Kix does not render;
+# selectors may match them. Import markers (`PackageInstance` resources with
 # `kix.run/import-kind` and `kix.run/import-name`) satisfy reference and
 # selector lookups for the external resources they represent.
 #
@@ -21,8 +23,10 @@
 let
   kixAnnotations = import ../core/annotations.nix;
   helpers = import ./helpers.nix { inherit lib; };
+  normalize = import ../core/normalize.nix { inherit lib; };
   validateCrds = import ./validate-crds.nix { inherit lib; };
   validateKeys = import ./validate-keys.nix { inherit lib; };
+  validateRbac = import ./validate-rbac.nix { inherit lib; };
   kixKeys = kixAnnotations.keys;
   labelSelector = import ../core/label-selector.nix { inherit lib; };
   inherit (import ../core/util.nix { inherit lib; })
@@ -42,13 +46,28 @@ let
 
   # The network policy kinds `kix.run/operand-of` may not name, as
   # "<group>/<Kind>". A policy does not create pods.
-  policyKindIds = [
-    "networking.k8s.io/NetworkPolicy"
-    "cilium.io/CiliumNetworkPolicy"
-    "cilium.io/CiliumClusterwideNetworkPolicy"
-  ];
+  policyKindIds = (import ../core/resource.nix { inherit lib; }).networkPolicyKindIds;
 in
 rec {
+  # Return what `crossResourceFailures` takes as `rbacSources` for one
+  # resource's manifest, read before its string context is stripped.
+  rbacSourcesOf = validateRbac.sourcesOf;
+
+  # Return the warnings about unknown resource names in roles that come
+  # from upstream (`eval/validate-rbac.nix`), for the arguments
+  # `crossResourceFailures` takes.
+  rbacWarnings =
+    {
+      manifests,
+      owners,
+      rbacSources,
+      ...
+    }:
+    (validateRbac.findings {
+      inherit manifests owners;
+      sources = rbacSources;
+    }).warnings;
+
   # Return a failure of `crossResourceFailures` as one text, for tests.
   failureText =
     f:
@@ -68,6 +87,11 @@ rec {
       identityHashes,
       owners,
       externalNames ? { },
+      createdPods ? [ ],
+      # What `rbacSourcesOf` returns for each manifest, aligned with
+      # `manifests`. Null treats every role's rules as written in the
+      # build.
+      rbacSources ? null,
     }:
     let
       resources = manifests;
@@ -117,19 +141,10 @@ rec {
         if e.hash == null then
           { }
         else
-          builtins.listToAttrs (
-            map
-              (item: {
-                name = item.key;
-                value = true;
-              })
-              (
-                builtins.genericClosure {
-                  startSet = map (h: { key = h; }) depHashesByHash.${e.hash};
-                  operator = item: map (h: { key = h; }) (depHashesByHash.${item.key} or [ ]);
-                }
-              )
-          );
+          lib.genAttrs (helpers.closure {
+            key = h: h;
+            next = h: depHashesByHash.${h} or [ ];
+          } depHashesByHash.${e.hash}) (_: true);
 
       resourceId =
         r:
@@ -198,24 +213,29 @@ rec {
         || externalNames ? "${ns}/${name}"
         || externalNames ? "cluster-scoped/${name}";
 
-      # Collect pod selectors declared on ServiceRef import markers
-      # (`kix.run/service-selector`) so Services, NetworkPolicies, and PDBs can
-      # match operator-managed pods.
-      refPodSelectors = builtins.concatMap (
-        r:
-        let
-          anns = r.metadata.annotations or { };
-        in
-        if r.kind == "PackageInstance" && anns ? ${kixKeys.serviceSelector} then
-          [
-            {
-              ns = r.metadata.namespace or "cluster-scoped";
-              labels = builtins.fromJSON anns.${kixKeys.serviceSelector};
-            }
-          ]
-        else
-          [ ]
-      ) resources;
+      # Collect pod labels that stand for pods Kix does not render, so
+      # Services, NetworkPolicies, and PDBs can select them: the selectors on
+      # ServiceRef import markers (`kix.run/service-selector`), and the labels
+      # packages declare with `scope.createdPods`.
+      refPodSelectors =
+        builtins.concatMap (
+          r:
+          let
+            anns = r.metadata.annotations or { };
+          in
+          if r.kind == "PackageInstance" && anns ? ${kixKeys.serviceSelector} then
+            [
+              {
+                ns = r.metadata.namespace or "cluster-scoped";
+                labels = builtins.fromJSON anns.${kixKeys.serviceSelector};
+              }
+            ]
+          else
+            [ ]
+        ) resources
+        # Pods declared with `scope.createdPods`, which operators or people
+        # create at runtime, match a selector the same way.
+        ++ createdPods;
       selectsRefPods =
         ns: selector: builtins.any (w: w.ns == ns && selectorMatches selector w.labels) refPodSelectors;
 
@@ -227,6 +247,17 @@ rec {
         ns: selector: builtins.any (w: nsOf w == ns && selectorMatches selector (getPodLabels w)) workloads;
 
       getPodSpec = podSpecReader.podSpecOf;
+      # Return the objects of `kind` that workload `w`'s pod spec names and
+      # `keep` accepts, one per name and source.
+      referencesOf =
+        kind: keep: w:
+        lib.unique (
+          map (ref: { inherit (ref) name source; }) (
+            builtins.filter (ref: ref.kind == kind && ref.subPath == null && keep ref) (
+              podSpecReader.references (getPodSpec w)
+            )
+          )
+        );
       getPodLabels = r: (podSpecReader.podTemplateOf r).metadata.labels or { };
 
       selectorMatches = labelSelector.matches;
@@ -279,7 +310,7 @@ rec {
         group: kind:
         (workloadKinds.kinds ? ${kind} && workloadKinds.kinds.${kind}.group == group)
         || (group == "networking.k8s.io" && kind == "Ingress")
-        || !(builtins.elem group validateCrds.builtInGroups);
+        || !(validateCrds.isBuiltInGroup group);
 
       # Parse the operand-of annotation on `obj` into
       # `{ decl; group; kind; namespace; name; }`, with `namespace` defaulting
@@ -393,7 +424,7 @@ rec {
       # The fix line for a selector that matches no pod template.
       operandHint =
         ns:
-        "If an operator or controller creates these pods at runtime, set the ${operandOfAnnotation} annotation to \"<group>/<Kind>/<name>\". Name the custom resource or built-in workload in namespace '${ns}' that creates them, such as \"postgresql.cnpg.io/Cluster/db\" or \"apps/Deployment/runner\".";
+        "If nothing in the build creates these pods (for example, pods started with kubectl), declare their labels in a package in namespace '${ns}' with `scope.createdPods { labels = { ... }; }`.\nIf an operator or controller creates these pods at runtime, set the ${operandOfAnnotation} annotation to \"<group>/<Kind>/<name>\". Name the custom resource or built-in workload in namespace '${ns}' that creates them, such as \"postgresql.cnpg.io/Cluster/db\" or \"apps/Deployment/runner\".";
 
       systemComponentSelectors = [
         { "k8s-app" = "kube-dns"; }
@@ -419,23 +450,25 @@ rec {
       saFailures = builtins.concatMap (
         w:
         let
-          podSpec = getPodSpec w;
-          saName = podSpec.serviceAccountName or null;
           ns = w.metadata.namespace or "cluster-scoped";
         in
-        if saName == null || saName == "default" then
-          [ ]
-        else if hasResource "ServiceAccount" ns saName then
-          [ ]
-        else
-          [
-            {
-              message = "${w.kind} ${ns}/${w.metadata.name} sets serviceAccountName '${saName}', which no ServiceAccount in namespace '${ns}' creates.";
-              fix =
-                "Check '${saName}' for a typo, or add the ServiceAccount to the package and set serviceAccount = self.<part>; on the workload."
-                + "\nIf something outside Kix creates '${saName}', set serviceAccountName = kix.untrackedRef \"${saName}\"; or declare a kix.mkImport instance.";
-            }
-          ]
+        builtins.concatMap (
+          ref:
+          let
+            saName = ref.name;
+          in
+          if saName == "default" || hasResource "ServiceAccount" ns saName then
+            [ ]
+          else
+            [
+              {
+                message = "${w.kind} ${ns}/${w.metadata.name} sets serviceAccountName '${saName}', which no ServiceAccount in namespace '${ns}' creates.";
+                fix =
+                  "Check '${saName}' for a typo, or add the ServiceAccount to the package and set serviceAccount = self.<part>; on the workload."
+                  + "\nIf something outside Kix creates '${saName}', set serviceAccountName = kix.untrackedRef \"${saName}\"; or declare a kix.mkImport instance.";
+              }
+            ]
+        ) (referencesOf "ServiceAccount" (_: true) w)
       ) workloads;
 
       # --- 2. RoleBinding/ClusterRoleBinding roleRef ---
@@ -478,20 +511,14 @@ rec {
       volumeRefFailures = builtins.concatMap (
         w:
         let
-          podSpec = getPodSpec w;
-          volumes =
-            let
-              v = podSpec.volumes or [ ];
-            in
-            if v == null then [ ] else v;
           ns = w.metadata.namespace or "cluster-scoped";
         in
         builtins.concatMap (
-          vol:
+          ref:
           let
-            cmName = vol.configMap.name or null;
+            cmName = ref.name;
           in
-          if cmName != null && !(hasResource "ConfigMap" ns cmName) then
+          if !(hasResource "ConfigMap" ns cmName) then
             [
               {
                 message = "${w.kind} ${ns}/${w.metadata.name} mounts ConfigMap '${cmName}', which no resource in namespace '${ns}' creates.";
@@ -502,7 +529,7 @@ rec {
             ]
           else
             [ ]
-        ) volumes
+        ) (referencesOf "ConfigMap" (ref: ref.source == "volume") w)
       ) workloads;
 
       # --- 4. Service selector -> workload label matching ---
@@ -526,7 +553,7 @@ rec {
             [
               {
                 message = "Service ${ns}/${svc.metadata.name} selector ${builtins.toJSON selector} matches no workload pod template in namespace '${ns}'.";
-                fix = "Update spec.selector to match the target workload's pod labels, or build the Service with kix.service.fromWorkload.";
+                fix = "Update spec.selector to match the target workload's pod labels, or build the Service with kix.service.fromWorkload.\n${operandHint ns}";
               }
             ]
       ) (builtins.filter (r: r.kind == "Service") resources);
@@ -1078,11 +1105,11 @@ rec {
           ns = nsOf w;
         in
         builtins.concatMap (
-          vol:
+          ref:
           let
-            claim = vol.persistentVolumeClaim.claimName or null;
+            claim = ref.name;
           in
-          if claim == null || hasResource "PersistentVolumeClaim" ns claim then
+          if hasResource "PersistentVolumeClaim" ns claim then
             [ ]
           else
             [
@@ -1093,7 +1120,7 @@ rec {
                   + "\nIf an operator or the environment creates '${claim}', wrap the name in kix.untrackedRef \"${claim}\" (with by = <creator> when a resource in this build creates it) or declare a kix.mkImport instance.";
               }
             ]
-        ) (listOr ((getPodSpec w).volumes or [ ]))
+        ) (referencesOf "PersistentVolumeClaim" (_: true) w)
       ) workloads;
 
       # --- 20. StorageClass references ---
@@ -1269,6 +1296,41 @@ rec {
         }) (labelSelector.problems (r.spec.${field} or { }))
       ) (builtins.filter (r: selectorPaths ? ${r.kind or ""}) resources);
 
+      # --- 27. Every pod volume has a source ---
+      # The apiserver rejects a volume with no source. Volumes are read as
+      # they will render: normalization drops a source whose members are all
+      # null, while a literal `{ }` stays.
+
+      sourcelessVolumeFailures = builtins.concatMap (
+        w:
+        let
+          rendered = normalize.normalizeValue (getPodSpec w).volumes or [ ];
+          ns = w.metadata.namespace or "cluster-scoped";
+        in
+        map
+          (v: {
+            message = "${w.kind} ${ns}/${w.metadata.name} has volume '${v.name or "unnamed"}' with no source. The Kubernetes API server rejects volumes without a source, so Kix stopped the build.";
+            fix =
+              "Give the volume a source such as `emptyDir`, `configMap`, `secret`, or `persistentVolumeClaim`. "
+              + "If you set a source whose fields were all `null`, Kix collapsed it to unset: "
+              + "write a literal `{ }` for an intentionally empty source, or wrap helper output in `kix.keep`.";
+          })
+          (
+            builtins.filter (v: builtins.isAttrs v && builtins.attrNames (removeAttrs v [ "name" ]) == [ ]) (
+              listOr rendered
+            )
+          )
+      ) workloads;
+
+      # --- 28. Every resource a role grants exists ---
+      # `eval/validate-rbac.nix` owns the check and its warnings.
+
+      rbacFailures =
+        (validateRbac.findings {
+          inherit manifests owners;
+          sources = if rbacSources == null then map (_: { }) manifests else rbacSources;
+        }).failures;
+
       # Return the failures of one check, each with the check's name.
       named =
         check:
@@ -1306,7 +1368,9 @@ rec {
         ++ named "namedKeyExists" keyFailures
         ++ named "singleDefaultClass" defaultFailures
         ++ named "noJobTtl" jobTtlFailures
-        ++ named "validLabelSelector" selectorProblemFailures;
+        ++ named "validLabelSelector" selectorProblemFailures
+        ++ named "volumeHasSource" sourcelessVolumeFailures
+        ++ named "rbacResourceExists" rbacFailures;
     in
     allFailures;
 }

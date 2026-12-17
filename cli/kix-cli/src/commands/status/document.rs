@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use kix::cluster::drift::{DriftVerdict, ForeignOwner, UnrecordedScale};
 use kix::cluster::observe::{
     ClusterView, ExpectedFrom, FailedDeploy, ObjectView, Observation, Presence, Readiness,
+    StoppedDeploy,
 };
 use kix::manifest::types::{CLUSTER_SCOPED, ResourceId, qualified_kind};
 use schemars::JsonSchema;
@@ -75,6 +76,11 @@ pub struct ClusterStatus {
     /// deploy leaves the previous record current, so `deploy` and
     /// `packages` describe that record.
     pub failed_deploy: Option<FailedDeployStatus>,
+    /// Every deploy that stopped before it became current, oldest first:
+    /// each `Failed` record, and each `Partial` record that a deploy with
+    /// `--only` left. The next `kix deploy` or `kix rollback` reapplies the
+    /// objects they wrote and marks them `Superseded`.
+    pub stopped_deploys: Vec<StoppedDeployStatus>,
     /// The run that holds the cluster's deploy lock, or `null` when none
     /// does or this account may not read the lock. `kix status` never waits
     /// for the lock and never takes it.
@@ -97,6 +103,28 @@ pub struct FailedDeployStatus {
     /// deploy itself under `failed_deploys`.
     pub packages: Vec<PackageStatus>,
     pub summary: Summary,
+}
+
+/// A deploy that stopped before it became current.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct StoppedDeployStatus {
+    pub name: String,
+    /// `Failed`, or `Partial` after a deploy with `--only`.
+    pub phase: String,
+    pub identity_hash: Option<String>,
+    /// When the deploy stopped (RFC 3339), when the record says.
+    pub stopped_at: Option<String>,
+    /// Why it failed, when the record says.
+    pub reason: Option<String>,
+    /// The packages (`namespace/instance`) a deploy with `--only` applied.
+    /// Empty for a `Failed` record.
+    pub only: Vec<String>,
+    /// How many objects on the cluster still hold what this deploy applied
+    /// rather than what the current deploy applied, or `null` when its
+    /// revisions do not say what it applied (none listed, one not found, or
+    /// a deploy that stopped before recording its applied hashes). Above
+    /// zero, the cluster runs objects from two builds.
+    pub objects_written: Option<usize>,
 }
 
 /// An object that left the build and is still being deleted.
@@ -293,6 +321,10 @@ pub struct Summary {
     pub not_checked: usize,
     /// Kix clusters whose newest deploy failed after their current one.
     pub failed_deploys: usize,
+    /// `Failed` deploys whose writes are still on the cluster
+    /// (`objects_written` above zero). A `Partial` record that a deploy with
+    /// `--only` left is not counted, because `--only` is deliberate.
+    pub stopped_deploys: usize,
 }
 
 impl Summary {
@@ -324,6 +356,7 @@ impl Summary {
         self.leaving += other.leaving;
         self.not_checked += other.not_checked;
         self.failed_deploys += other.failed_deploys;
+        self.stopped_deploys += other.stopped_deploys;
     }
 
     /// Return whether a check found something wrong.
@@ -334,6 +367,7 @@ impl Summary {
             + self.deleting
             + self.leaving
             + self.failed_deploys
+            + self.stopped_deploys
             > 0
     }
 }
@@ -418,6 +452,7 @@ pub fn build(
                 }
             }
             c.summary.failed_deploys = usize::from(c.failed_deploy.is_some());
+            c.summary.stopped_deploys = still_written(&c.stopped_deploys);
         }
         if clusters.iter().all(|c| c.packages.is_empty()) {
             return Err(no_such_package(wanted, &known));
@@ -505,6 +540,9 @@ fn cluster_status(
         .as_ref()
         .map(|f| failed_deploy_status(f, checks));
     summary.failed_deploys = usize::from(failed_deploy.is_some());
+    let stopped_deploys: Vec<StoppedDeployStatus> =
+        view.stopped.iter().map(stopped_deploy_status).collect();
+    summary.stopped_deploys = still_written(&stopped_deploys);
     let record = &view.record;
     ClusterStatus {
         cluster: view.cluster.clone(),
@@ -524,6 +562,7 @@ fn cluster_status(
         packages,
         leaving,
         failed_deploy,
+        stopped_deploys,
         lock: None,
         summary,
     }
@@ -536,6 +575,39 @@ impl StatusDocument {
         for c in &mut self.clusters {
             c.lock = locks.get(&c.cluster).cloned();
         }
+    }
+}
+
+fn stopped_deploy_status(stopped: &StoppedDeploy) -> StoppedDeployStatus {
+    let record = &stopped.record;
+    StoppedDeployStatus {
+        name: record.name.clone(),
+        phase: record.phase.clone(),
+        identity_hash: record.identity_hash.clone(),
+        stopped_at: record.stopped_at().map(str::to_string),
+        reason: record.failure_reason.clone(),
+        only: record
+            .partly_deployed()
+            .map(|p| p.only.clone())
+            .unwrap_or_default(),
+        objects_written: stopped.written,
+    }
+}
+
+/// Return how many `Failed` deploys of `stopped` still have writes on the
+/// cluster.
+fn still_written(stopped: &[StoppedDeployStatus]) -> usize {
+    stopped
+        .iter()
+        .filter(|s| s.is_failed() && s.objects_written.is_some_and(|n| n > 0))
+        .count()
+}
+
+impl StoppedDeployStatus {
+    /// Return whether the deploy failed, rather than ending `Partial` after
+    /// a deploy with `--only`.
+    pub fn is_failed(&self) -> bool {
+        self.phase == kix::manifest::lifecycle::PHASE_FAILED
     }
 }
 

@@ -28,6 +28,7 @@ let
   evalCaught = helpers.loadCaught ../../eval {
     inherit lib k8s;
     self = ../../../..;
+    kixlib = helpers.loadCaught ../../vocab { inherit lib; };
   };
   failedOf =
     modules:
@@ -64,6 +65,8 @@ let
   # Velero on flavour `flavorName` with `credentials ref` as its
   # cloudCredentials and `config` merged over a bucket. The namespace also
   # holds a Secret with a credentials file (`file`) and the repository key.
+  # The approval covers the server's cluster-admin binding and the node
+  # agent's kubelet folders.
   veleroOn =
     {
       flavorName,
@@ -88,6 +91,15 @@ let
             velero = {
               package = veleroPackage;
               availability = "none";
+              approve = {
+                clusterAdmin = true;
+                hostPath = [
+                  {
+                    path = "/var/lib/kubelet";
+                    write = true;
+                  }
+                ];
+              };
               deps.cloudCredentials = credentials ref;
               config = lib.recursiveUpdate { backupStorageLocation.objectStorage.bucket = "b"; } config;
             };

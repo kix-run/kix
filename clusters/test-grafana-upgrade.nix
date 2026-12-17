@@ -15,10 +15,19 @@
 
 { kix, packages }:
 
+let
+  approvals = import ./approvals.nix;
+in
+
 kix.buildCluster {
   name = "grafana-upgrade";
   specialArgs = { inherit packages kix; };
   modules = [
+    (approvals.cilium { })
+    (approvals.vectorAgent {
+      namespace = "monitoring-system";
+      name = "loki-logs";
+    })
     kix.flavors.kind
     kix.modules.experimental.monitoring
 

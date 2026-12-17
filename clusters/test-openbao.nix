@@ -37,6 +37,10 @@
 { kix, packages }:
 
 let
+  approvals = import ./approvals.nix;
+in
+
+let
   appSecretsPackage = {
     meta = {
       description = "A ClusterSecretStore on OpenBao and an ExternalSecret";
@@ -99,6 +103,7 @@ kix.buildCluster {
   name = "test-openbao";
   specialArgs = { inherit packages kix; };
   modules = [
+    (approvals.cilium { })
     kix.flavors.kind
 
     (

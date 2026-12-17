@@ -7,6 +7,7 @@
   scope,
   lib,
   kix,
+  clusterConfig,
   cloudCredentials,
   repositoryPassword ? null,
   objectStorage ? null,
@@ -83,8 +84,12 @@ let
   # location's cloud API. An in-cluster store wired as `objectStorage`
   # is opened by the location's operand policy instead.
   externalPorts = lib.unique (
-    lib.optional (objectStorage == null) (if bsl.config ? s3Url then urlPort bsl.config.s3Url else 443)
-    ++ lib.optional (config.volumeSnapshotLocation != null) 443
+    builtins.filter (port: port != null) (
+      lib.optional (objectStorage == null) (
+        if bsl.config ? s3Url then urlPort clusterConfig.clusterDomain bsl.config.s3Url else 443
+      )
+      ++ lib.optional (config.volumeSnapshotLocation != null) 443
+    )
   );
 
   credentialFile = creds.file;
@@ -400,6 +405,7 @@ in
     apiVersion = "rbac.authorization.k8s.io/v1";
     kind = "ClusterRoleBinding";
     name = "${name}-server";
+    needs.clusterAdmin = "The Velero server backs up and restores every resource kind, including custom resources installed later, so no fixed RBAC list covers it.";
     extra = {
       roleRef = {
         apiGroup = "rbac.authorization.k8s.io";
@@ -508,6 +514,10 @@ in
       scope.mkDaemonSet {
         name = "node-agent";
         inherit (config.nodeAgent) annotations;
+        needs = {
+          hostPath = "The node agent mounts the kubelet pods directory to back up and restore pod volume data.";
+          runAsRoot = "The node agent runs as root to read and restore volume files owned by any user.";
+        };
         spec = {
           # Velero finds node-agent pods by `role` (pkg/nodeagent/node_agent.go).
           selector.matchLabels =

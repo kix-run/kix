@@ -20,8 +20,10 @@ let
   refusalOf =
     podSpec:
     ((helpers.loadCaught ../../scope/validators.nix { inherit lib; }).mkValidators {
-      instanceName = "agent";
       namespaceName = "agents";
+      fail = (helpers.caughtSentences ../../core/error.nix { inherit lib; }).failFor {
+        instance = "agents/agent";
+      };
       capabilities.privilegedContainers = false;
     }).checkPrivileged
       podSpec;
@@ -32,8 +34,10 @@ let
     let
       result =
         ((helpers.loadCaughtFull ../../scope/validators.nix { inherit lib; }).mkValidators {
-          instanceName = "agent";
           namespaceName = "agents";
+          fail = (helpers.caught ../../core/error.nix { inherit lib; }).failFor {
+            instance = "agents/agent";
+          };
           capabilities.privilegedContainers = false;
         }).checkPrivileged
           podSpec;

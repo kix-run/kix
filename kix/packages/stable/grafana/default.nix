@@ -121,9 +121,6 @@ in
     owner = "platform";
     defaultAliases = [ "grafana" ];
     k8s.minVersion = "1.25";
-    # When `initChownData.enabled` is true, init-chown-data runs as root to
-    # chown the data volume to uid 472.
-    unsafe = [ "run-as-root" ];
   };
 
   assertions =
@@ -270,7 +267,7 @@ in
             capabilities = {
               add = [
                 "CHOWN"
-                "DAC_READ_SEARCH"
+                "DAC_OVERRIDE"
               ];
               drop = [ "ALL" ];
             };

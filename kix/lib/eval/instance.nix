@@ -1,3 +1,20 @@
+# Evaluate one instance. `packageInputs` gives what the package receives
+# besides its scope, computed before phase 1 so that phase 1 and
+# `evaluateInstance` call the package with the same values.
+#
+# `evaluateInstance` binds the phase-1 `resolutions` to the views of the
+# instances they name, reads the instance's config from the cluster's config
+# fixpoint, and calls `build` with the real scope. It merges the build entries
+# with `mergeCollide` in the parts fixpoint, applies overlays, drains
+# `_build.injectedResources`, runs the instance processors, runs the instance
+# checks (the core availability checks, a PersistentVolumeClaim only as the
+# root), and builds the PackageInstance and the view (`view.nix`). An import
+# goes to `eval/import.nix` instead.
+#
+# A view's `_deployRoot` is the resource a dependent orders after: the
+# package's `root` for a managed instance, the marker for an import. Its
+# `root` is the PackageInstance.
+
 {
   lib,
   k8s,
@@ -13,30 +30,96 @@
 }:
 
 let
-  inherit (import ../core/error.nix { inherit lib; }) fail named;
+  inherit (import ../core/error.nix { inherit lib; }) fail failFor named;
+  mounts = import ../vocab/mounts.nix { inherit lib; };
+  approvals = import ./approvals.nix { inherit lib; };
   packageWarnings = import ../core/package-warnings.nix { inherit lib; };
   kixAnnotations = import ../core/annotations.nix;
   kixKeys = kixAnnotations.keys;
   inherit (k8s) mkPackageInstance;
-  inherit (helpers) collectTypedAttrs knownFolders;
+  inherit (helpers)
+    collectTypedAttrs
+    knownFolders
+    instKey
+    pathKey
+    dedupeByPath
+    closure
+    ;
   inherit (scope) mkScopeWithEmit;
   inherit (view) mkPackageView;
   inherit (resolve)
-    resolveArg
     targetsOf
-    evaluateInstanceConfig
+    depValue
     callPackagePhase1
     buildEntriesOf
-    discoverBuildDeps
-    resolveDeclaredDeps
+    callBuild
     ;
   inherit (import_) evaluateImportInstance;
   availabilityLib = import ../core/availability.nix { inherit lib; };
+  availabilityChecks = import ./availability.nix { inherit lib; };
   packageLib = import ../core/package.nix { inherit lib; };
   dnsPeersLib = import ../core/dns-peers.nix { inherit lib; };
 in
 
 {
+  # Return what Kix passes a managed instance's package besides its scope:
+  # the instance's resolved `availability`, the cluster's `defaultLimits`,
+  # and the package's `kix`, whose `options.resources` follows
+  # `cluster.defaultLimits`, whose availability helpers stop at the
+  # package's ceiling, and whose `withMounts` and `withMountsOn` name the
+  # instance in their errors. They need only the package's metadata and the
+  # cluster config, so the cluster computes them before phase 1, and phase 1
+  # and `evaluateInstance` call the package with the same values.
+  packageInputs =
+    {
+      instanceName,
+      namespaceName,
+      instCfg,
+      clusterConfig,
+      peekedPackageMeta,
+    }:
+    let
+      where = instKey namespaceName instanceName;
+
+      # Resolve the instance override or cluster default against the package
+      # ceiling and substrate capabilities.
+      availability = availabilityLib.resolve {
+        capabilities = clusterConfig.cluster.capabilities or { };
+        clusterDefault = clusterConfig.cluster.availability.default;
+        instanceOverride = instCfg.availability or null;
+        ceiling = availabilityLib.ceilingOfMeta {
+          value = peekedPackageMeta.availability or null;
+          inherit where;
+        };
+        ceilingReason = availabilityLib.ceilingReasonOfMeta (peekedPackageMeta.availability or null);
+        inherit where;
+      };
+
+      defaultLimits = clusterConfig.cluster.defaultLimits or (import ../core/default-limits.nix).default;
+
+      clusterOptions = import ../vocab/options.nix { inherit lib defaultLimits; };
+    in
+    {
+      inherit availability defaultLimits;
+      kix =
+        kixlib
+        // mounts.mountsWith (failFor {
+          instance = where;
+          package = packageLib.idOf instCfg.package;
+        })
+        // {
+          options = kixlib.options // {
+            inherit (clusterOptions) resources;
+          };
+          availability =
+            kixlib.availability
+            // availabilityLib.underCeiling {
+              inherit (availability) ceiling;
+              inherit where;
+            };
+        };
+    };
+
   evaluateInstance =
     {
       instanceName,
@@ -51,127 +134,63 @@ in
       allInstances,
       globalPartsOverlays ? [ ],
       clusterConfig ? { },
-      configInjections ? [ ],
-      # This instance's pins from the cluster's pin file (eval/instance-pins.nix).
-      instancePins ? null,
       workloadInterceptors ? [ ],
       instanceProcessors ? [ ],
       clusterCtx ? { },
       annotationDomainIndex ? { },
       factBehaviorOverrides ? { },
-      # Report whether namespace/instance renders. Read by import instances
-      # whose extraDeps may name another instance.
+      # The cluster's scorecard rules, as `scorecard.rulesBySubject` returns
+      # them. The cluster computes them once for all its instances.
+      scorecardRules ? scorecard.rulesBySubject ((clusterConfig.scorecard or { }).rules or { }),
+      # Report whether namespace/instance renders. Only an import reads it,
+      # when its `out` or `extraDeps` name another instance.
+      # `evaluateImportInstance` receives it through `args`.
       isInstanceActive,
+      # The package's metadata, read without evaluating the instance. The
+      # cluster reads it once for every instance and passes it in.
+      peekedPackageMeta ? meta.peekPackageMeta {
+        package = instCfg.package;
+        inherit kixlib;
+      },
+      # `packageInputs` of this instance: its availability, the default
+      # limits, and the package's `kix`.
+      inputs,
+      # The instance's phase-1 record. `resolutions` holds the `resolveArg`
+      # record of each dependency the package's `build` takes.
+      phase1,
+      # The instance's config, evaluated once by the cluster's config
+      # fixpoint with the same package inputs and injections.
+      evaluatedConfig,
     }@args:
 
-    if (instCfg.package._type or "") == "kix-import" then
+    if packageLib.isImport instCfg.package then
       evaluateImportInstance args
 
     else
       let
-        peekedPackageMeta = meta.peekPackageMeta {
-          package = instCfg.package;
-          inherit kixlib;
-        };
+        where = instKey namespaceName instanceName;
 
-        where = "${namespaceName}/${instanceName}";
+        inherit (inputs) availability defaultLimits;
+        packageKix = inputs.kix;
 
-        # Resolve the instance override or cluster default against the package
-        # ceiling and substrate capabilities. Pass the result to the package,
-        # workload interceptors, and instance processors.
-        availability = availabilityLib.resolve {
-          capabilities = clusterConfig.cluster.capabilities or { };
-          clusterDefault =
-            clusterConfig.cluster.availability.default
-              or (availabilityLib.substrate (clusterConfig.cluster.capabilities or { })).level;
-          instanceOverride = instCfg.availability or null;
-          ceiling = availabilityLib.ceilingOfMeta {
-            value = peekedPackageMeta.availability or null;
-            inherit where;
-          };
-          ceilingReason = availabilityLib.ceilingReasonOfMeta (peekedPackageMeta.availability or null);
-          inherit where;
-        };
-
-        defaultLimits = clusterConfig.cluster.defaultLimits or (import ../core/default-limits.nix).default;
-
-        # Give the package a `kix.options.resources` whose default limits
-        # follow `cluster.defaultLimits`.
-        clusterOptions = import ../vocab/options.nix { inherit lib defaultLimits; };
-
-        packageKix = kixlib // {
-          options = kixlib.options // {
-            inherit (clusterOptions) resources;
-          };
-          availability =
-            kixlib.availability
-            // availabilityLib.underCeiling {
-              inherit (availability) ceiling;
-              inherit where;
-            };
-        };
-
-        requester = "${namespaceName}/${instanceName}";
-        addedFor = instCfg._autoInstantiatedFor or [ ];
-
-        _dnsResolution = resolveArg {
-          argName = "dns";
-          inherit resolutionIndex requester addedFor;
-          requesterName = instanceName;
-          requesterNamespace = namespaceName;
-          hasDefault = true;
-          explicitOverride = null;
-        };
-        # Return whether this instance answers `dns` itself. The resolver
-        # never binds an instance to itself, so the DNS provider finds no
-        # other provider and still counts as DNS for the cluster.
-        _answersDns = builtins.any (c: c.namespace == namespaceName && c.instName == instanceName) (
-          resolutionIndex.byKey.dns or [ ]
-        );
-        # Missing DNS prevents Kix from ordering workloads after a DNS provider.
-        # The cluster reports it once as a warning. An inactive optional
-        # instance answering `dns`, such as a flavour's platform-dns import,
-        # declares DNS without ordering on it.
-        _dnsMissing =
-          !_dnsResolution.found && !_answersDns && !((clusterCtx.inactiveOptionalKeys or { }) ? dns);
+        # Workloads that reach a Service order after the cluster DNS
+        # provider's deploy root. The provider does not order on itself.
         _dnsRoot =
-          if !_dnsResolution.found || (_dnsResolution.direct or false) then
+          let
+            provider = clusterCtx.dnsProvider or null;
+          in
+          if provider == null || (provider.ns == namespaceName && provider.inst == instanceName) then
             null
           else
-            let
-              dnsInst = allInstances.${_dnsResolution.namespace}.${_dnsResolution.instanceName};
-            in
-            # Depend on the provider's root resource rather than its PackageInstance (`dnsInst.root`).
-            # Import instances have no parts, so their marker in `root` is the only resource to depend on.
-            if dnsInst ? raw then
-              dnsInst.raw.root.resource or dnsInst.raw.root
-            else if dnsInst ? root then
-              dnsInst.root
-            else
-              null;
-
-        _enforcerProvider =
-          if !(clusterCtx ? findRoleProvider) then
-            null
-          else
-            clusterCtx.findRoleProvider "network-policy-enforcer";
-
-        _isSelfEnforcer =
-          _enforcerProvider != null
-          && _enforcerProvider.ns == namespaceName
-          && _enforcerProvider.inst == instanceName;
-
-        # The netpol plugin declares networkPolicy.enable, so clusters without
-        # the plugin default to false.
-        _netpolEnabled = clusterConfig.networkPolicy.enable or false;
+            provider.root;
 
         _dnsPeers = clusterCtx.dnsPeers or dnsPeersLib.defaultDnsPeers;
 
-        _networkPolicyEnforcer =
-          if !_netpolEnabled || _enforcerProvider == null || _isSelfEnforcer then
-            null
-          else
-            dnsPeersLib.bindDnsPeers _dnsPeers _enforcerProvider.out;
+        # The netpol plugin finds the enforcer and binds it to the DNS peers.
+        # The enforcer's own instance gets null.
+        _networkPolicyEnforcer = clusterConfig.networkPolicyEnforcer.outFor clusterCtx {
+          inherit namespaceName instanceName;
+        };
 
         _edgeAnalysis = rec {
           serviceRegistry = edgeAnalysis.mkServiceRegistry _depResourcesForEdges;
@@ -180,13 +199,19 @@ in
           inherit (edgeAnalysis) isServiceRef;
           dnsRoot = _dnsRoot;
           edgesFor =
-            workloadInput:
+            {
+              workloadInput,
+              networkDeps,
+              conservative,
+            }:
             edgeAnalysis.analyzeEdges {
-              json = builtins.toJSON workloadInput;
-              # Helm rendering can discard address facts while retaining
-              # resource identity, so treat identity matches as connections.
-              conservative = workloadInput ? _helmNetworkDeps;
-              inherit serviceRegistry serviceRefRegistry serviceIndex;
+              json = builtins.toJSON { inherit workloadInput networkDeps; };
+              inherit
+                conservative
+                serviceRegistry
+                serviceRefRegistry
+                serviceIndex
+                ;
             };
         };
 
@@ -237,63 +262,24 @@ in
 
         packageMeta = packageLib.metaFrom raw;
 
-        discoveredDeps = discoverBuildDeps raw.build;
         depsEnrichment = raw.deps or { };
-        depArgNames = builtins.attrNames discoveredDeps;
         deps = instCfg.deps or { };
 
-        resolvedDeps = resolveDeclaredDeps {
-          declaredDeps = discoveredDeps;
-          inherit
-            resolutionIndex
-            allInstances
-            requester
-            addedFor
-            depsEnrichment
-            ;
-          requesterName = instanceName;
-          namespace = namespaceName;
-          explicitOverrides = deps;
-        };
+        inherit (phase1) resolutions;
 
-        resolutions = lib.mapAttrs (
-          argName: depSpec:
-          resolveArg {
-            inherit
-              argName
-              resolutionIndex
-              requester
-              addedFor
-              ;
-            explicitOverride = deps.${argName} or null;
-            requesterName = instanceName;
-            requesterNamespace = namespaceName;
-            hasDefault = depSpec.optional or false;
-            renamedFrom = depsEnrichment.${argName}.renamedFrom or null;
-          }
-        ) discoveredDeps;
+        bound = lib.filterAttrs (_: r: r.found) resolutions;
+
+        resolvedDeps = lib.mapAttrs (_: depValue allInstances) bound;
 
         resolutionWarnings = builtins.concatMap (r: r.warnings or [ ]) (builtins.attrValues resolutions);
 
-        resolvedDepMeta = builtins.foldl' (
-          acc: argName:
-          let
-            resolution = resolutions.${argName};
-          in
-          if resolution.found && !(resolution.direct or false) then
-            acc
-            // {
-              ${argName} = {
-                targets = map (t: {
-                  resolution = t;
-                  instance = allInstances.${t.namespace}.${t.instanceName};
-                }) (targetsOf resolution);
-                value = resolvedDeps.${argName};
-              };
-            }
-          else
-            acc
-        ) { } depArgNames;
+        resolvedDepMeta = lib.mapAttrs (argName: resolution: {
+          targets = map (t: {
+            resolution = t;
+            instance = allInstances.${t.namespace}.${t.instanceName};
+          }) (targetsOf resolution);
+          value = resolvedDeps.${argName};
+        }) (lib.filterAttrs (_: r: !(r.direct or false)) bound);
 
         allDepTargets = builtins.concatMap (depInfo: depInfo.targets) (builtins.attrValues resolvedDepMeta);
 
@@ -308,42 +294,21 @@ in
             ;
         };
 
-        evaluatedConfig = evaluateInstanceConfig {
-          packageOptions = raw.options or { };
-          packageConfig = raw.config or { };
-          packageConfigFile = "package config of ${namespaceName}/${instanceName}";
-          inherit
-            instCfg
-            clusterConfig
-            configInjections
-            instancePins
-            namespaceName
-            instanceName
-            ;
-        };
-
         allOverlays = globalPartsOverlays ++ (instCfg.partsOverlays or [ ]);
         boundOverlays = map (o: o scope') allOverlays;
 
         rawBuildEntries = buildEntriesOf raw.build;
 
         callBuildFn =
-          self: fn:
-          let
-            args = builtins.functionArgs fn;
-            base = {
-              inherit self clusterConfig;
-              config = evaluatedConfig;
-            };
-            extra =
-              lib.optionalAttrs (args ? scope) { scope = scope'; }
-              // lib.optionalAttrs (args ? lib) { inherit lib; }
-              // lib.optionalAttrs (args ? kix) { kix = packageKix; }
-              // lib.optionalAttrs (args ? deps) { deps = resolvedDeps; }
-              // lib.optionalAttrs (args ? availability) { availability = availability.level; };
-            depArgs = lib.intersectAttrs args resolvedDeps;
-          in
-          fn (base // extra // depArgs);
+          self:
+          callBuild {
+            inherit self clusterConfig lib;
+            config = evaluatedConfig;
+            scope = scope';
+            kix = packageKix;
+            deps = resolvedDeps;
+            availability = availability.level;
+          } resolvedDeps;
 
         parts = lib.fix (
           self:
@@ -369,7 +334,7 @@ in
 
         rawRoot =
           parts.root or (fail {
-            instance = "${namespaceName}/${instanceName}";
+            instance = instKey namespaceName instanceName;
             message = "package build returned no 'root' attribute. Every package must set 'root' to the primary resource that other instances depend on.";
             fix = "Add `root = self.<part>;` to the attribute set returned by `build` in the package.";
           });
@@ -381,7 +346,7 @@ in
             rawRoot
           else
             fail {
-              instance = "${namespaceName}/${instanceName}";
+              instance = instKey namespaceName instanceName;
               message = "package 'root' must be a resource (from scope.mk*) or `{ resource, requires?, postHooks?, out? }`.";
               fix = "Set `root = self.<part>;` or `root = { resource = self.<part>; requires = [ ... ]; };` in the package's `build`.";
             };
@@ -401,9 +366,7 @@ in
               "VMRule"
             ];
             monitorParts = builtins.filter (
-              r:
-              builtins.elem (r.kind or null) monitorKinds
-              && !(builtins.elem (builtins.unsafeDiscardStringContext r.outPath) declaredPaths)
+              r: builtins.elem (r.kind or null) monitorKinds && !(builtins.elem (pathKey r) declaredPaths)
             ) _partResourcesFromParts;
           in
           declared ++ monitorParts;
@@ -423,7 +386,7 @@ in
 
         # Collect resources that workload interceptors attached before sealing.
         _scopeInjectedResources = builtins.concatMap (
-          r: r._injectedResources or [ ]
+          r: r._build.injectedResources or [ ]
         ) _partResourcesFromParts;
 
         # Name a warning of this instance's package.
@@ -456,14 +419,13 @@ in
         # assigned to a named part to be included in the manifest set.
         _rootRendersCheck =
           let
-            plainPath = r: builtins.unsafeDiscardStringContext r.outPath;
-            partPaths = map plainPath _partResourcesFromParts;
+            partPaths = map pathKey _partResourcesFromParts;
           in
-          if builtins.elem (plainPath rootRes) partPaths then
+          if builtins.elem (pathKey rootRes) partPaths then
             null
           else
             fail {
-              instance = "${namespaceName}/${instanceName}";
+              instance = instKey namespaceName instanceName;
               message = "package 'root' points to ${rootRes.kind or "a resource"} '${rootRes.name or "?"}', which is not one of this package's named parts (for example, it was built inline on 'root' or taken from a dependency). Kix renders only named parts of the package, so a resource built inline on 'root' would be left out of the build.";
               fix =
                 "Define the resource as a named part of this package and point 'root' to it:"
@@ -471,15 +433,38 @@ in
                 + "\n  root = self.main;";
             };
 
+        # Storage composes in the cluster definition: a claim is an instance
+        # of its own, whose package's root is the claim. Any other package
+        # takes a `storage` dependency instead of building a claim.
+        _rawClaimCheck =
+          let
+            claims = builtins.filter (
+              r: (r.kind or null) == "PersistentVolumeClaim" && pathKey r != pathKey rootRes
+            ) _partResourcesFromParts;
+          in
+          if claims == [ ] then
+            null
+          else
+            fail {
+              instance = instKey namespaceName instanceName;
+              message = "PersistentVolumeClaim '${
+                (builtins.head claims).name or "?"
+              }' is built directly by this package, so Kix stopped evaluation. Only a dedicated claim package (whose `root` resource is the PersistentVolumeClaim, such as `packages.persistent-volume-claim`) can build one.";
+              fix =
+                "Take a `storage` dependency in `build` and mount it with "
+                + "`kix.mount.pvc storage { mountPath = ...; }` (disable built-in persistence if importing a Helm chart), "
+                + "then provide a `packages.persistent-volume-claim` instance in the cluster definition.";
+            };
+
         allPartResources = builtins.seq _rootRendersCheck (
-          _partResourcesFromParts ++ _scopeInjectedResources
+          builtins.seq _rawClaimCheck (_partResourcesFromParts ++ _scopeInjectedResources)
         );
 
         localRegistry = builtins.foldl' (
           acc: r:
           acc
           // {
-            ${builtins.unsafeDiscardStringContext r.outPath} = {
+            ${pathKey r} = {
               resource = r;
             };
           }
@@ -503,64 +488,30 @@ in
         forwardRoots = [ rootRes ] ++ packageRequires ++ postHooks;
 
         # Return `roots` and every resource they reach through `getForwardDeps`.
-        closureOf =
-          roots:
-          let
-            go =
-              {
-                seen,
-                result,
-                queue,
-              }:
-              if queue == [ ] then
-                result
-              else
-                let
-                  head = builtins.head queue;
-                  rest = builtins.tail queue;
-                  headPath = builtins.unsafeDiscardStringContext head.outPath;
-                in
-                if builtins.hasAttr headPath seen then
-                  go {
-                    inherit seen result;
-                    queue = rest;
-                  }
-                else
-                  go {
-                    seen = seen // {
-                      ${headPath} = true;
-                    };
-                    result = result ++ [ head ];
-                    queue = rest ++ (getForwardDeps head);
-                  };
-          in
-          go {
-            seen = { };
-            result = [ ];
-            queue = roots;
-          };
+        closureOf = closure {
+          key = pathKey;
+          next = getForwardDeps;
+        };
 
         forwardClosure = closureOf forwardRoots;
 
         forwardPaths = builtins.listToAttrs (
           map (r: {
-            name = builtins.unsafeDiscardStringContext r.outPath;
+            name = pathKey r;
             value = true;
           }) forwardClosure
         );
 
         inverseDeps =
           let
-            nonForward = builtins.filter (
-              r: !(builtins.hasAttr (builtins.unsafeDiscardStringContext r.outPath) forwardPaths)
-            ) allPartResources;
+            nonForward = builtins.filter (r: !(builtins.hasAttr (pathKey r) forwardPaths)) allPartResources;
 
             referencesForward =
               r:
               let
                 ctx = builtins.getContext (builtins.toJSON r.rawManifest);
                 ctxPaths = builtins.attrNames ctx;
-                requiresPaths = map (dep: builtins.unsafeDiscardStringContext dep.outPath) (
+                requiresPaths = map (dep: pathKey dep) (
                   builtins.filter (dep: builtins.isAttrs dep && (dep._type or "") == "k8s-resource") (
                     r.requires or [ ]
                   )
@@ -570,41 +521,7 @@ in
           in
           builtins.filter referencesForward nonForward;
 
-        uniqueInverseDeps =
-          let
-            go =
-              {
-                seen,
-                result,
-                queue,
-              }:
-              if queue == [ ] then
-                result
-              else
-                let
-                  head = builtins.head queue;
-                  rest = builtins.tail queue;
-                  headPath = builtins.unsafeDiscardStringContext head.outPath;
-                in
-                if builtins.hasAttr headPath seen then
-                  go {
-                    inherit seen result;
-                    queue = rest;
-                  }
-                else
-                  go {
-                    seen = seen // {
-                      ${headPath} = true;
-                    };
-                    result = result ++ [ head ];
-                    queue = rest;
-                  };
-          in
-          go {
-            seen = { };
-            result = [ ];
-            queue = inverseDeps;
-          };
+        uniqueInverseDeps = dedupeByPath inverseDeps;
 
         processorCtx = {
           inherit (scopeParts) emitFor;
@@ -618,9 +535,18 @@ in
           cluster = clusterCtx;
           # Check only the forward closure because processor output is added to
           # inverseDeps and would cause infinite recursion.
-          forwardReachable = r: builtins.hasAttr (builtins.unsafeDiscardStringContext r.outPath) forwardPaths;
+          forwardReachable = r: builtins.hasAttr (pathKey r) forwardPaths;
         };
         processorResults = map (p: p processorCtx) instanceProcessors;
+        availabilityResult = availabilityChecks.instanceChecks {
+          inherit
+            availability
+            namespaceName
+            instanceName
+            allPartResources
+            ;
+          inherit (processorCtx) forwardReachable;
+        };
         processorResources = builtins.concatMap (r: r.resources or [ ]) processorResults;
         processorWarnings = builtins.concatMap (r: r.warnings or [ ]) processorResults;
 
@@ -637,7 +563,7 @@ in
               if builtins.isAttrs m && m ? namespaceName && m ? instanceName then
                 [
                   {
-                    id = "${m.namespaceName}/${m.instanceName}";
+                    id = instKey m.namespaceName m.instanceName;
                     instance = v;
                   }
                 ]
@@ -645,7 +571,7 @@ in
                 [ ];
           in
           map (depTarget: {
-            id = "${depTarget.resolution.namespace}/${depTarget.resolution.instanceName}";
+            id = instKey depTarget.resolution.namespace depTarget.resolution.instanceName;
             instance = depTarget.instance;
           }) allDepTargets
           ++ builtins.concatMap (v: if builtins.isList v then builtins.concatMap linkOf v else linkOf v) (
@@ -654,26 +580,17 @@ in
 
         # Follow _depLinks transitively so annotation-domain checks recognize
         # declarers reached through another dependency.
-        transitiveDepTargets =
-          let
-            go =
-              seen: queue:
-              if queue == [ ] then
-                seen
-              else
-                let
-                  link = builtins.head queue;
-                  rest = builtins.tail queue;
-                in
-                if builtins.hasAttr link.id seen then
-                  go seen rest
-                else
-                  go (seen // { ${link.id} = true; }) (rest ++ (link.instance._depLinks or [ ]));
-          in
-          builtins.attrNames (go { } directDepLinks);
+        transitiveDepTargets = builtins.sort builtins.lessThan (
+          map (link: link.id) (
+            closure {
+              key = link: link.id;
+              next = link: link.instance._depLinks or [ ];
+            } directDepLinks
+          )
+        );
 
         scorecardConfig = clusterConfig.scorecard or { };
-        scorecardEnabled = (scorecardConfig.enable or false) && (scorecardConfig.rules or { }) != { };
+        scorecardEnabled = clusterCtx.scorecardEnabled or false;
         owner = packageMeta.owner or null;
 
         shippedResources = allPartResources ++ processorResources;
@@ -688,9 +605,9 @@ in
           {
             kind = resource.kind;
             name = resource.metadata.name or null;
-            accept = r._accept or [ ];
+            accept = r._build.accept or [ ];
             findings = scorecard.evaluateManifestRules {
-              rules = scorecardConfig.rules;
+              rules = scorecardRules;
               inherit
                 resource
                 instanceName
@@ -699,7 +616,7 @@ in
                 ;
               meta = packageMeta;
               settings = scorecardConfig;
-              accept = r._accept or [ ];
+              accept = r._build.accept or [ ];
               keepOff = true;
               acceptedSecretSources = clusterConfig.cluster.secrets.accept or null;
               inherit defaultLimits;
@@ -707,13 +624,37 @@ in
           }
         ) (builtins.filter (r: (r.rawManifest or { }) ? kind) shippedResources);
 
+        # What the instance's pods need: for each workload it ships, the
+        # controls read from its pod template and the reasons its builder
+        # call gave, and the controls of pods it creates at runtime.
+        podNeeds = {
+          workloads = builtins.filter (w: w.needs != [ ]) (
+            map (r: {
+              kind = r.rawManifest.kind;
+              name = r.rawManifest.metadata.name or null;
+              needs = approvals.needsOf r.rawManifest;
+              reasons = r._build.needs or { };
+            }) (builtins.filter (r: (r.rawManifest or { }) ? kind) shippedResources)
+          );
+          createdPods = builtins.foldl' (acc: m: lib.recursiveUpdate acc m.needs) { } createdPodMarkers;
+        };
+
+        createdPodMarkers = builtins.filter (v: v._type == "kix-created-pods") (
+          collectTypedAttrs {
+            excludeKeys = [
+              "root"
+              "meta"
+            ];
+          } parts
+        );
+
         # Entries of a chart's `accept` for objects the chart did not render.
         scorecardAbsentObjects = map (o: o // { findings = [ ]; }) (
-          lib.unique (builtins.concatMap (r: r._acceptAbsent or [ ]) shippedResources)
+          lib.unique (builtins.concatMap (r: r._build.acceptAbsent or [ ]) shippedResources)
         );
 
         scorecardPackageFindings = scorecard.evaluatePackageRules {
-          rules = scorecardConfig.rules;
+          rules = scorecardRules;
           resources = map (r: r.rawManifest or { }) shippedResources;
           resourceObjects = shippedResources;
           inherit
@@ -737,14 +678,13 @@ in
             scorecard.reportUnusedAcceptances {
               objects = scorecardObjects ++ scorecardAbsentObjects;
               packageFindings = scorecardPackageFindings;
-              rules = scorecardConfig.rules;
+              rules = scorecardRules;
               inherit instanceName namespaceName owner;
               settings = scorecardConfig;
               reportEveryUnused = scorecardConfig.reportEveryUnusedAcceptance or false;
             }
           else
             [ ];
-        scorecardDiag = scorecard.scorecardToWarnings scorecardFindings;
 
         instanceVersion = meta.instanceVersion { inherit instCfg packageOut packageMeta; };
 
@@ -781,7 +721,7 @@ in
           builtins.concatMap (
             req:
             let
-              reqPath = builtins.unsafeDiscardStringContext req.outPath;
+              reqPath = pathKey req;
             in
             if builtins.hasAttr reqPath ctx then
               [
@@ -801,7 +741,7 @@ in
               resource.requires or [ ]
             );
             reqPaths = map (r: {
-              path = builtins.unsafeDiscardStringContext r.outPath;
+              path = pathKey r;
               req = r;
             }) reqs;
             go =
@@ -848,14 +788,14 @@ in
           let
             inverseSet = builtins.listToAttrs (
               map (r: {
-                name = builtins.unsafeDiscardStringContext r.outPath;
+                name = pathKey r;
                 value = true;
               }) uniqueInverseDeps
             );
             inverseFwdClosure = builtins.concatMap (r: getForwardDeps r) uniqueInverseDeps;
             inverseFwdSet = builtins.listToAttrs (
               map (r: {
-                name = builtins.unsafeDiscardStringContext r.outPath;
+                name = pathKey r;
                 value = true;
               }) inverseFwdClosure
             );
@@ -863,19 +803,18 @@ in
           forwardPaths // inverseSet // inverseFwdSet;
 
         orphanedWarnings = builtins.filter (
-          r: !(builtins.hasAttr (builtins.unsafeDiscardStringContext r.outPath) reachablePaths)
+          r: !(builtins.hasAttr (pathKey r) reachablePaths)
         ) allPartResources;
 
         # A post-hook runs after the package only when it reaches root or a
         # `root.requires` entry through its own dependencies.
         postHookWarnings =
           let
-            plainPath = r: builtins.unsafeDiscardStringContext r.outPath;
-            mainRootPaths = map plainPath ([ rootRes ] ++ packageRequires);
+            mainRootPaths = map pathKey ([ rootRes ] ++ packageRequires);
             hookMissingDep =
               hook:
               let
-                reached = map plainPath (closureOf (getForwardDeps hook));
+                reached = map pathKey (closureOf (getForwardDeps hook));
               in
               !(builtins.any (p: builtins.elem p reached) mainRootPaths);
           in
@@ -895,7 +834,7 @@ in
         };
         packageResult = {
           warnings = packageResultRaw.warnings;
-          assertions = packageResultRaw.assertions ++ scorecardDiag.assertions;
+          assertions = packageResultRaw.assertions ++ scorecard.errorAssertions scorecardFindings;
         };
 
         structuralWarnings =
@@ -933,6 +872,7 @@ in
                 "Post-hook ${res r} does not depend on root or any resource that root requires, so Kix can apply ${res r} before the package's resources are ready."
                 "Reference root or one of its dependencies from ${res r}, or add one to requires on ${res r}."
             ) postHookWarnings)
+            availabilityResult.warnings
             (map (named "library.hookWarning") processorWarnings)
             _resourceWarnings
             folderContentWarnings
@@ -966,12 +906,13 @@ in
             packageResult
             structuralWarnings
             ;
-          scorecardWarnings = scorecardDiag.warnings;
         };
 
       in
-      builtins.seq _dnsMissing (
-        builtins.seq diagnostics.evaluateWarnings (
+      # Force the availability guard with the warnings, so that a workload
+      # over its ceiling fails every build that reads this instance.
+      builtins.seq diagnostics.evaluateWarnings (
+        builtins.seq availabilityResult.guard (
           let
             view' = mkPackageView {
               inherit (scope') fail;
@@ -985,6 +926,7 @@ in
                 ;
               version = instanceVersion;
               rootOut = (rootRes.out or { }) // packageOut;
+              deployRoot = rootRes;
               aliases = if (instCfg.aliases or null) == null then [ ] else instCfg.aliases;
             };
           in
@@ -993,7 +935,15 @@ in
             _depLinks = directDepLinks;
             _hookResources = _scopeInjectedResources ++ processorResources;
             _scorecardFindings = scorecardFindings;
-            inherit _dnsMissing;
+            _podNeeds = podNeeds;
+            # `{ ns; labels; }` for pods the instance declares with
+            # `scope.createdPods`, in the namespace of the scope that declared
+            # them. Selectors may match them as they match a rendered pod
+            # template.
+            _createdPodLabels = map (m: {
+              ns = m.namespace;
+              inherit (m) labels;
+            }) (builtins.filter (m: m.labels != { }) createdPodMarkers);
             _diagnostics = {
               warnings = diagnostics.allWarnings;
               assertions = diagnostics.allAssertions;

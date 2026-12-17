@@ -1,0 +1,5 @@
++++
+kind = "changed"
+cli = ["kix check -o sarif"]
++++
+Update any script, CI check, or code-scanning filter that matches `[scorecard:<rule>]` in terminal output, `scorecard/<rule>` SARIF `ruleId` values, or `[K5880]` on `podSecurity.approve` and inline `PersistentVolumeClaim` errors. An `"error"`-severity scorecard finding now formats like a validation check, such as `organization.priorityCeiling: apps/app: ...` followed by `Object: Deployment app`, and includes `rule`, `instance`, and `object` in `findings` on the `eval` result in `kix check -o json`. When evaluation fails, `kix check -o sarif` now emits one result per error under the name of the rule or check that raised it (such as `organization.priorityCeiling` instead of `scorecard/organization.priorityCeiling`), or `kix/eval-failure` when no rule applies. Code-scanning tools close alerts under the old `scorecard/<rule>` IDs and open new ones under the bare rule names. The `podSecurity.approve` check and the check rejecting a `PersistentVolumeClaim` built outside a claim package no longer print `[K5880]`.

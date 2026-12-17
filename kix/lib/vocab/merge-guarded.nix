@@ -1,0 +1,79 @@
+# Merge user overrides into a manifest fragment the package builds, and
+# refuse overrides of the paths the package sets itself (`kix.mergeGuarded`).
+{ lib }:
+
+let
+  inherit (import ../core/error.nix { inherit lib; }) failOf;
+  reservations = import ./reservations.nix { inherit lib; };
+
+  # Merge `overrides` into `base` with `lib.recursiveUpdate`, failing if
+  # `overrides` touches any attribute path in `locked` or replaces a parent of
+  # a locked path with a non-attrset value. `option` is the instance option
+  # that holds `overrides`, and the error names it. Set it to null when
+  # `overrides` comes from somewhere else, such as an argument of a function
+  # the package publishes in `out`. `object` names the Kubernetes object the
+  # merge builds, `{ kind; name; namespace ? null; }`, when the instance
+  # builds several from one option. A `locked` entry is a path, or
+  # `{ path; use; }` when another option of the package sets that path: the
+  # error then names `use` as the option to change instead.
+  mergeGuarded =
+    {
+      scope ? null,
+      locked,
+      option ? "extraSpec",
+      object ? null,
+    }:
+    base: overrides:
+    let
+      scopeFail = failOf "mergeGuarded" scope;
+
+      # Return the shortest proper prefix of `path` that `overrides` sets to a
+      # non-attrset, or null when none exists.
+      replacingAncestor =
+        path:
+        lib.findFirst (
+          prefix:
+          lib.hasAttrByPath prefix overrides && !builtins.isAttrs (lib.getAttrFromPath prefix overrides)
+        ) null (map (n: lib.take n path) (lib.range 1 (builtins.length path - 1)));
+
+      describe =
+        path:
+        let
+          shown = lib.concatStringsSep "." path;
+          ancestor = replacingAncestor path;
+          value = lib.getAttrFromPath ancestor overrides;
+        in
+        if lib.hasAttrByPath path overrides then
+          shown
+        else if ancestor == null then
+          null
+        else
+          "${shown} (replaced by `${lib.concatStringsSep "." ancestor} = ${
+            if value == null then "null" else "<${builtins.typeOf value}>"
+          }`)";
+
+      entries = map (e: if builtins.isList e then { path = e; } else e) locked;
+      hits = builtins.filter (e: e.shown != null) (map (e: e // { shown = describe e.path; }) entries);
+      touched = map (e: e.shown) hits;
+    in
+    if touched != [ ] then
+      scopeFail (
+        reservations.refusal {
+          inherit option;
+          subject = if option == null then "The overrides set" else "${option} overrides";
+          shown = touched;
+          cause = "this package sets itself.";
+          also = map (e: "To change ${lib.concatStringsSep "." e.path}, set ${e.use} instead.") (
+            builtins.filter (e: e ? use) hits
+          );
+        }
+        // {
+          inherit object;
+        }
+      )
+    else
+      builtins.seq scopeFail (lib.recursiveUpdate base overrides);
+in
+{
+  inherit mergeGuarded;
+}

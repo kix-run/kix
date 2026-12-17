@@ -38,7 +38,7 @@ let
   # `self` is this repository, so image sources name files by their path
   # in it, as for a cluster in a consuming flake.
   eval = import ../eval {
-    inherit lib k8s;
+    inherit lib k8s kixlib;
     self = ../../..;
   };
   kixlib = import ../vocab { inherit lib; };
@@ -134,8 +134,8 @@ let
   dnsPackage = {
     meta = {
       version = "test";
-      # Every namespace resolves the implicit `dns` dependency to it.
-      scope = "cluster";
+      # The cluster's DNS: workloads order after its root.
+      roles = [ "dns" ];
     };
     build =
       { self, scope, ... }:
@@ -212,7 +212,9 @@ let
       wireDb ? (db: db.out.fqdn),
     }:
     {
-      meta.version = "test";
+      meta = {
+        version = "test";
+      };
       build =
         {
           self,
@@ -861,7 +863,6 @@ let
             rule "external-ingress" (
               { inherit entities; } // lib.optionalAttrs (ports != [ ]) { inherit ports; }
             );
-          mkExternalEgressRule = { entities }: rule "external-egress" { inherit entities; };
           mkServiceEgressRule =
             {
               selector,
@@ -884,8 +885,8 @@ let
               ports,
             }:
             rule "caller-ingress" { inherit callerSelector callerNamespace ports; };
-          portsToCilium = ports: ports;
-          mkEndpointSelector = matchLabels: { inherit matchLabels; };
+          mkNamespaceIngressRule =
+            { namespaceLabels, ports }: rule "namespace-ingress" { inherit namespaceLabels ports; };
           # Echo each intent rule, so a test can assert its target and ports.
           translateIntentRules =
             { intents }:
@@ -1023,6 +1024,9 @@ let
   mkPvcPackage =
     {
       metaExtra ? { },
+      # A package whose root is the claim builds it. Any other package that
+      # builds one fails.
+      claimIsRoot ? true,
     }:
     {
       meta = {
@@ -1041,7 +1045,12 @@ let
               resources.requests.storage = "1Gi";
             };
           };
-          root = self.pvc;
+          cm = scope.mkResource {
+            apiVersion = "v1";
+            kind = "ConfigMap";
+            name = "claims";
+          };
+          root = if claimIsRoot then self.pvc else self.cm;
         };
     };
 
@@ -1464,7 +1473,7 @@ let
           netpolOn
         ]);
         cnps = ofKind "CiliumNetworkPolicy" ms;
-        callerIngress = byName "app-deployment-app-to-db-ingress" cnps;
+        callerIngress = byName "appns-app-deployment-app-to-db-ingress" cnps;
       in
       (
         hasName "app-deployment-app-egress" cnps
@@ -1474,6 +1483,37 @@ let
         && callerIngress.metadata.namespace == "dbns"
       )
       || throw "unexpected CNP set: ${builtins.toJSON (namesOf cnps)}";
+
+    # Two instances named `app` in two namespaces call `dbns/db`. Each
+    # caller-ingress policy in `dbns` starts with its caller's namespace, so
+    # the names differ and the cluster evaluates. A caller in `dbns` itself
+    # keeps the unprefixed name.
+    t03-netpol-caller-ingress-same-instance-two-namespaces =
+      let
+        ms = manifests (mkCluster [
+          baseInstances
+          netpolOn
+          {
+            instances.otherns.app.package = mkAppPackage { };
+            instances.dbns.app.package = mkAppPackage { };
+          }
+        ]);
+        callerIngress = builtins.sort builtins.lessThan (
+          map (m: m.metadata.name) (
+            builtins.filter (
+              m:
+              (m.metadata.namespace or null) == "dbns"
+              && (m.metadata.labels.${kixKeys.policyType} or null) == "caller-ingress"
+            ) (ofKind "CiliumNetworkPolicy" ms)
+          )
+        );
+      in
+      callerIngress == [
+        "app-deployment-app-to-db-ingress"
+        "appns-app-deployment-app-to-db-ingress"
+        "otherns-app-deployment-app-to-db-ingress"
+      ]
+      || throw "caller ingress in dbns: ${builtins.toJSON callerIngress}";
 
     # netpol enabled without an enforcer must fail the cluster eval
     # (checks channel), not silently emit nothing.
@@ -1532,6 +1572,7 @@ let
             instances.appns.app.package = lib.mkForce (mkAppPackage {
               hostNetwork = true;
             });
+            instances.appns.app.approve.hostNetwork = true;
           }
         ]);
         cnps = ofKind "CiliumNetworkPolicy" ms;
@@ -1799,26 +1840,23 @@ let
 
     # --- capability ownership ---
 
-    # A raw PersistentVolumeClaim from a package build is an eval error.
+    # A PersistentVolumeClaim that is not the package's root is an eval
+    # error.
     t25-raw-pvc-throws = evalFails (mkCluster [
       baseInstances
-      { instances.appns.claims.package = mkPvcPackage { }; }
+      { instances.appns.claims.package = mkPvcPackage { claimIsRoot = false; }; }
     ]);
 
-    # The explicit meta.unsafe grant is the only way through.
-    t26-raw-pvc-unsafe-grant-passes =
+    # A package whose root is the claim builds it.
+    t26-root-claim-passes =
       let
         ms = manifests (mkCluster [
           baseInstances
-          {
-            instances.appns.claims.package = mkPvcPackage {
-              metaExtra.unsafe = [ "raw-pvc" ];
-            };
-          }
+          { instances.appns.claims.package = mkPvcPackage { }; }
         ]);
       in
       hasName "data" (ofKind "PersistentVolumeClaim" ms)
-      || throw "granted raw-pvc package did not emit its claim";
+      || throw "a package whose root is the claim did not emit it";
 
     # The OpenAPI schema does not constrain metadata.name, so check the API
     # server's naming rules during evaluation.
@@ -2030,17 +2068,29 @@ let
         f: f.rule != "cat.byName" && f.rule != "cat.byNameInNamespace"
       ) cluster.scorecardReport.findings;
 
-    # The unsafe vocabulary is closed: a typo'd grant fails the cluster
-    # even though the package never builds a PVC (mkCmPackage builds none).
-    t27-unknown-unsafe-grant-throws = evalFails (mkCluster [
-      baseInstances
-      {
-        instances.appns.bad.package = mkCmPackage {
-          name = "bad-grant";
-          metaExtra.unsafe = [ "raw-pvcs" ];
-        };
-      }
-    ]);
+    # A package that still sets meta.unsafe or meta.podSecurity fails with
+    # the change record's id.
+    t27-removed-meta-keys-throw =
+      let
+        message =
+          metaExtra:
+          let
+            r = builtins.tryEval (
+              builtins.deepSeq (manifests (mkCluster [
+                baseInstances
+                {
+                  instances.appns.bad.package = mkCmPackage {
+                    name = "bad-grant";
+                    inherit metaExtra;
+                  };
+                }
+              ])) true
+            );
+          in
+          r.success == false;
+      in
+      (message { unsafe = [ "run-as-root" ]; } && message { podSecurity = "privileged"; })
+      || throw "meta.unsafe or meta.podSecurity did not fail the build";
 
     # Two packages declaring the same annotation domain is an eager
     # duplicate-symbol error, scorecard on or off.
@@ -2285,7 +2335,7 @@ let
         annot = dependsOn appDeployment;
       in
       (
-        !(hasName "app-deployment-app-to-db-ingress" cnps)
+        !(hasName "appns-app-deployment-app-to-db-ingress" cnps)
         && hasName "app-deployment-app-egress" cnps
         && lib.hasInfix dnsHash annot
       )
@@ -2305,7 +2355,7 @@ let
           indirect
         ]);
         cnps = ofKind "CiliumNetworkPolicy" ms;
-        callerIngress = byName "app-deployment-app-to-db-ingress" cnps;
+        callerIngress = byName "appns-app-deployment-app-to-db-ingress" cnps;
       in
       (callerIngress != null && callerIngress.metadata.namespace == "dbns")
       || throw "endpoint fact did not conduct through ConfigMap; CNPs: ${builtins.toJSON (namesOf cnps)}";
@@ -2330,7 +2380,7 @@ let
         dbSvcHash = k8s.extractStoreHash cluster.instances.dbns.db.raw.service.outPath;
       in
       (
-        !(hasName "app-deployment-app-to-db-ingress" cnps)
+        !(hasName "appns-app-deployment-app-to-db-ingress" cnps)
         && lib.hasInfix dbSvcHash (dependsOn appDeployment)
       )
       || throw "refOnly should strip the edge but keep the identity dep; CNPs: ${builtins.toJSON (namesOf cnps)}";
@@ -2354,14 +2404,14 @@ let
         ]);
         cnps = ofKind "CiliumNetworkPolicy" ms;
         operandEgress = byName "app-testcluster-mycluster-egress" cnps;
-        callerIngress = byName "app-testcluster-mycluster-to-db-ingress" cnps;
+        callerIngress = byName "appns-app-testcluster-mycluster-to-db-ingress" cnps;
       in
       (
         operandEgress != null
         && operandEgress.spec.endpointSelector.matchLabels."test.io/cluster" == "mycluster"
         && callerIngress != null
         && callerIngress.metadata.namespace == "dbns"
-        && !(hasName "app-deployment-consumer-to-db-ingress" cnps)
+        && !(hasName "appns-app-deployment-consumer-to-db-ingress" cnps)
       )
       || throw "operand CNPs wrong; CNPs: ${builtins.toJSON (namesOf cnps)}";
 
@@ -2380,7 +2430,7 @@ let
         ]);
         cnps = ofKind "CiliumNetworkPolicy" ms;
       in
-      hasName "app-deployment-consumer-to-db-ingress" cnps
+      hasName "appns-app-deployment-consumer-to-db-ingress" cnps
       || throw "undeclared CR should conduct the fact to the workload; CNPs: ${builtins.toJSON (namesOf cnps)}";
 
     # cluster.factBehavior (keyed "group/Kind") covers builder-less CRs and
@@ -2401,7 +2451,7 @@ let
       in
       (
         hasName "app-testcluster-mycluster-egress" cnps
-        && !(hasName "app-deployment-consumer-to-db-ingress" cnps)
+        && !(hasName "appns-app-deployment-consumer-to-db-ingress" cnps)
       )
       || throw "cluster override should terminate the raw CR; CNPs: ${builtins.toJSON (namesOf cnps)}";
 
@@ -2598,37 +2648,6 @@ let
       in
       (m.containers == [ { name = "app"; } ] && m.args == [ "x" ])
       || throw "list normalization wrong: ${builtins.toJSON m}";
-
-    # The volumeHasSource rule sees volumes the way the renderer will: a
-    # source that collapses (all-null members) is flagged, a literal { }
-    # passes.
-    t53-volume-source-rule =
-      let
-        rules = import ../rules { inherit lib; };
-        rule = rules.reliability.volumeHasSource;
-        bad = {
-          kind = "Deployment";
-          spec.template.spec.volumes = [
-            {
-              name = "b";
-              emptyDir = {
-                medium = null;
-              };
-            }
-          ];
-        };
-        good = {
-          kind = "Deployment";
-          spec.template.spec.volumes = [
-            {
-              name = "g";
-              emptyDir = { };
-            }
-          ];
-        };
-      in
-      (rule.check { resource = bad; } != [ ] && rule.check { resource = good; } == [ ])
-      || throw "volumeHasSource rule misjudged: bad=${builtins.toJSON (rule.check { resource = bad; })}";
 
     # monitorSelectorMatchesService sees a ServiceRef marker that declares its
     # Service's labels as that Service, so a self-monitor over an
@@ -3098,41 +3117,67 @@ let
       in
       findings == [ ] || throw "transitive declarer not found: ${builtins.toJSON findings}";
 
-    # A package that needs a Pod Security level gets it on its namespace;
-    # a namespace pinned stricter than an instance needs is an eval error;
-    # a namespace nobody asks about carries no label.
-    t92-pod-security-level-from-package-meta =
+    # An instance's approvals set its namespace's Pod Security level; a
+    # namespace pinned stricter than an approval needs is an eval error; a
+    # namespace nobody asks about gets the floor when Kix deploys into it,
+    # and no label when it is declared but empty, holds only imports, or is
+    # a namespace Kubernetes or the platform runs its own pods in.
+    t92-pod-security-level-from-approvals =
       let
-        privileged = mkCmPackage {
-          name = "priv-cm";
-          metaExtra.podSecurity = "privileged";
+        privileged = {
+          meta.version = "test";
+          build =
+            { self, scope, ... }:
+            {
+              cm = scope.mkResource {
+                apiVersion = "v1";
+                kind = "ConfigMap";
+                name = "priv-cm";
+              };
+              created = scope.createdPods { needs.privileged = "the operator's pods are privileged"; };
+              root = self.cm;
+            };
         };
         ms = manifests (mkCluster [
           baseInstances
           {
             instances.virt.operator.package = privileged;
+            instances.virt.operator.approve.createdPods.privileged = true;
             instances.virt.other.package = mkCmPackage { name = "other-cm"; };
             instances.plain.app.package = mkCmPackage { name = "plain-cm"; };
             namespaces.pinned.podSecurity = "restricted";
             instances.pinned.app.package = mkCmPackage { name = "pinned-cm"; };
+            namespaces.empty = { };
+            networkPolicy.platformNamespaces = [ "platform" ];
+            instances.platform.agent.package = mkCmPackage { name = "platform-cm"; };
+            instances.kube-system.sys.package = mkCmPackage { name = "sys-cm"; };
+            instances.elsewhere.db.package = eval.mkImport { out = { }; };
           }
         ]);
-        label =
-          ns:
-          ((byName ns (ofKind "Namespace" ms)).metadata.labels or { })."pod-security.kubernetes.io/enforce"
-            or null;
+        labelsOf = ns: (byName ns (ofKind "Namespace" ms)).metadata.labels or { };
+        label = ns: (labelsOf ns)."pod-security.kubernetes.io/enforce" or null;
+        version = (labelsOf "plain")."pod-security.kubernetes.io/enforce-version" or null;
         conflict = evalFails (mkCluster [
           baseInstances
           {
             namespaces.virt.podSecurity = "restricted";
             instances.virt.operator.package = privileged;
+            instances.virt.operator.approve.createdPods.privileged = true;
           }
         ]);
       in
       (
-        label "virt" == "privileged" && label "plain" == null && label "pinned" == "restricted" && conflict
+        label "virt" == "privileged"
+        && label "plain" == "baseline"
+        && label "pinned" == "restricted"
+        && label "empty" == null
+        && label "platform" == null
+        && label "kube-system" == null
+        && label "elsewhere" == null
+        && version == "v1.36"
+        && conflict
       )
-      || throw "pod security: virt=${toString (label "virt")} plain=${toString (label "plain")} pinned=${toString (label "pinned")} conflict=${toString conflict}";
+      || throw "pod security: virt=${toString (label "virt")} plain=${toString (label "plain")} pinned=${toString (label "pinned")} empty=${toString (label "empty")} platform=${toString (label "platform")} kube-system=${toString (label "kube-system")} elsewhere=${toString (label "elsewhere")} version=${toString version} conflict=${toString conflict}";
 
     # Manifest rules see what the compiler derived, not only what the
     # package wrote: a probe rule that fires on PodDisruptionBudgets fires
@@ -5093,6 +5138,30 @@ let
       (spreadOf cluster == mine && ofKind "PodDisruptionBudget" (manifests cluster) == [ ])
       || throw "author-written spread was merged with or a PDB was added";
 
+    # Author-written constraints equal to the ones Kix would derive are
+    # still the author's placement, so no PDB is derived.
+    a05-author-placement-equal-to-derived =
+      let
+        derived = spreadOf (mkCluster [
+          multiZone
+          { instances.appns.web.package = mkReplicatedPackage { }; }
+        ]);
+        cluster = mkCluster [
+          multiZone
+          {
+            instances.appns.web.package = mkReplicatedPackage {
+              templateExtra.topologySpreadConstraints = derived;
+            };
+          }
+        ];
+      in
+      (
+        derived != [ ]
+        && spreadOf cluster == derived
+        && ofKind "PodDisruptionBudget" (manifests cluster) == [ ]
+      )
+      || throw "author-written spread equal to the derived spread still got a PDB";
+
     # instances.<ns>.<inst>.availability = "none" with an explicit replica
     # count above one: the count is a request for availability, so the pods
     # still get best-effort spread and a PDB.
@@ -5797,7 +5866,7 @@ let
     t103c-mkenvvars-refuses-reference-cycles =
       let
         helpers = import ./caught.nix { inherit lib; };
-        caughtCompose = helpers.loadCaughtFull ../vocab/compose.nix { inherit lib; };
+        caughtCompose = helpers.loadCaughtFull ../vocab/container-env.nix { inherit lib; };
         refusal =
           attrs:
           let

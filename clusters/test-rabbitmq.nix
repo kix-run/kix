@@ -22,6 +22,10 @@
 { kix, packages }:
 
 let
+  approvals = import ./approvals.nix;
+in
+
+let
   # A stand-in AMQP client: RabbitMQ's PerfTest load generator at one
   # message a second.
   perfTestPackage = {
@@ -121,6 +125,7 @@ in
 kix.buildCluster {
   name = "test-rabbitmq";
   modules = [
+    (approvals.cilium { })
     kix.flavors.kind
     (
       { ref, ... }:

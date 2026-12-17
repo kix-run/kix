@@ -51,6 +51,14 @@ Install Cilium in `kube-system`:
 
 <Snippet {...ciliumInstance} />
 
+Kix blocks host-level pod settings beyond the `baseline` Pod Security level
+unless you allow them in
+[`approve`](/docs/reference/instances-and-composition/#approve). Cilium
+programs networking on each node, so its pods use host networking, host ports
+and paths, privileged containers, Linux capabilities, and unconfined AppArmor,
+seccomp, and SELinux settings. Without `approve`, evaluation fails with a
+`podSecurity.approve` error that prints the `approve` block to add.
+
 The instance needs no `values`. It keeps Kind's kube-proxy (the chart default)
 and takes its IPAM pool from `cluster.network.podCidr`, which the kind flavour
 sets to Kind's default `podSubnet`, `10.244.0.0/16`. A Kind configuration with

@@ -1,5 +1,4 @@
-# Tests for kix.operandPolicy, the network policy for pods an operator
-# creates, and for kix/packages/experimental/kubevirt and kix/packages/experimental/cdi: the
+# Tests for kix/packages/experimental/kubevirt and kix/packages/experimental/cdi: the
 # VirtualMachine and DataVolume builders, the importer policy builder,
 # operand replicas, the extraSpec guard, images, RBAC, the vendored sources'
 # release, and operand policies. kubevirt runs in namespace `kubevirt`, cdi
@@ -22,51 +21,11 @@
   ofKind,
   byName,
   evalFails,
-  operatorDeployment,
   kixlib,
   ...
 }:
 
 let
-  operandSpec = {
-    endpointSelector.matchLabels.app = "operand";
-    ingress = [ { fromEndpoints = [ { matchLabels.app = "operand"; } ]; } ];
-  };
-
-  # Renders a ConfigMap standing in for a custom resource, and a policy for
-  # the pods an operator would create from it.
-  operandPackage =
-    { kix, ... }:
-    {
-      meta.version = "test";
-      build =
-        { self, scope, ... }:
-        {
-          cr = scope.mkResource {
-            apiVersion = "v1";
-            kind = "ConfigMap";
-            name = "operand-cr";
-          };
-          operator = operatorDeployment scope;
-          peers = kix.operandPolicy {
-            inherit scope;
-            name = "operand-peers";
-            operandOf = self.operator;
-            spec = operandSpec;
-          };
-          root = {
-            resource = self.cr;
-            requires = lib.optional (self.peers != null) self.peers;
-          };
-        };
-    };
-
-  instance = {
-    instances.app.operand.package = operandPackage;
-  };
-
-  policyIn = cluster: byName "operand-peers" (manifests cluster);
-
   kubevirtPackage = import ../../../packages/experimental/kubevirt;
   cdiPackage = import ../../../packages/experimental/cdi;
   ciliumPackage = import ../../../packages/experimental/cilium;
@@ -158,6 +117,12 @@ let
       };
   };
 
+  # virt-handler, which the KubeVirt operator creates, needs these.
+  kubevirtApproval.createdPods = {
+    privileged = true;
+    hostPID = true;
+  };
+
   mkVirtCluster =
     {
       withCdi ? true,
@@ -171,6 +136,7 @@ let
         {
           instances.kubevirt.kubevirt = {
             package = kubevirtPackage;
+            approve = kubevirtApproval;
           }
           // kubevirt;
         }
@@ -246,85 +212,6 @@ let
   };
 in
 {
-  # Without network policy the helper returns null and nothing renders.
-  # With an enforcer the policy carries the name, the policy-type label,
-  # the name of the resource that creates its pods, and the spec as given.
-  kubevirt-cdi-operand-policy =
-    let
-      off = policyIn (mkCluster [ instance ]);
-      on = policyIn (mkCluster [
-        instance
-        netpolOn
-      ]);
-      labels = on.metadata.labels or { };
-    in
-    (
-      off == null
-      && on != null
-      && on.kind == "CiliumNetworkPolicy"
-      && on.metadata.namespace == "app"
-      && on.metadata.annotations.${kixKeys.operandOf} or null == "apps/Deployment/operator"
-      && labels.${kixKeys.policyType} or null == "operator-managed-workload"
-      && on.spec == operandSpec
-    )
-    || throw "kix.operandPolicy: without enforcer ${builtins.toJSON off}, with enforcer ${builtins.toJSON on}";
-
-  # A section for a direction the cluster does not enforce is dropped, and a
-  # spec left with no section gives null.
-  kubevirt-cdi-operand-policy-directions =
-    let
-      bothSpec = operandSpec // {
-        egress = [ { toEndpoints = [ { matchLabels.app = "operand"; } ]; } ];
-      };
-      withSpec = spec: {
-        instances.app.operand.package = lib.mkForce (
-          { kix, ... }:
-          {
-            meta.version = "test";
-            build =
-              { self, scope, ... }:
-              {
-                cr = scope.mkResource {
-                  apiVersion = "v1";
-                  kind = "ConfigMap";
-                  name = "operand-cr";
-                };
-                operator = operatorDeployment scope;
-                peers = kix.operandPolicy {
-                  inherit scope;
-                  name = "operand-peers";
-                  operandOf = self.operator;
-                  inherit spec;
-                };
-                root = {
-                  resource = self.cr;
-                  requires = lib.optional (self.peers != null) self.peers;
-                };
-              };
-          }
-        );
-      };
-      policyWith =
-        directions: spec:
-        policyIn (mkCluster [
-          instance
-          netpolOn
-          { networkPolicy.directions = directions; }
-          (withSpec spec)
-        ]);
-      ingressOnly = policyWith "ingress" bothSpec;
-      egressOnly = policyWith "egress" bothSpec;
-      both = policyWith "both" bothSpec;
-      dropped = policyWith "egress" operandSpec;
-    in
-    (
-      ingressOnly.spec == operandSpec
-      && egressOnly.spec == removeAttrs bothSpec [ "ingress" ]
-      && both.spec == bothSpec
-      && dropped == null
-    )
-    || throw "kix.operandPolicy directions: ingress ${builtins.toJSON ingressOnly}, egress ${builtins.toJSON egressOnly}, dropped ${builtins.toJSON dropped}";
-
   # runStrategy Always and running = true wait for Running, read the
   # generation from status.desiredGeneration, and report RestartRequired as
   # a pending restart. Halted and running = false wait for Stopped and read
@@ -541,7 +428,14 @@ in
   # instance; nothing binds kubevirt.io:operator.
   kubevirt-cdi-rbac =
     let
-      c = mkCluster [ { instances.kv.kv.package = kubevirtPackage; } ];
+      c = mkCluster [
+        {
+          instances.kv.kv = {
+            package = kubevirtPackage;
+            approve = kubevirtApproval;
+          };
+        }
+      ];
       ms = manifests c;
       bindings = ofKind "ClusterRoleBinding" ms ++ ofKind "RoleBinding" ms;
       refs = map (b: "${b.kind}/${b.metadata.name}->${b.roleRef.name}") bindings;

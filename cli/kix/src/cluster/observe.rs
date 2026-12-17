@@ -81,6 +81,20 @@ pub struct ClusterView {
     /// failed deploy leaves the current record in place, so its objects are
     /// checked here apart from the current deploy's.
     pub failed: Option<FailedDeploy>,
+    /// Every deploy of this Kix cluster that stopped without becoming
+    /// current, oldest first: the records the next deploy takes in.
+    pub stopped: Vec<StoppedDeploy>,
+}
+
+/// A deploy that stopped without becoming current, `Failed` or `Partial`.
+#[derive(Debug, Clone)]
+pub struct StoppedDeploy {
+    pub record: Record,
+    /// How many objects on the cluster hold what this deploy applied and
+    /// not what the current deploy applied, or `None` when the record has
+    /// no revisions to tell. While this is above zero, the cluster runs
+    /// objects from two builds.
+    pub written: Option<usize>,
 }
 
 /// A deploy that failed after the current deploy.
@@ -275,7 +289,7 @@ pub async fn observe(
     let mut clusters: Vec<ClusterView> = Vec::with_capacity(current.len());
     for (cluster, deploy) in current {
         let applied = AppliedHashes::of(
-            std::iter::once(&deploy.current).chain(deploy.failed_since.as_ref()),
+            std::iter::once(&deploy.current).chain(&deploy.stopped),
             tenancy.revisions(),
         );
         let lookup = |hashes: &[&str]| store_graph::lookup_hashes(hashes.iter().copied());
@@ -299,6 +313,14 @@ pub async fn observe(
         view.leaving = leaving(&view, &sweep.managed, &instances, |obj| {
             tenancy.owners_of(obj)
         });
+        view.stopped = stopped(
+            &view.record,
+            deploy.stopped,
+            &applied,
+            |name| tenancy.revision(name),
+            &live,
+            &manager,
+        );
         view.failed = deploy.failed_since.map(|record| {
             let index = tenancy.index_of(&record);
             let edges = edges_of(tenancy, &record);
@@ -649,7 +671,63 @@ fn view(
         objects,
         leaving: Vec::new(),
         failed: None,
+        stopped: Vec::new(),
     }
+}
+
+/// Count, for each record of `records`, the live objects whose applied hash
+/// is one that record's revisions hold and the revisions of `current` do
+/// not. `applied` consulted `current` and every record of `records`. An
+/// object two stopped records both wrote counts for the older one
+/// ([`AppliedHashes::written_by`]), as the plan labels it.
+///
+/// The count is `None` when the record's revisions cannot say what it
+/// applied: it has no readable map, a revision its map names was not read,
+/// or a revision with objects holds no applied hashes, as when the deploy
+/// stopped before it wrote them.
+fn stopped<'a>(
+    current: &Record,
+    records: Vec<Record>,
+    applied: &AppliedHashes,
+    revision: impl Fn(&str) -> Option<&'a super::revision::Revision>,
+    live: &Live<'_>,
+    manager: &FieldManager,
+) -> Vec<StoppedDeploy> {
+    let known = |record: &Record| match &record.revisions {
+        Some(Ok(map)) => map.names().all(|name| {
+            revision(name).is_some_and(|r| r.spec.objects.is_empty() || !r.applied.is_empty())
+        }),
+        _ => false,
+    };
+    let written: Vec<Option<usize>> = {
+        let among: Vec<&Record> = records.iter().collect();
+        records
+            .iter()
+            .map(|record| {
+                known(record).then(|| {
+                    applied
+                        .applied_of(&record.name)
+                        .filter(|(rid, hash)| {
+                            live.by_rid.get(*rid).is_some_and(|obj| {
+                                crate::cluster::fieldsv1::applied_content_hash(obj, manager)
+                                    .as_deref()
+                                    == Some(*hash)
+                            }) && applied.written_by(rid, hash, &[current]).is_none()
+                                && applied.written_by(rid, hash, &among)
+                                    == Some(record.name.as_str())
+                        })
+                        .map(|(rid, _)| rid)
+                        .collect::<HashSet<_>>()
+                        .len()
+                })
+            })
+            .collect()
+    };
+    records
+        .into_iter()
+        .zip(written)
+        .map(|(record, written)| StoppedDeploy { record, written })
+        .collect()
 }
 
 /// Return the objects of `live` that belong to `view`'s Kix cluster, are not

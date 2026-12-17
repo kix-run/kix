@@ -14,7 +14,7 @@
   ...
 }:
 let
-  inherit (import ../../lib/core/error.nix { inherit lib; }) failOf refuseWho;
+  inherit (import ../../lib/core/error.nix { inherit lib; }) failOf;
   kixKeys = (import ../../lib/core/annotations.nix).keys;
 
   fields = {
@@ -63,7 +63,6 @@ mkContract {
     # upgrade it.
     errorsFor =
       {
-        who ? null,
         gatewayApi,
         kinds,
         minVersion,
@@ -95,13 +94,7 @@ mkContract {
             "the gatewayApi provider";
         error = e: [ ({ dependency = "gatewayApi"; } // e) ];
       in
-      if who != null then
-        refuseWho {
-          helper = "contracts.experimental.gatewayApi.helpers.errorsFor";
-          reason = "`scope.fail` now adds the instance and package when reporting the returned errors.";
-          fix = "Remove `who` from the `errorsFor` call, and pass any returned errors to `scope.fail`.";
-        }
-      else if previous != null then
+      if previous != null then
         let
           before = errorsFor {
             inherit gatewayApi;
@@ -167,11 +160,10 @@ mkContract {
     crdsFor =
       {
         scope ? null,
-        who ? null,
         ...
       }@args:
       let
-        scopeFail = failOf "contracts.experimental.gatewayApi.helpers.crdsFor" { inherit scope who; };
+        scopeFail = failOf "contracts.experimental.gatewayApi.helpers.crdsFor" scope;
         errors = errorsFor (removeAttrs args [ "scope" ]);
       in
       if builtins.seq scopeFail errors == [ ] then

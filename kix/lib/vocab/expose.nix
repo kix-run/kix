@@ -7,8 +7,10 @@ let
   kixKeys = kixAnnotations.keys;
   gatewayContract = (import ../../contracts { inherit lib; }).gateway;
 
+  # Return `port`, or the port `svc` publishes. `fail` raises the error when
+  # neither is set, so a caller that holds a scope passes `scope.fail`.
   resolveServicePort =
-    caller: port: svc:
+    fail: caller: port: svc:
     if port != null then
       port
     else if svc ? out.port then
@@ -130,9 +132,9 @@ let
     if listeners == null then
       null
     else if candidates == [ ] then
-      fail (
+      scope.fail (
         {
-          message = "kix.expose (${name}): ${gwLabel} has no HTTP or HTTPS listener that accepts host \"${host}\" from namespace \"${routeNs}\", so the HTTPRoute would not attach. Checked: ${
+          message = "${gwLabel} has no HTTP or HTTPS listener that accepts host \"${host}\" from namespace \"${routeNs}\", so the HTTPRoute would not attach. Kix rejected this route. Checked: ${
             if judged == [ ] then "no listeners" else checked
           }.";
           fix = "Allow namespace \"${routeNs}\" on a matching listener of the Gateway instance, or set ingress.host (or ingress.extraHosts) to a hostname an existing listener accepts.";
@@ -201,8 +203,8 @@ let
       mode =
         if hasGateway then
           if hasIngress then
-            fail {
-              message = "kix.expose (${name}): both 'gateway' and 'ingressNginx' are present.";
+            scope.fail {
+              message = "Both `gateway` and `ingressNginx` dependencies are wired to this instance, so Kix cannot choose whether to create an HTTPRoute or an Ingress. Kix stopped the build.";
               fix = "Wire exactly one via deps in the cluster definition.";
             }
           else
@@ -269,10 +271,82 @@ let
         if urlOrNull != null then
           urlOrNull
         else
-          fail {
-            message = "kix.expose (${scope.namespaceName}/${name}): the package reads the instance's public URL (exposure.url), but ${missing}.";
+          scope.fail {
+            message = "This package needs a public URL (`exposure.url`) for this instance, and ${missing}. Kix stopped the build.";
             fix = "If the package has an option for its URL, set that instead.";
           };
+    };
+  # Return the Gateway API path match type for `t`, a `pathType` in the
+  # names an Ingress uses (`Prefix` or `Exact`). The Gateway API names
+  # `PathPrefix` and `RegularExpression` pass too, so an HTTPRoute can use
+  # them. Every helper that writes an HTTPRoute rule maps its `pathType`
+  # through here.
+  gatewayPathType =
+    fail: caller: t:
+    if t == "Prefix" || t == "PathPrefix" then
+      "PathPrefix"
+    else if t == "Exact" || t == "RegularExpression" then
+      t
+    else
+      fail {
+        message = "${caller}: Gateway API HTTPRoute rules do not support `pathType = \"${toString t}\"`. Kix stopped the build.";
+        fix = "Set `pathType` to `\"Prefix\"` (the default, mapped to `\"PathPrefix\"`), `\"PathPrefix\"`, `\"Exact\"`, or `\"RegularExpression\"`.";
+      };
+
+  # Return an HTTPRoute for `host` and `extraHosts` attached to `parentRef`.
+  # Its rules are `extraRules`, then one rule per entry of `rules`, each
+  # `{ path; pathType; service; port; }` with a Gateway API `pathType` and the
+  # backend Service's name and port. `timeouts` (null omits them) and
+  # `filters` go on every rule built from `rules`.
+  mkHTTPRoute =
+    {
+      name,
+      host,
+      parentRef,
+      timeouts,
+      extraHosts,
+      filters,
+      extraRules,
+      rules,
+    }:
+    {
+      apiVersion = "gateway.networking.k8s.io/v1";
+      kind = "HTTPRoute";
+      inherit name;
+      spec = {
+        parentRefs = [
+          (
+            {
+              name = parentRef.name;
+            }
+            // lib.optionalAttrs (parentRef ? namespace) { namespace = parentRef.namespace; }
+          )
+        ];
+        hostnames = [ host ] ++ extraHosts;
+        rules =
+          extraRules
+          ++ map (
+            r:
+            {
+              matches = [
+                {
+                  path = {
+                    type = r.pathType;
+                    value = r.path;
+                  };
+                }
+              ];
+              backendRefs = [
+                {
+                  name = r.service;
+                  inherit (r) port;
+                }
+              ];
+            }
+            // lib.optionalAttrs (timeouts != null) { inherit timeouts; }
+            // lib.optionalAttrs (filters != [ ]) { inherit filters; }
+          ) rules;
+      };
     };
 in
 rec {
@@ -292,7 +366,7 @@ rec {
       }@cfg:
       svc:
       let
-        servicePort = resolveServicePort "ingress.fromService" port svc;
+        servicePort = resolveServicePort fail "ingress.fromService" port svc;
         passthrough = removeAttrs cfg [
           "name"
           "host"
@@ -329,20 +403,6 @@ rec {
       // passthrough;
   };
 
-  # Map an Ingress `pathType` to a Gateway API path match type so `paths`
-  # entries work in both Ingress and Gateway modes.
-  gatewayPathType =
-    caller: t:
-    if t == "Prefix" || t == "PathPrefix" then
-      "PathPrefix"
-    else if t == "Exact" then
-      "Exact"
-    else
-      fail {
-        message = "${caller}: pathType \"${toString t}\" has no Gateway API equivalent.";
-        fix = "Use Prefix or Exact.";
-      };
-
   httpRoute = {
     fromService =
       {
@@ -350,7 +410,7 @@ rec {
         host,
         parentRef,
         path ? "/",
-        pathType ? "PathPrefix",
+        pathType ? "Prefix",
         port ? null,
         # Per-rule Gateway API HTTPRoute timeouts, such as
         # `{ request = "0s"; backendRequest = "0s"; }` to disable timeouts for
@@ -364,62 +424,40 @@ rec {
         ...
       }@cfg:
       svc:
-      let
-        servicePort = resolveServicePort "httpRoute.fromService" port svc;
-        passthrough = removeAttrs cfg [
-          "name"
-          "host"
-          "parentRef"
-          "path"
-          "pathType"
-          "port"
-          "timeouts"
-          "extraHosts"
-          "filters"
-          "extraRules"
+      mkHTTPRoute {
+        inherit
+          name
+          host
+          parentRef
+          timeouts
+          extraHosts
+          filters
+          extraRules
+          ;
+        rules = [
+          {
+            inherit path;
+            pathType = gatewayPathType fail "httpRoute.fromService (${name})" pathType;
+            service = svc.out.name;
+            port = resolveServicePort fail "httpRoute.fromService" port svc;
+          }
         ];
-      in
-      {
-        apiVersion = "gateway.networking.k8s.io/v1";
-        kind = "HTTPRoute";
-        inherit name;
-        spec = {
-          parentRefs = [
-            (
-              {
-                name = parentRef.name;
-              }
-              // lib.optionalAttrs (parentRef ? namespace) { namespace = parentRef.namespace; }
-            )
-          ];
-          hostnames = [ host ] ++ extraHosts;
-          rules = extraRules ++ [
-            (
-              {
-                matches = [
-                  {
-                    path = {
-                      type = pathType;
-                      value = path;
-                    };
-                  }
-                ];
-                backendRefs = [
-                  {
-                    name = svc.out.name;
-                    port = servicePort;
-                  }
-                ];
-              }
-              // lib.optionalAttrs (timeouts != null) { inherit timeouts; }
-              // lib.optionalAttrs (filters != [ ]) { inherit filters; }
-            )
-          ];
-        };
       }
-      // passthrough;
+      // removeAttrs cfg [
+        "name"
+        "host"
+        "parentRef"
+        "path"
+        "pathType"
+        "port"
+        "timeouts"
+        "extraHosts"
+        "filters"
+        "extraRules"
+      ];
 
-    # Build an HTTPRoute with one rule per entry in `paths`.
+    # Build an HTTPRoute with one rule per entry in `paths`. An entry's
+    # `pathType` uses the Ingress names, as `kix.expose` `paths` do.
     fromPaths =
       {
         name,
@@ -433,44 +471,28 @@ rec {
         # List of `{ path; pathType ? "Prefix"; svc; port ? null; }`.
         paths,
       }:
-      {
-        apiVersion = "gateway.networking.k8s.io/v1";
-        kind = "HTTPRoute";
-        inherit name annotations;
-        spec = {
-          parentRefs = [
-            (
-              {
-                name = parentRef.name;
-              }
-              // lib.optionalAttrs (parentRef ? namespace) { namespace = parentRef.namespace; }
-            )
-          ];
-          hostnames = [ host ] ++ extraHosts;
-          rules =
-            extraRules
-            ++ map (
-              p:
-              {
-                matches = [
-                  {
-                    path = {
-                      type = gatewayPathType "httpRoute.fromPaths (${name})" (p.pathType or "Prefix");
-                      value = p.path;
-                    };
-                  }
-                ];
-                backendRefs = [
-                  {
-                    name = p.svc.out.name;
-                    port = resolveServicePort "httpRoute.fromPaths (${name})" (p.port or null) p.svc;
-                  }
-                ];
-              }
-              // lib.optionalAttrs (timeouts != null) { inherit timeouts; }
-              // lib.optionalAttrs (filters != [ ]) { inherit filters; }
-            ) paths;
-        };
+      let
+        caller = "httpRoute.fromPaths (${name})";
+      in
+      mkHTTPRoute {
+        inherit
+          name
+          host
+          parentRef
+          timeouts
+          extraHosts
+          filters
+          extraRules
+          ;
+        rules = map (p: {
+          inherit (p) path;
+          pathType = gatewayPathType fail caller (p.pathType or "Prefix");
+          service = p.svc.out.name;
+          port = resolveServicePort fail caller (p.port or null) p.svc;
+        }) paths;
+      }
+      // {
+        inherit annotations;
       };
   };
 
@@ -515,9 +537,15 @@ rec {
 
       _modeCheck =
         if service == null && paths == null then
-          fail "kix.expose (${name}): one of `service` or `paths` must be set."
+          scope.fail {
+            message = "kix.expose was called without `service` or `paths`, so Kix has no backend Service to route to and stopped the build.";
+            fix = "Pass `service = \"<part>\";` to expose one Service part, or `paths = [ { path = \"/...\"; service = \"<part>\"; } ];` to route URL paths across Services.";
+          }
         else if service != null && paths != null then
-          fail "kix.expose (${name}): `service` and `paths` are mutually exclusive."
+          scope.fail {
+            message = "kix.expose sets both `service` and `paths`, which are mutually exclusive. Kix stopped the build.";
+            fix = "Keep `service` to route all traffic to one Service part, or keep `paths` to route by URL path, and remove the other.";
+          }
         else
           null;
 
@@ -574,54 +602,64 @@ rec {
 
       _ingressCheck =
         if useIngress && (filters != [ ] || extraRules != [ ]) then
-          fail {
-            message = "kix.expose (${scope.namespaceName}/${name}): this package configures HTTPRoute ${
+          scope.fail {
+            message = "This package configures Gateway API HTTPRoute ${
               if filters != [ ] then "filters" else "rules"
-            }, which Kubernetes Ingress resources do not support, and this instance is routed through ingressNginx.";
+            }, which Kubernetes Ingress resources do not support. Because this instance is wired to `ingressNginx`, Kix cannot build its route and stopped the build.";
             fix = "Route this instance through a Gateway API package (such as `envoy-gateway` or `traefik`) instead of `ingress-nginx`, or wire `deps.gateway` in place of `deps.ingressNginx`.";
           }
         else
           null;
 
-      # The Gateway-mode additions every route builder takes.
-      routeExtras =
-        lib.optionalAttrs (effectiveTimeouts != null && effectiveTimeouts != { }) {
-          timeouts = effectiveTimeouts;
-        }
-        // lib.optionalAttrs (extraHosts != [ ]) { inherit extraHosts; }
-        // lib.optionalAttrs (filters != [ ]) { inherit filters; }
-        // lib.optionalAttrs (extraRules != [ ]) { inherit extraRules; }
-        // lib.optionalAttrs (routeAnnotations != { }) { annotations = routeAnnotations; };
+      # Return the Service port a `paths` entry routes to.
+      pathPort =
+        p:
+        let
+          backendSvc = self.${p.service};
+        in
+        if (p.port or null) != null then
+          p.port
+        else if backendSvc ? out.port then
+          builtins.fromJSON (builtins.unsafeDiscardStringContext backendSvc.out.port)
+        else
+          scope.fail {
+            message = "kix.expose: the `paths` entry for Service part '${p.service}' omits `port`, and that Service does not set `out.port`. Kix stopped the build because it cannot determine the backend port.";
+            fix = "Set `port = <number>;` on the `paths` entry, or set `outputs.port` on the Service.";
+          };
 
       multiPathRules =
         let
-          buildPath =
-            p:
-            let
-              backendSvc = self.${p.service};
-              autoPort =
-                if backendSvc ? out.port then
-                  builtins.fromJSON (builtins.unsafeDiscardStringContext backendSvc.out.port)
-                else
-                  fail {
-                    message = "kix.expose (${name}): paths entry for service '${p.service}' has no out.port.";
-                    fix = "Specify `port` explicitly.";
-                  };
-              svcPort = p.port or autoPort;
-            in
-            {
-              inherit (p) path;
-              pathType = p.pathType or "Prefix";
-              backend.service = {
-                name = backendSvc.out.name;
-                port.number = svcPort;
-              };
+          buildPath = p: {
+            inherit (p) path;
+            pathType = p.pathType or "Prefix";
+            backend.service = {
+              name = self.${p.service}.out.name;
+              port.number = pathPort p;
             };
+          };
         in
         map (host: {
           inherit host;
           http.paths = map buildPath paths;
         }) hosts;
+
+      gatewayRules =
+        if paths != null then
+          map (p: {
+            inherit (p) path;
+            pathType = gatewayPathType scope.fail "kix.expose" (p.pathType or "Prefix");
+            service = self.${p.service}.out.name;
+            port = pathPort p;
+          }) paths
+        else
+          [
+            {
+              path = "/";
+              pathType = "PathPrefix";
+              service = svc.out.name;
+              port = resolveServicePort scope.fail "kix.expose" port svc;
+            }
+          ];
 
       # Under default-deny network policy, allow the ingress controller or
       # gateway data plane to reach each exposed backend on its target pod port.
@@ -753,7 +791,7 @@ rec {
       podPortsFor =
         b:
         let
-          servicePort = resolveServicePort "kix.expose (${name})" b.port b.svc;
+          servicePort = resolveServicePort scope.fail "kix.expose" b.port b.svc;
           declared = b.svc.rawManifest.spec.ports or [ ];
           matched = builtins.filter (p: (p.port or null) == servicePort) declared;
         in
@@ -874,35 +912,21 @@ rec {
         ${partName} =
           if hasExposure && useGateway then
             builtins.seq info.scheme (builtins.deepSeq (map (l: l.scheme or null) extraHostListeners)) (
-              if paths != null then
-                scope.mkCR routeCrd (
-                  httpRoute.fromPaths (
-                    {
-                      inherit name;
-                      host = effectiveHost;
-                      parentRef = gateway.out.gatewayRef;
-                      paths = map (p: {
-                        inherit (p) path;
-                        pathType = p.pathType or "Prefix";
-                        svc = self.${p.service};
-                        port = p.port or null;
-                      }) paths;
-                    }
-                    // routeExtras
-                  )
-                )
-              else
-                svc
-                |> httpRoute.fromService (
-                  {
-                    inherit name;
-                    host = effectiveHost;
-                    parentRef = gateway.out.gatewayRef;
-                  }
-                  // lib.optionalAttrs (port != null) { inherit port; }
-                  // routeExtras
-                )
-                |> scope.mkCR routeCrd
+              scope.mkCR routeCrd (
+                mkHTTPRoute {
+                  inherit
+                    name
+                    extraHosts
+                    filters
+                    extraRules
+                    ;
+                  host = effectiveHost;
+                  parentRef = gateway.out.gatewayRef;
+                  timeouts = if effectiveTimeouts == { } then null else effectiveTimeouts;
+                  rules = gatewayRules;
+                }
+                // lib.optionalAttrs (routeAnnotations != { }) { annotations = routeAnnotations; }
+              )
             )
             |> withRouteWarnings
 
@@ -929,19 +953,17 @@ rec {
                 }
               else
                 svc
-                |> ingress.fromService (
-                  {
-                    inherit name;
-                    host = effectiveHost;
-                    className = ingressClassName;
-                    tls = lib.optional hasTls {
-                      inherit hosts;
-                      secretName = tlsSecretName;
-                    };
-                    annotations = routeAnnotations;
-                  }
-                  // lib.optionalAttrs (port != null) { inherit port; }
-                )
+                |> ingress.fromService ({
+                  inherit name;
+                  host = effectiveHost;
+                  className = ingressClassName;
+                  tls = lib.optional hasTls {
+                    inherit hosts;
+                    secretName = tlsSecretName;
+                  };
+                  annotations = routeAnnotations;
+                  port = resolveServicePort scope.fail "kix.expose" port svc;
+                })
                 # One rule per hostname, each with the same paths.
                 |> (
                   ing:

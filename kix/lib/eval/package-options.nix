@@ -8,10 +8,10 @@
   meta,
   callPackagePhase1,
   optionContractViolations,
+  failContract,
 }:
 
 let
-  inherit (import ../core/error.nix { inherit lib; }) fail;
   availabilityLib = import ../core/availability.nix { inherit lib; };
   packageLib = import ../core/package.nix { inherit lib; };
 
@@ -102,8 +102,5 @@ in
     if violations == [ ] then
       null
     else
-      fail (
-        "the options of ${who} break the option contract (docs: reference/package-schema/options, \"Option contract\"):\n"
-        + lib.concatMapStringsSep "\n" (v: "  - ${v.message}${levelNote v}") violations
-      );
+      failContract who (map (v: "${v.message}${levelNote v}") violations);
 }

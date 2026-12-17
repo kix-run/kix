@@ -122,6 +122,9 @@ tags = '^v(\d+\.\d+\.\d+\.\d+)-lts$'
 
 [clickhouse-operator]
 packages = ["experimental.clickhouse-operator"]
+# clickhouse-cluster computes the Service names the operator gives each
+# replica, so an operator bump may need to update it.
+also = ["experimental.clickhouse-cluster"]
 repo = "https://github.com/Altinity/clickhouse-operator"
 tags = '^release-(\d+\.\d+\.\d+)$'
 
@@ -173,6 +176,12 @@ repo = "https://github.com/falcosecurity/falco"
 [filebrowser]
 packages = ["experimental.filebrowser"]
 repo = "https://github.com/filebrowser/filebrowser"
+
+[garage]
+packages = ["experimental.garage"]
+repo = "https://git.deuxfleurs.fr/Deuxfleurs/garage"
+# 3.0 is in beta; stay on 2.x until it is a stable release.
+track = "major"
 
 [gateway-api]
 packages = ["experimental.gateway-api"]
@@ -238,6 +247,18 @@ repo = "https://github.com/nats-io/nats-server"
 [openbao]
 packages = ["experimental.openbao"]
 repo = "https://github.com/openbao/openbao"
+
+[datadog-agent]
+packages = ["experimental.datadog-agent"]
+repo = "https://github.com/DataDog/datadog-agent"
+
+# A datadog-operator bump also moves `operatorRelease` in
+# kix/packages/experimental/datadog-agent/default.nix, the release whose
+# DatadogAgent fields that package writes. The two packages follow
+# different upstreams, so they cannot share one table.
+[datadog-operator]
+packages = ["experimental.datadog-operator"]
+repo = "https://github.com/DataDog/datadog-operator"
 
 [otel-collector]
 packages = ["experimental.otel-collector"]
@@ -323,3 +344,10 @@ repo = "https://github.com/backube/volsync"
 [zfs-localpv]
 packages = ["experimental.zfs-localpv"]
 repo = "https://github.com/openebs/zfs-localpv"
+
+[vcluster]
+packages = ["experimental.vcluster"]
+repo = "https://github.com/loft-sh/vcluster"
+# vCluster supports upgrades one minor release at a time, and each release
+# changes the defaults the package vendors in defaults.json.
+through = "minor"

@@ -109,8 +109,8 @@ upgrade changes. Then preview it:
 The preview opens with the version the project uses and the release it would
 move to, such as `Kix 0.10.0 -> 0.12.1 (dry run, no files changed)`. It lists
 the breaking, security, and upgrade notes between the two versions under
-`Config changes required`, `Behavior & data changes`, `Security fixes`, and
-`Notes`. Because `--dry-run` does not build your clusters, it cannot tell yet
+`Config changes`, `Command changes`, `Behavior & data changes`, `Security
+fixes`, and `Notes`. Because `--dry-run` does not build your clusters, it cannot tell yet
 which notes affect the packages you use. When you run `kix upgrade`, it builds
 your clusters and marks those notes with `*`.
 
@@ -170,6 +170,20 @@ To see the field changes for a cluster, compare the new build with the
 cluster before you deploy:
 
 <Command commands={["kix plan my-cluster"]} cwd="my-project/" />
+
+## Upgrade Kix everywhere you deploy the cluster
+
+When you upgrade to a newer minor version of Kix, the first deploy with that
+version blocks older minor versions from deploying, rolling back, or
+garbage-collecting the cluster. When a deploy will cross a minor version,
+`kix plan` and `kix deploy` print a `Kix version:` warning with the version
+that last deployed the cluster. Before you confirm the deploy, upgrade Kix in
+CI jobs, on other machines, and in the Kix operator as well.
+
+If `kix upgrade` listed any changes under `Cluster state unreadable by older
+Kix`, upgrade every tool that reads the cluster before or alongside that
+deploy. Once the new version deploys, older Kix versions cannot even run
+`kix plan` against the cluster.
 
 ## Acknowledge a change to stored data
 

@@ -1,0 +1,3 @@
+# 2026-12-15 · `cli/kix-cli` · `kix status` and `kix gc` take the cluster's `name`, but `kix gc --full-scan` takes its flake key.
+
+For a file registered as `example-hello` whose `buildCluster` name is `hello`, `kix status example-hello` fails with "Kix cluster 'hello' has no current deploy", while `kix status hello` works. `kix gc hello` works, but `kix gc test-vcluster-host --full-scan` fails with "cluster 'test-vcluster-host' is not defined in this project" and `kix gc vcluster-host --full-scan` works. A user has to guess which of the two each command wants. Related: `2026-12-05-stop-text-names-cluster-not-flake-key.md`.
