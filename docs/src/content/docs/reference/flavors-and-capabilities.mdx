@@ -157,18 +157,18 @@ Each flavor configures [`cluster.roles.<role>.binding`](/docs/reference/cluster-
 
 ## Node upgrades and waiting replicas
 
-Kix builds the same placement on every flavor. At availability `node`, each node holds at most one replica of a workload, and at `zone`, each zone; a replica with no node or zone free of a sibling waits `Pending` (see [Availability levels](/docs/concepts/availability-levels/#keeping-replicas-apart-through-drains-and-failures)). The derived PodDisruptionBudget lets a drain evict one replica of each workload at a time. What differs between flavors is how the node upgrader treats a drain that the budget holds back. Kix cannot change that from a manifest.
+Kix generates the same pod placement rules on every flavor. At availability `node`, each node runs at most one replica of a workload; at `zone`, each zone runs at most one, and any replica without a free node or zone stays `Pending` (see [Availability levels](/docs/concepts/availability-levels/#keeping-replicas-apart-through-drains-and-failures)). The derived `PodDisruptionBudget` allows a node drain to evict one replica at a time (or `replicasPerDomain.count` when configured). Flavors differ in how their node-upgrade tools behave when the disruption budget blocks a second drain, which Kubernetes manifests cannot control:
 
-| Flavor | While a replica waits |
+| Flavor | Upgrade and drain behavior |
 | --- | --- |
-| `kind` | The flavor declares one node, so Kix derives no spread and no budget. A multi-node kind cluster sets `cluster.capabilities.multiNode = true`. |
-| `k3s`, `rke2` | Server nodes run workloads unless tainted, so they count as nodes for a workload. When you upgrade with the system-upgrade-controller, keep the Plan's `concurrency` at 1, and set neither `drain.force` nor `drain.disableEviction`, which bypass the budget. |
-| `kubeadm`, `talos` | Drain one node at a time, and wait until no replica is `Pending` before the next. `kubectl drain --disable-eviction` deletes pods without asking the budget. |
-| `eks` (managed node groups) | A managed node group update starts new nodes before it drains old ones, so an evicted replica usually finds a node without a sibling. If the budget blocks a drain for 15 minutes, the update fails, unless you force it, which evicts past the budget. |
-| `gke` | A node upgrade respects PodDisruptionBudgets for up to one hour, then evicts the remaining pods. |
-| Karpenter | A NodePool with `terminationGracePeriod` set deletes pods once that time passes, even when the budget blocks the eviction. A replica waiting for a node without a sibling can make Karpenter start a new node for it. |
+| `kind` | Defaults to `cluster.capabilities.multiNode = false`, so Kix skips derived spread constraints and `PodDisruptionBudget` resources. Set `cluster.capabilities.multiNode = true` on a multi-node kind cluster. |
+| `k3s`, `rke2` | Control-plane server nodes run workloads unless tainted, so they count toward usable nodes. When upgrading with `system-upgrade-controller`, keep the upgrade Plan's `concurrency` at `1`, and do not enable `drain.force` or `drain.disableEviction`, which bypass `PodDisruptionBudget` protection. |
+| `kubeadm`, `talos` | Drain one node at a time, and wait until all evicted replicas leave `Pending` before draining the next node. Avoid `kubectl drain --disable-eviction`, which deletes pods directly without checking `PodDisruptionBudget` limits. |
+| `eks` (managed node groups) | Managed node group rolling updates provision new nodes before draining old ones, so evicted replicas usually reschedule immediately onto a fresh node. If a `PodDisruptionBudget` blocks a drain for 15 minutes, the update stops with an error unless you run a forced update, which evicts pods past the budget. |
+| `gke` | Node upgrades respect `PodDisruptionBudget` limits for up to one hour before forcefully evicting remaining pods. |
+| Karpenter | When `terminationGracePeriod` is set on a `NodePool`, Karpenter deletes remaining pods once that period expires, even if a `PodDisruptionBudget` blocks eviction. A `Pending` replica waiting for a separate node can also trigger Karpenter to provision a new node. |
 
-Placement holds on every flavor: a replica never moves onto a node that already runs a sibling. The guarantee that a drain takes one replica at a time holds until the upgrader forces an eviction. On AKS and OpenShift, how a drain behaves after its timeout is not confirmed here. Test one drain on a non-production cluster first.
+Pod separation holds across all flavors: Kubernetes never schedules a replica onto a node that already runs another replica of the same workload (above the per-domain limit). Single-replica drain protection holds until an upgrade tool forces eviction past the `PodDisruptionBudget`. Drain-timeout behavior on AKS and OpenShift is not confirmed here; test a node drain on a non-production cluster before relying on it.
 
 ## Platform imports
 

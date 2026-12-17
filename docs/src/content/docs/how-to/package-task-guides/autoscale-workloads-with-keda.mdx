@@ -227,13 +227,15 @@ and the KEDA operator logs:
   `metrics.k8s.io` when a `ScaledObject` uses these triggers.
 - **Scale targets without `spec.replicas`.** When `spec.replicas` is unset on a
   target workload, Kix treats it as having 1 replica regardless of
-  `minReplicaCount` on the `ScaledObject`, and counts only 1 pod toward any
-  namespace `ResourceQuota`. At availability `node` and `zone`, Kix still
-  derives `topologySpreadConstraints` that limit each node (or zone) to one
-  replica, and a `PodDisruptionBudget`, so replicas KEDA adds beyond the usable
-  nodes (or zones) wait `Pending`. Set
+  `minReplicaCount` on the `ScaledObject`, counting only 1 pod toward any
+  namespace `ResourceQuota`. At `none` and `pod` availability, Kix skips
+  derived `topologySpreadConstraints` and `PodDisruptionBudget` generation for
+  that workload. At `node` and `zone`, Kix still generates a
+  `PodDisruptionBudget` and `topologySpreadConstraints` that cap each node or
+  zone at one replica. If KEDA scales the workload past the usable nodes or
+  zones, the extra pods stay `Pending`; set
   [`replicasPerDomain`](/docs/reference/instances-and-composition/#replicasperdomain-and-surge)
-  on a workload that must scale further. Below `node`, Kix derives neither.
+  when a target must run more than one replica per node or zone.
 - **HorizontalPodAutoscaler conflicts.** Do not target the same workload with
   both a `ScaledObject` and a separate HorizontalPodAutoscaler. `kix check` does
   not catch this conflict. KEDA's admission webhook rejects the second resource

@@ -189,9 +189,9 @@ is a finding from the upstream source, not a default.
    `node`; a quorum (Keeper, etcd, RabbitMQ) is the exception, with three,
    one per zone at `zone`. At `zone`, check that the replicas really are
    spread across zones (item 6 for operator-placed pods); the count does
-   not spread them. At `node` and `zone`, replicas that need separate nodes
-   or zones wait Pending after a drain until a node or zone without a
-   sibling has room; they never share one.
+   not spread them. At `node` and `zone`, an evicted replica stays `Pending`
+   until a node or zone with no other replica of that workload has room,
+   rather than doubling up on a surviving node or zone.
 2. Check in source: shared in-memory state and whether a dependency (Postgres,
    Valkey) replaces it; leader election or an HA flag; migrations that are not
    concurrent-safe (then Recreate, keycloak:89-94, 455); session affinity (a
@@ -213,18 +213,18 @@ is a finding from the upstream source, not a default.
    more than one replica under `"none"`. W4 and W5 cover the
    singleton form: a literal `replicas = 1` under the `none` ceiling.
 5. Load-serving workloads: O19 (the option form is the pattern table's
-   "`pick`" row). Strategy: W8. A Deployment at `node` or `zone` must not
-   surge; leave `spec.strategy` unset (Kix sets `maxSurge = 0`) or use
-   Recreate, and set `surge = { reason; }` only with a real reason. A
-   workload that scales with load past the node count sets
-   `replicasPerDomain = { count; reason; }` (W24).
+   "`pick`" row). Strategy: W8. Deployments at `node` or `zone` must not
+   surge: leave `spec.strategy` unset (so Kix sets `maxSurge = 0`) or use
+   `Recreate`. Set `surge = { reason; }` only when new pods must start before
+   old pods stop. Workloads that scale with load past the node or zone count
+   set `replicasPerDomain = { count; reason; }` (W24).
 6. Operator-placed operands map the level into the CR (`instances`,
    `podDistribution`) and use `kix.availability.spreadConstraints` where the
-   CR takes a spread list (cnpg-cluster:416); never raw anti-affinity (W2).
-   Never give a quorum workload soft spread (`ScheduleAnyway`) or preferred
-   anti-affinity. Use the derived spread, or `kix.availability.spreadConstraints`
-   in an operand's pod template (`kind = "Deployment"` when the operator runs
-   a Deployment).
+   CR takes a spread list (cnpg-cluster:416); never write raw anti-affinity (W2).
+   Never use soft spread (`ScheduleAnyway`) or preferred anti-affinity on a
+   quorum workload: rely on Kix's derived spread, or pass
+   `kix.availability.spreadConstraints` in the operand's pod template (with
+   `kind = "Deployment"` when the operator creates a Deployment).
 7. Dependencies resolve their own level from the cluster default
    (`kix/lib/eval/instance.nix:86-98`); no consumer channel raises a
    provider's level. So check the mapping of each provider the package can
@@ -237,11 +237,11 @@ Lib: levels and `pick` in `kix/lib/core/availability.nix:21, 64`; `resolve`
 caps at the package ceiling with a warning (`:389, 479`); the per-node or
 per-zone limit is `spreadConstraints` (`:324`); builder ceilings in
 `kix/lib/scope/builders.nix:653-867, 868-915` (`sealWorkload`, `workloadCeilingOf`). Instance evaluation
-warns on a one-replica root workload at `node` and above, throws on
-`replicas > 1` when the workload's ceiling is `none`, and refuses
-`replicasPerDomain`, zone-fit, and surge problems (`kix/lib/eval/availability.nix:79-212, 213-227, 243-274`).
-The plugin derives spread, the no-surge strategy, and the PDB from
-`replicas > 1`, or no `spec.replicas` at `node` and `zone`
+warns on a one-replica root workload at `node` and above, fails on
+`replicas > 1` when the workload's ceiling is `none`, and rejects invalid
+`replicasPerDomain`, zone-fit, and surge settings (`kix/lib/eval/availability.nix:79-212, 213-227, 243-274`).
+The plugin derives spread constraints, a no-surge Deployment strategy, and a PDB for workloads with
+`replicas > 1` (or unset `spec.replicas` at `node` and `zone`)
 (`kix/lib/plugins/availability/module.nix`). `every-package-evaluates`
 runs each package's defaults at `none` and `zone`, so a level-dependent bug in
 the defaults fails there.

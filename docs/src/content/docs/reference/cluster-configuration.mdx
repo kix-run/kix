@@ -88,7 +88,7 @@ The four availability levels form an ordered scale:
 | `node` | Loss of a single node. | At most one replica per node: `DoNotSchedule` with `minDomains` on `hostKey` |
 | `zone` | Loss of a single availability zone. | At most one replica per zone: `DoNotSchedule` with `minDomains` on `zoneKey`; `ScheduleAnyway` on `hostKey` |
 
-At `node` and `zone`, a replica that has no node or zone without a sibling waits `Pending`, and a Deployment rolls out without surging. A workload can allow more replicas per node or zone with `replicasPerDomain` (see [`replicasPerDomain` and `surge`](/docs/reference/instances-and-composition/#replicasperdomain-and-surge) and [`kix.availability.spreadConstraints`](/docs/reference/composition-helpers/#spreadconstraints)).
+At `node` and `zone`, any replica with no eligible node or zone free of another replica stays `Pending`, and Deployments roll out without surge pods. Use `replicasPerDomain` when a workload needs multiple replicas per node or zone (see [`replicasPerDomain` and `surge`](/docs/reference/instances-and-composition/#replicasperdomain-and-surge) and [`kix.availability.spreadConstraints`](/docs/reference/composition-helpers/#spreadconstraints)).
 
 Kix derives `cluster.availability.substrate` from `cluster.capabilities`:
 

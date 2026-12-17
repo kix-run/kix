@@ -139,19 +139,22 @@ has no such escape, which is why it is reserved for limits of the program.
 
 ## Leave placement to Kix
 
-Kix derives topology spread and a PodDisruptionBudget for multi-replica
-Deployments and StatefulSets. At `node` and `zone`, each node (or zone) holds
-at most one replica of a workload, and a Deployment rolls out without surging.
-A workload whose replicas scale with load past the node count sets
-`replicasPerDomain = { count; reason; }` on its builder call. A Deployment that
-must start new pods before old ones stop sets `surge = { reason; }`. Set
-`topologySpreadConstraints` directly only when the package needs a rule the
-availability model cannot express. Once a workload supplies its own
-constraints, the package must also supply a PDB that selects it.
+Kix derives topology spread constraints and a `PodDisruptionBudget` for
+multi-replica Deployments and StatefulSets (and for autoscaled ones at `node`
+and `zone`). At `node` and `zone`, each node or zone holds at most one replica
+of a workload, and Deployments roll out without surge pods.
+
+If a workload scales with load and may need more replicas than the cluster has
+nodes or zones, pass `replicasPerDomain = { count; reason; }` to its workload
+builder. If a Deployment must start new pods before stopping old ones, pass
+`surge = { reason; }` and configure `spec.strategy`. Write
+`topologySpreadConstraints` directly only when the package needs placement rules
+that Kix's availability model cannot express; when you do, you must also add a
+`PodDisruptionBudget` that selects the workload's pods.
 
 :::note[Reference]
 See [`kix.availability`](/docs/reference/composition-helpers/#availability),
 [`meta.availability`](/docs/reference/package-anatomy/#meta), and the
 [`replicasPerDomain` and `surge` builder arguments](/docs/reference/resources-and-out/#replicas-per-node-or-zone-and-rollout-surge)
-for the exact helper and ceiling contracts.
+for the full helper, ceiling, and placement options.
 :::

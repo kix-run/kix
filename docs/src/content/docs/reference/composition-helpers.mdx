@@ -376,24 +376,26 @@ Kix models cluster availability across four ordered levels: `"none"` < `"pod"` <
 | `kix.availability.rank` | `level -> int` | Maps `"none" -> 0`, `"pod" -> 1`, `"node" -> 2`, `"zone" -> 3`. |
 | `kix.availability.pick` | `level -> { none, pod, node, zone } -> value` | Selects `table.${level}`. All four keys (`none`, `pod`, `node`, and `zone`) are required; omitting any key throws an evaluation error. |
 | `kix.availability.atLeast` | `min -> level -> bool` | Returns `true` when `rank level >= rank min` (for example, `kix.availability.atLeast "node" availability`). Throws an evaluation error inside a package if `min` exceeds the package's `meta.availability.max`. |
-| `kix.availability.spreadConstraints` | `{ level, selector, topology, kind ? null, replicasPerDomain ? null } -> list` | Builds `topologySpreadConstraints` for pods an operator renders from a custom resource (such as a CloudNativePG `Cluster` or a VictoriaMetrics operand), the same constraints Kix derives for its own workloads. `topology` (`clusterConfig.cluster.topology`) is required. Returns one constraint per key in `topology.failureDomainKeys`, or `[ ]` on a single-node cluster. See [spreadConstraints](#spreadconstraints) for the constraints at each level. |
+| `kix.availability.spreadConstraints` | `{ level, selector, topology, kind ? null, replicasPerDomain ? null } -> list` | Builds `topologySpreadConstraints` for operator-managed pods (such as a CloudNativePG `Cluster` or a VictoriaMetrics operand), matching the constraints Kix derives for built-in workloads. `topology` (`clusterConfig.cluster.topology`) is required. Returns one constraint per key in `topology.failureDomainKeys`, or `[ ]` on a single-node cluster. See [spreadConstraints](#spreadconstraints) for the constraints at each level. |
 
 ### spreadConstraints
 
-`selector` is the operand pods' labels, used as `labelSelector.matchLabels`. Every constraint sets `nodeTaintsPolicy = "Honor"`. At `"node"` and `"zone"`, the constraint on one key is a hard limit, and every other constraint is best effort:
+`selector` sets `labelSelector.matchLabels` to the operand pods' labels, and every constraint sets `nodeTaintsPolicy = "Honor"`. At `"node"` and `"zone"`, one topology key receives a hard per-domain limit while any remaining key uses best-effort spread:
 
 | `level` | Hard limit | Best effort |
 | --- | --- | --- |
 | `"none"`, `"pod"` | None | Every key: `maxSkew = 1`, `whenUnsatisfiable = "ScheduleAnyway"` |
 | `"node"` | `topology.hostKey`: `maxSkew = 1` (or `replicasPerDomain.count`), `whenUnsatisfiable = "DoNotSchedule"`, `minDomains = 2147483647` | `topology.zoneKey`, on a cluster with two or more zones: `maxSkew = 1`, `whenUnsatisfiable = "ScheduleAnyway"` |
-| `"zone"` | `topology.zoneKey`: the same as `topology.hostKey` at `"node"` | `topology.hostKey`: `maxSkew = 1`, `whenUnsatisfiable = "ScheduleAnyway"` |
+| `"zone"` | `topology.zoneKey`: `maxSkew = 1` (or `replicasPerDomain.count`), `whenUnsatisfiable = "DoNotSchedule"`, `minDomains = 2147483647` | `topology.hostKey`: `maxSkew = 1`, `whenUnsatisfiable = "ScheduleAnyway"` |
 
-The `minDomains` value is the largest Kubernetes accepts, and is larger than any real number of nodes or zones. The scheduler then treats the emptiest node or zone as holding no pods of the set, so `maxSkew` limits how many pods of the set one node or zone may hold. The limit holds whatever the node count, cordons, taints, node selectors, or replica count. A replica that has no node or zone below the limit stays `Pending`.
+`2147483647` is the largest `minDomains` value Kubernetes accepts and exceeds any real node or zone count. Because the cluster always has fewer domains than `minDomains`, the Kubernetes scheduler treats the minimum pod count across domains as `0`, turning `maxSkew` into a hard cap on how many matching pods a single node or zone can run. That cap holds regardless of node count, cordons, taints, node selectors, or replica count; any replica without a node or zone below the cap stays `Pending`.
 
 | Argument | Default | Effect |
 | --- | --- | --- |
-| `kind` | `null` | `"Deployment"` adds `matchLabelKeys = [ "pod-template-hash" ]` to every constraint, so a rollout counts each revision's pods separately. Pass it when the operator runs the operand as a Deployment. A StatefulSet needs nothing. |
-| `replicasPerDomain` | `null` | `{ count; reason; }`, with `count` a whole number of 2 or more. Sets `maxSkew` on the limited key to `count`. It has no effect at `"none"` and `"pod"`. Kix refuses a malformed value (`[K5726]`) or a missing or non-string `reason` (`[K4173]`). If the operator creates its own PodDisruptionBudget, set its `maxUnavailable` to `count` as well, so a drain can evict every replica one node holds. |
+| `kind` | `null` | Passing `"Deployment"` adds `matchLabelKeys = [ "pod-template-hash" ]` to every constraint so rolling updates count each ReplicaSet revision separately. Pass `"Deployment"` when the operator manages the pods through a Deployment; leave it `null` for StatefulSets or direct Pods. |
+| `replicasPerDomain` | `null` | `{ count; reason; }`, where `count` is an integer `>= 2` and `reason` is a string. Sets `maxSkew` on the hard-limited key to `count` (ignored at `"none"` and `"pod"`). Fails evaluation on malformed values (`[K5726]`) or a missing or non-string `reason` (`[K4173]`). When the operator also manages a `PodDisruptionBudget`, set its `maxUnavailable` to `count` so a node drain can evict all replicas on one node. |
+
+For example:
 
 ```nix
 envoyDeployment.pod.topologySpreadConstraints = kix.availability.spreadConstraints {
