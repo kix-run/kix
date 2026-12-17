@@ -73,12 +73,12 @@ let
     "stable/cnpg-operator" = {
       refuses = [ "1.30" ];
       warns = [
-        "1.33"
-        "1.37"
+        "1.31"
+        "1.34"
       ];
       accepts = [
-        "1.34"
-        "1.36"
+        "1.35"
+        "1.37"
       ];
     };
     "experimental/cert-manager" = {
