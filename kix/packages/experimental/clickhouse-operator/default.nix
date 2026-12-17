@@ -71,7 +71,8 @@
 # running and the StatefulSets stay. An installation built with extraSpec, or one that uses
 # ClickHouseInstallationTemplates, can restart or have its StatefulSets
 # recreated once (upstream's docs/operator_configuration.md, "Upgrading
-# from 0.27"). Until the operator has reconciled each installation it
+# from 0.27"). The CRDs drop the pod-template field `distribution`,
+# which 0.27.4 accepted and never acted on, so delete it. Until the operator has reconciled each installation it
 # cannot log in to the servers, because their config allows the old
 # operator pod's address only. To go back, deploy the older package. The
 # CRDs return to the 0.27.4 schema, and 0.27.4 reconciles the
