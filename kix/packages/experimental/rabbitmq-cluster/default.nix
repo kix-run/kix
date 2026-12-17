@@ -46,8 +46,9 @@
 # messages, users, and policies stay. The operator enables no flag after an
 # upgrade, so the 4.4 flag `rabbitmq_4.4.0` stays disabled. Run
 # `rabbitmqctl enable_feature_flag all` in a pod before the next minor
-# upgrade. Going back to 4.3 does not work. Upstream supports no
-# downgrade, and says a node that holds classic queue files in the 4.4
+# upgrade. Going back to 4.3 does not work. Going back from 4.4.2 to 4.4.1
+# worked in a test on kind, with queues and users kept. Upstream supports
+# no downgrade, and says a node that holds classic queue files in the 4.4
 # format cannot go back to 4.3. Deployed over a cluster that 4.4.1 had
 # run, 4.3.6 pods stop at boot after five minutes with `{error,timeout}`
 # and restart in a loop. Deploying 4.4.1 again recovers the cluster with
