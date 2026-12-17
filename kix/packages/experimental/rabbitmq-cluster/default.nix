@@ -42,12 +42,13 @@
 # Upgrades: RabbitMQ supports a rolling upgrade from 4.3.x to 4.4.x when
 # every stable feature flag is enabled first. The operator enables all
 # flags when it creates a cluster, so a cluster created by this package
-# meets that. A deploy rolls the pods to 4.4.1 one at a time, and queues,
+# meets that. A deploy rolls the pods to 4.4.2 one at a time, and queues,
 # messages, users, and policies stay. The operator enables no flag after an
 # upgrade, so the 4.4 flag `rabbitmq_4.4.0` stays disabled. Run
 # `rabbitmqctl enable_feature_flag all` in a pod before the next minor
-# upgrade. Going back to 4.3 does not work. Upstream supports no
-# downgrade, and says a node that holds classic queue files in the 4.4
+# upgrade. Going back to 4.3 does not work. Going back from 4.4.2 to 4.4.1
+# worked in a test on kind, with queues and users kept. Upstream supports
+# no downgrade, and says a node that holds classic queue files in the 4.4
 # format cannot go back to 4.3. Deployed over a cluster that 4.4.1 had
 # run, 4.3.6 pods stop at boot after five minutes with `{error,timeout}`
 # and restart in a loop. Deploying 4.4.1 again recovers the cluster with
@@ -119,7 +120,7 @@
 # from the first boot. Evaluation warns about such a `storage.size`.
 # The rules derive from the cluster-operator 2.23.3 rules in
 # observability/prometheus/rules/rabbitmq, rewritten to select the instance.
-# Left out: the file descriptor alarm rule, whose metric RabbitMQ 4.4.1
+# Left out: the file descriptor alarm rule, whose metric RabbitMQ 4.4.2
 # does not report; queues without consumers, growing queues, unroutable
 # messages, and connection churn, which need per-queue metrics or depend on
 # the application; and nodes not ready, full volumes, and crash
@@ -171,7 +172,7 @@ let
 
   # meta.version and the default image tag: the RabbitMQ release the
   # cluster runs.
-  release = "4.4.1";
+  release = "4.4.2";
 
   # The RabbitmqCluster fields this package writes are those of the
   # operator's 2.23 release.
@@ -367,7 +368,7 @@ in
     image = kix.options.image {
       repository = "docker.io/library/rabbitmq";
       tag = "${release}-management";
-      digest = "sha256:61f90c401a5b5ed2486771973ea92ad66046471eacab9c9149f1a6e091c91677";
+      digest = "sha256:55a4d0c7057da93a9888eaba861745a673c863b6fd161e2bb01f0de4802c1df5";
       description = "RabbitMQ image (`spec.image`). The operator enables the management, Prometheus, and Kubernetes peer discovery plugins, which the official image ships.";
     };
 
