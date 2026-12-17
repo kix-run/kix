@@ -55,9 +55,9 @@
 #
 # Upgrades: Prometheus promises a stable data model, rules, and HTTP API
 # within major version 3, and reads the data files an older 3.x release
-# wrote. A deploy moves a server from 3.13.5 to 3.16.0 in place, and the
+# wrote. A deploy moves a server from 3.16.0 to 3.17.0 in place, and the
 # operator restarts each pod on the new image. Upstream promises nothing
-# about going back. On kind, 3.13.5 read the data that 3.16.0 had written,
+# about going back. On kind, 3.16.0 read the data that 3.17.0 had written,
 # with no error. To go back, deploy the previous package version. Data
 # written with a feature flag or a setting that changes the file format,
 # such as `storage.tsdb.chunk_encoding.floats: xor2`, may not be readable by
@@ -73,7 +73,7 @@
   availability,
 }:
 let
-  release = "v3.16.0";
+  release = "v3.17.0";
   name = scope.instanceName;
   ns = scope.namespaceName;
 
@@ -104,7 +104,7 @@ in
     image = kix.options.image {
       repository = "quay.io/prometheus/prometheus";
       tag = release;
-      digest = "sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd";
+      digest = "sha256:6f3b8b7ead4fb2d146b89503b5d244ee51dfa58316badee0fabbbca78c141438";
       pullPolicy = null;
     };
     resources = kix.options.resources {
