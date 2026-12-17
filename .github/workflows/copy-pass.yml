@@ -8,7 +8,10 @@ name: Copy pass
 # pull request changes, an unticked box fails the check and a ticked box
 # passes it. A description with no box passes, because changes such as a
 # version bump touch these files without changing the writing. Editing the
-# description runs the check again. Rules: CLAUDE.md § User-facing text.
+# description runs the check again. A pull request from a fork that changes
+# these files fails until the box is ticked, with or without a box, because
+# a maintainer runs the pass for an outside contributor. Rules: CLAUDE.md §
+# User-facing text.
 
 on:
   pull_request:
@@ -35,6 +38,7 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
           PR_BODY: ${{ github.event.pull_request.body }}
+          FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
         run: |
           files=$(scripts/copy-pass --list --base "origin/$BASE_REF")
           if [ -z "$files" ]; then
@@ -45,6 +49,11 @@ jobs:
           if grep -qiE -- '^\s*[-*] \[x\] ([a-z]+ )?copy pass' <<<"$PR_BODY"; then
             echo "The description says the copy pass ran."
             exit 0
+          fi
+          if [ "$FORK" = true ]; then
+            echo "This pull request comes from a fork. Its author does not need to run the copy pass."
+            echo "Before merging, a maintainer runs scripts/copy-pass on the branch, pushes the edits, and ticks '- [x] Copy pass'."
+            exit 1
           fi
           if grep -qiE -- '^\s*[-*] \[ \] ([a-z]+ )?copy pass' <<<"$PR_BODY"; then
             echo "The description asks for a copy pass, but the box is not ticked."

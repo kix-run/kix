@@ -1,0 +1,18 @@
+#!/bin/sh
+# Run a pre-commit check with a tool from this flake's locked nixpkgs, the
+# version CI uses.
+#
+# Usage: scripts/locked-tool <nixpkgs attribute> <command> [args...]
+#
+# Without Nix, run <command> from PATH. Its version can differ from the
+# locked one and judge a file differently from CI. When the command is not
+# on PATH either, skip the check, because CI runs it on the pull request.
+
+pkg=$1
+shift
+if command -v nix >/dev/null 2>&1; then
+  exec nix shell --inputs-from . "nixpkgs#$pkg" -c "$@"
+elif command -v "$1" >/dev/null 2>&1; then
+  exec "$@"
+fi
+echo "$1 is not installed and Nix is not either, so this check did not run. CI runs it on the pull request." >&2

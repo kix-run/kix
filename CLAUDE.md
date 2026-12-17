@@ -122,7 +122,8 @@ versioning rules.
 ## User-facing text: copy pass
 
 Before opening a pull request that adds or rewrites text a person reads, run
-`scripts/copy-pass` on the branch. The full rule, including when to tick
+`scripts/copy-pass` on the branch. A contributor from a fork may leave it to
+a maintainer. The full rule, including when to tick
 `- [x] Copy pass`, is in
 [`.claude/rules/user-facing-text.md`](.claude/rules/user-facing-text.md).
 
