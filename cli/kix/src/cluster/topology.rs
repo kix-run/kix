@@ -308,9 +308,11 @@ impl ReplicaOverflow {
                 (many, "hold")
             };
             format!(
-                "{} runs {} replicas, and at most {} may run {on} each {one} ({}). \
-                 The {} {domains} it can use {hold} {}, so {pending} will stay Pending. \
-                 Add {many}, lower the replica count, or allow more replicas {on} each {one}",
+                "{} requests {} replicas, but its DoNotSchedule spread allows at most {} {on} \
+                 each {one} ({}). The {} {domains} its pods can use {hold} at most {}, so \
+                 {pending} will stay Pending. Kix does not block the deploy. Add {many}, lower \
+                 the replica count, or relax the spread constraint (for example, raise maxSkew or \
+                 lower the availability level).",
                 self.workload,
                 self.replicas,
                 self.max_skew,
@@ -321,9 +323,11 @@ impl ReplicaOverflow {
         } else {
             let domains = if self.domains == 1 { one } else { many };
             format!(
-                "{} runs {} replicas with a hard spread on {}, and it can use only {} {domains}, \
-                 so replicas share a {one}. Once Kix allows at most {} {on} each {one}, \
-                 {pending} will stay Pending. Add {many} or lower the replica count",
+                "{} requests {} replicas with a DoNotSchedule spread on {}, but its pods can use \
+                 only {} {domains}. Kubernetes places more than {} {on} the same {one} today, and \
+                 {pending} will stay Pending when a future version of Kix enforces that limit. \
+                 Kix does not block the deploy. Add {many}, lower the replica count, or relax the \
+                 spread constraint (for example, lower the availability level or raise maxSkew).",
                 self.workload, self.replicas, self.key, self.domains, self.max_skew,
             )
         }
@@ -819,9 +823,11 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(
             found[0].describe(),
-            "Deployment/web@app runs 5 replicas, and at most 1 may run on each node \
-             (kubernetes.io/hostname). The 3 nodes it can use hold 3, so 2 will stay Pending. \
-             Add nodes, lower the replica count, or allow more replicas on each node"
+            "Deployment/web@app requests 5 replicas, but its DoNotSchedule spread allows at most \
+             1 on each node (kubernetes.io/hostname). The 3 nodes its pods can use hold at most \
+             3, so 2 will stay Pending. Kix does not block the deploy. Add nodes, lower the \
+             replica count, or relax the spread constraint (for example, raise maxSkew or lower \
+             the availability level)."
         );
     }
 
@@ -845,9 +851,12 @@ mod tests {
         assert!(!found[0].enforced);
         assert_eq!(
             found[0].describe(),
-            "StatefulSet/valkey@app runs 3 replicas with a hard spread on kubernetes.io/hostname, \
-             and it can use only 2 nodes, so replicas share a node. Once Kix allows at most 1 on \
-             each node, 1 will stay Pending. Add nodes or lower the replica count"
+            "StatefulSet/valkey@app requests 3 replicas with a DoNotSchedule spread on \
+             kubernetes.io/hostname, but its pods can use only 2 nodes. Kubernetes places more \
+             than 1 on the same node today, and 1 will stay Pending when a future version of Kix \
+             enforces that limit. Kix does not block the deploy. Add nodes, lower the replica \
+             count, or relax the spread constraint (for example, lower the availability level or \
+             raise maxSkew)."
         );
     }
 
@@ -983,7 +992,7 @@ mod tests {
         assert!(
             found[0]
                 .describe()
-                .contains("at most 1 may run in each zone (topology.kubernetes.io/zone). The 2 zones it can use hold 2, so 1 will stay Pending"),
+                .contains("allows at most 1 in each zone (topology.kubernetes.io/zone). The 2 zones its pods can use hold at most 2, so 1 will stay Pending"),
             "{}",
             found[0].describe()
         );
