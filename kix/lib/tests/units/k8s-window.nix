@@ -249,6 +249,14 @@ let
         "1.37"
       ];
     };
+    "experimental/prometheus-operator" = {
+      refuses = [ "1.28" ];
+      id = "K5992";
+      accepts = [
+        "1.29"
+        "1.37"
+      ];
+    };
     "experimental/reloader" = {
       refuses = [ "1.18" ];
       id = "K8986";
