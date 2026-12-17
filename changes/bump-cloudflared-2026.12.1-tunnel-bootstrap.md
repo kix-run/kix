@@ -2,4 +2,4 @@
 kind = "changed"
 packages = ["experimental/cloudflared"]
 +++
-`cloudflared` now allows egress on TCP port 443 to any address, as well as port 7844. From 2026.12.1, a connector fetches its edge settings from `api.cftunnel.com` (`api.fed.cftunnel.com` for FedRAMP) on TCP 443 before it connects, when Cloudflare has enrolled the tunnel's account in tunnel bootstrap, and it makes the same request after a region change. In a cluster that restricts egress, such a connector could not connect before this change.
+No configuration changes are needed. When `networkPolicy.enable = true`, the generated network policy for `cloudflared` now allows outbound TCP traffic on port 443 to external addresses, in addition to TCP and UDP on port 7844. Starting in cloudflared 2026.12.1, connectors for accounts that Cloudflare has enrolled in tunnel bootstrap fetch their edge settings from `api.cftunnel.com` (`api.fed.cftunnel.com` for FedRAMP) on TCP port 443 before connecting. Connectors also make this request after a region change. Previously, the generated network policy blocked port 443, so those requests failed and the connector could not connect.
