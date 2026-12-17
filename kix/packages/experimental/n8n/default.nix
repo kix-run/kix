@@ -130,9 +130,14 @@
 # restore the backup, and deploy the previous package. In our test, n8n
 # 2.49.9 also started on a database that 3.4.4 had migrated, ran its
 # workflows, and decrypted credentials that 3.4.4 had written, but upstream
-# does not support that path. n8n 3.4.5 adds no database migrations to
-# 3.4.4, so going back from 3.4.5 to 3.4.4 is deploying the previous
-# package, which our test did.
+# does not support that path. n8n 3.6.6 adds 22 database migrations to
+# 3.4.5. Some delete rows that 3.4.5 kept: type availability policies on
+# personal projects, the execution ledger backlog, and data of the opt-in
+# apps and execution limits modules. Upstream says nothing about going back
+# from 3.6.6. In our test, 3.4.5 started on a database that 3.6.6 had
+# migrated, ran its workflows, and decrypted credentials that 3.6.6 had
+# written, so going back was deploying the previous package. To keep the
+# deleted rows, back up the database before the upgrade.
 
 {
   scope,
