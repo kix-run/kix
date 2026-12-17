@@ -94,10 +94,15 @@
 # resourceVersion. 0.167.0 reads the package's configuration as 0.166.0
 # does, so an upgrade needs no step unless `settings` uses something 0.167.0
 # refuses. It refuses a receiver `tls` block that sets `ca_file` or `ca_pem`
-# without `client_ca_file`, the `include`/`exclude` keys of the `filter`
-# processor, and `add_metric_suffixes` on the `prometheus` exporter. It also
-# logs a warning at startup that the `batch` processor is deprecated. Going
-# back works the same way: deploy the older package. As in any rollout of an events instance, an Event that changes
+# without `client_ca_file`, the legacy `include`/`exclude` match options of
+# the `filter` processor (`spans`, `metrics.*`, `logs.*`),
+# `add_metric_suffixes` on the `prometheus` exporter, and the feature gates
+# `connector.routing.defaultErrorModeIgnore` and
+# `exporter.prometheusexporter.DisableAddMetricSuffixes`. It enforces `auth`
+# set on `extensions.health_check`, so the probes, which send no
+# credentials, fail. It also logs a warning at startup that the `batch`
+# processor is deprecated. Going back works the same way: deploy the older
+# package. As in any rollout of an events instance, an Event that changes
 # while the old and new pod both run may be written twice.
 
 {
