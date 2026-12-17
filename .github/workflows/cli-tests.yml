@@ -15,9 +15,12 @@ name: CLI tests
 # for the eval cache and the build sandbox has none. So this runs them from
 # the flake's devShell instead, which carries the Rust toolchain.
 #
-# Every job runs on GitHub's hosted runners. The jobs that need Nix install
-# it with .github/actions/setup-nix, which also restores the Nix store from
-# the GitHub Actions cache.
+# Linux jobs run on GitHub's hosted runners, and install Nix with
+# .github/actions/setup-nix, which also restores the Nix store from the
+# GitHub Actions cache. GitHub's hosted macOS runners are not free, so macOS
+# jobs run on the Mac Studio's self-hosted runners. Each job there gets a
+# fresh macOS VM. kix-macos-nix has Nix in its image, and kix-macos-nonix
+# has none.
 
 on:
   pull_request:
@@ -310,9 +313,8 @@ jobs:
             runner: ubuntu-latest
           - system: aarch64-linux
             runner: ubuntu-24.04-arm
-          # macos-latest is arm64.
           - system: aarch64-darwin
-            runner: macos-latest
+            runner: kix-macos-nix
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     # macOS tar would otherwise store extended attributes as ._ files, which
@@ -328,7 +330,15 @@ jobs:
         with:
           fetch-depth: 0
 
+      # The Mac Studio's image ships Nix and a damaged ~/.cache/nix (its
+      # fetcher cache database is malformed). Nix rebuilds the cache when it
+      # is missing.
+      - name: Clear the Mac image's Nix cache
+        if: runner.os == 'macOS'
+        run: rm -rf ~/.cache/nix
+
       - uses: ./.github/actions/setup-nix
+        if: runner.os != 'macOS'
         with:
           name: runtime
           hash: ${{ hashFiles('flake.lock', 'cli/runtime/**') }}
@@ -561,8 +571,8 @@ jobs:
   # cluster without Helm and of one with Helm, which fetches nixpkgs and
   # renders a chart. On Linux a plain Ubuntu container holds no /nix. On
   # macOS sandbox-exec denies every access to /nix
-  # (cli/runtime/without-nix.sh). GitHub's hosted images have no Nix, and
-  # this job installs none.
+  # (cli/runtime/without-nix.sh). GitHub's hosted Linux images and
+  # kix-macos-nonix have no Nix, and this job installs none.
   without-nix:
     needs: [version, release]
     if: needs.version.outputs.build == 'true'
@@ -574,7 +584,7 @@ jobs:
           - system: aarch64-linux
             runner: ubuntu-24.04-arm
           - system: aarch64-darwin
-            runner: macos-latest
+            runner: kix-macos-nonix
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
@@ -625,7 +635,7 @@ jobs:
           - system: aarch64-linux
             runner: ubuntu-24.04-arm
           - system: aarch64-darwin
-            runner: macos-latest
+            runner: kix-macos-nix
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
@@ -638,10 +648,19 @@ jobs:
         with:
           fetch-depth: 0
 
+      # The Mac Studio's image ships Nix and a damaged ~/.cache/nix (its
+      # fetcher cache database is malformed). Nix rebuilds the cache when it
+      # is missing.
+      - name: Clear the Mac image's Nix cache
+        if: runner.os == 'macOS'
+        run: rm -rf ~/.cache/nix
+
       # No cache: the job runs only for a release or a manual run.
       - uses: ./.github/actions/setup-nix
+        if: runner.os != 'macOS'
 
-      # The installer makes the runner user a trusted user of the daemon.
+      # The installer, and the Mac image, make the runner user a trusted
+      # user of the daemon.
       # A later `trusted-users` line replaces the earlier one, so the check
       # runs as an untrusted user, like most users on a machine with Nix.
       - name: Make the runner user untrusted
