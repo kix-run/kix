@@ -1473,7 +1473,7 @@ let
           netpolOn
         ]);
         cnps = ofKind "CiliumNetworkPolicy" ms;
-        callerIngress = byName "app-deployment-app-to-db-ingress" cnps;
+        callerIngress = byName "appns-app-deployment-app-to-db-ingress" cnps;
       in
       (
         hasName "app-deployment-app-egress" cnps
@@ -1483,6 +1483,37 @@ let
         && callerIngress.metadata.namespace == "dbns"
       )
       || throw "unexpected CNP set: ${builtins.toJSON (namesOf cnps)}";
+
+    # Two instances named `app` in two namespaces call `dbns/db`. Each
+    # caller-ingress policy in `dbns` starts with its caller's namespace, so
+    # the names differ and the cluster evaluates. A caller in `dbns` itself
+    # keeps the unprefixed name.
+    t03-netpol-caller-ingress-same-instance-two-namespaces =
+      let
+        ms = manifests (mkCluster [
+          baseInstances
+          netpolOn
+          {
+            instances.otherns.app.package = mkAppPackage { };
+            instances.dbns.app.package = mkAppPackage { };
+          }
+        ]);
+        callerIngress = builtins.sort builtins.lessThan (
+          map (m: m.metadata.name) (
+            builtins.filter (
+              m:
+              (m.metadata.namespace or null) == "dbns"
+              && (m.metadata.labels.${kixKeys.policyType} or null) == "caller-ingress"
+            ) (ofKind "CiliumNetworkPolicy" ms)
+          )
+        );
+      in
+      callerIngress == [
+        "app-deployment-app-to-db-ingress"
+        "appns-app-deployment-app-to-db-ingress"
+        "otherns-app-deployment-app-to-db-ingress"
+      ]
+      || throw "caller ingress in dbns: ${builtins.toJSON callerIngress}";
 
     # netpol enabled without an enforcer must fail the cluster eval
     # (checks channel), not silently emit nothing.
@@ -2304,7 +2335,7 @@ let
         annot = dependsOn appDeployment;
       in
       (
-        !(hasName "app-deployment-app-to-db-ingress" cnps)
+        !(hasName "appns-app-deployment-app-to-db-ingress" cnps)
         && hasName "app-deployment-app-egress" cnps
         && lib.hasInfix dnsHash annot
       )
@@ -2324,7 +2355,7 @@ let
           indirect
         ]);
         cnps = ofKind "CiliumNetworkPolicy" ms;
-        callerIngress = byName "app-deployment-app-to-db-ingress" cnps;
+        callerIngress = byName "appns-app-deployment-app-to-db-ingress" cnps;
       in
       (callerIngress != null && callerIngress.metadata.namespace == "dbns")
       || throw "endpoint fact did not conduct through ConfigMap; CNPs: ${builtins.toJSON (namesOf cnps)}";
@@ -2349,7 +2380,7 @@ let
         dbSvcHash = k8s.extractStoreHash cluster.instances.dbns.db.raw.service.outPath;
       in
       (
-        !(hasName "app-deployment-app-to-db-ingress" cnps)
+        !(hasName "appns-app-deployment-app-to-db-ingress" cnps)
         && lib.hasInfix dbSvcHash (dependsOn appDeployment)
       )
       || throw "refOnly should strip the edge but keep the identity dep; CNPs: ${builtins.toJSON (namesOf cnps)}";
@@ -2373,14 +2404,14 @@ let
         ]);
         cnps = ofKind "CiliumNetworkPolicy" ms;
         operandEgress = byName "app-testcluster-mycluster-egress" cnps;
-        callerIngress = byName "app-testcluster-mycluster-to-db-ingress" cnps;
+        callerIngress = byName "appns-app-testcluster-mycluster-to-db-ingress" cnps;
       in
       (
         operandEgress != null
         && operandEgress.spec.endpointSelector.matchLabels."test.io/cluster" == "mycluster"
         && callerIngress != null
         && callerIngress.metadata.namespace == "dbns"
-        && !(hasName "app-deployment-consumer-to-db-ingress" cnps)
+        && !(hasName "appns-app-deployment-consumer-to-db-ingress" cnps)
       )
       || throw "operand CNPs wrong; CNPs: ${builtins.toJSON (namesOf cnps)}";
 
@@ -2399,7 +2430,7 @@ let
         ]);
         cnps = ofKind "CiliumNetworkPolicy" ms;
       in
-      hasName "app-deployment-consumer-to-db-ingress" cnps
+      hasName "appns-app-deployment-consumer-to-db-ingress" cnps
       || throw "undeclared CR should conduct the fact to the workload; CNPs: ${builtins.toJSON (namesOf cnps)}";
 
     # cluster.factBehavior (keyed "group/Kind") covers builder-less CRs and
@@ -2420,7 +2451,7 @@ let
       in
       (
         hasName "app-testcluster-mycluster-egress" cnps
-        && !(hasName "app-deployment-consumer-to-db-ingress" cnps)
+        && !(hasName "appns-app-deployment-consumer-to-db-ingress" cnps)
       )
       || throw "cluster override should terminate the raw CR; CNPs: ${builtins.toJSON (namesOf cnps)}";
 

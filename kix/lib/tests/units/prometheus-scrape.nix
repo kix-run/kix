@@ -1105,7 +1105,9 @@ in
       ) cnps;
       egress = lib.findFirst (p: p.metadata.name == "writer-prometheus-writer-egress") null crOperand;
       ingress = lib.findFirst (
-        p: p.metadata.namespace == "sink" && lib.hasPrefix "writer-prometheus-writer-to-" p.metadata.name
+        p:
+        p.metadata.namespace == "sink"
+        && lib.hasPrefix "monitoring-writer-prometheus-writer-to-" p.metadata.name
       ) null cnps;
       serviceRule = lib.findFirst (r: r.stubRule == "service-egress") null egress.spec.egress;
     in

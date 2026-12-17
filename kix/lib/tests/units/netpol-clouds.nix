@@ -775,8 +775,8 @@ in
       callerIngress "kube-system" == [ ]
       &&
         callerIngress "dbns" == [
-          "app-deployment-app-to-db-ingress"
-          "legacy-caller-deployment-app-to-legacy-ingress"
+          "appns-app-deployment-app-to-db-ingress"
+          "legacy-calls-legacy-caller-deployment-app-to-legacy-ingress"
         ]
       && builtins.any (
         r: (r.stubRule or null) == "service-egress" && r.namespace == "kube-system"
