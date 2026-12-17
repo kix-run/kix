@@ -653,7 +653,7 @@ in
                   );
                 in
                 map (short: "${level}/${folder}: ${short}") (
-                  builtins.filter (short: !(lib.hasInfix "rule = \"${short}\";" source)) (
+                  builtins.filter (short: !(sourceLines.contains "rule = \"${short}\";" source)) (
                     builtins.attrNames (meta.warnings or { })
                   )
                 )
