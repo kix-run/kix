@@ -306,17 +306,17 @@ def main():
     with ThreadPoolExecutor(12) as pool:
         results = list(pool.map(check, sources.items()))
 
-    images = release_images(
-        {
-            package: {"from": r["pinned"], "to": [v for v, _ in r["newer"]]}
-            for r in results
-            if r.get("newer")
-            for package in r["entry"]["packages"] + r["entry"].get("also", [])
-        }
-    )
-
     def choose(r):
         packages = r["entry"]["packages"] + r["entry"].get("also", [])
+        # Ask once per entry. A folder can sit in two entries, such as
+        # clickhouse-cluster, which follows both ClickHouse and its operator,
+        # and each entry asks about it at its own versions.
+        images = release_images(
+            {
+                p: {"from": r["pinned"], "to": [v for v, _ in r["newer"]]}
+                for p in packages
+            }
+        )
         by_version = {
             v: [i for p in packages for i in images.get(p, {}).get(v, [])]
             for v, _ in r["newer"]
