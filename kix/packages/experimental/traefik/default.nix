@@ -70,7 +70,7 @@
 # routes that the previous one left behind. Traefik 3.8 needs Gateway API
 # v1.7.0, so a platform import of an older bundle is refused [K3665]. Going
 # back is a deploy of the previous package version. Both directions between
-# 3.7.19 and 3.8.0 were tested on kind with two HTTPRoutes serving traffic:
+# 3.8.0 and 3.8.2 were tested on kind with two HTTPRoutes serving traffic:
 # the Gateway stayed Programmed, and both routes returned 200 after each
 # deploy.
 #
