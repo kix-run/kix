@@ -38,8 +38,13 @@ let
 
   # Return the namespace whose pods a platform intent selects, or null for a
   # clusterwide intent without `targetNamespace`, which selects pods in
-  # every namespace.
-  intentNamespaceOf = intent: intent.namespace or intent.targetNamespace or null;
+  # every namespace. A clusterwide intent ignores `namespace`.
+  intentNamespaceOf =
+    intent:
+    if (intent.scope or "namespaced") == "clusterwide" then
+      intent.targetNamespace or null
+    else
+      intent.namespace or null;
 
   # Return the namespaces where Kix isolates every pod with
   # `<namespace>-default-deny`: those that hold an active instance Kix
@@ -197,6 +202,17 @@ in
               deny and every derived policy cover. The netpol plugin's policy
               builders take it, and `kix.operandPolicy` reads it through
               `scope.networkPolicyEnforced`.
+            '';
+          };
+          coversEveryNamespace = lib.mkOption {
+            type = lib.types.bool;
+            readOnly = true;
+            internal = true;
+            default = config.enable && config.namespaces == null;
+            description = ''
+              Whether Kix generates network policy in every namespace. The
+              `cilium` package reads it to choose its default
+              `policyEnforcementMode`.
             '';
           };
           platformNamespaces = lib.mkOption {

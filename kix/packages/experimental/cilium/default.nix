@@ -122,14 +122,10 @@ let
     else
       "none";
 
-  # Return whether Kix writes allow rules for the pods of every namespace:
-  # network policy is on and `networkPolicy.namespaces` does not limit it.
+  # Return whether Kix writes allow rules for the pods of every namespace.
+  # The netpol module owns that decision and publishes it.
   policesEveryPodOf =
-    clusterConfig:
-    let
-      networkPolicy = clusterConfig.networkPolicy or { };
-    in
-    (networkPolicy.enable or false) && (networkPolicy.namespaces or null) == null;
+    clusterConfig: (clusterConfig.networkPolicy or { }).coversEveryNamespace or false;
 
   # Under "always" every endpoint without an allow rule loses its traffic,
   # so the default follows whether Kix writes allow rules for every pod.
@@ -233,6 +229,11 @@ in
         Kix writes DNS egress for the workloads it renders and for nothing
         else, so without this those pods cannot resolve a name, and the
         failure reads as a DNS outage rather than as a policy decision.
+
+        When `networkPolicy.namespaces` is set, the mode defaults to
+        "default" and Kix omits this policy. A pod in a listed namespace
+        that no Kix policy selects, such as a debug pod, then cannot
+        resolve names under that namespace's default deny.
 
         Set it false to write that policy yourself.
       '';

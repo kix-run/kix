@@ -171,6 +171,14 @@ in
       && evalFails (withIntents {
         everywhere.scope = "clusterwide";
       })
+      # A clusterwide intent ignores `namespace`, so it still selects pods
+      # in every namespace.
+      && evalFails (withIntents {
+        everywhere = {
+          scope = "clusterwide";
+          namespace = "appns";
+        };
+      })
       && !(evalFails (withIntents {
         elsewhere = {
           scope = "clusterwide";
