@@ -1,3 +1,0 @@
-# 2026-12-17 · `.github/bump/sources.toml` · A cnpg-operator minor bump cannot pass, because it may not edit cnpg-cluster.
-
-`kix/packages/stable/cnpg-cluster/default.nix` sets `supportedRelease = "1.30"` and its `deps.cnpgOperator` assertion refuses an operator of any other minor release. Every cluster that uses both packages, such as `test-cnpg` and homelab, stops building when cnpg-operator moves to 1.31.0. The `[cnpg-operator]` entry in `.github/bump/sources.toml` has no `also = ["cnpg-cluster"]`, so `.github/bump/check-paths.sh` refuses the bump agent's edit to cnpg-cluster. The bump to 1.31.0 on branch `bump/cnpg-operator-1.31.0` stopped at `needs-decision` for this reason.

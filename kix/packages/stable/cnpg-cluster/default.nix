@@ -38,9 +38,10 @@
 # Import: with `import` set, the Cluster names the source in
 # `externalClusters` and copies `import.databases` from it when it is
 # created. A Cluster that exists already copies nothing, so a later change
-# to `import` changes nothing in its data. The operator makes the copy in a
-# Job before the primary starts. The instance and Job pods get egress to
-# the source's pods on its port, and the source's pods admit them. Once the
+# to `import` changes nothing in its data. The operator makes the copy in
+# an init container of the first instance pod, before PostgreSQL starts.
+# The instance pods get egress to the source's pods on its port, and the
+# source's pods admit them. Once the
 # Cluster exists, set `import` back to null and remove the import
 # dependencies. CloudNativePG accepts the change and keeps the data. The
 # deploy then keeps the two import policies as orphans, so close the path
@@ -116,7 +117,7 @@ let
   name = scope.instanceName;
   ns = scope.namespaceName;
 
-  supportedRelease = "1.30";
+  supportedRelease = "1.31";
 
   postgresPort = 5432;
   statusPort = 8000;
@@ -420,14 +421,11 @@ in
         );
 
         # At `node`, no two instances share a node. The spread alone does not
-        # hold that for a new instance: CloudNativePG first runs a join job,
-        # whose pod lacks the `cnpg.io/podRole=instance` label the spread
-        # counts, so the job can land beside an instance. On node-local
-        # storage the claim binds where the job ran, and the instance can
-        # then never schedule. CloudNativePG gives its job pods the Cluster's
-        # affinity, so required anti-affinity on the instance labels keeps
-        # the job off those nodes too. Below `node`, instances may share a
-        # node; at `zone`, several may share a zone.
+        # hold that when the cluster has fewer nodes than instances, because
+        # a skew of 1 still lets two instances share a node. Required
+        # anti-affinity on the instance labels leaves the extra instance
+        # Pending instead. Below `node`, instances may share a node. At
+        # `zone`, several may share a zone.
         separateNodes = config.instances > 1 && availability == "node";
 
         quantity = q: if builtins.isString q then q else toString q;

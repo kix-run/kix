@@ -104,8 +104,8 @@ let
   name = scope.instanceName;
   ns = scope.namespaceName;
 
-  # The Pooler fields this package writes are those of CloudNativePG 1.30.
-  supportedRelease = "1.30";
+  # The Pooler fields this package writes are those of CloudNativePG 1.31.
+  supportedRelease = "1.31";
 
   postgresPort = 5432;
   # PgBouncer's exporter in the pooler pods (url.PgBouncerMetricsPort in
@@ -170,7 +170,7 @@ in
       repository = "ghcr.io/cloudnative-pg/pgbouncer";
       tag = release;
       digest = "sha256:6c91fd7383b8b098bc0c3b71dba4e98bd568c0d301b9fc66027fbc23259c6a7d";
-      description = "PgBouncer image, the operator's default for CloudNativePG 1.30.2 (DefaultPgbouncerImage in pkg/versions/versions.go upstream).";
+      description = "PgBouncer image, the operator's default for CloudNativePG 1.31.0 (DefaultPgbouncerImage in pkg/versions/versions.go upstream).";
     };
 
     resources = kix.options.resources {

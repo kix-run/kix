@@ -39,6 +39,8 @@
 
 [cnpg-operator]
 packages = ["cnpg-operator"]
+# cnpg-cluster and cnpg-pooler refuse an operator minor release they do not list.
+also = ["cnpg-cluster", "experimental.cnpg-pooler"]
 repo = "https://github.com/cloudnative-pg/cloudnative-pg"
 
 [cnpg-cluster-postgres]

@@ -1,5 +1,5 @@
 +++
 kind = "security"
-packages = ["cnpg-operator"]
+packages = ["cnpg-operator", "experimental/cnpg-pooler"]
 +++
 `cnpg-operator` moves to CloudNativePG 1.31.0, which fixes advisory GHSA-725c-v6f3-3fwv. Before the fix, a Cluster that imported a `monolith` with a non-empty `roles` list wrote the password verifiers of every role of the source to the import's logs. If you ran such an import and kept its logs, change the passwords of the source roles and of the imported roles, and delete those logs. The release also stops newlines in a Pooler's `authQuery`, `auth_user`, and parameter names from adding settings to `pgbouncer.ini`. The operator's ClusterRole gains `patch` on `pods/resize`, which the new `spec.resourcesUpdateStrategy: inPlace` uses. `meta.k8s.supported` moves to Kubernetes 1.35 to 1.37, so Kix now warns on 1.34. After you deploy the upgrade, the operator rolls every PostgreSQL cluster once, because the instance pods no longer mount the ServiceAccount token automatically and the liveness probe has a shorter grace period. Each primary restarts in place unless its Cluster sets `primaryUpdateMethod: switchover`.
