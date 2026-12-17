@@ -59,6 +59,27 @@ Enable network policy in the cluster definition:
 `directions = "both"` denies ingress and egress unless another generated rule
 allows it.
 
+### Start with some namespaces
+
+On a cluster that already runs workloads, you can turn policy on for some
+namespaces first:
+
+```nix
+networkPolicy = {
+  enable = true;
+  namespaces = [ "apps" ];
+};
+```
+
+Kix writes policies only for the pods in `apps`. Other namespaces build as
+they do with network policy off. Pods in `apps` still get the rules for
+traffic to and from those namespaces, such as their egress to a database
+elsewhere and the ingress from an ingress controller. With Cilium, the list
+also keeps Cilium's enforcement mode at `"default"`, so Cilium filters only
+the pods a policy selects. Deploy, check that the workloads in `apps` still
+work, then add the next namespace. When every namespace is listed, remove
+`namespaces` to cover namespaces you add later.
+
 ## Wire the dependency
 
 Add the destination and caller instances. For a cross-namespace connection,

@@ -25,14 +25,17 @@ let
   inherit (import ./interface.nix { inherit lib; }) checkEntities checkIntentEntities;
 
   # Return whether Kix may write an ingress policy over the target of
-  # `edge`: Kix deploys the target pods, or a default deny in their
-  # namespace already isolates them, so an allow rule only restores the
-  # caller's path. An edge to an import elsewhere, such as a platform's
-  # pods in kube-system on a cloud flavour, gets none, because the policy
-  # would isolate pods Kix does not deploy.
+  # `edge`. The target's namespace must be in scope (`inScope`). Then Kix
+  # deploys the target pods, or a default deny in their namespace already
+  # isolates them, so an allow rule only restores the caller's path. An
+  # edge to an import elsewhere, such as a platform's pods in kube-system on
+  # a cloud flavour, gets none, because the policy would isolate pods Kix
+  # does not deploy.
   writesIngressOver =
-    defaultDenyNamespaces: edge:
-    (edge.targetDeployed or true) || builtins.elem edge.targetNamespace defaultDenyNamespaces;
+    { inScope, defaultDenyNamespaces }:
+    edge:
+    inScope edge.targetNamespace
+    && ((edge.targetDeployed or true) || builtins.elem edge.targetNamespace defaultDenyNamespaces);
 
   # Return the start of a policy's name for an instance. A policy written
   # in another namespace than the instance's starts with the instance's
@@ -59,6 +62,8 @@ in
       cloudIdentityEgress ? [ ],
       # The namespaces with `<namespace>-default-deny` (module.nix).
       defaultDenyNamespaces ? [ ],
+      # Whether Kix writes policy for the pods in a namespace (module.nix).
+      inScope ? _: true,
       networkPolicyEnforcer ? null,
     }:
     let
@@ -181,11 +186,11 @@ in
                       extraDeps = lib.optional (edge.service != null) edge.service;
                     };
                   }
-                ) (builtins.filter (writesIngressOver defaultDenyNamespaces) edges);
+                ) (builtins.filter (writesIngressOver { inherit inScope defaultDenyNamespaces; }) edges);
 
           in
           builtins.filter (c: c != null) (
-            [
+            lib.optionals (inScope namespaceName) [
               egressPolicy
               ingressPolicy
             ]
@@ -206,6 +211,7 @@ in
       enforced,
       packageMeta,
       defaultDenyNamespaces ? [ ],
+      inScope ? _: true,
       networkPolicyEnforcer ? null,
     }:
     let
@@ -407,7 +413,7 @@ in
           }) r._build.kind.absorbedFacts;
 
           egressPolicy =
-            if !enforced.egress then
+            if !enforced.egress || !(inScope operandNamespace) then
               [ ]
             else
               [
@@ -474,21 +480,27 @@ in
                     extraDeps = [ ];
                   };
                 }
-              ) (builtins.filter (writesIngressOver defaultDenyNamespaces) crEdges);
+              ) (builtins.filter (writesIngressOver { inherit inScope defaultDenyNamespaces; }) crEdges);
         in
         egressPolicy ++ callerIngressPolicies
       ) terminatingCrs;
 
-      warnings = map (w: {
-        rule = "library.hostNetworkUnfiltered";
-        object = { inherit (w) kind name; };
-        message = "${w.kind}/${w.name} uses hostNetwork, so network policy does not filter its traffic.";
-        fix = "Restrict access to its ports on the node's host network.";
-      }) hostNetworkWorkloads;
+      warnings = lib.optionals (inScope namespaceName) (
+        map (w: {
+          rule = "library.hostNetworkUnfiltered";
+          object = { inherit (w) kind name; };
+          message = "${w.kind}/${w.name} uses hostNetwork, so network policy does not filter its traffic.";
+          fix = "Restrict access to its ports on the node's host network.";
+        }) hostNetworkWorkloads
+      );
 
     in
     {
-      policies = apiServerSupplementPolicies ++ externalIngressSupplementPolicies ++ operandPolicies;
+      policies =
+        lib.optionals (inScope namespaceName) (
+          apiServerSupplementPolicies ++ externalIngressSupplementPolicies
+        )
+        ++ operandPolicies;
       inherit warnings;
     };
 

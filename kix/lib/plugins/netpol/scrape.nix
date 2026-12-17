@@ -112,6 +112,10 @@ in
       # another namespace gets scrape ingress only when another policy
       # already isolates all its pods, as when default deny is off.
       defaultDenyNamespaces ? realNsNames,
+      # Whether Kix writes policy for the pods in a namespace. A scraper
+      # outside it gets no egress policy and a target outside it no ingress
+      # policy, and the warnings and errors about them are left out too.
+      inScope ? _: true,
       extraPolicies ? [ ],
     }:
     let
@@ -572,13 +576,16 @@ in
       ) scraperKinds;
       hasPodSelector = s: (s.r._build.kind.factBehavior.podSelector or null) != null;
       scrapers = builtins.filter hasPodSelector scraperResources;
+      unnamedScrapers = builtins.filter (
+        s: !hasPodSelector s && inScope (plain (nsOfRaw s.r.rawManifest))
+      ) scraperResources;
       unnamedScraperBreakages = map (
         s:
         let
           inherit (s.sk) group kind;
         in
         "${kind} ${plain (nsOfRaw s.r.rawManifest)}/${plain s.r.rawManifest.metadata.name}: the ${kind} CRD declares no factBehavior.podSelector, so Kix cannot name the server pods and derives no scrape policy for them. Under default deny the server reaches no target. Set cluster.factBehavior.\"${group}/${kind}\" to { endpoint = \"terminate\"; podSelector = <the server pods' labels>; }."
-      ) (builtins.filter (s: !hasPodSelector s) scraperResources);
+      ) unnamedScrapers;
       # Return true when a policy isolates its selected pods for ingress. This
       # includes enforcer policies with `ingress` or `ingressDeny` rules and
       # Kubernetes NetworkPolicies whose `policyTypes` include `Ingress` (the
@@ -664,6 +671,7 @@ in
           promNs = plain (nsOfRaw prom);
           promName = plain prom.metadata.name;
           who = "${sk.kind} ${promNs}/${promName}";
+          scraperInScope = inScope promNs;
           # Return a warning about this scraper as a record whose `object` and
           # `instance` name the scraper and the instance that built it.
           aboutScraper = rule: message: {
@@ -773,7 +781,7 @@ in
           # Host-network pods are outside Cilium's endpoint policy, so they
           # get no ingress rule.
           ingressCandidates = builtins.filter (
-            t: !t.hostNetwork && nsResources ? ${plain t.namespace}
+            t: !t.hostNetwork && nsResources ? ${plain t.namespace} && inScope (plain t.namespace)
           ) targets;
           deniedIn = t: defaultDeny && builtins.elem (plain t.namespace) defaultDenyNamespaces;
           ingressTargets = builtins.filter (t: deniedIn t || isolationOf t == "all") ingressCandidates;
@@ -816,7 +824,9 @@ in
             };
         in
         {
-          egressPolicies = lib.optional (enforced.egress && egressRules != [ ]) egressPolicy;
+          egressPolicies = lib.optional (
+            scraperInScope && enforced.egress && egressRules != [ ]
+          ) egressPolicy;
           ingressPolicies = lib.optionals enforced.ingress (map ingressPolicy ingressTargets);
           warnings = lib.optionals enforced.ingress (
             map (
@@ -834,10 +844,12 @@ in
               }."
             ) partlyIsolatedTargets
           );
-          inherit unreadWarnings;
+          unreadWarnings = lib.optionals scraperInScope unreadWarnings;
           breakages =
-            builtins.concatMap (o: o.breakages) selected
-            ++ lib.optionals enforced.egress (
+            builtins.concatMap (o: o.breakages) (
+              builtins.filter (o: scraperInScope || inScope o.namespace) selected
+            )
+            ++ lib.optionals (scraperInScope && enforced.egress) (
               map namedPortBreakage (builtins.filter (t: namedPorts t != [ ]) targets)
             );
         };

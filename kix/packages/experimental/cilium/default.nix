@@ -42,7 +42,8 @@
 #                               it the instance installs the chart.
 #
 # Policy enforcement follows networkPolicy.enable: "always" when Kix writes
-# allow rules, "default" otherwise. Under "always" the instance also writes
+# allow rules for every namespace, "default" otherwise, including when
+# networkPolicy.namespaces limits them to some namespaces. Under "always" the instance also writes
 # two CiliumClusterwideNetworkPolicies: cluster DNS for every pod, and
 # Cilium's health probes between nodes.
 #
@@ -121,16 +122,25 @@ let
     else
       "none";
 
+  # Return whether Kix writes allow rules for the pods of every namespace:
+  # network policy is on and `networkPolicy.namespaces` does not limit it.
+  policesEveryPodOf =
+    clusterConfig:
+    let
+      networkPolicy = clusterConfig.networkPolicy or { };
+    in
+    (networkPolicy.enable or false) && (networkPolicy.namespaces or null) == null;
+
   # Under "always" every endpoint without an allow rule loses its traffic,
-  # so the default follows whether Kix writes allow rules.
+  # so the default follows whether Kix writes allow rules for every pod.
   enforcementOf =
-    config: netpolEnabled:
-    config.values.policyEnforcementMode or (if netpolEnabled then "always" else "default");
+    config: policesEveryPod:
+    config.values.policyEnforcementMode or (if policesEveryPod then "always" else "default");
 in
 {
   meta = {
     name = "cilium";
-    warnings.enforcementWithoutPolicies.description = "Cilium enforces network policy on every pod while `networkPolicy.enable` is false";
+    warnings.enforcementWithoutPolicies.description = "Cilium enforces network policy on every pod while Kix writes policies for some namespaces or none";
     # The chart version, which only the chart delivery deploys. In the other
     # deliveries the environment picks the Cilium version and
     # meta.compatibleWith still compares against this one.
@@ -214,7 +224,8 @@ in
         CiliumClusterwideNetworkPolicy `cilium-cluster-dns-egress`. Emitted
         only when the instance configures Cilium (chart or helmChartConfig
         delivery) and the effective `policyEnforcementMode` is "always",
-        which it is by default when networkPolicy.enable is true.
+        which it is by default when networkPolicy.enable is true and
+        networkPolicy.namespaces is null.
 
         In that mode every pod in the cluster is in default deny, including
         the ones Kix never writes a policy for: a `kubectl run` debug pod,
@@ -239,20 +250,31 @@ in
     }:
     let
       netpolEnabled = (clusterConfig.networkPolicy or { }).enable or false;
+      policesEveryPod = policesEveryPodOf clusterConfig;
     in
     lib.optional
       (
         deliveryOf (deps.platform-cilium or null) != "none"
-        && enforcementOf config netpolEnabled == "always"
-        && !netpolEnabled
+        && enforcementOf config policesEveryPod == "always"
+        && !policesEveryPod
         && !(config.values.policyAuditMode or false)
       )
-      {
-        rule = "enforcementWithoutPolicies";
-        option = "values.policyEnforcementMode";
-        message = "values.policyEnforcementMode is \"always\", while networkPolicy.enable is false. Kix configured Cilium to enforce network policies on every pod and generated no pod network policies. Unless another tool installs network policies, Cilium will block all pod traffic (except cluster DNS when clusterDnsEgress is true).";
-        fix = "Set networkPolicy.enable = true in the cluster definition so Kix generates pod policies, set values.policyAuditMode = true to log without blocking traffic, or remove values.policyEnforcementMode.";
-      };
+      (
+        if netpolEnabled then
+          {
+            rule = "enforcementWithoutPolicies";
+            option = "values.policyEnforcementMode";
+            message = "values.policyEnforcementMode is \"always\", while networkPolicy.namespaces limits generated network policies to some namespaces. Cilium will block all traffic of the pods in other namespaces (except cluster DNS when clusterDnsEgress is true), unless another tool installs network policies for them.";
+            fix = "Remove values.policyEnforcementMode so Cilium enforces policy only on the pods a policy selects, set values.policyAuditMode = true to log without blocking traffic, or remove networkPolicy.namespaces.";
+          }
+        else
+          {
+            rule = "enforcementWithoutPolicies";
+            option = "values.policyEnforcementMode";
+            message = "values.policyEnforcementMode is \"always\", while networkPolicy.enable is false. Kix configured Cilium to enforce network policies on every pod and generated no pod network policies. Unless another tool installs network policies, Cilium will block all pod traffic (except cluster DNS when clusterDnsEgress is true).";
+            fix = "Set networkPolicy.enable = true in the cluster definition so Kix generates pod policies, set values.policyAuditMode = true to log without blocking traffic, or remove values.policyEnforcementMode.";
+          }
+      );
 
   build =
     {
@@ -266,7 +288,7 @@ in
       binding = (clusterConfig.cluster.roles.cni or { }).binding or null;
       podCidr = clusterConfig.cluster.network.podCidr;
       forwardsFromPods = clusterConfig.cluster.network.loadBalancerForwardsFromPods;
-      netpolEnabled = (clusterConfig.networkPolicy or { }).enable or false;
+      policesEveryPod = policesEveryPodOf clusterConfig;
 
       environmentOut = if platform-cilium == null then { } else platform-cilium.out or { };
       # A missing key is an error below rather than the none delivery, so a
@@ -285,7 +307,7 @@ in
         "always"
         "never"
       ];
-      effectiveEnforcement = enforcementOf config netpolEnabled;
+      effectiveEnforcement = enforcementOf config policesEveryPod;
       effectiveAudit = config.values.policyAuditMode or false;
       # The chart's default IPAM mode.
       ipamMode = config.values.ipam.mode or "cluster-pool";

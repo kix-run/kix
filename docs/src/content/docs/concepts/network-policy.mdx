@@ -43,6 +43,10 @@ When Cilium runs in the cluster, Kix generates Cilium network policies using pod
 
 Standard Kubernetes NetworkPolicy has no built-in selectors for cluster nodes, the API server, or external addresses, so Kix represents those targets with IP CIDR blocks from your cluster network settings. When cloud subnet layouts make an IP CIDR rule allow broader in-cluster traffic than intended, Kix's scorecard warns when setting a cluster CIDR option can narrow the rule and records unavoidable platform limits as informational notes.
 
+## Adopting network policy one namespace at a time
+
+Turning on generated network policy on a cluster that already runs workloads changes the network rules of every workload in one deploy. To adopt it gradually, list the namespaces Kix should police in `networkPolicy.namespaces`. Kix leaves every other namespace exactly as it builds with network policy off, and pods in the listed namespaces get all their rules, including the paths to and from namespaces outside the list. Network policies add up as allowed paths, so a pod that another tool's policy already selects only gains the paths Kix opens. Add namespaces as you check each one, then remove the list.
+
 ## Declarative intents and operand policies
 
 A dependency graph sees connections between resources inside your Kix build. Two kinds of traffic sit outside that graph: calls to or from external addresses (such as public HTTPS APIs or admission webhooks called by the API server), and pods created at runtime by an operator from a custom resource.
