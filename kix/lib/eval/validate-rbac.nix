@@ -105,8 +105,7 @@ in
 
       found = lib.concatLists (lib.imap0 (k: m: if isRole m then problemsOf k m else [ ]) manifests);
 
-      sourceText =
-        s: if s ? file then "the upstream role file ${s.file}" else "a Helm chart the package renders";
+      sourceText = s: if s ? file then "upstream role file ${s.file}" else "a Helm chart";
     in
     {
       failures = map (f: {
@@ -118,8 +117,8 @@ in
         rule = "library.upstreamRbacResourceUnknown";
         instance = f.owner;
         inherit (f) object;
-        message = "In ${f.who}, ${f.problem.problem} The rule comes from ${sourceText f.source}, so Kix rendered it unchanged. Kubernetes accepts unknown names in RBAC rules, so this entry grants no permissions.";
-        fix = "If the workload needs this permission, report the name to the upstream project. Kix does not change roles it takes from upstream.";
+        message = "In ${f.who}, ${f.problem.problem} This rule comes from ${sourceText f.source}, so Kix left it unchanged. Kubernetes accepts unknown names in RBAC rules, so this entry grants no permissions.";
+        fix = "If the workload needs this permission, report the invalid name to the upstream project. Kix does not modify upstream roles.";
       }) (builtins.filter (f: f.source != null) found);
     };
 }

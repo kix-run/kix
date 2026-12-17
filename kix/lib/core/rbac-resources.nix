@@ -55,7 +55,7 @@ let
                 groupText (builtins.head otherGroups)
               else
                 "API groups ${list otherGroups}"
-            }. Use that API group, for example with scope.rbac.group \"${builtins.head otherGroups}\" [ \"${base}\" ]."
+            }. Move it to a rule in that API group (set apiGroups, or use scope.rbac.group \"${builtins.head otherGroups}\" [ \"${base}\" ])."
           else
             "Fix the spelling of '${resource}', move it to its own API group with scope.rbac.group, or remove the rule. RBAC rules use lowercase plural resource names (such as 'deployments'), as listed by `kubectl api-resources`.";
       }
@@ -70,7 +70,7 @@ let
     else
       {
         id = "K5209";
-        problem = "'${resource}' is not a subresource in ${groupText apiGroup}: '${base}' has no '${sub}' subresource.";
+        problem = "'${resource}' is invalid because '${base}' has no '${sub}' subresource in ${groupText apiGroup}.";
         fix =
           "Fix the subresource name '${sub}', or remove the rule. "
           + (

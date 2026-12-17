@@ -115,22 +115,22 @@ rec {
       fileName = baseNameOf (toString file);
       sources = dir + "/sources.txt";
       shown = "${baseNameOf (toString (dirOf dir))}/${baseNameOf (toString dir)}/${fileName}";
-      fix = "Pass a role file that scripts/vendor-crds.py writes, such as ./rbac/clusterrole-manager-role.json. To vendor another role, add it to rbac/sources.txt as Kind/name and run uv run scripts/vendor-crds.py <package>. Write rules of your own with scope.rbac.group and the intents.";
+      fix = "Pass a role file written by scripts/vendor-crds.py, such as ./rbac/clusterrole-manager-role.json. To vendor an upstream role, list it in rbac/sources.txt as <url> Kind/name and run uv run scripts/vendor-crds.py <package>. To define custom RBAC rules, use scope.rbac helpers such as scope.rbac.group and scope.rbac.watch instead.";
       role = builtins.fromJSON (builtins.readFile file);
     in
     if !(builtins.isPath file) then
       fail {
-        message = "scope.rbac.vendored takes a path to a role file, such as ./rbac/clusterrole-manager-role.json, and got ${builtins.typeOf file}.";
+        message = "scope.rbac.vendored expects a file path (such as ./rbac/clusterrole-manager-role.json, without quotes), but got ${builtins.typeOf file}. Kix stopped the build.";
         inherit fix;
       }
     else if baseNameOf (toString dir) != "rbac" || !(builtins.pathExists sources) then
       fail {
-        message = "scope.rbac.vendored: ${shown} is not in an rbac/ directory with a sources.txt. Kix accepts only roles vendored from upstream there, because it warns instead of stopping the build when their rules name a resource that does not exist.";
+        message = "scope.rbac.vendored refused ${shown} because it is not in an rbac/ directory next to a sources.txt file. Kix stopped the build. Only upstream roles fetched into rbac/ may use scope.rbac.vendored, because Kix warns instead of failing the build when their rules name unknown resources.";
         inherit fix;
       }
     else if !(builtins.elem fileName (vendoredFileNames (builtins.readFile sources))) then
       fail {
-        message = "scope.rbac.vendored: rbac/sources.txt does not name the role in ${shown}, so it is not a role vendored from upstream.";
+        message = "scope.rbac.vendored refused ${shown} because rbac/sources.txt does not list this role. Kix stopped the build. Only upstream roles listed in rbac/sources.txt may use scope.rbac.vendored.";
         inherit fix;
       }
     else

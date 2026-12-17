@@ -172,7 +172,7 @@ in
     );
 
   rbac-misspelt-subresource-is-refused = expectText [
-    "In ClusterRole r, 'pods/logs' is not a subresource in the core API group: 'pods' has no 'logs' subresource."
+    "In ClusterRole r, 'pods/logs' is invalid because 'pods' has no 'logs' subresource in the core API group."
     "'log'"
   ] (roleFailures (core.pods |> sub "logs" |> rbac.watch));
 
@@ -295,17 +295,19 @@ in
 
   rbac-vendored-refuses-other-files =
     expectText
-      [ "is not in an rbac/ directory with a sources.txt" ]
+      [ "is not in an rbac/ directory next to a sources.txt file" ]
       [
         (refusal ./rbac-vendored/clusterrole-upstream.json)
       ]
     &&
       expectText
-        [ "rbac/sources.txt does not name the role in rbac-vendored/rbac/clusterrole-unlisted.json" ]
+        [
+          "refused rbac-vendored/rbac/clusterrole-unlisted.json because rbac/sources.txt does not list this role"
+        ]
         [
           (refusal ./rbac-vendored/rbac/clusterrole-unlisted.json)
         ]
-    && expectText [ "takes a path to a role file" ] [ (refusal "rbac/clusterrole-upstream.json") ];
+    && expectText [ "expects a file path" ] [ (refusal "rbac/clusterrole-upstream.json") ];
 
   # A chart's role renders unchanged, and the cluster warns.
   rbac-chart-role-warns =
@@ -323,7 +325,7 @@ in
       ]
     )
     && expectText [
-      "In ClusterRole chart-role (instance infra/roles), 'nodes/logs' is not a subresource in the core API group"
+      "In ClusterRole chart-role (instance infra/roles), 'nodes/logs' is invalid because 'nodes' has no 'logs' subresource in the core API group."
       "a Helm chart"
     ] (map (w: w.message) warnings)
     || throw "chart role: ${builtins.toJSON warnings}";
