@@ -176,8 +176,8 @@
 # Upgrades: KEDA keeps no data of its own. Its state is the custom
 # resources, the HorizontalPodAutoscalers it creates, and the `<instance>-certs`
 # Secret. A patch release of the same minor reads all of them, in both
-# directions. Going from 2.21.2 back to 2.21.1 was tested by deploying the
-# older package over the newer one: the operator kept the Secret, the
+# directions. Going back one patch release was tested by deploying the
+# older package over the newer one. The operator kept the Secret, the
 # ScaledObjects, and their HorizontalPodAutoscalers, and went on scaling.
 #
 # root = the operator Deployment.
