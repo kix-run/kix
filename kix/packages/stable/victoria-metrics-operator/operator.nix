@@ -91,12 +91,11 @@ let
     "networkpolicies"
   ];
   storage = group "storage.k8s.io" [ "storageclasses" ];
-  # Legacy + OpenShift groups: the operator writes them into vmagent's
-  # scrape ClusterRole verbatim, and K8s escalation prevention refuses the
-  # write unless the operator itself holds them ("attempting to grant RBAC
-  # permissions not currently held"). They are inert on non-OpenShift
-  # clusters but must be granted.
-  legacyExt = group "extensions" [ "ingresses" ];
+  # OpenShift groups: the operator writes them into the scrape ClusterRoles
+  # of vmagent and vmsingle (factory/vmagent/rbac.go, factory/vmsingle/rbac.go),
+  # and Kubernetes refuses that write unless the operator itself holds them
+  # ("attempting to grant RBAC permissions not currently held"). They grant
+  # nothing on a cluster without OpenShift, but the operator must hold them.
   openshiftRoute = group "route.openshift.io" [
     "routers/metrics"
     "registry/metrics"
@@ -146,6 +145,8 @@ let
             (core "serviceaccounts/finalizers" |> allow [ "update" ])
             (core.namespaces |> watch)
             (core.nodes |> watch)
+            # The operator writes get, list, and watch on nodes/metrics into
+            # the scrape ClusterRoles, so it must hold all three.
             (core "nodes/metrics" |> watch)
 
             # Operand workloads
@@ -189,8 +190,7 @@ let
             )
             (discovery.endpointslices |> watch)
 
-            # See legacyExt/openshift* note above: vmagent-role grants.
-            (legacyExt.ingresses |> watch)
+            # See the openshift* note above.
             (openshiftRoute."routers/metrics" |> allow [ "get" ])
             (openshiftRoute."registry/metrics" |> allow [ "get" ])
             (openshiftImage."routers/metrics" |> allow [ "get" ])

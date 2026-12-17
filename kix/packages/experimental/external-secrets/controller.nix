@@ -171,6 +171,8 @@ let
         ]
         |> watch
       )
+      # The ClusterExternalSecret reconciler, on by default, adds and removes
+      # its finalizer on each namespace it writes to with an update.
       (
         core.namespaces
         |> allow [
@@ -178,7 +180,6 @@ let
           "list"
           "watch"
           "update"
-          "patch"
         ]
       )
       (core.secrets |> full)
