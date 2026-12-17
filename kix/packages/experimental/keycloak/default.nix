@@ -170,7 +170,7 @@
 }:
 
 let
-  release = "26.8.2";
+  release = "26.8.3";
   name = scope.instanceName;
 
   # Covers the build step that `start` runs on every boot and the first
@@ -216,7 +216,7 @@ in
     image = kix.options.image {
       repository = "quay.io/keycloak/keycloak";
       tag = release;
-      digest = "sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0";
+      digest = "sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c86a4857785491522aec92c51bc222";
     };
     # Upstream's sizing guide starts at 1250 MB of memory per pod. The JVM
     # takes 70% of the memory limit as heap (JAVA_OPTS_KC_HEAP in kc.sh).
