@@ -269,14 +269,22 @@ jobs:
           # VM is thrown away after the job and holds no secrets.
           IS_SANDBOX: '1'
         run: |
-          # Each GitHub identity token lasts about five minutes. Claude Code
-          # rereads this file whenever it exchanges it for a new Claude API
-          # token, so keep a fresh one in it for the whole run.
+          # Each GitHub identity token lasts about five minutes, and the
+          # Claude API accepts each one only once, because it refuses a
+          # repeated `jti` as a replay. Claude Code rereads this file whenever
+          # it exchanges it for a new Claude API token, so keep a fresh one in
+          # it for the whole run, and fetch a new one before each Claude Code
+          # process starts.
           export ANTHROPIC_IDENTITY_TOKEN_FILE="$RUNNER_TEMP/gha-jwt"
+          # Write the file only when the request returned a token, so that a
+          # failed request leaves the previous token in place.
           fetch() {
-            curl -sSf -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.anthropic.com" \
-              | jq -r .value > "$ANTHROPIC_IDENTITY_TOKEN_FILE.new" \
+            local token
+            token=$(set -o pipefail
+              curl -sSf -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+                "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.anthropic.com" \
+                | jq -er .value) || return 1
+            printf '%s' "$token" > "$ANTHROPIC_IDENTITY_TOKEN_FILE.new" \
               && mv "$ANTHROPIC_IDENTITY_TOKEN_FILE.new" "$ANTHROPIC_IDENTITY_TOKEN_FILE"
           }
           fetch
@@ -300,6 +308,7 @@ jobs:
             && [ "$(tr -d '[:space:]' < "$RUNNER_TEMP/outcome" 2>/dev/null)" = upgraded ] \
             && ! grep -qiE '^Risk: *routine' "$RUNNER_TEMP/report.md"; then
             echo "The update is risky. Starting the second review."
+            fetch
             timeout --kill-after=60 "${REVIEW_MINUTES}m" \
               claude -p --model opus --dangerously-skip-permissions \
                 --output-format stream-json --verbose \
