@@ -1,3 +1,6 @@
+# Build the view of an instance that other instances read (`mkPackageView`):
+# its `out`, its parts by folder, its root, and its metadata.
+
 { lib, helpers }:
 
 let
@@ -12,6 +15,9 @@ in
       fail,
       parts,
       rootOut,
+      # The resource a dependent orders after: the package's main resource,
+      # which `build` names as `root`.
+      deployRoot,
       instanceName,
       packageInstance,
       packageMeta,
@@ -40,6 +46,7 @@ in
         _type = "k8s-instance";
         _packageInstance = packageInstance;
         root = packageInstance;
+        _deployRoot = deployRoot;
         out = rootOut;
         raw = parts;
         _meta = {

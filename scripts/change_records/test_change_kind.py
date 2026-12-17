@@ -299,7 +299,7 @@ class Main(unittest.TestCase):
             for side in (base, head, build):
                 (side / "changes").mkdir(parents=True)
             (head / "changes" / "gone.md").write_text(
-                '+++\nkind = "error"\nid = "K0042"\n+++\nThe option is gone.\n'
+                '+++\nkind = "error"\nid = "K0042"\nremove-in = "0.99"\n+++\nThe option is gone.\n'
             )
             renders = {
                 str(base): built(deployment()),

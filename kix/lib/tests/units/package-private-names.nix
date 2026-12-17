@@ -1,7 +1,7 @@
 # Tests that no package under kix/packages names an `_`-prefixed attribute
 # of the Kix library other than those packages may use. The library keeps
-# its own bookkeeping under such names, such as `_injectedResources` on a
-# workload, and a package that sets or reads one goes around the builders.
+# its own bookkeeping under such names, such as `_build` on a
+# resource, and a package that sets or reads one goes around the builders.
 
 { lib, ... }:
 

@@ -23,6 +23,7 @@ let
     inherit lib;
     k8s = k8sCaught;
     self = ../../../..;
+    kixlib = helpers.loadCaughtFull ../../vocab { inherit lib; };
   };
   scope = evalCaught.mkScope {
     instanceName = "app";
@@ -69,7 +70,7 @@ let
 
   # A cluster with network policy on, whose `appns/forger` instance returns
   # a Deployment with `selector` as its pod labels and a policy over
-  # `app = policyApp` that it puts in the workload's `_injectedResources`.
+  # `app = policyApp` that it puts in the workload's `_build.injectedResources`.
   forgedCluster =
     policyApp:
     mkCluster [
@@ -94,23 +95,28 @@ let
             in
             {
               web =
-                scope.mkDeployment {
-                  name = "web";
-                  spec = {
-                    selector.matchLabels.app = "web";
-                    template = {
-                      metadata.labels.app = "web";
-                      spec.containers = [
-                        {
-                          name = "web";
-                          image = "example.test/web:1";
-                        }
-                      ];
+                let
+                  deployment = scope.mkDeployment {
+                    name = "web";
+                    spec = {
+                      selector.matchLabels.app = "web";
+                      template = {
+                        metadata.labels.app = "web";
+                        spec.containers = [
+                          {
+                            name = "web";
+                            image = "example.test/web:1";
+                          }
+                        ];
+                      };
                     };
                   };
-                }
+                in
+                deployment
                 // {
-                  _injectedResources = [ policy ];
+                  _build = deployment._build // {
+                    injectedResources = [ policy ];
+                  };
                 };
               root = self.web;
             };
@@ -163,11 +169,11 @@ in
     (policies != [ ] && unmarked == [ ])
     || throw "policies without ${key} = netpol: ${builtins.toJSON (map (p: p.metadata.name) unmarked)}";
 
-  # A package that adds its own policy to a workload's `_injectedResources`
+  # A package that adds its own policy to a workload's `_build.injectedResources`
   # gets no exemption from check 12: the policy carries no annotation, so a
   # selector that matches no pods stops the build, and one that matches
   # the workload passes.
   derived-by-injected-policy-is-still-checked =
     (evalFails (forgedCluster "nope") && !(evalFails (forgedCluster "web")))
-    || throw "a policy in _injectedResources: unmatched failed ${builtins.toJSON (evalFails (forgedCluster "nope"))}, matched failed ${builtins.toJSON (evalFails (forgedCluster "web"))}";
+    || throw "a policy in _build.injectedResources: unmatched failed ${builtins.toJSON (evalFails (forgedCluster "nope"))}, matched failed ${builtins.toJSON (evalFails (forgedCluster "web"))}";
 }

@@ -22,6 +22,24 @@
 let
   mayastorPackage = import ../../../packages/experimental/mayastor;
 
+  rw = path: {
+    inherit path;
+    write = true;
+  };
+
+  # The I/O engine, CSI node plugin, and HA node agent run on each node.
+  approve = {
+    privileged = true;
+    hostNetwork = true;
+    hostPath = [
+      (rw "/dev")
+      (rw "/sys")
+      (rw "/run/udev")
+      (rw "/var/lib/kubelet")
+      (rw "/var/local/mayastor")
+    ];
+  };
+
   # A cluster with the instance mayastor/mayastor. `deps` and `aliases` are
   # functions of `ref`; the default wires etcd's class to an import of
   # local-path in the same namespace.
@@ -43,7 +61,7 @@ let
             local-class = storageClassImport "local";
             mayastor = {
               package = mayastorPackage;
-              inherit config;
+              inherit config approve;
               deps = deps ref;
             }
             // lib.optionalAttrs (aliases != null) { inherit aliases; };

@@ -17,9 +17,29 @@
 
 { kix, packages }:
 
+let
+  approvals = import ./approvals.nix;
+in
+
 kix.buildCluster {
   name = "operators";
   modules = [
+    (approvals.kubevirt {
+      namespace = "kubevirt";
+      name = "kubevirt";
+    })
+    (approvals.mayastor {
+      namespace = "mayastor";
+      name = "mayastor";
+    })
+    (approvals.smartctl-exporter {
+      namespace = "monitoring";
+      name = "smartctl-exporter";
+    })
+    (approvals.zfs-localpv {
+      namespace = "storage";
+      name = "zfs-localpv";
+    })
     kix.flavors.kind
 
     {

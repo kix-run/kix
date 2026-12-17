@@ -15,6 +15,8 @@ kix.healthCheck:
   VECTOR_METRICS_URL  the metrics Service's Prometheus endpoint,
                       "http://<service>:<port>/metrics"
   VECTOR_SINK         component id of the backend sink ("loki", "clickhouse")
+  VECTOR_QUIET_AGENTS optional, more agent sets to check, separated by
+                      spaces, each "<sink>@<metrics URL>"
   RETRY_FOR           seconds to keep re-checking before giving up
 
 Each round resolves the Service, takes the first MAX_AGENTS addresses in
@@ -26,6 +28,11 @@ A later round passes when, over the agents sampled in both rounds:
 Errors from before the probe started therefore do not fail it. On a quiet
 cluster where no agent ships anything between two rounds, raise
 healthCheck.retryFor.
+
+Each agent set in VECTOR_QUIET_AGENTS is checked in the same rounds with
+rules 1 and 3 only. Their sources may ship nothing for days, such as login
+events, so a rise in sent events is not required of them. The probe passes
+when every agent set passes in the same round.
 
 One round must finish inside kix.healthCheck's round budget (90 s): one DNS
 lookup, one batch of requests at a 5 s timeout, then the 10 s pause.
@@ -55,6 +62,20 @@ PAUSE = 10
 
 SENT = "vector_component_sent_events_total"
 ERRORS = "vector_component_errors_total"
+
+
+@dataclass
+class Target:
+    """One agent set: its metrics Service URL, its sink, and whether the
+    sink must have sent events."""
+
+    url: str
+    sink: str
+    needs_traffic: bool
+
+    @property
+    def service(self) -> str:
+        return urlsplit(self.url).hostname or self.url
 
 
 @dataclass
@@ -117,7 +138,10 @@ def collect(urls: list[str], sink: str) -> dict[str, Sample]:
 
 
 def judge(
-    sink: str, previous: dict[str, Sample], current: dict[str, Sample]
+    sink: str,
+    previous: dict[str, Sample],
+    current: dict[str, Sample],
+    needs_traffic: bool = True,
 ) -> tuple[bool, list[str]]:
     """Apply the pass rule to two consecutive rounds."""
     lines = []
@@ -142,15 +166,40 @@ def judge(
     }
     for url, count in erred.items():
         lines.append(f"FAIL  {sink} sink: errors rose by {count:.0f} on agent {url}")
-    if rose:
+    if needs_traffic and rose:
         lines.append(f"ok    {sink} sink: sent rose on {len(rose)} agent(s)")
-    else:
+    elif needs_traffic:
         lines.append(
             f"FAIL  {sink} sink: sent did not rise on any of {len(both)} agent(s)"
         )
     if not erred:
         lines.append(f"ok    {sink} sink: errors flat on {len(both)} agent(s)")
-    return bool(rose) and not erred and not unreachable, lines
+    traffic_ok = bool(rose) or not needs_traffic
+    return traffic_ok and not erred and not unreachable, lines
+
+
+def targets_from_env() -> list[Target]:
+    """The pod agents' set first, then every quiet agent set."""
+    targets = [
+        Target(os.environ["VECTOR_METRICS_URL"], os.environ["VECTOR_SINK"], True)
+    ]
+    for entry in os.environ.get("VECTOR_QUIET_AGENTS", "").split():
+        sink, _, url = entry.partition("@")
+        targets.append(Target(url, sink, False))
+    return targets
+
+
+def sample(target: Target) -> dict[str, Sample]:
+    """Resolve a target's Service and scrape its first MAX_AGENTS agents."""
+    try:
+        urls = agent_urls(target.url)
+    except OSError as error:
+        print(f"FAIL  resolving {target.url}: {error}")
+        urls = []
+    sampled = urls[:MAX_AGENTS]
+    if len(urls) > MAX_AGENTS:
+        print(f"{target.service}: sampling {MAX_AGENTS} of {len(urls)} agents")
+    return collect(sampled, target.sink) if sampled else {}
 
 
 def on_sigterm(_signum: int, _frame: object) -> None:
@@ -163,30 +212,27 @@ def on_sigterm(_signum: int, _frame: object) -> None:
 
 
 def main() -> int:
-    url = os.environ["VECTOR_METRICS_URL"]
-    sink = os.environ["VECTOR_SINK"]
+    targets = targets_from_env()
     retry_for = int(os.environ["RETRY_FOR"])
     signal.signal(signal.SIGTERM, on_sigterm)
     deadline = time.time() + retry_for
-    previous: dict[str, Sample] | None = None
+    previous: list[dict[str, Sample]] | None = None
     judged = False
     while True:
-        try:
-            urls = agent_urls(url)
-        except OSError as error:
-            print(f"FAIL  resolving {url}: {error}")
-            urls = []
-        sampled = urls[:MAX_AGENTS]
-        if len(urls) > MAX_AGENTS:
-            print(f"sampling {MAX_AGENTS} of {len(urls)} agents")
-        current = collect(sampled, sink) if sampled else {}
+        current = [sample(t) for t in targets]
         if previous is None:
-            reached = sum(s.error is None for s in current.values())
-            print(f"baseline: {reached} of {len(current)} agent(s) answered")
+            for target, samples in zip(targets, current):
+                reached = sum(s.error is None for s in samples.values())
+                print(
+                    f"{target.service}: baseline: {reached} of {len(samples)} agent(s) answered"
+                )
         else:
-            passed, lines = judge(sink, previous, current)
-            for line in lines:
-                print(line)
+            passed = True
+            for target, before, now in zip(targets, previous, current):
+                ok, lines = judge(target.sink, before, now, target.needs_traffic)
+                for line in lines:
+                    print(f"{target.service}: {line}")
+                passed = passed and ok
             if passed:
                 print("all checks passed")
                 return 0

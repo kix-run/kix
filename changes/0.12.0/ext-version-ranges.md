@@ -3,6 +3,8 @@ kind = "error"
 id = "K5355"
 library = ["kix.contracts.postgresDatabase"]
 packages = ["experimental/immich", "experimental/stackgres-database", "experimental/cnpg-database", "experimental/db-operator-database", "experimental/stackgres-cluster"]
+remove-in = "0.13"
+removed = true
 +++
 Remove `version` from entries in `extensions` on `cnpg-database`, `stackgres-database`, and `db-operator-database` instances, and from `deps.database.config.extensions` in custom packages. Extension requests no longer accept an exact `version`, and setting one stops the build with `[K5355]`. Write just the extension name to accept any version, or specify the accepted version range with `minVersion` (inclusive), `belowVersion` (exclusive), and optional `source` (custom packages can request and validate extensions in one call with `kix.contracts.postgresDatabase.helpers.requestExtensions`).
 

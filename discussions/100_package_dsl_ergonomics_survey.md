@@ -1,7 +1,7 @@
 # 100: Package DSL Ergonomics Survey
 
 **Status:** Brainstorm
-**Related:** `29_compiler-design.md`, `31_port_fanout_dsl.md`, `32_volume_mount_dsl.md`, `35_crd_derived_rbac_webhooks.md`, `65_passthrough_instances.md`, `92_declarative_network_policy_intents.md`, `96_netpol_autogeneration_blindspots.md`, `97_service_contract_primitives.md`
+**Related:** `29_compiler-design.md`, `31_port_fanout_dsl.md`, `32_volume_mount_dsl.md`, `interesting_thoughts/196_rbac_from_declared_facts.md`, `65_passthrough_instances.md`, `92_declarative_network_policy_intents.md`, `96_netpol_autogeneration_blindspots.md`, `97_service_contract_primitives.md`
 
 Cross-cutting inventory of pain points encountered writing `kix/packages/*`, each mapped to what `kix/lib/` offers today and a proposed hook. Raw findings came from an audit of ~12 representative packages (ingress-nginx, velero, stackgres-operator, cert-manager, coredns, immich, n8n, prometheus, valkey, harbor, openebs, python-app, cilium).
 
@@ -235,13 +235,9 @@ provider-swap driver appears.
 *(Added 2026-04-15 from ludo flake-check sweep.)*
 
 ### H1. `meta.isHelm` only auto-set by Tier 1 `kix.helmChart`
-**Source:** `kix/lib/helm.nix:683` (Tier 1 auto-stamps `meta.isHelm = true`); no equivalent in `importChart` / `resources.mkParts` (Tier 2 path). The network policy derivation (then `kix/lib/netpol.nix:576`, now `kix/lib/plugins/netpol/derive.nix`) emitted *"Helm-wrapped package: intra-package network policies may be incomplete"* gated on `packageMeta.isHelm`. That warning no longer exists.
+**Outcome (2026-12-16): settled the other way.** `meta.isHelm` was removed, together with the "Helm-wrapped package" network policy warning it gated, which no package could act on. The library neither sets nor reads it. The one sign that something comes from a chart is now `fromChart`, which `scope.mkHelmWorkload` passes to `sealWorkload` (`kix/lib/scope/builders.nix`). Edge analysis reads it to count every Service a chart workload names as a connection. Both the `kix.helmChart` and `importChart` paths build chart workloads through `mkHelmWorkload`, so the inconsistency this item described is gone. Do not build the proposal below.
 
-Effect on ludo: homeassistant (Tier 1, `ludo/services.nix:70`) is the only package that trips the warning. cilium, loki, valkey, ingress-nginx, promtail, prometheus, alertmanager-stack all use Tier 2 and silently skip it — even though the netpol coverage concern applies identically. Inconsistent surface area.
-
-**Class:** **Code-saver / bugfix** (warning either should fire on all helm-backed packages or none).
-
-**Proposed hook:** Auto-stamp `meta.isHelm = true` inside `resources.mkParts` (or in the return value of `importChart`) so both tiers inherit it. Optionally, add a package-level opt-out `meta.network.helmCoverageReviewed = true` for packages that have had their netpol audited manually, so the warning becomes actionable instead of permanent background noise.
+**Original finding:** `kix/lib/helm.nix:683` (Tier 1) auto-stamped `meta.isHelm = true`; `importChart` / `resources.mkParts` (Tier 2) did not. The network policy derivation emitted *"Helm-wrapped package: intra-package network policies may be incomplete"* gated on `packageMeta.isHelm`, so only Tier 1 packages saw it. The original proposal was to auto-stamp `meta.isHelm` in `resources.mkParts` too, with an opt-out `meta.network.helmCoverageReviewed`.
 
 ### H2. No way to acknowledge hostNetwork workloads
 **Source:** then `kix/lib/netpol.nix:423-425,570-574`, now `kix/lib/plugins/netpol/derive.nix`, which no longer emits this warning. Warning fired for every hostNetwork workload ("CiliumNetworkPolicy has no effect"). Ludo hits this on cilium's DaemonSets (DS/cilium, DS/cilium-envoy, Deployment/cilium-operator) and on node-exporter — all intentional.
@@ -276,7 +272,7 @@ Items that are **code-savers with a clear hook** (no RFC needed, just land them)
 - G2 volume-name collision assertion
 - A1 follow-up: helm selector context-rewrite pass in `importChart` (clears Tier 2 `selectorCoherence` warnings en masse)
 - A1 follow-up: `kix.service.fromControllerCR` for operator-reconciled CRs (alertmanager, prometheus)
-- H1 auto-stamp `meta.isHelm` in `resources.mkParts`
+- ~~H1 auto-stamp `meta.isHelm` in `resources.mkParts`~~ Settled the other way: `meta.isHelm` removed; `fromChart` on chart workloads is the one chart signal
 - H2 `meta.network.hostNetwork.acknowledged`
 
 **Adoption problems** (kix/lib already solves, packages don't use):

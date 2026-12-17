@@ -4,7 +4,7 @@
 
 ## `scope.mkSecret`: Kix-managed secret
 
-Creates a K8s Secret resource with enriched `out`. Accepts inline `stringData` or a SOPS `source`. Kix records the encrypted file's SHA-256 in `kix.run/sops-digest` and publishes it as `out.sops.digest`; there is no `hash` to write (setting one fails with `[K4732]`). A declared key needs a value in `stringData` or the SOPS `source`; the build refuses one with neither.
+Creates a Kubernetes `Secret` resource with an enriched `out`, populated from inline `stringData` or a SOPS `source`. When `source` is set, Kix records the encrypted file's SHA-256 digest in `kix.run/sops-digest` and exposes it as `out.sops.digest`. Every declared key must have a value in `stringData` or come from the SOPS `source`; otherwise the build fails.
 
 ```nix
 creds = scope.mkSecret {

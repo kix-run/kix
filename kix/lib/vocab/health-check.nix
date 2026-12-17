@@ -1,15 +1,11 @@
 # Build post-deploy health check Jobs and script ConfigMaps (`kix.healthCheck`).
-{
-  lib,
-  image,
-  mkEnvVars,
-  mount,
-  withMountsOn,
-}:
+{ lib }:
 
 let
   inherit (import ../core/resource.nix { inherit lib; }) resourcesIn;
-  imageRef = image.ref;
+  inherit (import ./container-env.nix { inherit lib; }) mkEnvVars;
+  inherit (import ./mounts.nix { inherit lib; }) mount withMountsOn;
+  imageRef = (import ./image.nix { inherit lib; }).ref;
 
   # Reserve 90s after the retry window so one final check round can finish
   # before `activeDeadlineSeconds` expires.

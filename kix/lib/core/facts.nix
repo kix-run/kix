@@ -113,22 +113,29 @@ rec {
     in
     builtins.seq _enum (builtins.seq _sel (builtins.seq _ns (builtins.seq _scrapes entry)));
 
-  # The API groups whose kinds Kix treats as built-in, besides the core group
-  # and Kix's own. `api-groups.json` is shared with the CLI, whose
-  # `is_known_api` in `cli/kix-core/src/manifest/types.rs` must agree (a Rust test
-  # compares them).
+  # `api-groups.json` holds two lists of API groups. `builtinGroups` are the
+  # groups a stock Kubernetes API server serves with nothing installed, the
+  # core group `""` among them. `knownCrdGroups` are groups that CRDs serve
+  # but whose kinds Kix knows itself: whether an object holds data and which
+  # fields are fixed come from `kind-facts.nix` and the object's shape, not
+  # from a package's declaration. The CLI reads the same file, and a Rust
+  # test in `cli/kix/src/cluster/migrate.rs` checks that its copies agree.
   apiGroups = builtins.fromJSON (builtins.readFile ./api-groups.json);
 
-  # Return true when `apiVersion` belongs to a custom API group: not the core
-  # group, not one listed in `api-groups.json`, and not Kix's own group.
+  # Return true when the API server serves `group` without a CRD or an
+  # APIService.
+  isBuiltinGroup = group: builtins.elem group apiGroups.builtinGroups;
+
+  # Return true when `apiVersion` belongs to a custom API group: not a
+  # built-in group, not a known CRD group, and not Kix's own group. A kind in
+  # a custom group takes its facts, such as `holdsData`, from its declaration.
   isForeignGroup =
     apiVersion:
     let
       group = if lib.hasInfix "/" apiVersion then builtins.head (lib.splitString "/" apiVersion) else "";
     in
-    group != ""
-    && !(builtins.elem group apiGroups.builtinGroups)
-    && !(builtins.any (suffix: lib.hasSuffix suffix group) apiGroups.builtinGroupSuffixes)
+    !(isBuiltinGroup group)
+    && !(builtins.elem group apiGroups.knownCrdGroups)
     && group != kixAnnotations.group;
 
   isFactPath = p: lib.hasPrefix factPrefix (markers.pathName p);

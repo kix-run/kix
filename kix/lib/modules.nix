@@ -1,9 +1,10 @@
 # NixOS module options consumed by buildCluster.
 
-{ lib, ... }:
+{ config, lib, ... }:
 let
   versions = import ./core/version.nix { inherit lib; };
   errors = import ./core/error.nix { inherit lib; };
+  avail = import ./core/availability.nix { inherit lib; };
   defaultLimits = import ./core/default-limits.nix;
 
   scorecardLevel = lib.types.enum [
@@ -15,6 +16,86 @@ let
 
   isMoved = package: (package._type or "") == "kix-moved";
   isRemoved = package: (package._type or "") == "kix-removed";
+
+  # The options of `instances.<ns>.<name>.approve`, and of its `createdPods`
+  # when `created` is true. Each option names a control from the Pod
+  # Security Standards (`eval/pod-security.nix`), plus `clusterAdmin`.
+  approveOptions =
+    created:
+    let
+      flag =
+        description:
+        lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          inherit description;
+        };
+      list =
+        type: description:
+        lib.mkOption {
+          type = lib.types.listOf type;
+          default = [ ];
+          inherit description;
+        };
+      # An absolute path with no `..` segment, so a prefix match cannot
+      # leave the folder.
+      hostFolder =
+        lib.types.addCheck lib.types.str (
+          p: lib.hasPrefix "/" p && !(builtins.elem ".." (lib.splitString "/" p))
+        )
+        // {
+          description = "absolute path without `..`";
+        };
+    in
+    {
+      privileged = flag "Approve privileged containers.";
+      hostNetwork = flag "Approve pods that share the node's network namespace.";
+      hostPID = flag "Approve pods that share the node's process namespace.";
+      hostIPC = flag "Approve pods that share the node's IPC namespace.";
+      hostProcess = flag "Approve Windows HostProcess containers.";
+      runAsRoot = flag "Approve containers that may run as root (UID 0).";
+      allowPrivilegeEscalation = flag "Approve containers that set `allowPrivilegeEscalation = true`.";
+      seccompProfile = flag "Approve the `Unconfined` seccomp profile.";
+      appArmorProfile = flag "Approve the `Unconfined` AppArmor profile.";
+      procMount = flag "Approve a `procMount` other than `Default`.";
+      capabilities = list lib.types.str "Approve these Linux capabilities in `securityContext.capabilities.add`.";
+      hostPorts = list lib.types.port "Approve these host ports.";
+      sysctls = list lib.types.str "Approve sysctls outside the Pod Security `baseline` safe list.";
+      seLinuxOptions = list lib.types.str "Approve SELinux options outside the `baseline` defaults: an SELinux type, `user:<user>`, or `role:<role>`.";
+      volumeTypes = list lib.types.str "Approve volume types outside the Pod Security `restricted` set (such as `\"nfs\"`).";
+      hostPath =
+        list
+          (lib.types.either hostFolder (
+            lib.types.submodule {
+              options = {
+                path = lib.mkOption {
+                  type = hostFolder;
+                  description = "Path on the node. Approves this path and every path under it.";
+                };
+                write = lib.mkOption {
+                  type = lib.types.bool;
+                  default = false;
+                  description = "Allow read-write mounts. When `false`, only read-only mounts pass.";
+                };
+              };
+            }
+          ))
+          "Approve `hostPath` volumes at or under these node paths. Use a path string for read-only mounts, or `{ path = \"...\"; write = true; }` to allow read-write mounts.";
+    }
+    // lib.optionalAttrs (!created) {
+      clusterAdmin = flag "Approve a ClusterRoleBinding to `cluster-admin`, or a ClusterRole that grants every verb on every resource in every API group.";
+      createdPods = lib.mkOption {
+        type = lib.types.submodule { options = approveOptions true; };
+        default = { };
+        description = ''
+          Approve settings for pods that this instance creates at runtime (such
+          as pods launched by an operator) and declares with
+          `scope.createdPods`. Because Kix cannot inspect runtime pod specs at
+          build time, it checks these approvals against the package's
+          `scope.createdPods` declaration rather than rendered manifests.
+        '';
+      };
+    };
 in
 {
   imports = [
@@ -44,6 +125,23 @@ in
         Public base domain for exposed services. When an instance has no
         explicit `ingress.host`, `kix.expose` derives
         `<instance>.<domain>`. When null, it creates no Ingress or HTTPRoute.
+      '';
+    };
+
+    cluster.podSecurity = lib.mkOption {
+      type = lib.types.enum [
+        "baseline"
+        "restricted"
+      ];
+      default = "baseline";
+      description = ''
+        Minimum Pod Security Standards level enforced across the cluster
+        (`"baseline"` or `"restricted"`). Any pod that uses settings beyond
+        this level fails evaluation unless its instance approves each setting
+        in `instances.<namespace>.<name>.approve`. Namespaces where Kix
+        deploys packages default to this level (widened as needed by active
+        instances' approvals), except `kube-system`, `kube-public`,
+        `kube-node-lease`, and `networkPolicy.platformNamespaces`.
       '';
     };
 
@@ -88,13 +186,16 @@ in
           lib.types.submodule {
             options = {
               package = lib.mkOption {
-                type = lib.types.raw;
+                type = lib.types.nullOr lib.types.raw;
+                default = null;
                 # `packages.stable.<name>` for an experimental package, and
                 # the name of a removed package, are markers that carry the
                 # error to show.
                 apply =
                   package:
-                  if isMoved package || isRemoved package then
+                  if package == null then
+                    null
+                  else if isMoved package || isRemoved package then
                     errors.fail package.error
                   else if builtins.isPath package then
                     errors.fail {
@@ -106,6 +207,8 @@ in
                 description = ''
                   The package function. types.raw avoids recursive merge
                   processing that would break lib.fix in package evaluation.
+                  Omit `package` only when writing an `approve`-only block
+                  for an instance that Kix adds automatically.
                   Two modules declaring the same (ns, instance) is caught
                   by the submodule merge at the instance level.
                 '';
@@ -143,6 +246,23 @@ in
                   dep for same instance must be resolved explicitly).
                 '';
               };
+              approve = lib.mkOption {
+                type = lib.types.submodule { options = approveOptions false; };
+                default = { };
+                example = lib.literalExpression ''
+                  { hostPath = [ "/var/log" ]; hostNetwork = true; }
+                '';
+                description = ''
+                  Privileged settings (and `clusterAdmin` RBAC) approved for
+                  this instance beyond `cluster.podSecurity`. Kix inspects each
+                  rendered pod spec and RBAC manifest directly. Evaluation
+                  fails if the instance uses a setting that
+                  `cluster.podSecurity` blocks without a matching entry here,
+                  or if an entry here is unused or already allowed by
+                  `cluster.podSecurity` (such as `runAsRoot` when
+                  `cluster.podSecurity` is `"baseline"`).
+                '';
+              };
               partsOverlays = lib.mkOption {
                 # Use `raw` so the module system does not wrap overlay functions
                 # and eagerly merge their return values while the `self` fixed
@@ -158,6 +278,16 @@ in
               version = lib.mkOption {
                 type = lib.types.nullOr lib.types.str;
                 default = null;
+              };
+              availability = lib.mkOption {
+                type = lib.types.nullOr (lib.types.enum avail.levels);
+                default = null;
+                description = ''
+                  Override cluster.availability.default for this instance. May
+                  exceed the cluster default up to what the substrate allows.
+                  "none" is the operator's escape hatch for a workload whose
+                  replicas are not about availability.
+                '';
               };
               labelStyle = lib.mkOption {
                 type = lib.types.enum [
@@ -194,19 +324,6 @@ in
                   list on a managed instance. When the import is active, a
                   ref to an optional instance that is not active also fails;
                   a ref does not activate one.
-                '';
-              };
-              platformIntents = lib.mkOption {
-                type = lib.types.attrsOf lib.types.anything;
-                default = { };
-                description = ''
-                  Platform connectivity intents for this import instance's
-                  pre-installed pods. Each intent declares enforcer-agnostic
-                  connectivity requirements (same schema as
-                  networkPolicy.platformIntents). When an enforcer is available,
-                  the intents are materialized into CNP resources and injected
-                  as extraDeps on the import's marker. This establishes the
-                  dependency chain: workload → import marker → CNPs → enforcer.
                 '';
               };
               optional = lib.mkOption {
@@ -305,12 +422,15 @@ in
               default = null;
               description = ''
                 Pod Security Standards level enforced on this namespace
-                (`pod-security.kubernetes.io/enforce`). A package whose pods
-                need more declares `meta.podSecurity`; the namespace gets the
-                most permissive level any of its instances needs, and a level
-                set here that is stricter than an instance needs is an eval
-                error. Unset with no instance declaring one, the namespace
-                carries no label.
+                (`pod-security.kubernetes.io/enforce`). When `null`, any
+                namespace where Kix deploys packages uses the most permissive
+                level required by its active instances' `approve` entries, or
+                `cluster.podSecurity` if none require a wider level. Setting a
+                level stricter than an active instance's approvals fails
+                evaluation.
+                kube-system, kube-public, kube-node-lease,
+                `networkPolicy.platformNamespaces`, and namespaces where Kix
+                deploys no package carry no label.
               '';
             };
           };
@@ -462,6 +582,67 @@ in
         roles (kix/lib/eval/roles.nix). Managed packages never declare
         binding modes. A managed instance is strong by nature; modes exist
         only for the environment's claim on a role.
+      '';
+    };
+
+    cluster.availability = {
+      default = lib.mkOption {
+        type = lib.types.enum avail.levels;
+        description = ''
+          The largest failure a workload must survive without downtime,
+          cluster-wide: "none" (downtime on any failure or update is
+          accepted), "pod" (a pod crash or rolling update), "node" (the loss
+          of one node), "zone" (the loss of one zone). Derived from
+          cluster.capabilities when unset: multiNode = false gives "none",
+          two or more availabilityZones give "zone", otherwise "node".
+          Packages map the level onto their replica counts and quorums; the
+          compiler derives topology spread and a PodDisruptionBudget for
+          every workload above one replica. A level the substrate cannot
+          honour is an error. Per-instance override:
+          instances.<ns>.<inst>.availability. The "Availability levels"
+          page of the Kix docs explains the levels.
+        '';
+      };
+      substrate = lib.mkOption {
+        type = lib.types.enum avail.levels;
+        readOnly = true;
+        description = ''
+          The largest level this cluster's capabilities can honour, and the
+          default for cluster.availability.default.
+        '';
+      };
+    };
+
+    cluster.topology.zoneKey = lib.mkOption {
+      type = lib.types.str;
+      default = "topology.kubernetes.io/zone";
+      description = ''
+        The node label whose value names the availability zone. Cloud
+        controllers set the well-known default; a cluster whose nodes are
+        using custom labels (racks, hypervisor hosts, no cloud controller)
+        names its own label here. A flavor may set it with mkDefault.
+      '';
+    };
+
+    cluster.topology.hostKey = lib.mkOption {
+      type = lib.types.str;
+      default = "kubernetes.io/hostname";
+      description = ''
+        The node label whose value names the node. The kubelet sets the
+        well-known default on every node, so this rarely changes.
+      '';
+    };
+
+    cluster.topology.failureDomainKeys = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      readOnly = true;
+      description = ''
+        The topology keys a pod should be spread across on this cluster,
+        outermost first. Computed from cluster.capabilities: zones declared
+        and more than one gives [ zoneKey, hostKey ]; otherwise [ hostKey ];
+        multiNode = false gives [ ]. Packages whose pods are rendered by an
+        operator read this (clusterConfig.cluster.topology.failureDomainKeys)
+        instead of naming a key.
       '';
     };
 
@@ -825,6 +1006,10 @@ in
               default, with every built-in level capped at `maxDefaultLevel`
               (`warning`), so `kix check` reports findings without failing the
               build until you raise `maxDefaultLevel` or set a rule to `error`.
+              When `false`, Kix does not run scorecard rules or write a
+              scorecard report. Warning settings in `levels`, `exceptions`,
+              `maxDefaultLevel`, and package `meta.warnings` still apply to
+              library and package warnings.
             '';
           };
           rules = lib.mkOption {
@@ -885,9 +1070,9 @@ in
                       type = lib.types.bool;
                       default = true;
                       description = ''
-                        Whether to honor package `accept` entries and
-                        `meta.unsafe` grants for this rule. Set `false` to
-                        report those findings anyway.
+                        Whether to honor package `accept` entries for this
+                        rule. Set to `false` to report findings even when a
+                        package accepts them.
                       '';
                     };
                   };
@@ -967,24 +1152,9 @@ in
               multiple entries match a finding, the one with the most specific
               target wins (`container`, `object`, `instance`, `namespace`, then
               `owner`); ties go to an exact `rule` name over a `*` pattern. A
-              matching exception overrides `levels`, package `accept` entries,
-              and `meta.unsafe` grants.
+              matching exception overrides `levels` and package `accept`
+              entries.
             '';
-          };
-          # The two options that `levels`, `exceptions`, and
-          # `maxDefaultLevel` replaced. They stay declared so that the build
-          # can refuse a value with a message that shows the new form.
-          ruleOverrides = lib.mkOption {
-            type = lib.types.nullOr (lib.types.attrsOf lib.types.anything);
-            default = null;
-            visible = false;
-            description = "Removed. Use `levels` and `exceptions`.";
-          };
-          maxSeverity = lib.mkOption {
-            type = lib.types.nullOr lib.types.anything;
-            default = null;
-            visible = false;
-            description = "Removed. Use `maxDefaultLevel`.";
           };
           reportEveryUnusedAcceptance = lib.mkOption {
             type = lib.types.bool;
@@ -1191,6 +1361,34 @@ in
       '';
     };
 
+    # The netpol plugin sets these. Core evaluation reads the network policy
+    # enforcer only through them, so it works without the plugin.
+    networkPolicyEnforcer = {
+      outFor = lib.mkOption {
+        type = lib.types.raw;
+        internal = true;
+        default = _: _: null;
+        description = ''
+          Function `clusterCtx -> { namespaceName ? null; instanceName ? null; } -> out`
+          that returns the `out` of the cluster's network policy enforcer
+          (for example, Cilium) with `netpol` bound to the cluster's DNS peers.
+          Returns `null` when network policy is disabled, when no instance
+          provides the enforcer, or for the enforcer's own instance. Exposed to
+          packages as `scope.networkPolicyEnforcer`.
+        '';
+      };
+      policyKindsFor = lib.mkOption {
+        type = lib.types.raw;
+        internal = true;
+        default = _: [ "NetworkPolicy" ];
+        description = ''
+          Function `clusterCtx -> [ kind ]` that returns the resource kinds
+          accepted by `security.hasNetworkPolicy` as a namespace's network
+          policy (`"NetworkPolicy"` plus the enforcer's `out.netpol.policyKinds`).
+        '';
+      };
+    };
+
     # Each hook is a function `ctx -> result` or `{ priority ? 1000; fn; }`,
     # executed by ascending priority and then by name. Hook return values are
     # shape-checked and unknown keys fail at the call site.
@@ -1199,18 +1397,33 @@ in
         type = lib.types.attrsOf lib.types.raw;
         default = { };
         description = ''
-          Named workload interceptors, run inside scope.mkDeployment/
-          mkStatefulSet/mkDaemonSet/mkJob/mkHelmWorkload BEFORE
-          builtins.toFile seals the workload.
-          fn :: ctx -> { requires ? [ ]; resources ? [ ]; warnings ? [ ]; }
-          `requires` is spliced into the workload pre-seal (earlier-wave
-          guarantee); `resources` ride the `_injectedResources` sideband
-          into the instance's part resources. Interceptors read the raw
-          workload input and outer-fixpoint data only. They must never
-          force the resource under construction. Resource emission goes
-          through ctx.emit (sealing capability only), not the authoring
-          scope. Every resource `ctx.emit` builds sets the
-          derived-by annotation (`kixKeys.derivedBy`) to the hook's name.
+          Hooks that run on each workload inside `scope.mkDeployment`,
+          `mkStatefulSet`, `mkDaemonSet`, `mkJob`, `mkCronJob`, and
+          `mkHelmWorkload` before Kix seals the workload manifest. Each entry
+          is a function
+          `ctx -> { requires ? [ ]; resources ? [ ]; warnings ? [ ]; podSpec ? { }; marks ? { }; }`
+          (or `{ priority ? 1000; fn; }`).
+
+          `requires` entries are added to the workload's `requires` before
+          sealing, so they deploy before the workload. `podSpec` fields are
+          merged into the pod spec (`spec.template.spec`, or
+          `spec.jobTemplate.spec.template.spec` on a CronJob); fields already
+          set on the workload
+          take precedence, and earlier interceptors override later ones.
+          `resources` are attached via `_build.injectedResources` and added to the
+          instance's resources without making the workload depend on them.
+          `warnings` are reported on the instance as `library.hookWarning`.
+          `marks` is stored on the sealed workload under the hook's name so
+          the matching `instanceProcessors.<name>` hook can read it via
+          `ctx.marksOf workload`. Other hooks cannot read another hook's
+          marks.
+
+          An interceptor receives only `ctx` (the unsealed workload input,
+          cluster metadata, and instance metadata) and must not evaluate the
+          workload under construction, which would cause infinite recursion.
+          Build companion resources with `ctx.emit` (`mkResource`,
+          `mkClusterResource`, and `inNamespace`), which sets the derived-by
+          annotation (`kixKeys.derivedBy`) to the hook's name.
         '';
       };
       instanceProcessors = lib.mkOption {
@@ -1220,6 +1433,8 @@ in
           Named per-instance processors, run after the instance's parts
           fixpoint settles.
           fn :: ctx -> { resources ? [ ]; warnings ? [ ]; }
+          `ctx.marksOf resource` returns the `marks` attribute set recorded
+          by `workloadInterceptors.<name>` on `resource` (or `{ }` if none).
           Returned resources join the instance's owned resource set and its
           PackageInstance inverse deps. Resource emission goes through
           `ctx.emit`, which sets the derived-by annotation (`kixKeys.derivedBy`) to the
@@ -1242,6 +1457,15 @@ in
           cluster result is returned.
         '';
       };
+    };
+  };
+
+  config = {
+    cluster.availability.default = lib.mkDefault config.cluster.availability.substrate;
+    cluster.availability.substrate = (avail.substrate config.cluster.capabilities).level;
+    cluster.topology.failureDomainKeys = avail.failureDomainKeys {
+      inherit (config.cluster) capabilities;
+      inherit (config.cluster.topology) zoneKey hostKey;
     };
   };
 }

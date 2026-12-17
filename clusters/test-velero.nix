@@ -20,6 +20,10 @@
 { kix, packages }:
 
 let
+  approvals = import ./approvals.nix;
+in
+
+let
   # Test keys for the in-cluster store. The store and Velero read the same
   # Secret: the store as its root user, Velero through the `cloud` file.
   accessKeyId = "velero-test";
@@ -121,6 +125,11 @@ in
 kix.buildCluster {
   name = "velero";
   modules = [
+    (approvals.cilium { })
+    (approvals.velero {
+      namespace = "velero";
+      name = "velero";
+    })
     kix.flavors.kind
 
     {

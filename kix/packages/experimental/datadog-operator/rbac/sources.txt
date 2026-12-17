@@ -1,0 +1,4 @@
+# The operator's roles at the tag of crds/sources.txt. default.nix binds
+# them to the operator's ServiceAccount.
+https://raw.githubusercontent.com/DataDog/datadog-operator/v1.32.0/config/rbac/role.yaml ClusterRole/manager-role
+https://raw.githubusercontent.com/DataDog/datadog-operator/v1.32.0/config/rbac/leader_election_role.yaml Role/leader-election-role

@@ -37,7 +37,7 @@ Kix also derives rules for standard Kubernetes traffic patterns without extra co
 
 ## Cilium and cloud-native enforcement
 
-Kix writes policy resources matching the network policy enforcer in your cluster, and fails local checks if network policy is enabled without an enforcer.
+Kix writes policy resources matching the network policy enforcer in your cluster, including policies for pre-installed platform pods and Services shared with consumer clusters, and fails local checks if network policy is enabled without an enforcer.
 
 When Cilium runs in the cluster, Kix generates Cilium network policies using pod, node, and cluster-entity selectors, and adds cluster-wide DNS and health-probe policies when Cilium enforces rules across every pod in the cluster. On Google Kubernetes Engine (with Dataplane V2) and Amazon EKS (with Amazon VPC CNI network policy enabled), Kix generates standard Kubernetes NetworkPolicy objects instead.
 

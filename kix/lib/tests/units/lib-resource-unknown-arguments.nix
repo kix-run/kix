@@ -22,6 +22,7 @@ let
     inherit lib;
     k8s = k8sCaught;
     self = ../../../..;
+    kixlib = helpers.loadCaughtFull ../../vocab { inherit lib; };
   };
   scope = evalCaught.mkScope {
     instanceName = "app";
@@ -32,6 +33,29 @@ let
       name = "appns";
       namespace = k8sCaught.clusterScoped;
     };
+    clusterDomain = "cluster.local";
+  };
+
+  namespaceOf =
+    name:
+    k8sCaught.mkResource {
+      apiVersion = "v1";
+      kind = "Namespace";
+      inherit name;
+      namespace = k8sCaught.clusterScoped;
+    };
+
+  # A scope of instance appns/app running package `app`, in a cluster that
+  # also has namespace `other`.
+  homeScope = evalCaught.mkScope {
+    instanceName = "app";
+    namespaceName = "appns";
+    namespaceResource = namespaceOf "appns";
+    namespaces = {
+      appns = namespaceOf "appns";
+      other = namespaceOf "other";
+    };
+    packageId = "app";
     clusterDomain = "cluster.local";
   };
 
@@ -169,7 +193,7 @@ in
   # field, so it also fits a misspelling such as `port` for `ports`.
   lib-resource-unknown-argument-from-workload =
     let
-      composeCaught = helpers.loadCaughtFull ../../vocab/compose.nix { inherit lib; };
+      composeCaught = helpers.loadCaughtFull ../../vocab/service.nix { inherit lib; };
       web = scope.mkDeployment (
         lib.recursiveUpdate workload {
           spec.template.spec.containers = [
@@ -327,6 +351,26 @@ in
     )
     || throw "known arguments did not build";
 
+  # An error raised while building into another namespace names the
+  # instance that raised it and its package, not an instance in that
+  # namespace.
+  lib-resource-error-names-home-instance =
+    let
+      other = homeScope.forNamespace "other";
+      unknownArgument = refusal (other.mkDeployment (workload // { paused = true; }));
+      noSelector =
+        refusal
+          (other.mkDeployment (workload // { spec = removeAttrs workload.spec [ "selector" ]; })).rawSelector;
+      names = r: r.instance == "appns/app" && r.package == "app";
+    in
+    (names unknownArgument && names noSelector)
+    || throw "errors in scope.forNamespace: ${
+      builtins.toJSON [
+        unknownArgument
+        noSelector
+      ]
+    }";
+
   # The name check carries the id it is given, which scope.mkClusterResource
   # passes as K5984, and none when given none, as for namespaced objects.
   # The builders run the check with `seq`, which drops a caught refusal, so
@@ -334,8 +378,10 @@ in
   lib-resource-name-check-id =
     let
       validators = (helpers.loadCaughtFull ../../scope/validators.nix { inherit lib; }).mkValidators {
-        instanceName = "app";
         namespaceName = "appns";
+        fail = (helpers.caught ../../core/error.nix { inherit lib; }).failFor {
+          instance = "appns/app";
+        };
         capabilities = { };
       };
       idOf =

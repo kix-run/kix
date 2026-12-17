@@ -4,9 +4,17 @@
 
 { kix, packages }:
 
+let
+  approvals = import ./approvals.nix;
+in
+
 kix.buildCluster {
   name = "test-full";
   modules = [
+    (approvals.velero {
+      namespace = "velero";
+      name = "velero";
+    })
     {
       clusterLabels = {
         "app.kubernetes.io/part-of" = "kix-full-test";

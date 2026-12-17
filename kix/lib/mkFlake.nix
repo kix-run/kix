@@ -1,3 +1,16 @@
+# Turn a project's cluster definitions into flake outputs: manifests, checks,
+# and the activation files per cluster and system.
+#
+# It reads `kix.toml` from `inputs.self`. `builder` picks the `kix` builder,
+# whose Helm charts are placeholders the CLI renders, or the `nix` builder,
+# which renders them in Nix. The library is imported once per builder, and only
+# the copy a command reads is evaluated. `[versions]` names the clusters each
+# Kix input builds. The outputs read only the input `kix`, and the CLI swaps in
+# a cluster's own input before it evaluates, so `onItsLibrary` fails a cluster
+# evaluated with another input's library. A library older than the tag
+# `flake.lock` records is held back (`heldBack`) and skips arguments it does
+# not know.
+
 {
   inputs,
 

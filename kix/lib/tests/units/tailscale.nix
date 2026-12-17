@@ -198,6 +198,9 @@ let
     aliases = [ "oauthCredentials" ];
     config = { inherit stringData; };
   };
+  # The operator creates privileged proxy pods.
+  operandApproval.createdPods.privileged = true;
+
   validCredentials = {
     client_id = "id";
     client_secret = "secret";
@@ -216,6 +219,7 @@ let
           instances.tailscale.tailscale = {
             package = tailscalePackage;
             inherit config;
+            approve = operandApproval;
           };
           instances.tailscale.oauth-credentials = oauthCredentials credentials;
           instances.demo.consumer.package = consumer;
@@ -317,7 +321,10 @@ let
     mkCluster (
       [
         {
-          instances.tailscale.tailscale.package = tailscalePackage;
+          instances.tailscale.tailscale = {
+            package = tailscalePackage;
+            approve = operandApproval;
+          };
           instances.tailscale.oauth-credentials = oauthCredentials validCredentials;
           instances.demo.lb.package = mkLbPackage class;
         }

@@ -12,9 +12,9 @@
 # secondary purposes:
 #   1. DNS ordering: referencing a Service adds a conservative DNS startup
 #      dependency even when no address token flowed.
-#   2. Helm workloads: chart rendering can strip address tokens, so workloads
-#      with `_helmNetworkDeps` also derive network policy rules from identity
-#      hits.
+#   2. Helm workloads: chart rendering can strip address tokens, so the
+#      workloads `scope.mkHelmWorkload` builds also derive network policy
+#      rules from identity hits.
 #   3. Diagnostics: an identity hit without a matching `endpoint` or `refonly`
 #      fact warns when a workload references a Service without connecting to it
 #      or marking `facts.refOnly`.

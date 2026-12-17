@@ -1,6 +1,7 @@
 +++
 kind = "error"
 id = "K2377"
+permanent = true
 +++
 Kix refuses to add a package that runs once per cluster, such as
 `stackgres-operator`, beside the one package that needs it. Before, it added

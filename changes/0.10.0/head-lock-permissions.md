@@ -2,6 +2,7 @@
 kind = "error"
 state = true
 id = "K9557"
+permanent = true
 +++
 Before upgrading, update RBAC for every Kubernetes account that runs Kix commands (and for the Kix operator's ServiceAccount, if you use operator mode), and upgrade the Kix operator before running Kix against its clusters. Kix now installs and updates its four CustomResourceDefinitions (`activations.kix.run`, `packageinstances.kix.run`, `activationheads.kix.run`, and `packageinstancerevisions.kix.run`) before modifying a cluster. Every account that runs `kix deploy`, `kix rollback`, `kix gc`, or `kix migrate domain`, as well as the Kix operator's ServiceAccount, needs `get` on those four CRDs, `get`, `list`, `create`, and `update` on `activationheads.kix.run`, `get`, `list`, `create`, and `delete` on `packageinstancerevisions.kix.run`, and `patch` on `packageinstancerevisions/status`. The account that first runs one of those commands (or the operator) after upgrading also needs `create` on `customresourcedefinitions` to install any missing CRDs, and needs `update` on `customresourcedefinitions` when a later Kix version updates those CRD schemas. Accounts that run `kix plan` need `list` on `activationheads.kix.run` and `packageinstancerevisions.kix.run`, plus either cluster-wide `list` or namespaced `get` on every resource kind in the build and in the cluster's revisions.
 

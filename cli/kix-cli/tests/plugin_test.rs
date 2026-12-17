@@ -24,7 +24,6 @@ fn kix(dir: &Path) -> Command {
     let mut cmd = Command::cargo_bin("kix").unwrap();
     cmd.env("PATH", path).env("KUBECONFIG", "/dev/null");
     for var in [
-        "KIX_OUTPUT",
         "KIX_VERBOSE",
         "KIX_QUIET",
         "KIX_CONTEXT",
@@ -40,7 +39,7 @@ fn kix(dir: &Path) -> Command {
 
 /// A plugin that prints its arguments and the variables kix sets.
 const SHOW: &str = r#"printf 'arg %s\n' "$@"
-for v in KIX_OUTPUT KIX_VERBOSE KIX_QUIET KIX_CONTEXT KIX_FLAKE KIX_NO_CACHE KIX_OVERRIDE_INPUT NO_COLOR; do
+for v in KIX_VERBOSE KIX_QUIET KIX_CONTEXT KIX_FLAKE KIX_NO_CACHE KIX_OVERRIDE_INPUT NO_COLOR; do
   eval "printf '%s=%s\n' $v \"\${$v-unset}\""
 done"#;
 
@@ -68,7 +67,6 @@ arg json
 arg one
 arg --two
 arg -o
-KIX_OUTPUT=unset
 KIX_VERBOSE=2
 KIX_QUIET=true
 KIX_CONTEXT=ctx

@@ -15,7 +15,6 @@ let
     {
       meta = {
         version = "0.1.0";
-        isHelm = true;
       };
 
       options.values = lib.mkOption {

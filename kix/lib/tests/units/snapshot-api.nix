@@ -174,12 +174,29 @@ let
     volumeSnapshotClasses.zfs = { };
   };
 
+  rw = path: {
+    inherit path;
+    write = true;
+  };
+
+  # Approve the node plugin's privileged pod and its node mounts, with the
+  # kubelet's state under `kubeletDir`.
+  zfsApproval = kubeletDir: {
+    privileged = true;
+    hostPath = [
+      (rw "/dev")
+      "/"
+      (rw kubeletDir)
+    ];
+  };
+
   # A cluster with zfs-localpv in `storage`, `config` merged over `base`.
   # `snapshotController` adds a snapshot-controller instance with that
   # config; null adds none.
   zfsCluster =
     {
       flavor ? kindFlavor,
+      approve ? zfsApproval "/var/lib/kubelet",
       base ? zfsBaseConfig,
       config ? { },
       snapshotController ? { },
@@ -193,6 +210,7 @@ let
           zfs-localpv = {
             package = zfsLocalPvPackage;
             config = lib.recursiveUpdate base config;
+            inherit approve;
           };
         }
         // lib.optionalAttrs (snapshotController != null) {
@@ -601,8 +619,17 @@ in
       nodeOf =
         config:
         let
+          node = config.node or { };
           ms = manifests (zfsCluster {
             inherit config;
+            approve =
+              let
+                base = zfsApproval (lib.removeSuffix "/" (node.kubeletDir or "/var/lib/kubelet"));
+              in
+              base
+              // lib.optionalAttrs (node ? encrKeysDir) {
+                hostPath = base.hostPath ++ [ (rw node.encrKeysDir) ];
+              };
           });
         in
         {

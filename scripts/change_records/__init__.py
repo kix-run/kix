@@ -39,7 +39,14 @@ KIND_NAMES = [kind for kind, _, _ in KINDS]
 BREAKING_KINDS = {kind for kind, _, breaking in KINDS if breaking}
 
 LIST_FIELDS = ("packages", "library", "cli", "cve")
-BOOL_FIELDS = ("state", "touches-data", "required-stop", "older-cannot-read", "removed")
+BOOL_FIELDS = (
+    "state",
+    "touches-data",
+    "required-stop",
+    "older-cannot-read",
+    "removed",
+    "permanent",
+)
 STRING_FIELDS = ("kind", "id", "workaround", "remove-in")
 FIELDS = set(LIST_FIELDS) | set(BOOL_FIELDS) | set(STRING_FIELDS)
 
@@ -56,9 +63,11 @@ ID_RE = re.compile(r"^K[0-9]{4}$")
 # `remove-in` names the minor release that removes the record's refusal or
 # compatibility code, such as `0.13`.
 REMOVE_IN_RE = re.compile(r"^[0-9]+\.[0-9]+$")
-# The fields that track that removal. They stay out of the JSON asset, so a
-# shipped record may still change them.
-REMOVAL_FIELDS = ("remove-in", "removed")
+# The fields that track whether and when an `error` record's refusal goes:
+# `permanent` for a lasting check, `remove-in` and `removed` for a refusal of
+# an old form. They stay out of the JSON asset, so a shipped record may still
+# change them.
+REMOVAL_FIELDS = ("remove-in", "removed", "permanent")
 HEADER_FENCE = "+++"
 
 
@@ -84,6 +93,7 @@ class Record:
     body: str
     remove_in: str | None = None
     removed: bool = False
+    permanent: bool = False
     older_cannot_read: bool = False
 
     @property
@@ -206,6 +216,20 @@ def parse_record(path: pathlib.Path, text: str, version: str | None = None) -> R
         )
     if header.get("removed") is True and remove_in is None:
         problems.append("`removed` needs `remove-in`")
+    permanent = header.get("permanent") is True
+    if "permanent" in header and kind != "error":
+        problems.append('`permanent` is only for `kind = "error"`')
+    elif permanent and remove_in is not None:
+        problems.append(
+            "set either `permanent = true` or `remove-in`, not both. "
+            "`permanent` marks a lasting check, and `remove-in` a refusal of an old form"
+        )
+    elif kind == "error" and version is None and not permanent and remove_in is None:
+        problems.append(
+            "an `error` record needs `permanent = true` when its check is lasting, "
+            'such as a Kubernetes version range, or `remove-in = "<MAJOR.MINOR>"` when '
+            "it refuses an old form that a later minor release stops refusing"
+        )
     if header.get("cve") and kind != "security":
         problems.append('`cve` is only for `kind = "security"`')
     if kind == "security":
@@ -253,6 +277,7 @@ def parse_record(path: pathlib.Path, text: str, version: str | None = None) -> R
         body=body.strip() + "\n",
         remove_in=remove_in,
         removed=header.get("removed", False),
+        permanent=permanent,
         older_cannot_read=header.get("older-cannot-read", False),
     )
 
@@ -430,10 +455,32 @@ def minor_of(version: str) -> tuple[int, int]:
     return int(match.group(1)), int(match.group(2))
 
 
+def unsorted(record: Record, version: str) -> bool:
+    """Return whether a released `error` record still needs `permanent` or `remove-in` by `version`.
+
+    The record needs one once `version` is a later minor release than the one
+    that shipped it. A refusal of an old form stays for at least one minor
+    release, so by then the record must say whether its check lasts or when
+    it goes.
+    """
+    return (
+        record.kind == "error"
+        and record.version is not None
+        and not record.permanent
+        and record.remove_in is None
+        and minor_of(version) > minor_of(record.version)
+    )
+
+
 def due(records: list[Record], version: str) -> list[Record]:
-    """Return the records whose `remove-in` is `version`'s minor release or earlier and not yet `removed`."""
+    """Return the records due by `version`.
+
+    These are the records whose `remove-in` is `version`'s minor release or
+    earlier and not yet `removed`, and the released `error` records that
+    `unsorted` finds. The unsorted records come first.
+    """
     at = minor_of(version)
-    return sorted(
+    removals = sorted(
         (
             r
             for r in records
@@ -441,21 +488,34 @@ def due(records: list[Record], version: str) -> list[Record]:
         ),
         key=lambda r: (minor_of(r.remove_in), str(r.path)),
     )
+    return (
+        sorted((r for r in records if unsorted(r, version)), key=lambda r: str(r.path))
+        + removals
+    )
 
 
 def due_line(root: pathlib.Path, record: Record) -> str:
+    when = (
+        f"remove in {record.remove_in}"
+        if record.remove_in
+        else "set `permanent = true` or `remove-in`"
+    )
     return (
         f"{record.id or '-'}  {record.path.relative_to(root)}  "
-        f"(remove in {record.remove_in})  {record.first_sentence()}"
+        f"({when})  {record.first_sentence()}"
     )
 
 
 def due_problems(root: pathlib.Path, records: list[Record], version: str) -> list[str]:
-    """Return one problem for each record whose removal is due by `version`."""
+    """Return one problem for each record that `due` lists for `version`."""
     return [
         f"{due_line(root, r)}\n  Due for removal by {version}. Remove its refusal or "
         "compatibility code and set `removed = true`, or move `remove-in` to a later "
         "release and give the reason in the pull request"
+        if r.remove_in
+        else f"{due_line(root, r)}\n  Released in {r.version}, and it does not say "
+        "whether its check lasts. Set `permanent = true` if the check stays, or "
+        "`remove-in` to the minor release that removes the refusal"
         for r in due(records, version)
     ]
 
@@ -617,7 +677,7 @@ def pr_problems(
     for folder in sorted(shipped):
         problems.append(
             f"This pull request changes records in {folder}/, a release that has shipped.\n"
-            "Released records do not change, except for `remove-in` and `removed`.\n"
+            "Released records do not change, except for `remove-in`, `removed`, and `permanent`.\n"
             "Put a new record directly in changes/."
         )
     if record_required and touches_code and not adds_record and not is_release:
@@ -643,7 +703,7 @@ def pr_problems(
 
 
 def removal_only(before: str, after: str) -> bool:
-    """Return whether two texts of a record differ only in `remove-in` and `removed`."""
+    """Return whether two texts of a record differ only in the fields of REMOVAL_FIELDS."""
     try:
         old_header, old_body = split_header(before)
         new_header, new_body = split_header(after)

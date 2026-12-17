@@ -18,6 +18,7 @@ let
     inherit lib;
     k8s = import ../../core { inherit lib; };
     self = ../../../..;
+    kixlib = (import ../caught.nix { inherit lib; }).loadCaught ../../vocab { inherit lib; };
   };
   failedOn =
     k8sVersion:
@@ -117,6 +118,14 @@ let
       ];
       accepts = [
         "1.35"
+        "1.37"
+      ];
+    };
+    "experimental/envoy-gateway-controller" = {
+      refuses = [ "1.33" ];
+      warns = [ "1.38" ];
+      accepts = [
+        "1.34"
         "1.37"
       ];
     };

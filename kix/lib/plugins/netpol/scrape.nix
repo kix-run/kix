@@ -420,7 +420,7 @@ in
         r:
         let
           raw = r.rawManifest;
-          declared = r.factBehavior.selfScrapes or null;
+          declared = r._build.kind.factBehavior.selfScrapes or null;
           namespace = plain (nsOfRaw raw);
         in
         if declared == null || !(nsResources ? ${namespace}) then
@@ -570,7 +570,7 @@ in
           ) resources
         )
       ) scraperKinds;
-      hasPodSelector = s: ((s.r.factBehavior or null).podSelector or null) != null;
+      hasPodSelector = s: (s.r._build.kind.factBehavior.podSelector or null) != null;
       scrapers = builtins.filter hasPodSelector scraperResources;
       unnamedScraperBreakages = map (
         s:
@@ -673,11 +673,11 @@ in
               namespace = promNs;
               name = promName;
             };
-            instance = r._builtBy or null;
+            instance = r._build.builtBy or null;
             inherit message;
           };
           stem = sk.stem promName;
-          podSelectorDecl = r.factBehavior.podSelector;
+          podSelectorDecl = r._build.kind.factBehavior.podSelector;
           scraperSelector =
             if builtins.isFunction podSelectorDecl then podSelectorDecl prom else podSelectorDecl;
 

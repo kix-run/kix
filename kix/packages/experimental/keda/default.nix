@@ -191,7 +191,7 @@ let
   ns = scope.namespaceName;
 
   vendored = file: (builtins.fromJSON (builtins.readFile ./crds/${file})).spec;
-  vendoredRules = file: (builtins.fromJSON (builtins.readFile ./rbac/${file})).rules;
+  vendoredRules = file: (scope.rbac.vendored ./rbac/${file}).rules;
 
   # Each component's pods carry its own component label, so no Service
   # selects another component's pods.
@@ -831,9 +831,9 @@ in
                 apiVersion = "rbac.authorization.k8s.io/v1";
                 kind = "ClusterRole";
                 name = "${name}-${suffix}";
-                labels =
-                  lib.filterAttrs (k: _: lib.hasPrefix "rbac.authorization.k8s.io/" k)
-                    (builtins.fromJSON (builtins.readFile ./rbac/${file})).metadata.labels;
+                labels = lib.filterAttrs (
+                  k: _: lib.hasPrefix "rbac.authorization.k8s.io/" k
+                ) (scope.rbac.vendored ./rbac/${file}).metadata.labels;
                 extra.rules = vendoredRules file;
               }
             )

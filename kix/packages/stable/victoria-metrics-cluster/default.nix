@@ -450,28 +450,47 @@ in
         backupPort =
           let
             endpoint = vmBackup.customS3Endpoint or null;
-            m =
-              if endpoint == null then
-                null
-              else
-                builtins.match "(https?)://(\\[[^]]*]|[^]/:?#[]*)(:([0-9]+))?([/?#].*)?" endpoint;
+            parsed = if endpoint == null then null else kix.endpoints.parseUrl endpoint;
           in
           if vmBackup == null || lib.hasPrefix "fs://" (vmBackup.destination or "") then
             null
           else if endpoint == null then
             443
-          else if m == null then
+          else if parsed == null then
             scope.fail {
               option = "extraSpec.vmstorage.vmBackup.customS3Endpoint";
               message = "extraSpec.vmstorage.vmBackup.customS3Endpoint \"${endpoint}\" is not an http or https URL, so the package cannot tell which port vmbackupmanager reaches.";
               fix = "Write it as https://<host>[:<port>].";
             }
-          else if builtins.elemAt m 3 != null then
-            lib.toInt (builtins.elemAt m 3)
-          else if builtins.elemAt m 0 == "https" then
-            443
+          else if kix.endpoints.isClusterHost clusterConfig.clusterDomain parsed.host then
+            let
+              selectorLabels = componentSelector "vmstorage";
+              selectorText = lib.concatStrings (
+                lib.mapAttrsToList (k: v: "\"${k}\" = \"${v}\"; ") selectorLabels
+              );
+            in
+            # This value is read only inside the vmstorage policy's egress
+            # rules, which Kix evaluates only where egress is enforced. A
+            # platform intent that opens the store to these pods stands in
+            # for the rule this package cannot write: the policy for a
+            # Service applies to its pods' port, which the URL does not give.
+            if
+              kix.endpoints.platformIntentCovers {
+                inherit clusterConfig selectorLabels;
+                namespace = scope.namespaceName;
+                targets = [ "all-pods" ];
+              }
+            then
+              null
+            else
+              scope.fail {
+                id = "K0607";
+                option = "extraSpec.vmstorage.vmBackup.customS3Endpoint";
+                message = "extraSpec.vmstorage.vmBackup.customS3Endpoint is \"${endpoint}\", a host inside the cluster. This cluster blocks outgoing traffic that no network policy allows, and the vmstorage policy only opens stores outside the cluster.";
+                fix = "Allow egress from the vmstorage pods in networkPolicy.platformIntents (replace <store pod port> with the container port the store's pods listen on): vmbackup-store = { namespace = \"${scope.namespaceName}\"; podSelector = { ${selectorText}}; egress = [ { to = \"all-pods\"; ports = [ { port = <store pod port>; protocol = \"TCP\"; } ]; } ]; };";
+              }
           else
-            80;
+            parsed.port;
 
         storagePorts = {
           vminsert = lib.toInt (toString (spec.vmstorage.vmInsertPort or 8400));

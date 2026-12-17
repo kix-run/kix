@@ -217,9 +217,7 @@ in
       };
       checkedRules = [
         securityRules.nonRoot
-        securityRules.noPrivileged
         securityRules.readOnlyRootfs
-        securityRules.noHostNetwork
         securityRules.noLatestTag
         securityRules.noUnresolvedPlaceholder
       ];

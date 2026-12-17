@@ -255,7 +255,10 @@ class OutputTest(RepoTest):
         )
         self.repo.write(
             "changes/a-break.md",
-            record('kind = "error"\nid = "K0003"\npackages = ["caddy"]', "Renamed."),
+            record(
+                'kind = "error"\npermanent = true\nid = "K0003"\npackages = ["caddy"]',
+                "Renamed.",
+            ),
         )
         self.repo.write("changes/c-add.md", record('kind = "added"', "New."))
         self.repo.write(
@@ -388,7 +391,7 @@ class OutputTest(RepoTest):
         self.repo.write(
             "changes/e.md",
             record(
-                'kind = "error"\nid = "K0007"\npackages = ["experimental/plausible"]\n'
+                'kind = "error"\npermanent = true\nid = "K0007"\npackages = ["experimental/plausible"]\n'
                 "state = true\nolder-cannot-read = true",
                 "Plausible records moved.",
             ),
@@ -570,6 +573,81 @@ class RemovalTest(RepoTest):
         self.assertTrue((self.repo.root / "changes/later.md").exists())
 
 
+class PermanentTest(RepoTest):
+    def test_permanent_is_only_for_error(self):
+        self.assertProblem(
+            record('kind = "fixed"\npermanent = true'),
+            '`permanent` is only for `kind = "error"`',
+        )
+
+    def test_permanent_and_remove_in_are_refused_together(self):
+        self.assertProblem(
+            record(
+                'kind = "error"\nid = "K0001"\npermanent = true\nremove-in = "0.99"'
+            ),
+            "either `permanent = true` or `remove-in`, not both",
+        )
+
+    def test_an_unreleased_error_record_sets_one_of_them(self):
+        self.assertProblem(
+            record('kind = "error"\nid = "K0001"'), "needs `permanent = true`"
+        )
+        self.assertProblem(
+            record('kind = "error"\nid = "K0001"\npermanent = false'),
+            "needs `permanent = true`",
+        )
+        self.repo.write(
+            "changes/x.md", record('kind = "error"\nid = "K0001"\npermanent = true')
+        )
+        self.assertEqual(self.problems(), [])
+
+    def test_a_released_error_record_may_set_neither(self):
+        self.repo.write("changes/0.10.0/a.md", record('kind = "error"\nid = "K0001"'))
+        self.assertEqual(self.problems(), [])
+
+    def write_released(self) -> None:
+        self.repo.write(
+            "changes/0.10.0/unsorted.md",
+            record('kind = "error"\nid = "K0001"', "A check was added."),
+        )
+        self.repo.write(
+            "changes/0.10.0/lasting.md",
+            record('kind = "error"\nid = "K0002"\npermanent = true', "Lasting."),
+        )
+        self.repo.write(
+            "changes/0.10.0/old.md",
+            record('kind = "error"\nid = "K0003"\nremove-in = "0.12"', "Old form."),
+        )
+
+    def test_due_lists_an_unsorted_record_one_minor_release_after_it_shipped(self):
+        self.write_released()
+        self.assertEqual(self.repo.run("due", "0.10.5")[1], "")
+        code, out, err = self.repo.run("due", "0.11.0")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(
+            out,
+            "K0001  changes/0.10.0/unsorted.md  "
+            "(set `permanent = true` or `remove-in`)  A check was added.\n",
+        )
+        self.assertNotIn("lasting.md", self.repo.run("due", "0.14")[1])
+
+    def test_release_refuses_while_a_record_is_unsorted(self):
+        self.write_released()
+        self.repo.write("changes/a.md", record('kind = "added"'))
+        code, _, err = self.repo.run("release", "0.11.0")
+        self.assertEqual(code, 1)
+        self.assertIn("Released in 0.10.0", err)
+        self.assertIn("Set `permanent = true`", err)
+        self.assertNotIn("old.md", err)
+
+    def test_permanent_stays_out_of_the_json(self):
+        self.repo.write(
+            "changes/a.md", record('kind = "error"\nid = "K0001"\npermanent = true')
+        )
+        (entry,) = json.loads(self.repo.run("json")[1])["records"]
+        self.assertNotIn("permanent", entry)
+
+
 class PullRequestTest(RepoTest):
     def setUp(self) -> None:
         super().setUp()
@@ -673,6 +751,17 @@ class PullRequestTest(RepoTest):
         )
         self.assertEqual(self.check(), (0, ""))
 
+    def test_setting_permanent_on_a_shipped_record_passes(self):
+        self.repo.write(
+            "changes/0.9.0/old.md", record('kind = "error"\nid = "K0001"', "Old.")
+        )
+        self.base = self.repo.commit("shipped")
+        self.repo.write(
+            "changes/0.9.0/old.md",
+            record('kind = "error"\nid = "K0001"\npermanent = true', "Old."),
+        )
+        self.assertEqual(self.check(), (0, ""))
+
     def test_removal_fields_do_not_cover_other_edits(self):
         self.repo.write(
             "changes/0.9.0/old.md", record('kind = "fixed"\nremove-in = "0.10"', "Old.")
@@ -703,7 +792,9 @@ class PullRequestTest(RepoTest):
         )
         self.repo.write(
             "changes/x.md",
-            record('kind = "error"\nid = "K0008"\npackages = ["experimental/gone"]'),
+            record(
+                'kind = "error"\npermanent = true\nid = "K0008"\npackages = ["experimental/gone"]'
+            ),
         )
         code, _, err = self.repo.run("check")
         self.assertEqual(code, 0, err)
@@ -711,7 +802,10 @@ class PullRequestTest(RepoTest):
     def test_an_error_record_needs_its_id_in_an_error_message(self):
         self.repo.write("kix/packages/stable/caddy/default.nix", "{}\n")
         self.repo.write(
-            "changes/x.md", record('kind = "error"\nid = "K0007"\npackages = ["caddy"]')
+            "changes/x.md",
+            record(
+                'kind = "error"\npermanent = true\nid = "K0007"\npackages = ["caddy"]'
+            ),
         )
         code, _, err = self.repo.run("check")
         self.assertEqual(code, 1)

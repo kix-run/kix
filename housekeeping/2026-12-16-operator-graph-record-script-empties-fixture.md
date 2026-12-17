@@ -1,0 +1,3 @@
+# 2026-12-16 · `cli/kix/tests/fixtures/operator-graphs/record.sh` · The record script empties a fixture when `kix` fails, and a cargo-built `kix` always fails there.
+
+The script writes each fixture with a shell `>` redirect, so the file is truncated before `kix` runs. When `kix` stops, the fixture is left empty. Its header says any `kix` on `PATH` or in `KIX` works, but a debug binary from `cargo build` stops with "could not find the Kix runtime". Only a Nix-built `kix` (`nix build .#kix`) records the fixtures. The script could write to a temporary file and move it into place on success, and the header could name the build that works.

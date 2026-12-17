@@ -1,0 +1,4 @@
++++
+kind = "changed"
++++
+Cluster definitions and packages need no changes; update any script that matches the exact wording of Pod Security or availability diagnostics. Because error lines already start with `<namespace>/<instance>`, Pod Security errors no longer repeat the instance path in the message body: `podSecurity.approve` and `podSecurity.level` now say `approve` instead of `instances.<namespace>.<name>.approve`, and missing-approval errors start with `"This instance needs cluster approval"`. The `Set:` line still prints the full `instances.<namespace>.<name>.approve` assignment to copy, and missing-approval records in `kix check -o json` now set `package`. Availability errors and `library.availabilityUnverified` warnings now write `instances.<namespace>.<name>.availability` with a dot between the namespace and instance name instead of `/`.

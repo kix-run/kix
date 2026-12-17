@@ -137,19 +137,6 @@ in
     version = release;
     description = "Cilium: CNI and CiliumNetworkPolicy enforcer. Installs the chart, configures an environment's bundled Cilium, or uses one the environment installed";
     owner = "platform";
-    # A CNI programs the node's own networking and loads BPF into the
-    # kernel, so the agent, envoy, and operator pods run on the host
-    # network with a privileged mount. Declared here rather than
-    # downgraded per namespace in every cluster that installs cilium:
-    # the grant is scoped to this package and listed by
-    # `architecture.noUnsafeGrants` in every build. `meta` is static, so the
-    # grant is listed in every delivery, although only the chart delivery
-    # renders pods.
-    unsafe = [
-      "host-network"
-      "privileged"
-      "run-as-root"
-    ];
     # The `cni` role admits one managed claimant, which also keeps a second
     # cilium instance out of the cluster.
     roles = [

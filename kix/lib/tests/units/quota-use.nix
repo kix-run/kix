@@ -1,5 +1,6 @@
-# Unit tests for namespace ResourceQuota usage calculation (`vocab/quota-use.nix`),
-# the `kix.usage` helpers, `buildCluster` quota assertions, and the
+# Unit tests for namespace ResourceQuota usage calculation (`eval/quota.nix`),
+# the `kix.usage` helpers (`vocab/usage.nix`), `buildCluster` quota
+# assertions, and the
 # `usesAtLeast` declarations on operator packages (`quota-use-<package>`).
 
 {
@@ -11,7 +12,15 @@
 }:
 
 let
-  q = import ../../vocab/quota-use.nix { inherit lib; };
+  q = import ../../eval/quota.nix { inherit lib; };
+  usage = import ../../vocab/usage.nix { inherit lib; };
+  inherit (import ../../core/error.nix { inherit lib; }) describe;
+
+  # Return the refusals as the text a person reads.
+  shown = {
+    refusals = args: map (describe "") (q.refusals args);
+    unsetRefusals = args: map (describe "") (q.unsetRefusals args);
+  };
 
   operatorPackage = import ../../../packages/stable/cnpg-operator;
   clusterPackage = import ../../../packages/stable/cnpg-cluster;
@@ -50,7 +59,7 @@ let
 
   refusalsFor =
     hard: resources:
-    q.refusals {
+    shown.refusals {
       namespace = "app";
       quotas = [
         {
@@ -79,7 +88,7 @@ let
     in
     q.useOf {
       inherit manifest;
-      declared = (handle.out.cr { }).usesAtLeast;
+      declared = (handle.out.cr { })._crd.usesAtLeast;
     };
 
   cr = spec: {
@@ -114,7 +123,7 @@ in
   # and ignoring init containers.
   quota-use-pod-spec =
     let
-      use = q.ofPodSpec {
+      use = usage.ofPodSpec {
         containers = [
           small
           (container { limits.cpu = "1"; })
@@ -222,8 +231,8 @@ in
       builtins.length over == 2
       && lib.hasInfix "[K9285] namespace \"app\" exceeds ResourceQuota \"app-quota\" for pods (uses at least 3, limit is 2)" message
       && lib.hasInfix "for requests.memory (uses at least 192Mi, limit is 100Mi)" message
-      && lib.hasInfix "  Counted (3 pods):\n    Deployment/w: 3 pods" message
-      && lib.hasInfix "  Counted (192Mi requests.memory):\n    Deployment/w: 192Mi requests.memory" message
+      && lib.hasInfix "\nCounted (3 pods):\n  Deployment/w: 3 pods\nFix: Raise the pods limit in \"app-quota\" or run fewer pods in namespace \"app\"." message
+      && lib.hasInfix "\nCounted (192Mi requests.memory):\n  Deployment/w: 192Mi requests.memory\n" message
       && !(lib.hasInfix "count/" message)
       && !(lib.hasInfix "Not counted" message)
       &&
@@ -238,7 +247,7 @@ in
   # adds usages whose values are quantity strings.
   quota-use-helpers =
     let
-      inherit (q.helpers) ofPod times add;
+      inherit (usage.helpers) ofPod times add;
       pod = ofPod [
         small
         (container { limits.cpu = "1"; })
@@ -253,7 +262,7 @@ in
       ];
     in
     (
-      ofPod podSpec == q.ofPodSpec podSpec
+      ofPod podSpec == usage.ofPodSpec podSpec
       && pod."requests.cpu" == 1250
       &&
         total == {
@@ -287,7 +296,7 @@ in
       };
       refused =
         hard:
-        q.refusals {
+        shown.refusals {
           namespace = "app";
           quotas = [
             {
@@ -313,7 +322,7 @@ in
       builtins.length storage == 1
       && lib.hasInfix "for requests.storage (uses at least 30Gi, limit is 20Gi)" (builtins.head storage)
       && !(lib.hasInfix "persistentvolumeclaims" (builtins.head storage))
-      && lib.hasInfix "  Counted (30Gi requests.storage):\n    Database/db: 30Gi requests.storage\n" (
+      && lib.hasInfix "\nCounted (30Gi requests.storage):\n  Database/db: 30Gi requests.storage\n" (
         builtins.head storage
       )
       && !(lib.hasInfix "Deployment/w" (builtins.head storage))
@@ -373,7 +382,7 @@ in
         };
         inherit usesAtLeast;
       };
-      refused = q.refusals {
+      refused = shown.refusals {
         namespace = "app";
         quotas = [
           {
@@ -394,16 +403,13 @@ in
       };
       expected = ''
         [K9285] namespace "app" exceeds ResourceQuota "app-quota" for pods (uses at least 2, limit is 1)
-          Kubernetes will reject pods over this limit at deploy time.
-
-          Counted (2 pods):
-            Deployment/w: 2 pods
-
-          Not counted (actual usage may be higher):
-            DaemonSet/w: 1 pod per matching node (Kix does not know how many nodes the cluster has)
-            2 PrometheusRule, 1 Widget: pod usage is not declared by their packages (most custom resources create no pods, but Kix cannot verify this)
-
-          To fix this, raise the pods limit in "app-quota" or run fewer pods in namespace "app".'';
+        Kubernetes will reject pods over this limit at deploy time.
+        Counted (2 pods):
+          Deployment/w: 2 pods
+        Not counted (actual usage may be higher):
+          DaemonSet/w: 1 pod per matching node (Kix does not know how many nodes the cluster has)
+          2 PrometheusRule, 1 Widget: pod usage is not declared by their packages (most custom resources create no pods, but Kix cannot verify this)
+        Fix: Raise the pods limit in "app-quota" or run fewer pods in namespace "app".'';
     in
     (refused == [ expected ] && refusalsFor { pods = "0"; } [ daemonSet ] == [ ])
     || throw "uncounted objects were not named as expected, or caused a refusal: ${builtins.toJSON refused}";
@@ -453,7 +459,7 @@ in
 
   # A plain custom resource (no CRD declaration) in a namespace over its
   # quota reaches the check without breaking it and adds nothing to the
-  # total, and a kind in a `*.k8s.io` group is counted when it declares
+  # total, and a kind in a known CRD group is counted when it declares
   # `usesAtLeast`. A failed cluster assertion throws, so the message text
   # is checked in `quota-use-names-what-it-cannot-count` instead.
   quota-use-cluster-passes-custom-resources =
@@ -528,7 +534,7 @@ in
       && evalFails (cluster withSnapshot "4")
       && builds (cluster withSnapshot "5")
     )
-    || throw "a plain custom resource changed the quota outcome, or a *.k8s.io kind with usesAtLeast was not counted";
+    || throw "a plain custom resource changed the quota outcome, or a known CRD kind with usesAtLeast was not counted";
 
   # Count custom resources via the CRD's `usesAtLeast` declaration
   # (`cnpg-operator` Cluster: `spec.instances` * `spec.resources`).
@@ -977,6 +983,14 @@ in
           "crds"
           "virtualMachines"
         ];
+        modules = [
+          {
+            instances.ops.operator.approve.createdPods = {
+              privileged = true;
+              hostPID = true;
+            };
+          }
+        ];
       };
     in
     (
@@ -1067,7 +1081,7 @@ in
     let
       unsetFor =
         hard: resources:
-        q.unsetRefusals {
+        shown.unsetRefusals {
           namespace = "app";
           quotas = [
             {
@@ -1086,7 +1100,7 @@ in
       };
       refused = unsetFor { "limits.cpu" = "4"; } [ (deployment 1) ];
       message = builtins.head refused;
-      named = q.unsetRefusals {
+      named = shown.unsetRefusals {
         namespace = "app";
         quotas = [
           {
@@ -1107,7 +1121,7 @@ in
     in
     (
       builtins.length refused == 1
-      && lib.hasPrefix "[K9285] ResourceQuota \"app-quota\" in namespace \"app\" caps limits.cpu, but these containers have no cpu limit:\n    Deployment/w container c\n" message
+      && lib.hasPrefix "[K9285] ResourceQuota \"app-quota\" in namespace \"app\" caps limits.cpu, but these containers have no cpu limit:\n  Deployment/w container c\n" message
       && !(lib.hasInfix "cluster.defaultLimits" message)
       && !(lib.hasInfix "LimitRange" message)
       # The quota's own spelling is named, a request message does not
@@ -1141,7 +1155,7 @@ in
           })
         ] == [ ]
       && builtins.length withInitRefused == 1
-      && lib.hasInfix "    Deployment/w container init\n" (builtins.head withInitRefused)
+      && lib.hasInfix "  Deployment/w container init\n" (builtins.head withInitRefused)
       && !(lib.hasInfix "container c\n" (builtins.head withInitRefused))
       # A workload that runs no pods is left out, and a DaemonSet is checked.
       && unsetFor { "limits.cpu" = "4"; } [ (deployment 0) ] == [ ]
@@ -1170,7 +1184,7 @@ in
       };
       unsetFor =
         filledRequests: hard: resources:
-        q.unsetRefusals {
+        shown.unsetRefusals {
           namespace = "app";
           quotas = [
             {

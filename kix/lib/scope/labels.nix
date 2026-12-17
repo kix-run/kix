@@ -1,3 +1,6 @@
+# Build the standard labels and selector labels of an instance's objects, in
+# the `kix` or `helm` style.
+
 {
   mkScopeLabels =
     {

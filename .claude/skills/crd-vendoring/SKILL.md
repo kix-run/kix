@@ -26,8 +26,16 @@ The rules live in `discussions/146_crd_vendoring_and_upgrades.md`. Read
   or Role (`:` in a name becomes `_`), from `rbac/sources.txt`. Every URL
   there names the roles to take as `Kind/name`; other kinds are refused,
   because the package builds its own ServiceAccount and bindings. The
-  package feeds each file's `rules` to `scope.rbac.mkClusterRoleSet` or
-  `mkRoleSet` (kubevirt, cdi).
+  package loads each file with `scope.rbac.vendored ./rbac/<file>.json`
+  instead of `builtins.readFile` and passes its `rules` to
+  `scope.rbac.mkClusterRoleSet` or `mkRoleSet` (kubevirt, cdi).
+  `scope.rbac.vendored` accepts only files listed in `rbac/sources.txt` and
+  marks their rules as upstream. If an upstream rule names an unknown resource
+  or subresource in a built-in API group (such as a typo like `cronjob` or
+  `configmaps/status`), Kix leaves the rule unchanged and emits the
+  `library.upstreamRbacResourceUnknown` warning; reading the file with
+  `builtins.readFile` instead stops the build with `[K5209]`. Do not copy
+  vendored rules into the package to edit them.
 
 The script is `scripts/vendor-crds.py`, run as
 `uv run scripts/vendor-crds.py [pkg ...] [--check]` (in a plain shell:

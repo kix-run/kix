@@ -587,18 +587,26 @@ in
     let
       clusterIn =
         self:
-        (import ../../eval { inherit lib k8s self; }).buildCluster {
-          name = "test";
-          modules = [
-            baseInstances
-            {
-              instances.app.web = {
-                package = webPackage;
-              };
-            }
-          ];
-          pins = pinsFile;
-        };
+        (import ../../eval {
+          inherit
+            lib
+            k8s
+            kixlib
+            self
+            ;
+        }).buildCluster
+          {
+            name = "test";
+            modules = [
+              baseInstances
+              {
+                instances.app.web = {
+                  package = webPackage;
+                };
+              }
+            ];
+            pins = pinsFile;
+          };
       # Another directory stands in for the flake: the pin file is not in it.
       elsewhere = clusterIn ../../core;
       unnamed = clusterIn null;

@@ -21,10 +21,18 @@
 # Build:   kix check netpol-eks
 { kix, packages }:
 
+let
+  approvals = import ./approvals.nix;
+in
+
 kix.buildCluster {
   name = "netpol-eks";
   specialArgs = { inherit packages kix; };
   modules = [
+    (approvals.node-exporter {
+      namespace = "monitoring-system";
+      name = "node-exporter";
+    })
     kix.flavors.eks
     kix.modules.experimental.monitoring
 

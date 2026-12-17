@@ -65,10 +65,6 @@ pub struct GcArgs {
 /// Objects that `kix gc --full-scan` judges only when `--include` names them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Include {
-    /// Removed. Kix refuses it before `kix gc` runs
-    /// ([`crate::removed::GC_INCLUDE_UNSTAMPED`]).
-    #[value(hide = true)]
-    Unstamped,
     Unattributed,
     Copies,
 }

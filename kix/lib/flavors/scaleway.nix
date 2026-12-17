@@ -24,6 +24,7 @@ let
     inherit lib kix;
     inherit (config) clusterDomain;
   };
+  platformStorage = import ./platform-storage.nix { inherit kix; };
 in
 {
   cluster.provider = lib.mkDefault "scaleway";
@@ -59,18 +60,8 @@ in
       namespace = "kube-system";
     };
 
-    platform-storage = {
-      package = kix.mkImport {
-        kind = "StorageClass";
-        apiVersion = "storage.k8s.io/v1";
-        roles = [ "storageClasses" ];
-        out = {
-          # Default StorageClass on Kapsule. Override per cluster for other
-          # block classes or `sfs-standard`.
-          storageClassName = "sbs-default";
-          name = "sbs-default";
-        };
-      };
-    };
+    # Default StorageClass on Kapsule. Override per cluster for other
+    # block classes or `sfs-standard`.
+    platform-storage = platformStorage "sbs-default";
   };
 }

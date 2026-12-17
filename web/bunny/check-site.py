@@ -157,7 +157,7 @@ class Checks:
             "/download/0.11.0/kix-x86_64-linux.tar.gz",
             None,
             302,
-            location="https://github.com/kix-run/kix-releases/releases/download/v0.11.0/kix-x86_64-linux.tar.gz",
+            location="https://github.com/kix-run/kix/releases/download/v0.11.0/kix-x86_64-linux.tar.gz",
         )
         c("install script", "/install", None, 200, "text/plain", starts="#!")
         c(
@@ -178,6 +178,7 @@ class Checks:
         )
         c("search script", "/docs/pagefind/pagefind.js", None, 200, "javascript")
         c("llms.txt", "/docs/llms.txt", None, 200, "text/plain")
+        c("llms.txt to a Markdown client", "/docs/llms.txt", MD, 200, "text/plain")
         c("missing page", "/nope/", HTML, 404, "text/html")
         c("missing docs page", "/docs/nope/", HTML, 404, "text/html")
         c("Cloudflare Worker script not served", "/_worker.js", None, 404)

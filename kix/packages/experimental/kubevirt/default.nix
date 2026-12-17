@@ -13,8 +13,8 @@
 # admin ClusterRole `kubevirt.io:operator`, and the CRDs and webhooks
 # virt-operator installs are cluster-wide, so `conflictsWith` refuses a
 # second instance. virt-handler runs privileged, as root, in the host PID
-# namespace, so the namespace is labelled for the privileged Pod Security
-# level.
+# namespace. The package declares these pods with `scope.createdPods`, and
+# the cluster approves them in `approve.createdPods`.
 #
 # Nodes need /dev/kvm. On nodes without it, set
 # `extraSpec.configuration.developerConfiguration.useEmulation = true`, or
@@ -244,9 +244,6 @@ in
       maxVersion = "1.37";
       source = "KubeVirt's release policy (docs/release.md, Platform Support) and Kubernetes support periods at the v1.10.0 GA";
     };
-    # virt-operator runs virt-handler on every node, privileged, as root, in
-    # the host PID namespace. Upstream labels its namespace the same way.
-    podSecurity = "privileged";
     # The API server calls virt-operator's admission webhook, which the
     # operator serves on 8444 behind the Service it creates.
     network.intents.webhook.ingress = [
@@ -521,7 +518,7 @@ in
             namespace = ns;
           }
         ];
-        roles."${name}-operator" = (readJSON ./rbac/clusterrole-kubevirt-operator.json).rules;
+        roles."${name}-operator" = (scope.rbac.vendored ./rbac/clusterrole-kubevirt-operator.json).rules;
       };
 
       operatorRbac = scope.rbac.mkRoleSet scope {
@@ -532,14 +529,14 @@ in
             namespace = ns;
           }
         ];
-        roles."${name}-operator" = (readJSON ./rbac/role-kubevirt-operator.json).rules;
+        roles."${name}-operator" = (scope.rbac.vendored ./rbac/role-kubevirt-operator.json).rules;
       };
 
       # Aggregates into the built-in admin role, so namespace admins can
       # manage KubeVirt resources. Nothing binds it.
       adminClusterRole =
         let
-          upstream = readJSON ./rbac/clusterrole-kubevirt.io_operator.json;
+          upstream = scope.rbac.vendored ./rbac/clusterrole-kubevirt.io_operator.json;
         in
         scope.mkClusterResource {
           apiVersion = "rbac.authorization.k8s.io/v1";
@@ -886,6 +883,14 @@ in
             }
           else
             null;
+      };
+
+      # virt-operator creates virt-handler on every node, so Kix never
+      # renders its pods.
+      handlerPods = scope.createdPods {
+        needs.privileged = "virt-handler configures devices, networking, and storage on each node for the virtual machines it runs.";
+        needs.hostPID = "virt-handler shares the node PID namespace to reach the processes of virtual machines on its node.";
+        needs.runAsRoot = "virt-handler runs as root on the node.";
       };
 
       root = {

@@ -26,6 +26,7 @@
   containerBase,
   baseInstances,
   kixKeys,
+  netpolOn,
   ...
 }:
 
@@ -510,7 +511,16 @@ in
         });
         endpoint-in-cluster = evalFails (build {
           config = external { endpoint = "minio.store.svc:9000"; };
+          modules = [ netpolOn ];
         });
+        # Without egress enforcement the pod reaches the store anyway.
+        control-in-cluster-endpoint-unenforced =
+          !evalFails (build {
+            config = external { endpoint = "minio.store.svc:9000"; };
+          })
+          && !evalFails (build {
+            config = external { endpoint = "minio:9000"; };
+          });
         insecure-not-bool = evalFails (build {
           config = external { insecure = "true"; };
         });
@@ -522,13 +532,28 @@ in
         });
         endpoint-short-name = evalFails (build {
           config = external { endpoint = "minio:9000"; };
+          modules = [ netpolOn ];
         });
         endpoint-service-without-object-storage = evalFails (build {
           inClusterStore = true;
         });
         endpoint-in-cluster-domain = evalFails (build {
           config = external { endpoint = "minio.store.svc.cluster.local"; };
+          modules = [ netpolOn ];
         });
+        # The refusal's fix, the store as deps.endpointService, builds
+        # under enforcement.
+        control-endpoint-service-enforced =
+          !evalFails (build {
+            config.objectStorage.bucket = "traces";
+            inClusterStore = true;
+            modules = [ netpolOn ];
+          });
+        control-outside-endpoint-enforced =
+          !evalFails (build {
+            config = external { };
+            modules = [ netpolOn ];
+          });
         scheme-without-service = evalFails (build {
           config = external { } // {
             objectStorage = {

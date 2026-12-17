@@ -11,7 +11,8 @@
 # module such as `kix.modules.experimental.irsa-webhook`, puts a mechanism
 # (`cloud-identity-mechanisms.nix`) in the `out.cloudIdentity` of the
 # instance that claims the `cloudIdentity` role. The scope's `sealResource`
-# renders a bound ServiceAccount through it (`scope/builders.nix`).
+# renders a bound ServiceAccount through it (`render`), and the workload
+# builders shape the pods of that ServiceAccount with `forPod`.
 #
 # The identity goes on the instance that owns the ServiceAccount. When
 # another package picks the cloud, the two packages pass the cloud through
@@ -31,6 +32,7 @@
 let
   kixKeys = (import ../core/annotations.nix).keys;
   errors = import ../core/error.nix { inherit lib; };
+  workloadKinds = import ../core/workload-kinds.nix { inherit lib; };
 
   mechanisms = import ./cloud-identity-mechanisms.nix { inherit lib; };
   inherit (mechanisms) mechanismType;
@@ -253,6 +255,68 @@ let
         inherit (mechanism) description;
       };
 
+  # Return how the cloud identity of the ServiceAccount that pod spec
+  # `rawTemplateSpec` names shapes a workload of `kind`, called `subject`
+  # in errors: `metadata`, a function that adds the pod labels the
+  # mechanism needs and a `checksum/cloud-identity` annotation to the pod
+  # template metadata, the workload `annotations`, and the credential
+  # `egress` rules. Without an identity it changes nothing. `fail` is the
+  # calling scope's.
+  #
+  # The identity is the one `render` gave the ServiceAccount, so this reads
+  # only the mechanism's generic facts. A cloud's webhook gives credentials
+  # to a pod only when the pod starts, so the stamp makes a changed identity
+  # roll the pods. The workload annotation tells the deploy which
+  # environment variables the platform adds to each container. Only a
+  # serving kind carries it, because a changed annotation makes the deploy
+  # run a Job again. A pod with `hostNetwork: true` on a platform that does
+  # not serve such pods would run with the node's credentials, so it is
+  # refused.
+  forPod =
+    {
+      fail,
+      kind,
+      subject,
+      rawTemplateSpec,
+    }:
+    let
+      sa = rawTemplateSpec.serviceAccount or null;
+      identity = if sa == null then null else sa._build.cloudIdentity or null;
+    in
+    if identity == null then
+      {
+        metadata = m: m;
+        annotations = { };
+        egress = [ ];
+      }
+    else
+      {
+        metadata =
+          m:
+          if (rawTemplateSpec.hostNetwork or false) && !identity.servesHostNetwork then
+            fail {
+              id = "K2669";
+              message = "${subject} sets `hostNetwork: true` and uses ServiceAccount `${sa.out.name}`, which has a cloud identity${
+                lib.optionalString (identity.dependency != null) " from `deps.${identity.dependency}`"
+              }. ${identity.description} does not grant cloud identities to host-network pods, so they would run with the node's credentials. Kix rejected ${subject}.";
+              fix = "Use a separate ServiceAccount without a cloud identity, or remove `hostNetwork: true`.";
+            }
+          else
+            m
+            // {
+              labels = (m.labels or { }) // identity.podLabels;
+              annotations = (m.annotations or { }) // {
+                "checksum/cloud-identity" = identity.stamp;
+              };
+            };
+        annotations =
+          lib.optionalAttrs ((workloadKinds.kinds.${kind}.serves or false) && identity.podCheck != null)
+            {
+              ${kixKeys.cloudIdentityEnv} = builtins.toJSON identity.podCheck;
+            };
+        inherit (identity) egress;
+      };
+
   # Return what is wrong with cloud identity `dep` for software that calls
   # `cloud`, as `{ message; fix; }`, or null. `cloud` null means the software
   # takes no cloud identity, and the caller's `unused` is returned. A cloud
@@ -333,10 +397,7 @@ let
       arg ? null,
     }:
     let
-      fail = errors.failOf "cloudIdentity.use" {
-        inherit scope;
-        who = null;
-      };
+      fail = errors.failOf "cloudIdentity.use" scope;
       words = depWords arg;
       problem = identityProblem {
         inherit dep cloud;
@@ -399,10 +460,7 @@ let
       arg ? null,
     }@args:
     let
-      fail = errors.failOf "cloudIdentity.useIdentity" {
-        inherit scope;
-        who = null;
-      };
+      fail = errors.failOf "cloudIdentity.useIdentity" scope;
       words = depWords arg;
       depName =
         if builtins.isAttrs dep && dep ? _meta then
@@ -515,10 +573,7 @@ let
       provider,
     }:
     let
-      fail = errors.failOf "cloudIdentity.annotationsFor" {
-        inherit scope;
-        who = null;
-      };
+      fail = errors.failOf "cloudIdentity.annotationsFor" scope;
       r = render {
         inherit identity;
         provider =
@@ -559,5 +614,6 @@ in
     ambientProblem
     annotationsFor
     render
+    forPod
     ;
 }

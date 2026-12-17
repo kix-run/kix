@@ -1,0 +1,5 @@
+# 2026-12-15 · `kix/lib/plugins/netpol/module.nix` · The list of namespaces where the platform runs its own pods is a network policy option.
+
+`networkPolicy.platformNamespaces` says where Kubernetes or a cloud runs pods that Kix cannot see. The netpol plugin reads it to skip default deny, and the Pod Security check (`kix/lib/eval/checks/pod-security.nix`, given the list by `kix/lib/eval/cluster.nix`) reads it to skip the default `baseline` Pod Security level. That second reader also keeps its own list of kube-system, kube-public, and kube-node-lease. The fact belongs to the cluster, not to network policy. A cluster that turns network policy off still has to set a `networkPolicy` option to protect a platform namespace from the Pod Security default. The flavors set the list for network policy reasons only. Both features also repeat the test "Kix deploys a package here" in their own words.
+
+- Hit again 2026-12-16 while sorting library clean-up notes: the Pod Security check moved out of `buildCluster` and still takes the list from `networkPolicy`.

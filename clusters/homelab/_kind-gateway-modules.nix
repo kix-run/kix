@@ -12,6 +12,7 @@
   modules = [
     kix.flavors.kind
     ./base.nix
+    ((import ../approvals.nix).cilium { })
 
     (
       { lib, ... }:

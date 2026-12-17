@@ -1,0 +1,556 @@
+# The config.yaml the loki package renders, and the checks around it:
+# the built-in settings with or without a bucket, the paths and flags
+# `settings` and `extraArgs` may not touch, the schema and retention checks,
+# and the merge of `settings` over the built-in settings. default.nix holds
+# the package's documentation.
+{
+  scope,
+  lib,
+  kix,
+  httpPort,
+  dataPath,
+}:
+let
+  # The start of the package's filesystem schema period. Every instance
+  # deployed without a bucket keeps its logs under it.
+  filesystemFrom = "2024-04-01";
+
+  schemaPeriod = from: objectStore: {
+    inherit from;
+    store = "tsdb";
+    object_store = objectStore;
+    schema = "v13";
+    index = {
+      prefix = "index_";
+      period = "24h";
+    };
+  };
+
+  # Return the bucket Loki stores its logs in, or null without an s3Bucket
+  # dependency: the dependency's `out` and the day the bucket's period
+  # starts. Refuse a dependency without `bucketFrom`, and the reverse.
+  bucketOf =
+    config: s3Bucket:
+    if s3Bucket == null then
+      if config.bucketFrom != null then
+        scope.fail {
+          option = "bucketFrom";
+          message = "bucketFrom is set, but this instance has no s3Bucket dependency, so Loki has no bucket to store logs in.";
+          fix = "Connect deps.s3Bucket to an s3Bucket provider (such as a garage-bucket instance or a kix.mkImport), or remove bucketFrom.";
+        }
+      else
+        null
+    else if config.bucketFrom == null then
+      scope.fail {
+        dependency = "s3Bucket";
+        message = "s3Bucket is bound to ${s3Bucket._meta.namespaceName or "?"}/${
+          s3Bucket._meta.instanceName or "?"
+        }, but bucketFrom is not set. Kix cannot choose a start date automatically because a past date hides any logs already stored on the volume claim.";
+        fix = "Set bucketFrom (\"YYYY-MM-DD\", in UTC) to the first day Loki should store in the bucket: the deploy date or earlier for a new instance, or at least tomorrow (UTC) if the volume claim already holds logs. If that bucket is meant for another workload, set aliases on the bucket instance so it does not bind as s3Bucket.";
+      }
+    # Loki lists and reads chunks and the index, writes both, and the
+    # compactor deletes and rewrites them, so the key needs read and write.
+    # A provider that does not say (no `permissions`, or a right left out)
+    # is accepted.
+    else if
+      (s3Bucket.out.permissions.read or true) == false
+      || (s3Bucket.out.permissions.write or true) == false
+    then
+      let
+        missing = lib.filter (right: (s3Bucket.out.permissions.${right} or true) == false) [
+          "read"
+          "write"
+        ];
+      in
+      scope.fail {
+        id = "K4119";
+        dependency = "s3Bucket";
+        message = "deps.s3Bucket (${s3Bucket._meta.namespaceName or "?"}/${
+          s3Bucket._meta.instanceName or "?"
+        }) has permissions.${lib.concatStringsSep " and permissions." missing} = false. Loki reads and writes chunks and its index in the bucket, and its compactor deletes them, so it cannot run with this key.";
+        fix = "Connect deps.s3Bucket to the garage-bucket instance that writes this bucket, or set permissions.read = true and permissions.write = true on this one.";
+      }
+    # Loki keeps its index files and loki_cluster_seed.json in the bucket
+    # for as long as the store lives, and a rule over the whole bucket
+    # deletes them by age (operations/storage/retention.md upstream). A
+    # provider that does not say (no `expireAfterDays`) is accepted.
+    else if (s3Bucket.out.expireAfterDays or null) != null then
+      scope.fail {
+        id = "K1846";
+        dependency = "s3Bucket";
+        message = "deps.s3Bucket (${s3Bucket._meta.namespaceName or "?"}/${
+          s3Bucket._meta.instanceName or "?"
+        }) has expireAfterDays = ${toString s3Bucket.out.expireAfterDays}, so the store deletes every object in the bucket after that many days. That deletes Loki's index files and its cluster seed too, so older logs can no longer be read and the store breaks.";
+        fix = "Disable object expiry on the bucket (on garage-bucket, remove lifecycle.expireAfterDays or set it to null), or connect deps.s3Bucket to a separate bucket without object expiry. To expire old logs, set retention.period or retention.streams on this loki instance instead.";
+      }
+    else
+      {
+        inherit (s3Bucket) out;
+        from = config.bucketFrom;
+        # A bucket period starting on or before the filesystem period
+        # replaces it.
+        keepsFilesystem = config.bucketFrom > filesystemFrom;
+      };
+
+  builtinConfig =
+    { config, bucket }:
+    let
+      onBucket = bucket != null;
+      keepsFilesystem = !onBucket || bucket.keepsFilesystem;
+    in
+    {
+      auth_enabled = false;
+      server = {
+        http_listen_port = httpPort;
+        grpc_listen_port = 9095;
+        log_level = "info";
+      };
+      common = {
+        # The components reach each other over gRPC inside the one process.
+        # On loopback that traffic never leaves the pod, so network policy
+        # has no pod-to-itself rule to allow.
+        instance_addr = "127.0.0.1";
+        path_prefix = dataPath;
+        replication_factor = 1;
+        ring.kvstore.store = "inmemory";
+        # Loki allows one store under `common.storage`. It copies the S3
+        # settings to `storage_config.aws`, which every bucket period reads.
+        storage =
+          if onBucket then
+            {
+              # No key here: Loki's S3 client reads AWS_ACCESS_KEY_ID and
+              # AWS_SECRET_ACCESS_KEY from the environment when
+              # access_key_id is empty (buildS3Client in
+              # pkg/storage/chunk/client/aws/s3_storage_client.go).
+              s3 = {
+                endpoint = bucket.out.url;
+                bucketnames = bucket.out.bucket;
+                inherit (bucket.out) region;
+                s3forcepathstyle = bucket.out.pathStyle or false;
+              };
+            }
+          else
+            {
+              filesystem = {
+                chunks_directory = "${dataPath}/chunks";
+                rules_directory = "${dataPath}/rules";
+              };
+            };
+      };
+      schema_config.configs =
+        lib.optional keepsFilesystem (schemaPeriod filesystemFrom "filesystem")
+        ++ lib.optional onBucket (schemaPeriod bucket.from "s3");
+      limits_config = {
+        retention_period = config.retention.period;
+        allow_structured_metadata = true;
+        volume_enabled = true;
+      }
+      // lib.optionalAttrs (config.retention.streams != [ ]) {
+        retention_stream = config.retention.streams;
+      };
+      compactor = {
+        retention_enabled = true;
+        delete_request_store = if onBucket then "s3" else "filesystem";
+      }
+      // lib.optionalAttrs onBucket {
+        # Chunks the compactor has marked for deletion are recorded in the
+        # bucket, so a new claim still deletes them. Loki moves markers it
+        # finds on the claim there at start (pkg/compactor/compactor.go).
+        deletion_marker_object_store_prefix = "deletion-markers/";
+      };
+      query_range.results_cache.cache.embedded_cache = {
+        enabled = true;
+        max_size_mb = 100;
+      };
+      # Grafana's Logs Drilldown app reads detected patterns from here.
+      pattern_ingester.enabled = true;
+      analytics.reporting_enabled = false;
+    }
+    # With a bucket, a pod that stops normally writes its chunks there, so
+    # a claim lost later loses nothing that pod held.
+    // lib.optionalAttrs onBucket {
+      ingester.wal.flush_on_shutdown = true;
+    }
+    # The filesystem period beside a bucket one: `common.storage` holds the
+    # bucket, so the filesystem store is set here, on the same directory.
+    // lib.optionalAttrs (onBucket && keepsFilesystem) {
+      storage_config.filesystem.directory = "${dataPath}/chunks";
+    };
+
+  lockedPaths =
+    onBucket:
+    [
+      # Consumers send no X-Scope-OrgID header.
+      [ "auth_enabled" ]
+      # The Services, the probes, and `out` use httpPort.
+      [
+        "server"
+        "http_listen_port"
+      ]
+      # Every path Loki writes derives from `path_prefix` on the claim. The
+      # only other writable path is the /tmp emptyDir, which a restart
+      # empties, so these may not point elsewhere.
+      [
+        "common"
+        "path_prefix"
+      ]
+      [
+        "ingester"
+        "wal"
+        "dir"
+      ]
+      [
+        "storage_config"
+        "tsdb_shipper"
+        "active_index_directory"
+      ]
+      [
+        "compactor"
+        "working_directory"
+      ]
+      [
+        "common"
+        "storage"
+        "filesystem"
+      ]
+      # Loki's applyStorageConfig (pkg/loki/config_wrapper.go) assigns the
+      # last storage block it finds, so either of these replaces the store
+      # above without a word.
+      [
+        "common"
+        "storage"
+        "congestion_control"
+      ]
+      [
+        "common"
+        "storage"
+        "object_store"
+      ]
+      [
+        "common"
+        "instance_addr"
+      ]
+      # The ring defaults for every component: no memberlist Service exists
+      # to gossip over, and the one pod holds every stream. A component's own
+      # ring keys (`ingester.lifecycler.ring`) take precedence over `common`
+      # in Loki and are not locked.
+      [
+        "common"
+        "ring"
+        "kvstore"
+      ]
+      [
+        "common"
+        "replication_factor"
+      ]
+    ]
+    ++ lib.optionals onBucket (
+      # The bucket, its address, and its key come from deps.s3Bucket. The
+      # key is read from the environment, so none may be written here.
+      map (key: [
+        "common"
+        "storage"
+        "s3"
+        key
+      ]) (bucketAddressNames ++ bucketKeyNames)
+      ++ [
+        # Loki replaces `storage_config.aws` with `common.storage.s3`, so a
+        # value here would be dropped without a word.
+        [
+          "storage_config"
+          "aws"
+        ]
+        [
+          "storage_config"
+          "filesystem"
+        ]
+        # This switches every store to `storage_config.object_store`, away
+        # from the bucket above.
+        [
+          "storage_config"
+          "use_thanos_objstore"
+        ]
+        [
+          "compactor"
+          "delete_request_store"
+        ]
+        [
+          "compactor"
+          "deletion_marker_object_store_prefix"
+        ]
+      ]
+    );
+
+  # Loki applies flags after the config file, so a flag that sets a locked
+  # path overrides it.
+  ownedFlags =
+    onBucket:
+    let
+      locks = path: names: {
+        inherit names;
+        reason = "it overrides ${path} in config.yaml, which this package sets itself.";
+      };
+      # The flags refused since change record K1417, whose errors carry it.
+      since1417 = group: group // { id = "K1417"; };
+    in
+    [
+      {
+        names = [ "-target" ];
+        reason = "this package runs Loki in single-binary mode inside one pod.";
+      }
+      (locks "auth_enabled" [ "-auth.enabled" ])
+      (locks "server.http_listen_port" [ "-server.http-listen-port" ])
+      (locks "common.path_prefix" [ "-common.path-prefix" ])
+      (since1417 (locks "ingester.wal.dir" [ "-ingester.wal-dir" ]))
+      (since1417 (
+        locks "storage_config.tsdb_shipper.active_index_directory" [
+          "-tsdb.shipper.active-index-directory"
+        ]
+      ))
+      (since1417 (locks "compactor.working_directory" [ "-compactor.working-directory" ]))
+      (locks "common.storage.filesystem" [
+        "-common.storage.filesystem.chunk-directory"
+        "-common.storage.filesystem.rules-directory"
+      ])
+      (since1417 {
+        families = [
+          "-common.storage.congestion-control"
+          "-common.storage.object-store"
+        ];
+        reason = "it overrides the storage backend this package configures (use deps.s3Bucket and bucketFrom for S3 storage).";
+      })
+      (since1417 {
+        names = [
+          "-store.retention"
+          "-compactor.retention-enabled"
+        ];
+        reason = "it overrides the retention settings this package validates (use retention.period, retention.streams, or settings.compactor.retention_enabled instead).";
+      })
+      (since1417 {
+        names = [ "-schema-config-file" ];
+        reason = "it replaces schema_config in config.yaml, bypassing the package's storage period checks (configure extra periods in settings.schema_config.configs instead).";
+      })
+      (locks "common.instance_addr" [ "-common.storage.ring.instance-addr" ])
+      (locks "common.ring.kvstore" [ "-common.storage.ring.store" ])
+      (locks "common.replication_factor" [ "-common.storage.ring.replication-factor" ])
+    ]
+    ++ lib.optionals onBucket [
+      {
+        # `-s3.*` sets `storage_config.aws`, and `-object-store.*` the
+        # store `-use-thanos-objstore` switches to.
+        families = [
+          "-common.storage.s3"
+          "-s3"
+          "-object-store"
+        ];
+        names = [
+          "-use-thanos-objstore"
+          "-local.chunk-directory"
+          "-compactor.delete-request-store"
+          "-compactor.deletion-marker-object-store-prefix"
+        ];
+        reason = "it overrides the S3 bucket settings configured from deps.s3Bucket (configure the bucket on the deps.s3Bucket provider, or set HTTP tuning under settings.common.storage.s3).";
+      }
+    ];
+
+  # Refuse schema periods that would read or write the wrong store: with a
+  # bucket, every period before `bucketFrom` is on the claim, one starts on
+  # `bucketFrom`, and every later one is in the bucket. Loki names its S3
+  # store either "s3" or "aws".
+  checkSchema =
+    bucket: merged:
+    let
+      configs = merged.schema_config.configs or [ ];
+      storeOf = p: p.object_store or null;
+      fromOf = p: toString (p.from or "");
+      wrong = builtins.filter (
+        p:
+        if fromOf p < bucket.from then
+          storeOf p != "filesystem"
+        else
+          !(builtins.elem (storeOf p) [
+            "s3"
+            "aws"
+          ])
+      ) configs;
+      startsOnTime = builtins.any (
+        p:
+        fromOf p == bucket.from
+        && builtins.elem (storeOf p) [
+          "s3"
+          "aws"
+        ]
+      ) configs;
+      # bucket-guard.py finds the filesystem store's tables by the name
+      # `index_<day>`, so every period keeps the package's prefix and its
+      # 24h tables.
+      renamed = builtins.filter (
+        p: (p.index.prefix or null) != "index_" || (p.index.period or null) != "24h"
+      ) configs;
+    in
+    if bucket == null then
+      merged
+    else if renamed != [ ] then
+      scope.fail {
+        option = "settings.schema_config.configs";
+        message = "When deps.s3Bucket is set, every entry in settings.schema_config.configs must set index.prefix = \"index_\" and index.period = \"24h\" so the bucket-guard init container can check existing index tables on the PersistentVolumeClaim. Non-matching entries: ${builtins.toJSON renamed}.";
+        fix = "Set index = { prefix = \"index_\"; period = \"24h\"; } on every entry in settings.schema_config.configs.";
+      }
+    else if wrong == [ ] && startsOnTime then
+      merged
+    else
+      scope.fail {
+        option = "settings.schema_config.configs";
+        message = "settings.schema_config.configs does not match bucketFrom (\"${bucket.from}\"). Every period before ${bucket.from} must set object_store = \"filesystem\", one period must start on ${bucket.from}, and every period from ${bucket.from} onward must set object_store = \"s3\". Invalid or incomplete periods: ${
+          builtins.toJSON (if wrong != [ ] then wrong else configs)
+        }.";
+        fix = "Include the package's built-in periods when overriding schema_config.configs, and set object_store = \"s3\" on the period starting at ${bucket.from} and on any later periods.";
+      };
+
+  # The `retention` options own these paths.
+  retentionPaths = [
+    "retention_period"
+    "retention_stream"
+  ];
+
+  # Refuse retention periods Loki refuses at start, or applies wrongly.
+  # A period is a whole number of days, since the compactor deletes whole
+  # 24h index tables (operations/storage/retention.md upstream), and a
+  # stream's period is at least a day (Limits.Validate in
+  # pkg/validation/limits.go).
+  retentionProblems =
+    config:
+    let
+      day = 24 * 3600;
+      seconds = kix.durations.toSeconds;
+      period = config.retention.period;
+      short = builtins.filter (s: seconds s.period < day) config.retention.streams;
+      partDays = builtins.filter (
+        s: seconds s.period >= day && lib.mod (seconds s.period) day != 0
+      ) config.retention.streams;
+    in
+    lib.optional (lib.mod (seconds period) day != 0) {
+      option = "retention.period";
+      message = "retention.period is \"${period}\", which is not a multiple of 24 hours. Loki expires logs in whole 24-hour index tables.";
+      fix = "Set retention.period to a whole number of days (such as \"168h\" or \"30d\"), or to \"0s\" to keep logs indefinitely.";
+    }
+    ++ map (s: {
+      option = "retention.streams";
+      message = "The retention.streams entry for ${s.selector} sets period = \"${s.period}\", which is less than 24 hours. Loki rejects per-stream retention periods shorter than 24h.";
+      fix = "Set period on that entry to a multiple of 24h (at least \"24h\", such as \"24h\" or \"7d\").";
+    }) short
+    ++ map (s: {
+      option = "retention.streams";
+      message = "The retention.streams entry for ${s.selector} sets period = \"${s.period}\", which is not a multiple of 24 hours. Loki expires logs in whole 24-hour index tables.";
+      fix = "Set period on that entry to a whole number of days (a multiple of 24h, such as \"48h\" or \"8760h\").";
+    }) partDays;
+
+  # The keys of `common.storage.s3` that the s3Bucket dependency fills:
+  # the key itself, which Loki reads from the environment, and the
+  # bucket's address.
+  bucketKeyNames = [
+    "access_key_id"
+    "secret_access_key"
+    "session_token"
+  ];
+  bucketAddressNames = [
+    "s3"
+    "endpoint"
+    "bucketnames"
+    "region"
+    "s3forcepathstyle"
+    "insecure"
+  ];
+
+  # Data paths that could leave the claim, and storage blocks Loki applies
+  # over the package's store. Refused with K1417 before the merge, so the
+  # error names the change record.
+  newlyLockedPaths = [
+    [
+      "ingester"
+      "wal"
+      "dir"
+    ]
+    [
+      "storage_config"
+      "tsdb_shipper"
+      "active_index_directory"
+    ]
+    [
+      "compactor"
+      "working_directory"
+    ]
+    [
+      "common"
+      "storage"
+      "congestion_control"
+    ]
+    [
+      "common"
+      "storage"
+      "object_store"
+    ]
+  ];
+
+  # The rendered config.yaml: `settings` over `builtinConfig`, nulls removed.
+  mergeSettings =
+    config: bucket:
+    let
+      inSettings = builtins.filter (k: config.settings.limits_config or { } ? ${k}) retentionPaths;
+      problems = retentionProblems config;
+      retentionOff = (config.settings.compactor.retention_enabled or null) == false;
+      s3Settings = config.settings.common.storage.s3 or { };
+      inlineKeys = builtins.filter (k: builtins.isAttrs s3Settings && s3Settings ? ${k}) bucketKeyNames;
+      inlineAddress = builtins.filter (
+        k: builtins.isAttrs s3Settings && s3Settings ? ${k}
+      ) bucketAddressNames;
+      newlyLocked = builtins.filter (path: lib.hasAttrByPath path config.settings) newlyLockedPaths;
+    in
+    if problems != [ ] then
+      scope.fail problems
+    else if retentionOff && config.retention.streams != [ ] then
+      scope.fail {
+        option = "retention.streams";
+        message = "retention.streams configures per-stream expiration, but settings.compactor.retention_enabled is false, so Loki would never delete expired logs.";
+        fix = "Remove settings.compactor.retention_enabled = false (retention is enabled by default), or remove retention.streams.";
+      }
+    else if inSettings != [ ] then
+      scope.fail {
+        id = "K8214";
+        option = "settings.limits_config";
+        message = "settings sets limits_config.${builtins.head inSettings}, which is now configured through the retention options so Kix can validate retention durations at build time.";
+        fix = "Remove it from settings.limits_config, and set retention.period (for limits_config.retention_period) or retention.streams (for limits_config.retention_stream).";
+      }
+    else if newlyLocked != [ ] then
+      scope.fail {
+        id = "K1417";
+        option = "settings";
+        message = "settings sets ${lib.concatStringsSep "." (builtins.head newlyLocked)}, which this package locks so Loki cannot move working files off the PersistentVolumeClaim or override the package's storage backend.";
+        fix = "Remove it from settings. To store logs in an S3 bucket, connect deps.s3Bucket and set bucketFrom.";
+      }
+    else if bucket != null && inlineKeys != [ ] then
+      scope.fail {
+        option = "settings.common.storage.s3";
+        message = "settings sets common.storage.s3.${builtins.head inlineKeys}, which would place S3 credentials in the plain-text ConfigMap. This package injects AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY from deps.s3Bucket instead.";
+        fix = "Remove it from settings, and store the access key in the Secret provided by deps.s3Bucket's credentials.";
+      }
+    else if bucket != null && inlineAddress != [ ] then
+      scope.fail {
+        option = "settings.common.storage.s3";
+        message = "settings sets common.storage.s3.${builtins.head inlineAddress}, which this package configures automatically from deps.s3Bucket.";
+        fix = "Remove it from settings. To change the bucket or endpoint, configure the provider bound to deps.s3Bucket.";
+      }
+    else
+      checkSchema bucket (
+        lib.filterAttrsRecursive (_: v: v != null) (
+          kix.mergeGuarded {
+            inherit scope;
+            option = "settings";
+            locked = lockedPaths (bucket != null);
+          } (builtinConfig { inherit config bucket; }) config.settings
+        )
+      );
+in
+{
+  inherit bucketOf mergeSettings ownedFlags;
+}

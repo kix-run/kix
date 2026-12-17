@@ -56,14 +56,14 @@
 #
 # A consumer reads the same `out` as from stackgres-database:
 #
-#   env = kix.mkEnv {
+#   env = kix.mkEnvVars {
 #     DB_HOST = database.out.host;
 #     DB_PORT = database.out.port;
 #     DB_NAME = database.out.database;
-#   } (database.out.credentials.out.mkEnv {
+#   } ++ database.out.credentials.out.mkEnv {
 #     DB_USER = "username";
 #     DB_PASSWORD = "password";
-#   });
+#   };
 #
 # `out`:
 #   out.host, out.port      the postgres dependency's Service: the
@@ -171,7 +171,7 @@ in
         assertion = stated == [ ];
         option = "extensionVersions";
         message = "extensionVersions cannot set ${lib.concatStringsSep ", " stated} because extensions on cnpg-cluster already sets the version for this Database. Kix stopped the build.";
-        fix = "Remove ${lib.concatStringsSep ", " stated} from extensionVersions. To change the installed version, update image and version in extensions on the cnpg-cluster instance.";
+        fix = "Remove ${lib.concatStringsSep ", " stated} from extensionVersions. To change the installed version, update image and provides in extensions on the cnpg-cluster instance.";
       }
       {
         assertion = unrequested == [ ];
@@ -239,29 +239,11 @@ in
         (via `out.extensions`). When omitted for an extension, CloudNativePG
         installs the image's default version and leaves it unchanged across
         upgrades. For extensions configured in `extensions` on `cnpg-cluster`,
-        set `version` there instead; setting them in `extensionVersions` stops
-        the build.
+        set their versions in `provides` on `cnpg-cluster` instead. Listing them
+        in `extensionVersions` stops the build.
       '';
     };
 
-    password = lib.mkOption {
-      type = lib.types.nullOr lib.types.anything;
-      default = null;
-      visible = false;
-      description = "Removed. Setting it fails the build with a message that names the `password` dependency.";
-    };
-    passwordSource = lib.mkOption {
-      type = lib.types.nullOr lib.types.anything;
-      default = null;
-      visible = false;
-      description = "Removed. Setting it fails the build with a message that names the `password` dependency.";
-    };
-    passwordHash = lib.mkOption {
-      type = lib.types.nullOr lib.types.anything;
-      default = null;
-      visible = false;
-      description = "Removed. Setting it fails the build with a message that names the `password` dependency.";
-    };
   };
 
   build =
@@ -301,21 +283,7 @@ in
       passwordAdvice = "Give the password as the dependency `password`: a packages.secret instance in this namespace with source set to a SOPS file that holds `password`, and keys = [ \"password\" ], wired with deps.password = ref.<namespace>.<instance>. A secret that Kix does not fill from a SOPS file, such as a secret-ref or an external-secret, must also hold `username`, equal to the database's user, and list it in keys.";
 
       _passwordCheck =
-        if config.password != null then
-          scope.fail {
-            id = "K9503";
-            option = "password";
-            message = "password was removed, because it put the password in plain text in Kix's local store and in the built Secrets.";
-            fix = passwordAdvice;
-          }
-        else if config.passwordSource != null || config.passwordHash != null then
-          scope.fail {
-            id = "K6023";
-            option = "passwordSource";
-            message = "passwordSource and passwordHash were removed.";
-            fix = "${passwordAdvice} Use the same file.";
-          }
-        else if password == null then
+        if password == null then
           scope.fail {
             message = "has no `password` dependency.";
             fix = passwordAdvice;

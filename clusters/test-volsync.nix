@@ -17,6 +17,10 @@
 { kix, packages }:
 
 let
+  approvals = import ./approvals.nix;
+in
+
+let
   # Test values only. The store reads the root user's keys; the restic
   # mover reads the same keys from the repository Secret.
   accessKeyId = "volsync-test";
@@ -120,6 +124,7 @@ in
 kix.buildCluster {
   name = "volsync";
   modules = [
+    (approvals.cilium { })
     kix.flavors.kind
     (
       { ref, config, ... }:

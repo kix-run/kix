@@ -1,0 +1,3 @@
+# 2026-12-16 · `kix/lib/vocab/default.nix`, `kix/lib/default.nix` · `kix.scorecard` is a different value for packages and for cluster definitions.
+
+A package's `kix.scorecard` holds only `effectiveSeverity`, defined inline in `vocab/default.nix`. A cluster definition's `kix.scorecard` is the whole evaluator from `kix/lib/scorecard.nix`, because `kix/lib/default.nix` puts its own `scorecard` over the one from `kixlib`. Docs and readers have to say which audience they mean, and `effectiveSeverity` is absent from the cluster one. The `effectiveSeverity` logic also has no file of its own, so it sits among the vocabulary wiring. Renaming one of the two would remove the clash.

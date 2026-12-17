@@ -68,11 +68,6 @@ in
     version = release;
     description = "OpenEBS LocalPV-ZFS CSI driver: PersistentVolumes as ZFS datasets or zvols on each node's existing pool";
     owner = "platform";
-    unsafe = [
-      "privileged"
-      "run-as-root"
-    ];
-    podSecurity = "privileged";
     defaultAliases = [ "zfsLocalPv" ];
     conflictsWith = [ "cluster:zfsLocalPv" ];
     k8s = {

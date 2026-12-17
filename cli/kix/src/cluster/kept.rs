@@ -80,7 +80,7 @@ pub fn not_kept(sent: &Value, stored: &Value) -> Vec<NotKeptField> {
     {
         return Vec::new();
     }
-    let builtin = types::is_known_api(sent);
+    let builtin = types::is_builtin_api(sent);
     let secret = types::is_secret(sent);
     let sent_view = sent_view(sent, stored, secret);
     let stored_view = stored_view(stored, secret);

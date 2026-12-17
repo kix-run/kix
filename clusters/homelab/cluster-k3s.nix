@@ -14,6 +14,7 @@
 kix.buildCluster {
   specialArgs = { inherit packages kix; };
   modules = [
+    ((import ../approvals.nix).cilium { cgroupRoot = "/sys/fs/cgroup"; })
     kix.flavors.k3s
     ./base.nix
 

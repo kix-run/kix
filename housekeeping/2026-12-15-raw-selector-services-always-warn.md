@@ -1,0 +1,3 @@
+# 2026-12-15 · `kix/lib/rules/architecture.nix` · `serviceSelectorFromWorkload` warns on every Service that selects with `rawSelector`, though `rawSelector` is the documented way out of a cycle.
+
+A StatefulSet's headless Service must select with `rawSelector`, because the StatefulSet names the Service and `out.selector` would recurse. A Service that the workload reads at start (vCluster looks up its own Service and exits without it) must not wait for the workload either. Each such Service either carries an `accept` entry or leaves a warning (`kix/packages/experimental/mayastor/etcd.nix` etcdHeadless warns; `kix/packages/experimental/vcluster/default.nix` accepts three times). The rule cannot tell a deliberate raw selector from a literal one.

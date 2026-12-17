@@ -9,7 +9,7 @@
 { lib }:
 let
   errors = import ./error.nix { inherit lib; };
-  inherit (errors) registry;
+  inherit (import ./util.nix { inherit lib; }) nearest;
 
   defaultName = "library.packageWarning";
 
@@ -150,7 +150,7 @@ rec {
     let
       r = if builtins.isString w then { message = w; } else w;
       rule = r.rule or null;
-      near = if builtins.isString rule then registry.nearest shorts rule else null;
+      near = if builtins.isString rule then nearest shorts rule else null;
       message = if builtins.isString (r.message or null) then r.message else "(no message)";
     in
     if !builtins.isAttrs r then

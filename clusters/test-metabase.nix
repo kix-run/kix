@@ -19,9 +19,14 @@
 
 { kix, packages }:
 
+let
+  approvals = import ./approvals.nix;
+in
+
 kix.buildCluster {
   name = "test-metabase";
   modules = [
+    (approvals.cilium { })
     kix.flavors.kind
     (
       { ref, ... }:

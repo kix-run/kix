@@ -10,6 +10,7 @@
 
 let
   inherit (import ../core/error.nix { inherit lib; }) fail;
+  inherit (import ./helpers.nix { inherit lib; }) instKey;
   # Strip `/nix/store/<hash>-source/` from store paths for error messages.
   relativeFile =
     file:
@@ -266,7 +267,7 @@ in
               origin = "pin";
               pin = {
                 map = "instances";
-                key = "${namespaceName}/${instanceName}";
+                key = instKey namespaceName instanceName;
               };
               dependency = null;
             }

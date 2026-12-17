@@ -102,9 +102,9 @@ mod tests {
 
     #[test]
     fn one_error_is_read_with_quotes_and_newlines() {
-        let json = r#"{"errors":[{"id":"K9503","instance":"shop/db","package":"cnpg-database","message":"the \"password\" option was removed.\nIt kept it in plain text.","fix":"Set this line:\n  deps.password = ref.shop.db-login;","option":"password","dependency":"password","clusterOption":"cluster.domain"}]}"#;
+        let json = r#"{"errors":[{"id":"K0001","instance":"shop/db","package":"cnpg-database","message":"the \"password\" option was removed.\nIt kept it in plain text.","fix":"Set this line:\n  deps.password = ref.shop.db-login;","option":"password","dependency":"password","clusterOption":"cluster.domain"}]}"#;
         let text = stderr(&[
-            "[K9503] shop/db (cnpg-database): the \"password\" option was removed.",
+            "[K0001] shop/db (cnpg-database): the \"password\" option was removed.",
             "It kept it in plain text.",
             &format!("{MARKER}{json}"),
         ]);
@@ -112,7 +112,7 @@ mod tests {
         assert_eq!(
             errors.errors,
             vec![LibraryRecord {
-                id: Some("K9503".into()),
+                id: Some("K0001".into()),
                 rule: None,
                 instance: Some("shop/db".into()),
                 package: Some("cnpg-database".into()),
@@ -126,7 +126,7 @@ mod tests {
         );
         assert_eq!(
             errors.to_string(),
-            "[K9503] shop/db (cnpg-database): the \"password\" option was removed.\n\
+            "[K0001] shop/db (cnpg-database): the \"password\" option was removed.\n\
              It kept it in plain text.\n\
              Option: password\n\
              Dependency: password\n\

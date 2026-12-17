@@ -104,4 +104,20 @@ rec {
       instance
     else
       "${instance} (auto-instantiated for ${builtins.concatStringsSep ", " addedFor})";
+
+  # Return the name in `known` closest to `name`, or null when none is close
+  # enough to be the same name misspelt.
+  nearest =
+    known: name:
+    let
+      scored = map (k: {
+        name = k;
+        distance = lib.strings.levenshtein name k;
+      }) known;
+      best = builtins.foldl' (a: b: if a == null || b.distance < a.distance then b else a) null scored;
+    in
+    if best != null && best.distance <= lib.max 2 (builtins.stringLength name / 3) then
+      best.name
+    else
+      null;
 }

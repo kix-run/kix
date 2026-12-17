@@ -1,177 +1,391 @@
 # kix/lib architecture
 
-Internals map for editing the compiler. The tree is organized by ring: the deeper the ring, the higher the bar for changes. For authoring packages, read `docs/src/content/docs/reference/` and `.claude/skills/package-authoring/SKILL.md` instead.
+A map of the compiler for a maintainer who edits it. It names the parts, the
+order they run in, and the file that owns each decision. The detail of one
+file lives in that file's header comment and its function comments, so read
+the file before you change it. `flowcharts.md` explains the central idea,
+string context as a dependency channel, with one example. To write a package,
+read `docs/src/content/docs/reference/` and
+`.claude/skills/package-authoring/SKILL.md` instead.
 
-## Layout by ring
+## Rings and the import rule
 
-```
-core/     Ring 0: the artifact. Sealing, string-context machinery, and PackageInstance/Activation CRs.
-eval/     Ring 1: the pipeline. Module eval, DI, fixpoints, edge analysis, hooks, and validation.
-scope/    Ring 1: the authoring surface. Builders, validators, and labels.
-vocab/    Open vocabulary: helper libraries for packages. They import from core/ (see below), never from eval/, scope/, or plugins/.
-plugins/  Ring 2: cross-cutting layers attached via hooks (netpol, availability).
-```
-
-`vocab/` sits above `core/`: most vocab files import `core/error.nix` for error records, `vocab/compose.nix` also imports `core/annotations.nix`, `core/facts.nix`, `core/markers.nix`, `core/normalize.nix`, and `core/version.nix`, and `vocab/health-check.nix` imports `core/resource.nix`. `eval/` and `scope/` import vocab files in turn, so a vocab file must not import from them.
-
-Root files: `default.nix` (entry + YAML emission), `library-version.nix` (the library's version from `cli/Cargo.toml`, which `vocab/default.nix` exposes as `kix.version` to cluster functions, cluster modules, and packages, and `mkFlake.nix` reads for `kixLibrary.version` and `heldBack`), `modules.nix` (option schema + hook options + plugin imports), `mkFlake.nix`, `meta.nix`, `env.nix`, `scorecard.nix`, `unsafe.nix`, `rules/`, `flavors/`, `helm.nix` + `helm-dag.nix`. The monitoring module lives outside the library, in `kix/modules/` (`kix/modules/default.nix` builds `kix.modules` with `core/levels.nix`).
-
-`helm.nix` has two routes, chosen by its `helmRoute` argument, which `default.nix` passes through. Under `"placeholder"` (the `kix` builder) it does not run Helm. A chart fetch and a chart render are placeholder derivations of system `kix-helm`, whose spec (`kixHelmFetch`, `kixHelmSpec`) names the exact Helm release from `helm-versions.json`. Evaluation stops at a missing placeholder output. The CLI (`cli/kix-core/src/eval/helm.rs`) then pulls or renders the chart, writes the output into Kix's own store, and evaluates again. Under `"nix"` (the `nix` builder) the same specs (`fetchSpec`, `renderSpec`) become ordinary derivations: `helmPullArgs` and `helmTemplateArgs` turn a spec into the command line the CLI runs, with the official Helm build from `helm-versions.json` and `yq-go` from `pkgs`, and evaluation reads the render through import from derivation. A fetch keeps its name and fixed hash, so a chart has one store path under both routes. Bump `specVersion` in both places when a spec field or the render's JSON changes meaning, and change `helmTemplateArgs` with `render` in the CLI.
-
-`mkFlake.nix` also reads `[versions]` from `kix.toml`, the clusters each Kix library input builds. A flake's outputs read only the input `kix`, and the CLI replaces it with a cluster's own input before it evaluates, so `onItsLibrary` fails a cluster that is evaluated with another input's library (plain `nix build`), or that the table leaves out. A library older than the tag `flake.lock` records for `kix` is held back (`heldBack`) and skips `mkFlake` arguments it does not know; otherwise an unknown argument is an error, raised when an output is read.
-
-`mkFlake.nix` reads `kix.toml` from `inputs.self` (`kixConfig.builder`), imports the library twice (`kix` and `kixNix`), and resolves the clusters with each (`kixClusters`, `kixClustersNix`). Only the copy a command reads is evaluated. Under `builder = "nix"`, `packages.<system>.cluster-<name>` and the checks use the nix route, and `cluster-<name>-activation` links the files of `activationFiles` (the same paths `activationIndex` lists) plus the index itself. `kixLib` hands back the library instance the builder uses (`kix` or `kixNix`) with the package catalog, for flakes that merge these outputs into their own.
-
-## Pipeline
+The tree is ordered by ring. The deeper the ring, the more depends on it and
+the higher the bar for a change.
 
 ```
-flake.nix → mkFlake.nix → buildCluster (eval/cluster.nix)
-  1. evalModules (modules.nix, imports plugins/netpol/module.nix + plugins/availability/module.nix)
-  2. computeAutoInstances (eval/auto.nix)      # explicit wins
-  3. namespaces: real vs sentinel (`_`-prefixed); a sentinel instance's PI goes to cluster.recordNamespace
-  4. resolution index (eval/resolve.nix)       # DNS-like DI map
-  5. phase-1 pre-pass                          # introspect, resolve dep targets, config injections
-                                               # (`ref.<ns>.<inst>` is a static pointer built over
-                                               # every name step 2 could produce)
-  6. instanceConfigs fixpoint                  # config-only; breaks function-injection cycles
-  7. clusterInstances fixpoint: evaluateInstance (eval/instance.nix)
-       mkScope (scope/) → build entries folded with `mergeCollide` (parts fixpoint + overlays)
-       → sealWorkload: edges → dnsDeps → workloadInterceptors → podSpec merge + pre-seal requires splice
-       → collect → closure diagnostics → instanceProcessors → PI CR → view
-  8. clusterProcessors (default-deny, platform intents, scrape policies, enforcer assertions)
-     → aggregate, Activation CR, package index, extraImages
-  → mkManifests → YAML dir (default.nix)
+core/     Ring 0: the artifact. Sealing, string context, facts, error records, kind tables, PackageInstance and Activation.
+vocab/    The helpers packages read as `kix.*`. Sits above core/.
+scope/    Ring 1: the authoring surface a package receives as `scope`. Builders, validators, labels.
+eval/     Ring 1: the pipeline. Module evaluation, dependency resolution, the fixpoints, edge analysis, hooks, checks.
+helm/     Chart import (`helm.nix` is its entry). Renders charts and wraps their objects for scope.
+plugins/  Ring 2: cross-cutting layers that attach only through hooks (netpol, availability).
+rules/    The registry of finding names and the built-in scorecard rules.
 ```
+
+Imports point down the rings, never up:
+
+- `core/` imports only `core/`. The test `lib-core-ring` checks this. When a
+  core function needs a fact from a higher ring, such as the names in
+  `rules/registry.nix`, the caller passes it in.
+- `vocab/` files import `core/` and each other, never `eval/`, `scope/`, or
+  `plugins/`. `vocab/default.nix` also imports `scorecard.nix`,
+  `rules/registry.nix`, `surface.nix`, `library-version.nix`, and
+  `kix/contracts`, and `vocab/expose.nix` imports `kix/contracts`.
+  `kix/contracts/default.nix` imports only leaf vocab files, never
+  `vocab/default.nix`, so the two do not import each other.
+- `scope/` imports `core/`, `vocab/`, `scorecard.nix`, `rules/registry.nix`,
+  and two leaf files of `eval/` (`pod-security.nix`, `approvals.nix`).
+- `eval/` imports everything below it, including `scope/`.
+- `helm/` imports `core/`, `helm-dag.nix`, and `eval/helpers.nix`.
+- `plugins/` import `core/` and `eval/edges.nix`. `modules.nix` loads the
+  plugin modules, and `flavors/platform-network-policy.nix` reads
+  `plugins/netpol/standard.nix`. `eval/` and `scope/` import no plugin file.
+  They reach a plugin through its hooks and the options it declares.
+- `rules/` import `core/`, and `rules/security.nix` reads
+  `plugins/netpol/widening.nix` for the texts of one rule.
+
+Add a cross-cutting concern as a plugin that registers hooks, and keep it
+out of `eval/` and `scope/`. Availability is the model: the levels, ceilings,
+failure domains, and their checks are core (`core/availability.nix`,
+`eval/availability.nix`), so a cluster without the availability plugin still
+resolves levels and enforces ceilings. It loses only the derived topology
+spread and PodDisruptionBudgets.
+
+## The three `kix` sets
+
+A package function receives the `kix` that `vocab/default.nix` builds, which
+`eval/instance.nix` extends per instance. A cluster definition reads the one
+`default.nix` builds (`kix.lib` in a flake). A cluster module receives the one
+`eval/cluster.nix` passes in `specialArgs`. `surface.nix` lists every name in
+the three sets and the sets that offer it, and a builder that defines a name
+it does not list stops evaluation.
+
+## Evaluation pipeline
+
+```
+flake.nix → mkFlake.nix → default.nix → buildCluster (eval/cluster.nix)
+  1. evalModules over modules.nix, which imports the plugin modules
+  2. approve-only blocks split off, auto-instantiation (eval/auto.nix), merge
+  3. namespaces: real, or a sentinel (`_` prefix) whose records go to cluster.recordNamespace
+  4. resolution index (eval/resolve.nix), roles index (eval/roles.nix), the dns provider
+  5. phase 1: call each package with a placeholder scope, find its dependencies,
+     resolve each once (`resolutions`), collect config injections
+  6. config fixpoint (`instanceEvaluations`): every instance's config, once
+  7. instance fixpoint (`clusterInstances`): evaluateInstance (eval/instance.nix)
+       mkScope (scope/) → build entries merged with mergeCollide (parts fixpoint, overlays)
+       → each workload: shapeWorkload → checkAndSealWorkload → sealWorkload
+           (edges, DNS dependency, workloadInterceptors, podSpec merge, requires splice, seal)
+       → drain _build.injectedResources → instanceProcessors → instance checks
+       → PackageInstance → view
+  8. clusterProcessors → scorecard → Activation, package index, activation index
+  9. `checks`: the cluster checks (eval/checks/), forced in a fixed order;
+     failed assertions last, together in one error
+  → mkManifests (default.nix) → YAML directory
+```
+
+Each pass reads only the settled results of the one before it. The config
+fixpoint lets a `deps.<arg>.config` function read a consumer's config without
+building anything. The instance fixpoint lets an instance read another's
+`out`, and the parts fixpoint lets an instance's parts refer to each other.
+Phase 1 and the instance call the package with the same availability and
+`kix` (`packageInputs`).
+
+## The sealed resource
+
+`mkResource` (`core/resource.nix`) seals a manifest with `builtins.toFile`.
+The store path is the resource's identity, and a dependency is the store path
+of another resource in the manifest's string context. Nothing declares an edge
+by hand, except `requires` and `extraDeps` for ordering without a reference.
+`kix.run/depends-on` records every edge, tagged by kind. Sealing is one-way, so
+anything that adds a dependency to a workload runs before the seal, in
+`sealWorkload`.
+
+String context carries two channels. Identity paths order the deploy. Fact
+tokens (`core/facts.nix`) say "dialing this value reaches these pods on these
+ports". Address fields of `out` mint them, non-workload resources conduct them,
+and workloads terminate them, where `eval/edges.nix` turns them into network
+edges and DNS dependencies. They are stripped before the seal.
+
+A sealed resource has a public surface and one private record:
+
+- Public: `out`, `manifest`, `rawManifest`, `outPath`, the identity fields
+  (`apiVersion`, `kind`, `name`, `namespace`, `requires`, `extraDeps`),
+  `factTokens`, a workload's `rawSelector`, and `_warnings`, the channel for
+  warnings outside the manifest.
+- `_build`: what the build keeps about the object outside the manifest.
+  `kind` (from `core/resource.nix`); `builtBy`, `needs`, `accept`, and
+  `cloudIdentity` (from `sealWith`); `injectedResources`, `hookMarks`, and
+  `availability` (from `sealWorkload`); `acceptAbsent` (on chart objects).
+  A layer adds fields with `r._build // { ... }`. A reader writes
+  `r._build.<field> or <default>`, because an import marker or a hook's
+  object may lack a field. The test `package-private-names` keeps packages
+  off it.
+
+`out.identityHash` moves when the object or anything it depends on moves, and
+orders the deploy. `out.contentHash` moves only when the object's own data
+moves, and drives pod restarts. `core/resource.nix` explains both.
+
+## Other invariants
+
+- A custom kind is declared once through `declareKind`
+  (`core/kind-decl.nix`), from `scope.mkCRD`, `scope.mkCRDRef`, a
+  `kix.mkImport` `crds` entry, or a chart's `kinds`. The declaration carries
+  `factBehavior` (terminate or conduct), `readiness`, `holdsData`,
+  `controller`, `usesAtLeast`, and `replaceOnChange`, and
+  `cluster.factBehavior` may override the first per kind.
+- A package does not grant itself risk. The cluster approves each Pod
+  Security control above its floor in `instances.<ns>.<name>.approve`
+  (`eval/approvals.nix`), and a package builds a PersistentVolumeClaim only as
+  its root.
+- An import marker (`mkSecretRef`, `mkServiceRef`, `kix.mkImport`) is a node
+  of the graph only: the CLI checks that its target exists and writes no
+  object for it.
+- `ownership.cede` writes `kix.run/cede-fields`, the fields the CLI leaves to
+  a controller on apply.
+- Values decided outside the build live in committed pin files (`kix.pins`),
+  applied per instance by `eval/instance-pins.nix`.
+- Kix knows that an RBAC rule came from upstream only by a marker in the
+  string context of its resource names. `scope.rbac.vendored` and the chart
+  wrapper (`helm/wrap.nix`) add it, `core/resource.nix` keeps it out of
+  the sealed file, and the cluster reads it from `rawManifest` before it
+  strips context (`eval/validate-rbac.nix`). No option or attribute marks a
+  rule, so a rule that a package or cluster definition writes is always
+  checked in full.
+
+**`parts.root` aliases a named part.** The cluster collects an instance's
+parts without the `root` key (`instancePartResources` in `eval/helpers.nix`),
+so a package sets `root = self.<part>`.
+
+## Extension points
+
+**Hooks.** A plugin registers hooks in three channels (`modules.nix` declares
+them, `eval/hooks.nix` collects and shape-checks them). A hook is
+`ctx → result` or `{ priority ? 1000; fn; }`, run by ascending priority, then
+name.
+
+- `workloadInterceptors`: `{ requires, resources, warnings, podSpec, marks }`,
+  inside `sealWorkload` before the seal. `requires` joins the workload's
+  dependencies. `resources` ride `_build.injectedResources` and are drained
+  after the parts fixpoint. `podSpec` merges into the pod spec per field
+  (the author wins, then the earlier hook). `marks` stay on the sealed workload
+  under the hook's name (`_build.hookMarks`).
+- `instanceProcessors`: `{ resources, warnings }`, after the parts fixpoint.
+  `ctx.marksOf r` returns the marks the interceptor of the same name left on
+  `r`.
+- `clusterProcessors`: `{ resources, checks, warnings }`, at aggregation.
+  `checks` are forced before the cluster result returns.
+
+A hook builds objects only through `ctx.emit`, which writes
+`kix.run/derived-by` with the hook's name. The package builders refuse that
+annotation. A hook may read `workloadInput` and settled outer data, and must
+not force the resource under construction.
+
+**Cluster checks.** The owner of an option checks it. The files in
+`eval/checks/` and the inline checks in `buildCluster` check core options:
+instances, pins, `deps`, `ref`, `extraDeps`, roles, namespaces,
+`cluster.factBehavior`, `holdsData`, shared objects, and `k8sVersion`. They
+stay in core and `buildCluster` runs them. A plugin checks its own options
+in the `checks` of its `clusterProcessors` hook. A check whose failure would
+make later evaluation fail or mislead, such as a pin or `ref` naming no
+instance, a wrong `deps` key, a role binding, or a malformed option, throws
+from the ordered `checks` list, so the user sees the cause first. Plugin
+checks run in that list after the core ones. A check of a cluster that
+otherwise builds, such as quotas, Pod Security, `holdsData`, shared objects,
+the cross-resource and scorecard findings, or `k8sVersion`, returns failed
+assertions, and one error lists them all.
+
+**Cloud identity stays in the builders.** The per-cloud part lives in the
+provider of the `cloudIdentity` role. `render` and `forPod` in
+`vocab/cloud-identity.nix` turn it into generic facts that `sealWith` and the
+workload builders apply: ServiceAccount annotations, pod labels, a restart
+stamp, and credential egress. `workloadInterceptors` changes only the pod
+spec. The builders add the pod labels before `checkSelectorSubset`, and the
+interceptors run after it, so an interceptor that set labels could break the
+selector unchecked. The egress reaches the netpol interceptor as
+`ctx.cloudIdentityEgress`, and one hook cannot pass data to another.
+
+**Roles.** `meta.roles` claims a role from the closed list in `eval/roles.nix`
+(`dns`, `network-policy-enforcer`, `cloudIdentity`, and others). A role name is
+also a dependency alias, and `findRoleProvider` (`eval/roles.nix`) finds the
+one provider. The cluster's DNS is the `dns` role's provider, never an
+instance named `dns`.
+
+**Contracts.** `kix/contracts/` holds what a provider publishes in `out` and
+what a consumer may read, each file built by `mkContract`
+(`vocab/contract.nix`). The file name is the name under `kix.contracts`.
+
+**`surface.nix` audiences.** Adding a helper means adding its name there,
+with the sets that offer it.
+
+**Stability levels.** Packages, contracts, and modules are stable or
+experimental by folder (`core/levels.nix`). A stable package reads only stable
+contracts, which the test `levels-stable-packages-read-stable-contracts`
+checks.
+
+## Dependency resolution
+
+`eval/resolve.nix` binds each argument of a package's `build` like a DNS
+lookup, from a static index, so resolution never forces the target instance.
+Its header gives the order of the rules.
+
+## Failures and warnings
+
+An error a person must fix and a warning are one record,
+`{ id; rule; instance; package; object; option; dependency; clusterOption; message; fix; }`,
+built by `core/error.nix`. A package raises errors through `scope.fail`, a
+helper without a scope through `kix.fail`, and a check through a failed
+assertion. A thrown error ends with one line `kix-error/1 {json}`, which the
+CLI reads (`cli/kix-core/src/eval/library_record.rs`), so change the two
+together.
+
+- `rule` names the finding. `rules/registry.nix` owns every name and its
+  level, and `ruleProblem` refuses an unknown one. A package may declare its
+  own warning names (`core/package-warnings.nix`).
+- `id` is a change id, set only on the refusal of a removed or renamed form,
+  never in the message. `scripts/change_records` finds it in the source.
+- Warnings come back through return values (a package's `warnings`,
+  `_warnings` on a resource, a hook's `warnings`), never `builtins.trace`.
+  `eval/cluster.nix` passes every warning through `scorecard.resolveWarnings`
+  and writes the rest to `kix-warnings.json`.
+- `scorecard.resolve` (`scorecard.nix`) is the one function that decides the
+  level a cluster reports for a finding. A finding at `error` becomes a failed
+  assertion.
+- Cross-resource checks (`eval/validate.nix`) return `{ rule; message; fix; id; }`
+  with `rule = "validation.<name>"`.
 
 ## File index
 
-| File | Role |
+### Root
+
+| File | Owns |
 |---|---|
-| `core/resource.nix` | `mkResource` (sealing via `builtins.toFile` over manifest JSON + folded dependency context), `mkImportResource`, `out.*` derivation, tagged `kix.run/depends-on` (bare / `requires:` / `controller:` / `extra:`), fact minting/forwarding/stripping at the seal boundary, `attachCtxDeep`, `extractStoreHash`, `contentHashOf`, `stripKixMeta`, `mkSecretHelpers`, `mkCRDBuilders`, `mkImportMarker`, and `mkCRDRefHandle`. |
-| `core/kind-facts.nix` | What Kix knows about built-in kinds that a manifest does not say. `fixedFieldsOf` gives the record `mkResource` writes as `kix.run/fixed-fields`: for each field Kubernetes does not let change on a live object (a Service's `spec.clusterIP`, a workload's `spec.selector`, a binding's `roleRef`, a claim's storage fields, and others), a 16-hex-digit hash of its value and what a replace does to the pods and claims the object owns (`none`, `kept`, or `deleted`), plus `losesData` when deleting the object deletes its data and `version`, which moves when the way a value is hashed changes. A value is hashed after `clean` drops the parts Kubernetes reads as absent (nulls, empty lists, empty sets, and for a `blankUnset` field the empty string), so two spellings of one object hash the same. `kix/lib/tests/units/fixed-fields.nix` pins the hash values. A field the cluster fills in with a value the build cannot know (a claim's `spec.storageClassName`, for example) is recorded only when the manifest states it. `holdsData` is the built-in answer `holdsDataOf` gives for `kix.run/holds-data`. `declaredFixedFieldsOf` makes the same record for a custom kind from its `replaceOnChange` paths, with owned objects `none` (foreground delete) and `losesData` from the kind's `holdsData`. The CLI parses the record in `cli/kix-core/src/manifest/fixed.rs`. `mkResource` also writes `whenRemoved = "keep"` as the graph note `kix.run/when-removed`, which a revision records and which keeps the object out of every prune once it leaves the build. |
-| `core/version.nix` | Version grammar `[v]N(.N)*[-suffix][+build]`, `compare`, and tri-state `atLeast`/`atMost` that compare at the constraint's precision and return null for an unknown version. `ofTag` reads the version an image tag names (`kix.image.version`, `kix.versionOfTag`), `bare` drops a leading `v`, `minorOf` gives the major and minor numbers a tag starts with, ignoring a leading `v` and any suffix, which `kix.image.checkRelease` (`vocab/compose.nix`) compares between an image tag and a package's release, and `retag` writes another version into a tag, which the bump workflow uses to name the images of a release (`kix/packages/release-images.nix`). `meta.nix#instanceVersion` picks the version an instance reports (its `version` option, then `out.version`, then `meta.version`) for both the PackageInstance record and a consumer's `compatibleWith` check, which reads it from the provider's `_meta.version`. |
-| `core/normalize.nix` | Collapse-rule manifest normalization: nulls stripped bottom-up, all-null containers collapse to absent, literal empties render. `keep` (exported as `kix.keep`) marks a container so it never collapses; `resolveKeeps` resolves markers at the `mkResource` boundary; `normalizeManifest` runs at YAML generation. |
-| `core/dns-peers.nix` | The cluster's DNS peers for network policy: `defaultDnsPeers` (kube-dns in kube-system), `checkDnsPeers`, `dnsPeersOf` (reads `meta.dnsPeers` of the `dns` provider through `findRoleProvider`'s `meta`, the peeked metadata; the provider's `out` cannot serve, because reading it evaluates the whole instance, whose own policies need the peers), and `bindDnsPeers`, which builds the enforcer's rules for those peers through `out.netpol.withDnsPeers`. `eval/cluster.nix` computes the peers once (`clusterCtx.dnsPeers`) from the active `dns` provider, or else from the single import that claims the role even when it is inactive. `eval/instance.nix` binds the enforcer for package scopes (`scope.networkPolicyEnforcer`, `scope.dnsPeers`) and the netpol plugin binds it for its hooks, so both see one DNS rule. |
-| `core/markers.nix` | Inert string-context markers: `mkUntrackedRef` (`kix.untrackedRef`) and `mkProvidedLoadBalancerClass` (`kix.providedLoadBalancerClass`). Carries expectation metadata (`readExpectation`, `selfCreatedNames`, `isMarkerPath`) without adding deploy-graph edges. |
-| `core/facts.nix` | Typed facts: dependency-free `toFile` tokens carried alongside derivation store paths. `mkFact`, `partitionCtx`/`stripFacts`, `readFact`/`factsOfKind`, `terminatorKinds` (the `builtKinds` of `core/workload-kinds.nix`), and user escapes `refOnly`, `connect`, and `structural`. |
-| `core/workload-kinds.nix` | The one table of built-in kinds that create pods, with each kind's API group, pod template path, and scope builder. Code that asks whether a resource is a workload picks the list that matches its question: `podKinds` (every pod-creating kind), `builtKinds` (kinds a package must build with a typed builder, which also terminate facts), `servingKinds` (Deployment, StatefulSet, DaemonSet), `selectorKinds`, `replicaKinds`, or `spreadKinds`. `isPodKind` checks kind and group, and `templatePathOf` gives the pod template path. |
-| `core/util.nix` | Small value helpers used across the library: `plain` (a string without context), `listOr`/`attrsOr` (replace a Helm-rendered null), `groupOf` (API group of an `apiVersion`), `splitList` (a comma-separated annotation), `splitOutsideBrackets` (a comma-separated list of field paths, such as `kix.run/cede-fields`, split only at commas outside brackets and quotes), `discardContextDeep` (a value with the string context removed from every string in it), `namespaceOf` (a rendered manifest's namespace or `cluster-scoped`), `instanceLabel` (an instance as messages show it, with the instances it was auto-instantiated for), and `reasonSentence` (a package's `reason` for a limit, as messages add it). |
-| `core/label-selector.nix` | The Kubernetes label selector matcher. `matches` reads `matchLabels` and `matchExpressions`, `isEmpty` says whether a selector has neither, `problems` lists what Kubernetes would reject in a selector (a malformed selector matches nothing, and cross-resource check 25 reports it), and `describe` prints a selector as kubectl does. A caller with a plain label map, such as a Service's `spec.selector`, passes `{ matchLabels = map; }`. The cross-resource checks, the scorecard rules, the Helm ordering, the availability plugin, and the scrape policy derivation use it. The workload builders' `checkSelectorSubset` (`scope/validators.nix`) still compares `matchLabels` by hand. |
-| `core/pod-spec.nix` | `podTemplateOf` and `podSpecOf` (the pod template and pod spec of a Pod, a workload, or a CronJob, at the path `core/workload-kinds.nix` gives) and `reads`, the one list of the Secrets and ConfigMaps a pod spec references through volumes, projected volumes, `env`, `envFrom`, and `subPath` mounts, with the key each reads. Names keep their string context. Used by the key check, the Helm ordering, and the rerun hash. |
-| `core/annotations.nix` | Canonical Kix annotation and label keys (`domain`, `group`, `apiVersion`, `keys`, `values`, `legacyDomains`), exposed as `kix.keys` and `kix.keyValues`. Paired with `cli/kix-core/src/manifest/keys.rs`. |
-| `core/activation.nix` | `mkPackageInstance` (lifecycle, package id, inverse dependencies, post-hooks) and `mkActivation` (closure root and CLI contract). |
-| `core/package-warnings.nix` | The warning names a package declares. `declarationsOf` reads `meta.name` and `meta.warnings.<shortName> = { description; level ? "warning"; }` into `{ names; problems; }`, where `names` maps each full name `package.<meta.name>.<shortName>` to its declaration, and `meta.checkMetaStatic` turns `problems` into failed assertions. `namer` names a warning that a package wrote: no `rule` gives `library.packageWarning`, a declared short name gives the full name, a `library.*` name is kept, and an undeclared short name stops the build. `meta.evaluatePackageDiagnostics` and `eval/instance.nix` (for the `_warnings` of the package's own parts, and not of a resource a hook built) call it, and no other code gives a `package.*` name. `collect` gathers the declarations of every instance's package for `eval/cluster.nix`, which passes them to `scorecard.settingProblems` and `scorecard.resolveWarnings` as the names the cluster's settings may use beside the registry's, gives them to `meta.collectClusterDiagnostics` for the errors it renders, and fails the build when two packages declare one name with different levels. |
-| `core/package.nix` | The values an instance's `package` may hold, and the one way to call them. `isPackage`, `isInline`, `isImport`, and `isRefused` classify a value. `call` passes a package function `scope` and `lib`, and `kix` and `availability` when the function names them. `metaFrom` reads `meta` from a called package and removes a leading `v` from `meta.version`, so every reader (the instance, the catalog, `compatibleWith`) sees one form. `metaOf` does the same after calling with an empty scope (`meta.peekPackageMeta`). `takes` and `argsOf` read the arguments a function names. `withId` turns a package function into a package of Kix's own set: an attribute set that is called like the function (`lib.setFunctionArgs`) and carries `_type = "kix-package"` and `id`. `idOf` returns that id, or null, and `spellingOf` returns how a cluster definition names the package, such as `packages.experimental.cert-manager`. Read a package with these functions, because `builtins.isFunction` and `builtins.functionArgs` do not accept a package of Kix's own set. |
-| `core/levels.nix` | Stability levels for packages and contracts. `list` reads one level's folder into a set. `merge` joins the stable and experimental sets into the set a user reads: stable entries at the top and under `stable`, experimental entries under `experimental`. It refuses an entry named `stable` or `experimental`, and makes `<prefix>.experimental.<name>` fail with the stable spelling once the entry has only a stable form. `<prefix>.<name>` for an entry with only an experimental form fails with the experimental spelling. The caller's `refuse` argument decides what stands at that name. The default throws when the name is read, which suits contracts and modules. |
-| `core/error.nix` | The one record type for errors and warnings, `{ id; rule; instance; package; object; option; dependency; clusterOption; message; fix; }`. `rule` is the name of the finding, and `fieldProblem` refuses one that `rules/registry.nix` does not list. `text`, `failAll`, and `warningFor` take `packageWarnings`, the full names of the warnings that the packages at hand declare, and accept those too, so a `package.*` name written anywhere else is refused. `kix.fail`, `scope.fail` (`failFor`, which fills `instance` and the id of the instance's package, passed to `mkScope` as `packageId`), `failAll` (the cluster's problem list), and `fromAssertion` build errors, and `warning` and `warningFor` build a warning, which must set `rule` to a `library.*` name or to one of its `packageWarnings`. `named` sets a default `rule` on a warning that a hook of the cluster wrote without one, and refuses one that sets a name outside `library.*`. Only the code that takes those warnings in calls it. `ownWarnings` wraps each list of warnings the library itself raises and fails one without `rule`, so a library warning cannot take a default. `failOf` returns the `scope.fail` a library helper received, and it and `refuseWho` refuse a helper call that passes `who` with `[K6417]`. A thrown error is text for a person followed by one line `kix-error/1 {json}` that holds `{ errors = [ <record> ]; cluster; }`. `option` is a path in the instance's `config`, `dependency` a name in its `deps`, `clusterOption` a path in the cluster definition, and `object` a `{ kind; name; namespace?; }`. `fieldProblem` owns the form of every field. Every caller leaves out a field in the wrong form and says why in the message, and `warning` turns such a record into an error. The test `lib-error-fields-form` runs `fieldProblem` on the values written in the source. The CLI reads both the line and the warnings file with one type (`cli/kix-core/src/eval/library_record.rs`), so change the two together. |
-| `core/availability.nix` | Availability levels (`levels`, `rank`, `atLeast`, `pick`, `substrate`, `checkCeiling`, `ceilingOfMeta`, `underCeiling`, `spreadConstraints`, `resolve`). Exposed to packages as `kix.availability.*`. |
-| `eval/cluster.nix` | `buildCluster`: the three fixpoints, hook execution, scorecard and cross-resource diagnostics, and Activation aggregation. |
-| `eval/instance.nix` | `evaluateInstance`: DI binding, availability resolution, `packageKix`, parts fixpoint, overlays, `_injectedResources` drain, `instanceProcessors`, and diagnostics. |
-| `eval/resolve.nix` | Resolution index, `resolveArg` ladder (it never binds an instance to itself, and its error for a missing dependency starts with the change id and gives the old name when the package sets `deps.<arg>.renamedFrom = { name; id; }`), `refsOf`, `checkRefTargets`, `checkDepsKeys` (refuses a `deps` key the package does not take), phase-1 package calling, `buildEntriesOf`, config injections, `mkLocked`, and `evaluateInstanceConfig`. |
-| `eval/auto.nix` | Auto-instantiation over `availablePackages` via `genericClosure` over demanded dependencies and optional instances, plus `possibleInstanceNames`, `spreadRefusals`, and `besideConsumerRefusals` (a once-per-cluster package that would land beside its only consumer). |
-| `eval/roles.nix` | Role registry (`network-policy-enforcer`, `dns`, `storageClasses`, `snapshotController`, `gatewayApi`, `metricsApi`, `registryMirror`, `cni`, `loadBalancer`, `cloudIdentity`), `out` contract checks, and binding modes (`absent`, `shadowable`, `exclusive`). |
-| `eval/edges.nix` | Edge analysis on typed facts (`analyzeEdges`): reads endpoint facts from workload string context, pairs with `serviceIndex`, and feeds DNS dependency injection and the netpol plugin. |
-| `eval/validate.nix` | `crossResourceFailures { manifests, identityHashes, owners, externalNames }`: cross-resource validation over rendered, context-free manifests. Each failure carries the name of its check as `rule = "validation.<name>"`. Check 12 skips a network policy only when its manifest carries `kix.run/derived-by`, which a hook's emitter writes and the package builders refuse (`K9375`), so a policy from a package's build is always checked, on `NetworkPolicy` and `CiliumNetworkPolicy` alike. Checks 4, 12, and 14 share one test for a selector over pods a controller creates: `kix.run/operand-of` names a custom resource, a built-in workload, or an Ingress in the build, as `<group>/<Kind>/<name>` in the same namespace or `<group>/<Kind>/<namespace>/<name>` in another (`operandTarget`, `operandStatus`, `operandFailure`). A network policy kind never qualifies (`policyKindIds`, a fixed group/kind list), and a four-part name whose namespace is empty or `cluster-scoped` is malformed. Delegates CRD/namespace checks to `eval/validate-crds.nix` and Secret/ConfigMap key checks to `eval/validate-keys.nix`. |
-| `eval/validate-crds.nix` | Checks 18 and 21 of `crossResourceFailures`: validates that namespaced kinds have `metadata.namespace` and that custom resources depend on a CRD, CRD ref, or APIService serving their group, kind, and version. |
-| `eval/validate-keys.nix` | Check 22 of `crossResourceFailures`: validates that workload `env`, volume `items`, and `subPath` mounts reference keys declared on their target Secret or ConfigMap. |
-| `eval/options.nix` | Option contract checker (`optionContractViolations`, `checkOptionContract`): verifies that package options do not use untyped or `attrsOf` non-empty defaults that an instance override would partially discard. |
-| `eval/package-options.nix` | `checkPackageOptions` and `packageOptionViolations`: runs the option contract across a package's phase-1 options at each availability level up to `meta.availability.max`. |
-| `eval/instance-pins.nix` | Applies `kix.pins` instance overrides, checks pin priority conflicts, and builds `kix-image-sources.json` provenance metadata. |
-| `eval/hooks.nix` | `buildRolesIndex`/`findRoleProvider`, `checkRoleBindings`, `buildAnnotationDomainIndex` (a managed declarer of a domain takes precedence over an import, as for a role), `collectHooks` (priority-sorted and shape-validated), and `runChecks`. |
-| `eval/consumers.nix` | Multi-team platform/consumer interface generation (`platform`), loading (`interface`), and namespace/quota enforcement (`consumer`). |
-| `eval/pod-security.nix` | `violations level manifest`: checks workload pod templates against Kubernetes Pod Security Standards (`baseline`, `restricted`). `eval/cluster.nix` turns each workload's violations into one assertion named `podSecurity.level`. |
-| `rules/registry.nix` | The name of every finding, as `{ name; class; level; description; }`: the scorecard rules (read from the rule files), the library's warnings (`library.*`), the validation checks (`validation.*`), `podSecurity.level`, and `scorecard.unusedAcceptance`. `class` is `policy` or `guard`. `renamed` maps the name a rule had in an earlier release to its current one, or to the list of rules that replaced a rule that reported several things about one container. `suggest` gives the new names, or the nearest known one, for the `[K7580]` refusal and for a record whose `rule` is unknown. An old name that maps to a list is refused with `[K1272]` in `scorecard.levels`, `scorecard.exceptions`, `accept`, and `kix.scorecard.effectiveSeverity`. A name is `<group>.<word>`, both lowerCamelCase with letters and digits only. It says what is checked or found, and never the level, the message, or the fix. A scorecard rule and a `validation.*` check state the requirement (`has…`, `no…`, `…Exists`, `single…`, `valid…`, `unique…`). A `library.*` warning names the condition Kix found, with `…Unverified` when Kix could not check something and `…Unset` when a setting is missing. One name has one meaning, and two sites share a name only when an admin would always set them together. A scorecard rule reports one thing about a container or object, so that one `accept` entry or exception covers one problem. A name is public and is never reused for another meaning. A rename adds the old name to `renamed`. A Kubernetes kind is spelt out (`persistentVolumeClaimExists`). The test `diagnostic-names-form` checks the form and the `renamed` table. The tests in `tests/units/diagnostic-names.nix` keep the registry, the rule files, the check names in `eval/validate.nix`, and the names written in the source in step. |
-| `eval/import.nix` | `mkImport` (its `annotationDomains` go into the import's `meta`, and the annotation-ownership rule asks no dependency on an import), `mkImportScope`, `evaluateImportInstance`, and `resolveExtraDep` for externally managed resources and platform imports. `evaluateImportInstance` also swaps each `ref.<ns>.<instance>` in an import's `out` for that instance and adds its root to the marker's `extraDeps`, which is how an import carries a credentials secret. `mkImportScope` takes its attribute names from `scope/default.nix` `mkScope`, and each name it does not implement fails with an error that names the import. |
-| `eval/namespace.nix` / `view.nix` / `helpers.nix` | `mkNamespace`, `mkPackageView`, and shared traversal/merge helpers (`collectTypedAttrs`, `mergeCollide`). `mergeCollide { fail; error; }` reports a name both sets define through the caller's `fail`: the instance's `scope.fail` in `eval/instance.nix`, `view.nix`, and `helm.nix`, and a `failFor` with the instance in `eval/import.nix`. |
-| `scope/default.nix` | `mkScope`: assembles labels, validators, and builders into the package `scope` object, plus `forNamespace` and `forService` subscopes. |
-| `scope/builders.nix` | Resource builders (`_withCloudIdentity` adds the pod labels and `checksum/cloud-identity` of the ServiceAccount a pod template names, in `mkWorkload`, `mkJob`, and `mkCronJob`, because the interceptor hook's `podSpec` reaches only `spec.template.spec`) and the `sealWorkload` pipeline (edge analysis, DNS dependency injection, `workloadInterceptors`, `podSpec` merging, pre-seal `requires` splicing, and `_injectedResources` attachment). Every sealed resource carries `_builtBy` (`<namespace>/<instance>`, outside the manifest); `eval/cluster.nix` `ownedResources` uses it to list a resource that several instances hold under the one that built it. |
-| `scope/validators.nix` | Spec-level validators: cross-namespace references, selector subset, ports, resources, capability/role gates (`checkLoadBalancer`, `requireMetricsApi`), `checkRawPvc`, and `checkResourceName`. |
-| `scope/labels.nix` | Standard label generation (`kix` and `helm` styles, selector labels). |
-| `plugins/netpol/module.nix` | Declares `networkPolicy.*` options and registers `workloadInterceptors`, `instanceProcessors`, and `clusterProcessors` hooks. |
-| `plugins/netpol/derive.nix` | Network policy derivation from `ctx.edges`: per-workload egress and self-ingress, caller-side ingress (only over targets Kix deploys, `edge.targetDeployed`, or in a namespace with a default deny), API server egress, LoadBalancer ingress, default-deny, and platform intents. |
-| `plugins/netpol/scrape.nix` | Derives scrape egress and ingress policies by joining scrapers (Prometheus and VMAgent CRs) with the scrape objects they select: ServiceMonitors, PodMonitors, VMServiceScrapes, VMPodScrapes, the operators' own scrape objects from `factBehavior.selfScrapes`, and Alertmanager endpoints. |
-| `plugins/netpol/standard.nix` | The enforcer that writes the standard `NetworkPolicy`, for platforms that enforce it themselves. A flavor's `platform-network-policy` import (`flavors/platform-network-policy.nix`) publishes `mkNetpol` as `out.netpol`, with the platform's facts (whether an ipBlock matches pods, nodes, or the Service address before translation, and whether a pod starts before its policy applies) and `cluster.network`. Each rule writes the same traffic as Cilium, marks itself wider with ids from `widening.nix` (written as `kix.run/network-policy-widened` and reported by the `security.noWidenedNetworkPolicy` scorecard rule), or returns a refusal that names the cluster option, forced only when a policy uses the rule. `out.netpol` carries `_type` so the import's walk over `out` for references does not force those refusals. |
-| `plugins/netpol/widening.nix` | The reasons a standard policy allows more than Cilium's, each with the text the scorecard rule prints. |
-| `plugins/netpol/interface.nix` | Network policy enforcer contract (`out.netpol`). Callers pass `mkPolicy` the pod `selector` and rules from the contract's builders, and the enforcer writes its own spec, so no caller writes an enforcer's spec shape. Also holds the closed list of entity names (`entityNames`) that intents may use, and its checks (`[K2060]`). |
-| `plugins/availability/module.nix` | Declares `cluster.availability.*` and `cluster.topology.*` options; injects `topologySpreadConstraints`, derives PodDisruptionBudgets, and enforces replica/ceiling invariants. |
-| `vocab/default.nix` | Assembles the public `kix.*` helper library from the `vocab/` modules, `core/availability.nix`, and `scorecard.nix`. |
-| `vocab/compose.nix` | Core composition helpers (`image`, `port`, `mkEnvVars`, `mkEnv`, `mergeGuarded`, `mergeEnv`, `mergeArgs`, and `checkSecretKeys` (all four raise through the caller's `scope.fail`, via `error.nix`'s `failOf`, which refuses `who` with `[K6417]`; `mergeArgs` and `argValues` share one flag matcher, `flagMatcher`, which reads words as the call's `parser` says; `checkSecretKeys` checks keys only, and packages call `kix.contracts.secret.helpers.use`, which adds the contract check), `operandPolicy` (requires `operandOf` with `[K3334]`, and writes it as `kix.run/operand-of` without string context so the policy does not wait for the operand's resource, in the four-part form when the resource is in another namespace; `caller` names a package builder in its errors), `service.*`) and re-exports of the split `vocab/` modules. |
-| `vocab/expose.nix` | `ingress`, `httpRoute`, `gatewayPathType`, and `expose` (Gateway API HTTPRoute / Ingress routing, `exposure` URL resolution, and ingress-controller/gateway network policy edges). |
-| `vocab/mounts.nix` | Volume mount constructors (`kix.mount.{pvc,configMap,secret,emptyDir,hostPath}`) and workload injection (`withMounts`, `withMountsOn`). |
-| `vocab/options.nix` | Reusable package option schemas (`kix.options.{image,resources,env,ingress,monitor,healthCheck}`). The file takes the cluster's `cluster.defaultLimits`, and `eval/instance.nix` imports it again with that value, so the `kix.options.resources` in `packageKix` leaves out each default limit whose field the cluster sets to `"none"`. `core/default-limits.nix` holds the field values and the default, and `eval/cluster.nix` forces the option so a wrong value fails even when no package reads it. The `manifest` rules receive the same value as `defaultLimits`. |
-| `vocab/health-check.nix` | `kix.healthCheck`: builds post-deploy probe Jobs and script ConfigMaps. |
-| `vocab/monitor.nix` | `kix.monitor` and `kix.alerts`: builds `ServiceMonitor` and `PrometheusRule` parts. `kix.reconcileErrorsAlert` returns the shared alert for a controller-runtime operator. |
-| `vocab/contract.nix` | Shared `mkContract` builder and `credentialsField`, the one field shape every contract uses for a login in `out.credentials`. `mkContract { name; alias; path; fields; remedyNoun ? ; extraProblems ? ; helpers ? { }; options ? null; }` returns exactly `name`, `alias`, `fields`, `problems`, `check scope` (provider), `assertions` and `require scope` (consumer), `helpers`, and `options`. `check` and `require` fail through `scope.fail`. `assertions` takes only the dependency, because `meta.combineDiagnostics` names the instance. Text in place of `scope` or the dependency is refused with `[K6417]`, naming the function by `path`, which `kix/contracts/default.nix` sets. A field without `required` is required. |
-| `kix/contracts/default.nix` | Builds `kix.contracts` from the files in `kix/contracts/stable/` and `kix/contracts/experimental/` with `core/levels.nix`. The file name is the name under `kix.contracts`, so adding a contract is adding a file. Each file is a function `{ lib, mkContract, credentialsField, compose, ... }:` that returns the result of `mkContract`. An experimental contract is read as `kix.contracts.experimental.<name>`. |
-| `kix/contracts/stable/gateway.nix` | `kix.contracts.gateway`: Gateway provider/consumer contract (`gatewayRef`, `listeners`, `podSelector`, `podNamespace`), plus `helpers.claims`. |
-| `kix/contracts/experimental/oidcProvider.nix` | `kix.contracts.experimental.oidcProvider`: multi-realm OpenID Connect provider contract (`issuerUrl`, `endpoints`, each a function of the realm). keycloak passes it; the `oidc-client` package consumes it. |
-| `kix/contracts/stable/oidc.nix` | `kix.contracts.oidc`: one application's OIDC client (`issuerUrl`, `endpoints`, `credentials`), `helpers.client` (returns the client or null, refuses the removed `oidc.enabled` and `oidc.realm`), `helpers.endpointKeys`, and the consumer option schema in `options`. |
-| `kix/contracts/experimental/otlpEndpoint.nix` | `kix.contracts.experimental.otlpEndpoint`: OTLP receiver contract (`otlpGrpcUrl`, `otlpHttpUrl`, `tls`). |
-| `kix/contracts/stable/smtp.nix` | `kix.contracts.smtp`: SMTP contract (`host`, `port`, `tls`, `credentials`, `from`, `external`), `helpers.server` (refuses `tls = "none"` outside the cluster), `helpers.settings` (`server` plus a required sender), `helpers.egressPolicy`, and the mail option schema in `options`. |
-| `kix/contracts/stable/redis.nix` | `kix.contracts.redis`, taken as the `redis` dependency: `host`, `port`, `credentials` (key `password`), `tls`, `sentinel` (null or `{ port; primarySet; }`), plus `helpers.usesSentinel`, `helpers.requirePlaintext`, and `helpers.renamedFrom` (the old dependency name `valkey`, for a consumer's `deps.redis.renamedFrom`). |
-| `kix/contracts/stable/postgresDatabase.nix` | `kix.contracts.postgresDatabase`: PostgreSQL database contract (`host`, `port`, `database`, `credentials`, `username`, `extensions`, `tls`). |
-| `kix/contracts/experimental/clickhouse.nix` | `kix.contracts.experimental.clickhouse`: ClickHouse server contract (`httpUrl`, `nativeEndpoint`, `host`, `ports`, `username`, `credentials`, `clusterName`, `version`, `replicas`, `replicaHosts`), which `clickhouse` and `clickhouse-cluster` both pass. |
-| `vocab/pins.nix` | `kix.pins`: loads and validates committed JSON pin files. |
-| `vocab/quantity.nix` | Kubernetes quantity grammar (`kix.types.quantity`) and parser (`kix.parseQuantity`). |
-| `vocab/quota-use.nix` | The least a namespace's objects use of its ResourceQuota, from built-in pod kinds and CRD `usesAtLeast` declarations; `buildCluster` refuses a build whose least use is over a quota, or whose containers leave unset a CPU or memory value a quota limits. |
-| `vocab/storage-class.nix` | `kix.types.storageClass` and `kix.storage.mkClasses` for StorageClass provider packages. |
-| `vocab/snapshot-class.nix` | `kix.types.volumeSnapshotClass`, `kix.storage.snapshotClassProblems`, and `kix.storage.mkSnapshotClasses` for CSI driver packages. |
-| `vocab/toleration.nix` | `kix.types.toleration` and `kix.tolerations.{problems,render}` for packages with a toleration option. |
-| `vocab/cloud-identity.nix` | The role a workload gets in a cloud, the only part exposed as `kix.cloudIdentity`. `aws`, `gcp`, and `azure` build the value a cluster author gives a package's credentials dependency; each carries its own field `problem`, raised when a package reads it, so the error names the instance. `use` reads such a dependency, returns it as `secret` or `identity`, refuses an identity for another cloud than the package's software calls, and gives `bind`, which puts the identity on ServiceAccount arguments as `_cloudIdentity`. `sealResource` (`scope/builders.nix`) renders it with `render` through the mechanism in `out.cloudIdentity` of the `cloudIdentity` role's provider, refusing a cluster with no provider (its fix names the flavor or module for the identity's cloud) or one for another cloud, adds the annotations, `kix.run/cloud-identity`, and a dependency on the provider's `root` (which `findRoleProvider` returns), and keeps the pod labels and restart stamp as `_cloudIdentity` outside the manifest. `annotationsFor` renders for a ServiceAccount an operator creates, and returns empty sets for a null identity. When one package owns the ServiceAccount and another picks the cloud, the identity goes on the owner, which reads it with `useIdentity` (an identity or null, never a Secret; `secretGoesTo` names where a Secret goes). The two pass the cloud through `out`: the owner publishes the identity's cloud as `out.identityCloud`, which a dependent checks with `ambientProblem` (a builder in the owner's own `out` passes `holderName` and `identityCloud` in place of `holder`), or reads a dependency's `out.ambientCloud` as `useIdentity`'s `cloud`. `use` and `useIdentity` share `identityProblem`, which checks the identity's fields and its cloud; each gives its own wording. `use` takes `identityGoesTo` for the fix when it refuses an identity, and `supportedClouds`, the clouds a package can call in any configuration, so the refusal of another cloud's identity says the package does not support it. A mechanism's `render` also returns `podEnv` (the variables its platform adds to each container, with known values). Its facts that do not depend on the identity are arguments of `mkMechanism`: `egress`, `podEnvFix`, `podEnvSkip`, `podEnvOverrideFix`, and `servesHostNetwork`. `render` in `vocab/cloud-identity.nix` passes them on as `podCheck` and `servesHostNetwork`, with the mechanism's `description`. The workload builders refuse a host-network pod template whose ServiceAccount's mechanism does not serve such pods (`[K2669]`), and `mkWorkload` writes `podEnv` as `kix.run/cloud-identity-env` on Deployments, StatefulSets, and DaemonSets, which the deploy checks against the new pods. Both take an optional `arg`, the name the package takes the dependency under, which their errors name and set as `dependency`. |
-| `vocab/cloud-identity-mechanisms.nix` | How a cluster delivers a cloud identity, internal to the library: `irsa`, `eksPodIdentity`, `gke`, and `azureWorkloadId`. `flavors/cloud-identity.nix` wraps one in the `cloud-identity` import that claims the `cloudIdentity` role; the `eks`, `gke`, `gke-autopilot`, and `aks` flavors use it (`cluster.flavor.eks.cloudIdentity` picks IRSA or EKS Pod Identity), and so do the modules `kix.modules.experimental.irsa-webhook` and `azure-workload-identity-webhook` for a self-managed cluster. |
-| `vocab/durations.nix` | Prometheus duration type/helpers (`kix.types.promDuration`, `kix.durations.*`) and cron staleness helper (`kix.schedules.staleAfter`). |
-| `vocab/rbac.nix` / `crd.nix` / `fragments.nix` | Pipeable RBAC and CRD builders, and multi-file cluster fragment merging. |
-| `kix/packages/default.nix` | Builds the package set a cluster definition receives as `packages`, by merging the two levels from `by-level.nix` with `core/levels.nix`. A cluster reads `packages.<name>` or `packages.stable.<name>` for a stable package and `packages.experimental.<name>` for an experimental one. The name of a removed experimental package, listed in `removed.toml`, fails with the entry's message. Under `experimental` the name throws. At the top it is a `kix-removed` marker, which `availablePackages` skips and an instance's `package` option refuses. `packages.<name>` for a package that is only experimental is a `kix-moved` marker with the experimental spelling, for the same reason. |
-| `kix/packages/by-level.nix` | Returns the packages in `kix/packages/stable/` and `kix/packages/experimental/` as two separate sets. Code that walks every package reads this file, because walking the merged set meets the errors for graduated names. Each package carries its id (`core/package.nix` `withId`): the folder name for a stable package and `experimental/<name>` for an experimental one, as change records name it. An instance records the id as `spec.package` on its PackageInstance and as `package` in the build's instance info. |
-| `modules.nix` | Cluster option schema, `hooks.*` options, and plugin module imports. |
-| `tests/` | Evaluation regression suite (`nix eval --extra-experimental-features 'nix-command flakes pipe-operators' --impure --expr '(import ./kix/lib/tests { }).result'`). |
+| `default.nix` | The library a cluster definition reads, and YAML emission (`mkManifests`). |
+| `surface.nix` | Which `kix` set offers each name. |
+| `modules.nix` | The cluster option schema, the `hooks.*` options, the availability options, and the plugin imports. |
+| `mkFlake.nix` | Flake outputs per cluster, the `kix` and `nix` builders, and the `[versions]` table of `kix.toml`. |
+| `meta.nix` | Package metadata: peeking, `servesCluster`, aliases, `instanceVersion`, and the diagnostic collectors. |
+| `scorecard.nix` | Finding levels, acceptances, exceptions, and the scorecard report. |
+| `helm.nix`, `helm-dag.nix` | Chart import entry, and ordering inside a chart. |
+| `library-version.nix` | The library's version, read from `cli/Cargo.toml`. |
+| `env.nix` | `mkEnv`, instance sets under environment namespaces. |
+| `flavors/` | The built-in flavors and the platform imports they add. |
+| `rules/` | `registry.nix` (every finding name) and the scorecard rule sets. |
+| `tests/` | The evaluation regression suite. |
 
-## The hook contract
+### `core/`
 
-Plugins attach through three module options. A hook is a function `ctx → result` or `{ priority ? 1000; fn; }`. Execution order is `(priority ascending, then name)`. Results are shape-checked per channel in `eval/hooks.nix`.
+| File | Owns |
+|---|---|
+| `resource.nix` | `mkResource`: sealing, `kix.run/depends-on`, `out`, the two hashes, facts at the seal, import markers. |
+| `activation.nix` | `mkPackageInstance` and `mkActivation`. |
+| `facts.nix` | Typed fact tokens in string context. |
+| `markers.nix` | Inert context markers (`kix.untrackedRef`, `kix.providedLoadBalancerClass`, and the marker on RBAC resource names that come from upstream). |
+| `kind-decl.nix` | `declareKind`, the one validation of a custom kind, and the builders for its resources. |
+| `kind-facts.nix` | Fixed fields and data-holding of built-in kinds (`kix.run/fixed-fields`). |
+| `workload-kinds.nix` | The table of pod-creating kinds and the lists drawn from it. |
+| `pod-spec.nix` | Reading a pod template and the objects a pod spec names. |
+| `label-selector.nix` | The Kubernetes label selector matcher. |
+| `normalize.nix` | Null collapsing and `kix.keep`. |
+| `annotations.nix` | Every `kix.run/*` key (paired with `cli/kix-core/src/manifest/keys.rs`). |
+| `error.nix` | The error and warning record. |
+| `package.nix` | What a package value may be, and the one way to call it. |
+| `package-warnings.nix` | Warning names a package declares. |
+| `levels.nix` | Stable and experimental sets. |
+| `availability.nix` | Availability levels, ceilings, and failure domains. |
+| `default-limits.nix` | The values of `cluster.defaultLimits`. |
+| `dns-peers.nix` | The DNS peers network policy allows. |
+| `kubernetes.nix` | The Kubernetes versions this release supports. |
+| `version.nix` | Version grammar and comparison. |
+| `util.nix` | Small value helpers. |
+| `api-groups.json` | Built-in API groups and the CRD groups Kix knows (matched by the CLI). |
+| `rbac-resources.nix` | The resource names each built-in API group has, read from `rbac-resources.json`, which `scripts/k8s-rbac-resources.py` writes from Kubernetes API discovery. |
 
-- `hooks.workloadInterceptors.<name> :: ctx → { requires?, resources?, warnings?, podSpec? }`: runs inside `sealWorkload` before `builtins.toFile` seals the workload. `requires` splice pre-seal; `resources` ride the `_injectedResources` sideband and are drained after the parts fixpoint; `podSpec` is merged into `spec.template.spec` per top-level field (author fields win; earlier hook wins between hooks).
-- `hooks.instanceProcessors.<name> :: ctx → { resources?, warnings? }`: runs post-parts-fixpoint per instance.
-- `hooks.clusterProcessors.<name> :: ctx → { resources?, checks?, warnings? }`: runs at cluster aggregation. `resources` become Activation `extraDeps` and the manifest-list tail in hook execution order. Each entry in `checks` is a lazy value forced before the cluster result is returned.
+### `vocab/`
 
-**Hooks emit through `ctx.emit`, never a scope.** The facade (`emitFor` in `scope/builders.nix`) provides sealing capability only (`mkResource`, `mkClusterResource`, `inNamespace nsName → { mkResource }`), and every object it builds carries `kix.run/derived-by` with the hook's name. A caller passes `ctx.emitFor`, and `collectHooks` (`eval/hooks.nix`) turns it into each hook's own `ctx.emit`. Instance hooks get the emitter from `mkScopeWithEmit`, which keeps it out of the scope a package receives. Cluster processors get one over the core constructor (`clusterHookCtx` in `eval/cluster.nix`). The package builders refuse `kix.run/derived-by` (`refuseDerivedBy`), and a lib test (`units/package-private-names.nix`) fails when a package names one of the library's own `_` attributes, such as `_injectedResources`.
+| File | Owns |
+|---|---|
+| `default.nix` | The only file that gathers the vocab into the package `kix` set. |
+| `contract.nix` | `mkContract` and `credentialsField`. |
+| `expose.nix` | `kix.expose`, `ingress`, `httpRoute`. |
+| `mounts.nix`, `container-env.nix`, `args.nix`, `merge-guarded.nix`, `reservations.nix` | Workload fragments and the guarded merges of user overrides. |
+| `options.nix` | `kix.options.*`. |
+| `health-check.nix`, `monitor.nix` | `kix.healthCheck`, `kix.monitor`, `kix.alerts`. |
+| `cloud-identity.nix`, `cloud-identity-mechanisms.nix` | `kix.cloudIdentity` and the mechanisms that deliver it. |
+| `image.nix`, `pins.nix` | `kix.image` and committed pin files. |
+| `secret-keys.nix`, `operand-policy.nix`, `endpoints.nix` | Helpers the contracts share. |
+| `service.nix`, `keys.nix` | `kix.port`, `kix.service`, `kix.keys`. |
+| `quantity.nix`, `usage.nix`, `durations.nix` | Quantities, quota use, Prometheus durations. |
+| `storage-class.nix`, `snapshot-class.nix`, `toleration.nix` | Option types for those objects. |
+| `rbac.nix`, `crd.nix`, `fragments.nix` | RBAC and CRD builders (with `scope.rbac.vendored`), and cluster fragment merging. |
 
-Fixpoint safety: a hook may read `workloadInput` and outer-fixpoint data (DI deps, cluster config); it must not force the resource under construction, and returned resources must not close a cycle into the current parts fixpoint.
+### `scope/`
 
-## Key patterns
+| File | Owns |
+|---|---|
+| `default.nix` | `mkScope`: the `scope` a package receives, and the hook emitters. |
+| `builders.nix` | Every builder, `sealWith`, and the workload pipeline. |
+| `validators.nix` | Checks on one object's fields. |
+| `labels.nix` | Standard labels. |
 
-- **Store-path = DAG edge.** Resources never declare dependencies explicitly; `mkResource` reads Nix string context off the manifest JSON and stamps `kix.run/depends-on`. One exception: a NetworkPolicy, CiliumNetworkPolicy, or CiliumClusterwideNetworkPolicy drops the context of its `spec` (`withoutSpecDependencies`), because the spec only names pods by label and the pods it selects need the policy, not the other way round. The CLI's `graph::dependency_pairs` adds the edge from each workload to the policies that select its pods; `requires` and `extraDeps` on a policy still count. The CLI walks the store DAG rooted at the Activation CR (`core/resource.nix`).
-- **Two hashes per resource.** `out.identityHash` is the hash of the sealed file, so it moves when the resource or anything it depends on moves. Deploy order needs that. The CLI decides what to write from a hash of the manifest it sends, which leaves out the graph annotations, so a change that moves only a dependency writes nothing to the dependent. `kix.run/fixed-fields` is one of those build-only annotations: Kix never sends it, and leaves it out of that hash. The CLI stores its hashes in each revision's `status.fixed` and replaces an object (deletes it, waits, and creates it) when a fixed field's hash differs from the one stored for what it last applied. `out.contentHash` (`contentHashOf`) hashes the manifest without `kix.run/*` keys and without string context, keeping only `annotations.nix#contentKeys` (the SOPS digest, which stands for data Kix writes at deploy time). Pod template `checksum/*` annotations read it so pods roll only when the data they read changes. Both hashes carry the same identity and fact context, so reading either one creates the same dependency. `scope.mkJob` puts `kix.run/rerun` on every Job it builds, because a Job's pod template is immutable. A Job from a Helm chart goes through `mkHelmWorkload` and does not get it. `mkResource` writes `kix.run/rerun-hash` on every resource that carries `kix.run/rerun` (`rerunHashOf`), and the deploy reruns such a Job only when that value changes or, from the command line, when its last run failed. The value is the Job's own `contentHash`, folded with the `contentHash` of each Kix-built Secret and ConfigMap its pod reads. `podReadContentHashes` finds those from the string context of each name `core/pod-spec.nix` reports: a context path whose file name starts with `k8s-Secret-` or `k8s-ConfigMap-` is that object's sealed manifest, and its hash is recomputed from the file. An import marker (`mkSecretRef`) has no such file, so a Secret written outside Kix does not count. `core/pod-spec.nix` is the one reader of the Secrets and ConfigMaps a pod spec references, shared with the key check (`eval/validate-keys.nix`) and the Helm ordering (`helm-dag.nix`).
-- **Two context channels: identity and facts.** Identity paths record derivation lineage ("computed from X") and drive deploy ordering. Fact tokens (`core/facts.nix`) are dependency-free claims ("dialing this value's target reaches selector S on ports P") minted on address-shaped `out` fields, conducted through non-workload resources, terminated at workloads where `eval/edges.nix` projects them into network-policy edges and DNS dependencies, and stripped before `builtins.toFile`.
-- **Terminate vs. conduct.** The workload kinds a package builds with a typed builder (`builtKinds` in `core/workload-kinds.nix`) terminate facts. CRD kinds declare `factBehavior` (`terminate` or `conduct`, plus `podSelector`), `readiness` (a ready rule plus an optional `failed` list of the states that end the deploy's wait early, an optional `observedGeneration` naming the status field that reports the generation the controller has acted on, and an optional `pendingRestart` state, validated by `validateReadiness` in `core/resource.nix`; a CR's own `readiness` argument to `scope.mkCR` replaces the kind's and goes through the same validation), `usesAtLeast`, and `holdsData` on `scope.mkCRD` / `scope.mkCRDRef`, which thread through `mkCRDBuilders` to every CR built via `scope.mkCR`. `holdsData` (a boolean, or a function from the custom resource's manifest to one, which `mkResource` calls per object) is required: `scope.mkCRD`, `scope.mkCRDRef`, and a `kix.mkImport` `crds` entry refuse a kind outside the built-in groups without it when the kind is declared (`validateHoldsData`, `[K0951]`). A chart's kinds take their answers from `kinds.<Kind>` or `kinds."<group>/<Kind>"` on `importChart` (`kindDeclarations` in `helm.nix`, keyed by group and kind; `resolveKindKey` reads both a `kinds` key and a chart `crds` key, and the handles in `crds` take a `"<group>/<Kind>"` key when the chart has the kind in two groups), which passes them to the CRD handle and, as `_crd`, to the chart's own objects of that kind. `replaceOnChange` (field paths, validated by `validateReplaceOnChange`) goes the same way, and `mkResource` writes it as `kix.run/fixed-fields`. `mkResource` writes `holdsData` as `kix.run/holds-data`, deciding it for built-in kinds from the manifest's shape (`holdsDataOf`, which reads `core/kind-facts.nix`), and `buildCluster` refuses a stateful package's custom resources that carry none (`holdsDataAssertions` in `eval/cluster.nix`): one built with `scope.mkResource`, or from a chart's CRD handle. The typed builders pass the fact to `mkResource` as the internal `_crd` argument, and `scope.mkResource` refuses a `holdsData` argument. A kind's `controller` (a Deployment, StatefulSet, DaemonSet, or import marker, or a list of them, or null; `scope.mkCRD` and `scope.mkCRDRef` refuse a declaration without it through `missingController`, `[K2788]`, while a `kix.mkImport` `crds` entry takes none, and `validateController` refuses any other value when the kind is declared) goes the same way: `mkCRDBuilders` adds each controller to every CR's `requires` and to `_crd.controllers`, and `mkResource` writes those hashes as `controller:<hash>` entries of `kix.run/depends-on` instead of `requires:`. The CLI orders on every entry alike, so a CR is created after its controller and deleted before it, and it reads the `controller:` entries to name the controller when a CR's delete does not finish. Which groups count as built-in comes from `core/api-groups.json`, which the CLI's `is_known_api` must match (a Rust test in `cluster/migrate.rs` compares them). Cluster operators can override per kind via `cluster.factBehavior."<group>/<Kind>"`.
-- **Sealing is one-way.** After `builtins.toFile`, a resource's identity is fixed. Anything that influences a workload's dependency list must run in the pre-seal pipeline.
-- **Three fixpoints.** Phase-1 pre-pass (introspection), config-only fixpoint (allows function-shaped dependency injections to read consumer config without cycling), and full instance fixpoint (`eval/cluster.nix`).
-- **DNS-like DI.** Explicit override (`ref` or list of `ref`s, refused across namespaces when the target's package sets `meta.scope = "namespace"`) → managed-over-import filter over the instances the requester's namespace may use → unique same-namespace → unique other-namespace instance whose package serves the whole cluster, or that a demand created from `availablePackages` or switched on as an optional instance (`demanded` in the index, set by `eval/cluster.nix` from the auto-instantiation result) → argument default, with a warning naming a foreign instance a `ref` would bind → throw, naming the `deps` line to add (`eval/resolve.nix`). `meta.nix#servesCluster` decides what serves the whole cluster (`meta.scope = "cluster"`, a role, or a `cluster:` conflict; `kix.mkImport` sets `scope = "cluster"`), and `eval/auto.nix` reads the same helper for `pickOptional` and the once-per-cluster spread refusal. The resolution index carries each instance's static `scope` and `servesCluster`, so resolution never forces the target instance.
-- **Stability levels.** A package or contract is stable or experimental, by the folder it sits in. A stable one breaks only in a minor release, and an experimental one may break in any release. An experimental package may share a stable package's name, as a rework of it. A stable package reads only stable contracts, which the unit test `levels-stable-packages-read-stable-contracts` (`tests/units/levels.nix`) checks. An experimental package may read both.
-- **Roles.** `meta.roles` (validated against `eval/roles.nix`) drives the provider index, DI aliasing, and binding-mode checks.
-- **Object names are checked during evaluation.** `scope/validators.nix#checkResourceName` enforces RFC 1035 labels for Services, DNS-1123 labels for Namespaces, and DNS-1123 subdomains for other non-RBAC resources.
-- **Capability ownership.** `meta.unsafe` (`unsafe.nix`) gates raw PVCs (`raw-pvc`) and security exemptions (`host-network`, `privileged`, `run-as-root`, `cluster-admin`). Operator packages declare `meta.annotationDomains`, which `architecture.annotationOwnerIsDependency` checks against resource annotations. A `kix.mkImport` declares `annotationDomains` for something in the environment, such as a cloud flavour's identity webhook, and a consumer needs no dependency on it.
-- **Secrets carry provenance.** `mkSecret` stamps `kix.run/{secret-keys,secret-sources,sops-source,sops-digest,...}`; `mkSecretRef` and `mkServiceRef` emit `PackageInstance` import markers (`scope/builders.nix`). A marker is a node of the build's graph only: the CLI writes no object for it, checks that its target exists, and records it under `imports` in the instance's revision.
-- **Ceded fields.** `ownership.cede` on `mkResource` / `mkCRD` stamps `kix.run/cede-fields` so the CLI (`cli/kix/src/cluster/apply/`) preserves controller-managed fields on apply.
-- **Scorecard evaluation.** Enabled by default. Manifest and package rules run over both authored parts and processor-derived resources (`eval/instance.nix`), and cluster/namespace findings feed into `collectClusterDiagnostics` (`eval/cluster.nix`). `scorecard.resolve` (`scorecard.nix`) is the one function that decides what a cluster reports for a finding, and every evaluator calls it once per finding with the finding's place (`namespace`, `owner`, `instance`, `object`, `container`). Its order: the matching entry of `scorecard.exceptions` with the narrowest target (`narrowest`: at equal reach an entry that names the rule exactly wins over one that names it by pattern, two that are still equal and disagree stop evaluation, and of two that agree the first in the list wins), then the package's acceptance unless `scorecard.levels.<rule>.honorPackageAcceptances` is false, then `scorecard.levels.<rule>`, then the rule's built-in level capped at `scorecard.maxDefaultLevel` (`warning` by default; `error` in this repository's flakes via `mkFlake { clusterModules }`). It returns the level without any acceptance (null for `off`), the built-in level, the acceptance, and the index of every accepting entry that matches. An entry sets `info`, `warning`, or `error`, never `off`, so only `scorecard.levels` hides a finding without a record, and `rulesOff` lists those. A rule's `check` is skipped only when `scorecard.levels` turns the rule off and no exception sets a level for it (`mayReport`). `scorecard.settingProblems` returns what is wrong with the two options (an unknown name is `[K7580]`, a guard name, a missing reason, a malformed entry, `off` in an entry, a pattern where an exact name is needed), and `scorecard.removedOptionProblems` refuses `scorecard.ruleOverrides` and `scorecard.maxSeverity` with `[K1113]`, the cluster's own settings in the new form (an earlier rule name replaced by the names that replaced it), and one note for each way the new form gives another result than the old settings did. `eval/cluster.nix` turns both into assertions (`scorecardSettingAssertions`), with the scorecard on or off. `kix.scorecard.effectiveSeverity` (`vocab/default.nix`) answers a package through `resolve` too, and returns null where an entry accepts the finding. The options are declared in `modules.nix`, and the two removed ones stay declared and hidden so that the refusal can read their values.
-- **Library warnings take the same settings.** `eval/cluster.nix` passes every warning record to `scorecard.resolveWarnings` when the scorecard is on. The record's `rule` names the registry entry, and its `instance`, `object`, and the instance's `meta.owner` are the place. A warning at `warning` stays in `kix-warnings.json`. One that is `off` is dropped. One at `info`, or accepted by an entry of `scorecard.exceptions`, moves into the scorecard report in the form of a finding. One at `error` becomes a failed assertion with the warning's own fields. A warning that a package declares (`core/package-warnings.nix`) is in no registry entry, and its declared level is its built-in level. With the scorecard off, no setting applies, and a declared level does not either.
-- **Accepted findings.** A builder call takes `accept = [ { rule; container; reason; } ]`. `scope/builders.nix` (`checkAccept`, in `sealResource` and `scopeMkClusterResource`) checks it with `scorecard.checkAcceptances` when the object is built, removes it from the arguments, and keeps the entries on the resource as `_accept`, outside the manifest and its identity. An entry may name a `policy` scorecard rule at the `manifest` or `package` level whose built-in level is below `error`, and needs a reason. `importChart` takes `accept."<Kind>/<name>"`, passes each list to the builder that wraps the object, and puts the entries for objects the chart did not render on every wrapped resource as `_acceptAbsent`. `eval/instance.nix` passes each object's entries to `evaluateManifestRules`, and every entry of the instance to `evaluatePackageRules`, because a package-rule finding names no object. The evaluators hand `resolve` the acceptance for each finding (`packageAcceptance`: the `meta.unsafe` grant of a rule that sets `grant`, or else the first entry that covers the finding), and `resolve` decides whether it holds. `scorecard.reportUnusedAcceptances` then drops the findings that are off and adds one `scorecard.unusedAcceptance` finding for each entry that covers no finding the rule reported, unless the entry's rule did not run. An entry whose finding a cluster setting overrode still counts as used. Three rule attributes steer this. A rule with `acceptable = false` (`architecture.noUnsafeGrants`) is refused in a package's `accept`. The cluster may still accept it, and only a rule with `acceptableByCluster = false` (`scorecard.unusedAcceptance`) is closed to an accepting entry of `scorecard.exceptions`. For a rule with `dependsOnClusterSettings = true`, an entry that covers nothing is reported only when the internal option `scorecard.reportEveryUnusedAcceptance` is set, which `kix/package-eval.nix` does. `scorecard.reservedRules` defines `scorecard.unusedAcceptance` as a rule that no rule set holds, so its level goes through `resolve` and the cluster's settings may name it. An entry of `scorecard.exceptions` with `accept = true` marks a finding `accepted.by = "cluster"`, and `scorecard.unusedExceptions` reports each such entry that matches no finding and no library warning the cluster reported. It reads the indexes `resolve` leaves on each finding as `exceptions`, which hold every accepting entry that matches and not only the one that won, so the order of the list does not decide which entry is unused. `scorecardToWarnings` drops accepted findings, so they become neither warnings nor assertions, and `buildScorecardReport` puts them in the report's `accepted` list, outside `findings`, and counts them in `summary.accepted` and nowhere else. The report's `rulesOff` lists the names `scorecard.levels` sets to `off`, with their reasons. The report is one of the files the activation index names, so a change to it, such as a new `accept` entry, changes the Activation's `kix.run/built-via` and nothing else in the manifests.
-- **Committed pins.** Values decided outside the compilation unit live in a committed JSON pin file (`kix.pins`, applied per instance by `eval/instance-pins.nix` and provenance-tracked in `kix-image-sources.json`).
-- **`parts.root` aliases a named part.** `collectResources` excludes the `root` key; packages must alias `root` to a named part (`root = self.service`).
+### `eval/`
 
-## Errors
+| File | Owns |
+|---|---|
+| `default.nix` | Wiring of the eval files into `buildCluster`. |
+| `cluster.nix` | `buildCluster`: the passes, hooks, diagnostics, and Activation. |
+| `checks/` | The cluster checks, one file each. |
+| `instance.nix` | `packageInputs` and `evaluateInstance`. |
+| `resolve.nix` | The resolution index, `resolveArg`, phase 1, config injections. |
+| `auto.nix` | Auto-instantiation. |
+| `import.nix` | `kix.mkImport` and import instances. |
+| `roles.nix` | The role registry, the roles index, `findRoleProvider`, the `cluster.roles` binding checks, and the annotation domain index. |
+| `hooks.nix` | Hook collection. |
+| `edges.nix` | Edge analysis on facts. |
+| `availability.nix` | The core availability checks. |
+| `validate.nix`, `validate-crds.nix`, `validate-keys.nix`, `validate-rbac.nix` | The numbered cross-resource checks. `validate-rbac.nix` checks the resource names of every role, and warns instead of failing for names that come from upstream. |
+| `pod-security.nix`, `approvals.nix` | Pod Security levels and the controls an instance's approvals cover. |
+| `quota.nix` | The least use of a namespace's quotas. |
+| `options.nix`, `package-options.nix` | The package option contract. |
+| `instance-pins.nix` | Applying `kix.pins` per instance. |
+| `consumers.nix` | Platform and consumer clusters. |
+| `namespace.nix`, `view.nix`, `helpers.nix` | Namespace objects, instance views, and shared helpers. |
 
-An error a person must fix goes through `core/error.nix`: `scope.fail` in a package, `kix.fail` elsewhere, or a failed assertion. An assertion is `{ assertion; message; fix ? ; id ? ; option ? ; dependency ? ; clusterOption ? ; }`. `meta.combineDiagnostics` sets `instance` and `package` (the id of the instance's package, when it has one) on each one, and `meta.collectClusterDiagnostics` raises every failed assertion of the cluster with one `failAll`. `eval/validate.nix` failures are `{ rule; message; fix ? ; id ? ; }`. A `[Kxxxx]` change id goes in the `id` field, which `scripts/change_records` also finds in the source. The CLI shows these errors from their fields with no stack trace. A bare `throw` still works: the CLI then shows Nix's message, with the nearest project frames when the error is in the project's own files (`kixLibrary.projectRoot`, set by `mkFlake.nix`).
+### `helm/` and `plugins/`
 
-## Warnings
+| File | Owns |
+|---|---|
+| `helm/render.nix` | The two Helm routes. |
+| `helm/import-chart.nix` | `importChart` and `importChartCrds`. |
+| `helm/wrap.nix` | `wrapChartObject`, the one wrapper for a chart object. |
+| `helm/kinds.nix` | The `kinds` argument and the `crds` handles. |
+| `helm/checks.nix` | The `accept` and `needs` arguments. |
+| `helm/collection.nix` | The collection `importChart` returns. |
+| `plugins/netpol/module.nix` | `networkPolicy.*` options, the netpol hooks, and the one enforcer lookup, published through `networkPolicyEnforcer.*`. |
+| `plugins/netpol/derive.nix` | Policies from edges. |
+| `plugins/netpol/scrape.nix` | Policies for scrape paths. |
+| `plugins/netpol/interface.nix` | The enforcer contract (`out.netpol`). |
+| `plugins/netpol/standard.nix`, `widening.nix` | The standard NetworkPolicy enforcer, and where it allows more than Cilium. |
+| `plugins/availability/module.nix` | Derived topology spread and PodDisruptionBudgets. |
 
-A warning is the same record as an error (`core/error.nix`), and the build goes on. A package's `warnings` (which receive `{ config, self, deps, clusterConfig }`), its `deps.<arg>.warnings`, the `meta` checks, the structural warnings, the `warnings` of instance processors, and the `_warnings` of the instance's resources give a record whose `rule` names the warning (`rules/registry.nix`). The library's own code sets `rule` on every warning, and `ownWarnings` (`core/error.nix`) fails one that does not where the library adds it to `_warnings` or returns it from one of its hooks. A package's `warnings`, its `deps.<arg>.warnings`, and the `_warnings` it attaches to a resource may give a message or a record without `rule`, which takes `library.packageWarning`, or a record whose `rule` is a short name the package declares in `meta.warnings`, which takes the name `package.<meta.name>.<shortName>` (`core/package-warnings.nix`). A hook's warning without `rule` takes `library.hookWarning`. `core/resource.nix` starts each resource's `_warnings` with the warning for a custom resource that reads a Service address without a `factBehavior`. A builder in `scope/builders.nix` appends to it, as `_warnings` outside the manifest, the warnings its validators return (a validator that can warn returns a list), the workload interceptors' `warnings`, and the edge analysis warnings. `kix.expose` attaches its route warnings to the route. `eval/instance.nix` reads `_warnings` after the parts fixpoint, where it reads `_injectedResources`, from the parts, the injected resources, and the resources instance processors return. Kix does not read the `_warnings` of resources that cluster processors return. `meta.combineDiagnostics` turns each into a record with `instance` and `package` set through `errors.warningFor`. The library computes every warning while it evaluates the instance and prints none. The `warnings` of cluster processors become records without an instance unless they set one. `eval/cluster.nix` adds one warning without an instance when no instance answers the `dns` alias. `eval/cluster.nix` writes them all to `kix-warnings.json`, which the activation index always lists, and the CLI reads that file into `Build::warnings`. Scorecard warnings stay in the scorecard report. A warning traced with `builtins.trace` or `lib.warn` reaches no command when the build succeeds, so the library and its packages trace nothing, and new code returns warnings through one of these channels. `scope.requireMetricsApi` returns its warnings for the package's `warnings`. A failed assertion is an error of the cluster's `assertionCheck` and is not traced.
+### Outside `kix/lib`
 
-## When editing lib/
+| File | Owns |
+|---|---|
+| `kix/contracts/default.nix` | `kix.contracts`, one file per contract under `stable/` and `experimental/`. |
+| `kix/packages/default.nix`, `by-level.nix` | The package set a cluster receives, and the two levels apart. |
+| `kix/modules/default.nix` | `kix.modules`. |
 
-- `core/` changes touch the CLI contract (Activation closure, `depends-on` format, and `PackageInstance` fields); coordinate with `cli/`.
-- `core/annotations.nix` and `cli/kix-core/src/manifest/keys.rs` move together; retiring a domain requires an entry in `cli/kix/src/legacy_domain/`.
-- Authoring-surface changes (scope builders, vocab, contracts in `kix/contracts/`, DI semantics) → update `docs/src/content/docs/reference/` and the `kix-migration` skill.
-- New cross-cutting concerns belong in plugins registering hooks rather than inline calls in `eval/` or `scope/`.
-- Refactors must keep the manifest store path identical on `./scripts/kix-manifests.sh . homelab-kind`; intentional output changes ship separately.
-- If a change invalidates a pattern above, update this file.
+## When editing kix/lib
+
+- `core/` changes touch the CLI contract (the Activation closure, the
+  `depends-on` format, `PackageInstance` fields). Coordinate with `cli/`.
+- `core/annotations.nix` and `cli/kix-core/src/manifest/keys.rs` move
+  together. Retiring a domain needs an entry in `cli/kix/src/legacy_domain/`.
+- A change to the authoring surface (scope builders, vocab, contracts,
+  resolution) updates `docs/src/content/docs/reference/` and the
+  `kix-migration` skill.
+- A refactor keeps the homelab-kind manifests byte-identical
+  (`./scripts/kix-manifests.sh . homelab-kind`). Ship intended output changes
+  separately.
+- Keep this map short. A fact about one file goes in that file's header.

@@ -1,0 +1,6 @@
++++
+kind = "added"
+packages = ["experimental/garage", "experimental/garage-bucket"]
+library = ["kix.contracts.experimental.s3Bucket"]
++++
+You can now run Garage 2.6.0, an S3-compatible object store, with `packages.experimental.garage` and `packages.experimental.garage-bucket`. By default, `garage` deploys a three-pod StatefulSet that stores each object on all three pods (`replicas = 1` runs a single pod without replication). After the pods start, and whenever `replicas` or `storage.data.size` changes, a Job assigns the Garage cluster layout using Kubernetes node zone labels so replicas sit in separate zones. `garage-bucket` creates a bucket for an application, imports an `accessKey` secret (`accessKeyId` and `secretAccessKey`) from the application's namespace, configures `read`, `write`, and `owner` permissions, and optionally sets object and multipart-upload expiry (`lifecycle.expireAfterDays` and `lifecycle.abortIncompleteUploadsAfterDays`) on an instance with write access. `garage-bucket` satisfies the new experimental `kix.contracts.experimental.s3Bucket` contract (`url`, `bucket`, `region`, `credentials`, and optional `pathStyle`) for packages that take an `s3Bucket` dependency.

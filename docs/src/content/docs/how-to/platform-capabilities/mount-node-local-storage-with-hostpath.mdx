@@ -45,11 +45,23 @@ Pass the mount to `kix.withMounts` before sealing the Deployment with
 `volumeMount`. For a multi-container workload, use `kix.withMountsOn` to name
 the container, or the list of containers, that should receive it.
 
+`needs.hostPath` explains why the workload requires the host path. Kix
+displays this reason in the build error when an instance has not approved the
+mount yet (or prints `(no reason given)` when `needs.hostPath` is omitted).
+
 ## Add the package instance
 
-Add the package to a cluster whose flavor permits privileged workloads:
+Add the package to a cluster whose flavor permits privileged workloads, and
+approve the host path on the instance:
 
 <Snippet {...hostPathApplicationInstance} />
+
+Kix enforces the `baseline` Pod Security level by default, which blocks
+`hostPath` volumes. Without `approve.hostPath`, evaluation fails with a
+`podSecurity.approve` error that prints the `approve` block to add. Each approved path covers itself and all
+paths beneath it. A plain path string allows read-only mounts only, so this
+writable mount uses `{ path = ...; write = true; }`. From this approval, Kix
+labels the namespace with `pod-security.kubernetes.io/enforce: privileged`.
 
 Kix checks `hostPath` against `cluster.capabilities.privilegedContainers`.
 If the capability is `false`, evaluation fails. If it is `true`, the check

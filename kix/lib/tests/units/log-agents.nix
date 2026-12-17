@@ -10,7 +10,7 @@
 # a function that returns `{ thrown = <message>; }`, and so does the
 # `kix.fail` they call (see caught.nix). The packages are loaded
 # that way and given a kix whose mergeGuarded, mergeArgs and mergeEnv come
-# from vocab/compose.nix loaded the same way, so a refusal renders its
+# from their vocab files loaded the same way, so a refusal renders its
 # message into the manifests: the ConfigMap's vector.yaml becomes
 # `{ "thrown": ... }`, a refused argument list becomes one `refused: ...`
 # argument, and refused env becomes a `REFUSED` variable. Each refusal is
@@ -28,6 +28,7 @@
   byName,
   evalFails,
   storageClassImport,
+  prometheusStub,
   ...
 }:
 
@@ -36,7 +37,10 @@ let
   inherit (helpers) loadCaught;
   caught = helpers.caughtSentences;
 
-  compose = caught ../../vocab/compose.nix { inherit lib; };
+  compose =
+    caught ../../vocab/args.nix { inherit lib; }
+    // caught ../../vocab/container-env.nix { inherit lib; }
+    // caught ../../vocab/merge-guarded.nix { inherit lib; };
   renderingKix = {
     mergeGuarded = compose.mergeGuarded;
     mergeArgs =
@@ -72,6 +76,7 @@ let
   evalCaught = loadCaught ../../eval {
     inherit lib k8s;
     self = ../../../..;
+    kixlib = loadCaught ../../vocab { inherit lib; };
   };
   mkClusterCaught =
     modules:
@@ -83,13 +88,39 @@ let
   lokiLogsDir = ../../../packages/experimental/loki-logs;
   clickhouseLogsDir = ../../../packages/experimental/clickhouse-logs;
   lokiLogsPackage = import lokiLogsDir;
+
+  # What the Vector agent's DaemonSet mounts from the node: the pod logs,
+  # and its own data folder under /var/lib/vector.
+  vectorApproval.hostPath = [
+    "/var/log"
+    {
+      path = "/var/lib/vector";
+      write = true;
+    }
+  ];
+  # vectorApproval, plus the journal and audit log directories a test
+  # moves outside /var/log, which the /var/log approval does not cover.
+  approvalFor =
+    config:
+    let
+      hostAuth = config.hostAuth or { };
+      audit = config.apiServerAudit or { };
+      dirs =
+        lib.optional (hostAuth.enabled or false && hostAuth ? journalDirectory) hostAuth.journalDirectory
+        ++ lib.optional (audit.enabled or false && audit ? path) (dirOf audit.path);
+      outside = dir: dir != "/var/log" && !(lib.hasPrefix "/var/log/" dir);
+    in
+    {
+      hostPath = vectorApproval.hostPath ++ builtins.filter outside dirs;
+    };
   clickhouseLogsPackage = import clickhouseLogsDir;
   pvcPackage = import ../../../packages/stable/persistent-volume-claim;
   secretPackage = import ../../../packages/stable/secret;
 
   # loki-logs in `logs` with a loki to ship to. `loki` replaces the loki
-  # instance's package, `instance` is merged into loki-logs' instance, and
-  # `extra` adds instances to the namespace.
+  # instance's package, `instance` is merged into loki-logs' instance,
+  # `extra` adds instances to the namespace, and `cluster` is merged into
+  # the cluster definition.
   lokiLogsCluster =
     {
       package ? lokiLogsPackage,
@@ -98,8 +129,10 @@ let
       loki ? import ../../../packages/experimental/loki,
       instance ? { },
       extra ? { },
+      cluster ? { },
     }:
     (if rendered then mkClusterCaught else mkCluster) [
+      cluster
       {
         instances.logs = {
           loki.package = loki;
@@ -113,6 +146,7 @@ let
           standard-class = storageClassImport "standard";
           loki-logs = {
             inherit package config;
+            approve = approvalFor config;
           }
           // instance;
         }
@@ -158,6 +192,7 @@ let
             };
             clickhouse-logs = {
               inherit package config;
+              approve = vectorApproval;
             };
           };
         }
@@ -182,12 +217,24 @@ let
         inherit config;
       };
       container = containerOf "loki-logs" cluster;
-      settings = vectorConfigOf "loki-logs" cluster;
+      # Every agent's settings, the host agents' only when they render.
+      configMaps = ofKind "ConfigMap" (manifests cluster);
+      thrown = lib.findFirst (s: s ? thrown) null (
+        map (cm: builtins.fromJSON cm.data."vector.yaml") (
+          builtins.filter (cm: cm != null) (
+            map (n: byName n configMaps) [
+              "loki-logs-config"
+              "loki-logs-host-auth-config"
+              "loki-logs-audit-config"
+            ]
+          )
+        )
+      );
       refusedArg = lib.findFirst (lib.hasPrefix "refused: ") null container.args;
       refusedEnv = lib.findFirst (e: e.name == "REFUSED") null container.env;
     in
-    if settings ? thrown then
-      settings.thrown
+    if thrown != null then
+      thrown.thrown
     else if refusedArg != null then
       lib.removePrefix "refused: " refusedArg
     else if refusedEnv != null then
@@ -444,6 +491,7 @@ in
               inherit ship;
               loki-logs = {
                 package = lokiLogsPackage;
+                approve = vectorApproval;
                 deps.priorityClass = ref.logs.ship;
               };
             };
@@ -495,6 +543,14 @@ in
           {
             _module.args.packages = packages;
             inherit monitoring;
+            instances.monitoring-system = {
+              node-exporter.approve = {
+                hostNetwork = true;
+                hostPID = true;
+                hostPath = [ "/" ];
+              };
+            }
+            // lib.optionalAttrs monitoring.lokiLogs.enabled { loki-logs.approve = vectorApproval; };
           }
         ];
     in
@@ -505,6 +561,536 @@ in
       && !evalFails (withModule (monitoring // { lokiLogs.enabled = false; }))
     )
     || throw "monitoring lokiLogs without loki: ${builtins.toJSON message}";
+
+  # hostAuth adds `<name>-host-auth` on every node: the journald source with
+  # the journal matches passed to journalctl, an acknowledged sink, a
+  # read-only mount of the journal directory, the -debian image from its own
+  # image option, and a ServiceAccount with no token. The pod log agent is
+  # the same with hostAuth on or off.
+  log-agents-loki-logs-host-auth =
+    let
+      on = lokiLogsCluster { config.hostAuth.enabled = true; };
+      off = lokiLogsCluster { };
+      moved = lokiLogsCluster {
+        config.hostAuth = {
+          enabled = true;
+          journalDirectory = "/run/log/journal";
+          journalMatches = [ "_SYSTEMD_UNIT=ssh.service" ];
+        };
+      };
+      ms = manifests on;
+      settings = vectorConfigOf "loki-logs-host-auth" on;
+      ds = daemonSetOf "loki-logs-host-auth" on;
+      podSpec = ds.spec.template.spec;
+      container = builtins.head podSpec.containers;
+      journalVolume = lib.findFirst (v: v.name == "host-logs") null podSpec.volumes;
+      journalMount = lib.findFirst (m: m.name == "host-logs") null container.volumeMounts;
+      movedDs = daemonSetOf "loki-logs-host-auth" moved;
+      movedSettings = vectorConfigOf "loki-logs-host-auth" moved;
+      sa = byName "loki-logs-host-auth" (ofKind "ServiceAccount" ms);
+      image =
+        (lokiLogsPackage {
+          inherit lib scope;
+          kix = kixlib;
+        }).options.hostAuth.image.default;
+      scope = {
+        instanceName = "loki-logs";
+        namespaceName = "logs";
+      };
+      offMs = manifests off;
+    in
+    (
+      settings.sources.host_auth.type == "journald"
+      && settings.sources.host_auth.journal_directory == "/var/log/journal"
+      &&
+        settings.sources.host_auth.extra_args == [
+          "SYSLOG_FACILITY=4"
+          "SYSLOG_FACILITY=10"
+        ]
+      && !(settings.sources.host_auth ? include_matches)
+      && !(settings.sources ? kubernetes_logs)
+      && settings.transforms.host_auth_recent.inputs == [ "host_auth" ]
+      && settings.sinks.loki.inputs == [ "host_auth_recent" ]
+      && settings.sinks.loki.endpoint == on.instances.logs.loki.out.serviceUrl
+      &&
+        settings.sinks.loki.labels == {
+          job = "host-auth";
+          node = "{{ node }}";
+        }
+      && settings.sinks.loki.remove_label_fields
+      && settings.sinks.loki.acknowledgements.enabled
+      &&
+        journalVolume.hostPath == {
+          path = "/var/log/journal";
+          type = "Directory";
+        }
+      && journalMount.mountPath == "/var/log/journal"
+      && journalMount.readOnly
+      && !(builtins.any (v: v.name == "var-log") podSpec.volumes)
+      && container.image == "${image.repository}:${image.tag}@${image.digest}"
+      && lib.hasSuffix "-debian" image.tag
+      && podSpec.serviceAccountName == "loki-logs-host-auth"
+      && sa.automountServiceAccountToken == false
+      && podSpec.tolerations == [ { operator = "Exists"; } ]
+      && ds.spec.selector.matchLabels."app.kubernetes.io/name" == "loki-logs-host-auth"
+      &&
+        (lib.findFirst (v: v.name == "host-logs") null movedDs.spec.template.spec.volumes).hostPath.path
+        == "/run/log/journal"
+      && movedSettings.sources.host_auth.journal_directory == "/run/log/journal"
+      && movedSettings.sources.host_auth.extra_args == [ "_SYSTEMD_UNIT=ssh.service" ]
+      # The pod log agent does not change.
+      && daemonSetOf "loki-logs" on == daemonSetOf "loki-logs" off
+      && vectorConfigOf "loki-logs" on == vectorConfigOf "loki-logs" off
+      && daemonSetOf "loki-logs-host-auth" off == null
+      && byName "loki-logs-host-auth-config" (ofKind "ConfigMap" offMs) == null
+      &&
+        builtins.all
+          (
+            m:
+            evalFails (lokiLogsCluster {
+              config.hostAuth = {
+                enabled = true;
+                journalMatches = m;
+              };
+            })
+          )
+          [
+            [ "--since=yesterday" ]
+            [
+              "+"
+              "SYSLOG_FACILITY=4"
+            ]
+            [
+              "SYSLOG_FACILITY=4"
+              "+"
+            ]
+          ]
+      && !evalFails (lokiLogsCluster {
+        config.hostAuth = {
+          enabled = true;
+          journalMatches = [
+            "SYSLOG_FACILITY=4"
+            "+"
+            "_COMM=sshd"
+          ];
+        };
+      })
+    )
+    || throw "loki-logs hostAuth: ${
+      builtins.toJSON {
+        inherit settings journalVolume journalMount;
+        image = container.image;
+      }
+    }";
+
+  # The host-auth agent locks its source's type, journal directory, and
+  # journalctl arguments, and its sink's type and endpoint; the rest stays
+  # open.
+  log-agents-loki-logs-host-auth-locked-settings =
+    let
+      hostAuth = settings: {
+        hostAuth = {
+          enabled = true;
+          inherit settings;
+        };
+      };
+      accepted = vectorConfigOf "loki-logs-host-auth" (lokiLogsCluster {
+        config = hostAuth {
+          sources.host_auth.batch_size = 32;
+          sinks.loki.tenant_id = "a";
+        };
+      });
+      locked = what: "hostAuth.settings overrides ${what}, which this package sets itself.";
+    in
+    (
+      lokiLogsRefuses
+        [
+          (locked "sources.host_auth.journal_directory")
+          "To change sources.host_auth.journal_directory, set hostAuth.journalDirectory instead."
+        ]
+        (hostAuth {
+          sources.host_auth.journal_directory = "/x";
+        })
+      &&
+        lokiLogsRefuses
+          [
+            (locked "sources.host_auth.extra_args")
+            "To change sources.host_auth.extra_args, set hostAuth.journalMatches instead."
+          ]
+          (hostAuth {
+            sources.host_auth.extra_args = [ ];
+          })
+      && lokiLogsRefuses [ (locked "sinks.loki.endpoint") ] (hostAuth {
+        sinks.loki.endpoint = "http://x:1";
+      })
+      && lokiLogsRefuses [ (locked "sources.host_auth.type") ] (hostAuth {
+        sources.host_auth.type = "file";
+      })
+      && accepted.sources.host_auth.batch_size == 32
+      && accepted.sinks.loki.tenant_id == "a"
+    )
+    || throw "loki-logs hostAuth locked settings: ${
+      builtins.toJSON {
+        dir = lokiLogsRefusal (hostAuth {
+          sources.host_auth.journal_directory = "/x";
+        });
+        inherit accepted;
+      }
+    }";
+
+  # apiServerAudit adds `<name>-audit` on control-plane nodes. It reads the
+  # audit log and the files kube-apiserver rotates it to, and mounts only
+  # their directory, with its own ServiceAccount, config, selector, and
+  # metrics Service. Off, none of it renders.
+  log-agents-loki-logs-api-server-audit =
+    let
+      path = "/var/lib/rancher/rke2/server/logs/audit.log";
+      on = lokiLogsCluster {
+        config.apiServerAudit = {
+          enabled = true;
+          inherit path;
+        };
+      };
+      includeOf =
+        p:
+        (vectorConfigOf "loki-logs-audit" (lokiLogsCluster {
+          config.apiServerAudit = {
+            enabled = true;
+            path = p;
+          };
+        })).sources.api_server_audit.include;
+      ms = manifests on;
+      settings = vectorConfigOf "loki-logs-audit" on;
+      ds = daemonSetOf "loki-logs-audit" on;
+      podSpec = ds.spec.template.spec;
+      container = builtins.head podSpec.containers;
+      sa = byName "loki-logs-audit" (ofKind "ServiceAccount" ms);
+      services = ofKind "Service" ms;
+      auditService = byName "loki-logs-audit-metrics" services;
+      mainService = byName "loki-logs-metrics" services;
+      volumeNames = map (v: v.name) podSpec.volumes;
+      logVolume = lib.findFirst (v: v.name == "host-logs") null podSpec.volumes;
+      logMount = lib.findFirst (m: m.name == "host-logs") null container.volumeMounts;
+      dataVolume = lib.findFirst (v: v.name == "data") null podSpec.volumes;
+      offMs = manifests (lokiLogsCluster { });
+    in
+    (
+      settings.sources.api_server_audit.include == [
+        path
+        "/var/lib/rancher/rke2/server/logs/audit-*.log"
+      ]
+      &&
+        includeOf "/var/log/audit/kube.audit.json" == [
+          "/var/log/audit/kube.audit.json"
+          "/var/log/audit/kube.audit-*.json"
+        ]
+      &&
+        includeOf "/var/log/audit/audit" == [
+          "/var/log/audit/audit"
+          "/var/log/audit/audit-*"
+        ]
+      && settings.transforms.api_server_audit_time.inputs == [ "api_server_audit" ]
+      && settings.sinks.loki.inputs == [ "api_server_audit_time" ]
+      && settings.sources.api_server_audit.oldest_first
+      && settings.sources.api_server_audit.max_line_bytes == 262144
+      && settings.sinks.loki.encoding.codec == "text"
+      && settings.sinks.loki.acknowledgements.enabled
+      &&
+        settings.sinks.loki.labels == {
+          job = "k8s-audit";
+          node = "{{ node }}";
+        }
+      && !(settings.sources ? kubernetes_logs)
+      && ds.spec.selector.matchLabels."app.kubernetes.io/name" == "loki-logs-audit"
+      && (daemonSetOf "loki-logs" on).spec.selector.matchLabels."app.kubernetes.io/name" == "loki-logs"
+      && podSpec.serviceAccountName == "loki-logs-audit"
+      && sa.automountServiceAccountToken == false
+      && podSpec.tolerations == [ { operator = "Exists"; } ]
+      &&
+        (builtins.head podSpec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms)
+        .matchExpressions == [
+          {
+            key = "node-role.kubernetes.io/control-plane";
+            operator = "Exists";
+          }
+        ]
+      && lib.hasSuffix "-distroless-libc" (lib.head (lib.splitString "@" container.image))
+      && !(builtins.elem "var-log" volumeNames)
+      &&
+        logVolume.hostPath == {
+          path = "/var/lib/rancher/rke2/server/logs";
+          type = "Directory";
+        }
+      && logMount.readOnly
+      && dataVolume.hostPath.path == "/var/lib/vector/logs.loki-logs-audit"
+      && auditService.metadata.labels."app.kubernetes.io/name" == "loki-logs-audit"
+      && mainService.metadata.labels."app.kubernetes.io/name" == "loki-logs"
+      && byName "loki-logs-audit" (ofKind "DaemonSet" offMs) == null
+      && byName "loki-logs-audit-config" (ofKind "ConfigMap" offMs) == null
+      && byName "loki-logs-audit" (ofKind "ServiceAccount" offMs) == null
+    )
+    || throw "loki-logs apiServerAudit: ${
+      builtins.toJSON {
+        inherit settings podSpec;
+        saSpec = sa;
+      }
+    }";
+
+  # The health Job checks the host agents too, through VECTOR_QUIET_AGENTS,
+  # only for the host agents that are on, and runs again when the pod log
+  # DaemonSet or one of theirs changes. Without them its env is the pod log
+  # agents' alone. clickhouse-logs' Job runs again when its DaemonSet
+  # changes too.
+  log-agents-loki-logs-health-host-agents =
+    let
+      jobOf =
+        config:
+        byName "loki-logs-health" (
+          ofKind "Job" (
+            manifests (lokiLogsCluster {
+              config = config // {
+                healthCheck.enabled = true;
+              };
+            })
+          )
+        );
+      checksumsOf =
+        config:
+        builtins.filter (lib.hasPrefix "checksum/daemonset") (
+          builtins.attrNames (jobOf config).spec.template.metadata.annotations
+        );
+      envOf =
+        config:
+        let
+          job = byName "loki-logs-health" (
+            ofKind "Job" (
+              manifests (lokiLogsCluster {
+                config = config // {
+                  healthCheck.enabled = true;
+                };
+              })
+            )
+          );
+        in
+        builtins.listToAttrs (
+          map (
+            e: lib.nameValuePair e.name (e.value or null)
+          ) (builtins.head job.spec.template.spec.containers).env
+        );
+      path = "/var/log/kubernetes/audit/audit.log";
+      urlOf = service: "http://${service}.logs.svc.cluster.local:9598/metrics";
+      none = envOf { };
+      hostAuthOnly = envOf { hostAuth.enabled = true; };
+      both = envOf {
+        hostAuth.enabled = true;
+        apiServerAudit = {
+          enabled = true;
+          inherit path;
+        };
+      };
+    in
+    (
+      !(none ? VECTOR_QUIET_AGENTS)
+      && none.VECTOR_SINK == "loki"
+      && hostAuthOnly.VECTOR_QUIET_AGENTS == "loki@${urlOf "loki-logs-host-auth-metrics"}"
+      &&
+        both.VECTOR_QUIET_AGENTS
+        == "loki@${urlOf "loki-logs-host-auth-metrics"} loki@${urlOf "loki-logs-audit-metrics"}"
+      && both.VECTOR_METRICS_URL == none.VECTOR_METRICS_URL
+      && checksumsOf { } == [ "checksum/daemonset-loki-logs" ]
+      &&
+        checksumsOf {
+          hostAuth.enabled = true;
+          apiServerAudit = {
+            enabled = true;
+            inherit path;
+          };
+        } == [
+          "checksum/daemonset-loki-logs"
+          "checksum/daemonset-loki-logs-audit"
+          "checksum/daemonset-loki-logs-host-auth"
+        ]
+      &&
+        builtins.filter (lib.hasPrefix "checksum/daemonset") (
+          builtins.attrNames
+            (byName "clickhouse-logs-health" (
+              ofKind "Job" (
+                manifests (clickhouseLogsCluster {
+                  config.healthCheck.enabled = true;
+                })
+              )
+            )).spec.template.metadata.annotations
+        ) == [ "checksum/daemonset-clickhouse-logs" ]
+    )
+    || throw "loki-logs health host agents: ${builtins.toJSON { inherit none hostAuthOnly both; }}";
+
+  # With a prometheus, each agent set gets its own ServiceMonitor, and each
+  # selects only its own metrics Service. The host agents get alert rules.
+  log-agents-loki-logs-service-monitors =
+    let
+      ms = manifests (lokiLogsCluster {
+        extra.prometheus.package = prometheusStub;
+        config = {
+          hostAuth.enabled = true;
+          apiServerAudit = {
+            enabled = true;
+            path = "/var/log/kubernetes/audit/audit.log";
+          };
+        };
+      });
+      monitors = ofKind "ServiceMonitor" ms;
+      services = ofKind "Service" ms;
+      selects =
+        monitor: service:
+        lib.all (k: (service.metadata.labels.${k} or null) == monitor.spec.selector.matchLabels.${k}) (
+          builtins.attrNames monitor.spec.selector.matchLabels
+        );
+      selected = n: map (s: s.metadata.name) (builtins.filter (selects (byName n monitors)) services);
+      alertsOf =
+        n:
+        map (r: r.alert)
+          (builtins.head (byName "${n}-alerts" (ofKind "PrometheusRule" ms)).spec.groups).rules;
+    in
+    (
+      selected "loki-logs" == [ "loki-logs-metrics" ]
+      && selected "loki-logs-host-auth" == [ "loki-logs-host-auth-metrics" ]
+      && selected "loki-logs-audit" == [ "loki-logs-audit-metrics" ]
+      &&
+        alertsOf "loki-logs-host-auth" == [
+          "LokiLogsHostAuthDiscarded"
+          "LokiLogsHostAuthErrors"
+        ]
+      &&
+        alertsOf "loki-logs-audit" == [
+          "LokiLogsAuditDiscarded"
+          "LokiLogsAuditErrors"
+          "LokiLogsAuditSilent"
+        ]
+    )
+    || throw "loki-logs ServiceMonitors: ${
+      builtins.toJSON {
+        names = map (m: m.metadata.name) monitors;
+        main = selected "loki-logs";
+      }
+    }";
+
+  # apiServerAudit needs a path, a control plane the cluster runs itself,
+  # and a path with no `.`, `..`, or empty parts in a directory named log,
+  # logs, or audit, or under /var/log. Its settings lock the source's
+  # files and read order, and the refusal names the option to use instead. The scope.fail
+  # refusals are checked with evalFails only, because the build also reads
+  # the refused path as a string, so the rendering package cannot show
+  # their messages.
+  log-agents-loki-logs-api-server-audit-refusals =
+    let
+      audit = attrs: {
+        apiServerAudit = {
+          enabled = true;
+        }
+        // attrs;
+      };
+      path = "/var/log/kubernetes/audit/audit.log";
+      managed = {
+        cluster.capabilities.managedControlPlane = true;
+      };
+    in
+    (
+      evalFails (lokiLogsCluster {
+        config = audit { };
+      })
+      && evalFails (lokiLogsCluster {
+        cluster = managed;
+        config = audit { inherit path; };
+      })
+      && !evalFails (lokiLogsCluster {
+        cluster = managed;
+      })
+      && evalFails (lokiLogsCluster {
+        config = audit { path = "/audit.log"; };
+      })
+      && evalFails (lokiLogsCluster {
+        config = audit { path = "audit/audit.log"; };
+      })
+      &&
+        builtins.all
+          (
+            p:
+            evalFails (lokiLogsCluster {
+              config = audit { path = p; };
+            })
+          )
+          [
+            "/etc/kubernetes/audit.log"
+            "/etc/audit.log"
+            "/var/lib/rancher/rke2/server/audit.log"
+            "/etc/rancher/rke2/audit.log"
+            "/etc/kubernetes/pki/audit.log"
+            "/etc/./audit.log"
+            "/etc//audit.log"
+            "/var/log/../../etc/kubernetes/pki/audit.log"
+            "/etc/kubernetes/audit/../pki/audit.log"
+          ]
+      &&
+        builtins.all
+          (
+            p:
+            !evalFails (lokiLogsCluster {
+              config = audit { path = p; };
+            })
+          )
+          [
+            "/etc/kubernetes/audit/audit.log"
+            "/var/lib/rancher/rke2/server/logs/audit.log"
+            "/var/lib/rancher/k3s/server/logs/audit.log"
+            "/var/log/audit.log"
+          ]
+      && !evalFails (lokiLogsCluster {
+        config = audit { inherit path; };
+      })
+      &&
+        lokiLogsRefuses
+          [
+            "apiServerAudit.settings overrides sources.api_server_audit.include, which this package sets itself."
+          ]
+          (audit {
+            inherit path;
+            settings.sources.api_server_audit.include = [ "/x" ];
+          })
+      &&
+        lokiLogsRefuses [ "To change sources.api_server_audit.include, set apiServerAudit.path instead." ]
+          (audit {
+            inherit path;
+            settings.sources.api_server_audit.include = [ "/x" ];
+          })
+      &&
+        lokiLogsRefuses [ "apiServerAudit.settings overrides sources.api_server_audit.oldest_first" ]
+          (audit {
+            inherit path;
+            settings.sources.api_server_audit.oldest_first = false;
+          })
+      &&
+        lokiLogsRefuses
+          [ "apiServerAudit.settings overrides sinks.loki.endpoint, which this package sets itself." ]
+          (audit {
+            inherit path;
+            settings.sinks.loki.endpoint = "http://x:1";
+          })
+      &&
+        (vectorConfigOf "loki-logs-audit" (lokiLogsCluster {
+          config = audit {
+            inherit path;
+            settings.sinks.loki.tenant_id = "a";
+          };
+        })).sinks.loki.tenant_id == "a"
+    )
+    || throw "loki-logs apiServerAudit refusals: ${
+      builtins.toJSON {
+        includeRefusal = lokiLogsRefusal (audit {
+          inherit path;
+          settings.sources.api_server_audit.include = [ "/x" ];
+        });
+      }
+    }";
 
   # clickhouse-logs' own locked paths, on top of the shared ones; its batch
   # settings stay open.

@@ -1,7 +1,12 @@
+# Build a namespace's own objects (`mkNamespace`): the Namespace with its Pod
+# Security labels, and its quota, LimitRange, and network policies, which
+# every object in the namespace orders after.
+
 { lib, k8s }:
 
 let
   inherit (k8s) clusterScoped mkResource;
+  inherit (import ./pod-security.nix { inherit lib; }) standardsVersion;
 in
 
 {
@@ -39,6 +44,7 @@ in
           }
           // lib.optionalAttrs (podSecurity != null) {
             "pod-security.kubernetes.io/enforce" = podSecurity;
+            "pod-security.kubernetes.io/enforce-version" = standardsVersion;
           };
         inherit annotations;
       };

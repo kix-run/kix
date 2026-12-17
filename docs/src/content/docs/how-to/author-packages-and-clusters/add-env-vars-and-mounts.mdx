@@ -32,17 +32,17 @@ env:
     value: production
 ```
 
-Entries whose value is `null` are omitted. Use `kix.mkEnv` when you need to
-combine simple values with raw Kubernetes entries such as `secretKeyRef` or
-`fieldRef`:
+Entries whose value is `null` are omitted. To add raw Kubernetes `env` entries
+such as `fieldRef` or `secretKeyRef`, append a list to `kix.mkEnvVars` with
+`++`:
 
 ```nix title="web-package.nix"
-env = kix.mkEnv
-  {
+env =
+  kix.mkEnvVars {
     APP_ENV = config.environment;
     OPTIONAL_VALUE = config.optionalValue;
   }
-  [
+  ++ [
     {
       name = "POD_NAME";
       valueFrom.fieldRef.fieldPath = "metadata.name";

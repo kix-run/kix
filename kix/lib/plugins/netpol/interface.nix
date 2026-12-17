@@ -1,3 +1,9 @@
+# Define the network policy enforcer contract (`out.netpol`), which the
+# provider of the `network-policy-enforcer` role publishes. Callers pass
+# `mkPolicy` a pod selector and rules from the contract's builders, and the
+# enforcer writes its own spec. It also holds the closed list of entity names
+# an intent may use.
+
 { lib }:
 
 let
@@ -19,8 +25,6 @@ let
 
     mkExternalIngressRule = "{ entities, ports ? [ ] } -> rule. ingress from external sources on these pod ports (Service ports, whose `targetPort` is read), or on every port when `ports` is empty";
 
-    mkExternalEgressRule = "{ entities } -> rule. egress to external destinations";
-
     mkServiceEgressRule = "{ selector, namespace, sourceNamespace, ports } -> rule. egress to a Service's pods";
 
     mkHostNetworkEgressRule = "{ ports } -> rule. egress to pods on the host network of any node, on these pod ports";
@@ -29,9 +33,7 @@ let
 
     mkCallerIngressRule = "{ callerSelector, callerNamespace, ports } -> rule. ingress from pods matching callerSelector in callerNamespace (or any namespace when callerNamespace is null)";
 
-    portsToCilium = "[svc-port] -> [enforcer-port-spec]. convert K8s Service ports";
-
-    mkEndpointSelector = "matchLabels -> selector. wrap labels into the enforcer's selector format";
+    mkNamespaceIngressRule = "{ namespaceLabels, ports } -> rule. allow ingress from pods in namespaces matching namespaceLabels on the given Service ports (using each port's targetPort)";
 
     translateIntentRules = "{ intents } -> { egressRules, ingressRules }. translate intent rules to native enforcer rules";
 
@@ -53,12 +55,17 @@ let
     if missing == [ ] then
       null
     else
-      fail {
-        message =
-          "network-policy enforcer '${enforcerName}' is missing required `out.netpol` attributes:\n"
-          + builtins.concatStringsSep "\n" descriptions;
-        fix = "Add them to the enforcer's `out.netpol`. See kix/lib/plugins/netpol/interface.nix for the full contract.";
-      };
+      fail (
+        {
+          message =
+            "network-policy enforcer '${enforcerName}' is missing required `out.netpol` attributes:\n"
+            + builtins.concatStringsSep "\n" descriptions;
+          fix = "Add them to the enforcer's `out.netpol`. See kix/lib/plugins/netpol/interface.nix for the full contract.";
+        }
+        # Change K4799 added `mkNamespaceIngressRule`, so name it when an
+        # enforcer lacks that member.
+        // lib.optionalAttrs (builtins.elem "mkNamespaceIngressRule" missing) { id = "K4799"; }
+      );
 
   # The entities an intent rule (`entities` on `meta.network.intents` or a
   # platform intent) and `meta.network.externalIngressEntities` may name.

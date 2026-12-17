@@ -24,6 +24,7 @@
   prometheusStub,
   baseInstances,
   netpolOn,
+  evalFails,
   containerBase,
   multiZone,
   singleNode,
@@ -383,6 +384,54 @@ in
         none
       ]
     }";
+
+  # A customS3Endpoint inside the cluster is refused only where egress is
+  # enforced (K0607), and the refusal's fix, a platform intent that opens
+  # the store to the vmstorage pods, makes the build pass.
+  victoria-metrics-cluster-backup-in-cluster-store =
+    let
+      backup.clusterConfig.extraSpec.vmstorage.vmBackup = {
+        destination = "s3://backups/vm";
+        customS3Endpoint = "http://minio.store.svc:9000";
+      };
+      intent.networkPolicy.platformIntents.vmbackup-store = {
+        namespace = "monitoring";
+        podSelector."app.kubernetes.io/name" = "vmstorage";
+        egress = [
+          {
+            to = "all-pods";
+            ports = [
+              {
+                port = 9000;
+                protocol = "TCP";
+              }
+            ];
+          }
+        ];
+      };
+      enforcedWith =
+        modules:
+        vmCluster (
+          backup
+          // {
+            extra = [
+              { instances.dns = baseInstances.instances.dns; }
+              netpolOn
+            ]
+            ++ modules;
+          }
+        );
+      withIntent = enforcedWith [ intent ];
+      storage = policy "vm-cluster-vmstorage" withIntent;
+      worldRules = builtins.filter (r: (r.to or null) == "world") (storage.spec.egress or [ ]);
+    in
+    (
+      !evalFails (vmCluster backup)
+      && evalFails (enforcedWith [ ])
+      && !evalFails withIntent
+      && worldRules == [ ]
+    )
+    || throw "vmstorage in-cluster store: ${show worldRules}";
 
   # The agent reaches the operator's own scrape objects for every operand,
   # with the config-reloader port where a sidecar runs, and each operand

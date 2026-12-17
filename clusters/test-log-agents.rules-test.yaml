@@ -1,0 +1,179 @@
+# promtool unit tests for the loki-logs alert rules test-log-agents.nix
+# renders for lokilogs/loki-logs (host-auth and API audit agents). The
+# rules-cluster-log-agents check runs them from the rendered rules, so each
+# rule_files entry is <namespace>/<file> in the cluster's manifests. Each
+# rule has a fixture that fires it, and the healthy fixture fires none.
+rule_files:
+  - lokilogs/loki-logs-host-auth-alerts-prometheusrule.yaml
+  - lokilogs/loki-logs-audit-alerts-prometheusrule.yaml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: vector_component_sent_events_total{namespace="lokilogs",service="loki-logs-host-auth-metrics",job="loki-logs-host-auth-metrics",pod="ha-1",component_id="loki"}
+        values: 0 0 1x60
+      - series: vector_component_errors_total{namespace="lokilogs",service="loki-logs-host-auth-metrics",job="loki-logs-host-auth-metrics",pod="ha-1",component_id="loki"}
+        values: "0x60"
+      - series: vector_component_discarded_events_total{namespace="lokilogs",service="loki-logs-host-auth-metrics",job="loki-logs-host-auth-metrics",pod="ha-1",component_id="host_auth_recent",intentional="true"}
+        values: 0+5x60
+      - series: vector_component_sent_events_total{namespace="lokilogs",service="loki-logs-audit-metrics",job="loki-logs-audit-metrics",pod="au-1",component_id="loki"}
+        values: 0+100x60
+      - series: vector_component_errors_total{namespace="lokilogs",service="loki-logs-audit-metrics",job="loki-logs-audit-metrics",pod="au-1",component_id="loki"}
+        values: "0x60"
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: LokiLogsHostAuthErrors
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: LokiLogsHostAuthDiscarded
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: LokiLogsAuditErrors
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: LokiLogsAuditDiscarded
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: LokiLogsAuditSilent
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: vector_component_errors_total{namespace="lokilogs",service="loki-logs-host-auth-metrics",job="loki-logs-host-auth-metrics",pod="ha-1",component_id="loki"}
+        values: 0x10 1+1x30
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: LokiLogsHostAuthErrors
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: LokiLogsHostAuthErrors
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: lokilogs
+              service: loki-logs-host-auth-metrics
+              pod: ha-1
+              component_id: loki
+            exp_annotations:
+              summary: The host-auth log agent is reporting errors.
+              description: Pod ha-1 (lokilogs/loki-logs, component loki) reported errors in the last 15 minutes, so host-auth events may not reach Loki. Check the pod logs with `kubectl logs -n lokilogs ha-1`.
+  - interval: 1m
+    input_series:
+      - series: vector_component_discarded_events_total{namespace="lokilogs",service="loki-logs-host-auth-metrics",job="loki-logs-host-auth-metrics",pod="ha-1",component_id="loki",intentional="false"}
+        values: 0+1x40
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: LokiLogsHostAuthDiscarded
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: lokilogs
+              service: loki-logs-host-auth-metrics
+              pod: ha-1
+              component_id: loki
+            exp_annotations:
+              summary: The host-auth log agent dropped events.
+              description: Pod ha-1 (lokilogs/loki-logs, component loki) unexpectedly dropped 15 host-auth events in the last 15 minutes. Those events did not reach Loki. Check the pod logs with `kubectl logs -n lokilogs ha-1`.
+  - interval: 1m
+    input_series:
+      - series: vector_component_errors_total{namespace="lokilogs",service="loki-logs-audit-metrics",job="loki-logs-audit-metrics",pod="au-1",component_id="api_server_audit"}
+        values: 0x10 1+1x30
+      - series: vector_component_sent_events_total{namespace="lokilogs",service="loki-logs-audit-metrics",job="loki-logs-audit-metrics",pod="au-1",component_id="loki"}
+        values: 0+100x10 1000x30
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: LokiLogsAuditSilent
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: LokiLogsAuditErrors
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: lokilogs
+              service: loki-logs-audit-metrics
+              pod: au-1
+              component_id: api_server_audit
+            exp_annotations:
+              summary: The API audit log agent is reporting errors.
+              description: Pod au-1 (lokilogs/loki-logs, component api_server_audit) reported errors in the last 15 minutes, so API audit events may not reach Loki. Check the pod logs with `kubectl logs -n lokilogs au-1`.
+      - eval_time: 35m
+        alertname: LokiLogsAuditSilent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: lokilogs
+              service: loki-logs-audit-metrics
+              pod: au-1
+            exp_annotations:
+              summary: No API server audit events are reaching Loki.
+              description: 'Audit agent pod au-1 (lokilogs/loki-logs) has not sent any API server audit events to Loki in the last 15 minutes, so audit events may be missing. Check that apiServerAudit.path matches kube-apiserver''s --audit-log-path, the audit policy records events, and the agent can reach Loki. Inspect the pods with `kubectl get pods -n lokilogs -l app.kubernetes.io/name=loki-logs-audit` and check their logs.'
+  - interval: 1m
+    input_series:
+      - series: vector_component_sent_events_total{namespace="lokilogs",service="loki-logs-host-auth-metrics",job="loki-logs-host-auth-metrics",pod="ha-1",component_id="loki"}
+        values: "0x20"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: LokiLogsAuditSilent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: lokilogs
+              service: loki-logs-audit-metrics
+              component_id: loki
+            exp_annotations:
+              summary: No API server audit events are reaching Loki.
+              description: 'No audit agent pod for lokilogs/loki-logs has sent any API server audit events to Loki in the last 15 minutes, so audit events may be missing. Check that apiServerAudit.path matches kube-apiserver''s --audit-log-path, the audit policy records events, and the agent can reach Loki. Inspect the pods with `kubectl get pods -n lokilogs -l app.kubernetes.io/name=loki-logs-audit` and check their logs.'
+  - interval: 1m
+    input_series:
+      - series: vector_component_errors_total{namespace="lokilogs",service="loki-logs-host-auth-metrics",job="loki-logs-host-auth-metrics",pod="ha-new",component_id="loki"}
+        values: _x10 3x30
+      - series: vector_component_errors_total{namespace="lokilogs",service="loki-logs-host-auth-metrics",job="loki-logs-host-auth-metrics",pod="ha-restarted",component_id="loki"}
+        values: _x10 0x30
+      - series: vector_component_errors_total{namespace="lokilogs",service="loki-logs-host-auth-metrics",job="loki-logs-host-auth-metrics",pod="ha-old",component_id="loki"}
+        values: 2x40
+    alert_rule_test:
+      - eval_time: 17m
+        alertname: LokiLogsHostAuthErrors
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: lokilogs
+              service: loki-logs-host-auth-metrics
+              pod: ha-new
+              component_id: loki
+            exp_annotations:
+              summary: The host-auth log agent is reporting errors.
+              description: Pod ha-new (lokilogs/loki-logs, component loki) reported errors in the last 15 minutes, so host-auth events may not reach Loki. Check the pod logs with `kubectl logs -n lokilogs ha-new`.
+  - interval: 1m
+    input_series:
+      - series: vector_component_sent_events_total{namespace="lokilogs",service="loki-logs-audit-metrics",job="loki-logs-audit-metrics",pod="au-1",component_id="loki"}
+        values: 0+100x60
+      - series: vector_component_sent_events_total{namespace="lokilogs",service="loki-logs-audit-metrics",job="loki-logs-audit-metrics",pod="au-2",component_id="loki"}
+        values: 0+100x10 1000x50
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: LokiLogsAuditSilent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: lokilogs
+              service: loki-logs-audit-metrics
+              pod: au-2
+            exp_annotations:
+              summary: No API server audit events are reaching Loki.
+              description: 'Audit agent pod au-2 (lokilogs/loki-logs) has not sent any API server audit events to Loki in the last 15 minutes, so audit events may be missing. Check that apiServerAudit.path matches kube-apiserver''s --audit-log-path, the audit policy records events, and the agent can reach Loki. Inspect the pods with `kubectl get pods -n lokilogs -l app.kubernetes.io/name=loki-logs-audit` and check their logs.'
+  - interval: 1m
+    input_series:
+      - series: vector_component_sent_events_total{namespace="lokilogs",service="loki-logs-audit-metrics",job="loki-logs-audit-metrics",pod="au-old",component_id="loki"}
+        values: 0+100x20
+      - series: vector_component_sent_events_total{namespace="lokilogs",service="loki-logs-audit-metrics",job="loki-logs-audit-metrics",pod="au-new",component_id="loki"}
+        values: _x21 50+100x40
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: LokiLogsAuditSilent
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: LokiLogsAuditSilent
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: LokiLogsAuditSilent
+        exp_alerts: []

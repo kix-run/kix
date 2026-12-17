@@ -231,10 +231,7 @@ in
   };
 
   deps.database.assertions = kix.contracts.postgresDatabase.assertions;
-  deps.redis = {
-    assertions = kix.contracts.redis.assertions;
-    renamedFrom = kix.contracts.redis.helpers.renamedFrom;
-  };
+  deps.redis.assertions = kix.contracts.redis.assertions;
 
   assertions =
     { config, ... }:

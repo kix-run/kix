@@ -35,7 +35,9 @@ let
     "update"
     "watch"
   ];
-  reconcile = allow [
+  # Upstream's verb list for objects the operator reads and updates but
+  # never creates or patches.
+  readAndUpdate = allow [
     "get"
     "list"
     "watch"
@@ -102,7 +104,7 @@ in
     )
     (networking.ingressclasses |> watch)
     (discovery.endpointslices |> watch)
-    (tailscaleKinds |> reconcile)
+    (tailscaleKinds |> readAndUpdate)
     # Kubernetes asks for these when a cluster enforces owner reference
     # permissions, because the operator sets blockOwnerDeletion on what it
     # creates for these owners.
@@ -149,7 +151,7 @@ in
       ]
       |> manage
     )
-    (core.pods |> reconcile)
+    (core.pods |> readAndUpdate)
     ((core "pods/status") |> allow [ "update" ])
     (
       [

@@ -1,7 +1,7 @@
 # infisical-operator: the Infisical Kubernetes operator, which syncs secrets
 # between Infisical and Kubernetes Secrets and ConfigMaps.
 #
-# The package renders the controller, its RBAC, the eight custom resource
+# The package renders the controller, its RBAC, the nine custom resource
 # definitions it watches, and an InfisicalConnection named `default` that
 # points at `address`. An InfisicalAuth without `infisicalConnectionRef` uses
 # that connection. The connection's IsReady condition means the operator
@@ -75,7 +75,10 @@
 #       For `scope.mkCR`. These kinds create no Kubernetes object. There are
 #       no handles for InfisicalSecret and InfisicalStaticSecret, so their
 #       managed objects always go through the builders above, and none for
-#       InfisicalAuth, which `mkInfisicalAuth` covers.
+#       InfisicalAuth, which `mkInfisicalAuth` covers. There is no builder or
+#       handle for InfisicalDynamicSecretLease yet. Without `metadata` on a
+#       target, the operator copies the custom resource's labels and
+#       annotations onto the Secret it writes.
 #   out.version
 #       The Infisical operator version `image.tag` names.
 #
@@ -122,15 +125,22 @@
 # custom resource. Without either, the deploy waits on the connection's
 # IsReady until it times out.
 #
-# Upgrades: 0.11.20 adds `spec.gcpIdToken.workloadIdentity` to the
-# InfisicalAuth CRD, changes no RBAC rule, and reads the objects 0.11.19 left
-# behind. Upstream states no upgrade path. Tested on kind from 0.11.19: the
-# InfisicalAuth and InfisicalStaticSecret written on 0.11.19 were reconciled
-# by 0.11.20 unchanged. Going back to 0.11.19 is a deploy of the older
-# package and deletes nothing. The older CRD drops `workloadIdentity` from
-# every InfisicalAuth the next time the object is written, and the older
-# operator then signs in as its own service account. Before you go back,
-# delete or change each InfisicalAuth that sets `workloadIdentity`.
+# Upgrades: 0.11.22 adds the v1beta1 kind InfisicalDynamicSecretLease, whose
+# controller starts with the manager, and the RBAC rules for it. It changes no
+# other CRD schema and reads the objects 0.11.20 left behind. Upstream states
+# no upgrade path. Tested on kind from 0.11.20: the InfisicalAuth and
+# InfisicalStaticSecret written on 0.11.20 were reconciled by 0.11.22
+# unchanged. Going back to 0.11.20 is a deploy of the older package. Kix
+# keeps the InfisicalDynamicSecretLease CRD and every lease on the cluster,
+# and the older operator ignores the kind. It neither renews nor revokes a
+# lease, and a lease deleted under it stays on its finalizer. Delete each
+# InfisicalDynamicSecretLease while 0.11.22 still runs, so the operator
+# revokes the lease and removes the finalizer. Then delete the CRD by hand.
+# From 0.11.20, `spec.gcpIdToken.workloadIdentity` is in the InfisicalAuth
+# CRD. Going back to 0.11.19 drops it from every InfisicalAuth the next time
+# the object is written, and the older operator then signs in as its own
+# service account. Before you go back that far, delete or change each
+# InfisicalAuth that sets `workloadIdentity`.
 # From 0.11.17, upstream starts the InfisicalStaticSecretPush controller with
 # the manager and needs a patch verb on apps. Going back to 0.11.10 or older
 # keeps the InfisicalStaticSecretPush CRD, which the old operator ignores.
@@ -148,7 +158,7 @@ let
   # The upstream release: meta.version, the default image.tag, the CRD tag
   # in crds/sources.txt (the test infisical-operator-sources-match-release
   # checks it), and the RBAC rules in the build.
-  release = "v0.11.20";
+  release = "v0.11.22";
 
   name = scope.instanceName;
   ns = scope.namespaceName;
@@ -158,7 +168,7 @@ let
   # The metrics Service, whose name the alerts select on.
   metricsServiceName = "${name}-metrics";
 
-  egress = import ./egress.nix { inherit lib; };
+  egress = import ./egress.nix { inherit lib kix; };
 
   inherit (scope.rbac)
     group
@@ -260,7 +270,7 @@ in
     image = kix.options.image {
       repository = "docker.io/infisical/kubernetes-operator";
       tag = release;
-      digest = "sha256:9c5c9476ca82a7adfc8262d39dbdb2a82a7dbc222e33caa8ca9424a1fa11e0bc";
+      digest = "sha256:b6b28266cdfa8b8a410fbce1bc7594ee0eaab2a588153fe02dd722170420fb01";
     };
 
     address = lib.mkOption {
@@ -412,6 +422,7 @@ in
             )
             (
               map infisical [
+                "infisicaldynamicsecretleases"
                 "infisicaldynamicsecrets"
                 "infisicalpushsecrets"
                 "infisicalsecrets"
@@ -626,6 +637,16 @@ in
             holdsData = false;
             controller = self.deployment;
             readiness = condition "IsReady" "True";
+            usesAtLeast = _: { };
+          };
+          # The operator revokes the lease in Infisical when one with the
+          # default `revocationPolicy` is deleted. The Secret then holds dead
+          # credentials, but nothing stored is lost.
+          infisicalDynamicSecretLeases = scope.mkCRD {
+            spec = vendored "infisicaldynamicsecretleases";
+            holdsData = false;
+            controller = self.deployment;
+            readiness = condition "LastReconcileStatus" "True";
             usesAtLeast = _: { };
           };
           infisicalDynamicSecrets = scope.mkCRD {

@@ -68,12 +68,11 @@ let
       client =
         {
           scope ? null,
-          who ? null,
           oidc,
           options,
         }:
         let
-          scopeFail = failOf "contracts.oidc.helpers.client" { inherit scope who; };
+          scopeFail = failOf "contracts.oidc.helpers.client" scope;
         in
         builtins.seq scopeFail (
           if (options.enabled or null) != null || (options.realm or null) != null then

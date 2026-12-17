@@ -88,6 +88,14 @@ removal in this release. For each listed record, do one of the following:
 - Move `remove-in` to a later minor version and explain why in the release pull
   request.
 
+`due` also lists each released `error` record from an earlier minor release
+that sets neither `permanent` nor `remove-in`, with the note "set
+`permanent = true` or `remove-in`". Inspect the check that emits its ID in
+`kix/` or `cli/`: set `permanent = true` when the check stays permanently
+(such as a Kubernetes version range or validation check), or set `remove-in`
+when it rejects a removed or renamed form (and add `removed = true` if that
+check has already been deleted).
+
 Ask the person which option to take unless the reason is clear.
 `scripts/change-records.py release <version>` fails while any record is still
 due. Because a prerelease skips `release <version>`, also run

@@ -4,7 +4,21 @@
 # Each entry has a class and a built-in level. A `policy` finding is about an
 # object that works and that someone may prefer otherwise. A `guard` finding
 # is about an object that Kubernetes would reject or that would do nothing.
-# A record's `rule` field must hold one of these names (`core/error.nix`).
+# A record's `rule` field must hold one of these names, and `ruleProblem`
+# gives the check that `core/error.nix` runs on it.
+#
+# A name is `<group>.<word>`, both lowerCamelCase with letters and digits
+# only. It says what is checked or found, never the level, the message, or
+# the fix. A scorecard rule or a `validation.*` check states the requirement
+# (`has…`, `no…`, `…Exists`, `single…`, `valid…`, `unique…`). A `library.*`
+# warning names the condition Kix found, with `…Unverified` when Kix could
+# not check something and `…Unset` when a setting is missing. A Kubernetes
+# kind is spelt out. A scorecard rule reports one thing about one container
+# or object, so that one `accept` entry covers one problem. A name is public
+# and never takes another meaning. A rename adds the old name to `renamed`,
+# and a removal adds it to `removed` with the change id that refuses it.
+# The tests in `tests/units/diagnostic-names.nix` check the form and keep the
+# registry, the rule files, and the names in the source in step.
 { lib }:
 let
   rules = import ./default.nix { inherit lib; };
@@ -57,13 +71,13 @@ let
     (warning "metricsApiUnverified" "A workload requires `metrics.k8s.io` while `cluster.roles.metricsApi.binding` is unset")
     (warning "loadBalancerUnverified" "A Service sets `type = \"LoadBalancer\"` while `cluster.roles.loadBalancer.binding` is unset")
     (warning "hostNetworkUnfiltered" "A workload uses `hostNetwork`, so network policies do not filter its traffic")
-    (warning "helmConnectionsUnverified" "Kix may not detect every connection between workloads in a Helm chart")
     (warning "scrapeTargetsUnread" "A Prometheus or VictoriaMetrics scraper selects targets Kix does not read")
     (warning "scrapeTargetPartlyIsolated" "Another ingress policy isolates only a subset of pods in a scrape target")
     (warning "scrapeTargetUnreachable" "Kix writes no network policy rule that lets a monitoring server reach a scrape target")
     (warning "listenerSelectorUnverified" "An HTTPRoute uses a Gateway listener whose namespace label selector Kix cannot verify")
     (warning "routePolicyMissing" "Kix could not generate a network policy from the ingress controller or gateway to a route's backend")
     (warning "acmeSolverPolicyUnknown" "A `clusterIssuer` omits `out.http01SolverSelector`, so Kix could not generate an HTTP-01 solver network policy")
+    (warning "upstreamRbacResourceUnknown" "A Role or ClusterRole from a vendored upstream file or Helm chart names an unknown resource or subresource in a built-in API group")
   ];
 
   scorecardOwn = [
@@ -101,11 +115,16 @@ let
     (check "noJobTtl" "A Job does not set `ttlSecondsAfterFinished`")
     (check "validLabelSelector" "A label selector is well-formed")
     (check "singleAutoscaler" "At most one autoscaler targets a workload")
+    (check "volumeHasSource" "Every pod volume has a source, such as emptyDir, configMap, or secret")
+    (check "rbacResourceExists" "Every resource and subresource in a Role or ClusterRole rule exists in the rule's built-in API group")
   ];
 
   podSecurity = [
     (entry "guard" "error" "podSecurity.level"
       "A workload meets its namespace's enforced Pod Security Standard"
+    )
+    (entry "guard" "error" "podSecurity.approve"
+      "Every privileged pod setting or cluster-admin binding beyond cluster.podSecurity is approved on the instance, with no unused approvals"
     )
   ];
 in
@@ -119,27 +138,8 @@ rec {
   names = builtins.attrNames entries;
 
   # Map the name a rule or warning had in an earlier release to the name that
-  # reports the same thing now. A list maps a rule that reported several
-  # things about one container to the rules that each report one of them.
+  # reports the same thing now.
   renamed = {
-    "reliability.hasResourceLimits" = [
-      "reliability.hasCpuLimit"
-      "reliability.hasMemoryLimit"
-    ];
-    "reliability.hasResourceRequests" = [
-      "reliability.hasCpuRequest"
-      "reliability.hasMemoryRequest"
-    ];
-    "reliability.boundedResources" = [
-      "reliability.hasCpuRequest"
-      "reliability.hasMemoryRequest"
-      "reliability.hasCpuLimit"
-      "reliability.hasMemoryLimit"
-    ];
-    "reliability.hasProbes" = [
-      "reliability.hasLivenessProbe"
-      "reliability.hasReadinessProbe"
-    ];
     "dependencies.optionalInOtherNamespace" = "library.optionalDependencyInOtherNamespace";
     "reliability.gracefulShutdown" = "reliability.hasTerminationGracePeriod";
     "governance.labelStandards" = "governance.hasStandardLabels";
@@ -149,17 +149,43 @@ rec {
     "architecture.fqdnWithoutContext" = "architecture.noLiteralServiceFqdn";
     "architecture.clusterDomainLiteral" = "architecture.noClusterDomainLiteral";
     "architecture.annotationDomainOwnership" = "architecture.annotationOwnerIsDependency";
-    "architecture.unsafeGrants" = "architecture.noUnsafeGrants";
     "architecture.untrackedReferences" = "architecture.noUntrackedReferences";
     "architecture.externalMonitorTargets" = "architecture.noExternalMonitorTargets";
   };
 
+  # Map the name of a rule an earlier release removed to `{ id; now; }`:
+  # the id of that change, and a sentence that says what reports the
+  # problem now.
+  removed =
+    let
+      byApproval = control: {
+        id = "K5880";
+        now = "The `podSecurity.approve` check now blocks ${control} unless approved in `instances.<namespace>.<name>.approve`.";
+      };
+      withUnsafe = {
+        id = "K5880";
+        now = "`meta.unsafe` was removed with it, and clusters now approve privileged settings directly in `instances.<namespace>.<name>.approve`.";
+      };
+    in
+    {
+      "security.noPrivileged" = byApproval "privileged containers";
+      "security.noHostNetwork" = byApproval "pods that share the node's network, PID, or IPC namespace";
+      "security.noClusterAdmin" = byApproval "`cluster-admin` bindings and all-wildcard ClusterRoles";
+      "architecture.noUnsafeGrants" = withUnsafe;
+      "architecture.unsafeGrants" = withUnsafe;
+      "reliability.volumeHasSource" = {
+        id = "K4515";
+        now = "The always-on check `validation.volumeHasSource` now rejects pod volumes with no source and cannot be disabled or reconfigured.";
+      };
+      "library.helmConnectionsUnverified" = {
+        id = "K9719";
+        now = "Kix removed this warning because generated network policies already allow traffic to every `Service` a Helm chart workload references.";
+      };
+    };
+
   # Return the names that replaced `name`, or [ ] for a name that was never
   # renamed.
   newNames = name: lib.toList (renamed.${name} or [ ]);
-
-  # Return whether several rules replaced the rule `name`.
-  isSplit = name: builtins.isList (renamed.${name} or null);
 
   # Return a sentence that gives the names that replaced `name`.
   renamedSentence =
@@ -177,19 +203,7 @@ rec {
 
   # Return the name in `known` closest to `name`, or null when none is close
   # enough to be the same name misspelt.
-  nearest =
-    known: name:
-    let
-      scored = map (k: {
-        name = k;
-        distance = lib.strings.levenshtein name k;
-      }) known;
-      best = builtins.foldl' (a: b: if a == null || b.distance < a.distance then b else a) null scored;
-    in
-    if best != null && best.distance <= lib.max 2 (builtins.stringLength name / 3) then
-      best.name
-    else
-      null;
+  inherit (import ../core/util.nix { inherit lib; }) nearest;
 
   # Return a sentence that names the rule a person most likely meant by
   # `name`, or null. `known` lists the names that are valid where `name` was
@@ -201,10 +215,26 @@ rec {
       near = nearest known name;
       targets = newNames name;
     in
-    if targets != [ ] && builtins.all (t: builtins.elem t known) targets then
+    if removed ? ${name} then
+      "`${name}` was removed. ${removed.${name}.now}"
+    else if targets != [ ] && builtins.all (t: builtins.elem t known) targets then
       renamedSentence name
     else if near != null then
       "Did you mean `${near}` instead of `${name}`?"
     else
       null;
+
+  # Return why `name` is not a valid `rule` of an error or warning record,
+  # or null. `extra` holds the names outside the registry that are valid
+  # where the record is raised, such as the warnings a package declares,
+  # as an attribute set. Pass `ruleProblem extra` to the record functions
+  # of `core/error.nix`.
+  ruleProblem =
+    extra: name:
+    if entries ? ${name} || extra ? ${name} then
+      null
+    else
+      "`rule` \"${name}\" is not a known finding name. ${
+        lib.optionalString (suggest names name != null) "${suggest names name} "
+      }Use a name from \"Names of findings\" in the scorecard reference, or omit `rule`.";
 }

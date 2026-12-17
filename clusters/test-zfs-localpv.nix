@@ -10,9 +10,17 @@
 
 { kix, packages }:
 
+let
+  approvals = import ./approvals.nix;
+in
+
 kix.buildCluster {
   name = "zfs-localpv";
   modules = [
+    (approvals.zfs-localpv {
+      namespace = "storage";
+      name = "zfs-localpv";
+    })
     kix.flavors.kind
 
     {

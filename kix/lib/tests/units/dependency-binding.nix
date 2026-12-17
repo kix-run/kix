@@ -240,13 +240,13 @@ in
           discoveredDeps.redis.optional = true;
           depsEnrichment.redis.renamedFrom = {
             name = "valkey";
-            id = "K9191";
+            id = "K0001";
           };
         };
       };
     in
     lib.hasInfix
-      "[K9191] a/app: instances.a.app.deps.valkey uses a dependency name that this package renamed to 'redis', so Kix rejected it."
+      "[K0001] a/app: instances.a.app.deps.valkey uses a dependency name that this package renamed to 'redis', so Kix rejected it."
       (result.thrown or "")
     || throw "renamed deps key: ${builtins.toJSON result}";
 
@@ -339,4 +339,75 @@ in
       ];
     in
     boundBy "app" cluster == "svc" || throw "app bound ${boundBy "app" cluster}";
+
+  # A consumer's `deps.<arg>.config` function reads the consumer's config
+  # as the consumer builds with it, at the instance's availability level.
+  dependency-binding-injection-reads-consumer-availability =
+    let
+      target = {
+        meta.version = "test";
+        options.marker = lib.mkOption {
+          type = lib.types.str;
+          default = "unset";
+        };
+        build =
+          {
+            self,
+            scope,
+            config,
+            ...
+          }:
+          {
+            cm = scope.mkResource {
+              apiVersion = "v1";
+              kind = "ConfigMap";
+              name = "${scope.instanceName}-marker";
+              extra.data.marker = config.marker;
+            };
+            root = self.cm;
+          };
+      };
+      consumer =
+        { lib, availability, ... }:
+        {
+          meta.version = "test";
+          options.replicas = lib.mkOption {
+            type = lib.types.int;
+            default = if availability == "none" then 1 else 2;
+          };
+          deps.target.config = consumerConfig: { marker = toString consumerConfig.replicas; };
+          build =
+            {
+              self,
+              scope,
+              config,
+              target,
+              ...
+            }:
+            {
+              cm = scope.mkResource {
+                apiVersion = "v1";
+                kind = "ConfigMap";
+                name = "${scope.instanceName}-replicas";
+                extra.data = {
+                  replicas = toString config.replicas;
+                  target = target.out.name;
+                };
+              };
+              root = self.cm;
+            };
+        };
+      ms = manifests (mkCluster [
+        {
+          instances.a.target.package = target;
+          instances.a.app = {
+            package = consumer;
+            availability = "pod";
+          };
+        }
+      ]);
+      dataOf = name: (byName name (ofKind "ConfigMap" ms)).data;
+    in
+    (dataOf "app-replicas").replicas == "2" && (dataOf "target-marker").marker == "2"
+    || throw "injection read ${(dataOf "target-marker").marker}, consumer built ${(dataOf "app-replicas").replicas}";
 }

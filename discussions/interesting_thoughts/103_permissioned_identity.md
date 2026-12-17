@@ -2,7 +2,7 @@
 
 **Status:** Brainstorm (2026-04-15).
 **Related:** `../100_package_dsl_ergonomics_survey.md` (item B1, source),
-`../35_crd_derived_rbac_webhooks.md`, `kix/lib/vocab/rbac.nix` (pipe DSL for rules),
+`196_rbac_from_declared_facts.md`, `kix/lib/vocab/rbac.nix` (pipe DSL for rules),
 `kix/lib/plugins/netpol/derive.nix` (`processInstance` — SA→workload edge walk).
 
 ## Problem

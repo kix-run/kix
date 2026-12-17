@@ -1,0 +1,8 @@
++++
+kind = "error"
+packages = ["cnpg-cluster", "victoria-metrics-cluster", "experimental/velero", "experimental/tempo", "experimental/infisical-operator", "experimental/loki"]
+library = ["kix.endpoints"]
+id = "K0607"
+permanent = true
++++
+If your cluster blocks outgoing traffic with network policy, and a `cnpg-cluster`, `victoria-metrics-cluster`, `velero`, `tempo`, or `loki` instance reads a store address inside the cluster, connect that store as a dependency or open it with a platform intent before you upgrade. Clusters that do not block outgoing traffic, and stores outside the cluster, are not affected. In `cnpg-cluster`, replace `backup.extraSpec.configuration.endpointURL` with `deps.endpointService`. In `tempo`, replace `settings.storage.trace.s3.endpoint` with `deps.endpointService`. In `velero`, replace `backupStorageLocation.config.s3Url` with `deps.objectStorage`. In `victoria-metrics-cluster`, keep `extraSpec.vmstorage.vmBackup.customS3Endpoint` and add the `networkPolicy.platformIntents` entry the build error prints. In `loki`, connect `deps.s3Bucket` to a bucket Kix runs, such as a `garage-bucket` instance, instead of a `kix.mkImport` with an in-cluster URL. A host now counts as inside the cluster when it ends in `.svc` or `.<clusterDomain>`, or has no dot and is not an IP address. Every package uses this one rule, `kix.endpoints.isClusterHost`. Before, an address a package counted as outside got a policy that never reached the store, and the pod failed at run time. The build now stops with `[K0607]` instead. A `<service>.<namespace>` short name still counts as outside, so write `<service>.<namespace>.svc`. `infisical-operator` now counts a bracketed IPv6 address as outside the cluster.

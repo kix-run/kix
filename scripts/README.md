@@ -199,6 +199,7 @@ scripts/check-bump.sh <package-dir> <old-version> [<base-commit>]
 - The working tree is committed.
 - The package changed. A file the package reads from another package's folder counts as part of it, so a package such as `loki-logs`, which takes Vector's version from `clickhouse-logs/vector-agent.nix`, passes when that file changed. `.github/bump/package_files.py` lists these files.
 - No old image digest remains outside release history and recorded test fixtures.
+- Every default image whose tag moved pins a new digest. A tag built from the version moves by itself, and a digest left behind keeps the old image running.
 - A change record was added.
 - The changed Nix files are formatted and have no dead code.
 - Vendored CRDs and roles are current.

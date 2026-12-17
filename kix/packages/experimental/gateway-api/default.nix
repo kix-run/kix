@@ -79,8 +79,9 @@ let
       {
         inherit (upstream) spec;
         inherit (upstream.metadata) annotations;
-        # No holdsData: Kix treats gateway.networking.k8s.io as a built-in
-        # group, decides from each object's shape, and refuses the setting.
+        # No holdsData: Kix knows the kinds of gateway.networking.k8s.io
+        # (`core/api-groups.json`), decides from each object's shape, and
+        # refuses the setting.
         # The package installs the API only. Each gateway controller is
         # another package, which this one cannot name.
         controller = null;

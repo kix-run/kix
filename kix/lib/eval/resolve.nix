@@ -1,3 +1,19 @@
+# Resolve each dependency argument of a package's `build` to an instance, and
+# evaluate an instance's config.
+#
+# `buildResolutionIndex` maps each name and alias to the instances that answer
+# it, from static metadata, so resolution never forces the target instance.
+# `resolveArg` binds like a DNS lookup: an explicit `ref` wins, then a managed
+# instance over an import, then the unique match in the requester's namespace,
+# then the unique match elsewhere whose package serves the whole cluster or
+# that a demand created, then the argument's default. Otherwise it fails and
+# names the `deps` line to add. It never binds an instance to itself.
+#
+# Phase 1 calls each package with a placeholder scope (`callPackagePhase1`),
+# finds its dependencies, and resolves each once. The config injections and
+# the instance read those records. `evaluateInstanceModules` evaluates an
+# instance's option modules, with package defaults below the cluster's values.
+
 { lib, kixlib }:
 
 let
@@ -6,17 +22,24 @@ let
   packageLib = import ../core/package.nix { inherit lib; };
   inherit (packageLib) systemArgNames;
   roles = import ./roles.nix { inherit lib; };
+  inherit (import ./helpers.nix { inherit lib; }) instKey;
 
-  systemBuildArgNames = [
-    "self"
-    "config"
-    "clusterConfig"
-    "scope"
-    "lib"
-    "kix"
-    "deps"
-    "availability"
-  ];
+  # Name the arguments the library supplies to a package's `build`
+  # function. `build` always receives the ones set to false, and receives
+  # the ones set to true only when it names them. Every other argument
+  # `build` names is a dependency.
+  suppliedBuildArgs = {
+    self = false;
+    config = false;
+    clusterConfig = false;
+    scope = true;
+    lib = true;
+    kix = true;
+    deps = true;
+    availability = true;
+  };
+
+  systemBuildArgNames = builtins.attrNames suppliedBuildArgs;
 in
 
 rec {
@@ -198,7 +221,7 @@ rec {
               acc
             else
               fail {
-                instance = "${nsName}/${instName}";
+                instance = instKey nsName instName;
                 dependency = arg;
                 message = "${
                   if builtins.isList v then "deps.${arg} lists" else "deps.${arg} ="
@@ -225,7 +248,7 @@ rec {
           p1 = phase1Instances.${nsName}.${instName};
           taken = builtins.attrNames p1.discoveredDeps;
           path = "instances.${nsName}.${instName}.deps";
-          isImport = (instCfg.package._type or "") == "kix-import";
+          isImport = packageLib.isImport instCfg.package;
           # The dependency that took this name before a rename, or null.
           renamedTo =
             key: lib.findFirst (arg: (p1.depsEnrichment.${arg}.renamedFrom.name or null) == key) null taken;
@@ -240,7 +263,7 @@ rec {
             if isImport then
               fail {
                 id = "K3646";
-                instance = "${nsName}/${instName}";
+                instance = instKey nsName instName;
                 dependency = key;
                 message = "${path}.${key} is set on a kix.mkImport instance. Imports describe resources managed outside Kix and take no dependencies, so Kix rejected it.";
                 fix = "Remove ${path}.${key}. To deploy this import after another instance, add ref.<namespace>.<instance> to instances.${nsName}.${instName}.extraDeps.";
@@ -248,7 +271,7 @@ rec {
             else if newName != null then
               fail {
                 id = lib.removeSuffix "]" (lib.removePrefix "[" renamedFrom.id);
-                instance = "${nsName}/${instName}";
+                instance = instKey nsName instName;
                 dependency = key;
                 message = "${path}.${key} uses a dependency name that this package renamed to '${newName}', so Kix rejected it.";
                 fix = "Rename ${path}.${key} to ${path}.${newName}.";
@@ -256,7 +279,7 @@ rec {
             else
               fail {
                 id = "K3646";
-                instance = "${nsName}/${instName}";
+                instance = instKey nsName instName;
                 dependency = key;
                 message =
                   (
@@ -333,7 +356,7 @@ rec {
             message = e.message + addedForNote requester addedFor;
           }
         );
-      label = c: "${c.namespace}/${c.instName}";
+      label = c: instKey c.namespace c.instName;
       labels = cs: builtins.concatStringsSep ", " (map label cs);
       depLine = c: "  deps.${argName} = ref.${c.namespace}.${c.instName};";
       depLines = cs: builtins.concatStringsSep "\n" (map depLine cs);
@@ -620,7 +643,7 @@ rec {
       configDefs = extractDeferredDefs deferredConfig;
       configValues = map (d: d.value) configDefs;
       named = namespaceName != null && instanceName != null;
-      instanceText = if named then "${namespaceName}/${instanceName}" else "this instance";
+      instanceText = if named then instKey namespaceName instanceName else "this instance";
 
       findLockedInAttrs =
         attrs:
@@ -782,6 +805,21 @@ rec {
     else
       [ rawBuild ];
 
+  # Call the build function `fn` with the values in `supplied`, which holds
+  # one for each name in `suppliedBuildArgs`, and with the entries of
+  # `depArgs` that `fn` names.
+  callBuild =
+    supplied: depArgs: fn:
+    let
+      args = builtins.functionArgs fn;
+    in
+    fn (
+      lib.mapAttrs (name: _: supplied.${name}) (
+        lib.filterAttrs (name: onlyIfNamed: !onlyIfNamed || args ? ${name}) suppliedBuildArgs
+      )
+      // lib.intersectAttrs args depArgs
+    );
+
   discoverBuildDeps =
     rawBuild:
     let
@@ -798,55 +836,10 @@ rec {
     in
     lib.mapAttrs (_: hasDefault: { optional = hasDefault; }) depArgs;
 
-  resolveDeclaredDeps =
-    {
-      declaredDeps,
-      resolutionIndex,
-      namespace,
-      explicitOverrides,
-      allInstances,
-      requester ? null,
-      requesterName ? null,
-      addedFor ? [ ],
-      # The package's `deps` attribute, read for `renamedFrom`.
-      depsEnrichment ? { },
-    }:
-    builtins.foldl' (
-      acc: argName:
-      let
-        depSpec = declaredDeps.${argName};
-        isOptional = depSpec.optional or false;
-        explicitOverride = explicitOverrides.${argName} or null;
-        resolution = resolveArg {
-          inherit
-            argName
-            resolutionIndex
-            explicitOverride
-            requester
-            requesterName
-            addedFor
-            ;
-          renamedFrom = depsEnrichment.${argName}.renamedFrom or null;
-          requesterNamespace = namespace;
-          hasDefault = isOptional;
-        };
-      in
-      if resolution.found then
-        acc
-        // {
-          ${argName} =
-            if resolution.direct or false then
-              resolution.value
-            else if resolution ? targets then
-              map (t: allInstances.${t.namespace}.${t.instanceName}) resolution.targets
-            else
-              allInstances.${resolution.namespace}.${resolution.instanceName};
-        }
-      else
-        acc
-    ) { } (builtins.attrNames declaredDeps);
-
-  resolveDepTargets =
+  # Resolve each dependency a package's `build` takes, and return the
+  # `resolveArg` record for each argument. Phase 1 resolves once, and the
+  # instance and the config injections read these records.
+  resolveDeps =
     {
       declaredDeps,
       resolutionIndex,
@@ -860,43 +853,35 @@ rec {
     }:
     lib.mapAttrs (
       argName: depSpec:
-      let
-        isOptional = depSpec.optional or false;
+      resolveArg {
+        inherit
+          argName
+          resolutionIndex
+          requester
+          requesterName
+          addedFor
+          ;
         explicitOverride = explicitOverrides.${argName} or null;
-        resolution = resolveArg {
-          inherit
-            argName
-            resolutionIndex
-            explicitOverride
-            requester
-            requesterName
-            addedFor
-            ;
-          renamedFrom = depsEnrichment.${argName}.renamedFrom or null;
-          requesterNamespace = namespace;
-          hasDefault = isOptional;
-        };
-      in
-      if resolution.found then
-        if resolution.direct or false then
-          {
-            found = true;
-            direct = true;
-          }
-        else if resolution ? targets then
-          {
-            found = true;
-            inherit (resolution) targets;
-          }
-        else
-          {
-            found = true;
-            inherit (resolution) namespace instanceName;
-          }
-      else
-        { found = false; }
+        renamedFrom = depsEnrichment.${argName}.renamedFrom or null;
+        requesterNamespace = namespace;
+        hasDefault = depSpec.optional or false;
+      }
     ) declaredDeps;
 
+  # Return the value a found resolution binds: the plain value of a direct
+  # override, or the instance views from `allInstances` it names.
+  depValue =
+    allInstances: resolution:
+    if resolution.direct or false then
+      resolution.value
+    else if resolution ? targets then
+      map (t: allInstances.${t.namespace}.${t.instanceName}) resolution.targets
+    else
+      allInstances.${resolution.namespace}.${resolution.instanceName};
+
+  # Collect the `deps.<arg>.config` injections of every active instance,
+  # keyed by the namespace and name of the instance that receives them. An
+  # inactive optional instance deploys nothing, so it injects no config.
   buildConfigInjections =
     phase1Map:
     let
@@ -907,25 +892,27 @@ rec {
           let
             p1 = phase1Map.${ns}.${inst};
           in
-          builtins.concatMap (
-            depName:
-            let
-              target = p1.resolvedTargets.${depName};
-              depEnrichment = p1.depsEnrichment.${depName} or { };
-              hasConfig = depEnrichment ? config;
-            in
-            if target.found && !(target.direct or false) && hasConfig then
-              map (t: {
-                targetNs = t.namespace;
-                targetInst = t.instanceName;
-                config = depEnrichment.config;
-                consumerNs = ns;
-                consumerInst = inst;
-                source = "${ns}/${inst}";
-              }) (targetsOf target)
-            else
-              [ ]
-          ) (builtins.attrNames p1.discoveredDeps)
+          lib.optionals p1.active (
+            builtins.concatMap (
+              depName:
+              let
+                target = p1.resolutions.${depName};
+                depEnrichment = p1.depsEnrichment.${depName} or { };
+                hasConfig = depEnrichment ? config;
+              in
+              if target.found && !(target.direct or false) && hasConfig then
+                map (t: {
+                  targetNs = t.namespace;
+                  targetInst = t.instanceName;
+                  config = depEnrichment.config;
+                  consumerNs = ns;
+                  consumerInst = inst;
+                  source = instKey ns inst;
+                }) (targetsOf target)
+              else
+                [ ]
+            ) (builtins.attrNames p1.resolutions)
+          )
         ) (builtins.attrNames phase1Map.${ns})
       ) (builtins.attrNames phase1Map);
     in

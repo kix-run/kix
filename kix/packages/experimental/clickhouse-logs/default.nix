@@ -35,8 +35,9 @@
 # instance's `partsOverlays` for tolerations, extra volumes and the rest.
 #
 # The agent runs as uid 0 to read the kubelet's log files and mounts host
-# paths, so the package declares the `run-as-root` grant and the namespace
-# runs at the `privileged` Pod Security level.
+# paths, so the cluster approves each path in the instance's
+# `approve.hostPath`, and the namespace runs at the `privileged` Pod
+# Security level.
 #
 # The Vector agent itself (image, options, pod spec, RBAC, health check,
 # supported Kubernetes versions, and upgrade notes) comes from
@@ -89,12 +90,6 @@ in
     inherit (vectorAgent) version k8s;
     description = "Pod logs into ClickHouse, shipped by a Vector agent on every node";
     owner = "platform";
-    # The kubelet writes pod logs as root with mode 0640, so the agent reads
-    # them as uid 0, with no capabilities and a read-only root filesystem.
-    unsafe = [ "run-as-root" ];
-    # hostPath volumes (the node's /var/log and the read positions), which
-    # the baseline Pod Security level forbids.
-    podSecurity = "privileged";
   };
 
   deps = {

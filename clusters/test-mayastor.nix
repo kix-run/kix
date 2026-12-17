@@ -20,9 +20,18 @@
 
 { kix, packages }:
 
+let
+  approvals = import ./approvals.nix;
+in
+
 kix.buildCluster {
   name = "mayastor";
   modules = [
+    (approvals.cilium { })
+    (approvals.mayastor {
+      namespace = "mayastor";
+      name = "mayastor";
+    })
     kix.flavors.kind
 
     (

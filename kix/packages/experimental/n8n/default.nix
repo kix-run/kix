@@ -234,7 +234,6 @@ in
   # routes to read-only replicas, so n8n asks its valkey for a standalone
   # pod.
   deps.redis = {
-    renamedFrom = kix.contracts.redis.helpers.renamedFrom;
     config.sentinel.enabled = false;
     # An import is not reached by the injection above.
     assertions =

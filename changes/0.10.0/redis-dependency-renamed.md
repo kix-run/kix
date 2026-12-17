@@ -3,6 +3,8 @@ kind = "error"
 packages = ["harbor", "experimental/immich", "experimental/n8n", "valkey"]
 library = ["kix.contracts.redis"]
 id = "K9191"
+remove-in = "0.11"
+removed = true
 +++
 `harbor`, `immich`, and `n8n` take their Redis server as the dependency `redis`.
 It was `valkey`. A `valkey` package instance still answers it under any name.

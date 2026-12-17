@@ -45,35 +45,10 @@ fn an_unsupported_format_is_refused() {
         .stderr(predicate::str::contains("-o yaml"));
 }
 
-/// Kix no longer reads `KIX_OUTPUT`, and refuses to run while it is set, so a
-/// script that set it learns why its output changed.
-#[test]
-fn kix_output_is_refused() {
-    kix()
-        .args(["list", "clusters"])
-        .env("KIX_OUTPUT", "json")
-        .assert()
-        .code(1)
-        .stdout("")
-        .stderr(predicate::str::contains("[K8738]"))
-        .stderr(predicate::str::contains("-o FORMAT"));
-    kix()
-        .args(["list", "clusters"])
-        .env("KIX_OUTPUT", "")
-        .assert()
-        .success();
-}
-
-/// A command line clap cannot parse, and a removed flag, exit 1.
+/// A command line clap cannot parse exits 1.
 #[test]
 fn a_bad_command_line_exits_1() {
     kix().args(["list", "clusters", "--bogus"]).assert().code(1);
-    kix()
-        .args(["check", "cli-fixture", "--sarif"])
-        .assert()
-        .code(1)
-        .stderr(predicate::str::contains("[K0719]"))
-        .stderr(predicate::str::contains("kix check -o sarif"));
 }
 
 #[test]

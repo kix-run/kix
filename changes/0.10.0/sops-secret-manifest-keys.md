@@ -3,6 +3,7 @@ kind = "error"
 id = "K6746"
 library = ["scope.mkSecret"]
 packages = ["secret"]
+permanent = true
 +++
 Rewrite any SOPS file passed to `scope.mkSecret` or `packages.secret` that
 contains a nested map, a list, or `null` as a flat YAML or JSON key-value map

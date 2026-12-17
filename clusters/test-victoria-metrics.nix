@@ -31,6 +31,10 @@
 { kix, packages }:
 
 let
+  approvals = import ./approvals.nix;
+in
+
+let
   # Inline consumer standing in for any app package using kix.monitor's
   # builder surface via the `prometheus` alias.
   scrapeConsumerPackage = {
@@ -117,6 +121,7 @@ in
 kix.buildCluster {
   name = "test-victoria-metrics";
   modules = [
+    (approvals.cilium { })
     kix.flavors.kind
     {
       networkPolicy.enable = true;

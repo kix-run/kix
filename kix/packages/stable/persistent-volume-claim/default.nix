@@ -42,9 +42,6 @@ in
     lifecycle = "stateful";
     scope = "namespace";
     defaultAliases = [ "storage" ];
-    # The canonical PVC author: raw claims are an eval-time error everywhere
-    # else. The grant is listed by the scorecard's noUnsafeGrants audit.
-    unsafe = [ "raw-pvc" ];
   };
 
   options = {

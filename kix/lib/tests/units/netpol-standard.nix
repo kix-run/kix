@@ -863,7 +863,7 @@ in
       && startup != null
       && lib.hasPrefix "2 network policies" startup.message
       && builtins.any (f: lib.hasInfix "(world-ingress-pods)" f.message) (infos complete)
-      && builtins.any (f: f.resource == "NetworkPolicy/app-default-deny") (infos complete)
+      && builtins.any (f: f.kind == "NetworkPolicy" && f.resource == "app-default-deny") (infos complete)
       && map (f: lib.hasInfix "(world-egress-services)" f.message) (warnings noServiceCidr) == [ true ]
       && !(evalFails (asError [ { cluster.network.serviceCidr = "10.100.0.0/16"; } ]))
       && evalFails (asError [ { cluster.network.apiServer.cidrs = [ "10.100.0.1/32" ]; } ])

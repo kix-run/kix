@@ -13,10 +13,19 @@
 
 { kix, packages }:
 
+let
+  approvals = import ./approvals.nix;
+in
+
 kix.buildCluster {
   name = "node-exporter";
   specialArgs = { inherit packages kix; };
   modules = [
+    (approvals.cilium { })
+    (approvals.node-exporter {
+      namespace = "monitoring-system";
+      name = "node-exporter";
+    })
     kix.flavors.kind
     kix.modules.experimental.monitoring
 

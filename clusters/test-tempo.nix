@@ -22,6 +22,10 @@
 { kix, packages }:
 
 let
+  approvals = import ./approvals.nix;
+in
+
+let
   # Test keys for the in-cluster store, which reads them as its root user
   # and Tempo as its S3 credentials.
   s3Credentials = {
@@ -32,6 +36,7 @@ let
   cluster = kix.buildCluster {
     name = "test-tempo";
     modules = [
+      (approvals.cilium { })
       kix.flavors.kind
       (
         { ref, ... }:

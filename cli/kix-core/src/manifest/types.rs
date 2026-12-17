@@ -13,34 +13,65 @@ pub fn is_secret(manifest: &serde_json::Value) -> bool {
     super::kinds::GroupKind::of_manifest(manifest) == super::kinds::SECRET
 }
 
-/// Return whether the manifest's API group is one whose kinds Kix knows: the
-/// core group, a [`BUILTIN_GROUPS`] entry, a group ending in one of
-/// [`BUILTIN_GROUP_SUFFIXES`], and Kix's own group.
-///
-/// Every built-in Kubernetes group is in this set. So are some groups that
-/// CRDs serve, such as `gateway.networking.k8s.io`, so a caller must not rely
-/// on a known group meaning "served by Go types".
+/// Return whether the manifest's API group is one whose kinds Kix knows: a
+/// [`BUILTIN_GROUPS`] entry, a [`KNOWN_CRD_GROUPS`] entry, or Kix's own
+/// group. Kix decides whether such an object holds data from its shape. Any
+/// other object is a custom resource, whose CRD declaration says.
 pub fn is_known_api(manifest: &serde_json::Value) -> bool {
-    let api_version = manifest
-        .get("apiVersion")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("");
-    let Some((group, _)) = api_version.split_once('/') else {
-        return true;
-    };
+    let group = manifest_group(manifest);
     BUILTIN_GROUPS.contains(&group)
-        || BUILTIN_GROUP_SUFFIXES.iter().any(|s| group.ends_with(s))
+        || KNOWN_CRD_GROUPS.contains(&group)
         || group == super::keys::GROUP
 }
 
-/// API groups whose kinds Kix treats as built-in, besides the core group and
-/// Kix's own. The library reads the same lists from
-/// `kix/lib/core/api-groups.json` (`facts.isForeignGroup`), and a test in
-/// `cluster/migrate.rs` checks that the two agree.
-pub const BUILTIN_GROUPS: &[&str] = &["apps", "batch", "policy", "autoscaling"];
+/// Return whether a stock Kubernetes API server serves the manifest's API
+/// group, so its kinds are Go types rather than custom resources.
+pub fn is_builtin_api(manifest: &serde_json::Value) -> bool {
+    BUILTIN_GROUPS.contains(&manifest_group(manifest))
+}
 
-/// Suffixes of API groups whose kinds Kix treats as built-in.
-pub const BUILTIN_GROUP_SUFFIXES: &[&str] = &[".k8s.io"];
+fn manifest_group(manifest: &serde_json::Value) -> &str {
+    api_group(
+        manifest
+            .get("apiVersion")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(""),
+    )
+}
+
+/// API groups a stock Kubernetes API server serves with nothing installed,
+/// the core group `""` among them. The library reads the same list from
+/// `kix/lib/core/api-groups.json`, and a test in `cluster/migrate.rs` checks
+/// that the two agree.
+pub const BUILTIN_GROUPS: &[&str] = &[
+    "",
+    "admissionregistration.k8s.io",
+    "apiextensions.k8s.io",
+    "apiregistration.k8s.io",
+    "apps",
+    "authentication.k8s.io",
+    "authorization.k8s.io",
+    "autoscaling",
+    "batch",
+    "certificates.k8s.io",
+    "coordination.k8s.io",
+    "discovery.k8s.io",
+    "events.k8s.io",
+    "flowcontrol.apiserver.k8s.io",
+    "internal.apiserver.k8s.io",
+    "networking.k8s.io",
+    "node.k8s.io",
+    "policy",
+    "rbac.authorization.k8s.io",
+    "resource.k8s.io",
+    "scheduling.k8s.io",
+    "storage.k8s.io",
+    "storagemigration.k8s.io",
+];
+
+/// API groups that CRDs serve but whose kinds Kix knows itself, as
+/// `knownCrdGroups` in `kix/lib/core/api-groups.json`.
+pub const KNOWN_CRD_GROUPS: &[&str] = &["gateway.networking.k8s.io", "snapshot.storage.k8s.io"];
 
 /// Return the API group of `api_version`: `"apps"` for `apps/v1`, and `""`
 /// for the core group's `v1`.

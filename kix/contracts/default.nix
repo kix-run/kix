@@ -8,11 +8,16 @@
 #
 # Each file is a function that returns the result of `mkContract`
 # (`kix/lib/vocab/contract.nix`), so every contract has the same parts.
+# The loader passes each file the few vocabulary helpers contracts use. It
+# imports their files directly, because `kix/lib/vocab/default.nix` imports
+# this file.
 { lib }:
 let
   levels = import ../lib/core/levels.nix { inherit lib; };
   builder = import ../lib/vocab/contract.nix { inherit lib; };
-  compose = import ../lib/vocab/compose.nix { inherit lib; };
+  inherit (import ../lib/vocab/endpoints.nix { inherit lib; }) endpoints;
+  inherit (import ../lib/vocab/secret-keys.nix { inherit lib; }) checkSecretKeys;
+  inherit (import ../lib/vocab/operand-policy.nix { inherit lib; }) operandPolicy;
 
   load =
     level:
@@ -26,17 +31,14 @@ let
         in
         lib.nameValuePair name (
           import path {
-            inherit lib compose;
+            inherit
+              lib
+              endpoints
+              checkSecretKeys
+              operandPolicy
+              ;
             inherit (builder) credentialsField;
-            mkContract =
-              args:
-              builder.mkContract (
-                args
-                // {
-                  here = "kix/contracts/${level}/${file}";
-                  path = "contracts.${lib.optionalString (level == "experimental") "experimental."}${name}";
-                }
-              );
+            mkContract = args: builder.mkContract (args // { here = "kix/contracts/${level}/${file}"; });
           }
         );
     };

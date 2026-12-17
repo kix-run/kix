@@ -33,6 +33,10 @@ kix.buildCluster {
   name = "test-tailscale";
   specialArgs = { inherit packages kix; };
   modules = [
+    ((import ../approvals.nix).tailscale {
+      namespace = "tailscale";
+      name = "tailscale";
+    })
     (
       {
         config,

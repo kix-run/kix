@@ -125,7 +125,7 @@ let
 
   helpers = import ../caught.nix { inherit lib; };
   refusal =
-    (helpers.caught ../../core/resource.nix { inherit lib; }).validateCrRequires
+    (helpers.caught ../../core/kind-decl.nix { inherit lib; }).validateCrRequires
       (helpers.caught ../../core/error.nix { inherit lib; }).fail
       "scope.mkCRD widgets"
       "example.test/Widget"

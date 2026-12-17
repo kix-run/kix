@@ -8,7 +8,17 @@
     },
     "nodes": [
       {
-        "role": "control-plane"
+        "role": "control-plane",
+        "extraMounts": [
+          {
+            "hostPath": "clusters/test-log-agents.audit-policy.yaml",
+            "containerPath": "/etc/kubernetes/audit-policy.yaml",
+            "readOnly": true
+          }
+        ],
+        "kubeadmConfigPatches": [
+          "kind: ClusterConfiguration\napiServer:\n  extraArgs:\n    audit-policy-file: /etc/kubernetes/audit-policy.yaml\n    audit-log-path: /var/log/kubernetes/audit/audit.log\n    audit-log-maxsize: \"1\"\n    audit-log-maxbackup: \"3\"\n  extraVolumes:\n    - name: audit-policy\n      hostPath: /etc/kubernetes/audit-policy.yaml\n      mountPath: /etc/kubernetes/audit-policy.yaml\n      readOnly: true\n      pathType: File\n    - name: audit-log\n      hostPath: /var/log/kubernetes/audit\n      mountPath: /var/log/kubernetes/audit\n      pathType: DirectoryOrCreate\n"
+        ]
       },
       {
         "role": "worker"

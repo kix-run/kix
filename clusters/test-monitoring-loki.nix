@@ -12,10 +12,22 @@
 { kix, packages }:
 
 let
+  approvals = import ./approvals.nix;
+in
+
+let
   cluster = kix.buildCluster {
     name = "monitoring-loki";
     specialArgs = { inherit packages kix; };
     modules = [
+      (approvals.vectorAgent {
+        namespace = "monitoring-system";
+        name = "loki-logs";
+      })
+      (approvals.node-exporter {
+        namespace = "monitoring-system";
+        name = "node-exporter";
+      })
       kix.flavors.kind
       kix.modules.experimental.monitoring
       {

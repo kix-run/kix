@@ -123,12 +123,6 @@ in
     lifecycle = "stateful";
     defaultAliases = [ "mayastor" ];
     conflictsWith = [ "cluster:mayastor" ];
-    unsafe = [
-      "privileged"
-      "host-network"
-      "run-as-root"
-    ];
-    podSecurity = "privileged";
     k8s.minVersion = "1.23";
     # Host-network peers (`io-engine`, `csi-node`, `agent-ha-node`, and
     # `csi-controller`) appear as node traffic to pod network policy, so

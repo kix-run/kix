@@ -45,7 +45,7 @@ test('redirects a release download to the storage host', async () => {
     assert.equal(response.status, 302);
     assert.equal(
       response.headers.get('location'),
-      'https://github.com/kix-run/kix-releases/releases/download/v0.8.4/kix-x86_64-linux.tar.gz',
+      'https://github.com/kix-run/kix/releases/download/v0.8.4/kix-x86_64-linux.tar.gz',
     );
     assert.equal(response.headers.get('cache-control'), 'no-store');
     assert.deepEqual(seen, []);
@@ -57,7 +57,7 @@ test('redirects a prerelease download', async () => {
   assert.equal(response.status, 302);
   assert.equal(
     response.headers.get('location'),
-    'https://github.com/kix-run/kix-releases/releases/download/v0.9.0-rc.1/kix-aarch64-darwin.tar.gz',
+    'https://github.com/kix-run/kix/releases/download/v0.9.0-rc.1/kix-aarch64-darwin.tar.gz',
   );
 });
 
@@ -102,6 +102,19 @@ test('serves the Markdown twin to a client that asks for Markdown', async () => 
   }
   const { response } = await serve('/docs/how-to/', { headers: { accept: 'text/markdown' }, origin });
   assert.equal(response.headers.get('content-type'), 'text/markdown; charset=utf-8');
+});
+
+test('serves a docs file as it is to a client that asks for Markdown', async () => {
+  const origin = () => new Response('# Kix', { status: 200, headers: { 'content-type': 'text/plain' } });
+  for (const path of ['/docs/llms.txt', '/docs/main/llms.txt', '/docs/v0.11/llms.txt', '/docs/_astro/x.css', '/docs/how-to.md']) {
+    const { response, seen } = await serve(path, { headers: { accept: 'text/markdown, text/html, */*' }, origin });
+    assert.deepEqual(seen, [path], path);
+    assert.equal(response.status, 200, path);
+  }
+  for (const [path, twin] of [['/docs/v0.11', '/docs/v0.11/index.md'], ['/docs/v0.11/', '/docs/v0.11/index.md']]) {
+    const { seen } = await serve(path, { headers: { accept: 'text/markdown' }, origin });
+    assert.deepEqual(seen, [twin], path);
+  }
 });
 
 test('serves HTML to browsers and to a wildcard Accept', async () => {

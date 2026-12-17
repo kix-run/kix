@@ -70,12 +70,15 @@
 # 0.65.6 needs no `migrate down`. Metabase 0.65.8 adds no migrations to
 # 0.65.7. It started on the database 0.65.7 left and kept a saved question
 # and a dashboard. A plain deploy of 0.65.7 then went back to it and ran the
-# questions saved on both versions. Metabase 0.63.19 refuses a database that
-# 0.65 migrated ("Downgrade detected") and never becomes ready. To go back
-# to an older major version, scale the Deployment to zero, run the newer image once with the
-# single argument `migrate down` (run_metabase.sh passes only its first
-# argument to Java) and the same database variables, then deploy the
-# older package version. Metabase 0.63.19 then started and kept a question
+# questions saved on both versions. Metabase 0.65.9 adds no migrations to
+# 0.65.8. It started on the database 0.65.8 left and kept a saved question,
+# a dashboard, and a PostgreSQL data source. A plain deploy of 0.65.8 then
+# went back to it and ran the questions saved on both versions. Metabase
+# 0.63.19 refuses a database that 0.65 migrated ("Downgrade detected") and
+# never becomes ready. To go back to an older major version, scale the
+# Deployment to zero, run the newer image once with the single argument
+# `migrate down` (run_metabase.sh passes only its first argument to Java)
+# and the same database variables, then deploy the older package version. Metabase 0.63.19 then started and kept a question
 # created on 0.65.5. Upstream recommends a backup of the application
 # database before every upgrade, and restoring it is the other way back.
 #
@@ -109,7 +112,7 @@
 }:
 
 let
-  release = "0.65.8";
+  release = "0.65.9";
   name = scope.instanceName;
 
   # The first start creates Metabase's schema. A pod killed during a
@@ -139,7 +142,7 @@ in
     image = kix.options.image {
       repository = "docker.io/metabase/metabase";
       tag = "v${release}";
-      digest = "sha256:6ae46d8f7719fd38098cdd79183ded16efe364a74b877dbccad4557396cb32a4";
+      digest = "sha256:9415620be2ef5d586fb0e3f09ed4c1253ed8ee72e264afd1a97aa606a0a7fd9c";
     };
     # A memory limit also sizes the heap (see JAVA_OPTS).
     resources = kix.options.resources {

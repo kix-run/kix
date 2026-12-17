@@ -1,0 +1,3 @@
+# 2026-12-16 · `kix/lib/rules/security.nix`, `kix/lib/eval/approvals.nix` · A container that runs as root can need two waivers for one fact.
+
+Approving `runAsRoot` in `instances.<ns>.<name>.approve` satisfies Pod Security, but the scorecard rule `security.nonRoot` still reports the same container. Both now use `runsAsRoot` from `core/pod-spec.nix`, yet neither reads the other's result. Packages cannot `accept` `security.nonRoot` because its level is `error`, so immich and vaultwarden call `kix.scorecard.effectiveSeverity` and print their own text for their chown init container. The approval could satisfy the rule, or the rule could go.

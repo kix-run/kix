@@ -65,6 +65,14 @@ Add the two Secret references and the Velero instance to the cluster:
 
 <Snippet {...veleroInstance} />
 
+Kix blocks `cluster-admin` access and host mounts unless you allow them in
+[`approve`](/docs/reference/instances-and-composition/#approve). Velero's
+server needs `cluster-admin` to back up and restore any resource kind. Its
+node agent needs read-write access to `/var/lib/kubelet/pods` and
+`/var/lib/kubelet/plugins` on each node to back up and restore pod volumes.
+Without `approve`, evaluation fails with a `podSecurity.approve` error that
+prints the `approve` block to add.
+
 The `cloudCredentials` and `repositoryPassword` aliases are how the package
 finds the two Secrets. Kix checks at evaluation that each reference declares
 the key the package reads.

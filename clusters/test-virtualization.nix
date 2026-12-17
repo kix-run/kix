@@ -27,6 +27,10 @@
 { kix, packages }:
 
 let
+  approvals = import ./approvals.nix;
+in
+
+let
   vmDemoPackage =
     { scope, lib, ... }:
     {
@@ -189,6 +193,11 @@ in
 kix.buildCluster {
   name = "virtualization";
   modules = [
+    (approvals.cilium { })
+    (approvals.kubevirt {
+      namespace = "kubevirt";
+      name = "kubevirt";
+    })
     kix.flavors.kind
 
     (

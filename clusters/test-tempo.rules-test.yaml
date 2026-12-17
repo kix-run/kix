@@ -244,7 +244,7 @@ tests:
               service: loki
             exp_annotations:
               summary: "Loki's volume is nearly full."
-              description: "Loki logs/loki's volume is 85% full; at 90% Loki refuses every push. Shorten settings.limits_config.retention_period or grow the claim."
+              description: "Loki logs/loki's volume is 85% full; at 90% Loki refuses every push. Shorten retention.period or retention.streams, or expand the PersistentVolumeClaim."
       - eval_time: 20m
         alertname: LokiIngestionRefusedDiskFull
         exp_alerts: []
@@ -263,7 +263,7 @@ tests:
               service: loki
             exp_annotations:
               summary: Loki refuses all pushes because its volume is full.
-              description: "Loki logs/loki's volume is 95% full, at or above settings.ingester.wal.disk_full_threshold (90%), so Loki refuses every push and senders hold or drop the logs. Free space: shorten retention, delete data, or grow the claim."
+              description: "Loki logs/loki's volume is 95% full, at or above settings.ingester.wal.disk_full_threshold (90%), so Loki refuses every push and senders hold or drop the logs. Shorten retention.period or retention.streams, or expand the PersistentVolumeClaim."
   # Resident memory at 95% of the 1Gi limit.
   - interval: 1m
     input_series:

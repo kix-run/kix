@@ -10,6 +10,8 @@
   baseInstances,
   evalFails,
   manifests,
+  byName,
+  ofKind,
   ...
 }:
 
@@ -75,8 +77,85 @@ let
         root = self.deployment;
       };
   };
+
+  # The evaluator loaded so that a failed assertion does not stop the
+  # build, which leaves `diagnostics.failedAssertions` readable.
+  evalCaught = (import ../caught.nix { inherit lib; }).loadCaught ../../eval {
+    inherit lib;
+    k8s = import ../../core { inherit lib; };
+    self = ../../../..;
+    kixlib = (import ../caught.nix { inherit lib; }).loadCaught ../../vocab { inherit lib; };
+  };
 in
 {
+  # The floor is baseline, and the build refuses a host-network pod whose
+  # instance does not approve it. A namespace level does not stand in for
+  # the approval. With the approval, the pod builds and its namespace gets
+  # the level the approval needs.
+  lib-pod-security-default-baseline-refuses-host-network =
+    let
+      hostPackage = {
+        build =
+          { self, scope, ... }:
+          {
+            deployment = scope.mkDeployment {
+              name = "app";
+              spec = {
+                selector.matchLabels = scope.selectorLabels;
+                template = {
+                  metadata.labels = scope.selectorLabels;
+                  spec = {
+                    hostNetwork = true;
+                    containers = [ (echoContainer // { image = "registry.example.com/app:1"; }) ];
+                  };
+                };
+              };
+            };
+            root = self.deployment;
+          };
+      };
+      failed =
+        extra:
+        builtins.filter (a: lib.hasPrefix "podSecurity." (a.rule or ""))
+          (evalCaught.buildCluster {
+            name = "test";
+            modules = [
+              baseInstances
+              (lib.recursiveUpdate { instances.web.app.package = hostPackage; } extra)
+            ];
+          }).diagnostics.failedAssertions;
+      refused = failed { };
+      labelled = failed { namespaces.web.podSecurity = "privileged"; };
+      approved = failed { instances.web.app.approve.hostNetwork = true; };
+      level =
+        ((byName "web" (
+          ofKind "Namespace" (
+            manifests (mkCluster [
+              baseInstances
+              {
+                instances.web.app = {
+                  package = hostPackage;
+                  approve.hostNetwork = true;
+                };
+              }
+            ])
+          )
+        )).metadata.labels or { }
+        )."pod-security.kubernetes.io/enforce" or null;
+    in
+    (
+      builtins.length refused == 1
+      && (builtins.head refused).rule == "podSecurity.approve"
+      && !((builtins.head refused) ? id)
+      && lib.hasInfix "hostNetwork" (builtins.head refused).message
+      && lib.hasInfix "instances.web.app.approve = { hostNetwork = true; };" (builtins.head refused)
+      .message
+      && builtins.length labelled == 1
+      && approved == [ ]
+      && level == "privileged"
+    )
+    || throw "refused ${builtins.toJSON refused}; labelled ${builtins.toJSON labelled}; approved ${builtins.toJSON approved}; level ${builtins.toJSON level}";
+
   lib-pod-security-restricted-pod-passes =
     (passes "restricted" restrictedPod && passes "baseline" restrictedPod)
     || throw "a restricted pod failed: ${builtins.toJSON (problemsOf "restricted" (deployment restrictedPod))}";
@@ -315,4 +394,54 @@ in
       && builtins.deepSeq (manifests (with' "restricted" echoPackage)) true
     )
     || throw "a baseline container built under \"restricted\", it failed under \"baseline\", or echo-server failed under \"restricted\"";
+
+  # An optional instance that nothing activates deploys no pods, so its
+  # approvals neither reach its namespace's level nor count as unused. The
+  # same instance, not optional, widens the namespace.
+  lib-pod-security-inactive-optional-does-not-widen =
+    let
+      privilegedPackage = {
+        build =
+          { self, scope, ... }:
+          {
+            deployment = scope.mkDeployment {
+              name = "agent";
+              spec = {
+                selector.matchLabels = scope.selectorLabels;
+                template = {
+                  metadata.labels = scope.selectorLabels;
+                  spec = {
+                    hostPID = true;
+                    containers = [ (echoContainer // { image = "registry.example.com/agent:1"; }) ];
+                  };
+                };
+              };
+            };
+            root = self.deployment;
+          };
+      };
+      cluster =
+        extra:
+        mkCluster [
+          baseInstances
+          (lib.recursiveUpdate {
+            instances.web.app.package = echoPackage;
+            instances.web.agent = {
+              package = privilegedPackage;
+              optional = true;
+              approve.hostPID = true;
+            };
+          } extra)
+        ];
+      level =
+        c:
+        ((byName "web" (ofKind "Namespace" (manifests c))).metadata.labels or { })
+        ."pod-security.kubernetes.io/enforce" or null;
+      inactive = level (cluster { });
+      required = level (cluster {
+        instances.web.agent.optional = false;
+      });
+    in
+    (inactive == "baseline" && required == "privileged")
+    || throw "namespace level was ${builtins.toJSON inactive} with the optional instance inactive, and ${builtins.toJSON required} with it required";
 }

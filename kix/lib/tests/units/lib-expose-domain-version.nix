@@ -211,6 +211,7 @@ let
     inherit lib;
     k8s = import ../../core { inherit lib; };
     self = ../../../..;
+    kixlib = caughtLib.loadCaughtFull ../../vocab { inherit lib; };
   };
   mkClusterCaught =
     modules:

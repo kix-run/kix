@@ -2,7 +2,7 @@
 # cluster enforces egress policy. The package's static network intent opens
 # TCP 443 to destinations outside the cluster. Any other address needs a
 # `networkPolicy.platformIntents` entry that selects the operator's pods.
-{ lib }:
+{ lib, kix }:
 {
   # Returns null when the address is reachable, else the refusal message.
   # `address` is the normalised address, `scheme://host[:port][/path]`.
@@ -22,31 +22,15 @@
       enforced = networkPolicy.enable or false && networkPolicy.enforced.egress;
       domain = clusterConfig.clusterDomain;
 
-      parsed = builtins.match "(https?)://([^/:]+)(:([0-9]+))?(/.*)?" address;
-      scheme = builtins.elemAt parsed 0;
-      host = builtins.elemAt parsed 1;
-      explicitPort = builtins.elemAt parsed 3;
-      port =
-        if explicitPort != null then
-          lib.toInt explicitPort
-        else if scheme == "https" then
-          443
-        else
-          80;
+      parsed = kix.endpoints.parseUrl address;
+      inherit (parsed) host port;
 
-      # A host without a dot, or under the cluster domain, is a Service name.
-      # An IPv4 literal counts as outside the cluster, so an address in the
-      # pod or Service range passes the 443 test although `world` does not
-      # reach it; a platform intent for such an address may use either target.
+      # kix.endpoints.isClusterHost decides inside or outside. An IPv4
+      # literal counts as outside the cluster, so an address in the pod or
+      # Service range passes the 443 test although `world` does not reach
+      # it; a platform intent for such an address may use either target.
       ipLiteral = builtins.match "[0-9.]+" host != null;
-      inCluster =
-        parsed != null
-        && (
-          !(lib.hasInfix "." host)
-          || lib.hasSuffix ".svc" host
-          || lib.hasSuffix ".svc.${domain}" host
-          || lib.hasSuffix ".${domain}" host
-        );
+      inCluster = parsed != null && kix.endpoints.isClusterHost domain host;
       target = if inCluster then "all-pods" else "world";
       targets =
         if parsed == null || ipLiteral then
@@ -57,36 +41,19 @@
         else
           [ target ];
 
-      # A platform intent applies to the operator when it sits in the
-      # operator's namespace (or targets it clusterwide) and its podSelector
-      # is a subset of the operator's selector labels.
-      selectsOperator =
-        intent:
-        (
-          if (intent.scope or "namespaced") == "clusterwide" then
-            intent.targetNamespace or null
-          else
-            intent.namespace or null
-        ) == namespace
-        && lib.all (k: (selectorLabels.${k} or null) == intent.podSelector.${k}) (
-          builtins.attrNames (intent.podSelector or { })
-        );
-      # A rule without ports opens every port. Policy for traffic to a
-      # Service applies to the backend pod's port, which the address does
-      # not give, so an in-cluster rule passes with any ports, as does any
-      # rule for an address the pattern cannot parse.
-      coversPort =
-        rule:
-        builtins.elem (rule.to or null) targets
-        && (
-          parsed == null
-          || inCluster
-          || !(rule ? ports)
-          || builtins.any (p: toString (p.port or "") == toString port) rule.ports
-        );
-      platformIntentCovers = builtins.any (
-        intent: selectsOperator intent && builtins.any coversPort (intent.egress or [ ])
-      ) (builtins.attrValues (networkPolicy.platformIntents or { }));
+      # Policy for traffic to a Service applies to the backend pod's port,
+      # which the address does not give, so for an address inside the
+      # cluster, or one the pattern cannot parse, a rule passes with any
+      # ports.
+      platformIntentCovers = kix.endpoints.platformIntentCovers {
+        inherit
+          clusterConfig
+          namespace
+          selectorLabels
+          targets
+          ;
+        port = if parsed == null || inCluster then null else port;
+      };
 
       selectorText = "{ ${
         lib.concatStrings (lib.mapAttrsToList (k: v: "\"${k}\" = \"${v}\"; ") selectorLabels)

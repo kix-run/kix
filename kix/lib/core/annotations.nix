@@ -12,6 +12,10 @@ rec {
 
   apiVersion = "${group}/v1alpha1";
 
+  # Return the address of a page of the Kix documentation, such as
+  # `docsUrl "reference/package-anatomy/#options"`.
+  docsUrl = page: "https://${domain}/docs/${page}";
+
   # Return a domain-prefixed annotation or label key.
   key = name: "${domain}/${name}";
 

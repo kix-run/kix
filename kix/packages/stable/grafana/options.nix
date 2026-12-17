@@ -144,7 +144,7 @@ in
       description = ''
         Run a root init container that chowns /var/lib/grafana to 472:472
         before Grafana starts. Enable only when the storage driver ignores
-        `fsGroup`. Carries `CHOWN` and `DAC_READ_SEARCH` so root can traverse
+        `fsGroup`. Carries `CHOWN` and `DAC_OVERRIDE` so root can traverse
         mode-0700 directories Grafana created on prior starts.
       '';
     };

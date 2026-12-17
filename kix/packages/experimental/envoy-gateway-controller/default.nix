@@ -147,6 +147,13 @@
 # serves, or before the deploy when the Gateway's `addresses` keeps the old
 # one.
 #
+# Within the 1.10 line, a deploy of the new release replaces the
+# controller and reruns the certgen Job, which keeps the existing
+# certificates. The controller then rolls each Gateway's proxies once,
+# because their shutdown-manager sidecar runs the controller's image.
+# Deploying the earlier release goes back the same way: on kind, v1.10.0
+# to v1.10.1 and back kept every Gateway, route, and certificate Secret.
+#
 # Moving to another release: set `release` and the digest of `image`
 # (`crane digest docker.io/envoyproxy/gateway:<release>`), set
 # `operandImages` to the DefaultEnvoyProxyImage and DefaultRateLimitImage of
@@ -167,7 +174,7 @@
 let
   # meta.version, image.tag, and the tag in crds/sources.txt and
   # rbac/sources.txt.
-  release = "v1.10.0";
+  release = "v1.10.1";
 
   name = scope.instanceName;
   ns = scope.namespaceName;
@@ -276,9 +283,16 @@ in
     conflictsWith = [ "cluster:envoyGateway" ];
     # The one controller serves Gateways for the whole cluster.
     scope = "cluster";
-    # Envoy Gateway 1.10 supports Kubernetes 1.34 to 1.37
-    # (site/content/en/news/releases/matrix.md upstream).
-    k8s.minVersion = "1.34";
+    k8s = {
+      # Envoy Gateway 1.10 supports Kubernetes 1.34 to 1.37
+      # (site/content/en/news/releases/matrix.md upstream).
+      minVersion = "1.34";
+      supported = {
+        minVersion = "1.34";
+        maxVersion = "1.37";
+        source = "the Envoy Gateway compatibility matrix (site/content/en/news/releases/matrix.md at v1.10.1)";
+      };
+    };
   };
 
   assertions =
@@ -296,7 +310,7 @@ in
     image = kix.options.image {
       repository = "docker.io/envoyproxy/gateway";
       tag = release;
-      digest = "sha256:c2243d43518bed91d3ed8c2db849a4b7a14ac9b96eb019f2ab104bb1ca8572b1";
+      digest = "sha256:2a44052a88f02ae07e693543b19f88a8b800e6487433b9ec63d3eefff05cf9fd";
       description = "Container image for the Envoy Gateway controller, the certificate-generation Job, and the shutdown-manager sidecar in each proxy pod. Must use the same major.minor version as ${release} to match the bundled CRDs and RBAC.";
     };
 
@@ -309,8 +323,8 @@ in
       };
       rateLimit = kix.options.image {
         repository = "docker.io/envoyproxy/ratelimit";
-        tag = "5ae0682e";
-        digest = "sha256:b95206e32b1a5f824fb06062fbb85bbdfb7f5de54135e92afe8462f22c979681";
+        tag = "a7a61514";
+        digest = "sha256:0277b070ac7c1856d7bf430cecc413d84d7cb2023443e8560aaa12d30aba6e55";
         description = "Container image for the rate-limit service that the controller deploys when `settings.rateLimit` is configured. Defaults to the rate-limit image shipped with Envoy Gateway ${release}.";
       };
     };
@@ -388,7 +402,7 @@ in
       let
         netpol = scope.networkPolicyEnforcer.netpol;
         inherit (scope.rbac) mkClusterRoleSet mkRoleSet;
-        rbacRules = file: (readJSON ./rbac/${file}).rules;
+        rbacRules = file: (scope.rbac.vendored ./rbac/${file}).rules;
         # What the controller needs to create and update a Gateway's proxy
         # Deployment, Service, ServiceAccount, ConfigMap, autoscaler, and
         # PodDisruptionBudget.
@@ -652,7 +666,7 @@ in
               {
                 rule = "reliability.hasCpuLimit";
                 container = "envoy-gateway";
-                reason = "Envoy Gateway v1.10.0's gateway-helm chart sets a memory limit and no CPU limit on the controller.";
+                reason = "Envoy Gateway v1.10.1's gateway-helm chart sets a memory limit and no CPU limit on the controller.";
               }
             ];
             # The controller checks at start which optional kinds have CRDs

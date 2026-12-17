@@ -105,25 +105,6 @@ in
     };
   };
 
-  assertions =
-    { config, ... }:
-    [
-      {
-        assertion = config.replicaCount == null;
-        id = "K6965";
-        option = "replicaCount";
-        message = "replicaCount was removed.";
-        fix = "Set config.replicas instead.";
-      }
-      {
-        assertion = config.configSecretName == null;
-        id = "K2263";
-        option = "configSecretName";
-        message = "configSecretName was removed.";
-        fix = "Give the Caddyfile through the caddyfile dependency, a secret with the key Caddyfile, such as a packages.secret instance with aliases = [ \"caddyfile\" ].";
-      }
-    ];
-
   options = {
     image = kix.options.image {
       repository = "docker.io/library/caddy";
@@ -137,12 +118,6 @@ in
         Number of Caddy `Deployment` replicas. Defaults from the cluster's
         availability level.
       '';
-    };
-    replicaCount = lib.mkOption {
-      type = lib.types.nullOr lib.types.int;
-      default = null;
-      visible = false;
-      description = "Removed. Setting it fails the build with a message that names `replicas`.";
     };
     resources = kix.options.resources {
       requests = {
@@ -217,13 +192,6 @@ in
       };
       default = { };
       description = "The HorizontalPodAutoscaler on the Deployment.";
-    };
-
-    configSecretName = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      visible = false;
-      description = "Removed. Setting it fails the build with a message that names the `caddyfile` dependency.";
     };
   };
 

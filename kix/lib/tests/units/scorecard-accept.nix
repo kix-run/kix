@@ -1,7 +1,6 @@
 # Tests for the `accept` argument of the builders and of `importChart`:
 # which entries the build refuses, how an accepted finding is marked and
-# counted, what an unused entry reports, and how a `meta.unsafe` grant
-# marks the findings it covers.
+# counted, and what an unused entry reports.
 # Loaded by ../default.nix with the other files in this directory.
 
 {
@@ -171,97 +170,9 @@ let
       resources.mkParts { root = resources.get "Deployment" "chart-web"; };
   };
 
-  # One package per grant that breaks the grant's rule once.
-  grantCases = {
-    "run-as-root" = {
-      rule = "security.nonRoot";
-      package =
-        meta:
-        web {
-          inherit meta;
-          containers = [ "web" ];
-          securityContext.runAsUser = 0;
-        };
-    };
-    "privileged" = {
-      rule = "security.noPrivileged";
-      package =
-        meta:
-        web {
-          inherit meta;
-          containers = [ "web" ];
-          securityContext = {
-            privileged = true;
-            runAsNonRoot = true;
-          };
-        };
-    };
-    "host-network" = {
-      rule = "security.noHostNetwork";
-      package =
-        meta:
-        web {
-          inherit meta;
-          containers = [ "web" ];
-          securityContext.runAsNonRoot = true;
-          podSpec.hostNetwork = true;
-        };
-    };
-    "cluster-admin" = {
-      rule = "security.noClusterAdmin";
-      package =
-        meta:
-        web {
-          inherit meta;
-          containers = [ "web" ];
-          securityContext.runAsNonRoot = true;
-          extraParts = scope: {
-            binding = scope.mkClusterResource {
-              apiVersion = "rbac.authorization.k8s.io/v1";
-              kind = "ClusterRoleBinding";
-              name = "web-admin";
-              extra = {
-                roleRef = {
-                  apiGroup = "rbac.authorization.k8s.io";
-                  kind = "ClusterRole";
-                  name = "cluster-admin";
-                };
-                subjects = [ ];
-              };
-            };
-          };
-        };
-    };
-  };
-
   strict = {
     scorecard.maxDefaultLevel = "error";
   };
-
-  # True when the package that breaks the rule of `grant` fails the build
-  # without the grant, and with it builds with one finding of the rule,
-  # accepted by the grant and counted as accepted.
-  grantAccepts =
-    grant:
-    let
-      case = grantCases.${grant};
-      without = clusterOf strict (case.package { });
-      cluster = clusterOf strict (case.package { unsafe = [ grant ]; });
-      report = cluster.scorecardReport;
-      found = ofRule case.rule report.accepted;
-    in
-    (
-      !(builtins.tryEval (builtins.deepSeq (manifests without) true)).success
-      && builtins.deepSeq (manifests cluster) true
-      && builtins.length found == 1
-      && ofRule case.rule report.findings == [ ]
-      && (builtins.head found).accepted.by == "grant"
-      && lib.hasInfix "meta.unsafe grant \"${grant}\"" (builtins.head found).accepted.reason
-      && (builtins.head found).severity == "error"
-      && report.summary.errors == 0
-      && report.summary.accepted == 1
-    )
-    || throw "grant ${grant}: ${builtins.toJSON found}";
 in
 {
   # An entry marks every finding of its rule on the object, the report
@@ -606,36 +517,8 @@ in
           }
         ]
     &&
-      (refusal [
-        {
-          rule = "reliability.hasProbes";
-          inherit reason;
-        }
-      ]).id == "K1272"
-    &&
-      (refusal [
-        {
-          rule = "reliability.boundedResources";
-          inherit reason;
-        }
-      ]).id == "K1272"
-    &&
       refuses
-        [
-          "`reliability.boundedResources` is now `reliability.hasCpuRequest`, `reliability.hasMemoryRequest`, `reliability.hasCpuLimit`, and `reliability.hasMemoryLimit`."
-        ]
-        [
-          {
-            rule = "reliability.boundedResources";
-            inherit reason;
-          }
-        ]
-    &&
-      refuses
-        [
-          "`accept` names unknown scorecard rule `reliability.hasProbes`."
-          "`reliability.hasProbes` is now `reliability.hasLivenessProbe` and `reliability.hasReadinessProbe`. Replace this entry with a separate `accept` entry for each new rule that reports a finding here, keeping `reason`."
-        ]
+        [ "`accept` names unknown scorecard rule `reliability.hasProbes`." ]
         [
           {
             rule = "reliability.hasProbes";
@@ -716,7 +599,7 @@ in
     refuses
       [
         "`accept` cannot suppress `security.nonRoot` because its default severity is `error`. Packages can accept only `warning` and `info` scorecard rules, so Kix stopped evaluation."
-        "add \"run-as-root\" to the package's `meta.unsafe`"
+        "scorecard.exceptions"
       ]
       [
         {
@@ -727,6 +610,18 @@ in
     &&
       refuses
         [ "default severity is `error`" "Remove this `accept` entry and fix the resource." ]
+        [
+          {
+            rule = "architecture.distinctWorkloadSelectors";
+            inherit reason;
+          }
+        ]
+    &&
+      refuses
+        [
+          "`accept` names `reliability.volumeHasSource`, a scorecard rule that was removed"
+          "validation.volumeHasSource"
+        ]
         [
           {
             rule = "reliability.volumeHasSource";
@@ -879,26 +774,17 @@ in
       (entry "sidecar")
     ];
 
-  # A package cannot accept a rule that sets `acceptable = false`: the audit
-  # of its own grants, and the report of its own unused entries.
+  # A package cannot accept a rule that sets `acceptable = false`, such as
+  # the report of its own unused entries.
   scorecard-accept-refuses-a-rule-that-is-not-acceptable =
     refuses
-      [ "packages cannot accept `architecture.noUnsafeGrants`, so Kix stopped evaluation." ]
+      [ "packages cannot accept `scorecard.unusedAcceptance`, so Kix stopped evaluation." ]
       [
         {
-          rule = "architecture.noUnsafeGrants";
+          rule = "scorecard.unusedAcceptance";
           inherit reason;
         }
-      ]
-    &&
-      refuses
-        [ "packages cannot accept `scorecard.unusedAcceptance`, so Kix stopped evaluation." ]
-        [
-          {
-            rule = "scorecard.unusedAcceptance";
-            inherit reason;
-          }
-        ];
+      ];
 
   # A level that an entry of `scorecard.exceptions` sets for the rule in one
   # namespace or for one owner wins over the package's entry: the finding
@@ -1099,23 +985,37 @@ in
     )
     || throw "replaced: ${builtins.toJSON report}";
 
-  # Each grant's rule runs for a package that holds the grant, and the
-  # finding is accepted by the grant and listed nowhere.
-  scorecard-grant-run-as-root-accepts-the-finding =
-    grantAccepts "run-as-root"
-    &&
-      (builtins.head (
-        ofRule "security.nonRoot"
-          (clusterOf strict (grantCases."run-as-root".package { unsafe = [ "run-as-root" ]; }))
-          .scorecardReport.accepted
-      )).accepted == {
-        by = "grant";
-        reason = "The package declares the meta.unsafe grant \"run-as-root\", so it may run containers as root.";
+  # A package cannot accept a rule whose built-in level is `error`, so a
+  # cluster that raises the default cap accepts the finding for the
+  # instance in `scorecard.exceptions`.
+  scorecard-accept-cluster-accepts-an-error-level-rule =
+    let
+      rootPackage = web {
+        containers = [ "web" ];
+        securityContext.runAsUser = 0;
       };
-
-  scorecard-grant-privileged-accepts-the-finding = grantAccepts "privileged";
-
-  scorecard-grant-host-network-accepts-the-finding = grantAccepts "host-network";
-
-  scorecard-grant-cluster-admin-accepts-the-finding = grantAccepts "cluster-admin";
+      without = clusterOf strict rootPackage;
+      cluster = clusterOf (
+        strict
+        // {
+          scorecard.exceptions = [
+            {
+              rule = "security.nonRoot";
+              instance = "a/web";
+              accept = true;
+              reason = "web binds a port below 1024.";
+            }
+          ];
+        }
+      ) rootPackage;
+      found = ofRule "security.nonRoot" cluster.scorecardReport.accepted;
+    in
+    (
+      !(builtins.tryEval (builtins.deepSeq (manifests without) true)).success
+      && builtins.deepSeq (manifests cluster) true
+      && builtins.length found == 1
+      && (builtins.head found).accepted.by == "cluster"
+      && cluster.scorecardReport.summary.errors == 0
+    )
+    || throw "cluster acceptance: ${builtins.toJSON found}";
 }

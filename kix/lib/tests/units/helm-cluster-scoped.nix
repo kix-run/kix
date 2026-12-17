@@ -12,25 +12,32 @@
 }:
 
 let
+  helm = import ../../helm.nix {
+    inherit lib;
+    readRender = _: [
+      {
+        apiVersion = "admissionregistration.k8s.io/v1";
+        kind = "ValidatingAdmissionPolicyBinding";
+        metadata.name = "chart-binding";
+        spec = {
+          policyName = "chart-policy";
+          validationActions = [ "Deny" ];
+        };
+      }
+    ];
+  };
+
   chartPackage = {
     meta.version = "test";
     build =
-      { self, scope, ... }:
-      {
-        binding = publicKix.wrapHelmResource {
+      { scope, ... }:
+      let
+        resources = helm.importChart {
+          chart = "/nix/store/00000000000000000000000000000000-chart";
           inherit scope;
-          resource = {
-            apiVersion = "admissionregistration.k8s.io/v1";
-            kind = "ValidatingAdmissionPolicyBinding";
-            metadata.name = "chart-binding";
-            spec = {
-              policyName = "chart-policy";
-              validationActions = [ "Deny" ];
-            };
-          };
         };
-        root = self.binding;
-      };
+      in
+      resources.mkParts { root = resources.get "ValidatingAdmissionPolicyBinding" "chart-binding"; };
   };
 
   binding = lib.findFirst (m: (m.metadata.name or "") == "chart-binding") null (
@@ -44,4 +51,15 @@ in
   helm-cluster-scoped-kind-has-no-namespace =
     (binding != null && !(binding.metadata ? namespace))
     || throw "chart ValidatingAdmissionPolicyBinding: ${builtins.toJSON (binding.metadata or null)}";
+
+  # `wrapHelmResource` wrapped one object outside `importChart`. Reading it
+  # now names its change record.
+  helm-wrap-helm-resource-refused =
+    let
+      caught = import ../caught.nix { inherit lib; };
+      refusal = (caught.loadCaughtFull ../../helm.nix { inherit lib; }).wrapHelmResource;
+    in
+    (!(builtins.tryEval publicKix.wrapHelmResource).success)
+    && map (e: e.id or null) (caught.records refusal.thrown) == [ "K5369" ]
+    || throw "wrapHelmResource: ${builtins.toJSON refusal}";
 }

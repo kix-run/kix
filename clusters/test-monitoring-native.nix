@@ -13,10 +13,22 @@
 
 { kix, packages }:
 
+let
+  approvals = import ./approvals.nix;
+in
+
 kix.buildCluster {
   name = "monitoring-native";
   specialArgs = { inherit packages kix; };
   modules = [
+    (approvals.cilium { })
+    (approvals.rootAccepted "monitoring-system" "grafana"
+      "init-chown-data runs as root once to chown the data volume."
+    )
+    (approvals.node-exporter {
+      namespace = "monitoring-system";
+      name = "node-exporter";
+    })
     kix.flavors.kind
     kix.modules.experimental.monitoring
 

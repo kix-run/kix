@@ -206,12 +206,7 @@ mod tests {
         let set = vars(&["kix", "x"]);
         let get = |var: &str| set.iter().find(|(k, _)| k == var).map(|(_, v)| v.as_str());
         assert_eq!(get("KIX_BIN"), Some("/p/kix"));
-        for unset in [
-            "KIX_OUTPUT",
-            "KIX_CONTEXT",
-            "KIX_OVERRIDE_INPUT",
-            "NO_COLOR",
-        ] {
+        for unset in ["KIX_CONTEXT", "KIX_OVERRIDE_INPUT", "NO_COLOR"] {
             assert_eq!(get(unset), None, "{unset}");
         }
     }

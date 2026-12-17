@@ -71,8 +71,10 @@ let
   checkIn =
     allowed: ns:
     ((helpers.loadCaught ../../scope/validators.nix { inherit lib; }).mkValidators {
-      instanceName = "critical";
       namespaceName = ns;
+      fail = (helpers.caughtSentences ../../core/error.nix { inherit lib; }).failFor {
+        instance = "${ns}/critical";
+      };
       capabilities.criticalPriorityNamespaces = allowed;
     }).checkCriticalPriority
       { priorityClassName = "system-cluster-critical"; };

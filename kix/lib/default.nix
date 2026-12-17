@@ -16,6 +16,7 @@ let
       lib
       k8s
       helm
+      kixlib
       self
       ;
   };
@@ -49,138 +50,140 @@ let
       cleaned = normalizeManifest manifest;
     in
     yamlFormat.generate (manifestFileName manifest) cleaned;
+
+  # Names of library internals that this set exported without a caller
+  # outside the library. Each is refused with its change record's id.
+  removedInternals = [
+    "attachCtxDeep"
+    "buildConfigInjections"
+    "buildResolutionIndex"
+    "discoverBuildDeps"
+    "evaluateImportInstance"
+    "evaluateInstance"
+    "helmTemplateDerivation"
+    "isClusterScopedKind"
+    "mkActivation"
+    "mkImportResource"
+    "mkManifest"
+    "mkPackageInstance"
+    "resolveDeclaredDeps"
+    "resolveDepTargets"
+    "resourceId"
+  ];
+
+  surface = import ./surface.nix { inherit lib; };
+
+  # The helpers cluster definitions get from this file. `surface.nix` adds
+  # the ones they share with packages, such as `version`, `image`, and
+  # `fail`, from `kixlib`. The CLI reads `version` through mkFlake's
+  # `kixLibrary.version`.
+  own = {
+    inherit (k8s)
+      clusterScoped
+      mkResource
+      extractStoreHash
+      nsOf
+      ;
+
+    inherit (eval)
+      mkImport
+      mkImportScope
+      mkScope
+      mkNamespace
+      resolveArg
+      callPackagePhase1
+      mkLocked
+      buildCluster
+      interface
+      checkPackageOptions
+      packageOptionViolations
+      ;
+
+    inherit (env) mkEnv;
+
+    inherit (fragments) mergeFragments;
+
+    inherit rbac;
+
+    inherit kixlib;
+
+    inherit (meta) peekPackageMeta;
+
+    inherit scorecard rules;
+
+    inherit (helm)
+      fetchHelmChart
+      wrapHelmResource
+      importChart
+      importChartCrds
+      helmChart
+      ;
+
+    flavors = {
+      k3s = ./flavors/k3s.nix;
+      kind = ./flavors/kind.nix;
+      kubeadm = ./flavors/kubeadm.nix;
+      eks = ./flavors/eks.nix;
+      gke = ./flavors/gke.nix;
+      gke-autopilot = ./flavors/gke-autopilot.nix;
+      aks = ./flavors/aks.nix;
+      ovh = ./flavors/ovh.nix;
+      scaleway = ./flavors/scaleway.nix;
+      openshift = ./flavors/openshift.nix;
+      rke2 = ./flavors/rke2.nix;
+      talos = ./flavors/talos.nix;
+    };
+
+    modules = import ../modules { inherit lib; };
+
+    mkManifests =
+      cluster:
+      let
+        manifests = cluster.rawManifests;
+
+        grouped = builtins.groupBy (m: m.metadata.namespace or "_cluster") manifests;
+
+        mkYaml = manifest: {
+          filename = manifestFileName manifest;
+          drv = mkManifest manifest;
+        };
+
+        nsCopyCommands = lib.concatStringsSep "\n" (
+          lib.mapAttrsToList (
+            ns: nsManifests:
+            let
+              uniqueManifests = builtins.attrValues (
+                lib.foldl' (
+                  acc: m:
+                  let
+                    key = "${m.kind or "unknown"}/${m.metadata.name or "unnamed"}";
+                  in
+                  if acc ? ${key} then acc else acc // { ${key} = m; }
+                ) { } nsManifests
+              );
+              yamls = map mkYaml uniqueManifests;
+              copies = lib.concatMapStringsSep "\n" (y: "  cp ${y.drv} $out/${ns}/${y.filename}") yamls;
+            in
+            ''
+                mkdir -p $out/${ns}
+              ${copies}''
+          ) grouped
+        );
+      in
+      pkgs.runCommand "k8s-manifests-${cluster.name}" { } nsCopyCommands;
+  };
 in
 
-{
-  inherit (k8s)
-    clusterScoped
-    mkResource
-    mkImportResource
-    mkPackageInstance
-    mkActivation
-    attachCtxDeep
-    extractStoreHash
-    nsOf
-    resourceId
-    ;
-
-  inherit (eval)
-    mkImport
-    mkImportScope
-    mkScope
-    mkNamespace
-    buildResolutionIndex
-    resolveArg
-    callPackagePhase1
-    discoverBuildDeps
-    resolveDeclaredDeps
-    resolveDepTargets
-    buildConfigInjections
-    mkLocked
-    evaluateInstance
-    evaluateImportInstance
-    buildCluster
-    interface
-    checkPackageOptions
-    packageOptionViolations
-    ;
-
-  # The Kix program installs the Activation and PackageInstance CRDs itself,
-  # so builds no longer carry them.
-  kixCRDs = kixlib.fail {
-    id = "K5132";
-    message = "`kix.kixCRDs` was removed. Kix now installs the Activation and PackageInstance CustomResourceDefinitions directly during deploy, so cluster builds no longer emit them.";
-    fix = "Remove `kix.kixCRDs`. If you apply build manifests with another tool, run `kix deploy` once first to install Kix's CRDs, or copy the Activation and PackageInstance CRDs from a cluster Kix has deployed.";
-  };
-
-  inherit (env) mkEnv;
-
-  inherit (fragments) mergeFragments;
-
-  inherit rbac;
-
-  inherit kixlib;
-
-  # Expose the library version, the version comparisons, and the image, pin,
-  # and cloud identity helpers to cluster definitions as well as packages.
-  # The CLI reads `version` through mkFlake's `kixLibrary.version`.
-  inherit (kixlib)
-    version
-    versionAtLeast
-    versionAtMost
-    versionOfTag
-    pins
-    image
-    fail
-    cloudIdentity
-    ;
-
-  inherit (meta) peekPackageMeta;
-
-  inherit scorecard rules;
-
-  inherit (helm)
-    fetchHelmChart
-    helmTemplateDerivation
-    wrapHelmResource
-    importChart
-    importChartCrds
-    helmChart
-    isClusterScopedKind
-    ;
-
-  flavors = {
-    k3s = ./flavors/k3s.nix;
-    kind = ./flavors/kind.nix;
-    kubeadm = ./flavors/kubeadm.nix;
-    eks = ./flavors/eks.nix;
-    gke = ./flavors/gke.nix;
-    gke-autopilot = ./flavors/gke-autopilot.nix;
-    aks = ./flavors/aks.nix;
-    ovh = ./flavors/ovh.nix;
-    scaleway = ./flavors/scaleway.nix;
-    openshift = ./flavors/openshift.nix;
-    rke2 = ./flavors/rke2.nix;
-    talos = ./flavors/talos.nix;
-  };
-
-  modules = import ../modules { inherit lib; };
-
-  inherit mkManifest;
-
-  mkManifests =
-    cluster:
-    let
-      manifests = cluster.rawManifests;
-
-      grouped = builtins.groupBy (m: m.metadata.namespace or "_cluster") manifests;
-
-      mkYaml = manifest: {
-        filename = manifestFileName manifest;
-        drv = mkManifest manifest;
-      };
-
-      nsCopyCommands = lib.concatStringsSep "\n" (
-        lib.mapAttrsToList (
-          ns: nsManifests:
-          let
-            uniqueManifests = builtins.attrValues (
-              lib.foldl' (
-                acc: m:
-                let
-                  key = "${m.kind or "unknown"}/${m.metadata.name or "unnamed"}";
-                in
-                if acc ? ${key} then acc else acc // { ${key} = m; }
-              ) { } nsManifests
-            );
-            yamls = map mkYaml uniqueManifests;
-            copies = lib.concatMapStringsSep "\n" (y: "  cp ${y.drv} $out/${ns}/${y.filename}") yamls;
-          in
-          ''
-              mkdir -p $out/${ns}
-            ${copies}''
-        ) grouped
-      );
-    in
-    pkgs.runCommand "k8s-manifests-${cluster.name}" { } nsCopyCommands;
+lib.genAttrs removedInternals (
+  name:
+  kixlib.fail {
+    id = "K9152";
+    message = "`kix.${name}` was removed, so Kix stopped evaluation. It was an internal Kix library function with no public replacement.";
+    fix = "Remove the reference to `kix.${name}` from your package or cluster definition.";
+  }
+)
+// surface.select {
+  audience = "clusters";
+  values = kixlib // own;
+  inherit own;
 }

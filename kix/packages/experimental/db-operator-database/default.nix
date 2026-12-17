@@ -35,14 +35,14 @@
 #
 # A consumer reads the same `out` as from cnpg-database:
 #
-#   env = kix.mkEnv {
+#   env = kix.mkEnvVars {
 #     DB_HOST = database.out.host;
 #     DB_PORT = database.out.port;
 #     DB_NAME = database.out.database;
-#   } (database.out.credentials.out.mkEnv {
+#   } ++ database.out.credentials.out.mkEnv {
 #     DB_USER = "username";
 #     DB_PASSWORD = "password";
-#   });
+#   };
 #
 # Dependencies:
 #   dbInstance (required)  the db-operator-instance whose server holds the

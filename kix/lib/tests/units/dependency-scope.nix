@@ -5,7 +5,8 @@
 # serves the whole cluster (meta.nix servesCluster): `meta.scope =
 # "cluster"`, a role in `meta.roles`, or a `cluster:` entry in
 # `meta.conflictsWith`. `kix.mkImport` stand-ins serve the whole cluster.
-# `meta.scope = "namespace"` refuses even a `ref` from another namespace.
+# `meta.scope = "namespace"` refuses even a `ref` from another namespace,
+# and a role claimed together with it.
 
 {
   lib,
@@ -150,7 +151,30 @@ in
     ])
     || throw "two providers in other namespaces evaluated";
 
-  # meta.scope = "namespace" wins over a role or a cluster conflict.
+  # A role has one provider for the whole cluster, so a claimant limited
+  # to its own namespace is refused, for a package and for an import.
+  dependency-scope-namespace-scope-role-refuses =
+    evalFails (
+      withProvider "a" (provider {
+        scope = "namespace";
+        roles = [ "loadBalancer" ];
+      })
+    )
+    || throw "a meta.scope = \"namespace\" package that claims a role evaluated";
+
+  dependency-scope-namespace-scope-role-import-refuses =
+    evalFails (
+      withProvider "a" (
+        eval.mkImport {
+          scope = "namespace";
+          roles = [ "loadBalancer" ];
+          out.who = "svc";
+        }
+      )
+    )
+    || throw "a kix.mkImport with scope = \"namespace\" that claims a role evaluated";
+
+  # meta.scope = "namespace" wins over a cluster conflict.
   dependency-scope-namespace-scope-wins-over-conflict =
     evalFails (
       withProvider "b" (provider {

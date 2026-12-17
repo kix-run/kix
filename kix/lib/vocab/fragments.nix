@@ -1,3 +1,5 @@
+# Merge cluster definition fragments from several files (`mergeFragments`).
+
 { lib }:
 
 let

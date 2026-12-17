@@ -25,6 +25,21 @@ let
 
   show = builtins.toJSON;
 
+  # What node-exporter's DaemonSet uses beyond the Pod Security floor. The
+  # tests run it as `node-exporter` or `nx`.
+  nodeExporterApproval = {
+    hostNetwork = true;
+    hostPID = true;
+    hostPath = [ "/" ];
+  };
+  approveNodeExporter = lib.mapAttrs (
+    name: instance:
+    if name == "node-exporter" || name == "nx" then
+      { approve = nodeExporterApproval; } // instance
+    else
+      instance
+  );
+
   clusterWith =
     {
       instances ? { },
@@ -33,9 +48,11 @@ let
     mkCluster [
       { instances.dns = baseInstances.instances.dns; }
       {
-        instances.monitoring = lib.recursiveUpdate {
-          prometheus-operator.package = pkg "prometheus-operator";
-        } instances;
+        instances.monitoring = approveNodeExporter (
+          lib.recursiveUpdate {
+            prometheus-operator.package = pkg "prometheus-operator";
+          } instances
+        );
       }
       extra
     ];
@@ -800,6 +817,7 @@ in
                 grafana.enabled = false;
                 defaultRules.enabled = true;
               };
+              instances.monitoring-system.node-exporter.approve = nodeExporterApproval;
               instances.kube-system.placeholder = {
                 package = pkg "secret";
                 config.stringData.unused = "test-only";

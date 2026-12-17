@@ -792,14 +792,6 @@ in
       taken = messages { config.templates.POSTGRES_PASSWORD = "{{ .Password }}"; };
       contract = messages { config.templates.username = "{{ .Username }}"; };
       field = messages { config.templates.PGPASS = "{{ .Hostname }}:{{.Port}}:*:{{ .User }}"; };
-      pinned = messages {
-        config.extensions = [
-          {
-            name = "vector";
-            version = "0.8.0";
-          }
-        ];
-      };
       fine = messages {
         config = {
           templates = {
@@ -824,7 +816,6 @@ in
       && says "templates uses reserved Secret keys (username)" contract
       && says "PGPASS uses .User)" field
       && !(says "uses .Port" field)
-      && says "extension vector sets version = \"0.8.0\", which extension requests no longer accept." pinned
       && fine == [ ]
     )
     || throw "db-operator-database refusals: ${
@@ -833,7 +824,6 @@ in
           long
           taken
           contract
-          pinned
           fine
           ;
       }
