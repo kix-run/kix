@@ -2,6 +2,7 @@
 kind = "error"
 packages = ["experimental/mayastor"]
 id = "K6957"
+permanent = true
 +++
 If your cluster runs `mayastor` (`packages.experimental.mayastor`) at availability `zone`, ensure every Kubernetes Node in `diskPools` has the `cluster.topology.zoneKey` label, and check classes that have more replicas than zones. If evaluation stops with `[K6957]`, lower `parameters.repl`, add any missing zones to `cluster.capabilities.availabilityZones`, or set `parameters.nodeSpreadTopologyKey = null`. At availability `zone`, `mayastor` now sets `parameters.nodeSpreadTopologyKey` to `cluster.topology.zoneKey` on each class with `repl` of `2` or more that sets no topology parameter, placing each volume replica in a different zone. Setting any class parameter to `null` now omits it from the `StorageClass`. Because Mayastor keeps its own node records separate from Kubernetes Nodes, a new `<instance>-node-labels` Job copies each spread label key from the Kubernetes Nodes in `diskPools` into Mayastor and fails the deploy if a pool node lacks that label. Evaluation stops with `[K6957]` when a zone-spread class asks for more replicas than `cluster.capabilities.availabilityZones` lists, and warns (`package.mayastor.tooFewPoolZones`) when the pool nodes' labels in `cluster.nodes` span fewer zones than `parameters.repl`.
 
