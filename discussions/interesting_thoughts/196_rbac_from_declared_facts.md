@@ -1,8 +1,14 @@
 # 196: RBAC from facts a package declares
 
-**Status:** RFC/Draft
+**Status:** Deferred (2026-12-17)
 **Related:** `120_compiler_theory_mapping.md`, `146_crd_vendoring_and_upgrades.md`, `kix/lib/vocab/rbac.nix`, `kix/lib/core/kind-decl.nix`, `kix/lib/core/rbac-resources.nix`
 **Supersedes:** archive/35_crd_derived_rbac_webhooks.md
+
+## Decision (2026-12-17)
+
+Not now. Kix can derive network policies in full because every connection between pods goes through a declared dependency. RBAC describes what a program does with the Kubernetes API at runtime, and that lives in the program's code. Derivation would reach about 22% of today's rules from existing facts, and about half with four new facts. What it would remove is duplication (the drifting copies in §2.3), and it would not give the completeness guarantee that network policies have. The checks that run today are the better trade: K5209 on every Role and ClusterRole, the existing reference checks, the `cluster-admin` approval, and the `kix plan` dry run. The real defects the survey found are fixed directly, one by one.
+
+Revisit this if the duplicated rules keep causing defects after the direct fixes, or when webhook derivation (§6, question 5) is taken up, since it would read the same facts.
 
 ## 1. The question
 
