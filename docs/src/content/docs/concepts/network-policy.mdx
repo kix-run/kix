@@ -45,7 +45,9 @@ Standard Kubernetes NetworkPolicy has no built-in selectors for cluster nodes, t
 
 ## Adopting network policy one namespace at a time
 
-Turning on generated network policy on a cluster that already runs workloads changes the network rules of every workload in one deploy. To adopt it gradually, list the namespaces Kix should police in `networkPolicy.namespaces`. Kix leaves every other namespace exactly as it builds with network policy off, and pods in the listed namespaces get all their rules, including the paths to and from namespaces outside the list. Network policies add up as allowed paths, so a pod that another tool's policy already selects only gains the paths Kix opens. Add namespaces as you check each one, then remove the list.
+Turning on generated network policy across a running cluster restricts every managed namespace in one deploy. To roll it out gradually, set `networkPolicy.namespaces` to the namespaces you want to enforce first.
+
+Kix generates policies only in the listed namespaces and leaves other namespaces without generated policies. When Kix configures Cilium, it also keeps Cilium in `"default"` enforcement mode so pods without a policy stay open. Pods in listed namespaces still get allow rules for connections to and from unlisted namespaces, and because network policy allow rules combine, existing policies from other tools keep allowing their traffic alongside the rules Kix generates. Add namespaces as you verify each one, then remove `networkPolicy.namespaces` to cover the whole cluster.
 
 ## Declarative intents and operand policies
 

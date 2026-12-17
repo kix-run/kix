@@ -150,18 +150,18 @@ in
             default = null;
             example = [ "app-dev" ];
             description = ''
-              The namespaces Kix writes network policy for. `null`, the
-              default, means every namespace. When set, a namespace not in
-              the list builds as it does with `enable = false`: no
-              `<namespace>-default-deny`, no policy that selects its pods, and
-              no `scope.networkPolicyEnforcer` for its instances. Pods in a
-              listed namespace keep every rule they get today, including the
-              rules for traffic to and from namespaces outside the list. Use
-              it to turn on generated policy one namespace at a time on a
-              cluster that already runs workloads, then remove it. With
-              Cilium as the enforcer, a list keeps Cilium's policy
-              enforcement mode at "default", so Cilium isolates only the pods
-              a policy selects.
+              Namespaces where Kix generates network policies, or `null` (the
+              default) for every namespace. When set, Kix omits
+              `<namespace>-default-deny` and pod policies in unlisted
+              namespaces, and sets `scope.networkPolicyEnforcer` to `null` for
+              instances there. Pods in listed namespaces still get all of their
+              generated allow rules, including connections to and from unlisted
+              namespaces. When the `cilium` instance configures Cilium, setting
+              `namespaces` keeps Cilium's `policyEnforcementMode` at `"default"`
+              (unless `values.policyEnforcementMode` overrides it), so Cilium
+              enforces rules only on pods selected by a policy. Use this option
+              to roll out generated network policy one namespace at a time on a
+              running cluster, then remove it to cover every namespace.
             '';
           };
           defaultDeny = lib.mkOption {
@@ -454,26 +454,44 @@ in
               if unknownScopeNamespaces == [ ] then
                 null
               else
+                let
+                  unknownList = lib.concatMapStringsSep ", " (n: "`${n}`") unknownScopeNamespaces;
+                  singleUnknown = builtins.length unknownScopeNamespaces == 1;
+                in
                 fail {
                   clusterOption = "networkPolicy.namespaces";
-                  message = "`networkPolicy.namespaces` lists ${
-                    lib.concatMapStringsSep ", " (n: "`${n}`") unknownScopeNamespaces
-                  }, which ${
-                    if builtins.length unknownScopeNamespaces == 1 then "is not a namespace" else "are not namespaces"
-                  } in this cluster, so Kix stopped the build.";
-                  fix = "Remove the name from `networkPolicy.namespaces`, or correct its spelling. A namespace is in the cluster when an instance is declared in it or it is declared under `namespaces`.";
+                  message = "`networkPolicy.namespaces` lists ${unknownList}, which ${
+                    if singleUnknown then "is not a namespace" else "are not namespaces"
+                  } in this cluster. Kix stopped the build.";
+                  fix = "Remove ${unknownList} from `networkPolicy.namespaces` or correct ${
+                    if singleUnknown then "its" else "their"
+                  } spelling, or declare ${
+                    if singleUnknown then "the namespace" else "each namespace"
+                  } under `namespaces` or `instances`.";
                 }
             )
             (
               if unscopedIntents == [ ] then
                 null
               else
+                let
+                  singleIntent = builtins.length unscopedIntents == 1;
+                in
                 fail {
                   clusterOption = "networkPolicy.namespaces";
-                  message = "`networkPolicy.platformIntents` entries ${
-                    lib.concatMapStringsSep ", " (n: "`${n}`") unscopedIntents
-                  } select pods in every namespace, and `networkPolicy.namespaces` limits network policy to some namespaces, so Kix stopped the build.";
-                  fix = "Set `targetNamespace` on each of these clusterwide intents, so it selects pods in one namespace.";
+                  message = "${
+                    if singleIntent then
+                      "`networkPolicy.platformIntents.${builtins.head unscopedIntents}` sets"
+                    else
+                      "`networkPolicy.platformIntents` entries ${
+                        lib.concatMapStringsSep ", " (n: "`${n}`") unscopedIntents
+                      } set"
+                  } neither `namespace` nor `targetNamespace`, so ${
+                    if singleIntent then "it" else "they"
+                  } can select pods outside `networkPolicy.namespaces`. Kix stopped the build.";
+                  fix = "Set `targetNamespace` on ${
+                    if singleIntent then "a clusterwide intent" else "each clusterwide intent"
+                  } (or `namespace` on a namespaced intent) so it targets one namespace, or remove `networkPolicy.namespaces`.";
                 }
             )
           ];
