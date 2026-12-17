@@ -196,7 +196,7 @@
         "image": {
           "registry": "ghcr.io",
           "repository": "loft-sh/kubernetes",
-          "tag": "v1.36.6"
+          "tag": "v1.36.8"
         },
         "apiServer": {
           "enabled": true,
@@ -352,6 +352,13 @@
         "labels": {},
         "image": "",
         "replicas": 1,
+        "autoscaling": {
+          "enabled": false,
+          "mode": "Nodes",
+          "nodesPerReplica": 16,
+          "minReplicas": 2,
+          "maxReplicas": 100
+        },
         "pods": {
           "labels": {},
           "annotations": {}
@@ -558,6 +565,7 @@
         },
         "agent": {
           "enabled": true,
+          "kind": "Deployment",
           "replicas": 1,
           "image": "",
           "imagePullPolicy": "",
@@ -624,7 +632,8 @@
     },
     "cni": {
       "flannel": {
-        "enabled": true
+        "enabled": true,
+        "tolerations": []
       }
     },
     "csi": {

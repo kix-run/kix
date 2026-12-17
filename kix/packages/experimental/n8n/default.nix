@@ -130,9 +130,14 @@
 # restore the backup, and deploy the previous package. In our test, n8n
 # 2.49.9 also started on a database that 3.4.4 had migrated, ran its
 # workflows, and decrypted credentials that 3.4.4 had written, but upstream
-# does not support that path. n8n 3.4.5 adds no database migrations to
-# 3.4.4, so going back from 3.4.5 to 3.4.4 is deploying the previous
-# package, which our test did.
+# does not support that path. n8n 3.6.6 adds 22 database migrations to
+# 3.4.5. Some delete rows that 3.4.5 kept: type availability policies on
+# personal projects, the execution ledger backlog, and data of the opt-in
+# apps and execution limits modules. Upstream says nothing about going back
+# from 3.6.6. In our test, 3.4.5 started on a database that 3.6.6 had
+# migrated, ran its workflows, and decrypted credentials that 3.6.6 had
+# written, so going back was deploying the previous package. To keep the
+# deleted rows, back up the database before the upgrade.
 
 {
   scope,
@@ -142,7 +147,7 @@
 }:
 
 let
-  release = "3.4.5";
+  release = "3.6.6";
 
   name = scope.instanceName;
 
@@ -249,7 +254,7 @@ in
     image = kix.options.image {
       repository = "docker.io/n8nio/n8n";
       tag = release;
-      digest = "sha256:099941b764c43f6f3acd2683714fe32abb3a7eb3a2f3cb9ace1c7ad9bd0d668d";
+      digest = "sha256:fa684c10c77035ade488097fb854fbe172685c4274471f10226b28ee46a6c2ec";
       description = "The n8n image, for the main instance, the workers, and the init container that writes the task-runner token.";
     };
 
@@ -306,7 +311,7 @@ in
       image = kix.options.image {
         repository = "docker.io/n8nio/runners";
         tag = release;
-        digest = "sha256:31f52723e54b653c720056b38b6220bc074b82eaf3d81f48f42afcb0a0a87e9d";
+        digest = "sha256:4dd30d1b26f4239f719c1d8f4ef9ae5a7d7b70ff69564c9b1ebdd70845c30d38";
         tagText = "config.image.tag";
         description = "The task-runner sidecar image. Its version must match the n8n image's, so its tag follows `image.tag`.";
       };

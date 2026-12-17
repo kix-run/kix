@@ -366,6 +366,7 @@ in
 
         egressProblem = egress.check {
           inherit clusterConfig;
+          egressEnforced = kix.endpoints.egressEnforced scope;
           address = addr;
           namespace = ns;
           intentName = "${name}-egress";

@@ -9,6 +9,9 @@
   check =
     {
       clusterConfig,
+      # Whether the cluster enforces egress for the operator's pods
+      # (`kix.endpoints.egressEnforced scope`).
+      egressEnforced,
       address,
       namespace,
       selectorLabels,
@@ -16,10 +19,6 @@
       intentName,
     }:
     let
-      networkPolicy = clusterConfig.networkPolicy or { };
-      # `networkPolicy.enforced` is defined whenever the netpol module is
-      # loaded, which `enable` implies.
-      enforced = networkPolicy.enable or false && networkPolicy.enforced.egress;
       domain = clusterConfig.clusterDomain;
 
       parsed = kix.endpoints.parseUrl address;
@@ -61,7 +60,7 @@
       portText = if inCluster then "<the port Infisical's pods listen on>" else toString port;
       remedy = "Add this entry to networkPolicy.platformIntents: ${intentName} = { namespace = \"${namespace}\"; podSelector = ${selectorText}; egress = [ { to = \"${target}\"; ports = [ { port = ${portText}; protocol = \"TCP\"; } ]; } ]; };";
     in
-    if !enforced || platformIntentCovers then
+    if !egressEnforced || platformIntentCovers then
       null
     else if parsed == null then
       "Cluster egress policy is enforced, and Kix could not parse a hostname and port from `address` (${address}) to verify that the operator can reach it. Use `http(s)://<hostname>[:<port>]` in `address`, or allow the traffic in `networkPolicy.platformIntents` with `namespace = \"${namespace}\"`, `podSelector = ${selectorText}`, and an egress rule for that address."

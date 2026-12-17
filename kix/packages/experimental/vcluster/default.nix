@@ -194,6 +194,11 @@
 # untested. The package
 # has no monitor or alerts yet.
 #
+# Upgrades: 0.38.1 reads the SQLite store that 0.38.0 wrote, and going
+# back to 0.38.0 works by deploying the earlier package. Both directions
+# were run on kind with store `sqlite`, with tenant objects and a claim
+# kept across each move. The etcd store was not tested across the move.
+#
 # Moving to another release: set `release` and the digests of `image`,
 # `kubernetesImage`, `etcd.image`, and `coredns.image`, replace
 # defaults.json with upstream's config/values.yaml at the tag
@@ -210,7 +215,7 @@
 }:
 
 let
-  release = "0.38.0";
+  release = "0.38.1";
 
   name = scope.instanceName;
   ns = scope.namespaceName;
@@ -885,20 +890,28 @@ in
     # Consumers read the kubeconfig Secret `vc-<instance>`, which exists
     # only in the instance's namespace.
     scope = "namespace";
+    # The host Kubernetes versions upstream tests and supports for the
+    # current release. Upstream names no version that fails, so the package
+    # sets no hard bound. Move `supported` with `release`.
+    k8s.supported = {
+      minVersion = "1.34";
+      maxVersion = "1.36";
+      source = "the Kubernetes compatibility matrix on vCluster's lifecycle policy page (vcluster.com/docs/vcluster/reference/lifecycle-policy)";
+    };
   };
 
   options = {
     image = kix.options.image {
       repository = "ghcr.io/loft-sh/vcluster-oss";
       tag = release;
-      digest = "sha256:d8214360f7c1c62eabce0f15ca39d5a701b95bfb82b4a4bc0e9233f591e7f3d4";
+      digest = "sha256:bca084cbc79151e26a4f909edb6139e649541c477383ee4a6dd9819ce2ee44c7";
       description = "vCluster control-plane container image (open-source build).";
     };
 
     kubernetesImage = kix.options.image {
       repository = "ghcr.io/loft-sh/kubernetes";
-      tag = "v1.36.6";
-      digest = "sha256:967b956bd407adcacc5e6323bb20346c58e190d8a292cc63dea7cef60b5e9cbc";
+      tag = "v1.36.8";
+      digest = "sha256:1be6869612bb3d3a1965b61b29753a4fba8465f739a841743b1854c9f88c6ce7";
       description = "Container image providing the Kubernetes control-plane binaries (`kube-apiserver` and `kube-controller-manager`). Its `tag` sets the virtual cluster's Kubernetes version (vCluster ${release} defaults to `v1.36.6`).";
     };
 
@@ -1407,7 +1420,7 @@ in
             accept = [
               {
                 rule = "architecture.serviceSelectorFromWorkload";
-                reason = "The vCluster 0.38.0 control plane looks up this Service on startup and exits if it does not exist yet, so Kix must create the Service before the control plane rather than deriving its selector from the workload.";
+                reason = "The vCluster 0.38.1 control plane looks up this Service on startup and exits if it does not exist yet, so Kix must create the Service before the control plane rather than deriving its selector from the workload.";
               }
             ];
           };
@@ -1430,7 +1443,7 @@ in
                 accept = [
                   {
                     rule = "architecture.serviceSelectorFromWorkload";
-                    reason = "The vCluster 0.38.0 control-plane StatefulSet references this headless Service, so deriving the Service selector from the StatefulSet would create a circular dependency.";
+                    reason = "The vCluster 0.38.1 control-plane StatefulSet references this headless Service, so deriving the Service selector from the StatefulSet would create a circular dependency.";
                   }
                 ];
               };
@@ -1475,7 +1488,7 @@ in
                 {
                   rule = "reliability.hasCpuLimit";
                   container = "syncer";
-                  reason = "Matches the upstream vCluster 0.38.0 Helm chart, which sets memory and ephemeral-storage limits on the control plane without a default CPU limit; set `config.resources.limits.cpu` to add one.";
+                  reason = "Matches the upstream vCluster 0.38.1 Helm chart, which sets memory and ephemeral-storage limits on the control plane without a default CPU limit; set `config.resources.limits.cpu` to add one.";
                 }
               ];
             }
@@ -1525,7 +1538,7 @@ in
                 accept = [
                   {
                     rule = "architecture.serviceSelectorFromWorkload";
-                    reason = "The vCluster 0.38.0 etcd StatefulSet references this headless Service, so deriving the Service selector from the StatefulSet would create a circular dependency.";
+                    reason = "The vCluster 0.38.1 etcd StatefulSet references this headless Service, so deriving the Service selector from the StatefulSet would create a circular dependency.";
                   }
                 ];
               }
@@ -1678,7 +1691,7 @@ in
                   {
                     rule = "reliability.hasCpuLimit";
                     container = "etcd";
-                    reason = "Matches the upstream vCluster 0.38.0 Helm chart, which sets no default CPU limit on etcd; set `config.etcd.resources.limits.cpu` to add one.";
+                    reason = "Matches the upstream vCluster 0.38.1 Helm chart, which sets no default CPU limit on etcd; set `config.etcd.resources.limits.cpu` to add one.";
                   }
                 ];
               }
