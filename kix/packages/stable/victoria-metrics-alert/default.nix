@@ -79,7 +79,7 @@
   availability,
 }:
 let
-  release = "v1.157.0";
+  release = "v1.158.0";
   name = scope.instanceName;
   ns = scope.namespaceName;
 
@@ -114,7 +114,7 @@ in
     image = kix.options.image {
       repository = "docker.io/victoriametrics/vmalert";
       tag = release;
-      digest = "sha256:c550cfc345a1f3e130a3c78b3f5a910122448c66b3008d9a29eaa0559e9a23dd";
+      digest = "sha256:1c6ba1e3f3e627f8220f5e694ee15882958c0369b14bf2affc0d5058479950f1";
       pullPolicy = null;
     };
     replicaCount = lib.mkOption {

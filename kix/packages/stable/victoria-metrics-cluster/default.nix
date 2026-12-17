@@ -19,10 +19,12 @@
 #
 # Upgrades: VictoriaMetrics says a move to a newer release is safe, also
 # across several releases, and so is a move back, unless the release notes
-# say otherwise. From 1.156 to 1.157 they say neither. vmstorage keeps the
-# data 1.156 wrote, and 1.156 reads the data 1.157 wrote. To go back, deploy
-# the previous Kix release. The operator then restarts each component with
-# the older image.
+# say otherwise. From 1.157 to 1.158 they say vmstorage writes only the
+# per-day index, and that "Downgrading makes data ingested by the new
+# version not searchable." Data 1.157 wrote stays searchable after the
+# upgrade and after a move back. On kind, 1.157 still found series 1.158
+# had written an hour before. To go back, deploy the previous Kix
+# release. The operator then restarts each component with the older image.
 #
 # Dependencies:
 #   vmOperator (required)        provides the VMCluster CRD + mkVMCluster
@@ -80,7 +82,7 @@
   availability,
 }:
 let
-  release = "v1.157.0";
+  release = "v1.158.0";
   name = scope.instanceName;
   inherit (import ../victoria-metrics-operator/operand-placement.nix { inherit lib kix; })
     operandPlacement

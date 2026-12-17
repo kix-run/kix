@@ -58,7 +58,7 @@
   availability,
 }:
 let
-  release = "v1.157.0";
+  release = "v1.158.0";
   name = scope.instanceName;
 
   inherit (import ../victoria-metrics-operator/cr-image.nix { inherit lib kix; }) crImage;
@@ -100,7 +100,7 @@ in
     image = kix.options.image {
       repository = "docker.io/victoriametrics/vmagent";
       tag = release;
-      digest = "sha256:cd0b125ac86821cbd6a020fc048908b2fc138d2ac121485c621a40ee63c93070";
+      digest = "sha256:3eeb7e7607687d926a2d70379575e0e087715a61a1d779c5e808ab7ca87c69d3";
       pullPolicy = null;
     };
     replicaCount = lib.mkOption {
