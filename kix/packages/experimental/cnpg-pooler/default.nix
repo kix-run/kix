@@ -170,7 +170,7 @@ in
       repository = "ghcr.io/cloudnative-pg/pgbouncer";
       tag = release;
       digest = "sha256:6c91fd7383b8b098bc0c3b71dba4e98bd568c0d301b9fc66027fbc23259c6a7d";
-      description = "PgBouncer image, the operator's default for CloudNativePG 1.31.0 (DefaultPgbouncerImage in pkg/versions/versions.go upstream).";
+      description = "Container image for the PgBouncer pods. Defaults to CloudNativePG 1.31.0's default PgBouncer image.";
     };
 
     resources = kix.options.resources {
