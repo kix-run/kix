@@ -220,7 +220,7 @@ in
         CiliumClusterwideNetworkPolicy `cilium-cluster-dns-egress`. Emitted
         only when the instance configures Cilium (chart or helmChartConfig
         delivery) and the effective `policyEnforcementMode` is "always",
-        the default when `networkPolicy.enable` is `true` and
+        which is the default when `networkPolicy.enable` is `true` and
         `networkPolicy.namespaces` is `null`.
 
         In that mode every pod in the cluster is in default deny, including
@@ -230,10 +230,10 @@ in
         else, so without this those pods cannot resolve a name, and the
         failure reads as a DNS outage rather than as a policy decision.
 
-        When `networkPolicy.namespaces` is set, the mode defaults to
-        "default" and Kix omits this policy. A pod in a listed namespace
-        that no Kix policy selects, such as a debug pod, then cannot
-        resolve names under that namespace's default deny.
+        When `networkPolicy.namespaces` is set, `policyEnforcementMode`
+        defaults to `"default"` and Kix omits this policy. Under a listed
+        namespace's default-deny policy, a pod that no policy selects (such
+        as a `kubectl run` debug pod) cannot reach cluster DNS.
 
         Set it false to write that policy yourself.
       '';
@@ -265,8 +265,8 @@ in
           {
             rule = "enforcementWithoutPolicies";
             option = "values.policyEnforcementMode";
-            message = "values.policyEnforcementMode is \"always\" while networkPolicy.namespaces is set. Kix configured Cilium to enforce network policies on every pod and generated no pod policies for unlisted namespaces. Unless another tool installs network policies there, Cilium will block all pod traffic in unlisted namespaces (except cluster DNS when clusterDnsEgress is true).";
-            fix = "Remove values.policyEnforcementMode so Cilium enforces rules only on pods selected by a policy, set values.policyAuditMode = true to log without blocking traffic, or remove networkPolicy.namespaces so Kix generates policies for every namespace.";
+            message = "values.policyEnforcementMode is \"always\" while networkPolicy.namespaces limits policy generation to listed namespaces. Kix configured Cilium to enforce network policy on every pod in the cluster, and generated no policies in unlisted namespaces. Unless another tool installs policies there, Cilium will block all pod traffic in unlisted namespaces (except cluster DNS when clusterDnsEgress is true).";
+            fix = "Remove values.policyEnforcementMode so Cilium enforces policies only on pods that a policy selects, set values.policyAuditMode = true to log drops without blocking traffic, or remove networkPolicy.namespaces so Kix generates policies in every namespace.";
           }
         else
           {

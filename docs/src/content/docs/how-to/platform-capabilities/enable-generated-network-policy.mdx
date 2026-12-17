@@ -71,36 +71,38 @@ networkPolicy = {
 };
 ```
 
-Kix generates policies only in `apps` and writes no policies in other
-namespaces. Pods in `apps` still get allow rules for connections to and from
-unlisted namespaces, such as outbound traffic to a database or inbound traffic
-from an ingress controller. When the `cilium` instance configures Cilium,
-setting `namespaces` also keeps Cilium's `policyEnforcementMode` at
-`"default"`, so Cilium enforces rules only on pods selected by a policy.
+Kix generates policies only in `apps`. Pods in `apps` still get allow rules for
+traffic to and from other namespaces, such as outbound calls to a database or
+inbound requests from an ingress controller. When Kix configures Cilium, setting
+`namespaces` also keeps Cilium's `policyEnforcementMode` at `"default"`, so
+Cilium enforces policies only on pods that a policy selects.
 
 Deploy and verify the workloads in `apps`, then add the next namespace to
-`namespaces`. While the list is set:
+`namespaces`. Keep three details in mind during the rollout:
 
-- If Cilium runs outside Kix, Kix does not change its enforcement mode. When a
-  pod in a listed namespace calls a pod in an unlisted namespace, Kix writes the
-  caller's egress rule but no ingress rule for the target. If an existing policy
-  or Cilium's `"always"` mode already isolates the target, that policy must
-  allow the caller.
-- If the `cilium` instance already runs Cilium in `"always"` mode, adding
-  `namespaces` switches it to `"default"`. Pods outside the listed namespaces
-  that no policy selects are no longer blocked.
-- In `"default"` mode Kix does not write `cilium-cluster-dns-egress`. A pod in
-  a listed namespace that no Kix policy selects, such as a `kubectl run` debug
-  pod, cannot resolve names under that namespace's default deny.
+- **Targets already isolated in unlisted namespaces:** When a pod in a listed
+  namespace calls a pod in an unlisted namespace, Kix generates the caller's
+  egress rule, and generates no ingress rule in the target's namespace. If an
+  existing policy already restricts the target pod (or if Cilium is configured
+  outside Kix in `"always"` mode), that policy must allow the caller.
+- **Switching from full enforcement:** If Kix already configured Cilium in
+  `"always"` mode, setting `namespaces` switches Cilium back to `"default"`
+  mode. Pods outside the listed namespaces that no policy selects are no longer
+  blocked.
+- **Ad-hoc pods and DNS in listed namespaces:** In `"default"` mode, Kix omits
+  the cluster-wide `cilium-cluster-dns-egress` policy. Under a listed
+  namespace's default-deny policy, a pod that no policy selects (such as a
+  `kubectl run` debug pod) cannot reach cluster DNS.
 
-Once every namespace is verified, remove `namespaces` in a deploy of its own.
-Kix then writes policies in namespaces added since. When the `cilium` instance
-configures Cilium, it also switches `policyEnforcementMode` to `"always"` and
-adds the cluster-wide DNS and health policies, so Cilium blocks every pod that
-no policy allows, including pods in namespaces Kix does not manage. Listing
-every namespace is not the same as removing the list, because Cilium stays in
-`"default"` mode. To check that step before it blocks traffic, set
-`values.policyAuditMode = true` on the `cilium` instance for that deploy.
+Once you have verified every namespace, remove `namespaces` in a deploy of its
+own so Kix generates policies across the whole cluster. When Kix configures
+Cilium, removing `namespaces` switches `policyEnforcementMode` to `"always"` and
+adds the cluster-wide DNS and health policies. Cilium then blocks unmatched
+traffic on every pod in the cluster, including pods in namespaces Kix does not
+manage. Remove `namespaces` rather than listing every namespace: while
+`namespaces` is set, Cilium stays in `"default"` mode. To log policy drops
+without blocking traffic during that step, set `values.policyAuditMode = true`
+on the `cilium` instance for that deploy.
 
 ## Wire the dependency
 

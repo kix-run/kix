@@ -47,7 +47,9 @@ Standard Kubernetes NetworkPolicy has no built-in selectors for cluster nodes, t
 
 Turning on generated network policy across a running cluster restricts every managed namespace in one deploy. To roll it out gradually, set `networkPolicy.namespaces` to the namespaces you want to enforce first.
 
-Kix generates policies only in the listed namespaces and leaves other namespaces without generated policies. When Kix configures Cilium, it also keeps Cilium in `"default"` enforcement mode so pods without a policy stay open. Pods in listed namespaces still get allow rules for connections to and from unlisted namespaces, and because network policy allow rules combine, existing policies from other tools keep allowing their traffic alongside the rules Kix generates. Add namespaces as you verify each one, then remove `networkPolicy.namespaces` to cover the whole cluster. Removing the list is a cluster-wide change of its own: when Kix configures Cilium, it also switches Cilium to `"always"` mode, so do it in a separate deploy (see [Roll out one namespace at a time](/docs/how-to/platform-capabilities/enable-generated-network-policy/#roll-out-one-namespace-at-a-time)).
+Kix then generates policies only in the listed namespaces. Pods there still get allow rules for traffic to and from other namespaces. Because network policy allow rules combine, existing policies from other tools keep allowing their traffic alongside Kix's rules. When Kix configures Cilium, setting `networkPolicy.namespaces` also keeps Cilium in `"default"` enforcement mode, so pods without a policy stay unrestricted.
+
+Add namespaces to the list as you verify each one. Once every namespace is ready, remove `networkPolicy.namespaces` in a deploy of its own to enforce policy across the whole cluster. When Kix configures Cilium, removing the list switches Cilium to `"always"` mode, which blocks unmatched traffic on every pod in the cluster. For step-by-step instructions, see [Roll out one namespace at a time](/docs/how-to/platform-capabilities/enable-generated-network-policy/#roll-out-one-namespace-at-a-time).
 
 ## Declarative intents and operand policies
 

@@ -156,17 +156,18 @@ in
             example = [ "app-dev" ];
             description = ''
               Namespaces where Kix generates network policies, or `null` (the
-              default) for every namespace. When set, Kix omits
-              `<namespace>-default-deny` and pod policies in unlisted
-              namespaces, and sets `scope.networkPolicyEnforcer` to `null` for
-              instances there. Pods in listed namespaces still get all of their
-              generated allow rules, including connections to and from unlisted
-              namespaces. When the `cilium` instance configures Cilium, setting
-              `namespaces` keeps Cilium's `policyEnforcementMode` at `"default"`
-              (unless `values.policyEnforcementMode` overrides it), so Cilium
-              enforces rules only on pods selected by a policy. Use this option
-              to roll out generated network policy one namespace at a time on a
-              running cluster, then remove it to cover every namespace.
+              default) for every namespace. Use this option to roll out network
+              policy one namespace at a time on a running cluster, then remove
+              it to enforce policy across every namespace.
+
+              When set, Kix omits `<namespace>-default-deny` and pod policies in
+              unlisted namespaces, and sets `scope.networkPolicyEnforcer` to
+              `null` for instances there. Pods in listed namespaces still get
+              allow rules for traffic to and from other namespaces. When Kix
+              configures Cilium, setting `namespaces` keeps Cilium's
+              `policyEnforcementMode` at `"default"` (unless
+              `values.policyEnforcementMode` overrides it), so Cilium enforces
+              policies only on pods that a policy selects.
             '';
           };
           defaultDeny = lib.mkOption {
@@ -479,9 +480,9 @@ in
                   message = "`networkPolicy.namespaces` lists ${unknownList}, which ${
                     if singleUnknown then "is not a namespace" else "are not namespaces"
                   } in this cluster. Kix stopped the build.";
-                  fix = "Remove ${unknownList} from `networkPolicy.namespaces` or correct ${
+                  fix = "Correct ${
                     if singleUnknown then "its" else "their"
-                  } spelling, or declare ${
+                  } spelling, remove ${unknownList} from `networkPolicy.namespaces`, or declare ${
                     if singleUnknown then "the namespace" else "each namespace"
                   } under `namespaces` or `instances`.";
                 }
@@ -497,17 +498,17 @@ in
                   clusterOption = "networkPolicy.namespaces";
                   message = "${
                     if singleIntent then
-                      "`networkPolicy.platformIntents.${builtins.head unscopedIntents}` sets"
+                      "`networkPolicy.platformIntents.${builtins.head unscopedIntents}` does"
                     else
                       "`networkPolicy.platformIntents` entries ${
                         lib.concatMapStringsSep ", " (n: "`${n}`") unscopedIntents
-                      } set"
-                  } neither `namespace` nor `targetNamespace`, so ${
+                      } do"
+                  } not target a single namespace (`targetNamespace` when `scope = \"clusterwide\"`, or `namespace` otherwise), so ${
                     if singleIntent then "it" else "they"
-                  } can select pods outside `networkPolicy.namespaces`. Kix stopped the build.";
+                  } would select pods outside `networkPolicy.namespaces`. Kix stopped the build.";
                   fix = "Set `targetNamespace` on ${
                     if singleIntent then "a clusterwide intent" else "each clusterwide intent"
-                  } (or `namespace` on a namespaced intent) so it targets one namespace, or remove `networkPolicy.namespaces`.";
+                  } (or `namespace` on a namespaced intent), or remove `networkPolicy.namespaces`.";
                 }
             )
           ];
