@@ -84,13 +84,13 @@
 # Limits: single replica (`availability.max = "none"` on the Deployment).
 #
 # Upgrades: Grafana migrates its database when the new version starts, so
-# an upgrade restarts the pod and keeps the data. Grafana 13.3.2 started on
-# the SQLite database that 13.3.1 left, ran no schema migrations, and kept
-# dashboards, folders, users, and annotations intact. Grafana 13.3.1 then
-# started on that database after 13.3.2 had written to it and served all of
-# it. Upstream says upgrades are backward compatible and says nothing about
-# going back. Grafana 13.1.8 started on a copy of a database that 13.3.1 had
-# migrated and served all of it. To go back, copy
+# an upgrade restarts the pod and keeps the data. Grafana 13.4.0 adds an
+# `alert_uid` column to the annotation table and fills it in for existing
+# alert annotations. It started on the SQLite database that 13.3.2 left and
+# kept dashboards, folders, users, alert rules, and annotations intact.
+# Grafana 13.3.2 then started on that database after 13.4.0 had written to
+# it, ran no migrations, and served all of it. Upstream says upgrades are
+# backward compatible and says nothing about going back. To go back, copy
 # `grafana.db` from the claim before the upgrade, deploy the old package
 # version, and restore the copy if the old version refuses the database.
 # For PostgreSQL or MySQL, use that database's own backup tool.
@@ -101,7 +101,7 @@
   kix,
 }:
 let
-  release = "13.3.2";
+  release = "13.4.0";
   name = scope.instanceName;
   ns = scope.namespaceName;
 
