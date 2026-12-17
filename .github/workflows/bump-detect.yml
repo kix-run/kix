@@ -22,7 +22,7 @@ on:
       limit:
         description: Most bumps to start. 0 lists the packages that are behind and starts none
         required: false
-        default: '5'
+        default: '20'
 
 permissions:
   contents: read
@@ -44,7 +44,10 @@ jobs:
       NIX_CONFIG: |
         extra-experimental-features = nix-command flakes pipe-operators
         accept-flake-config = true
-      LIMIT: ${{ inputs.limit || '5' }}
+      # The weekly run should start every bump that is waiting. The limit
+      # only stops a fault, such as a broken source, from starting dozens of
+      # agents at once.
+      LIMIT: ${{ inputs.limit || '20' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -122,6 +122,9 @@ tags = '^v(\d+\.\d+\.\d+\.\d+)-lts$'
 
 [clickhouse-operator]
 packages = ["experimental.clickhouse-operator"]
+# clickhouse-cluster computes the Service names the operator gives each
+# replica, so an operator bump may need to update it.
+also = ["experimental.clickhouse-cluster"]
 repo = "https://github.com/Altinity/clickhouse-operator"
 tags = '^release-(\d+\.\d+\.\d+)$'
 
