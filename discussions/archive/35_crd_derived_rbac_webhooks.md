@@ -2,7 +2,7 @@
 
 ## Working Document — March 2026
 
-**Status:** Proposal
+**Status:** Superseded by 196
 **Related:** `29_compiler-design.md` (compiler passes, RBAC DSL), `lib/rbac.nix` (existing RBAC DSL), `lib/crd.nix` (CRD transforms), `lib/eval/scope.nix` (mkCRD)
 
 ---

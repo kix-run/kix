@@ -1,7 +1,7 @@
 # 100: Package DSL Ergonomics Survey
 
 **Status:** Brainstorm
-**Related:** `29_compiler-design.md`, `31_port_fanout_dsl.md`, `32_volume_mount_dsl.md`, `35_crd_derived_rbac_webhooks.md`, `65_passthrough_instances.md`, `92_declarative_network_policy_intents.md`, `96_netpol_autogeneration_blindspots.md`, `97_service_contract_primitives.md`
+**Related:** `29_compiler-design.md`, `31_port_fanout_dsl.md`, `32_volume_mount_dsl.md`, `interesting_thoughts/196_rbac_from_declared_facts.md`, `65_passthrough_instances.md`, `92_declarative_network_policy_intents.md`, `96_netpol_autogeneration_blindspots.md`, `97_service_contract_primitives.md`
 
 Cross-cutting inventory of pain points encountered writing `kix/packages/*`, each mapped to what `kix/lib/` offers today and a proposed hook. Raw findings came from an audit of ~12 representative packages (ingress-nginx, velero, stackgres-operator, cert-manager, coredns, immich, n8n, prometheus, valkey, harbor, openebs, python-app, cilium).
 
