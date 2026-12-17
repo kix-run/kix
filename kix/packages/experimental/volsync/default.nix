@@ -455,7 +455,7 @@ in
         clusterRbac = mkClusterRoleSet scope {
           inherit subjects;
           labels = scope.selectorLabels;
-          roles.${name} = (readJSON ./rbac/clusterrole-manager-role.json).rules;
+          roles.${name} = (scope.rbac.vendored ./rbac/clusterrole-manager-role.json).rules;
         };
 
         leaderElectionRbac = mkRoleSet scope {

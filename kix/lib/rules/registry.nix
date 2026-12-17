@@ -77,6 +77,7 @@ let
     (warning "listenerSelectorUnverified" "An HTTPRoute uses a Gateway listener whose namespace label selector Kix cannot verify")
     (warning "routePolicyMissing" "Kix could not generate a network policy from the ingress controller or gateway to a route's backend")
     (warning "acmeSolverPolicyUnknown" "A `clusterIssuer` omits `out.http01SolverSelector`, so Kix could not generate an HTTP-01 solver network policy")
+    (warning "upstreamRbacResourceUnknown" "A Role or ClusterRole from a vendored upstream file or a Helm chart names a resource its built-in API group does not have")
   ];
 
   scorecardOwn = [
@@ -115,6 +116,7 @@ let
     (check "validLabelSelector" "A label selector is well-formed")
     (check "singleAutoscaler" "At most one autoscaler targets a workload")
     (check "volumeHasSource" "Every pod volume has a source, such as emptyDir, configMap, or secret")
+    (check "rbacResourceExists" "Every resource a Role or ClusterRole names in a built-in API group exists there")
   ];
 
   podSecurity = [

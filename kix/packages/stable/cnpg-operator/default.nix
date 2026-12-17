@@ -419,7 +419,7 @@ in
 
         clusterRole = mkClusterRoleSet scope {
           inherit subjects;
-          roles.${name} = (readJSON ./rbac/clusterrole-cnpg-manager.json).rules;
+          roles.${name} = (scope.rbac.vendored ./rbac/clusterrole-cnpg-manager.json).rules;
         };
 
         # The operator watches every kind, so every definition is applied,

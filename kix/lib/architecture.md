@@ -145,6 +145,13 @@ moves, and drives pod restarts. `core/resource.nix` explains both.
   a controller on apply.
 - Values decided outside the build live in committed pin files (`kix.pins`),
   applied per instance by `eval/instance-pins.nix`.
+- Kix knows that an RBAC rule came from upstream only by a marker in the
+  string context of its resource names. `scope.rbac.vendored` and the chart
+  wrapper (`helm/wrap.nix`) add it, `core/resource.nix` keeps it out of
+  the sealed file, and the cluster reads it from `rawManifest` before it
+  strips context (`eval/validate-rbac.nix`). No option or attribute marks a
+  rule, so a rule that a package or cluster definition writes is always
+  checked in full.
 
 **`parts.root` aliases a named part.** The cluster collects an instance's
 parts without the `root` key (`instancePartResources` in `eval/helpers.nix`),
@@ -273,7 +280,7 @@ together.
 | `resource.nix` | `mkResource`: sealing, `kix.run/depends-on`, `out`, the two hashes, facts at the seal, import markers. |
 | `activation.nix` | `mkPackageInstance` and `mkActivation`. |
 | `facts.nix` | Typed fact tokens in string context. |
-| `markers.nix` | Inert context markers (`kix.untrackedRef`, `kix.providedLoadBalancerClass`). |
+| `markers.nix` | Inert context markers (`kix.untrackedRef`, `kix.providedLoadBalancerClass`, and the marker on RBAC resource names that come from upstream). |
 | `kind-decl.nix` | `declareKind`, the one validation of a custom kind, and the builders for its resources. |
 | `kind-facts.nix` | Fixed fields and data-holding of built-in kinds (`kix.run/fixed-fields`). |
 | `workload-kinds.nix` | The table of pod-creating kinds and the lists drawn from it. |
@@ -292,7 +299,7 @@ together.
 | `version.nix` | Version grammar and comparison. |
 | `util.nix` | Small value helpers. |
 | `api-groups.json` | Built-in API groups and the CRD groups Kix knows (matched by the CLI). |
-| `rbac-resources.nix` | The resource names `scope.rbac` accepts in built-in API groups, read from `rbac-resources.json`, which `scripts/k8s-rbac-resources.py` writes from Kubernetes API discovery. |
+| `rbac-resources.nix` | The resource names each built-in API group has, read from `rbac-resources.json`, which `scripts/k8s-rbac-resources.py` writes from Kubernetes API discovery. |
 
 ### `vocab/`
 
@@ -310,7 +317,7 @@ together.
 | `service.nix`, `keys.nix` | `kix.port`, `kix.service`, `kix.keys`. |
 | `quantity.nix`, `usage.nix`, `durations.nix` | Quantities, quota use, Prometheus durations. |
 | `storage-class.nix`, `snapshot-class.nix`, `toleration.nix` | Option types for those objects. |
-| `rbac.nix`, `crd.nix`, `fragments.nix` | RBAC and CRD builders, and cluster fragment merging. |
+| `rbac.nix`, `crd.nix`, `fragments.nix` | RBAC and CRD builders (with `scope.rbac.vendored`), and cluster fragment merging. |
 
 ### `scope/`
 
@@ -336,7 +343,7 @@ together.
 | `hooks.nix` | Hook collection. |
 | `edges.nix` | Edge analysis on facts. |
 | `availability.nix` | The core availability checks. |
-| `validate.nix`, `validate-crds.nix`, `validate-keys.nix` | The numbered cross-resource checks. |
+| `validate.nix`, `validate-crds.nix`, `validate-keys.nix`, `validate-rbac.nix` | The numbered cross-resource checks. `validate-rbac.nix` checks the resource names of every role, and warns instead of failing for names that come from upstream. |
 | `pod-security.nix`, `approvals.nix` | Pod Security levels and the controls an instance's approvals cover. |
 | `quota.nix` | The least use of a namespace's quotas. |
 | `options.nix`, `package-options.nix` | The package option contract. |

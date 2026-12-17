@@ -5,6 +5,7 @@
 
 let
   inherit (import ../core/error.nix { inherit lib; }) fail;
+  markers = import ../core/markers.nix { inherit lib; };
   helmDag = import ../helm-dag.nix { inherit lib; };
 
   helpers = import ../eval/helpers.nix { inherit lib; };
@@ -200,7 +201,23 @@ in
       cleanedAnnotations = effectiveStripAnnotations rawAnnotations;
       cleanedLabels = effectiveStripLabels rawLabels;
 
-      extra = chartExtra kind resource;
+      # Mark the rules of a chart's role as the chart's, so the cluster check
+      # warns about a resource name that does not exist in them and leaves
+      # the rules unchanged (`eval/validate-rbac.nix`).
+      extra =
+        let
+          e = chartExtra kind resource;
+        in
+        if
+          builtins.elem kind [
+            "Role"
+            "ClusterRole"
+          ]
+          && e ? rules
+        then
+          e // { rules = markers.markRbacSource { chart = true; } e.rules; }
+        else
+          e;
 
       hasForeignNs = resourceNs != null && resourceNs != scope.namespaceName;
       effectiveScope = if hasForeignNs then scope.forNamespace resourceNs else scope;

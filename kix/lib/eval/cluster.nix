@@ -970,6 +970,7 @@ in
           ++ map (named "library.hookWarning") clusterHookWarnings
           ++ dnsWarnings
           ++ kubernetesVersionCheck.warnings
+          ++ validate.rbacWarnings crossResourceInputs
         );
 
       # Return a warning about the whole cluster as a record.
@@ -1074,24 +1075,24 @@ in
 
       # Run cross-resource checks on the finished manifest list and convert
       # each failure into a build assertion.
-      crossResourceAssertions =
-        map
-          (
-            f:
-            {
-              assertion = false;
-            }
-            // (if builtins.isString f then { message = f; } else f)
-          )
-          (
-            validate.crossResourceFailures {
-              manifests = rawManifestList;
-              identityHashes = map (r: if r ? outPath then k8s.extractStoreHash r.outPath else null) allResources;
-              owners = map (r: resourceOwners.${outPathKey r} or null) allResources;
-              externalNames = externalRefNames;
-              createdPods = builtins.concatMap (inst: inst._createdPodLabels or [ ]) allInstancesList;
-            }
-          );
+      crossResourceAssertions = map (
+        f:
+        {
+          assertion = false;
+        }
+        // (if builtins.isString f then { message = f; } else f)
+      ) (validate.crossResourceFailures crossResourceInputs);
+
+      crossResourceInputs = {
+        manifests = rawManifestList;
+        identityHashes = map (r: if r ? outPath then k8s.extractStoreHash r.outPath else null) allResources;
+        owners = map (r: resourceOwners.${outPathKey r} or null) allResources;
+        externalNames = externalRefNames;
+        createdPods = builtins.concatMap (inst: inst._createdPodLabels or [ ]) allInstancesList;
+        # Read where each role's rules came from while the manifests still
+        # carry string context.
+        rbacSources = map (r: validate.rbacSourcesOf r.rawManifest) allResources;
+      };
 
       outPathKey = r: if r ? outPath then pathKey r else "";
 

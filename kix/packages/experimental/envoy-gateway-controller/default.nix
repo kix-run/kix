@@ -402,7 +402,7 @@ in
       let
         netpol = scope.networkPolicyEnforcer.netpol;
         inherit (scope.rbac) mkClusterRoleSet mkRoleSet;
-        rbacRules = file: (readJSON ./rbac/${file}).rules;
+        rbacRules = file: (scope.rbac.vendored ./rbac/${file}).rules;
         # What the controller needs to create and update a Gateway's proxy
         # Deployment, Service, ServiceAccount, ConfigMap, autoscaler, and
         # PodDisruptionBudget.

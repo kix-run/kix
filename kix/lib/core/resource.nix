@@ -660,9 +660,14 @@ rec {
         else
           null;
 
-      manifestJsonSealed = builtins.appendContext (builtins.unsafeDiscardStringContext manifestJsonWithDeps) (facts.partitionCtx (
-        builtins.getContext manifestJsonWithDeps
-      )).rest;
+      # RBAC source markers only tell the cluster check where a rule came
+      # from (`eval/validate-rbac.nix`), so they stay out of the identity.
+      manifestJsonSealed =
+        builtins.appendContext (builtins.unsafeDiscardStringContext manifestJsonWithDeps)
+          (
+            lib.filterAttrs (p: _: !markers.isRbacSourcePath p)
+              (facts.partitionCtx (builtins.getContext manifestJsonWithDeps)).rest
+          );
 
       # toFile requires a context-free filename. Retain dependency context in
       # the file content, and replace colons that Nix store names cannot contain.

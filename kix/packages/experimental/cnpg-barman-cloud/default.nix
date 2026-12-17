@@ -375,7 +375,7 @@ in
             namespace = ns;
           }
         ];
-        roles.${name} = (readJSON ./rbac/clusterrole-plugin-barman-cloud.json).rules;
+        roles.${name} = (scope.rbac.vendored ./rbac/clusterrole-plugin-barman-cloud.json).rules;
       };
 
       leaderElectionRole = scope.rbac.mkRoleSet scope {
@@ -387,7 +387,7 @@ in
           }
         ];
         roles."${name}-leader-election" =
-          (readJSON ./rbac/role-barman-plugin-leader-election-role.json).rules;
+          (scope.rbac.vendored ./rbac/role-barman-plugin-leader-election-role.json).rules;
       };
 
       # Each Certificate is self-signed: the operator trusts the server
