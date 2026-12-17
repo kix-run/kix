@@ -42,7 +42,7 @@
 }:
 
 let
-  release = "9.2.1";
+  release = "9.2.2";
 
   name = scope.instanceName;
 
@@ -108,7 +108,7 @@ in
     image = kix.options.image {
       repository = "docker.io/valkey/valkey";
       tag = release;
-      digest = "sha256:169567d6288e5f08aa141847c0c3e0864a32e727682ca6f052a20567c7103ef8";
+      digest = "sha256:1789cb9924bde095461d6d1f4543deefa5929aaff7808a86f4b8f0f275a60b91";
       description = "Image of valkey-server and the Sentinel sidecar.";
     };
 

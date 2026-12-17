@@ -226,7 +226,7 @@ in
         }
       && s.global.registry == "registry.datadoghq.com"
       && s.override.nodeAgent.image.name == "agent"
-      && lib.hasPrefix "7.86.1@sha256:" s.override.nodeAgent.image.tag
+      && lib.hasPrefix "7.86.2@sha256:" s.override.nodeAgent.image.tag
       && s.override.clusterAgent.image.name == "cluster-agent"
       &&
         s.override.nodeAgent.containers.agent.env == [
@@ -252,7 +252,7 @@ in
       && ofKind "Service" (manifests c) == [ ]
       && out.traceUrl == null
       && out.dogstatsdHost == null
-      && out.version == "7.86.1"
+      && out.version == "7.86.2"
     )
     || throw "datadog-agent defaults: spec ${builtins.toJSON s}";
 

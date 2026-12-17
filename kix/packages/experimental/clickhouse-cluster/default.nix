@@ -86,7 +86,7 @@
 }:
 let
   # ClickHouse versions have four parts, and the image tag is the version.
-  release = "26.8.65.19";
+  release = "26.8.67.13";
 
   name = scope.instanceName;
   passwordKey = "password";
@@ -132,7 +132,7 @@ in
     image = kix.options.image {
       repository = "docker.io/clickhouse/clickhouse-server";
       tag = release;
-      digest = "sha256:eecff5f5565942683ac41ad0a897b8eaf1dbd9fd27c17aee2a755c6a2e1b45f5";
+      digest = "sha256:a7433e771c6901904613a4a7d5c125319afea8eba2c6aa8665f0bcd10df70b6f";
     };
 
     clusterName = lib.mkOption {
@@ -247,7 +247,7 @@ in
 
         # Trim a name segment for the operator's per-replica Service name,
         # chi-{chi}-{cluster}-{shard}-{replica} with zero-based indexes
-        # (patterns.go in operator 0.27.4). It cuts the installation name to
+        # (patterns.go in operator 0.28.0). It cuts the installation name to
         # 60 characters and the cluster name to 15, then trims "-", "_", and
         # "." from both ends of each. A serviceTemplate could rename it, so
         # extraSpec may not define one.

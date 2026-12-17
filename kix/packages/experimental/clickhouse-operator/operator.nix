@@ -8,9 +8,10 @@
 # configuration tree under /etc/clickhouse-operator, so both get the same
 # mounts.
 #
-# RBAC is transcribed from the upstream ClusterRole (chart 0.27.4,
+# RBAC is transcribed from the upstream ClusterRole (chart 0.28.0,
 # templates/generated/ClusterRole-clickhouse-operator-kube-system.yaml), with
-# the custom resource rules derived from kinds.nix. It is cluster-wide: the
+# the custom resource rules derived from kinds.nix. The backup rules and the
+# Lease Role are left out with the backup kinds (see kinds.nix). It is cluster-wide: the
 # operator watches every namespace (`watch.namespaces.include` below) unless
 # `operatorConfig` narrows it, and narrowing what it watches does not narrow
 # what it is allowed to do.
