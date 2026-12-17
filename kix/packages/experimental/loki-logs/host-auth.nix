@@ -48,7 +48,7 @@ in
       # `journalctl` the journald source runs
       # (distribution/docker/debian/Dockerfile).
       tag = "${vectorAgent.version}-debian";
-      digest = "sha256:66a72f7c2ba5e0a8a188cf8d5ea50eb7f9802b24150190fed33e577eb60bba54";
+      digest = "sha256:7082f74b3b403057f75fdde4233a61e91c665b3c94106cd1792b86c2a5042a63";
       description = "Container image for the host-auth agents. This image must include `journalctl`, which is why it defaults to Vector's `-debian` image rather than top-level `image` (`-distroless-libc`).";
     };
 
