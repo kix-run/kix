@@ -272,6 +272,14 @@ let
         "1.37"
       ];
     };
+    "experimental/tempo" = {
+      refuses = [ "1.24" ];
+      id = "K2763";
+      accepts = [
+        "1.25"
+        "1.37"
+      ];
+    };
     "experimental/loki-logs" = {
       refuses = [ "1.31" ];
       id = "K3359";
