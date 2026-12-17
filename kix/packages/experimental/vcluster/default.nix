@@ -194,6 +194,11 @@
 # untested. The package
 # has no monitor or alerts yet.
 #
+# Upgrades: 0.38.1 reads the SQLite store that 0.38.0 wrote, and going
+# back to 0.38.0 works by deploying the earlier package. Both directions
+# were run on kind with store `sqlite`, with tenant objects and a claim
+# kept across each move. The etcd store was not tested across the move.
+#
 # Moving to another release: set `release` and the digests of `image`,
 # `kubernetesImage`, `etcd.image`, and `coredns.image`, replace
 # defaults.json with upstream's config/values.yaml at the tag
