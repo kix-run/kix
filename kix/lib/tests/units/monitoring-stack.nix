@@ -115,10 +115,10 @@ in
   monitoring-stack-operator-tag-minor-refused =
     (
       !(evalFails (clusterWith {
-        instances.prometheus-operator.config.image.tag = "v0.95.9";
+        instances.prometheus-operator.config.image.tag = "v0.96.9";
       }))
       && evalFails (clusterWith {
-        instances.prometheus-operator.config.image.tag = "v0.96.0";
+        instances.prometheus-operator.config.image.tag = "v0.97.0";
       })
     )
     || throw "the image.tag minor refusal did not fire";
@@ -915,8 +915,8 @@ in
     )
     || throw "the node-exporter flag refusal did not fire";
 
-  # A cluster that declares a Kubernetes version older than
-  # prometheus-operator supports is refused, and upstream states no newest
+  # A cluster that declares a Kubernetes version older than the
+  # prometheus-operator CRDs accept is refused, and upstream states no newest
   # version, so a newer one is accepted. The meta check is
   # called directly, because a failed meta assertion fails the cluster
   # before its messages can be read.
@@ -946,8 +946,8 @@ in
             }).assertions
           )
         );
-      refused = v: builtins.any (lib.hasInfix "requires Kubernetes 1.25 or later") (refusals v);
+      refused = v: builtins.any (lib.hasInfix "requires Kubernetes 1.29 or later") (refusals v);
     in
-    (refused "1.24" && refusals "1.38.0" == [ ] && refusals "1.25" == [ ] && refusals null == [ ])
-    || throw "prometheus-operator k8s range: 1.24 ${show (refusals "1.24")}, 1.38.0 ${show (refusals "1.38.0")}, 1.37.2 ${show (refusals "1.37.2")}";
+    (refused "1.28" && refusals "1.38.0" == [ ] && refusals "1.29" == [ ] && refusals null == [ ])
+    || throw "prometheus-operator k8s range: 1.28 ${show (refusals "1.28")}, 1.29 ${show (refusals "1.29")}, 1.38.0 ${show (refusals "1.38.0")}";
 }
