@@ -676,7 +676,7 @@ in
       deploymentLike =
         spec:
         spec.rollingUpdate == noSurge
-        && builtins.all (c: c.matchLabelKeys == [ "pod-template-hash" ]) spec.topologySpreadConstraints;
+        && builtins.all (c: !(c ? matchLabelKeys)) spec.topologySpreadConstraints;
       statefulLike =
         spec:
         !(spec ? rollingUpdate) && builtins.all (c: !(c ? matchLabelKeys)) spec.topologySpreadConstraints;

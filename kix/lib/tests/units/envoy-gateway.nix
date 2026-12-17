@@ -591,7 +591,7 @@ in
       &&
         (builtins.head spread).labelSelector.matchLabels."gateway.envoyproxy.io/owning-gateway-name" == "gw"
       && (byName "envoy-gateway" (ofKind "Deployment" zoned)).spec.replicas == 2
-      && builtins.all (c: c.matchLabelKeys == [ "pod-template-hash" ]) spread
+      && builtins.all (c: !(c ? matchLabelKeys)) spread
       &&
         proxy.provider.kubernetes.envoyDeployment.strategy.rollingUpdate == {
           maxSurge = 0;

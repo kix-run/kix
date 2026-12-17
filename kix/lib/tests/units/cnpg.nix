@@ -2117,8 +2117,8 @@ in
       }
     }";
 
-  # At `node` two pooler pods spread hard over nodes, counting only pods of
-  # their own revision, and roll out without a surge pod. One pod gets
+  # At `node` two pooler pods spread hard over nodes and roll out without a
+  # surge pod, so a new pod counts the old revision's pods. One pod gets
   # neither.
   cnpg-pooler-placement =
     let
@@ -2134,7 +2134,7 @@ in
       && builtins.any (
         c: c.topologyKey == "kubernetes.io/hostname" && c.whenUnsatisfiable == "DoNotSchedule"
       ) spread
-      && builtins.all (c: c.matchLabelKeys == [ "pod-template-hash" ]) spread
+      && builtins.all (c: !(c ? matchLabelKeys)) spread
       &&
         two.deploymentStrategy.rollingUpdate == {
           maxSurge = 0;

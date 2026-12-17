@@ -277,7 +277,7 @@ in
       node.replicas == 2
       && builtins.length hostSpread == 1
       && (builtins.head hostSpread).whenUnsatisfiable == "DoNotSchedule"
-      && (builtins.head hostSpread).matchLabelKeys == [ "pod-template-hash" ]
+      && !((builtins.head hostSpread) ? matchLabelKeys)
       && node.createPodDisruptionBudget
       &&
         node.updateStrategy.rollingUpdate == {
