@@ -260,6 +260,33 @@ deployment = scope.mkDeployment {
 };
 ```
 
+### Replicas per node or zone and rollout surge
+
+`scope.mkDeployment` and `scope.mkStatefulSet` (and `scope.mkHelmWorkload`) also accept two arguments that never reach the manifest:
+
+| Argument | Builders | Value | Effect |
+| --- | --- | --- | --- |
+| `replicasPerDomain` | Deployment, StatefulSet | `{ count; reason; }`, `count` a whole number of 2 or more | At `"node"`, each node may hold `count` replicas; at `"zone"`, each zone may. Sets the hard constraint's `maxSkew` and the derived PodDisruptionBudget's `maxUnavailable` to `count`, so a drain can evict everything one node holds. At `"zone"` the host key stays best effort. No effect at `"none"` or `"pod"`. |
+| `surge` | Deployment | `{ reason; }` | At `"node"` or `"zone"`, lets the Deployment keep a `spec.strategy` that starts pods above the replica count. It does not change the strategy. |
+
+Set `replicasPerDomain` on a workload whose replicas scale with load and may outnumber the nodes, such as a queue worker. Never set it on a quorum member: a node that holds two members takes both down. `reason` says what the extra replicas carry:
+
+```nix
+worker = scope.mkDeployment {
+  name = "${scope.instanceName}-worker";
+  replicasPerDomain = {
+    count = 4;
+    reason = "Workers scale with queue depth, past the node count.";
+  };
+  spec.replicas = config.replicas;
+  # ...
+};
+```
+
+A Deployment's rollout at `"node"` or `"zone"` must not surge: a surge pod can share a node with a pod of the old revision. Without a `spec.strategy`, Kix sets `maxSurge = 0` and `maxUnavailable = 1` when it derives the spread. A Deployment that writes its own limiting constraints sets the strategy itself. A `spec.strategy` that sets `type = "Recreate"` or `rollingUpdate.maxSurge = 0` needs nothing. Any other `spec.strategy`, including a `RollingUpdate` without `maxSurge`, which Kubernetes sets to 25%, fails the build (`[K1335]`) unless the Deployment has a `surge` reason. A cluster operator can set both per workload on the instance, and the instance's entry wins: see [`replicasPerDomain` and `surge`](/docs/reference/instances-and-composition/#replicasperdomain-and-surge).
+
+Kix refuses either argument on a builder that does not take it, a malformed `replicasPerDomain` (`[K5726]`), a `replicasPerDomain` without a string `reason` (`[K4173]`), and a malformed `surge` (`[K1335]`). The checks that read the replica count run on the final manifest and are listed with the instance options.
+
 ### Automatic workload processing
 
 When you call a workload builder, Kix performs the following steps before sealing the resource:
@@ -267,7 +294,7 @@ When you call a workload builder, Kix performs the following steps before sealin
 1. **Selector propagation**: On `Deployment`, `StatefulSet`, and `DaemonSet`, `spec.selector.matchLabels` is required and is automatically merged into `spec.template.metadata.labels`. Custom labels on the pod template (such as `spec.template.metadata.labels.team = "billing"`) are kept alongside the selector labels, while setting a selector key to a different value fails the build. On `Job`, either `spec.selector.matchLabels` or `spec.template.metadata.labels` is required (when `spec.selector.matchLabels` is set, Kix merges it into `spec.template.metadata.labels` the same way). Omitting these required labels fails the build. On `CronJob`, Kix identifies pods from `spec.jobTemplate.spec.template.metadata.labels`, defaulting to `scope.selectorLabels` when unset.
 2. **`serviceAccount` shorthand**: Setting `spec.template.spec.serviceAccount = self.serviceAccount` (passing the `ServiceAccount` resource directly) sets `serviceAccountName = self.serviceAccount.out.name` (creating a deployment dependency) and clears the shorthand key. If that ServiceAccount binds a cloud identity via `kix.cloudIdentity.use`, the builder also adds any required pod labels and a `checksum/cloud-identity` annotation to the pod template (see [`cloudIdentity`](/docs/reference/composition-helpers/#cloudidentity)).
 3. **StatefulSet `headlessService` shorthand**: On `scope.mkStatefulSet`, passing `spec.headlessService = self.headlessSvc` checks that `self.headlessSvc` is a `Service` resource in the same namespace and sets `spec.serviceName = self.headlessSvc.name` (without a string-context dependency, avoiding a cycle with the headless Service's selector). Cluster validation then verifies that `spec.serviceName` matches a headless `Service` (`clusterIP = "None"`) in the same namespace.
-4. **Availability spread and PDB derivation**: For `Deployment` and `StatefulSet` workloads with `replicas > 1` on a cluster with non-empty `cluster.topology.failureDomainKeys` (`cluster.capabilities.multiNode` is not `false`) and without custom `spec.template.spec.topologySpreadConstraints`, Kix injects `topologySpreadConstraints` across the cluster's failure-domain keys (`DoNotSchedule` for the zone key at `"zone"` and for the host key at `"node"`, and `ScheduleAnyway` otherwise) and generates a companion `PodDisruptionBudget` (`maxUnavailable = 1`) unless an existing `PodDisruptionBudget` in the instance already selects the workload's pods. See [Availability levels and derived pod spread](/docs/concepts/availability-levels/).
+4. **Availability spread and PDB derivation**: On a cluster with non-empty `cluster.topology.failureDomainKeys` (`cluster.capabilities.multiNode` is not `false`), Kix derives placement for each `Deployment` and `StatefulSet` that runs more than one replica, or that leaves `spec.replicas` unset at availability `"node"` or `"zone"`. A workload that sets its own `spec.template.spec.topologySpreadConstraints` gets none of it. Kix injects the constraints that [`kix.availability.spreadConstraints`](/docs/reference/composition-helpers/#spreadconstraints) returns for the workload's level: at `"node"` each node holds at most one replica, at `"zone"` each zone holds at most one, and other keys and levels get best-effort spread. [`replicasPerDomain`](#replicas-per-node-or-zone-and-rollout-surge) raises that limit. It also generates a companion `PodDisruptionBudget` with `maxUnavailable = 1` (or `replicasPerDomain.count`), unless an existing `PodDisruptionBudget` in the instance already selects the workload's pods. At `"node"` and `"zone"`, a `Deployment` that sets no `spec.strategy` gets `{ type = "RollingUpdate"; rollingUpdate = { maxSurge = 0; maxUnavailable = 1; }; }`. See [Availability levels](/docs/concepts/availability-levels/).
 5. **Network policy and DNS wiring**: When the cluster has a `"dns"` role provider, workloads that use default cluster DNS (`ClusterFirst`) automatically depend on the DNS service and receive egress permission to UDP/TCP port 53. If `networkPolicy.enable = true`, Kix also generates a network policy from the workload's resource references and `meta.network.intents`: a `CiliumNetworkPolicy` on Cilium, or a standard `NetworkPolicy` (`networking.k8s.io/v1`) on GKE with Dataplane V2 and on EKS with `cluster.flavor.eks.networkPolicy = "vpc-cni"`. See [Network policy](/docs/concepts/network-policy/).
 
 ### Build-time pod validators

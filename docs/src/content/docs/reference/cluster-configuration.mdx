@@ -85,8 +85,10 @@ The four availability levels form an ordered scale:
 | --- | --- | --- |
 | `none` | None (single pod or downtime during updates is acceptable). | `ScheduleAnyway` |
 | `pod` | Loss of a single pod or a rolling update. | `ScheduleAnyway` |
-| `node` | Loss of a single node. | `DoNotSchedule` on `hostKey` |
-| `zone` | Loss of a single availability zone. | `DoNotSchedule` on `zoneKey`, `ScheduleAnyway` on `hostKey` |
+| `node` | Loss of a single node. | At most one replica per node: `DoNotSchedule` with `minDomains` on `hostKey` |
+| `zone` | Loss of a single availability zone. | At most one replica per zone: `DoNotSchedule` with `minDomains` on `zoneKey`; `ScheduleAnyway` on `hostKey` |
+
+At `node` and `zone`, a replica that has no node or zone without a sibling waits `Pending`, and a Deployment rolls out without surging. A workload can allow more replicas per node or zone with `replicasPerDomain` (see [`replicasPerDomain` and `surge`](/docs/reference/instances-and-composition/#replicasperdomain-and-surge) and [`kix.availability.spreadConstraints`](/docs/reference/composition-helpers/#spreadconstraints)).
 
 Kix derives `cluster.availability.substrate` from `cluster.capabilities`:
 

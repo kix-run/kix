@@ -140,13 +140,18 @@ has no such escape, which is why it is reserved for limits of the program.
 ## Leave placement to Kix
 
 Kix derives topology spread and a PodDisruptionBudget for multi-replica
-Deployments and StatefulSets. Set `topologySpreadConstraints` directly only
-when the package needs a rule the availability model cannot express. Once a
-workload supplies its own constraints, the package must also supply a PDB that
-selects it.
+Deployments and StatefulSets. At `node` and `zone`, each node (or zone) holds
+at most one replica of a workload, and a Deployment rolls out without surging.
+A workload whose replicas scale with load past the node count sets
+`replicasPerDomain = { count; reason; }` on its builder call. A Deployment that
+must start new pods before old ones stop sets `surge = { reason; }`. Set
+`topologySpreadConstraints` directly only when the package needs a rule the
+availability model cannot express. Once a workload supplies its own
+constraints, the package must also supply a PDB that selects it.
 
 :::note[Reference]
-See [`kix.availability`](/docs/reference/composition-helpers/#availability) and
-[`meta.availability`](/docs/reference/package-anatomy/#meta) for the exact helper
-and ceiling contracts.
+See [`kix.availability`](/docs/reference/composition-helpers/#availability),
+[`meta.availability`](/docs/reference/package-anatomy/#meta), and the
+[`replicasPerDomain` and `surge` builder arguments](/docs/reference/resources-and-out/#replicas-per-node-or-zone-and-rollout-surge)
+for the exact helper and ceiling contracts.
 :::

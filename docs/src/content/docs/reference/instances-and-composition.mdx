@@ -41,6 +41,8 @@ Each entry under `instances.<namespace>.<name>` places a managed package instanc
 | [`aliases`](#aliases) | `nullOr (listOf str)` | `null` | list merge | Dependency-resolution names for this instance. A list replaces `meta.defaultAliases`. |
 | [`optional`](#optional) | `bool` | `false` | boolean merge | Keeps the instance dormant unless an active instance transitively depends on it. |
 | [`availability`](#availability) | `null \| "none" \| "pod" \| "node" \| "zone"` | `null` | single definition | Overrides `cluster.availability.default` for this instance. |
+| [`replicasPerDomain`](#replicasperdomain-and-surge) | `attrsOf { count; reason; }` | `{ }` | attribute set merge | Replicas one node or zone may hold, per Deployment or StatefulSet, keyed `"<Kind>/<name>"`. |
+| [`surge`](#replicasperdomain-and-surge) | `attrsOf { reason; }` | `{ }` | attribute set merge | Deployments, keyed `"Deployment/<name>"`, whose rollout may start pods above the replica count at `"node"` or `"zone"`. |
 | [`partsOverlays`](#partsoverlays) | `listOf raw` | `[ ]` | lists concatenate in module order | Post-build functions (`scope: self: base: attrset`) that modify, add, or remove rendered parts. |
 | `labelStyle` | `"kix" \| "helm"` | `"kix"` | single definition | Selector and metadata label convention: `"kix"` (`app.kubernetes.io/*`) or `"helm"` (`app` and `release`). |
 | `selectorLabels` | `nullOr (attrsOf str)` | `null` | attribute set merge | Explicit `spec.selector.matchLabels` override for adopting workloads with immutable live selectors. |
@@ -383,6 +385,48 @@ instances.apps.preview = {
 | Maximum allowed | `cluster.availability.substrate` |
 
 An instance can request a higher or lower availability level than `cluster.availability.default`, as long as it does not exceed `cluster.availability.substrate`. If the package declares `meta.availability.max` (or a workload builder declares `availability.max`) below the requested level, Kix caps the effective level at that ceiling and emits a warning.
+
+## replicasPerDomain and surge
+
+At availability `"node"`, Kix lets each node hold at most one replica of a Deployment or StatefulSet; at `"zone"`, each zone. A replica with no node or zone below the limit waits `Pending`. A Deployment at those levels rolls out with `maxSurge = 0` and `maxUnavailable = 1`, so it runs one replica short during a rollout and starts no extra pod. See [Availability levels](/docs/concepts/availability-levels/#keeping-replicas-apart-through-drains-and-failures).
+
+`instances.<namespace>.<name>.replicasPerDomain` and `instances.<namespace>.<name>.surge` change that for one workload of the instance. Each key names the workload as Kix prints it in messages, `"<Kind>/<name>"`. An entry here wins over the [builder argument](/docs/reference/resources-and-out/#replicas-per-node-or-zone-and-rollout-surge) of the same name.
+
+```nix
+instances.shop.api = {
+  package = packages.api;
+  config.replicas = 12;
+  replicasPerDomain."Deployment/api" = {
+    count = 3;
+    reason = "Twelve replicas carry peak load on four nodes.";
+  };
+};
+
+instances.web.frontend = {
+  package = packages.frontend;
+  surge."Deployment/frontend".reason = "Each pod warms its cache for two minutes before it takes traffic.";
+};
+```
+
+| Option | Entry | Effect |
+| --- | --- | --- |
+| `replicasPerDomain."<Kind>/<name>"` | `{ count; reason; }`, `count` a whole number of 2 or more | Sets the workload's hard spread constraint to `maxSkew = count` and its derived PodDisruptionBudget to `maxUnavailable = count`. Applies to a Deployment or StatefulSet at `"node"` or `"zone"`; has no effect below `"node"`. |
+| `surge."Deployment/<name>"` | `{ reason; }` | Allows the Deployment's `spec.strategy` to start pods above the replica count at `"node"` or `"zone"`. It does not change the strategy. |
+
+Set `replicasPerDomain` only for a workload that scales with load. A quorum member that shares a node with another loses both members when that node goes down. To let every replica of an instance share one node, set [`availability`](#availability) to `"pod"` instead.
+
+Kix refuses these at build time:
+
+| Id | Refused |
+| --- | --- |
+| `K5726` | A `replicasPerDomain` that is not `{ count; reason; }`, or whose `count` is not a whole number of 2 or more. |
+| `K4173` | A `replicasPerDomain` whose `reason` is missing or not a string. |
+| `K7981` | A `replicasPerDomain` key that names no Deployment or StatefulSet of the instance, or a `surge` key that names no Deployment of the instance. |
+| `K9194` | At `"node"` or `"zone"`, a `replicasPerDomain.count` at or above the workload's `spec.replicas`, since every replica could then share one node or zone. |
+| `K1040` | At `"zone"`, a workload with more replicas than its zones can hold: more than `count` (1 by default) times the zones in `cluster.capabilities.availabilityZones`. |
+| `K1335` | At `"node"` or `"zone"`, a Deployment whose `spec.strategy` can start pods above the replica count (`maxSurge` above 0, or unset in a `RollingUpdate` strategy) without a `surge` reason, and a `surge` that is not `{ reason; }` with a string `reason`. |
+
+Kix runs `K9194`, `K1040`, and `K1335` on each workload's final manifest, after `partsOverlays`. A workload with no `spec.replicas`, such as one an autoscaler scales, skips `K9194` and `K1040`. At `"node"`, Kix does not know how many nodes the cluster has when it builds. `kix deploy` counts the nodes each workload can use and warns when replicas will wait `Pending` (see [`kix deploy`](/docs/reference/cli/deploy/)).
 
 ## partsOverlays
 

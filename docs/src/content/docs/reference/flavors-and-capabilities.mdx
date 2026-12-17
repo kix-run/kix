@@ -155,6 +155,21 @@ Each flavor configures [`cluster.roles.<role>.binding`](/docs/reference/cluster-
 | `scaleway` | `exclusive` (`cilium`) | `shadowable` | `shadowable` | `shadowable` (`scaleway-lb`) | `null` | `null` | `null` | `null` |
 | `talos` | `exclusive` (`flannel`) | `shadowable` | `absent` | `absent` | `absent` | `null` | `null` | `null` |
 
+## Node upgrades and waiting replicas
+
+Kix builds the same placement on every flavor. At availability `node`, each node holds at most one replica of a workload, and at `zone`, each zone; a replica with no node or zone free of a sibling waits `Pending` (see [Availability levels](/docs/concepts/availability-levels/#keeping-replicas-apart-through-drains-and-failures)). The derived PodDisruptionBudget lets a drain evict one replica of each workload at a time. What differs between flavors is how the node upgrader treats a drain that the budget holds back. Kix cannot change that from a manifest.
+
+| Flavor | While a replica waits |
+| --- | --- |
+| `kind` | The flavor declares one node, so Kix derives no spread and no budget. A multi-node kind cluster sets `cluster.capabilities.multiNode = true`. |
+| `k3s`, `rke2` | Server nodes run workloads unless tainted, so they count as nodes for a workload. When you upgrade with the system-upgrade-controller, keep the Plan's `concurrency` at 1, and set neither `drain.force` nor `drain.disableEviction`, which bypass the budget. |
+| `kubeadm`, `talos` | Drain one node at a time, and wait until no replica is `Pending` before the next. `kubectl drain --disable-eviction` deletes pods without asking the budget. |
+| `eks` (managed node groups) | A managed node group update starts new nodes before it drains old ones, so an evicted replica usually finds a node without a sibling. If the budget blocks a drain for 15 minutes, the update fails, unless you force it, which evicts past the budget. |
+| `gke` | A node upgrade respects PodDisruptionBudgets for up to one hour, then evicts the remaining pods. |
+| Karpenter | A NodePool with `terminationGracePeriod` set deletes pods once that time passes, even when the budget blocks the eviction. A replica waiting for a node without a sibling can make Karpenter start a new node for it. |
+
+Placement holds on every flavor: a replica never moves onto a node that already runs a sibling. The guarantee that a drain takes one replica at a time holds until the upgrader forces an eviction. On AKS and OpenShift, how a drain behaves after its timeout is not confirmed here. Test one drain on a non-production cluster first.
+
 ## Platform imports
 
 Flavors declare [`kix.mkImport`](/docs/reference/helm-and-imports/) instances to represent services and CRDs that the platform installs out of band. Because dependency resolution prefers managed instances over imports, deploying a managed package that claims the same role (such as `packages.experimental.coredns` or `packages.storage-classes`) shadows a `"shadowable"` platform import automatically.

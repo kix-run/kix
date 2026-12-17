@@ -68,13 +68,60 @@ required by a hard constraint.
 
 `kix deploy` also warns, without blocking the deploy, when a Deployment or
 StatefulSet requests more replicas than its `DoNotSchedule` spread can fit
-across usable nodes, zones, or custom topology domains. When `minDomains` caps
-each domain, the warning reports how many replicas will stay `Pending`;
-otherwise, it warns that extra replicas share a domain today and reports how
-many will stay `Pending` when a future version of Kix enforces that limit. Kix
-excludes nodes ruled out by `nodeSelector`, required node affinity, or
-untolerated `NoSchedule` and `NoExecute` taints, and still counts cordoned or
-temporarily unready nodes.
+across usable nodes, zones, or custom topology domains. For the spread Kix
+derives, which sets `minDomains`, the warning reports how many replicas will
+stay `Pending`. For a `DoNotSchedule` constraint written without `minDomains`,
+it warns that extra replicas share a domain. Kix excludes nodes ruled out by
+`nodeSelector`, required node affinity, or untolerated `NoSchedule` and
+`NoExecute` taints, and still counts cordoned or temporarily unready nodes.
+
+## Let a load-scaled workload share nodes
+
+At `node`, each node runs at most one replica of a Deployment or StatefulSet,
+and at `zone`, each zone. A workload that scales with load can need more
+replicas than that. Give it a per-node (or per-zone) count with a reason:
+
+```nix title="cluster.nix"
+instances.shop.api = {
+  package = packages.api;
+  config.replicas = 12;
+  replicasPerDomain."Deployment/api" = {
+    count = 3;
+    reason = "Twelve replicas carry peak load on four nodes.";
+  };
+};
+```
+
+The key is the workload as Kix prints it in messages, `<Kind>/<name>`. Kix
+also sets the workload's PodDisruptionBudget to `maxUnavailable = 3`, so a
+drain can evict the three replicas one node holds. Do not set it on a quorum
+store such as etcd, NATS, or Valkey with Sentinel: two members on one node
+fail together. To let every workload of an instance share nodes, set its
+`availability` to `"pod"` instead.
+
+At `zone`, the build refuses a workload whose replicas cannot all fit in the
+declared zones (`[K1040]`). Its error gives the `replicasPerDomain` count
+that would fit.
+
+## Read a Pending replica after a drain
+
+When you drain a node, each evicted replica of a workload at `node` waits
+`Pending` until a node without a sibling has room. On a cluster with as many
+usable nodes as replicas, that is usually the drained node when you uncordon
+it. The drain itself completes: the PodDisruptionBudget allows one replica to
+be unavailable. Drain the next node only after the waiting replica runs
+again. A second drain started earlier waits on the PodDisruptionBudget.
+
+<Command commands={[
+  "kubectl get pods -n shop -o wide",
+  "kubectl describe pod -n shop <pending-pod>",
+]} />
+
+The scheduler's event on the Pending pod names the unmet topology spread
+constraint. A replica that stays `Pending` after every node is back means the
+workload has more replicas than usable nodes: add a node, lower the replica
+count, or set `replicasPerDomain`. A node removed for good on a cluster with
+no spare node leaves its replica `Pending` until you add one.
 
 ## Inspect the result
 
@@ -87,7 +134,9 @@ constraints and budgets:
 ]} />
 
 Multi-replica Deployments and StatefulSets receive derived
-`topologySpreadConstraints` and a `PodDisruptionBudget`.
+`topologySpreadConstraints` and a `PodDisruptionBudget`. At `node` and `zone`,
+a Deployment without its own `spec.strategy` also gets `maxSurge = 0` and
+`maxUnavailable = 1`.
 A confirmed single-node cluster has no failure-domain keys, so Kix derives
 neither.
 
@@ -95,5 +144,6 @@ neither.
 See [`cluster.availability`](/docs/reference/cluster-configuration/#cluster-availability),
 [`cluster.topology`](/docs/reference/cluster-configuration/#cluster-topology), and the
 per-instance [`availability`](/docs/reference/instances-and-composition/#availability)
-field for the exact options.
+and [`replicasPerDomain`](/docs/reference/instances-and-composition/#replicasperdomain-and-surge)
+fields for the exact options.
 :::
