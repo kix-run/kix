@@ -812,7 +812,8 @@
       "offlineCaptures": [
         "how-to/platform-network-policy/check",
         "how-to/platform-network-policy/policies"
-      ]
+      ],
+      "unverifiedNixBlocks": 1
     },
     {
       "page": "platform-capabilities/expose-a-service-through-cloudflare-tunnel",

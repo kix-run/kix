@@ -44,6 +44,7 @@ let
               egress = true;
             };
             platformIntents = { };
+            namespaces = null;
           };
           cluster.roles = lib.optionalAttrs (cniRole != null) { cni = cniRole; };
         };
