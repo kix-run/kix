@@ -1,0 +1,3 @@
+# Roles for the scope.rbac.vendored tests in ../../rbac.nix, written by hand
+# in the form scripts/vendor-crds.py writes. Nothing fetches the URL.
+https://example.com/roles.yaml ClusterRole/upstream ClusterRole/valid

@@ -520,12 +520,12 @@ in
 
         clusterRole = scope.rbac.mkClusterRoleSet scope {
           subjects = controllerSubjects;
-          roles.${name} = (readJSON ./rbac/clusterrole-manager-role.json).rules;
+          roles.${name} = (scope.rbac.vendored ./rbac/clusterrole-manager-role.json).rules;
         };
 
         leaderElectionRole = scope.rbac.mkRoleSet scope {
           subjects = controllerSubjects;
-          roles."${name}-leader-election" = (readJSON ./rbac/role-leader-election-role.json).rules;
+          roles."${name}-leader-election" = (scope.rbac.vendored ./rbac/role-leader-election-role.json).rules;
         };
 
         crds = {

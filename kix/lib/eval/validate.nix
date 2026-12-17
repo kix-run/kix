@@ -26,6 +26,7 @@ let
   normalize = import ../core/normalize.nix { inherit lib; };
   validateCrds = import ./validate-crds.nix { inherit lib; };
   validateKeys = import ./validate-keys.nix { inherit lib; };
+  validateRbac = import ./validate-rbac.nix { inherit lib; };
   kixKeys = kixAnnotations.keys;
   labelSelector = import ../core/label-selector.nix { inherit lib; };
   inherit (import ../core/util.nix { inherit lib; })
@@ -48,6 +49,25 @@ let
   policyKindIds = (import ../core/resource.nix { inherit lib; }).networkPolicyKindIds;
 in
 rec {
+  # Return what `crossResourceFailures` takes as `rbacSources` for one
+  # resource's manifest, read before its string context is stripped.
+  rbacSourcesOf = validateRbac.sourcesOf;
+
+  # Return the warnings about unknown resource names in roles that come
+  # from upstream (`eval/validate-rbac.nix`), for the arguments
+  # `crossResourceFailures` takes.
+  rbacWarnings =
+    {
+      manifests,
+      owners,
+      rbacSources,
+      ...
+    }:
+    (validateRbac.findings {
+      inherit manifests owners;
+      sources = rbacSources;
+    }).warnings;
+
   # Return a failure of `crossResourceFailures` as one text, for tests.
   failureText =
     f:
@@ -68,6 +88,10 @@ rec {
       owners,
       externalNames ? { },
       createdPods ? [ ],
+      # What `rbacSourcesOf` returns for each manifest, aligned with
+      # `manifests`. Null treats every role's rules as written in the
+      # build.
+      rbacSources ? null,
     }:
     let
       resources = manifests;
@@ -1298,6 +1322,15 @@ rec {
           )
       ) workloads;
 
+      # --- 28. Every resource a role grants exists ---
+      # `eval/validate-rbac.nix` owns the check and its warnings.
+
+      rbacFailures =
+        (validateRbac.findings {
+          inherit manifests owners;
+          sources = if rbacSources == null then map (_: { }) manifests else rbacSources;
+        }).failures;
+
       # Return the failures of one check, each with the check's name.
       named =
         check:
@@ -1336,7 +1369,8 @@ rec {
         ++ named "singleDefaultClass" defaultFailures
         ++ named "noJobTtl" jobTtlFailures
         ++ named "validLabelSelector" selectorProblemFailures
-        ++ named "volumeHasSource" sourcelessVolumeFailures;
+        ++ named "volumeHasSource" sourcelessVolumeFailures
+        ++ named "rbacResourceExists" rbacFailures;
     in
     allFailures;
 }
