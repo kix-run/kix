@@ -241,6 +241,16 @@ let
         "1.34.0"
       ];
     };
+    "experimental/nats" = {
+      warns = [
+        "1.34"
+        "1.37"
+      ];
+      accepts = [
+        "1.35"
+        "1.36"
+      ];
+    };
     "experimental/n8n" = {
       refuses = [ "1.24" ];
       id = "K1269";

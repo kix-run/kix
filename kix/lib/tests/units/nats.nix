@@ -219,7 +219,7 @@ in
       && (builtins.head one.spec.volumeClaimTemplates).spec.resources.requests.storage == "10Gi"
       && headlessPorts oneAll == [ ports.monitor ]
       && one.spec.podManagementPolicy == "Parallel"
-      && lib.hasPrefix "docker.io/library/nats:2.15.3-alpine@sha256:" (containerOf "nats" one).image
+      && lib.hasPrefix "docker.io/library/nats:2.15.4-alpine@sha256:" (containerOf "nats" one).image
       && three.spec.replicas == 3
       &&
         threeConf.cluster == {
@@ -285,7 +285,7 @@ in
       && ingressPortsFrom "apps-" "consumer" (ms remotePoller) == [ 8222 ]
       && out.credentials != null
       && out.jetstream
-      && out.version == "2.15.3"
+      && out.version == "2.15.4"
     )
     || throw "nats out: ${
       builtins.toJSON {
