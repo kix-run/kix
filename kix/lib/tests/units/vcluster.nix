@@ -145,7 +145,7 @@ in
       && out.credentials.out.keys == [ "config" ]
       &&
         out.facts == {
-          kubernetesVersion = "1.36.6";
+          kubernetesVersion = "1.36.8";
           clusterDomain = "cluster.local";
           storageClassSync = true;
           networkPolicySync = true;
@@ -156,7 +156,7 @@ in
           };
           apiServerPort = 8443;
         }
-      && out.version == "0.38.0"
+      && out.version == "0.38.1"
       && kixlib.contracts.experimental.cluster.problems out == [ ]
     )
     || throw "vcluster: out gives ${builtins.toJSON (removeAttrs out [ "credentials" ])}";
