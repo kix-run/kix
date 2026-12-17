@@ -531,6 +531,10 @@ in
 
         rules = grant [
           (allow [ "get" "list" ] (rbacGroup "storage.k8s.io" [ "storageclasses" ]).storageclasses)
+          # The operator at most reads namespaces (NamespaceFinder) and grants
+          # no access to them in the Roles it writes, so it gets the verbs of
+          # the namespaces rule at the top of upstream's ClusterRole.
+          (allow [ "get" "list" ] core.namespaces)
           # A create request carries no object name, so it cannot be limited to
           # the stackgres.io definitions.
           (allow [ "list" "create" ] apiext.customresourcedefinitions)
@@ -579,7 +583,6 @@ in
               core.configmaps
               core.secrets
               core.serviceaccounts
-              core.namespaces
               core.events
               apps.deployments
               apps.statefulsets
