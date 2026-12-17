@@ -14,8 +14,8 @@
 # it.
 #
 # The three backup kinds (ClickHouseBackup, ClickHouseBackupSchedule,
-# ClickHouseRestore) are not in the table. The operator checks for them at
-# startup and leaves its backup controllers off while they are absent, so
+# ClickHouseRestore) are not in the table. The operator checks for them
+# every minute and leaves its backup controllers off while they are absent, so
 # it needs neither their CRDs nor their RBAC rules nor the Lease those
 # controllers elect a leader with.
 #

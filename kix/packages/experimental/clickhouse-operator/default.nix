@@ -68,7 +68,7 @@
 # operator's configuration set the same key: the installation's value now
 # wins. The installations clickhouse-cluster and clickhouse-keeper build
 # set no key the package's `operatorConfig` also sets, so their pods keep
-# running. An installation built with extraSpec, or one that uses
+# running and the StatefulSets stay. An installation built with extraSpec, or one that uses
 # ClickHouseInstallationTemplates, can restart or have its StatefulSets
 # recreated once (upstream's docs/operator_configuration.md, "Upgrading
 # from 0.27"). Until the operator has reconciled each installation it
@@ -80,8 +80,9 @@
 # 0.28.0 adds three backup kinds (ClickHouseBackup,
 # ClickHouseBackupSchedule, ClickHouseRestore), which upstream marks
 # experimental. This package does not ship them. Without their CRDs the
-# operator logs one warning at startup and does not start its backup
-# controllers (cmd/operator/app/thread_backup.go upstream).
+# operator logs a warning at startup, checks for them again every minute,
+# and does not start its backup controllers
+# (cmd/operator/app/thread_backup.go upstream).
 #
 # root = the operator Deployment.
 
