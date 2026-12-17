@@ -1,0 +1,5 @@
++++
+kind = "changed"
+packages = ["experimental/caddy", "experimental/vcluster", "experimental/kubevirt", "experimental/cilium", "experimental/envoy-gateway", "experimental/cnpg-pooler", "victoria-metrics-agent", "victoria-metrics-alert", "victoria-metrics-cluster"]
++++
+At availability `node` and `zone`, the Deployments of these packages now roll out one pod at a time without starting an extra pod (`maxSurge = 0`, `maxUnavailable = 1`), because the replica limit per node or zone leaves an extra pod nowhere to run. This covers the Caddy Deployment, the vCluster control plane with `store = "etcd"`, virt-operator, the Cilium operator, the Envoy proxies, the PgBouncer pods of `cnpg-pooler`, and the VictoriaMetrics `vmagent`, `vmalert`, and `vminsert` Deployments. Below `node`, Caddy and the vCluster control plane keep their own strategies. The Envoy proxies, the PgBouncer pods, and the VictoriaMetrics Deployments also count only pods of their own revision in their spread, so they restart once on the first deploy after you upgrade. A strategy set in `proxySpec` (`envoy-gateway`) or `extraSpec.deploymentStrategy` (`cnpg-pooler`) replaces the package's.

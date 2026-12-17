@@ -1,7 +1,8 @@
 # Tests for kix/packages/experimental/clickhouse-keeper, clickhouse-cluster, and
 # clickhouse: the contract's replicas and replicaHosts fields, the refusals of an even Keeper
 # quorum, of a cluster with no memory limit, and of a user field in the
-# operator's removed k8s_secret_ syntax, the health check's
+# operator's removed k8s_secret_ syntax, Keeper's and the servers'
+# placement at availability `node`, the health check's
 # addresses for each replica, Keeper's metrics endpoint, and the alert
 # rules of the operator, Keeper, and both server packages and what each
 # rule is gated on, and clickhouse-database's refusal of the removed
@@ -178,6 +179,56 @@ in
       && evalFails (withReplicas 4)
     )
     || throw "clickhouse-keeper: an even replica count rendered, or an odd one was refused";
+
+  # At `node` each Keeper replica gets a node of its own, through the hard
+  # hostname spread and no anti-affinity rule of its own, and the operator's
+  # budget lets one replica go at a time. One replica gets no spread.
+  clickhouse-keeper-placement =
+    let
+      keeperOf = cluster: builtins.head (ofKind "ClickHouseKeeperInstallation" (manifests cluster));
+      podSpecOf = cluster: (builtins.head (keeperOf cluster).spec.templates.podTemplates).spec;
+      three = replicated { };
+      one = replicated { keeperConfig.replicas = 1; };
+      spec3 = podSpecOf three;
+      hostSpread = builtins.filter (
+        c: c.topologyKey == "kubernetes.io/hostname"
+      ) spec3.topologySpreadConstraints;
+    in
+    (
+      builtins.length hostSpread == 1
+      && (builtins.head hostSpread).whenUnsatisfiable == "DoNotSchedule"
+      && (builtins.head hostSpread).maxSkew == 1
+      && (builtins.head hostSpread) ? minDomains
+      && !(spec3 ? affinity)
+      && (builtins.head (keeperReplicas three)).pdbMaxUnavailable == 1
+      && !((podSpecOf one) ? topologySpreadConstraints)
+    )
+    || throw "clickhouse-keeper placement: ${builtins.toJSON spec3}";
+
+  # At `node` each ClickHouse server replica gets a node of its own through
+  # the hard hostname spread, with no podDistribution rule of the
+  # operator's. One replica gets no spread.
+  clickhouse-cluster-placement =
+    let
+      templateOf =
+        cluster:
+        builtins.head (builtins.head (ofKind "ClickHouseInstallation" (manifests cluster)))
+          .spec.templates.podTemplates;
+      two = templateOf (replicated { });
+      one = templateOf (replicated {
+        clusterConfig.replicas = 1;
+      });
+      hostSpread = builtins.filter (
+        c: c.topologyKey == "kubernetes.io/hostname"
+      ) two.spec.topologySpreadConstraints;
+    in
+    (
+      builtins.length hostSpread == 1
+      && (builtins.head hostSpread).whenUnsatisfiable == "DoNotSchedule"
+      && !(two ? podDistribution)
+      && !(one.spec ? topologySpreadConstraints)
+    )
+    || throw "clickhouse-cluster placement: ${builtins.toJSON two}";
 
   # Both server packages publish the version the image tag names, and
   # refuse a tag that names none.

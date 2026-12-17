@@ -240,13 +240,6 @@ in
             replicas = config.replicas;
             revisionHistoryLimit = 10;
             selector.matchLabels = scope.selectorLabels;
-            strategy = {
-              type = "RollingUpdate";
-              rollingUpdate = {
-                maxSurge = 1;
-                maxUnavailable = 0;
-              };
-            };
             template.metadata.annotations = configAnnotations;
             template.spec = {
               serviceAccountName = self.serviceAccount.out.name;
@@ -361,6 +354,19 @@ in
                   emptyDir = { };
                 }
               ];
+            };
+          }
+          # Below `node`, a surge pod keeps a single replica serving through
+          # a rollout. At `node` and `zone` each node or zone holds one
+          # replica, so a surge pod would have nowhere to run, and Kix's
+          # default strategy replaces one pod at a time.
+          // lib.optionalAttrs (!kix.availability.atLeast "node" availability) {
+            strategy = {
+              type = "RollingUpdate";
+              rollingUpdate = {
+                maxSurge = 1;
+                maxUnavailable = 0;
+              };
             };
           };
         }

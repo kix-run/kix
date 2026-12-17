@@ -11,8 +11,11 @@
 # the macros and remote_servers that make `ON CLUSTER '{cluster}'` work,
 # and a PodDisruptionBudget. The scorecard cannot see any of those pods,
 # so the availability posture is this package's default and not a rule's
-# reminder: two replicas, spread over nodes by the operator's
-# ClickHouseAntiAffinity.
+# reminder: two replicas. Kix derives spread only for workloads it renders,
+# so the pod template carries `kix.availability.spreadConstraints` for the
+# instance's availability level: at `node` each node holds at most one
+# replica, at `zone` each zone, and a replica with no free node or zone
+# waits Pending.
 #
 # The operator's Service (`clickhouse-<name>`) is described with a
 # ServiceRef, so the addresses on `out` carry dependency context and the
@@ -83,6 +86,7 @@
   scope,
   lib,
   kix,
+  availability,
 }:
 let
   # ClickHouse versions have four parts, and the image tag is the version.
@@ -345,20 +349,23 @@ in
             podTemplates = [
               {
                 name = "server";
-                podDistribution = [
-                  {
-                    type = "ClickHouseAntiAffinity";
-                    scope = "ClickHouseInstallation";
-                  }
-                ];
-                spec.containers = [
-                  {
-                    name = "clickhouse";
-                    image = kix.image.ref config.image;
-                    imagePullPolicy = config.image.pullPolicy;
-                    inherit (config) resources;
-                  }
-                ];
+                spec = {
+                  containers = [
+                    {
+                      name = "clickhouse";
+                      image = kix.image.ref config.image;
+                      imagePullPolicy = config.image.pullPolicy;
+                      inherit (config) resources;
+                    }
+                  ];
+                }
+                // lib.optionalAttrs (config.replicas > 1) {
+                  topologySpreadConstraints = kix.availability.spreadConstraints {
+                    level = availability;
+                    selector = podSelector;
+                    topology = clusterConfig.cluster.topology;
+                  };
+                };
               }
             ];
             volumeClaimTemplates = [

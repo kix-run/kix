@@ -86,6 +86,11 @@
 # collection stay on; process discovery sends the command line of every
 # process on each host to Datadog.
 #
+# The Cluster Agent runs two replicas from availability `node` up. Its
+# override carries the spread for the availability level, the operator's
+# PodDisruptionBudget, and at `node` and `zone` a rollout that starts no
+# surge pod, as Kix derives for the Deployments it renders.
+#
 # Applications send to `out.dogstatsdHost` and `out.traceUrl`. A package
 # that reads them gets the network policy that lets its pods reach the
 # node agents. DogStatsD over UDP carries no client identity, so a client
@@ -529,6 +534,7 @@ in
       {
         self,
         config,
+        clusterConfig,
         datadogOperator,
         apiKey,
         clusterAgentToken,
@@ -616,6 +622,32 @@ in
           zone = 2;
         };
 
+        # Kix derives spread, a budget, and a rollout strategy only for
+        # workloads it renders, so the Cluster Agent's override carries what
+        # the derivation would give: the spread for the availability level, a
+        # budget of one pod, and at `node` and `zone` a rollout that starts
+        # no surge pod, which the hard spread would leave nowhere to run.
+        clusterAgentPlacement = lib.optionalAttrs (clusterAgentReplicas > 1) (
+          {
+            topologySpreadConstraints = kix.availability.spreadConstraints {
+              level = availability;
+              selector = clusterAgentSelector;
+              topology = clusterConfig.cluster.topology;
+              kind = "Deployment";
+            };
+            createPodDisruptionBudget = true;
+          }
+          // lib.optionalAttrs (kix.availability.atLeast "node" availability) {
+            updateStrategy = {
+              type = "RollingUpdate";
+              rollingUpdate = {
+                maxSurge = 0;
+                maxUnavailable = 1;
+              };
+            };
+          }
+        );
+
         receiverPorts =
           lib.optional config.dogstatsd.enabled {
             port = dogstatsdPort;
@@ -692,7 +724,8 @@ in
               hostNetwork = false;
               replicas = clusterAgentReplicas;
               containers.cluster-agent.resources = config.clusterAgent.resources;
-            };
+            }
+            // clusterAgentPlacement;
           };
         };
 

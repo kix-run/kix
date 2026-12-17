@@ -566,7 +566,8 @@ in
 
   # Replicas follow the availability level: one proxy and one controller
   # at none, and at zone two of each, the proxies spread by zone with a
-  # PodDisruptionBudget.
+  # PodDisruptionBudget, counting only pods of their own revision, and
+  # rolled out without a surge pod.
   envoy-gateway-availability =
     let
       zoned = msWith {
@@ -590,6 +591,13 @@ in
       &&
         (builtins.head spread).labelSelector.matchLabels."gateway.envoyproxy.io/owning-gateway-name" == "gw"
       && (byName "envoy-gateway" (ofKind "Deployment" zoned)).spec.replicas == 2
+      && builtins.all (c: c.matchLabelKeys == [ "pod-template-hash" ]) spread
+      &&
+        proxy.provider.kubernetes.envoyDeployment.strategy.rollingUpdate == {
+          maxSurge = 0;
+          maxUnavailable = 1;
+        }
+      && !(single.provider.kubernetes.envoyDeployment ? strategy)
     )
     || throw "envoy-gateway availability: ${builtins.toJSON proxy}";
 
@@ -784,6 +792,22 @@ in
         })).provider.kubernetes.envoyPDB;
     in
     pdb == { maxUnavailable = 1; } || throw "envoy-gateway PDB: ${builtins.toJSON pdb}";
+
+  # A rollout strategy set in proxySpec replaces the package's.
+  envoy-gateway-proxy-strategy-replaced =
+    let
+      own = {
+        type = "RollingUpdate";
+        rollingUpdate.maxSurge = 1;
+      };
+      strategy =
+        (envoyProxyOf (msWith {
+          availability = "node";
+          extra = multiZone;
+          config.proxySpec.provider.kubernetes.envoyDeployment.strategy = own;
+        })).provider.kubernetes.envoyDeployment.strategy;
+    in
+    strategy == own || throw "envoy-gateway strategy: ${builtins.toJSON strategy}";
 
   # With cluster issuers wired, every HTTPS listener that names no Secret
   # gets a Certificate from the issuer chosen for it, in the Gateway's

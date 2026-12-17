@@ -1453,18 +1453,25 @@ in
               if ha then
                 {
                   inherit name;
-                  # The chart's strategy for a stateless control plane.
-                  spec = controlPlaneSpec // {
-                    # A replica may take the whole start probe window.
-                    progressDeadlineSeconds = startupSeconds + 60;
-                    strategy = {
-                      type = "RollingUpdate";
-                      rollingUpdate = {
-                        maxSurge = 1;
-                        maxUnavailable = 1;
+                  spec =
+                    controlPlaneSpec
+                    // {
+                      # A replica may take the whole start probe window.
+                      progressDeadlineSeconds = startupSeconds + 60;
+                    }
+                    # The chart's strategy for a stateless control plane, at
+                    # `pod`. At `node` and `zone` each node or zone holds one
+                    # replica, so a surge pod would have nowhere to run, and
+                    # Kix's default strategy replaces one pod at a time.
+                    // lib.optionalAttrs (!kix.availability.atLeast "node" availability) {
+                      strategy = {
+                        type = "RollingUpdate";
+                        rollingUpdate = {
+                          maxSurge = 1;
+                          maxUnavailable = 1;
+                        };
                       };
                     };
-                  };
                 }
               else
                 {

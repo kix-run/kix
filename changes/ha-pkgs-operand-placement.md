@@ -1,0 +1,5 @@
++++
+kind = "silent"
+packages = ["experimental/clickhouse-keeper", "experimental/clickhouse-cluster", "experimental/datadog-agent"]
++++
+`clickhouse-keeper`, `clickhouse-cluster`, and the Datadog Cluster Agent of `datadog-agent` now place their replicas by the instance's availability level, through the same topology spread Kix derives for the workloads it renders. At `node` each node holds at most one replica, and at `zone` each zone, so a replica with no free node or zone waits `Pending`. Before, Keeper used a preferred hostname anti-affinity, which let two Keepers share a node and lose the quorum with it, the ClickHouse servers used the operator's required hostname anti-affinity at every level, and the Cluster Agent used the Datadog Operator's defaults. Three Keepers now need three nodes at `node`, and three zones at `zone`. The Cluster Agent also gets the Datadog Operator's PodDisruptionBudget. Keeper's ClickHouseKeeperInstallation sets `pdbMaxUnavailable = 1`, the operator's default. The operators restart each replica once, one at a time, on the first deploy after you upgrade.

@@ -581,7 +581,8 @@ in
 
   # The chart delivery's defaults: enforcement follows networkPolicy.enable,
   # audit is off, the operator's metrics port and Hubble are off, and the
-  # operator runs one replica on a single-node cluster.
+  # operator runs one replica on a single-node cluster, and two that roll
+  # out without a surge pod at `node`.
   cilium-chart-delivery-values =
     let
       off = chartValuesOf (chartCluster { });
@@ -598,6 +599,12 @@ in
       && on.hubble.enabled == false
       && on.operator.replicas == 1
       && off.operator.replicas == 2
+      &&
+        off.operator.updateStrategy.rollingUpdate == {
+          maxSurge = 0;
+          maxUnavailable = 1;
+        }
+      && !(on.operator ? updateStrategy)
       && !(on ? kubeProxyReplacement)
     )
     || throw "chart values: ${builtins.toJSON { inherit off on; }}";

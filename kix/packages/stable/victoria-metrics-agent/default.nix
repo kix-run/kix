@@ -234,6 +234,7 @@ in
             "app.kubernetes.io/instance" = name;
           };
           replicas = config.replicaCount;
+          kind = "Deployment";
         }
         // lib.optionalAttrs (config.externalLabels != { }) {
           externalLabels = config.externalLabels;

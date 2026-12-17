@@ -45,7 +45,9 @@
 # 128Mi requested per pod.
 #
 # Placement: with more than one instance, the pods spread over nodes and
-# zones as the availability level asks. The operator creates no
+# zones as the availability level asks, and at `node` and `zone` a rollout
+# replaces one pod at a time and starts no surge pod (`extraSpec` can set
+# `deploymentStrategy`). The operator creates no
 # PodDisruptionBudget for a Pooler, and neither does the package.
 #
 # Network policy: with an enforcer, the package opens the pooler pods' DNS
@@ -258,8 +260,14 @@ in
           level = availability;
           selector = poolerSelector;
           topology = clusterConfig.cluster.topology;
+          kind = "Deployment";
         }
       );
+
+      # At `node` and `zone` the hard spread leaves a surge pod no node or
+      # zone to run on, so the rollout replaces one pod at a time, as Kix
+      # does for the Deployments it renders.
+      noSurge = config.instances > 1 && kix.availability.atLeast "node" availability;
 
       baseSpec = {
         cluster.name = cluster.clusterName;
@@ -283,6 +291,15 @@ in
           }
           // lib.optionalAttrs (spread != [ ]) {
             topologySpreadConstraints = spread;
+          };
+        };
+      }
+      // lib.optionalAttrs noSurge {
+        deploymentStrategy = {
+          type = "RollingUpdate";
+          rollingUpdate = {
+            maxSurge = 0;
+            maxUnavailable = 1;
           };
         };
       };

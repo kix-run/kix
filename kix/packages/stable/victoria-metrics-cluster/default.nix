@@ -310,9 +310,9 @@ in
         };
 
         placement =
-          component: replicas:
+          component: replicas: kind:
           operandPlacement {
-            inherit availability replicas;
+            inherit availability replicas kind;
             topology = clusterConfig.cluster.topology;
             selector = componentSelector component;
           };
@@ -404,18 +404,18 @@ in
                 };
             extraArgs = componentArgs "vmstorage";
           }
-          // placement "vmstorage" config.vmstorage.replicaCount;
+          // placement "vmstorage" config.vmstorage.replicaCount "StatefulSet";
 
           vmselect = {
             inherit (config.vmselect) replicaCount resources;
             extraArgs = componentArgs "vmselect";
           }
-          // placement "vmselect" config.vmselect.replicaCount;
+          // placement "vmselect" config.vmselect.replicaCount "StatefulSet";
 
           vminsert = {
             inherit (config.vminsert) replicaCount resources;
           }
-          // placement "vminsert" config.vminsert.replicaCount
+          // placement "vminsert" config.vminsert.replicaCount "Deployment"
           // lib.optionalAttrs (config.vminsert.extraArgs != { }) {
             extraArgs = componentArgs "vminsert";
           };

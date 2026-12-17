@@ -1,7 +1,8 @@
 # Tests for kix/packages/experimental/caddy: the default image is the
 # official one, `replicas` sets the Deployment's replicas, the Caddyfile
 # comes from the required `caddyfile` dependency, and a `storage` dependency
-# backs /data. Caddy runs in namespace `edge`.
+# backs /data, and a rollout surges only below availability `node`. Caddy
+# runs in namespace `edge`.
 
 {
   lib,
@@ -24,6 +25,7 @@ let
     {
       config ? { },
       extra ? { },
+      availability ? null,
     }:
     mkCluster [
       {
@@ -36,7 +38,7 @@ let
         instances.edge = {
           caddy = {
             package = caddyPackage;
-            inherit config;
+            inherit config availability;
           };
         }
         // extra;
@@ -133,4 +135,20 @@ in
       && (volumeOf without "data") ? emptyDir
     )
     || throw "caddy storage: ${builtins.toJSON (volumeOf withStorage "data")}";
+
+  # Below `node` a surge pod keeps the one replica serving. At `node` the
+  # package sets no strategy, and Kix's default replaces one pod at a time.
+  caddy-surges-only-below-node =
+    let
+      strategyAt =
+        availability:
+        (deploymentOf (clusterWith {
+          inherit availability;
+          extra = caddyfileSecret;
+        })).spec.strategy;
+      none = strategyAt "none";
+      node = strategyAt "node";
+    in
+    (none.rollingUpdate.maxSurge == 1 && node.rollingUpdate.maxSurge == 0)
+    || throw "caddy strategy: ${builtins.toJSON { inherit none node; }}";
 }

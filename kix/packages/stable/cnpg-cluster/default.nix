@@ -420,12 +420,12 @@ in
           }
         );
 
-        # At `node`, no two instances share a node. The spread alone does not
-        # hold that when the cluster has fewer nodes than instances, because
-        # a skew of 1 still lets two instances share a node. Required
-        # anti-affinity on the instance labels leaves the extra instance
-        # Pending instead. Below `node`, instances may share a node. At
-        # `zone`, several may share a zone.
+        # At `node`, no two instances share a node. The spread already holds
+        # that, and leaves an extra instance Pending. The required
+        # anti-affinity on the instance labels says the same thing. It stays
+        # because removing it changes the instances' pod template, and
+        # CloudNativePG then restarts every instance. Below `node`, instances
+        # may share a node.
         separateNodes = config.instances > 1 && availability == "node";
 
         quantity = q: if builtins.isString q then q else toString q;

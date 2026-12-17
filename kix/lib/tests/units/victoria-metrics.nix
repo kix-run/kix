@@ -653,7 +653,9 @@ in
 
   # Under "zone", every component above one replica spreads hard across
   # zones and softly across nodes, and gets a budget of one pod. A single
-  # replica gets neither.
+  # replica gets neither. The components the operator runs as Deployments
+  # (vminsert, vmalert) roll out without a surge pod and count only pods of
+  # their own revision, and the StatefulSets get neither field.
   victoria-metrics-placement-zone =
     let
       ms = vmStack {
@@ -666,6 +668,18 @@ in
       vmc = (byName "vm-cluster" (ofKind "VMCluster" ms)).spec;
       agent = (byName "vm-agent" (ofKind "VMAgent" ms)).spec;
       am = (byName "vm-alert" (ofKind "VMAlertmanager" ms)).spec;
+      vmalert = (byName "vm-alert" (ofKind "VMAlert" ms)).spec;
+      noSurge = {
+        maxSurge = 0;
+        maxUnavailable = 1;
+      };
+      deploymentLike =
+        spec:
+        spec.rollingUpdate == noSurge
+        && builtins.all (c: c.matchLabelKeys == [ "pod-template-hash" ]) spec.topologySpreadConstraints;
+      statefulLike =
+        spec:
+        !(spec ? rollingUpdate) && builtins.all (c: !(c ? matchLabelKeys)) spec.topologySpreadConstraints;
       whenOf = key: c: map (x: x.whenUnsatisfiable) (builtins.filter (x: x.topologyKey == key) c);
       zoneHard =
         spec:
@@ -678,14 +692,21 @@ in
       && zoneHard vmc.vmselect
       && zoneHard vmc.vminsert
       && zoneHard am
+      && zoneHard vmalert
+      && deploymentLike vmc.vminsert
+      && deploymentLike vmalert
+      && statefulLike vmc.vmstorage
+      && statefulLike vmc.vmselect
+      && statefulLike am
       && !(agent ? topologySpreadConstraints)
+      && !(agent ? rollingUpdate)
       && !(agent ? podDisruptionBudget)
       && !(vmc.vmstorage ? affinity)
     )
     || throw "placement under zone: ${
       builtins.toJSON {
-        inherit (vmc) vmstorage;
-        inherit agent;
+        inherit (vmc) vmstorage vminsert;
+        inherit agent vmalert;
       }
     }";
 

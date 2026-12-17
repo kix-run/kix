@@ -2,10 +2,18 @@
 #
 # One ClickHouseKeeperInstallation CR, built through the operator package's
 # builder. The operator turns it into one StatefulSet per replica, the
-# Services between them, and a PodDisruptionBudget. Three replicas is the
-# default and the smallest quorum that survives losing one; the scorecard
-# cannot see operator-created pods, so high availability has to be the
-# default here and not something a rule reminds you of.
+# Services between them, and a PodDisruptionBudget that lets one replica go
+# at a time. Three replicas is the default and the smallest quorum that
+# survives losing one; the scorecard cannot see operator-created pods, so
+# high availability has to be the default here and not something a rule
+# reminds you of.
+#
+# Kix derives spread only for workloads it renders, so the pod template
+# carries `kix.availability.spreadConstraints` for the instance's
+# availability level. At `node` each node holds at most one replica, and a
+# replica with no free node waits Pending, because two replicas on one node
+# would take the quorum with that node. At `zone` the same holds per zone,
+# so three replicas need three zones.
 #
 # The Service the operator creates (`keeper-<name>`) is described with a
 # ServiceRef, not rendered a second time, so `out.host` carries dependency
@@ -80,6 +88,7 @@
   scope,
   lib,
   kix,
+  availability,
 }:
 let
   # ClickHouse versions have four parts, and the image tag is the version.
@@ -157,6 +166,7 @@ in
         config,
         scope,
         kix,
+        clusterConfig,
         clickhouseOperator,
         storageClasses ? null,
         prometheus ? null,
@@ -179,6 +189,9 @@ in
             {
               name = "keeper";
               layout.replicasCount = config.replicas;
+              # The operator's default, stated so the quorum's budget does
+              # not depend on it.
+              pdbMaxUnavailable = 1;
             }
           ];
           # The operator's default Keeper config has no metrics endpoint.
@@ -204,17 +217,6 @@ in
               {
                 name = "keeper";
                 spec = {
-                  # One replica per node where there are nodes to spread
-                  # over; still schedulable on a single-node cluster.
-                  affinity.podAntiAffinity.preferredDuringSchedulingIgnoredDuringExecution = [
-                    {
-                      weight = 100;
-                      podAffinityTerm = {
-                        topologyKey = "kubernetes.io/hostname";
-                        labelSelector.matchLabels = podSelector;
-                      };
-                    }
-                  ];
                   containers = [
                     {
                       name = "clickhouse-keeper";
@@ -223,6 +225,13 @@ in
                       inherit (config) resources;
                     }
                   ];
+                }
+                // lib.optionalAttrs (config.replicas > 1) {
+                  topologySpreadConstraints = kix.availability.spreadConstraints {
+                    level = availability;
+                    selector = podSelector;
+                    topology = clusterConfig.cluster.topology;
+                  };
                 };
               }
             ];

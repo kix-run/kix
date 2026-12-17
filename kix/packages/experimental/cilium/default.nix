@@ -333,6 +333,19 @@ in
         operator = {
           replicas = operatorReplicas;
           rollOutPods = true;
+        }
+        # The chart's strategy surges, and its required hostname
+        # anti-affinity, like Kix's spread at `node` and `zone`, leaves a
+        # surge pod no node to run on. The rollout then replaces one pod at
+        # a time.
+        // lib.optionalAttrs (kix.availability.atLeast "node" availability) {
+          updateStrategy = {
+            type = "RollingUpdate";
+            rollingUpdate = {
+              maxSurge = 0;
+              maxUnavailable = 1;
+            };
+          };
         };
         rollOutCiliumPods = true;
       }

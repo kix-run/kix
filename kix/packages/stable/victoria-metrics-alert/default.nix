@@ -294,9 +294,9 @@ in
         renderedConfig = if amSettings == null then null else builtins.toJSON amSettings;
         configInCr = am.configRawYaml != null;
         placement =
-          component: replicas:
+          component: replicas: kind:
           operandPlacement {
-            inherit availability replicas;
+            inherit availability replicas kind;
             topology = clusterConfig.cluster.topology;
             selector = {
               "app.kubernetes.io/name" = component;
@@ -310,7 +310,7 @@ in
           retention = config.alertmanager.retention;
           resources = config.alertmanager.resources;
         }
-        // placement "vmalertmanager" config.alertmanager.replicaCount
+        // placement "vmalertmanager" config.alertmanager.replicaCount "StatefulSet"
         // lib.optionalAttrs configInCr { configRawYaml = renderedConfig; }
         // lib.optionalAttrs (configDep != null) { configSecret = configDep.out.name; }
         # out.name carries the store-path edge to the config Secret.
@@ -348,7 +348,7 @@ in
           selectAllByDefault = config.selectAllByDefault;
           resources = config.resources;
         }
-        // placement "vmalert" config.replicaCount
+        // placement "vmalert" config.replicaCount "Deployment"
         // lib.optionalAttrs (config.extraArgs != { }) {
           extraArgs = config.extraArgs;
         };

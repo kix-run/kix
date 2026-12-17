@@ -578,7 +578,6 @@ in
             zone = 2;
           };
           selector.matchLabels = scope.selectorLabels;
-          strategy.type = "RollingUpdate";
           template = {
             # Upstream's pod labels. The webhook Service virt-operator
             # creates selects kubevirt.io, and its metrics Service selects

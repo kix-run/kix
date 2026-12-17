@@ -2117,6 +2117,34 @@ in
       }
     }";
 
+  # At `node` two pooler pods spread hard over nodes, counting only pods of
+  # their own revision, and roll out without a surge pod. One pod gets
+  # neither.
+  cnpg-pooler-placement =
+    let
+      poolerOf = cluster: (byName "pooler" (ofKind "Pooler" (ms cluster))).spec;
+      two = poolerOf (pooled { });
+      one = poolerOf (pooled {
+        poolerConfig.instances = 1;
+      });
+      spread = two.template.spec.topologySpreadConstraints;
+    in
+    (
+      two.instances == 2
+      && builtins.any (
+        c: c.topologyKey == "kubernetes.io/hostname" && c.whenUnsatisfiable == "DoNotSchedule"
+      ) spread
+      && builtins.all (c: c.matchLabelKeys == [ "pod-template-hash" ]) spread
+      &&
+        two.deploymentStrategy.rollingUpdate == {
+          maxSurge = 0;
+          maxUnavailable = 1;
+        }
+      && !(one ? deploymentStrategy)
+      && !(one.template.spec ? topologySpreadConstraints)
+    )
+    || throw "pooler placement: ${builtins.toJSON { inherit one two; }}";
+
   # The pooler's refusals: an instance name that is not a DNS-1035 label,
   # monitoring.enablePodMonitor, a locked extraSpec path, a pooler in
   # another namespace than its cluster, and a pooler on a stackgres-cluster;

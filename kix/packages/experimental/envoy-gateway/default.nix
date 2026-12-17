@@ -40,7 +40,8 @@
 # a Role here for that (`<instance>-envoy-gateway-infra`). Kix renders the
 # EnvoyProxy: the Envoy image the envoy-gateway-controller instance pins,
 # the replica count from the availability level, a topology spread and a
-# PodDisruptionBudget when there is more than one replica, and a NodePort
+# PodDisruptionBudget when there is more than one replica, a rollout that
+# starts no surge pod at `node` and `zone`, and a NodePort
 # Service when `cluster.roles.loadBalancer.binding` is "absent" (the kind
 # flavour sets that). `proxySpec` adds to it. The proxies run as uid 65532
 # with every capability dropped, which the restricted Pod Security level
@@ -238,7 +239,10 @@ in
         replica count from the cluster's availability level
         (`provider.kubernetes.envoyDeployment.replicas`), pod topology spread
         constraints and a `PodDisruptionBudget` when running multiple
-        replicas, and the proxy Service type (`NodePort` when
+        replicas, a rollout strategy with `maxSurge = 0` and
+        `maxUnavailable = 1` at availability `node` and `zone` (replaced by
+        your own `provider.kubernetes.envoyDeployment.strategy`), and the
+        proxy Service type (`NodePort` when
         `cluster.roles.loadBalancer.binding = "absent"`, or `LoadBalancer`
         otherwise).
 
@@ -660,12 +664,31 @@ in
           "gateway.envoyproxy.io/owning-gateway-namespace" = ns;
         };
 
+        # At `node` and `zone` the hard spread leaves a surge pod no node or
+        # zone to run on, so the rollout replaces one pod at a time, as Kix
+        # does for the Deployments it renders. A strategy the user sets in
+        # proxySpec replaces this one.
+        userStrategy = (proxyMerged.provider.kubernetes.envoyDeployment or { }) ? strategy;
+        noSurge = kix.availability.atLeast "node" availability && !userStrategy;
+
         proxySpread = lib.optionalAttrs (proxyReplicas > 1) {
           provider.kubernetes = {
-            envoyDeployment.pod.topologySpreadConstraints = kix.availability.spreadConstraints {
-              level = availability;
-              selector = proxySelector;
-              topology = clusterConfig.cluster.topology;
+            envoyDeployment = {
+              pod.topologySpreadConstraints = kix.availability.spreadConstraints {
+                level = availability;
+                selector = proxySelector;
+                topology = clusterConfig.cluster.topology;
+                kind = "Deployment";
+              };
+            }
+            // lib.optionalAttrs noSurge {
+              strategy = {
+                type = "RollingUpdate";
+                rollingUpdate = {
+                  maxSurge = 0;
+                  maxUnavailable = 1;
+                };
+              };
             };
           }
           # A PodDisruptionBudget the user sets in proxySpec replaces this one,
