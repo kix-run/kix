@@ -8,4 +8,3 @@ even when a KEDA ScaledObject sets `minReplicaCount = 3`. quota-use already
 reads a raw HPA's `minReplicas`. A CRD declaration that says "this kind
 scales the workload its spec names, from at least N" would cover KEDA and
 any other autoscaler.
-- Hit again 2026-12-17 while checking packages for replicas a drain can double up: these workloads also get no hostname spread at all, at any availability level.

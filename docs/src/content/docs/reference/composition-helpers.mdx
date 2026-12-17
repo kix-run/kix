@@ -376,7 +376,7 @@ Kix models cluster availability across four ordered levels: `"none"` < `"pod"` <
 | `kix.availability.rank` | `level -> int` | Maps `"none" -> 0`, `"pod" -> 1`, `"node" -> 2`, `"zone" -> 3`. |
 | `kix.availability.pick` | `level -> { none, pod, node, zone } -> value` | Selects `table.${level}`. All four keys (`none`, `pod`, `node`, and `zone`) are required; omitting any key throws an evaluation error. |
 | `kix.availability.atLeast` | `min -> level -> bool` | Returns `true` when `rank level >= rank min` (for example, `kix.availability.atLeast "node" availability`). Throws an evaluation error inside a package if `min` exceeds the package's `meta.availability.max`. |
-| `kix.availability.spreadConstraints` | `{ level, selector, topology, kind ? null, replicasPerDomain ? null } -> list` | Builds `topologySpreadConstraints` for operator-managed pods (such as a CloudNativePG `Cluster` or a VictoriaMetrics operand), matching the constraints Kix derives for built-in workloads. `topology` (`clusterConfig.cluster.topology`) is required. Returns one constraint per key in `topology.failureDomainKeys`, or `[ ]` on a single-node cluster. See [spreadConstraints](#spreadconstraints) for the constraints at each level. |
+| `kix.availability.spreadConstraints` | `{ level, selector, topology, kind ? null, replicasPerDomain ? null, surge ? null } -> list` | Builds `topologySpreadConstraints` for operator-managed pods (such as a CloudNativePG `Cluster` or a VictoriaMetrics operand), matching the constraints Kix derives for built-in workloads. `topology` (`clusterConfig.cluster.topology`) is required. Returns one constraint per key in `topology.failureDomainKeys`, or `[ ]` on a single-node cluster. See [spreadConstraints](#spreadconstraints) for the constraints at each level. |
 
 ### spreadConstraints
 
@@ -392,7 +392,8 @@ Kix models cluster availability across four ordered levels: `"none"` < `"pod"` <
 
 | Argument | Default | Effect |
 | --- | --- | --- |
-| `kind` | `null` | Passing `"Deployment"` adds `matchLabelKeys = [ "pod-template-hash" ]` to every constraint so rolling updates count each ReplicaSet revision separately. Pass `"Deployment"` when the operator manages the pods through a Deployment; leave it `null` for StatefulSets or direct Pods. |
+| `kind` | `null` | Pass `"Deployment"` when the operator manages the pods through a Deployment; leave it `null` for StatefulSets or direct Pods. At `"none"` and `"pod"`, or when `surge` is set, `"Deployment"` adds `matchLabelKeys = [ "pod-template-hash" ]` to every constraint so a rollout counts each ReplicaSet revision separately. At `"node"` and `"zone"` without `surge` it does not: new pods must count the old revision's pods, or a new pod can start on a node whose old pod is still running. Give such a Deployment a strategy with `maxSurge = 0`. |
+| `surge` | `null` | `{ reason; }` for a Deployment whose rollout starts new pods before it stops old ones. Adds `matchLabelKeys` (see `kind`). |
 | `replicasPerDomain` | `null` | `{ count; reason; }`, where `count` is an integer `>= 2` and `reason` is a string. Sets `maxSkew` on the hard-limited key to `count` (ignored at `"none"` and `"pod"`). Fails evaluation on malformed values (`[K5726]`) or a missing or non-string `reason` (`[K4173]`). When the operator also manages a `PodDisruptionBudget`, set its `maxUnavailable` to `count` so a node drain can evict all replicas on one node. |
 
 For example:

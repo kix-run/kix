@@ -317,8 +317,12 @@ let
   # in `topology`, or `[ ]` on a single-node cluster. At `node` (host key)
   # and `zone` (zone key) the constraint of that key limits the pods per
   # domain to one, or to `replicasPerDomain.count`. Every other constraint
-  # is best effort. `kind = "Deployment"` adds `matchLabelKeys`, so a
-  # rollout counts the pods of each revision apart. Packages use this for
+  # is best effort. For `kind = "Deployment"` below `node`, or with a
+  # `surge` setting, `matchLabelKeys` makes a rollout count the pods of each
+  # revision apart, so a surge pod is not held back by the old revision. A
+  # Deployment at `node` or `zone` that does not surge gets no
+  # `matchLabelKeys`: its new pods must count the old pods, or a new pod can
+  # start on a node whose old pod is still running. Packages use this for
   # operator-managed operands whose CRs accept pod topology spread
   # constraints.
   spreadConstraints =
@@ -328,9 +332,13 @@ let
       topology,
       kind ? null,
       replicasPerDomain ? null,
+      # The Deployment's `surge` setting `{ reason; }`, or null when it
+      # does not surge.
+      surge ? null,
     }:
     let
       limitedKey = limitedKeyOf level topology;
+      countsRevisionsApart = kind == "Deployment" && (limitedKey == null || surge != null);
       perDomain =
         if replicasPerDomain == null || limitedKey == null then
           1
@@ -356,7 +364,7 @@ let
         labelSelector.matchLabels = selector;
       }
       // lib.optionalAttrs limited { minDomains = aboveAnyDomainCount; }
-      // lib.optionalAttrs (kind == "Deployment") { matchLabelKeys = [ "pod-template-hash" ]; }
+      // lib.optionalAttrs countsRevisionsApart { matchLabelKeys = [ "pod-template-hash" ]; }
     ) topology.failureDomainKeys;
 
   # Return `{ replicasPerDomain; surge; }` for workload `kind` `name` of an

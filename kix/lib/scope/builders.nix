@@ -784,7 +784,7 @@ in
               packageMeta = peekedPackageMeta;
               cluster = clusterCtx;
               availability = workloadAvailability;
-              inherit (placement) replicasPerDomain;
+              inherit (placement) replicasPerDomain surge;
             }
           ) workloadInterceptors;
           interceptorRequires = builtins.concatMap (r: r.requires or [ ]) interceptorResults;

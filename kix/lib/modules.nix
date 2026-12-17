@@ -1457,7 +1457,8 @@ in
           cluster metadata, and instance metadata) and must not evaluate the
           workload under construction, which would cause infinite recursion.
           `ctx.availability` is the workload's resolved availability, and
-          `ctx.replicasPerDomain` its `{ count; reason; }` or null.
+          `ctx.replicasPerDomain` its `{ count; reason; }` or null, and
+          `ctx.surge` its `{ reason; }` or null.
           Build companion resources with `ctx.emit` (`mkResource`,
           `mkClusterResource`, and `inNamespace`), which sets the derived-by
           annotation (`kixKeys.derivedBy`) to the hook's name.

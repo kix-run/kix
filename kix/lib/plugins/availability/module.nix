@@ -66,7 +66,7 @@ in
         podSpec = lib.optionalAttrs derive {
           topologySpreadConstraints = avail.spreadConstraints {
             inherit level kind;
-            inherit (ctx) selector replicasPerDomain;
+            inherit (ctx) selector replicasPerDomain surge;
             topology = {
               inherit zoneKey hostKey failureDomainKeys;
             };

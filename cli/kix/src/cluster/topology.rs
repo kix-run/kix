@@ -310,9 +310,10 @@ impl ReplicaOverflow {
             format!(
                 "{} requests {} replicas, but its DoNotSchedule spread allows at most {} {on} \
                  each {one} ({}). The {} {domains} its pods can use {hold} at most {}, so \
-                 {pending} will stay Pending. Kix does not block the deploy. Add {many}, lower \
-                 the replica count, or relax the spread constraint (for example, raise maxSkew or \
-                 lower the availability level).",
+                 {pending} will stay Pending, and while they wait its PodDisruptionBudget blocks \
+                 draining the {many} that run its other pods. Kix does not block the deploy. Add \
+                 {many}, lower the replica count, or let each {one} hold more replicas with \
+                 replicasPerDomain on the workload.",
                 self.workload,
                 self.replicas,
                 self.max_skew,
@@ -324,10 +325,11 @@ impl ReplicaOverflow {
             let domains = if self.domains == 1 { one } else { many };
             format!(
                 "{} requests {} replicas with a DoNotSchedule spread on {}, but its pods can use \
-                 only {} {domains}. Kubernetes places more than {} {on} the same {one} today, and \
-                 {pending} will stay Pending when a future version of Kix enforces that limit. \
-                 Kix does not block the deploy. Add {many}, lower the replica count, or relax the \
-                 spread constraint (for example, lower the availability level or raise maxSkew).",
+                 only {} {domains}, so more than {} share a {one}. Its spread sets no minDomains \
+                 above the {one} count, so after a drain an evicted replica can join another on \
+                 a surviving {one} and stay there. Kix does not block the deploy. Add {many}, \
+                 lower the replica count, or let Kix derive the spread from the availability \
+                 level.",
                 self.workload, self.replicas, self.key, self.domains, self.max_skew,
             )
         }
@@ -825,9 +827,10 @@ mod tests {
             found[0].describe(),
             "Deployment/web@app requests 5 replicas, but its DoNotSchedule spread allows at most \
              1 on each node (kubernetes.io/hostname). The 3 nodes its pods can use hold at most \
-             3, so 2 will stay Pending. Kix does not block the deploy. Add nodes, lower the \
-             replica count, or relax the spread constraint (for example, raise maxSkew or lower \
-             the availability level)."
+             3, so 2 will stay Pending, and while they wait its PodDisruptionBudget blocks \
+             draining the nodes that run its other pods. Kix does not block the deploy. Add \
+             nodes, lower the replica count, or let each node hold more replicas with \
+             replicasPerDomain on the workload."
         );
     }
 
@@ -852,11 +855,11 @@ mod tests {
         assert_eq!(
             found[0].describe(),
             "StatefulSet/valkey@app requests 3 replicas with a DoNotSchedule spread on \
-             kubernetes.io/hostname, but its pods can use only 2 nodes. Kubernetes places more \
-             than 1 on the same node today, and 1 will stay Pending when a future version of Kix \
-             enforces that limit. Kix does not block the deploy. Add nodes, lower the replica \
-             count, or relax the spread constraint (for example, lower the availability level or \
-             raise maxSkew)."
+             kubernetes.io/hostname, but its pods can use only 2 nodes, so more than 1 share a \
+             node. Its spread sets no minDomains above the node count, so after a drain an \
+             evicted replica can join another on a surviving node and stay there. Kix does not \
+             block the deploy. Add nodes, lower the replica count, or let Kix derive the spread \
+             from the availability level."
         );
     }
 

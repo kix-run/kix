@@ -228,8 +228,10 @@ in
       ]
     }";
 
-  # A Deployment counts each revision apart and rolls out one pod short at
-  # `node` and `zone`. At `pod` it keeps the Kubernetes default strategy.
+  # A Deployment rolls out one pod short at `node` and `zone`, and its new
+  # pods count the old revision's, so a new pod never starts beside a
+  # running old one. At `pod` it keeps the Kubernetes default strategy and
+  # counts each revision apart.
   strict-placement-deployment-rollout =
     let
       at = mods: workloadOf "Deployment" (clusterOf mods (mkPlacedPackage { }) { });
@@ -245,8 +247,13 @@ in
       node.spec.strategy == noSurge
       && zone.spec.strategy == noSurge
       && !(pod.spec ? strategy)
-      && labelKeys node == [ [ "pod-template-hash" ] ]
-      && builtins.all (k: k == [ "pod-template-hash" ]) (labelKeys zone ++ labelKeys pod)
+      && labelKeys node == [ null ]
+      &&
+        labelKeys zone == [
+          null
+          null
+        ]
+      && builtins.all (k: k == [ "pod-template-hash" ]) (labelKeys pod)
     )
     || throw "deployment rollout: ${
       builtins.toJSON [
@@ -635,8 +642,9 @@ in
     )
     || throw "zone fit";
 
-  # The helper packages call for operator operands takes the kind and
-  # `replicasPerDomain`.
+  # The helper packages call for operator operands takes the kind,
+  # `replicasPerDomain`, and `surge`. A Deployment counts revisions apart
+  # only when it may surge.
   strict-placement-spread-constraints-helper =
     let
       topology = {
@@ -651,6 +659,12 @@ in
       deployment = kixlib.availability.spreadConstraints {
         level = "node";
         kind = "Deployment";
+        inherit selector topology;
+      };
+      surging = kixlib.availability.spreadConstraints {
+        level = "node";
+        kind = "Deployment";
+        surge.reason = "x";
         inherit selector topology;
       };
       perDomain =
@@ -674,7 +688,8 @@ in
           labelSelector.matchLabels = selector;
         }
       ]
-      && (builtins.head deployment).matchLabelKeys == [ "pod-template-hash" ]
+      && deployment == plain
+      && (builtins.head surging).matchLabelKeys == [ "pod-template-hash" ]
       && (builtins.head (perDomain "node")).maxSkew == 2
       && (builtins.head (perDomain "pod")).maxSkew == 1
     )
