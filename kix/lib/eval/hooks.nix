@@ -17,6 +17,7 @@ let
       "resources"
       "warnings"
       "podSpec"
+      "spec"
       "marks"
     ];
     instanceProcessors = [
@@ -31,6 +32,15 @@ let
   };
 
   defaultPriority = 1000;
+
+  # Workload `spec` fields an interceptor may not return in `spec`. Kix
+  # checks the selector against the pod template before the interceptors
+  # run, and pod fields go through `podSpec`.
+  specOwnedByPods = {
+    selector = null;
+    template = null;
+    jobTemplate = null;
+  };
 in
 
 rec {
@@ -77,6 +87,23 @@ rec {
             fail {
               message = "hooks.${channel}.${name} returned `marks` of type ${builtins.typeOf result.marks}; `marks` must be an attribute set. Kix stopped evaluation.";
               fix = "Return `marks` as an attribute set, or omit `marks`.";
+            }
+          else if
+            channel == "workloadInterceptors"
+            && result ? spec
+            && (
+              !(builtins.isAttrs result.spec)
+              || builtins.attrNames (builtins.intersectAttrs specOwnedByPods result.spec) != [ ]
+            )
+          then
+            fail {
+              message = "hooks.${channel}.${name} returned `spec` ${
+                if builtins.isAttrs result.spec then
+                  "with ${lib.concatStringsSep ", " (builtins.attrNames (builtins.intersectAttrs specOwnedByPods result.spec))}"
+                else
+                  "of type ${builtins.typeOf result.spec}"
+              }. Kix stopped evaluation.";
+              fix = "Return `spec` as an attribute set of workload fields other than `selector`, `template`, and `jobTemplate`. Return pod spec fields in `podSpec`.";
             }
           else if channel == "workloadInterceptors" && result ? marks then
             result // { marks.${name} = result.marks; }

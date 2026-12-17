@@ -9,6 +9,10 @@
 # The same levels serve as ceilings via `meta.availability.max` on a package
 # or `availability.max` on a workload builder call. A `none` ceiling restricts
 # a Deployment or StatefulSet to at most one replica.
+#
+# At `node` and `zone` a workload's replicas are limited per node (or per
+# zone): one each unless the workload sets `replicasPerDomain`. A replica
+# that has no free node waits Pending instead of sharing a node.
 { lib }:
 
 let
@@ -177,35 +181,204 @@ let
     else
       [ hostKey ];
 
+  # A `minDomains` above any real number of nodes or zones. The scheduler
+  # then counts the emptiest domain as holding no pods of the set, always,
+  # so `maxSkew` becomes a plain limit on the pods of the set one domain
+  # may hold. It holds whatever the node count, taints, node selectors, or
+  # replica count. 2147483647 is the largest value Kubernetes accepts.
+  aboveAnyDomainCount = 2147483647;
+
+  # Return true when topology spread constraint `c` limits the pods of its
+  # set per domain (`aboveAnyDomainCount`).
+  isDomainLimit =
+    c:
+    (c.whenUnsatisfiable or null) == "DoNotSchedule" && (c.minDomains or null) == aboveAnyDomainCount;
+
+  # Return the topology key `level` limits replicas on, or null below `node`.
+  limitedKeyOf =
+    level: topology:
+    if level == "zone" then
+      topology.zoneKey
+    else if level == "node" then
+      topology.hostKey
+    else
+      null;
+
+  # Return the key an instance entry gives an object: `<Kind>/<name>`.
+  objectKey = kind: name: "${kind}/${builtins.unsafeDiscardStringContext name}";
+
+  # Validate `value`, a `replicasPerDomain` setting `{ count; reason; }`
+  # written at `what`, and return it. `object` names the workload in the
+  # error, or is null.
+  checkReplicasPerDomain =
+    {
+      value,
+      what,
+      object ? null,
+      fail ? failFor { instance = null; },
+    }:
+    let
+      unknown = builtins.attrNames (
+        removeAttrs value [
+          "count"
+          "reason"
+        ]
+      );
+      count = value.count or null;
+      shown = if builtins.isInt count then toString count else "a ${builtins.typeOf count}";
+      refuse = e: fail (e // lib.optionalAttrs (object != null) { inherit object; });
+    in
+    if !builtins.isAttrs value || unknown != [ ] then
+      refuse {
+        id = "K5726";
+        message = "${what} must be `{ count; reason; }`, but it ${
+          if builtins.isAttrs value then
+            "has unknown attribute(s) ${lib.concatStringsSep ", " unknown}"
+          else
+            "is a ${builtins.typeOf value}"
+        }.";
+        fix = "Write `{ count = 2; reason = \"...\"; }`.";
+      }
+    else if !builtins.isInt count || count < 2 then
+      refuse {
+        id = "K5726";
+        message = "The count in ${what} is ${shown}. It must be a whole number of 2 or more.";
+        fix = "Set count to 2 or more. To keep one replica per node or zone, the default, remove ${what}.";
+      }
+    else if !builtins.isString (value.reason or null) then
+      refuse {
+        id = "K4173";
+        message = "The reason in ${what} is ${
+          if value ? reason then "a ${builtins.typeOf value.reason}" else "missing"
+        }. It must be a sentence that says why several replicas may share a node or zone.";
+        fix = "Set reason, for example `reason = \"Each replica holds one shard and the data has a copy in object storage.\";`.";
+      }
+    else
+      value;
+
+  # Validate `value`, a `surge` setting `{ reason; }` written at `what`, and
+  # return it. `object` names the workload in the error, or is null.
+  checkSurge =
+    {
+      value,
+      what,
+      object ? null,
+      fail ? failFor { instance = null; },
+    }:
+    if
+      builtins.isAttrs value && builtins.attrNames value == [ "reason" ] && builtins.isString value.reason
+    then
+      value
+    else
+      fail (
+        {
+          id = "K1335";
+          message = "${what} must be `{ reason = \"...\"; }`, but it ${
+            if !builtins.isAttrs value then
+              "is a ${builtins.typeOf value}"
+            else if removeAttrs value [ "reason" ] != { } then
+              "has unknown attribute(s) ${
+                lib.concatStringsSep ", " (builtins.attrNames (removeAttrs value [ "reason" ]))
+              }"
+            else if value ? reason then
+              "has a reason that is a ${builtins.typeOf value.reason}"
+            else
+              "has no reason"
+          }.";
+          fix = "Write `{ reason = \"...\"; }` with a sentence that says why the Deployment must start new pods before it stops old ones.";
+        }
+        // lib.optionalAttrs (object != null) { inherit object; }
+      );
+
+  # Return true when Deployment `strategy` (`{ }` when unset) lets a
+  # rollout start pods above the replica count. Kubernetes sets an unset
+  # strategy, and an unset `maxSurge`, to 25%.
+  strategyCanSurge =
+    strategy:
+    (strategy.type or "RollingUpdate") != "Recreate"
+    && !(builtins.elem (strategy.rollingUpdate.maxSurge or null) [
+      0
+      "0"
+      "0%"
+    ]);
+
+  # The strategy a Deployment gets at `node` and `zone` when its author
+  # sets none: stop one old pod, then start its replacement.
+  noSurgeStrategy = {
+    type = "RollingUpdate";
+    rollingUpdate = {
+      maxSurge = 0;
+      maxUnavailable = 1;
+    };
+  };
+
   # Build `topologySpreadConstraints` for pods at `level` selected by
   # `selector` (`matchLabels`). Returns one constraint per failure-domain key
-  # in `topology`, or `[ ]` on a single-node cluster. Packages use this for
-  # operator-managed operands whose CRs accept pod topology spread constraints.
+  # in `topology`, or `[ ]` on a single-node cluster. At `node` (host key)
+  # and `zone` (zone key) the constraint of that key limits the pods per
+  # domain to one, or to `replicasPerDomain.count`. Every other constraint
+  # is best effort. `kind = "Deployment"` adds `matchLabelKeys`, so a
+  # rollout counts the pods of each revision apart. Packages use this for
+  # operator-managed operands whose CRs accept pod topology spread
+  # constraints.
   spreadConstraints =
     {
       level,
       selector,
       topology,
+      kind ? null,
+      replicasPerDomain ? null,
     }:
     let
-      whenUnsatisfiable =
-        key:
-        if level == "zone" && key == topology.zoneKey then
-          "DoNotSchedule"
-        else if level == "node" && key == topology.hostKey then
-          "DoNotSchedule"
+      limitedKey = limitedKeyOf level topology;
+      perDomain =
+        if replicasPerDomain == null || limitedKey == null then
+          1
         else
-          "ScheduleAnyway";
+          (checkReplicasPerDomain {
+            value = replicasPerDomain;
+            what = "the replicasPerDomain argument of kix.availability.spreadConstraints";
+          }).count;
     in
     # `nodeTaintsPolicy = "Honor"` excludes tainted control-plane nodes from
-    # skew counts so a hard hostname constraint does not block worker pods.
-    map (key: {
-      topologyKey = key;
-      maxSkew = 1;
-      whenUnsatisfiable = whenUnsatisfiable key;
-      nodeTaintsPolicy = "Honor";
-      labelSelector.matchLabels = selector;
-    }) topology.failureDomainKeys;
+    # skew counts so a best-effort constraint does not pull pods toward
+    # nodes they cannot use.
+    map (
+      key:
+      let
+        limited = key == limitedKey;
+      in
+      {
+        topologyKey = key;
+        maxSkew = if limited then perDomain else 1;
+        whenUnsatisfiable = if limited then "DoNotSchedule" else "ScheduleAnyway";
+        nodeTaintsPolicy = "Honor";
+        labelSelector.matchLabels = selector;
+      }
+      // lib.optionalAttrs limited { minDomains = aboveAnyDomainCount; }
+      // lib.optionalAttrs (kind == "Deployment") { matchLabelKeys = [ "pod-template-hash" ]; }
+    ) topology.failureDomainKeys;
+
+  # Return `{ replicasPerDomain; surge; }` for workload `kind` `name` of an
+  # instance whose resolved availability is `availability`. The instance's
+  # entry for the object wins over the builder's argument. Each is null when
+  # neither sets it.
+  placementOf =
+    {
+      availability,
+      kind,
+      name,
+      replicasPerDomain,
+      surge,
+    }:
+    let
+      key = objectKey kind name;
+      entries = availability.objectEntries or { };
+    in
+    {
+      replicasPerDomain = (entries.replicasPerDomain or { }).${key} or replicasPerDomain;
+      surge = (entries.surge or { }).${key} or surge;
+    };
 
   # Resolve an instance's effective availability level from `instanceOverride`
   # or `clusterDefault`, and cap it at `ceiling` (`meta.availability.max`).
@@ -221,9 +394,16 @@ let
       ceiling ? null,
       # Why the package cannot run above `ceiling`, or null.
       ceilingReason ? null,
+      # The instance's `replicasPerDomain` and `surge` entries, keyed
+      # `<Kind>/<name>`.
+      replicasPerDomain ? { },
+      surge ? { },
       where,
     }:
     let
+      entryPath =
+        option: key: "instances.${builtins.replaceStrings [ "/" ] [ "." ] where}.${option}.\"${key}\"";
+      instanceFail = failFor { instance = where; };
       packageCeiling =
         if ceiling == null then
           null
@@ -268,6 +448,25 @@ let
           null;
       ceiling = packageCeiling;
       ceilingReason = if packageCeiling == null then null else ceilingReason;
+      # Each entry is checked when it is read.
+      objectEntries = {
+        replicasPerDomain = lib.mapAttrs (
+          key: value:
+          checkReplicasPerDomain {
+            inherit value;
+            what = entryPath "replicasPerDomain" key;
+            fail = instanceFail;
+          }
+        ) replicasPerDomain;
+        surge = lib.mapAttrs (
+          key: value:
+          checkSurge {
+            inherit value;
+            what = entryPath "surge" key;
+            fail = instanceFail;
+          }
+        ) surge;
+      };
       substrate = sub;
       warnings =
         lib.optional (overSubstrate && !sub.certain) {
@@ -298,7 +497,16 @@ in
     pick
     substrate
     failureDomainKeys
+    aboveAnyDomainCount
+    isDomainLimit
+    limitedKeyOf
+    objectKey
+    checkReplicasPerDomain
+    checkSurge
+    strategyCanSurge
+    noSurgeStrategy
     spreadConstraints
+    placementOf
     resolve
     ;
 }

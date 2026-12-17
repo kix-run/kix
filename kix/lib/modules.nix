@@ -289,6 +289,39 @@ in
                   replicas are not about availability.
                 '';
               };
+              replicasPerDomain = lib.mkOption {
+                type = lib.types.attrsOf lib.types.raw;
+                default = { };
+                example = lib.literalExpression ''
+                  { "StatefulSet/valkey" = { count = 2; reason = "Sentinel keeps a quorum with two replicas on one node."; }; }
+                '';
+                description = ''
+                  How many replicas of one Deployment or StatefulSet of this
+                  instance one node (at availability "node") or one zone (at
+                  "zone") may hold, keyed `<Kind>/<name>`. Each entry is
+                  `{ count; reason; }`, with `count` 2 or more. The default is
+                  one. An entry here wins over the `replicasPerDomain`
+                  argument of the workload's builder call. The derived
+                  PodDisruptionBudget lets a drain evict `count` replicas at
+                  once. Below "node" an entry has no effect.
+                '';
+              };
+              surge = lib.mkOption {
+                type = lib.types.attrsOf lib.types.raw;
+                default = { };
+                example = lib.literalExpression ''
+                  { "Deployment/web" = { reason = "Each pod needs a warm cache before the old pod stops."; }; }
+                '';
+                description = ''
+                  Deployments of this instance, keyed `Deployment/<name>`,
+                  that may start new pods before old ones stop during a
+                  rollout at availability "node" or "zone". Each entry is
+                  `{ reason; }`. Without one, a Deployment whose
+                  `spec.strategy` can surge fails the build at those levels.
+                  An entry here wins over the `surge` argument of the
+                  workload's builder call.
+                '';
+              };
               labelStyle = lib.mkOption {
                 type = lib.types.enum [
                   "kix"
@@ -1401,15 +1434,17 @@ in
           `mkStatefulSet`, `mkDaemonSet`, `mkJob`, `mkCronJob`, and
           `mkHelmWorkload` before Kix seals the workload manifest. Each entry
           is a function
-          `ctx -> { requires ? [ ]; resources ? [ ]; warnings ? [ ]; podSpec ? { }; marks ? { }; }`
+          `ctx -> { requires ? [ ]; resources ? [ ]; warnings ? [ ]; podSpec ? { }; spec ? { }; marks ? { }; }`
           (or `{ priority ? 1000; fn; }`).
 
           `requires` entries are added to the workload's `requires` before
           sealing, so they deploy before the workload. `podSpec` fields are
           merged into the pod spec (`spec.template.spec`, or
-          `spec.jobTemplate.spec.template.spec` on a CronJob); fields already
-          set on the workload
-          take precedence, and earlier interceptors override later ones.
+          `spec.jobTemplate.spec.template.spec` on a CronJob), and `spec`
+          fields into the workload's `spec`, such as a Deployment's
+          `strategy`. `spec` may not set `selector`, `template`, or
+          `jobTemplate`. In both, fields already set on the workload take
+          precedence, and earlier interceptors override later ones.
           `resources` are attached via `_build.injectedResources` and added to the
           instance's resources without making the workload depend on them.
           `warnings` are reported on the instance as `library.hookWarning`.
@@ -1421,6 +1456,8 @@ in
           An interceptor receives only `ctx` (the unsealed workload input,
           cluster metadata, and instance metadata) and must not evaluate the
           workload under construction, which would cause infinite recursion.
+          `ctx.availability` is the workload's resolved availability, and
+          `ctx.replicasPerDomain` its `{ count; reason; }` or null.
           Build companion resources with `ctx.emit` (`mkResource`,
           `mkClusterResource`, and `inNamespace`), which sets the derived-by
           annotation (`kixKeys.derivedBy`) to the hook's name.

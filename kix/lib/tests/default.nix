@@ -5139,7 +5139,9 @@ let
       || throw "author-written spread was merged with or a PDB was added";
 
     # Author-written constraints equal to the ones Kix would derive are
-    # still the author's placement, so no PDB is derived.
+    # still the author's placement, so no PDB is derived. They limit the
+    # replicas per zone, so the Deployment, which keeps the default strategy,
+    # needs a reason to surge.
     a05-author-placement-equal-to-derived =
       let
         derived = spreadOf (mkCluster [
@@ -5149,8 +5151,11 @@ let
         cluster = mkCluster [
           multiZone
           {
-            instances.appns.web.package = mkReplicatedPackage {
-              templateExtra.topologySpreadConstraints = derived;
+            instances.appns.web = {
+              package = mkReplicatedPackage {
+                templateExtra.topologySpreadConstraints = derived;
+              };
+              surge."Deployment/web".reason = "The test keeps the default strategy.";
             };
           }
         ];
@@ -5226,17 +5231,33 @@ let
       ]
       || throw "node-level spread on zoned cluster wrong: ${builtins.toJSON keys}";
 
-    # With maxSkew = 1 a DoNotSchedule constraint is even distribution, not
-    # one pod per domain: five replicas across three zones is 2/2/1 and
-    # legal, so there is no replica-count arithmetic to refuse.
-    a09-hard-spread-tolerates-more-replicas-than-domains =
+    # The hard constraint limits each zone to one replica, so five replicas
+    # across three zones would leave two Pending, and the build refuses
+    # them. Two replicas per zone hold all five.
+    a09-zone-level-refuses-more-replicas-than-zones-hold =
       let
+        five = {
+          instances.appns.web.package = mkReplicatedPackage { replicas = 5; };
+        };
         cs = spreadOf (mkCluster [
           multiZone
-          { instances.appns.web.package = mkReplicatedPackage { replicas = 5; }; }
+          five
+          {
+            instances.appns.web.replicasPerDomain."Deployment/web" = {
+              count = 2;
+              reason = "Two replicas of the test fit in one zone.";
+            };
+          }
         ]);
       in
-      builtins.length cs == 2 || throw "zone level with replicas > zones was refused";
+      (
+        evalFails (mkCluster [
+          multiZone
+          five
+        ])
+        && (builtins.head cs).maxSkew == 2
+      )
+      || throw "five replicas over three zones: ${builtins.toJSON cs}";
 
     # The substrate caps every level: a request above a known substrate is
     # an error, above an unknown one it builds with a warning.
@@ -5429,21 +5450,28 @@ let
       in
       namesOf pdbs == [ "web-pdb" ] || throw "author PDB not honoured: ${builtins.toJSON (namesOf pdbs)}";
 
-    # Helm-imported workloads go through the same seal and get the same spread.
+    # Helm-imported workloads go through the same seal and get the same
+    # spread, with the zone limited.
     a17-helm-workload-gets-spread =
       let
-        keys = spreadKeys (
-          spreadOf (mkCluster [
-            multiZone
-            { instances.appns.web.package = mkReplicatedPackage { helm = true; }; }
-          ])
-        );
+        cs = spreadOf (mkCluster [
+          multiZone
+          { instances.appns.web.package = mkReplicatedPackage { helm = true; }; }
+        ]);
+        keys = spreadKeys cs;
       in
-      keys == [
-        "topology.kubernetes.io/zone=DoNotSchedule"
-        "kubernetes.io/hostname=ScheduleAnyway"
-      ]
-      || throw "helm workload spread wrong: ${builtins.toJSON keys}";
+      (
+        keys == [
+          "topology.kubernetes.io/zone=DoNotSchedule"
+          "kubernetes.io/hostname=ScheduleAnyway"
+        ]
+        &&
+          map (c: c.minDomains or null) cs == [
+            2147483647
+            null
+          ]
+      )
+      || throw "helm workload spread wrong: ${builtins.toJSON cs}";
 
     # The failure-domain keys and the substrate level are readable cluster
     # facts for packages whose pods an operator renders.
@@ -5571,8 +5599,8 @@ let
         &&
           replicasUnder [
             multiZone
-            { instances.appns.web.config.replicas = 7; }
-          ] == 7
+            { instances.appns.web.config.replicas = 2; }
+          ] == 2
         &&
           levelSeenBy [
             multiZone

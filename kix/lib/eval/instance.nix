@@ -92,6 +92,8 @@ in
           inherit where;
         };
         ceilingReason = availabilityLib.ceilingReasonOfMeta (peekedPackageMeta.availability or null);
+        replicasPerDomain = instCfg.replicasPerDomain or { };
+        surge = instCfg.surge or { };
         inherit where;
       };
 
@@ -545,6 +547,8 @@ in
             instanceName
             allPartResources
             ;
+          zoneKey = clusterConfig.cluster.topology.zoneKey or null;
+          zones = clusterConfig.cluster.capabilities.availabilityZones or null;
           inherit (processorCtx) forwardReachable;
         };
         processorResources = builtins.concatMap (r: r.resources or [ ]) processorResults;

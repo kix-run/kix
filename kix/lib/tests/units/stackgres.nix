@@ -127,13 +127,17 @@ let
       };
     };
 
-  constraint = key: whenUnsatisfiable: {
-    topologyKey = key;
-    maxSkew = 1;
-    inherit whenUnsatisfiable;
-    nodeTaintsPolicy = "Honor";
-    labelSelector.matchLabels = selector;
-  };
+  # A hard constraint limits the pods per domain with `minDomains`.
+  constraint =
+    key: whenUnsatisfiable:
+    {
+      topologyKey = key;
+      maxSkew = 1;
+      inherit whenUnsatisfiable;
+      nodeTaintsPolicy = "Honor";
+      labelSelector.matchLabels = selector;
+    }
+    // lib.optionalAttrs (whenUnsatisfiable == "DoNotSchedule") { minDomains = 2147483647; };
 in
 {
   # At zone on a multi-zone cluster: the zone key is hard, the host key soft.

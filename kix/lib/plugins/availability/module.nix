@@ -1,11 +1,13 @@
 # Derive topology spread and PodDisruptionBudgets from availability levels.
 #
-# The core resolves each instance's level, its ceilings, and the cluster's
-# failure domains (`cluster.topology.failureDomainKeys`). The workload
-# interceptor injects topology spread constraints before sealing and marks
+# The core resolves each instance's level, its ceilings, the cluster's
+# failure domains (`cluster.topology.failureDomainKeys`), and each
+# workload's `replicasPerDomain`, and it checks the results. The workload
+# interceptor injects topology spread constraints before sealing, gives a
+# Deployment at `node` or `zone` a rollout that does not surge, and marks
 # the workloads it spread. The instance processor emits a
-# PodDisruptionBudget for each multi-replica workload without author-placed
-# spread, and warns when author-placed spread has no budget.
+# PodDisruptionBudget for each workload it spread, and warns when
+# author-placed spread has no budget.
 {
   config,
   lib,
@@ -19,25 +21,19 @@ let
   inherit (import ../../core/workload-kinds.nix { inherit lib; }) spreadKinds;
   inherit (config.cluster.topology) zoneKey hostKey failureDomainKeys;
 
-  isMultiReplica =
-    kind: spec:
-    builtins.elem kind spreadKinds && builtins.isInt (spec.replicas or null) && spec.replicas > 1;
-
-  # Build topology spread constraints for a workload. Deployments include
-  # `matchLabelKeys = [ "pod-template-hash" ]` so rolling updates only count
-  # the active revision, whereas StatefulSets update pods in place without
-  # that label.
-  mkConstraints =
-    kind: level: selector:
-    map (c: c // lib.optionalAttrs (kind == "Deployment") { matchLabelKeys = [ "pod-template-hash" ]; })
-      (
-        avail.spreadConstraints {
-          inherit level selector;
-          topology = {
-            inherit zoneKey hostKey failureDomainKeys;
-          };
-        }
-      );
+  # Return true when workload `kind` with `spec` at `level` needs spread
+  # and a PodDisruptionBudget: it runs more than one replica, or it leaves
+  # the count to an autoscaler at a level that limits replicas per node or
+  # zone. That limit needs no replica count.
+  needsSpread =
+    kind: level: spec:
+    let
+      replicas = spec.replicas or null;
+    in
+    builtins.elem kind spreadKinds
+    && (
+      if builtins.isInt replicas then replicas > 1 else replicas == null && avail.atLeast "node" level
+    );
 
   # Return true when a PodDisruptionBudget's non-empty selector matches the
   # workload's pod template labels.
@@ -51,22 +47,41 @@ let
 in
 {
   config = {
-    # Spread a multi-replica workload whose author placed no spread of their
-    # own, and mark it so the instance processor knows the spread is derived.
+    # Spread a workload that needs it and whose author placed no spread of
+    # their own, and mark it so the instance processor knows the spread is
+    # derived. A StatefulSet stops a pod before it starts its replacement,
+    # so only a Deployment needs a strategy that does not surge.
     hooks.workloadInterceptors.availability =
       ctx:
       let
+        kind = ctx.workloadKind;
+        level = ctx.availability.level;
         spec = ctx.workloadInput.spec or { };
+        spreads = needsSpread kind level spec;
         derive =
-          isMultiReplica ctx.workloadKind spec
-          && failureDomainKeys != [ ]
-          && !((spec.template.spec or { }) ? topologySpreadConstraints);
+          spreads && failureDomainKeys != [ ] && !((spec.template.spec or { }) ? topologySpreadConstraints);
+        limited = derive && avail.atLeast "node" level;
       in
       {
         podSpec = lib.optionalAttrs derive {
-          topologySpreadConstraints = mkConstraints ctx.workloadKind ctx.availability.level ctx.selector;
+          topologySpreadConstraints = avail.spreadConstraints {
+            inherit level kind;
+            inherit (ctx) selector replicasPerDomain;
+            topology = {
+              inherit zoneKey hostKey failureDomainKeys;
+            };
+          };
         };
-        marks.derivedSpread = derive;
+        spec = lib.optionalAttrs (limited && kind == "Deployment") {
+          strategy = avail.noSurgeStrategy;
+        };
+        marks = {
+          derivedSpread = derive;
+          inherit spreads;
+          # The replicas one node or zone may hold, which a drain may evict
+          # at once.
+          perDomain = if limited && ctx.replicasPerDomain != null then ctx.replicasPerDomain.count else 1;
+        };
       };
 
     hooks.instanceProcessors.availability =
@@ -75,15 +90,13 @@ in
         pdbs = builtins.filter (m: (m.kind or null) == "PodDisruptionBudget") (
           map (r: r.rawManifest or { }) ctx.allPartResources
         );
-        # The pod workloads that need spread: more than one replica on a
-        # cluster with more than one failure domain.
+        # The pod workloads that need spread, on a cluster with more than
+        # one failure domain.
         workloads =
           if failureDomainKeys == [ ] then
             [ ]
           else
-            builtins.filter (r: isMultiReplica (r.rawManifest.kind or null) (r.rawManifest.spec or { })) (
-              builtins.filter (r: r ? rawManifest) ctx.allPartResources
-            );
+            builtins.filter (r: (ctx.marksOf r).spreads or false) ctx.allPartResources;
         # A workload with spread constraints that the interceptor did not
         # derive has placement its author chose.
         authorPlaced =
@@ -103,7 +116,7 @@ in
             kind = "PodDisruptionBudget";
             name = m.metadata.name;
             spec = {
-              maxUnavailable = 1;
+              maxUnavailable = (ctx.marksOf r).perDomain;
               selector.matchLabels = m.spec.selector.matchLabels;
             };
           };

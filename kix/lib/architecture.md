@@ -47,10 +47,13 @@ Imports point down the rings, never up:
 
 Add a cross-cutting concern as a plugin that registers hooks, and keep it
 out of `eval/` and `scope/`. Availability is the model: the levels, ceilings,
-failure domains, and their checks are core (`core/availability.nix`,
-`eval/availability.nix`), so a cluster without the availability plugin still
-resolves levels and enforces ceilings. It loses only the derived topology
-spread and PodDisruptionBudgets.
+failure domains, `replicasPerDomain` and `surge` (with the instance's entry
+winning over the builder's), and their checks are core
+(`core/availability.nix`, `eval/availability.nix`), so a cluster without the
+availability plugin still resolves levels and enforces ceilings. It loses
+only the derived topology spread, the Deployment rollout strategy, and
+PodDisruptionBudgets. The checks of replicas per node or zone read the
+limit from the final manifest, so they hold for whoever wrote it.
 
 ## The three `kix` sets
 
@@ -75,7 +78,7 @@ flake.nix → mkFlake.nix → default.nix → buildCluster (eval/cluster.nix)
   7. instance fixpoint (`clusterInstances`): evaluateInstance (eval/instance.nix)
        mkScope (scope/) → build entries merged with mergeCollide (parts fixpoint, overlays)
        → each workload: shapeWorkload → checkAndSealWorkload → sealWorkload
-           (edges, DNS dependency, workloadInterceptors, podSpec merge, requires splice, seal)
+           (edges, DNS dependency, workloadInterceptors, spec and podSpec merge, requires splice, seal)
        → drain _build.injectedResources → instanceProcessors → instance checks
        → PackageInstance → view
   8. clusterProcessors → scorecard → Activation, package index, activation index
@@ -115,8 +118,9 @@ A sealed resource has a public surface and one private record:
   warnings outside the manifest.
 - `_build`: what the build keeps about the object outside the manifest.
   `kind` (from `core/resource.nix`); `builtBy`, `needs`, `accept`, and
-  `cloudIdentity` (from `sealWith`); `injectedResources`, `hookMarks`, and
-  `availability` (from `sealWorkload`); `acceptAbsent` (on chart objects).
+  `cloudIdentity` (from `sealWith`); `injectedResources`, `hookMarks`,
+  `availability`, `replicasPerDomain`, and `surge` (from `sealWorkload`);
+  `acceptAbsent` (on chart objects).
   A layer adds fields with `r._build // { ... }`. A reader writes
   `r._build.<field> or <default>`, because an import marker or a hook's
   object may lack a field. The test `package-private-names` keeps packages
@@ -164,12 +168,15 @@ them, `eval/hooks.nix` collects and shape-checks them). A hook is
 `ctx → result` or `{ priority ? 1000; fn; }`, run by ascending priority, then
 name.
 
-- `workloadInterceptors`: `{ requires, resources, warnings, podSpec, marks }`,
+- `workloadInterceptors`: `{ requires, resources, warnings, podSpec, spec, marks }`,
   inside `sealWorkload` before the seal. `requires` joins the workload's
   dependencies. `resources` ride `_build.injectedResources` and are drained
-  after the parts fixpoint. `podSpec` merges into the pod spec per field
-  (the author wins, then the earlier hook). `marks` stay on the sealed workload
-  under the hook's name (`_build.hookMarks`).
+  after the parts fixpoint. `podSpec` merges into the pod spec per field,
+  and `spec` into the workload's `spec` (the author wins, then the earlier
+  hook). `spec` may not set `selector`, `template`, or `jobTemplate`,
+  because the selector check runs before the hooks. `marks` stay on the
+  sealed workload under the hook's name (`_build.hookMarks`). `ctx` carries
+  the workload's resolved `availability` and its `replicasPerDomain`.
 - `instanceProcessors`: `{ resources, warnings }`, after the parts fixpoint.
   `ctx.marksOf r` returns the marks the interceptor of the same name left on
   `r`.
@@ -200,9 +207,9 @@ provider of the `cloudIdentity` role. `render` and `forPod` in
 `vocab/cloud-identity.nix` turn it into generic facts that `sealWith` and the
 workload builders apply: ServiceAccount annotations, pod labels, a restart
 stamp, and credential egress. `workloadInterceptors` changes only the pod
-spec. The builders add the pod labels before `checkSelectorSubset`, and the
-interceptors run after it, so an interceptor that set labels could break the
-selector unchecked. The egress reaches the netpol interceptor as
+spec and the workload spec. The builders add the pod labels before
+`checkSelectorSubset`, and the interceptors run after it, so an interceptor
+that set labels could break the selector unchecked. The egress reaches the netpol interceptor as
 `ctx.cloudIdentityEgress`, and one hook cannot pass data to another.
 
 **Roles.** `meta.roles` claims a role from the closed list in `eval/roles.nix`
@@ -292,7 +299,7 @@ together.
 | `package.nix` | What a package value may be, and the one way to call it. |
 | `package-warnings.nix` | Warning names a package declares. |
 | `levels.nix` | Stable and experimental sets. |
-| `availability.nix` | Availability levels, ceilings, and failure domains. |
+| `availability.nix` | Availability levels, ceilings, failure domains, the per-domain limit (`spreadConstraints`), and `replicasPerDomain` and `surge`. |
 | `default-limits.nix` | The values of `cluster.defaultLimits`. |
 | `dns-peers.nix` | The DNS peers network policy allows. |
 | `kubernetes.nix` | The Kubernetes versions this release supports. |
@@ -342,7 +349,7 @@ together.
 | `roles.nix` | The role registry, the roles index, `findRoleProvider`, the `cluster.roles` binding checks, and the annotation domain index. |
 | `hooks.nix` | Hook collection. |
 | `edges.nix` | Edge analysis on facts. |
-| `availability.nix` | The core availability checks. |
+| `availability.nix` | The core availability checks, including the per-domain limit, zone fit, and surge. |
 | `validate.nix`, `validate-crds.nix`, `validate-keys.nix`, `validate-rbac.nix` | The numbered cross-resource checks. `validate-rbac.nix` checks the resource names of every role, and warns instead of failing for names that come from upstream. |
 | `pod-security.nix`, `approvals.nix` | Pod Security levels and the controls an instance's approvals cover. |
 | `quota.nix` | The least use of a namespace's quotas. |
@@ -366,7 +373,7 @@ together.
 | `plugins/netpol/scrape.nix` | Policies for scrape paths. |
 | `plugins/netpol/interface.nix` | The enforcer contract (`out.netpol`). |
 | `plugins/netpol/standard.nix`, `widening.nix` | The standard NetworkPolicy enforcer, and where it allows more than Cilium. |
-| `plugins/availability/module.nix` | Derived topology spread and PodDisruptionBudgets. |
+| `plugins/availability/module.nix` | Derived topology spread, the Deployment rollout strategy, and PodDisruptionBudgets. |
 
 ### Outside `kix/lib`
 

@@ -23,6 +23,8 @@ let
   # `approvals-approve-only-block` fails when one is missing.
   approveOnlyDefaults = {
     availability = null;
+    replicasPerDomain = { };
+    surge = { };
     platformIntents = { };
     aliases = null;
     deps = { };
