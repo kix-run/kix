@@ -212,6 +212,16 @@ let
         "1.37"
       ];
     };
+    "experimental/vcluster" = {
+      warns = [
+        "1.33"
+        "1.37"
+      ];
+      accepts = [
+        "1.34"
+        "1.36"
+      ];
+    };
     "experimental/spegel" = {
       refuses = [ "1.33" ];
       id = "K8826";
