@@ -381,7 +381,8 @@ Where the package differs from the plan above, and why:
   Loki finds them through the scheduler ring (`use_scheduler_ring`,
   `pkg/loki/config_wrapper.go`), so frontends and queriers dial their pod
   IPs.
-- **Addresses are per-component flags**, not keys of the shared config:
+- **Addresses are flags of the components that dial them**, outside the
+  shared config:
   `-common.compactor-grpc-address` on queriers, query frontends, and rulers,
   the index gateway address on queriers and rulers, and
   `-frontend.tail-proxy-url` on query frontends. Kix derives each flow from

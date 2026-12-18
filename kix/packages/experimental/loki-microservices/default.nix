@@ -694,8 +694,9 @@ in
             }
             // lib.optionalAttrs (headlessService != null) {
               inherit headlessService;
-              # The pods find each other through memberlist, not through
-              # each other, so they start together.
+              # The pods find each other through the memberlist Service,
+              # which lists them before they are ready, so they start
+              # together.
               podManagementPolicy = "Parallel";
             }
             // lib.optionalAttrs (claim != null) {
