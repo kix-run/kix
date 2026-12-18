@@ -19,7 +19,20 @@ cluster.capabilities.availabilityZones = [ "a" "b" "c" ];
 
 Use the zone values your nodes actually carry. An empty list means the cluster
 is known to occupy one zone. Leave a capability unset only when the environment
-really is unknown; Kix warns when it cannot verify the derived level. The `zone`
+really is unknown; Kix warns when it cannot verify the derived level.
+
+For a cluster with one node, declare it:
+
+```nix title="cluster.nix"
+cluster.capabilities.multiNode = false;
+```
+
+With `multiNode` unset, Kix assumes several nodes and keeps the replicas of
+each set on separate nodes, so on one node every replica but one would wait
+`Pending`. `kix deploy` therefore refuses such a build with `[K0073]` when the
+cluster has one node that pods can run on, before it applies anything. The
+`k3s`, `kubeadm`, `talos`, `rke2`, and `openshift` flavors leave `multiNode`
+unset. The `zone`
 level needs two or more declared zones: requesting it on a cluster that
 declares none, an empty list, or one zone fails the build with `[K8462]`.
 

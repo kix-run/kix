@@ -101,7 +101,22 @@ Set `KIX_TUI_HEIGHT` to a number of rows to cap the live view of
    pod, because its volume holds it to a node where a sibling still runs, so
    the warning names the pods to move before you deploy and how to move them
    for a StatefulSet or a Deployment. A spread constraint with a missing or
-   empty `labelSelector` selects no pods, so neither check reads it. Under `--on-error stop`, a plan with a refused write
+   empty `labelSelector` selects no pods, so neither check reads it. A
+   Deployment or StatefulSet that leaves `spec.replicas` to an autoscaler in
+   the build (a HorizontalPodAutoscaler's `maxReplicas`, a KEDA
+   ScaledObject's `maxReplicaCount`, or an HTTPScaledObject's
+   `replicas.max`) is fitted at the autoscaler's maximum. A PersistentVolume
+   counts as pinned to one node when its node affinity names one value of
+   `kubernetes.io/hostname`, of `metadata.name`, or of any other label that
+   two or more nodes carry with a different value on each, such as
+   `openebs.io/nodeid`. When the cluster definition leaves
+   `cluster.capabilities.multiNode` unset and the cluster has one node that
+   pods can run on (a node with a `NoSchedule` or `NoExecute` taint other
+   than a `node.kubernetes.io/` one does not count; a cordon does), the
+   deploy stops here with `[K0073]`, before anything is applied: the build
+   assumes several nodes and would leave every replica but one `Pending`.
+   Set `cluster.capabilities.multiNode = false;` for a single-node cluster.
+   When the account may not list nodes, the deploy goes on with a note. Under `--on-error stop`, a plan with a refused write
    or a refused prune delete stops the deploy here, before anything is
    applied. With `--offline` the plan is not sent to the cluster. When
    pruning will delete or may delete stored data, the plan starts with a
