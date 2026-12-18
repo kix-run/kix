@@ -1,0 +1,3 @@
+# 2026-12-18 · `kix/packages/experimental/loki/config.nix` · Loki 3.6.23 and older refuse the package's config, so `image.tag` cannot name an older Loki.
+
+The built-in config sets `compactor.deletion_marker_object_store_prefix`, which Loki added in 3.7.0. Loki 3.4.6, 3.5.12, 3.6.0, and 3.6.23 exit at start with "field deletion_marker_object_store_prefix not found". The package takes any `image.tag` and does not say so. It shows up when a user pins an older tag, or when a test needs an older Loki to write data: `clusters/test-loki-takeover/old-loki.nix` had to carry its own config for that reason.
