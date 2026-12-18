@@ -2,4 +2,4 @@
 kind = "added"
 library = ["deps.<arg>.renamedFrom"]
 +++
-No configuration changes are needed. Custom packages can now omit `id` in `deps.<arg>.renamedFrom` when renaming a dependency. When `id` is unset, setting the old `deps` key on an instance fails with `[K3646]` and names `<arg>`, and a missing `<arg>` dependency reports the previous name without a change ID.
+A package outside Kix can now rename a dependency with `deps.<arg>.renamedFrom` and leave out `id`. Kix change IDs belong to Kix, so such a package has none to give. An instance that still sets the old `deps` key then fails with `[K3646]` and gives the new name. When no instance provides `<arg>`, the error gives the old name and no change ID. No configuration changes are needed.

@@ -133,7 +133,7 @@ See [Add typed package options](/docs/how-to/author-packages-and-clusters/add-ty
 
 `instances.<namespace>.<name>.deps` overrides automatic dependency resolution for specific build arguments of the package.
 
-Every key in `deps` must match a dependency declared by the instance's package, even on inactive `optional = true` instances. If the package renamed that dependency (`deps.<arg>.renamedFrom`), evaluation fails with the rename's change ID (or `[K3646]` if the package omits `id`) and reports the new name. Any other unknown key fails with `[K3646]`. Because a `kix.mkImport` instance takes no dependencies, setting any `deps` key on an import also fails with `[K3646]`; use `extraDeps` to order an import after another instance.
+Every key in `deps` must match a dependency declared by the instance's package, even on inactive `optional = true` instances. If the package renamed that dependency (`deps.<arg>.renamedFrom`), evaluation fails and gives the new name. The error shows the rename's change ID, or `[K3646]` when the package gives no ID. Any other unknown key fails with `[K3646]`. Because a `kix.mkImport` instance takes no dependencies, setting any `deps` key on an import also fails with `[K3646]`; use `extraDeps` to order an import after another instance.
 
 ```nix
 { packages, ref, ... }:
