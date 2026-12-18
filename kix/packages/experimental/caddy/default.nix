@@ -57,8 +57,11 @@
 #
 # Limits: without `storage`, each pod keeps its own certificates on an
 # emptyDir, so a new pod requests them again and can reach the ACME
-# issuer's rate limits. With `storage` and more than one replica, the claim
-# must be ReadWriteMany, which Kix does not check.
+# issuer's rate limits. Several replicas share `storage` only when its
+# claim is ReadWriteMany (`out.accessModes`). Any other claim mounts on one
+# node, so Caddy then runs one replica (`availability.max = "none"` on the
+# Deployment, with its reason), rolls out with `Recreate`, and gets no
+# HorizontalPodAutoscaler; setting `replicas` above 1 fails the build.
 
 {
   scope,
@@ -112,11 +115,12 @@ in
       digest = "sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b";
     };
     replicas = lib.mkOption {
-      type = lib.types.ints.positive;
-      default = replicasForLevel;
+      type = lib.types.nullOr lib.types.ints.positive;
+      default = null;
       description = ''
-        Number of Caddy `Deployment` replicas. Defaults from the cluster's
-        availability level.
+        Number of Caddy `Deployment` replicas. Null takes the count from the
+        cluster's availability level, or 1 when the `storage` claim is not
+        ReadWriteMany, because pods on several nodes cannot mount it.
       '';
     };
     resources = kix.options.resources {
@@ -191,7 +195,7 @@ in
         };
       };
       default = { };
-      description = "The HorizontalPodAutoscaler on the Deployment.";
+      description = "The HorizontalPodAutoscaler on the Deployment. Not rendered when the `storage` claim is not ReadWriteMany, since Caddy then runs one replica.";
     };
   };
 
@@ -217,6 +221,22 @@ in
         "checksum/caddyfile" = caddyfileSecret.out.contentHash;
       };
 
+      # Pods on several nodes can mount the claim only when it is
+      # ReadWriteMany. Any other claim limits Caddy to one pod.
+      # `out.accessModes` lists them separated by spaces.
+      singleWriter =
+        storage != null
+        && !(builtins.elem "ReadWriteMany" (
+          lib.splitString " " (builtins.unsafeDiscardStringContext (storage.out.accessModes or ""))
+        ));
+      replicas =
+        if config.replicas != null then
+          config.replicas
+        else if singleWriter then
+          1
+        else
+          replicasForLevel;
+
       dataVolume =
         if storage != null then
           { name = "data"; } // (kix.mount.pvc storage { mountPath = "/data"; }).source
@@ -237,7 +257,7 @@ in
         {
           inherit name;
           spec = {
-            replicas = config.replicas;
+            inherit replicas;
             revisionHistoryLimit = 10;
             selector.matchLabels = scope.selectorLabels;
             template.metadata.annotations = configAnnotations;
@@ -356,11 +376,16 @@ in
               ];
             };
           }
+          # A claim that mounts on one node holds the new pod off until the
+          # old one lets go of it, so the rollout stops the old pod first.
+          // lib.optionalAttrs singleWriter {
+            strategy.type = "Recreate";
+          }
           # Below `node`, a surge pod keeps a single replica serving through
           # a rollout. At `node` and `zone` each node or zone holds one
           # replica, so a surge pod would have nowhere to run, and Kix's
           # default strategy replaces one pod at a time.
-          // lib.optionalAttrs (!kix.availability.atLeast "node" availability) {
+          // lib.optionalAttrs (!singleWriter && !kix.availability.atLeast "node" availability) {
             strategy = {
               type = "RollingUpdate";
               rollingUpdate = {
@@ -368,6 +393,12 @@ in
                 maxUnavailable = 0;
               };
             };
+          };
+        }
+        // lib.optionalAttrs singleWriter {
+          availability = {
+            max = "none";
+            reason = "The `storage` claim is not ReadWriteMany, so only pods on one node can mount /data.";
           };
         }
         |> scope.mkDeployment;
@@ -421,32 +452,38 @@ in
         else
           null;
 
-      hpa = scope.mkResource {
-        apiVersion = "autoscaling/v2";
-        kind = "HorizontalPodAutoscaler";
-        inherit name;
-        spec = {
-          scaleTargetRef = {
-            apiVersion = "apps/v1";
-            kind = "Deployment";
-            name = self.deployment.out.name;
-          };
-          minReplicas = config.hpa.minReplicas;
-          maxReplicas = config.hpa.maxReplicas;
-          metrics = [
-            {
-              type = "Resource";
-              resource = {
-                name = "cpu";
-                target = {
-                  type = "Utilization";
-                  averageUtilization = config.hpa.targetCPUUtilization;
-                };
+      # One replica on a claim that mounts on one node leaves the
+      # autoscaler nothing to add.
+      hpa =
+        if singleWriter then
+          null
+        else
+          scope.mkResource {
+            apiVersion = "autoscaling/v2";
+            kind = "HorizontalPodAutoscaler";
+            inherit name;
+            spec = {
+              scaleTargetRef = {
+                apiVersion = "apps/v1";
+                kind = "Deployment";
+                name = self.deployment.out.name;
               };
-            }
-          ];
-        };
-      };
+              minReplicas = config.hpa.minReplicas;
+              maxReplicas = config.hpa.maxReplicas;
+              metrics = [
+                {
+                  type = "Resource";
+                  resource = {
+                    name = "cpu";
+                    target = {
+                      type = "Utilization";
+                      averageUtilization = config.hpa.targetCPUUtilization;
+                    };
+                  };
+                }
+              ];
+            };
+          };
 
       # No PodDisruptionBudget here: the availability plugin derives one for
       # every workload above a single replica, and an explicit
