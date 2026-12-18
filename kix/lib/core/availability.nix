@@ -551,6 +551,90 @@ let
     in
     builtins.concatLists (lib.mapAttrsToList keyProblems limits);
 
+  # Return the errors in the placement of pods an operator renders from a
+  # custom resource, as the build finds them in the Deployments and
+  # StatefulSets Kix renders: replicas that may share a node or zone
+  # ([K3077]), more replicas than the declared zones hold ([K1040]), and a
+  # rollout that starts surge pods ([K1335]). Kix cannot see such pods, so
+  # a package checks the values it puts in the custom resource, after the
+  # user's overrides. `what` names the pods in messages, such as "The
+  # vminsert Deployment", and `option` the package option that can change
+  # their placement. Each error is a record for `scope.fail`.
+  operandProblems =
+    {
+      level,
+      what,
+      option,
+      # The replica count, or null when an autoscaler sets it.
+      replicas,
+      # The pod spec fields that place the pods: `topologySpreadConstraints`
+      # and `affinity`.
+      podSpec,
+      podLabels,
+      namespace,
+      # `cluster.topology` and `cluster.capabilities.availabilityZones`.
+      topology,
+      zones,
+      # The rollout of a Deployment, as `spec.strategy`, or null when the
+      # operator renders a StatefulSet.
+      strategy ? null,
+      replicasPerDomain ? null,
+    }:
+    let
+      needsLimit =
+        atLeast "node" level && (if builtins.isInt replicas then replicas > 1 else replicas == null);
+      domain = if level == "zone" then "zone" else "node";
+      lower = if level == "zone" then "node" else "pod";
+      separation = separationProblems {
+        inherit
+          level
+          podSpec
+          podLabels
+          namespace
+          topology
+          replicasPerDomain
+          ;
+      };
+      zoneLimit = lib.findFirst (c: isDomainLimit c && (c.topologyKey or null) == topology.zoneKey) null (
+        listOr (podSpec.topologySpreadConstraints or null)
+      );
+      perZone = if zoneLimit != null then zoneLimit.maxSkew else (replicasPerDomain.count or 1);
+      zoneCount = if builtins.isList zones then builtins.length zones else null;
+      overZones =
+        level == "zone" && builtins.isInt replicas && zoneCount != null && replicas > zoneCount * perZone;
+      waiting = replicas - zoneCount * perZone;
+    in
+    lib.optional (needsLimit && separation != [ ]) {
+      id = "K3077";
+      inherit option;
+      message =
+        "${what} runs at availability \"${level}\", so its replicas must stay on separate ${domain}s, but its placement lets them share a ${domain}. "
+        + lib.concatStringsSep " " separation
+        + " Kix stopped evaluation.";
+      fix = "Remove the placement that ${option} sets, so the package's spread for the availability level applies, or set the instance's availability to \"${lower}\".";
+    }
+    ++ lib.optional (needsLimit && strategy != null && strategyCanSurge strategy) {
+      id = "K1335";
+      inherit option;
+      message =
+        "${what} limits replicas per ${domain}, but its rollout allows surge pods (maxSurge is unset or greater than 0). "
+        + "Extra rollout pods would either stay Pending or share a ${domain} with running pods. Kix stopped evaluation.";
+      fix = "Set maxSurge to 0 in the rollout that ${option} sets, or remove that rollout so the package's applies, or set the instance's availability to \"${lower}\".";
+    }
+    ++ lib.optional (needsLimit && overZones) {
+      id = "K1040";
+      inherit option;
+      message =
+        "${what} requests ${toString replicas} replicas, but availability \"zone\" allows at most ${toString perZone} per zone across the ${toString zoneCount} "
+        + "declared ${
+          if zoneCount == 1 then "zone" else "zones"
+        } (cluster.capabilities.availabilityZones), "
+        + "leaving ${toString waiting} ${
+          if waiting == 1 then "replica" else "replicas"
+        } permanently Pending. Kix stopped evaluation.";
+      fix = "Lower the replica count to ${toString (zoneCount * perZone)} or fewer, declare more zones, or set the instance's availability to \"node\".";
+    };
+
   # Return `{ replicasPerDomain; surge; }` for workload `kind` `name` of an
   # instance whose resolved availability is `availability`. The instance's
   # entry for the object wins over the builder's argument. Each is null when
@@ -718,6 +802,7 @@ in
     requiredLimits
     derivedLimits
     separationProblems
+    operandProblems
     objectKey
     checkReplicasPerDomain
     checkSurge
