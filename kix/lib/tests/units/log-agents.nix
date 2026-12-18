@@ -504,7 +504,10 @@ in
         };
       })
       && evalFails (lokiLogsCluster {
-        extra = imported { serviceUrl = "loki.example.net:3100"; };
+        extra = imported {
+          serviceUrl = "http://loki.example.net:3100";
+          pushUrl = "loki.example.net:3100";
+        };
       })
     )
     || throw "loki-logs tenants: ${

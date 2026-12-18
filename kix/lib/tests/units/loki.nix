@@ -521,9 +521,10 @@ in
     # Without a bucket the S3 flags and settings stay open, as before.
     && !lokiFails { config.extraArgs = [ "-s3.endpoint=elsewhere.example.net" ]; };
 
-  # Restated schema periods must keep the claim before bucketFrom and the
-  # bucket from it on, with a period starting on bucketFrom. A later s3
-  # period, such as a schema upgrade, is accepted.
+  # Restated schema periods must keep the claim before bucketFrom, when
+  # there is a filesystem period, and the bucket from it on, with a period
+  # starting on bucketFrom. A later s3 period, such as a schema upgrade, is
+  # accepted.
   loki-bucket-schema =
     let
       period = from: store: {
@@ -548,7 +549,9 @@ in
       (period "2026-01-01" "s3")
       (period "2027-01-01" "filesystem")
     ])
-    && lokiFails (configs [
+    # Without a filesystem period, the periods before bucketFrom are in
+    # the bucket (loki-bucket-takeover-schema).
+    && !lokiFails (configs [
       (period "2024-04-01" "s3")
       (period "2026-01-01" "s3")
     ])
@@ -557,12 +560,21 @@ in
       (period "2024-04-01" "filesystem")
       (period "2026-02-01" "s3")
     ])
-    # The guard finds tables by the package's prefix and 24h period.
+    # The guard finds the filesystem store's tables by the package's prefix
+    # and 24h period; the bucket's periods may use others.
     && lokiFails (configs [
+      (lib.recursiveUpdate (period "2024-04-01" "filesystem") { index.prefix = "loki_"; })
+      (period "2026-01-01" "s3")
+    ])
+    && lokiFails (configs [
+      (lib.recursiveUpdate (period "2024-04-01" "filesystem") { index.period = "168h"; })
+      (period "2026-01-01" "s3")
+    ])
+    && !lokiFails (configs [
       (period "2024-04-01" "filesystem")
       (lib.recursiveUpdate (period "2026-01-01" "s3") { index.prefix = "loki_"; })
     ])
-    && lokiFails (configs [
+    && !lokiFails (configs [
       (period "2024-04-01" "filesystem")
       (lib.recursiveUpdate (period "2026-01-01" "s3") { index.period = "168h"; })
     ])
@@ -1488,4 +1500,54 @@ in
       )
     )
     || throw "loki bucket takeover schema: ${builtins.toJSON rendered.schema_config}";
+
+  # The ruler's alerts render only with rules: evaluation failures with any
+  # rule, the missing Alertmanager when the ruler sends alerts, and the
+  # remote-write lag with recording rules.
+  loki-ruler-alerts =
+    let
+      rulesWith =
+        rs:
+        alertRulesOf "PrometheusRule" "loki" (
+          manifests (mkCluster [
+            (
+              { ref, ... }:
+              {
+                instances.logs = lokiInstances ref "logs" {
+                  config.rules = rulesFor [ "fake" ] rs;
+                  extra = alertmanagerStub amOut // remoteWriteStub rwOut;
+                };
+                instances.monitoring.prometheus.package = prometheusStub;
+              }
+            )
+          ])
+        );
+      ruler = [
+        "LokiRuleEvaluationFailing"
+        "LokiRulerNoAlertmanager"
+        "LokiRulerRemoteWriteBehind"
+      ];
+      has = rules: builtins.filter (n: rules ? ${n}) ruler;
+      plain = rulesOf { };
+      both = rulesWith [
+        alertRule
+        recordRule
+      ];
+    in
+    (
+      has plain == [ ]
+      && has both == ruler
+      && allSelect ''namespace="logs",service="loki"'' both
+      &&
+        has (rulesWith [ alertRule ]) == [
+          "LokiRuleEvaluationFailing"
+          "LokiRulerNoAlertmanager"
+        ]
+      &&
+        has (rulesWith [ recordRule ]) == [
+          "LokiRuleEvaluationFailing"
+          "LokiRulerRemoteWriteBehind"
+        ]
+    )
+    || throw "loki ruler alerts: ${builtins.toJSON (has both)}";
 }

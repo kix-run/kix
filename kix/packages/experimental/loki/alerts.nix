@@ -106,6 +106,13 @@ let
     "sum by (namespace, service, route) (rate(loki_request_duration_seconds_count{${sel}${filter}}[5m]))";
   failed = requests '',status_code=~"5.."'';
   total = requests "";
+
+  # The ruler's own failures, with `rules` set. Loki labels the ruler's
+  # metrics with the tenant: `user` on the rule and notifier metrics,
+  # `tenant` on the remote-write ones.
+  rulesOn = config.rules != { };
+  sendsAlerts = rulesOn && merged ? ruler.alertmanager_url;
+  writesRemote = rulesOn && (merged.ruler.remote_write.enabled or false) == true;
 in
 kix.monitor {
   service = "service";
@@ -203,6 +210,36 @@ kix.monitor {
       severity = "warning";
       summary = "Loki has not applied retention recently.";
       description = "${instance} has completed no retention run in ${retentionAge}, so it deletes no expired logs and ${store} keeps growing. Check its log for \"failed to apply retention\".";
+    };
+  }
+  // lib.optionalAttrs rulesOn {
+    LokiRuleEvaluationFailing = {
+      expr = "sum by (namespace, service, user, rule_group) (increase(loki_prometheus_rule_evaluation_failures_total{${sel}}[15m])) > 0";
+      "for" = "15m";
+      severity = "warning";
+      summary = "Loki's ruler fails to evaluate rules.";
+      description = "${instance}'s ruler has failed to evaluate rules in group {{ $labels.rule_group }} of tenant {{ $labels.user }} for 15 minutes, so their alerts do not fire and their series are not recorded. Check its log for the rule's error, which is often a query that fails or runs over a limit.";
+    };
+  }
+  # The alertmanager package's Service is found by DNS SRV record; a lookup
+  # that fails leaves the ruler with no Alertmanager, and every alert is
+  # dropped.
+  // lib.optionalAttrs sendsAlerts {
+    LokiRulerNoAlertmanager = {
+      expr = "max by (namespace, service, user) (loki_prometheus_notifications_alertmanagers_discovered{${sel}}) == 0";
+      "for" = "15m";
+      severity = "warning";
+      summary = "Loki's ruler has no Alertmanager to send alerts to.";
+      description = "${instance}'s ruler has found no Alertmanager for tenant {{ $labels.user }} for 15 minutes, so the alerts its rules raise are dropped. Check its log for \"Error refreshing DNS targets\", and that the Alertmanager's pods are running.";
+    };
+  }
+  // lib.optionalAttrs writesRemote {
+    LokiRulerRemoteWriteBehind = {
+      expr = "max by (namespace, service, tenant, remote_name) (loki_ruler_wal_prometheus_remote_storage_highest_timestamp_in_seconds{${sel}} - ignoring (remote_name, url) group_right loki_ruler_wal_prometheus_remote_storage_queue_highest_sent_timestamp_seconds{${sel}}) > 600";
+      "for" = "15m";
+      severity = "warning";
+      summary = "Loki's ruler falls behind writing recorded series.";
+      description = "${instance}'s ruler has not sent tenant {{ $labels.tenant }}'s recorded series to {{ $labels.remote_name }} for {{ $value | humanizeDuration }}, so dashboards and alerts that read them see gaps. Check its log for \"Failed to send batch\", and that the remote-write endpoint is reachable.";
     };
   }
   // lib.optionalAttrs (memoryBytes != null && memoryBytes > 0) {

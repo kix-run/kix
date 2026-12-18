@@ -258,6 +258,12 @@
 #   LokiPanics                    warning   a request panicked
 #   LokiMemoryNearLimit           warning   resident memory above 90% of
 #                                           `resources.limits.memory`, when set
+#   LokiRuleEvaluationFailing     warning   the ruler fails to evaluate a
+#                                           group's rules, with `rules`
+#   LokiRulerNoAlertmanager       warning   the ruler finds no Alertmanager,
+#                                           when it sends alerts
+#   LokiRulerRemoteWriteBehind    warning   recorded series not sent for
+#                                           10 minutes, with recording rules
 # The disk rules read Loki's own gauge of the volume, which also works on
 # hostPath-backed claims where the kubelet reports no volume stats. Loki
 # updates that gauge only while `ingester.wal.disk_full_threshold` is above
@@ -289,6 +295,10 @@
 #     its local store.
 #   - A tenant ID in `rules` names a ConfigMap and a volume, so it is
 #     lowercase letters, digits, and `-`, at most 57 characters.
+#   - The build does not parse the LogQL in a rule. A file Loki cannot
+#     parse stops the ruler from loading any change to any tenant's rules
+#     until it is fixed: the ruler keeps running the rules it had, and its
+#     log says "unable to list rules". Seen with Loki 3.7.11 in docker.
 #
 # Upgrades: upstream asks users to upgrade one release at a time where
 # possible and allows skipping releases after a test in a development
