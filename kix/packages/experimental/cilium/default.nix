@@ -56,11 +56,13 @@
 # Escape hatch: `values`, Helm values merged over the delivery's defaults.
 # The none delivery writes no Cilium configuration and refuses them.
 #
-# Operator placement: in the chart delivery Kix renders the operator
-# Deployment and derives its spread and budget. In the helmChartConfig
-# delivery the environment renders it, so the values carry the spread for
-# the availability level and a budget of one pod, and the operator's final
-# values are checked as Kix checks the Deployments it renders.
+# Placement: in the chart delivery Kix renders the operator Deployment and
+# derives its spread and budget. In the helmChartConfig delivery the
+# environment renders the chart, so for the operator, Hubble Relay, and the
+# clustermesh-apiserver, each when it runs more than one replica, the
+# values carry the spread for the availability level, a budget of one pod,
+# and at `node` and `zone` a rollout without surge pods. Their final values
+# are checked as Kix checks the Deployments it renders.
 #
 # Restarts: the package sets `rollOutCiliumPods` and `operator.rollOutPods`
 # in both deliveries that configure Cilium. A change to `values` that
@@ -183,11 +185,13 @@ in
         is null, because the instance then writes no Cilium configuration.
 
         In the helmChartConfig delivery the environment renders the
-        operator, so with more than one operator replica the package sets
-        `operator.topologySpreadConstraints` for the availability level and
-        `operator.podDisruptionBudget`. At `"node"` and `"zone"` the
-        operator's final values must keep its replicas on separate nodes or
-        zones (`[K3077]`), and `operator.updateStrategy` may not start surge
+        chart. For each of `operator`, `hubble.relay`, and
+        `clustermesh.apiserver` that runs more than one replica, the
+        package sets its `topologySpreadConstraints` for the availability
+        level, its `podDisruptionBudget`, and at `"node"` and `"zone"` an
+        `updateStrategy` without surge pods. At `"node"` and `"zone"` the
+        final values of each must keep its replicas on separate nodes or
+        zones (`[K3077]`), and its `updateStrategy` may not start surge
         pods (`[K1335]`).
       '';
     };
@@ -397,48 +401,111 @@ in
         }
       );
 
-      # The operator Deployment's selector in the Cilium chart, which every
-      # operator pod carries.
-      operatorSelector = {
-        "io.cilium/app" = "operator";
-        name = "cilium-operator";
-      };
-      userOperator = config.values.operator or { };
-      operatorFinalReplicas = userOperator.replicas or operatorReplicas;
+      # The Deployments the Cilium chart renders that can run more than one
+      # replica: `path` is where their values sit, `selector` the chart's
+      # Deployment selector, which every pod carries, and `runs` whether the
+      # values turn the Deployment on. The chart default for each is one
+      # replica, except the operator, which the package sets by level.
+      chartDeployments = [
+        {
+          what = "The cilium-operator Deployment";
+          path = [ "operator" ];
+          selector = {
+            "io.cilium/app" = "operator";
+            name = "cilium-operator";
+          };
+          runs = true;
+          defaultReplicas = operatorReplicas;
+        }
+        {
+          what = "The hubble-relay Deployment";
+          path = [
+            "hubble"
+            "relay"
+          ];
+          selector.k8s-app = "hubble-relay";
+          runs = (config.values.hubble.enabled or false) && (config.values.hubble.relay.enabled or false);
+          defaultReplicas = 1;
+        }
+        {
+          what = "The clustermesh-apiserver Deployment";
+          path = [
+            "clustermesh"
+            "apiserver"
+          ];
+          selector.k8s-app = "clustermesh-apiserver";
+          runs = config.values.clustermesh.useAPIServer or false;
+          defaultReplicas = 1;
+        }
+      ];
+      userValuesAt = d: lib.attrByPath d.path { } config.values;
+      finalReplicasOf = d: (userValuesAt d).replicas or d.defaultReplicas;
 
       # In the helmChartConfig delivery the environment renders the chart,
-      # so Kix derives no spread or budget for the operator. The values
-      # carry what the derivation would give for more than one replica: the
-      # spread for the availability level and a budget of one pod. In the
-      # chart delivery Kix renders the operator Deployment and derives both.
-      operatorPlacement = lib.optionalAttrs (delivery == "helmChartConfig" && operatorFinalReplicas > 1) {
-        operator = {
-          topologySpreadConstraints = kix.availability.spreadConstraints {
-            level = availability;
-            selector = operatorSelector;
-            topology = clusterConfig.cluster.topology;
-            kind = "Deployment";
-          };
-          podDisruptionBudget = {
-            enabled = true;
-            maxUnavailable = 1;
-          };
-        };
-      };
+      # so Kix derives no spread, budget, or rollout for its Deployments.
+      # The values carry what the derivation would give each one that runs
+      # more than one replica: the spread for the availability level, a
+      # budget of one pod, and at `node` and `zone` a rollout that starts
+      # no surge pod. In the chart delivery Kix renders the Deployments and
+      # derives all three.
+      placementOf =
+        d:
+        lib.setAttrByPath d.path (
+          {
+            topologySpreadConstraints = kix.availability.spreadConstraints {
+              level = availability;
+              inherit (d) selector;
+              topology = clusterConfig.cluster.topology;
+              kind = "Deployment";
+            };
+            podDisruptionBudget = {
+              enabled = true;
+              maxUnavailable = 1;
+            };
+          }
+          // lib.optionalAttrs (kix.availability.atLeast "node" availability) {
+            updateStrategy = {
+              type = "RollingUpdate";
+              rollingUpdate = {
+                maxSurge = 0;
+                maxUnavailable = 1;
+              };
+            };
+          }
+        );
+      derivedPlacement = builtins.foldl' lib.recursiveUpdate { } (
+        map placementOf (
+          builtins.filter (
+            d: delivery == "helmChartConfig" && d.runs && finalReplicasOf d > 1
+          ) chartDeployments
+        )
+      );
 
       values = lib.recursiveUpdate (lib.recursiveUpdate (
         if delivery == "chart" then chartValues else configureValues
-      ) operatorPlacement) config.values;
+      ) derivedPlacement) config.values;
 
-      # The operator's final placement and rollout in the helmChartConfig
-      # delivery, after `values`, checked as Kix checks the Deployments it
-      # renders. The Cilium chart's default rollout surges.
-      operatorProblems = lib.optionals (delivery == "helmChartConfig") (
+      # Each Deployment's final placement and rollout in the
+      # helmChartConfig delivery, after `values`, checked as Kix checks
+      # the Deployments it renders. The chart's default rollouts surge.
+      # With an external kvstore the chart rolls the clustermesh-apiserver
+      # out with `Recreate`.
+      problemsOf =
+        d:
+        let
+          final = lib.attrByPath d.path { } values;
+          recreates =
+            d.path == [
+              "clustermesh"
+              "apiserver"
+            ]
+            && (final.kvstoremesh.kvstoreMode or null) == "external";
+        in
         kix.availability.operandProblems {
           level = availability;
-          what = "The cilium-operator Deployment";
-          option = "values.operator";
-          replicas = values.operator.replicas or 1;
+          inherit (d) what;
+          option = "values.${lib.concatStringsSep "." d.path}";
+          replicas = final.replicas or 1;
           podSpec = lib.filterAttrs (
             n: v:
             v != null
@@ -446,16 +513,22 @@ in
               "topologySpreadConstraints"
               "affinity"
             ]
-          ) (values.operator or { });
-          podLabels = operatorSelector;
+          ) final;
+          podLabels = d.selector;
           namespace = scope.namespaceName;
           topology = clusterConfig.cluster.topology;
           zones = clusterConfig.cluster.capabilities.availabilityZones or null;
-          strategy = {
-            type = "RollingUpdate";
-          }
-          // (values.operator.updateStrategy or { });
-        }
+          strategy =
+            if recreates then
+              { type = "Recreate"; }
+            else
+              {
+                type = "RollingUpdate";
+              }
+              // (final.updateStrategy or { });
+        };
+      operatorProblems = lib.optionals (delivery == "helmChartConfig") (
+        builtins.concatMap problemsOf (builtins.filter (d: d.runs) chartDeployments)
       );
 
       checks =

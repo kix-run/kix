@@ -481,6 +481,81 @@ in
     )
     || throw "cilium operator placement: ${builtins.toJSON zone}";
 
+  # Hubble Relay and the clustermesh-apiserver get the same placement as
+  # the operator in the helmChartConfig delivery when they run more than
+  # one replica: a hard spread at `zone`, a budget of one pod, and no surge.
+  # Their final values are checked too, and one replica gets nothing.
+  cilium-helmchartconfig-relay-clustermesh-placement =
+    let
+      at =
+        level: values:
+        rke2CiliumCluster {
+          config.values = values;
+          extra = {
+            cluster.availability.default = level;
+            cluster.capabilities.multiNode = true;
+            cluster.capabilities.availabilityZones = [
+              "a"
+              "b"
+              "c"
+            ];
+          };
+        };
+      relay = replicas: extra: {
+        hubble = {
+          enabled = true;
+          relay = {
+            enabled = true;
+            inherit replicas;
+          }
+          // extra;
+        };
+      };
+      mesh = replicas: extra: {
+        clustermesh = {
+          useAPIServer = true;
+          apiserver = {
+            inherit replicas;
+          }
+          // extra;
+        };
+      };
+      placed =
+        component:
+        let
+          limitOn =
+            key:
+            builtins.any (c: c.topologyKey == key && c.whenUnsatisfiable == "DoNotSchedule") (
+              component.topologySpreadConstraints or [ ]
+            );
+        in
+        limitOn "topology.kubernetes.io/zone"
+        && limitOn "kubernetes.io/hostname"
+        && component.podDisruptionBudget.enabled
+        && component.updateStrategy.rollingUpdate.maxSurge == 0;
+      relayZone = (valuesOf (at "zone" (relay 3 { }))).hubble.relay;
+      meshZone = (valuesOf (at "zone" (mesh 3 { }))).clustermesh.apiserver;
+      relayOne = (valuesOf (at "zone" (relay 1 { }))).hubble.relay;
+      emptied = {
+        topologySpreadConstraints = [ ];
+      };
+      surging.updateStrategy.rollingUpdate.maxSurge = 1;
+    in
+    (
+      placed relayZone
+      && placed meshZone
+      && !(relayOne ? topologySpreadConstraints)
+      && evalFails (at "node" (relay 3 emptied))
+      && evalFails (at "node" (mesh 3 emptied))
+      && evalFails (at "node" (relay 3 surging))
+      && evalFails (at "node" (mesh 3 surging))
+      && !evalFails (at "pod" (mesh 3 surging))
+      && !evalFails (at "node" ((relay 3 { }) // (mesh 3 { })))
+    )
+    || throw "cilium relay and clustermesh placement: ${
+      builtins.toJSON { inherit relayZone meshZone; }
+    }";
+
   # The HelmChartConfig carries spec.failurePolicy only when the instance
   # sets the option, so the environment's own policy applies otherwise.
   # Evaluation fails for a value outside the three helm-controller knows,
