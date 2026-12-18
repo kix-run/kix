@@ -288,7 +288,7 @@ in
     in
     (
       lib.hasInfix "This dependency was named 'valkey' in earlier releases." thrown
-      && !(lib.hasPrefix "[" thrown)
+      && !(lib.hasInfix "[K" thrown)
     )
     || throw "renamed missing dependency without id: ${builtins.toJSON result}";
 

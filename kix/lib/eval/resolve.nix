@@ -270,8 +270,8 @@ rec {
               }
             else if newName != null then
               fail {
-                # A package outside Kix has no change record for the rename,
-                # so its refusal takes the id for an unknown deps key.
+                # Without a change id, the refusal takes K3646, the id for an
+                # unknown deps key.
                 id = if renamedId == null then "K3646" else lib.removeSuffix "]" (lib.removePrefix "[" renamedId);
                 instance = instKey nsName instName;
                 dependency = key;
@@ -341,8 +341,9 @@ rec {
       addedFor ? [ ],
       # `{ name; id ? null; }` from the package's `deps.<arg>.renamedFrom`,
       # when the dependency had another name in an earlier release. `id` is
-      # the id of the change record for the rename, such as "K1234". A
-      # package outside Kix has no change record and may leave it out.
+      # the id of the change record for the rename, such as "K1234". Without
+      # it, the refusal for a leftover deps key takes K3646, the id for an
+      # unknown deps key, and the missing-dependency error carries no id.
       renamedFrom ? null,
     }:
     let
