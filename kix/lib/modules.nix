@@ -306,7 +306,8 @@ in
                   replicas can share a node or zone. At `"node"`, Kix also sets
                   `maxUnavailable = count` on the workload's derived
                   `PodDisruptionBudget` so a node drain can evict all replicas
-                  on one node. At `"zone"`, each node still holds one replica.
+                  on one node. At `"zone"`, `count` applies per zone while each
+                  node still holds at most 1 replica.
                   Overrides `replicasPerDomain` on the workload builder.
                   Ignored at `"none"` and `"pod"`.
                 '';

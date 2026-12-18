@@ -85,38 +85,42 @@ Set `KIX_TUI_HEIGHT` to a number of rows to cap the live view of
    result: the changed resources (with field changes under `-v`), the
    writes the cluster would refuse, prune fates, drift, and the objects the
    dry run could not check. The dry run is skipped when there is nothing to
-   apply or prune. It also prints
-   warnings for node labels that `DoNotSchedule` spread or affinity rules
-   need but no schedulable node carries, for Deployments and StatefulSets
-   requesting more replicas than their `DoNotSchedule` spread can fit across
-   usable nodes or zones (with a per-zone and a per-node limit together, the
-   zones can hold only as many replicas as their nodes allow), for pods of
-   one workload that already run on, or wait Pending for, a node or zone
-   beyond that spread while one of them keeps data on its node (a `local` or
-   `hostPath` PersistentVolume, a PersistentVolume whose node affinity pins
-   one node by hostname, or a `hostPath` volume), and whether the working
-   tree has uncommitted changes. A PersistentVolume whose node affinity names
-   only a zone, as cloud block storage does, does not count, because its pod
-   can move to another node in that zone. The rollout would stop at such a
-   pod, because its volume holds it to a node where a sibling still runs, so
-   the warning names the pods to move before you deploy and how to move them
-   for a StatefulSet or a Deployment. A spread constraint with a missing or
-   empty `labelSelector` selects no pods, so neither check reads it. A
-   Deployment or StatefulSet that leaves `spec.replicas` to an autoscaler in
-   the build (a HorizontalPodAutoscaler's `maxReplicas`, a KEDA
-   ScaledObject's `maxReplicaCount`, or an HTTPScaledObject's
-   `replicas.max`) is fitted at the autoscaler's maximum. A PersistentVolume
-   counts as pinned to one node when its node affinity names one value of
-   `kubernetes.io/hostname`, of `metadata.name`, or of any other label that
-   two or more nodes carry with a different value on each, such as
-   `openebs.io/nodeid`. When the cluster definition leaves
-   `cluster.capabilities.multiNode` unset and the cluster has one node that
-   pods can run on (a node with a `NoSchedule` or `NoExecute` taint other
-   than a `node.kubernetes.io/` one does not count; a cordon does), the
-   deploy stops here with `[K0073]`, before anything is applied: the build
-   assumes several nodes and would leave every replica but one `Pending`.
-   Set `cluster.capabilities.multiNode = false;` for a single-node cluster.
-   When the account may not list nodes, the deploy goes on with a note. Under `--on-error stop`, a plan with a refused write
+   apply or prune. Before prompting for confirmation, `kix deploy` also checks
+   the live cluster and working tree:
+   - **Single-node refusal (`[K0073]`):** If `cluster.capabilities.multiNode`
+     is unset and the cluster has only one usable node (cordoned nodes and
+     nodes with `node.kubernetes.io/` taints count; nodes with other
+     `NoSchedule` or `NoExecute` taints do not), `kix deploy` stops before
+     applying any resources because multi-node spread constraints would leave
+     extra replicas `Pending`. Set `cluster.capabilities.multiNode = false;` on
+     a single-node cluster. If the account lacks permission to list nodes, Kix
+     prints a note and continues.
+   - **Missing topology labels:** Warns when `DoNotSchedule` spread constraints
+     or required affinity rules reference node labels that no schedulable node
+     carries.
+   - **Replica fit:** Warns when a Deployment or StatefulSet requests more
+     replicas (or when an autoscaler in the same namespace sets a higher
+     maximum via `maxReplicas`, `maxReplicaCount`, or `replicas.max`) than its
+     `DoNotSchedule` spread constraints can fit across usable nodes or zones
+     (combining per-zone and per-node limits when both apply).
+   - **Shared nodes with node-bound storage:** Warns when live or `Pending`
+     pods of a Deployment or StatefulSet already exceed a `DoNotSchedule`
+     spread limit on a node or zone and at least one pod uses node-bound
+     storage (`hostPath` volumes, `local` or `hostPath` PersistentVolumes, or
+     PersistentVolumes whose required node affinity pins a single node via
+     `kubernetes.io/hostname`, `metadata.name`, or another unique per-node
+     label such as `openebs.io/nodeid`; zone-only affinity such as cloud block
+     storage is excluded because its pods can move to another node in that
+     zone). Because a node-bound volume forces its recreated pod back onto the
+     same node while a sibling pod still runs there, the rollout would stall;
+     the warning names the affected pods and explains how to relocate them for
+     a StatefulSet or Deployment. Spread constraints with a missing or empty
+     `labelSelector` match no pods and are ignored by both replica-fit and
+     shared-node checks.
+   - **Uncommitted changes:** Warns if the Git working tree has uncommitted
+     changes.
+
+   Under `--on-error stop`, a plan with a refused write
    or a refused prune delete stops the deploy here, before anything is
    applied. With `--offline` the plan is not sent to the cluster. When
    pruning will delete or may delete stored data, the plan starts with a

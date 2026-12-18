@@ -27,14 +27,13 @@ For a cluster with one node, declare it:
 cluster.capabilities.multiNode = false;
 ```
 
-With `multiNode` unset, Kix assumes several nodes and keeps the replicas of
-each set on separate nodes, so on one node every replica but one would wait
-`Pending`. `kix deploy` therefore refuses such a build with `[K0073]` when the
-cluster has one node that pods can run on, before it applies anything. The
-`k3s`, `kubeadm`, `talos`, `rke2`, and `openshift` flavors leave `multiNode`
-unset. The `zone`
-level needs two or more declared zones: requesting it on a cluster that
-declares none, an empty list, or one zone fails the build with `[K8462]`.
+When `multiNode` is unset (as in the `k3s`, `kubeadm`, `talos`, `rke2`, and
+`openshift` flavors), Kix assumes multiple nodes and places replicas on separate
+nodes. If the target cluster has only one usable node, `kix deploy` stops with
+`[K0073]` before applying any resources, because extra replicas would remain
+`Pending`. Availability `zone` requires at least two entries in
+`availabilityZones`; requesting `zone` when `availabilityZones` is unset, empty,
+or contains only one zone fails the build with `[K8462]`.
 
 Kix derives `cluster.availability.substrate` from these declarations. It also
 uses that value as `cluster.availability.default` unless you set another
@@ -93,12 +92,14 @@ nodes, Kix excludes nodes rejected by `nodeSelector`, required node affinity,
 or untolerated `NoSchedule` and `NoExecute` taints, while still counting
 cordoned or temporarily unready nodes.
 
-`kix deploy` also warns when running pods of one Deployment or StatefulSet
-already share a node or zone beyond the limit and one of them keeps its data on
-that node (a local PersistentVolume, a PersistentVolume with required node
-affinity, or a `hostPath` volume). The re-created pod can only return to that
-node, so the rollout would stop there. Move all but the allowed number of those
-pods off the node before you deploy, as the warning describes.
+`kix deploy` also warns when live or `Pending` pods of a Deployment or
+StatefulSet already exceed the spread limit on a node or zone and use
+node-bound storage (a `local` or `hostPath` PersistentVolume, a
+PersistentVolume pinned to one node by required node affinity, or a `hostPath`
+volume). Because a recreated pod with node-bound storage can reschedule only
+onto its original node while a sibling pod still runs there, it would stay
+`Pending` and stall the rollout. Follow the warning's instructions to relocate
+excess pods before deploying.
 
 ## Let a load-scaled workload share nodes
 
@@ -121,8 +122,8 @@ instances.shop.api = {
 Key each entry by `<Kind>/<name>`, matching how Kix identifies workloads in
 diagnostics. At `node`, Kix also raises the workload's `PodDisruptionBudget` to
 `maxUnavailable = 3` so a node drain can evict all three replicas on a node. At
-`zone`, `count` is the number of replicas one zone may hold, each node still
-holds one, and the budget stays at `maxUnavailable = 1`.
+`zone`, `count` sets the maximum replicas per zone while keeping at most 1
+replica per node and `maxUnavailable = 1` on the `PodDisruptionBudget`.
 Never set `replicasPerDomain` on a quorum store such as etcd, NATS, or Valkey
 with Sentinel, because losing one node would take down multiple quorum members
 at once. If every workload in an instance can safely share zones or nodes, lower
@@ -170,10 +171,10 @@ any Deployment without an explicit `spec.strategy` also receives `maxSurge = 0`
 and `maxUnavailable = 1`. On a confirmed single-node cluster,
 `cluster.topology.failureDomainKeys` is empty, so Kix skips all three.
 
-A workload whose package writes its own `topologySpreadConstraints` or pod
-anti-affinity keeps them, and at `node` and `zone` the build fails with
-`[K3077]` unless they keep replicas within the same limit. It still receives
-the budget and the rollout strategy.
+Workloads that define custom `topologySpreadConstraints` or pod anti-affinity
+keep their custom rules; at `node` and `zone`, those rules must enforce the same
+per-domain limit (or the build fails with `[K3077]`), and Kix still derives the
+`PodDisruptionBudget` and rollout strategy.
 
 :::note[Reference]
 See [`cluster.availability`](/docs/reference/cluster-configuration/#cluster-availability),

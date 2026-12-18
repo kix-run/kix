@@ -4,4 +4,4 @@ library = ["scope.mkDeployment", "scope.mkStatefulSet", "scope.mkHelmWorkload", 
 id = "K0523"
 permanent = true
 +++
-Write a Deployment's or StatefulSet's `spec.replicas` as an integer, such as `3`. Kix now stops the build with `[K0523]` when it is a number with a fraction part, such as `3.0`. Kubernetes accepted it as 3, but Kix read no replica count from it, so the workload got no per-node or per-zone limit, no `PodDisruptionBudget`, and no rollout without surge pods.
+Set `spec.replicas` on every Deployment and StatefulSet (and the replica count of any operator-managed workload checked with `kix.availability.operandProblems`) to an integer such as `3`, rather than a floating-point number such as `3.0`. Kix now fails the build with `[K0523]` when a replica count is not an integer. Previously, Kubernetes rounded `3.0` to `3`, while Kix skipped replica-count checks and omitted the derived spread constraints, `PodDisruptionBudget`, and no-surge rollout strategy.

@@ -836,14 +836,14 @@ fn single_node_refused(
             crate::say!(
                 "{}",
                 output::dim(
-                    "note: cluster.capabilities.multiNode is unset, and this account may not list nodes, so Kix cannot check that the cluster has more than one"
+                    "note: node count not checked (cluster.capabilities.multiNode is unset); this account may not list nodes"
                 )
             );
             false
         }
         Err(e) => {
             crate::say!(
-                "{} could not list nodes to check that the cluster has more than one: {}",
+                "{} could not list nodes to check node count: {}",
                 output::yellow("warn:"),
                 kix::cluster::errors::describe(&e)
             );
@@ -932,7 +932,7 @@ fn report_shared_domains(
                 crate::say!(
                     "{}",
                     output::dim(
-                        "note: volumes from PersistentVolumeClaims not checked for node-bound storage; this account may not list PersistentVolumeClaims or PersistentVolumes"
+                        "note: PersistentVolumeClaims not checked for node-bound storage; this account may not list PersistentVolumeClaims or PersistentVolumes"
                     )
                 );
             }
@@ -941,13 +941,13 @@ fn report_shared_domains(
             crate::say!(
                 "{}",
                 output::dim(
-                    "note: running pods not checked against the spread; this account may not list pods"
+                    "note: running pods not checked against topology spread; this account may not list pods"
                 )
             );
         }
         Err(e) => {
             crate::say!(
-                "{} could not list pods to check them against the spread: {}",
+                "{} could not list pods to check topology spread: {}",
                 output::yellow("warn:"),
                 kix::cluster::errors::describe(&e)
             );

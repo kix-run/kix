@@ -912,7 +912,7 @@ in
           fail {
             message =
               if builtins.isString a.reason then
-                "${subject} availability.reason is blank."
+                "${subject} availability.reason cannot be empty or whitespace."
               else
                 "${subject} availability.reason must be a string, got ${builtins.typeOf a.reason}.";
             fix = "Set availability.reason to a sentence explaining why this workload cannot run at a higher level, for example `availability.reason = \"Only one pod can write to the SQLite database at a time.\";`.";

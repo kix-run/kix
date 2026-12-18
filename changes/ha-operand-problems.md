@@ -2,4 +2,4 @@
 kind = "added"
 library = ["kix.availability.operandProblems"]
 +++
-Packages whose pods an operator renders can check the placement they put in the custom resource with `kix.availability.operandProblems`, after the user's overrides, and stop the build with the records it returns. It applies the checks the build runs on the Deployments and StatefulSets Kix renders: `[K3077]` when the replicas could share a node or zone, `[K1040]` when the declared zones cannot hold them, and `[K1335]` when the rollout starts surge pods.
+No changes are required for existing cluster definitions. Authors of operator-backed packages can now call `kix.availability.operandProblems` with a custom resource's final replica count, pod placement, and rollout strategy (after user overrides), and pass any returned errors to `scope.fail`. The helper runs the same availability checks that Kix runs on built-in Deployments and StatefulSets: `[K0523]` for a non-integer replica count, `[K3077]` when replicas could share a node or zone, `[K1335]` when a Deployment rollout allows surge pods, and `[K1040]` when the declared availability zones cannot fit all replicas.

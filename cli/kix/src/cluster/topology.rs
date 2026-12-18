@@ -342,17 +342,17 @@ impl ReplicaOverflow {
         let (one, many, on) = domain_noun(&self.key);
         let pending = self.replicas - self.capacity();
         if let Some(host) = &self.host {
-            let (node_one, node_many, node_on) = domain_noun(&host.key);
+            let (node_one, node_many, _) = domain_noun(&host.key);
             let domains = if self.domains == 1 { one } else { many };
             let nodes = if host.nodes == 1 { node_one } else { node_many };
             return format!(
-                "{}, but its DoNotSchedule spread allows at most {} {on} \
-                 each {one} ({}) and {} {node_on} each {node_one} ({}). The {} {domains} its \
-                 pods can use have {} {nodes} between them and hold at most {}, so {pending} \
-                 will stay Pending. Pending replicas count against its PodDisruptionBudget and \
-                 can block draining nodes that run its other pods. Kix does not block the \
-                 deploy. Add {node_many} to the {many} with the fewest, lower the replica count, \
-                 or set replicasPerDomain to allow more replicas per {one}.",
+                "{}, but its DoNotSchedule spread allows at most {} per \
+                 {one} ({}) and {} per {node_one} ({}). Across {} usable {domains} ({} usable \
+                 {nodes}), at most {} can be scheduled, leaving {pending} Pending. Pending \
+                 replicas count against its PodDisruptionBudget and can block node drains. This \
+                 warning does not block deployment. Add {node_many} in {many} that lack \
+                 capacity, lower the replica count, or set replicasPerDomain to allow more \
+                 replicas per {one}.",
                 self.requests(),
                 self.max_skew,
                 self.key,
@@ -365,23 +365,19 @@ impl ReplicaOverflow {
         }
         if self.enforced {
             let single = if one == "node" && self.domains == 1 {
-                " If this is a single-node cluster, set `cluster.capabilities.multiNode = \
-                 false;` so Kix runs every replica on the one node."
+                " On a single-node cluster, set `cluster.capabilities.multiNode = false;` so all \
+                 replicas can run on that node."
             } else {
                 ""
             };
-            let (domains, hold) = if self.domains == 1 {
-                (one, "holds")
-            } else {
-                (many, "hold")
-            };
+            let domains = if self.domains == 1 { one } else { many };
             format!(
-                "{}, but its DoNotSchedule spread allows at most {} {on} \
-                 each {one} ({}). The {} {domains} its pods can use {hold} at most {}, so \
-                 {pending} will stay Pending. Pending replicas count against its \
-                 PodDisruptionBudget and can block draining nodes that run its other pods. Kix \
-                 does not block the deploy. Add {many}, lower the replica count, or set \
-                 replicasPerDomain to allow more replicas per {one}.{single}",
+                "{}, but its DoNotSchedule spread allows at most {} per \
+                 {one} ({}). Across {} usable {domains}, at most {} can be scheduled, leaving \
+                 {pending} Pending. Pending replicas count against its PodDisruptionBudget and \
+                 can block node drains. This warning does not block deployment. Add {many}, \
+                 lower the replica count, or set replicasPerDomain to allow more replicas per \
+                 {one}.{single}",
                 self.requests(),
                 self.max_skew,
                 self.key,
@@ -447,13 +443,13 @@ pub fn single_node_refusal(
         return None;
     };
     Some(format!(
-        "[K0073] Cluster '{cluster}' does not set `cluster.capabilities.multiNode`, so Kix \
-         assumes several nodes and keeps the replicas of each set on separate nodes. This \
-         Kubernetes cluster has one node that pods can run on ({}), so each set of two or more \
-         replicas would run one pod and leave the rest Pending. Kix did not apply anything.\n  \
-         Fix: for a single-node cluster, set `cluster.capabilities.multiNode = false;` in the \
-         '{cluster}' cluster definition. If the cluster will have more nodes, add them first, \
-         or set `cluster.capabilities.multiNode = true;` to deploy anyway.",
+        "[K0073] Cluster '{cluster}' leaves `cluster.capabilities.multiNode` unset, so Kix \
+         assumes multiple nodes and places replicas on separate nodes. This Kubernetes cluster \
+         has only one usable node ({}), so any multi-replica workload would schedule one pod \
+         and leave the remaining replicas Pending. Kix did not apply any changes.\n  \
+         Fix: on a single-node cluster, set `cluster.capabilities.multiNode = false;` in the \
+         '{cluster}' cluster definition. If this cluster should have multiple nodes, add them \
+         before deploying, or set `cluster.capabilities.multiNode = true;` to deploy anyway.",
         node.name
     ))
 }
@@ -908,57 +904,52 @@ impl SharedDomain {
             .map(|p| format!("{} ({})", p.name, p.volumes()))
             .collect();
         let claims = self.pods.iter().any(|p| !p.node_bound_claims.is_empty());
-        let (bound_verb, bound_pronoun) = if bound.len() == 1 {
-            ("keeps", "its")
-        } else {
-            ("keep", "their")
-        };
+        let uses = if bound.len() == 1 { "uses" } else { "use" };
         let drained = if one == "node" {
             "that node".to_string()
         } else {
-            format!("the nodes {on} that {one}")
+            format!("nodes {on} that {one}")
         };
         let placed = if self.pods.iter().all(|p| p.node.is_some()) {
             format!("run {on}")
         } else {
-            format!("run {on}, or wait Pending for,")
+            format!("run {on} (or are Pending for)")
         };
         let consequence = if claims {
             format!(
-                "A re-created pod whose volume is bound to its node can only return there, \
-                 where a sibling still runs, so it stays Pending for good. The rollout stops at \
-                 that pod, and the PodDisruptionBudget then blocks draining {drained}."
+                "During a rollout, a pod with a node-bound PersistentVolumeClaim can reschedule \
+                 only onto its original node; while a sibling pod still runs there, the recreated \
+                 pod stays Pending, stalls the rollout, and blocks draining {drained} under the \
+                 PodDisruptionBudget."
             )
         } else {
             format!(
-                "A re-created pod must move to another {one}, where it starts without the files \
-                 it kept on {}, or stays Pending until one is free.",
+                "During a rollout, a recreated pod must move to another {one} (starting without \
+                 the files stored on {}), or stay Pending until one is free.",
                 self.domain
             )
         };
         let how = match (claims, self.kind.as_str()) {
-            (true, "StatefulSet") => "delete its PersistentVolumeClaims and then the pod. The \
-                 StatefulSet re-creates the claims from its volumeClaimTemplates and the pod on \
-                 a free node, with empty storage."
+            (true, "StatefulSet") => "delete its PersistentVolumeClaims first and then the pod; \
+                 the StatefulSet will recreate the pod and empty claims (from \
+                 volumeClaimTemplates) on a free node."
                 .to_string(),
             (true, kind) => format!(
-                "delete its PersistentVolumeClaims and then the pod. The {kind} re-creates the \
-                 pod but not the claims, so the new pod waits Pending until each claim exists \
-                 again: `kix deploy` creates a claim that the build holds, and you create any \
-                 other."
+                "delete its PersistentVolumeClaims first and then the pod. The {kind} recreates \
+                 the pod without recreating the claims, so the pod stays Pending until each claim \
+                 exists again (`kix deploy` creates claims defined in the build; recreate any \
+                 external claims yourself)."
             ),
             (false, kind) => format!(
-                "delete the pod, and the {kind} re-creates it on a free node without the files \
-                 it kept."
+                "delete the pod so the {kind} recreates it on a free node without its local files."
             ),
         };
         format!(
-            "{}: pods {} {placed} the same {one} ({}), but the new DoNotSchedule spread allows \
-             at most {} {on} each {one} ({}). {} {bound_verb} {bound_pronoun} data on \
-             {bound_pronoun} node. {consequence} Before you deploy, move all but {} of these \
-             pods off {}. A pod with node-bound storage moves only without its data: {how} Its \
-             data on {} is lost, so do this only when the workload rebuilds a replica from the \
-             others. Kix does not block the deploy.",
+            "{}: pods {} {placed} the same {one} ({}), exceeding the planned DoNotSchedule spread \
+             limit of {} per {one} ({}). {} {uses} node-bound storage. {consequence} Before \
+             deploying, relocate all but {} of these pods off {}: {how} Moving a node-bound pod \
+             discards its local data on {}, so do this only when the application can rebuild that \
+             replica from its peers. This warning does not block deployment.",
             self.workload,
             join_and(&names),
             self.domain,
@@ -1583,11 +1574,10 @@ mod tests {
         assert_eq!(
             found[0].describe(),
             "Deployment/web@app requests 5 replicas, but its DoNotSchedule spread allows at most \
-             1 on each node (kubernetes.io/hostname). The 3 nodes its pods can use hold at most \
-             3, so 2 will stay Pending. Pending replicas count against its PodDisruptionBudget \
-             and can block draining nodes that run its other pods. Kix does not block the deploy. \
-             Add nodes, lower the replica count, or set replicasPerDomain to allow more replicas \
-             per node."
+             1 per node (kubernetes.io/hostname). Across 3 usable nodes, at most 3 can be \
+             scheduled, leaving 2 Pending. Pending replicas count against its PodDisruptionBudget \
+             and can block node drains. This warning does not block deployment. Add nodes, lower \
+             the replica count, or set replicasPerDomain to allow more replicas per node."
         );
     }
 
@@ -1754,7 +1744,7 @@ mod tests {
         assert!(
             found[0]
                 .describe()
-                .contains("allows at most 1 in each zone (topology.kubernetes.io/zone). The 2 zones its pods can use hold at most 2, so 1 will stay Pending"),
+                .contains("allows at most 1 per zone (topology.kubernetes.io/zone). Across 2 usable zones, at most 2 can be scheduled, leaving 1 Pending"),
             "{}",
             found[0].describe()
         );
@@ -1814,17 +1804,18 @@ mod tests {
         assert_eq!(found[0].domain, "w1");
         assert_eq!(
             found[0].describe(),
-            "StatefulSet/db@app: pods db-0 and db-2 run on the same node (w1), but the new \
-             DoNotSchedule spread allows at most 1 on each node (kubernetes.io/hostname). db-0 \
-             (PersistentVolumeClaim data-db-0) and db-2 (PersistentVolumeClaim data-db-2) keep \
-             their data on their node. A re-created pod whose volume is bound to its node can \
-             only return there, where a sibling still runs, so it stays Pending for good. The \
-             rollout stops at that pod, and the PodDisruptionBudget then blocks draining that \
-             node. Before you deploy, move all but 1 of these pods off w1. A pod with node-bound \
-             storage moves only without its data: delete its PersistentVolumeClaims and then the \
-             pod. The StatefulSet re-creates the claims from its volumeClaimTemplates and the pod \
-             on a free node, with empty storage. Its data on w1 is lost, so do this only when the \
-             workload rebuilds a replica from the others. Kix does not block the deploy."
+            "StatefulSet/db@app: pods db-0 and db-2 run on the same node (w1), exceeding the \
+             planned DoNotSchedule spread limit of 1 per node (kubernetes.io/hostname). db-0 \
+             (PersistentVolumeClaim data-db-0) and db-2 (PersistentVolumeClaim data-db-2) use \
+             node-bound storage. During a rollout, a pod with a node-bound PersistentVolumeClaim \
+             can reschedule only onto its original node; while a sibling pod still runs there, \
+             the recreated pod stays Pending, stalls the rollout, and blocks draining that node \
+             under the PodDisruptionBudget. Before deploying, relocate all but 1 of these pods \
+             off w1: delete its PersistentVolumeClaims first and then the pod; the StatefulSet \
+             will recreate the pod and empty claims (from volumeClaimTemplates) on a free node. \
+             Moving a node-bound pod discards its local data on w1, so do this only when the \
+             application can rebuild that replica from its peers. This warning does not block \
+             deployment."
         );
     }
 
@@ -1866,7 +1857,7 @@ mod tests {
         assert_eq!(found.len(), 1);
         let text = found[0].describe();
         assert!(
-            text.contains("db-0 (hostPath volume data) keeps its data on its node"),
+            text.contains("db-0 (hostPath volume data) uses node-bound storage"),
             "{text}"
         );
         assert!(text.contains("must move to another node"), "{text}");
@@ -1909,7 +1900,7 @@ mod tests {
         let text = found[0].describe();
         assert!(text.contains("run in the same zone (a)"), "{text}");
         assert!(
-            text.contains("blocks draining the nodes in that zone"),
+            text.contains("blocks draining nodes in that zone"),
             "{text}"
         );
     }
@@ -2084,7 +2075,7 @@ mod tests {
         assert_eq!(found[0].domain, "w1");
         let text = found[0].describe();
         assert!(
-            text.contains("pods db-0 and db-2 run on, or wait Pending for, the same node (w1)"),
+            text.contains("pods db-0 and db-2 run on (or are Pending for) the same node (w1)"),
             "{text}"
         );
         // A Pending pod whose volume names no node is not counted.
@@ -2118,7 +2109,7 @@ mod tests {
             .describe();
         assert!(
             text.contains(
-                "The Deployment re-creates the pod but not the claims, so the new pod waits \
+                "The Deployment recreates the pod without recreating the claims, so the pod stays \
                  Pending until each claim exists again"
             ),
             "{text}"
@@ -2130,7 +2121,7 @@ mod tests {
         ];
         let text = assess_shared_domains(&[deployment], &nodes, &host_path)[0].describe();
         assert!(
-            text.contains("delete the pod, and the Deployment re-creates it on a free node"),
+            text.contains("delete the pod so the Deployment recreates it on a free node"),
             "{text}"
         );
     }
@@ -2191,12 +2182,12 @@ mod tests {
         assert_eq!(
             found[0].describe(),
             "Deployment/web@app requests 5 replicas, but its DoNotSchedule spread allows at most \
-             2 in each zone (topology.kubernetes.io/zone) and 1 on each node \
-             (kubernetes.io/hostname). The 3 zones its pods can use have 5 nodes between them \
-             and hold at most 4, so 1 will stay Pending. Pending replicas count against its \
-             PodDisruptionBudget and can block draining nodes that run its other pods. Kix does \
-             not block the deploy. Add nodes to the zones with the fewest, lower the replica \
-             count, or set replicasPerDomain to allow more replicas per zone."
+             2 per zone (topology.kubernetes.io/zone) and 1 per node (kubernetes.io/hostname). \
+             Across 3 usable zones (5 usable nodes), at most 4 can be scheduled, leaving 1 \
+             Pending. Pending replicas count against its PodDisruptionBudget and can block node \
+             drains. This warning does not block deployment. Add nodes in zones that lack \
+             capacity, lower the replica count, or set replicasPerDomain to allow more replicas \
+             per zone."
         );
         // Four replicas fit both limits, so nothing is reported.
         let m = workload("Deployment", "web", 4, zone_and_host(2));
@@ -2213,7 +2204,7 @@ mod tests {
         assert!(
             found[0]
                 .describe()
-                .contains("hold at most 2, so 1 will stay Pending")
+                .contains("at most 2 can be scheduled, leaving 1 Pending")
         );
     }
     #[test]
@@ -2265,7 +2256,7 @@ mod tests {
         assert!(
             found[0]
                 .describe()
-                .ends_with("set `cluster.capabilities.multiNode = false;` so Kix runs every replica on the one node."),
+                .ends_with("On a single-node cluster, set `cluster.capabilities.multiNode = false;` so all replicas can run on that node."),
             "{}",
             found[0].describe()
         );
@@ -2305,7 +2296,7 @@ mod tests {
             found[0].describe().starts_with(
                 "Deployment/web@app may scale to 4 replicas (the maximum of \
                  HorizontalPodAutoscaler/web-scaler), but its DoNotSchedule spread allows at \
-                 most 1 on each node"
+                 most 1 per node"
             ),
             "{}",
             found[0].describe()

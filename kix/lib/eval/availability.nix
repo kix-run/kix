@@ -147,7 +147,7 @@ in
             "${m.kind} '${m.metadata.name}' sets replicasPerDomain.count = ${toString count} with ${toString m.spec.replicas} replicas at availability \"${levelOf r}\", "
             + "which would allow all ${toString m.spec.replicas} replicas on a single ${domain}. Kix stopped evaluation.";
           fix =
-            "Set replicasPerDomain.count below ${toString m.spec.replicas}. If all replicas can run in one ${domain}, "
+            "Set replicasPerDomain.count below ${toString m.spec.replicas}. If all replicas can share a single ${domain}, "
             + "remove replicasPerDomain and set `instances.${namespaceName}.${instanceName}.availability = \"${
               if levelOf r == "zone" then "node" else "pod"
             }\";`.";
@@ -179,15 +179,15 @@ in
           id = "K3077";
           object = objectOf r;
           message =
-            "${m.kind} '${m.metadata.name}' runs at availability \"${level}\", so its replicas must stay on separate ${domain}s, but its placement lets them share a ${domain}. "
+            "${m.kind} '${m.metadata.name}' runs at availability \"${level}\", which requires replicas to run on separate ${domain}s, but its pod placement allows replicas to share a ${domain}. "
             + lib.concatStringsSep " " (separationOf r)
             + " Kix stopped evaluation.";
           fix =
-            "Remove its own `topologySpreadConstraints` so Kix derives one replica per ${domain}, or build them with `kix.availability.spreadConstraints`. "
-            + "If its replicas may share a ${domain}, set "
+            "Remove custom `topologySpreadConstraints` and placement overrides so Kix derives 1 replica per ${domain}, or build spread constraints with `kix.availability.spreadConstraints`. "
+            + "To allow multiple replicas per ${domain}, set "
             + "`instances.${namespaceName}.${instanceName}.replicasPerDomain.\"${keyOf r}\" = { count = <n>; reason = \"...\"; };` "
-            + "(or `replicasPerDomain` on the workload builder) and limit it to that count. "
-            + "If it does not need to survive the loss of a ${domain}, set `instances.${namespaceName}.${instanceName}.availability = \"${
+            + "(or `replicasPerDomain` on the workload builder) and enforce that limit. "
+            + "If this workload does not need to survive the loss of a ${domain}, set `instances.${namespaceName}.${instanceName}.availability = \"${
               if level == "zone" then "node" else "pod"
             }\";`.";
         };
@@ -212,9 +212,9 @@ in
         id = "K9137";
         object = objectOf r;
         message =
-          "${r.rawManifest.kind} '${r.rawManifest.metadata.name}' may run several pods at availability \"${levelOf r}\", "
-          + "but Kix keeps replicas on separate nodes or zones only for a Deployment or a StatefulSet, so its pods could share a node. Kix stopped evaluation.";
-        fix = "Build it as a Deployment with `scope.mkDeployment`, or set its replicas to 1.";
+          "${r.rawManifest.kind} '${r.rawManifest.metadata.name}' can run multiple pods at availability \"${levelOf r}\", "
+          + "but Kix derives spread constraints and disruption budgets only for Deployments and StatefulSets, so its pods could share a node or zone. Kix stopped evaluation.";
+        fix = "Replace it with a Deployment (`scope.mkDeployment`) or StatefulSet (`scope.mkStatefulSet`), or set `spec.replicas = 1`.";
       };
 
       # A replica count that is not a whole number. Kubernetes stores 3.0 as
@@ -230,7 +230,7 @@ in
         inherit instance;
         id = "K0523";
         object = objectOf r;
-        message = "${r.rawManifest.kind} '${r.rawManifest.metadata.name}' sets spec.replicas = ${builtins.toJSON r.rawManifest.spec.replicas}, which is not a whole number. Kix stopped evaluation.";
+        message = "${r.rawManifest.kind} '${r.rawManifest.metadata.name}' sets spec.replicas = ${builtins.toJSON r.rawManifest.spec.replicas}, which is not an integer. Kix stopped evaluation.";
         fix = "Set spec.replicas to an integer, such as 3.";
       };
 
@@ -269,11 +269,11 @@ in
           id = "K6847";
           object = objectOf r;
           message =
-            "${m.kind} '${m.metadata.name}' runs several replicas under availability \"${a.requested or a.level}\", but a ceiling of \"${a.ceiling}\" "
-            + "with no reason lets them share a ${domain}. Kix stopped evaluation.";
+            "${m.kind} '${m.metadata.name}' runs multiple replicas (or is autoscaled) when the instance requests availability \"${a.requested or a.level}\", "
+            + "but its availability ceiling of \"${a.ceiling}\" omits `reason`, allowing replicas to share a ${domain} without explanation. Kix stopped evaluation.";
           fix =
-            "Write why the program cannot keep its replicas on separate ${domain}s: ${set.${from}}. "
-            + "If the workload can run at the requested level, remove the ceiling.";
+            "Add a non-empty `reason` explaining why replicas cannot be separated across ${domain}s (${set.${from}}), "
+            + "or remove the ceiling if the workload supports \"${a.requested or a.level}\".";
         };
 
       # Zones that cannot hold every replica under the per-zone limit, so
@@ -314,7 +314,7 @@ in
               if waiting == 1 then "replica" else "replicas"
             } permanently Pending. Kix stopped evaluation.";
           fix =
-            "Lower replicas to ${toString (zoneCount * perZone)} or fewer, set "
+            "Lower `spec.replicas` to ${toString (zoneCount * perZone)} or fewer, declare additional zones in `cluster.capabilities.availabilityZones`, set "
             + "`instances.${namespaceName}.${instanceName}.replicasPerDomain.\"${keyOf r}\" = { count = ${toString needed}; reason = \"...\"; };` "
             + "(or pass `replicasPerDomain` to the workload builder), "
             + "or set `instances.${namespaceName}.${instanceName}.availability = \"node\";`.";
@@ -514,10 +514,10 @@ in
           id = "K4298";
           object = objectOf r;
           message =
-            "${m.kind} '${m.metadata.name}' sets spec.replicas = ${toString m.spec.replicas}, but ${scaler.kind} '${scaler.metadata.name}' in namespace '${namespaceOf r}' scales it. "
-            + "At availability \"${levelOf r}\" Kix keeps replicas on separate ${domain}s only for a workload with 2 or more replicas, or with spec.replicas unset, "
-            + "so the replicas the autoscaler adds could share a ${domain}. Kix stopped evaluation.";
-          fix = "Leave spec.replicas unset so the autoscaler sets the count, or set it to 2 or more.";
+            "${m.kind} '${m.metadata.name}' sets spec.replicas = ${toString m.spec.replicas} while targeted by ${scaler.kind} '${scaler.metadata.name}' in namespace '${namespaceOf r}'. "
+            + "At availability \"${levelOf r}\", Kix derives per-${domain} spread constraints and a PodDisruptionBudget only when spec.replicas is unset or at least 2, "
+            + "so replicas added by the autoscaler could share a ${domain}. Kix stopped evaluation.";
+          fix = "Leave `spec.replicas` unset so the autoscaler manages the replica count, or set `spec.replicas` to 2 or more.";
         };
 
       # A ceiling of `none` runs one pod at a time, so nothing may scale it.
@@ -536,10 +536,10 @@ in
           id = "K7504";
           object = objectOf r;
           message =
-            "${m.kind} '${m.metadata.name}' has the ceiling \"none\", so it runs one pod at a time, but ${scaler.kind} '${scaler.metadata.name}' in namespace '${namespaceOf r}' scales it. "
+            "${m.kind} '${m.metadata.name}' has an availability ceiling of \"none\" (single pod only), but ${scaler.kind} '${scaler.metadata.name}' in namespace '${namespaceOf r}' scales it above 1 replica. "
             + lib.optionalString (avail.isReason reason) "${reasonSentence reason} "
-            + "The pods the autoscaler adds would run with no spread and no PodDisruptionBudget. Kix stopped evaluation.";
-          fix = "Remove the autoscaler, or remove the ceiling if the program can run several pods at once.";
+            + "Replicas added by the autoscaler would run without spread constraints or a PodDisruptionBudget. Kix stopped evaluation.";
+          fix = "Remove ${scaler.kind} '${scaler.metadata.name}', or raise the workload's availability ceiling if it safely runs multiple pods at once.";
         };
 
       claims = byNamespace (ofKind [ "PersistentVolumeClaim" ]);
@@ -594,25 +594,24 @@ in
         let
           m = r.rawManifest;
           names = unshareableClaimsOf r;
-          domain = if levelOf r == "zone" then "zone" else "node";
         in
         {
           instance = ownerOf r;
           id = "K3658";
           object = objectOf r;
           message =
-            "${m.kind} '${m.metadata.name}' may run several replicas at availability \"${levelOf r}\", and each mounts PersistentVolumeClaim ${
+            "${m.kind} '${m.metadata.name}' can run multiple replicas at availability \"${levelOf r}\", and each pod mounts PersistentVolumeClaim ${
               lib.concatMapStringsSep ", " (n: "'${n}'") names
-            }, which only pods on one node can mount (no ReadWriteMany or ReadOnlyMany access mode). "
-            + "Kix keeps the replicas on separate ${domain}s, so every replica but one would wait Pending for good, and its PodDisruptionBudget would block every drain. Kix stopped evaluation.";
+            }, which lacks `ReadWriteMany` or `ReadOnlyMany` access and can mount on only one node at a time. "
+            + "Because Kix places replicas on separate nodes, all replicas after the first would remain Pending and the PodDisruptionBudget would block node drains. Kix stopped evaluation.";
           fix =
             if (m.spec.replicas or null) == null && scalerOf r == null then
               "Set spec.replicas = 1: Kubernetes runs one replica when it is unset, but Kix keeps an unset count apart as if it may be several. "
               + "To run several, give the claim the ReadWriteMany access mode on a storage class that supports it."
             else
-              "Give the claim the ReadWriteMany access mode on a storage class that supports it, "
-              + "run one replica with a ceiling and its reason (`availability = { max = \"none\"; reason = \"...\"; }` on the builder call), "
-              + "or, for a StatefulSet, give each replica its own claim with volumeClaimTemplates.";
+              "Configure the claim with `ReadWriteMany` (or `ReadOnlyMany`) on a storage class that supports multi-node mounts, "
+              + "run 1 replica with `availability = { max = \"none\"; reason = \"...\"; }` on the workload builder, "
+              + "or (on a StatefulSet) use `volumeClaimTemplates` so each replica gets its own claim.";
         };
     in
     map fixedAndScaledMessage fixedAndScaled

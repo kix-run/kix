@@ -184,15 +184,15 @@ in
         be empty when the platform-cilium dependency's out.helmChartConfig
         is null, because the instance then writes no Cilium configuration.
 
-        In the helmChartConfig delivery the environment renders the
-        chart. For each of `operator`, `hubble.relay`, and
-        `clustermesh.apiserver` that runs more than one replica, the
-        package sets its `topologySpreadConstraints` for the availability
-        level, its `podDisruptionBudget`, and at `"node"` and `"zone"` an
-        `updateStrategy` without surge pods. At `"node"` and `"zone"` the
-        final values of each must keep its replicas on separate nodes or
-        zones (`[K3077]`), and its `updateStrategy` may not start surge
-        pods (`[K1335]`).
+        When configuring Cilium through a `HelmChartConfig`, the platform's
+        `helm-controller` renders the chart. For any of `operator`,
+        `hubble.relay`, and `clustermesh.apiserver` running more than 1 replica,
+        Kix sets `topologySpreadConstraints` for the availability level, enables
+        `podDisruptionBudget` (`maxUnavailable = 1`), and (at `"node"` and
+        `"zone"`) sets a `RollingUpdate` `updateStrategy` with `maxSurge = 0`.
+        At `"node"` and `"zone"`, overrides in `values` must still keep replicas
+        on separate nodes or zones (`[K3077]`) and must not allow surge pods
+        (`[K1335]`).
       '';
     };
 

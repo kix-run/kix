@@ -164,7 +164,7 @@ in
     let
       fs = checkOn { podSpec.topologySpreadConstraints = [ hardWithout ]; };
     in
-    reportsOnly "sets no `minDomains`" fs || throw "no minDomains: ${builtins.toJSON fs}";
+    reportsOnly "omits `minDomains`" fs || throw "no minDomains: ${builtins.toJSON fs}";
 
   # A limit that counts each revision apart (`matchLabelKeys`) lets a
   # rollout start a new pod beside an old one, unless the Deployment
@@ -209,7 +209,7 @@ in
       elsewhere = term { namespaces = [ "elsewhere" ]; };
     in
     (
-      reportsOnly "only in other namespaces" elsewhere
+      reportsOnly "does not cover the workload's own namespace" elsewhere
       && term { namespaces = [ "appns" ]; } == [ ]
       && term { namespaceSelector = { }; } == [ ]
     )

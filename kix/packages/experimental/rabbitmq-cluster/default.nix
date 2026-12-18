@@ -457,13 +457,12 @@ in
         not checked: a listener port it moves leaves network policy on the
         old port.
         `override.statefulSet.spec.template.spec.topologySpreadConstraints`
-        replaces the spread the package derives from the availability
-        level. At `node` and `zone` the replacement must still keep the
-        replicas on separate nodes or zones, or the build stops
-        (`[K3077]`). At `node` and `zone`, a strategic-merge directive
-        (any key starting with `$`, such as `$patch`) anywhere under
-        `override.statefulSet` stops the build, since it could delete
-        the spread.
+        replaces the spread constraints derived from the availability level;
+        at `"node"` and `"zone"`, custom constraints must still keep replicas
+        on separate nodes or zones (`[K3077]`). At `"node"` and `"zone"`,
+        strategic-merge directives (any key starting with `$`, such as `$patch`)
+        anywhere under `override.statefulSet` also fail the build, because they
+        could remove the spread constraints at runtime.
       '';
     };
   };
@@ -563,11 +562,13 @@ in
             {
               option = "extraSpec";
               message =
-                "extraSpec sets the strategic-merge directive ${
+                "extraSpec sets strategic-merge ${
+                  if builtins.length directives == 1 then "directive" else "directives"
+                } ${
                   lib.concatMapStringsSep ", " (p: "`${lib.concatStringsSep "." p}`") directives
-                } in the override of the RabbitMQ StatefulSet `${name}-server`. "
-                + "A directive can delete or replace the spread that keeps replicas on separate nodes or zones, and Kix cannot check the StatefulSet the operator then renders.";
-              fix = "Remove the `$` keys from `extraSpec.override.statefulSet` and write the fields you want set, or set the instance's availability to \"pod\".";
+                } on RabbitMQ StatefulSet `${name}-server`. "
+                + "At availability \"${availability}\", strategic-merge directives can remove or replace the spread constraints that keep replicas on separate nodes or zones, and Kix cannot verify the resulting StatefulSet. Kix stopped evaluation.";
+              fix = "Remove `$` directive keys from `extraSpec.override.statefulSet` and declare the desired fields directly, or lower `availability` on this instance to \"pod\".";
             };
 
         # The spread `extraSpec` leaves, checked as Kix checks the

@@ -179,16 +179,16 @@ in
           surge = if kind == "Deployment" then surge else null;
         };
         perDomainHint =
-          "If its replicas may share a ${domain}, also set "
+          "To allow multiple replicas per ${domain}, set "
           + "`instances.${namespaceName}.${instanceName}.replicasPerDomain.\"${objectKey}\" = { count = <n>; reason = \"...\"; };` "
-          + "(or `replicasPerDomain` on the workload builder) and limit it to that count.";
+          + "(or `replicasPerDomain` on the workload builder) and enforce that limit.";
       in
       lib.optional (checked && problems != [ ]) {
         message =
           "${kind} '${name}' runs at availability \"${availability}\", so its replicas must stay separated across ${domain}s, but its pod placement allows replicas to share a ${domain}. "
           + lib.concatStringsSep " " problems
-          + " Remove custom `topologySpreadConstraints` so Kix derives a limit of one replica per ${domain}, "
-          + "or build them with `kix.availability.spreadConstraints`. "
+          + " Remove custom `topologySpreadConstraints` and placement overrides so Kix derives a limit of 1 replica per ${domain}, "
+          + "or build spread constraints with `kix.availability.spreadConstraints`. "
           + perDomainHint;
       }
       ++ lib.optional (checked && replicasPerDomain != null) {

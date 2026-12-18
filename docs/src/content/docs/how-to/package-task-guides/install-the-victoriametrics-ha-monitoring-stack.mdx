@@ -45,9 +45,9 @@ vmselect and vminsert run two). Each multi-replica component gets a
 it also gets `topologySpreadConstraints`: at `node` availability each node runs
 at most one replica of a component, at `zone` availability each zone and each
 node runs at most one, and other levels or domains use best-effort spread. Any
-replica without a free node or zone stays `Pending`. At `node` and `zone`, an
-`extraSpec` that loosens that spread or lets a rollout start surge pods fails
-the build.
+replica without a free node or zone stays `Pending`. At `node` and `zone`,
+`extraSpec` overrides that allow replicas to share a node or zone (`[K3077]`)
+or allow surge pods during a rollout (`[K1335]`) fail the build.
 
 ## Set retention and storage
 

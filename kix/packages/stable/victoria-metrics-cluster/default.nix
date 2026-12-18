@@ -287,12 +287,13 @@ in
         options (downsampling, requestsLoadBalancer, per-component
         overrides). Setting `topologySpreadConstraints` on `vmstorage`,
         `vmselect`, or `vminsert` here replaces the default pod spread
-        constraints set from the availability level. At `node` and `zone`
-        the replacement must still keep the replicas on separate nodes or
-        zones (`[K3077]`), and `vminsert`'s `rollingUpdate` may not start
-        surge pods (`[K1335]`). A component whose `hpa` is set counts as
-        autoscaled: at `node` and `zone` it gets the spread and the budget
-        whatever its `replicaCount`.
+        constraints derived from the availability level; at `"node"` and
+        `"zone"`, custom constraints must still keep replicas on separate nodes
+        or zones (`[K3077]`), and `vminsert`'s `rollingUpdate` must not allow
+        surge pods (`[K1335]`). When `hpa` is set on a component, Kix treats it
+        as autoscaled at `"node"` and `"zone"` regardless of `replicaCount`,
+        applying spread constraints, a `PodDisruptionBudget`, and (on
+        `vminsert`) a no-surge rollout strategy.
       '';
     };
   };

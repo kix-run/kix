@@ -2,4 +2,4 @@
 kind = "added"
 packages = ["persistent-volume-claim"]
 +++
-The `persistent-volume-claim` package now gives its access modes as `out.accessModes`, separated by spaces, so a package that takes the claim as `storage` can tell whether pods on several nodes can mount it.
+No configuration changes are needed. The `persistent-volume-claim` package now exposes `out.accessModes` as a space-separated string of the claim's access modes, allowing consumer packages to check whether pods on multiple nodes can mount the volume.

@@ -118,9 +118,10 @@ in
       type = lib.types.nullOr lib.types.ints.positive;
       default = null;
       description = ''
-        Number of Caddy `Deployment` replicas. Null takes the count from the
-        cluster's availability level, or 1 when the `storage` claim is not
-        ReadWriteMany, because pods on several nodes cannot mount it.
+        Number of Caddy `Deployment` replicas. When `null` (the default), Kix
+        sets 1 replica if `storage` does not support `ReadWriteMany` (since pods
+        on multiple nodes cannot mount the claim), and otherwise derives the
+        count from the availability level.
       '';
     };
     resources = kix.options.resources {
@@ -195,7 +196,7 @@ in
         };
       };
       default = { };
-      description = "The HorizontalPodAutoscaler on the Deployment. Not rendered when the `storage` claim is not ReadWriteMany, since Caddy then runs one replica.";
+      description = "HorizontalPodAutoscaler configuration for the Deployment. Omitted when `storage` does not support `ReadWriteMany`, because Caddy then runs a single replica.";
     };
   };
 

@@ -115,7 +115,7 @@ let
         instance = where;
         message =
           if builtins.isString value.reason then
-            "meta.availability.reason is blank."
+            "meta.availability.reason cannot be empty or whitespace."
           else
             "meta.availability.reason must be a string, got ${builtins.typeOf value.reason}.";
         fix = "Set meta.availability.reason to a sentence explaining why the package cannot run at a higher level, for example `meta.availability.reason = \"Only one pod can write to the SQLite database at a time.\";`.";
@@ -307,7 +307,7 @@ let
           if !(value ? reason) then
             "${what} is missing `reason`, which must explain why multiple replicas can share a node or zone. Kix stopped evaluation."
           else if builtins.isString value.reason then
-            "`reason` in ${what} is blank; it must explain why multiple replicas can share a node or zone. Kix stopped evaluation."
+            "`reason` in ${what} cannot be empty or whitespace; it must explain why multiple replicas can share a node or zone. Kix stopped evaluation."
           else
             "`reason` in ${what} must be a string explaining why multiple replicas can share a node or zone, got ${builtins.typeOf value.reason}. Kix stopped evaluation.";
         fix = "Set `reason` to a short explanation, for example `reason = \"Workers scale with queue depth past the node count.\";`.";
@@ -344,7 +344,7 @@ let
             else if !(value ? reason) then
               "${what} is missing `reason`. Kix stopped evaluation."
             else if builtins.isString value.reason then
-              "`reason` in ${what} is blank. Kix stopped evaluation."
+              "`reason` in ${what} cannot be empty or whitespace. Kix stopped evaluation."
             else
               "`reason` in ${what} must be a string, got ${builtins.typeOf value.reason}. Kix stopped evaluation.";
           fix = "Set ${what} to `{ reason = \"...\"; }` explaining why this Deployment must start new pods before stopping old ones.";
@@ -512,10 +512,10 @@ let
       bypassesScheduler =
         lib.optional (
           nodeName != null && nodeName != ""
-        ) "Its pod template sets `nodeName`, so every replica runs on that one node."
+        ) "Its pod template sets `nodeName`, pinning every replica to a single node."
         ++
           lib.optional (schedulerName != null && schedulerName != "" && schedulerName != "default-scheduler")
-            "Its pod template names the scheduler `${toString schedulerName}`, which may not apply the spread.";
+            "Its pod template sets `schedulerName = \"${toString schedulerName}\"`, which may not enforce topology spread constraints.";
       antiAffinity = attrsOr ((attrsOr (podSpec.affinity or null)).podAntiAffinity or null);
       # A term with neither `namespaces` nor `namespaceSelector` counts the
       # pod's own namespace. An empty `namespaceSelector` counts every
@@ -574,29 +574,29 @@ let
             if !(hard c) then
               "Its topology spread constraint on `${key}` uses `ScheduleAnyway`, which the scheduler can ignore."
             else if !(c ? minDomains) || c.minDomains == null then
-              "Its `DoNotSchedule` spread constraint on `${key}` sets no `minDomains`, ${drain}."
+              "Its `DoNotSchedule` spread constraint on `${key}` omits `minDomains`, ${drain}."
             else if !(capsEachDomain c) then
               "Its `DoNotSchedule` spread constraint on `${key}` sets `minDomains = ${builtins.toJSON c.minDomains}` (below ${toString aboveAnyDomainCount}), ${drain}."
             else if !(selectsOwn (c.labelSelector or null)) then
-              "Its spread constraint on `${key}` does not select every pod of the workload (its selector must follow from the workload's own selector, and an empty one selects none), so the pods it leaves out, such as another revision's, are not counted."
+              "Its spread constraint on `${key}` does not match every pod of the workload (an empty `labelSelector` matches no pods, and every selector key must be fixed by the workload's pod selector), leaving unmatched pods uncounted."
             else if !(withinLimit c) then
-              "Its spread constraint on `${key}` allows ${
+              "Its spread constraint on `${key}` sets `maxSkew = ${
                 builtins.toJSON (c.maxSkew or null)
-              } replicas per ${domain}, more than ${toString max}."
+              }`, exceeding the limit of ${toString max} per ${domain}."
             else if !(countsEveryRevision c) then
-              "Its spread constraint on `${key}` sets `matchLabelKeys`, so the pods of one revision do not count the others' and a rollout can start a new pod ${on} a ${domain} beside an old one."
+              "Its spread constraint on `${key}` sets `matchLabelKeys`, counting each rollout revision separately so a new pod can start ${on} the same ${domain} before the old pod terminates."
             else
-              "Its spread constraint on `${key}` leaves out the pods on tainted nodes or on nodes outside the pod's node selector (`nodeTaintsPolicy` or `nodeAffinityPolicy` is `Honor`), so a cordon lets a replacement join another replica in the same zone. Set both to `Ignore`.";
+              "Its spread constraint on `${key}` excludes pods on tainted or unmatched nodes (`nodeTaintsPolicy` or `nodeAffinityPolicy` is `Honor`), allowing a replacement pod during a cordon to schedule into a zone that already runs a replica. Set both policies to `Ignore`.";
           termProblem =
             t:
             if !(selectsOwn (t.labelSelector or null)) then
               "Its required pod anti-affinity on `${key}` does not select every pod of the workload."
             else if !(coversOwnNamespace t) then
-              "Its required pod anti-affinity on `${key}` counts pods only in other namespaces."
+              "Its required pod anti-affinity on `${key}` does not cover the workload's own namespace (`${namespace}`)."
             else if listOr (t.mismatchLabelKeys or null) != [ ] then
-              "Its required pod anti-affinity on `${key}` sets `mismatchLabelKeys`, so it counts only pods whose labels differ from the new pod's, not its own siblings."
+              "Its required pod anti-affinity on `${key}` sets `mismatchLabelKeys`, excluding sibling pods with matching labels."
             else
-              "Its required pod anti-affinity on `${key}` sets `matchLabelKeys`, so the pods of one revision do not count the others'.";
+              "Its required pod anti-affinity on `${key}` sets `matchLabelKeys`, counting each rollout revision separately.";
           found =
             map spreadProblem spreads
             ++ map termProblem required
@@ -675,17 +675,17 @@ let
     lib.optional (replicas != null && !builtins.isInt replicas) {
       id = "K0523";
       inherit option;
-      message = "${what} requests ${builtins.toJSON replicas} replicas, which is not a whole number. Kix stopped evaluation.";
+      message = "${what} requests ${builtins.toJSON replicas} replicas, which is not an integer. Kix stopped evaluation.";
       fix = "Set the replica count to an integer, such as 3.";
     }
     ++ lib.optional (needsLimit && separation != [ ]) {
       id = "K3077";
       inherit option;
       message =
-        "${what} runs at availability \"${level}\", so its replicas must stay on separate ${domain}s, but its placement lets them share a ${domain}. "
+        "${what} runs at availability \"${level}\", which requires replicas to run on separate ${domain}s, but its pod placement allows replicas to share a ${domain}. "
         + lib.concatStringsSep " " separation
         + " Kix stopped evaluation.";
-      fix = "Remove the placement that ${option} sets, so the package's spread for the availability level applies, or set the instance's availability to \"${lower}\".";
+      fix = "Remove custom placement from `${option}` so the package's derived spread constraints apply, or lower `availability` on this instance to \"${lower}\".";
     }
     ++ lib.optional (needsLimit && strategy != null && strategyCanSurge strategy) {
       id = "K1335";
@@ -693,7 +693,7 @@ let
       message =
         "${what} limits replicas per ${domain}, but its rollout allows surge pods (maxSurge is unset or greater than 0). "
         + "Extra rollout pods would either stay Pending or share a ${domain} with running pods. Kix stopped evaluation.";
-      fix = "Set maxSurge to 0 in the rollout that ${option} sets, or remove that rollout so the package's applies, or set the instance's availability to \"${lower}\".";
+      fix = "Set `maxSurge = 0` (or `Recreate`) in `${option}`, remove the rollout strategy override from `${option}` so the package default applies, or lower `availability` on this instance to \"${lower}\".";
     }
     ++ lib.optional (needsLimit && overZones) {
       id = "K1040";
@@ -706,7 +706,7 @@ let
         + "leaving ${toString waiting} ${
           if waiting == 1 then "replica" else "replicas"
         } permanently Pending. Kix stopped evaluation.";
-      fix = "Lower the replica count to ${toString (zoneCount * perZone)} or fewer, declare more zones, or set the instance's availability to \"node\".";
+      fix = "Lower the replica count to ${toString (zoneCount * perZone)} or fewer, declare more zones in `cluster.capabilities.availabilityZones`, or set `availability = \"node\"` on this instance.";
     };
 
   # Return `{ replicasPerDomain; surge; }` for workload `kind` `name` of an
@@ -796,7 +796,7 @@ let
             instance = where;
             id = "K8462";
             message =
-              "${requestedFrom} is \"zone\", which requires two or more cluster.capabilities.availabilityZones, but this cluster declares "
+              "${requestedFrom} is \"zone\", which requires two or more entries in cluster.capabilities.availabilityZones, but this cluster declares "
               + (
                 if declaredZones == null then
                   "none"
@@ -805,10 +805,10 @@ let
                 else
                   "only one"
               )
-              + ". Without zones Kix cannot keep replicas in separate zones. Kix stopped the build.";
+              + ". Without at least two declared zones, Kix cannot spread replicas across zones. Kix stopped evaluation.";
             fix =
-              "Set cluster.capabilities.availabilityZones to the names of this cluster's zones (two or more), "
-              + "or lower ${requestedFrom} to \"node\".";
+              "Set `cluster.capabilities.availabilityZones` to a list of two or more zone names, "
+              + "or lower `${requestedFrom}` to \"node\".";
           }
         else if overSubstrate && sub.certain then
           {

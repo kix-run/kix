@@ -2,4 +2,4 @@
 kind = "fixed"
 library = ["scope.mkDeployment", "scope.mkStatefulSet"]
 +++
-At availability `node` or `zone`, a Deployment whose `spec.strategy` only restates the Kubernetes default (`null`, `{ }`, or `{ type = "RollingUpdate"; }`) now gets the rollout Kix derives, which starts no surge pod, instead of failing the build with `[K1335]`. A pod template whose `topologySpreadConstraints` is `null` now gets the derived spread instead of failing with `[K3077]`.
+No configuration changes are needed. At availability `node` or `zone`, a Deployment whose `spec.strategy` is `null`, `{ }`, or `{ type = "RollingUpdate"; }` now receives Kix's derived no-surge rollout strategy (`maxSurge = 0`, `maxUnavailable = 1`) instead of failing the build with `[K1335]`. Likewise, a pod template whose `topologySpreadConstraints` is `null` now receives Kix's derived spread constraints instead of failing with `[K3077]`.

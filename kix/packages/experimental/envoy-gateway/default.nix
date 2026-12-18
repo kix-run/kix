@@ -242,8 +242,8 @@ in
         replicas, a `RollingUpdate` strategy with `maxSurge = 0` and
         `maxUnavailable = 1` when running multiple replicas at availability
         `"node"` or `"zone"` (unless you set
-        `provider.kubernetes.envoyDeployment.strategy`, which may not start
-        surge pods there, `[K1335]`), and the
+        `provider.kubernetes.envoyDeployment.strategy`, which must not allow
+        surge pods; `[K1335]`), and the
         proxy Service type (`NodePort` when
         `cluster.roles.loadBalancer.binding = "absent"`, or `LoadBalancer`
         otherwise).
@@ -254,10 +254,11 @@ in
         `provider.kubernetes.envoyDeployment.container.image` (set
         `operandImages.envoy` on `envoy-gateway-controller` instead),
         `provider.kubernetes.envoyDeployment.pod.topologySpreadConstraints`,
-        and `mergeGateways`. At `"node"` and `"zone"` it also rejects a
-        `provider.kubernetes.envoyDeployment.patch` that changes the Deployment's `spec.replicas`, `spec.strategy`, or
-        the pod's `topologySpreadConstraints`, `affinity`, `nodeName`, or
-        `schedulerName`: set the typed `envoyDeployment` fields instead.
+        and `mergeGateways`. At `"node"` and `"zone"`,
+        `provider.kubernetes.envoyDeployment.patch` also cannot modify the
+        Deployment's `spec.replicas`, `spec.strategy`, or pod
+        `topologySpreadConstraints`, `affinity`, `nodeName`, or
+        `schedulerName`; configure the typed `envoyDeployment` fields instead.
       '';
     };
 
@@ -742,15 +743,18 @@ in
             {
               option = "proxySpec.provider.kubernetes.envoyDeployment.patch";
               message =
-                "proxySpec.provider.kubernetes.envoyDeployment.patch changes ${
+                "proxySpec.provider.kubernetes.envoyDeployment.patch modifies ${
                   lib.concatMapStringsSep ", " (p: "`${p}`") patchedProblems
-                } of the Envoy proxy Deployment of Gateway `${name}`. "
-                + "The package derives the spread, the PodDisruptionBudget, and the rollout from the typed fields, and a patch would replace them without the check that keeps replicas on separate nodes or zones.";
+                } on the Envoy proxy Deployment for Gateway `${name}`. "
+                + "At availability \"${availability}\", patching replica count, rollout strategy, or pod placement bypasses Kix's derived spread constraints, PodDisruptionBudget, and replica-separation checks. Kix stopped evaluation.";
               fix =
-                "Remove those paths from the patch. "
-                + lib.concatStringsSep " " (
-                  lib.mapAttrsToList (p: use: "Set `${use}` instead of `${p}`.") (
-                    lib.filterAttrs (p: use: use != null && builtins.elem p patchedProblems) patchedPaths
+                "Remove those paths from `proxySpec.provider.kubernetes.envoyDeployment.patch`."
+                + lib.optionalString (lib.any (p: patchedPaths.${p} != null) patchedProblems) (
+                  " "
+                  + lib.concatStringsSep " " (
+                    lib.mapAttrsToList (p: use: "Set `proxySpec.${use}` instead of `${p}`.") (
+                      lib.filterAttrs (p: use: use != null && builtins.elem p patchedProblems) patchedPaths
+                    )
                   )
                 );
             };
