@@ -797,12 +797,14 @@ fn say_nothing_to_apply(
 }
 
 /// Warn before confirmation when cluster nodes lack the labels required by
-/// `topologySpreadConstraints`.
+/// `topologySpreadConstraints`, or when a workload has more replicas than its
+/// hard spread lets the nodes hold.
 ///
-/// The compiler cannot inspect live cluster nodes, and a missing label under
-/// `DoNotSchedule` leaves pods unschedulable until readiness times out.
+/// The compiler cannot inspect live cluster nodes. A missing label under
+/// `DoNotSchedule`, or too few nodes for the replicas, leaves pods
+/// unschedulable until readiness times out.
 fn report_topology_labels(ctx: &CommandContext, client: &kube::Client, manifests: &[Value]) {
-    use kix::cluster::topology::{NodesOutcome, assess, list_nodes};
+    use kix::cluster::topology::{NodesOutcome, assess, assess_replica_fit, list_nodes};
 
     let keys = kix::cluster::topology::topology_keys(manifests);
     if keys.is_empty() {
@@ -821,6 +823,9 @@ fn report_topology_labels(ctx: &CommandContext, client: &kube::Client, manifests
                     output::dim("note:")
                 };
                 crate::say!("{tag} {}", finding.describe());
+            }
+            for overflow in assess_replica_fit(manifests, &nodes) {
+                crate::say!("{} {}", output::yellow("warn:"), overflow.describe());
             }
         }
         Ok(NodesOutcome::Forbidden) => {

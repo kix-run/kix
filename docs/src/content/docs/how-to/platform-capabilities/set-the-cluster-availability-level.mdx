@@ -66,6 +66,16 @@ The labels must exist on the nodes before a hard `node` or `zone` constraint
 can schedule its pods. `kix deploy` warns when a schedulable node lacks a label
 required by a hard constraint.
 
+`kix deploy` also warns, without blocking the deploy, when a Deployment or
+StatefulSet requests more replicas than its `DoNotSchedule` spread can fit
+across usable nodes, zones, or custom topology domains. When `minDomains` caps
+each domain, the warning reports how many replicas will stay `Pending`;
+otherwise, it warns that extra replicas share a domain today and reports how
+many will stay `Pending` when a future version of Kix enforces that limit. Kix
+excludes nodes ruled out by `nodeSelector`, required node affinity, or
+untolerated `NoSchedule` and `NoExecute` taints, and still counts cordoned or
+temporarily unready nodes.
+
 ## Inspect the result
 
 Evaluate the cluster and render the manifests to inspect the generated

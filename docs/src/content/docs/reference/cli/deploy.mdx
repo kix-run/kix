@@ -87,8 +87,9 @@ Set `KIX_TUI_HEIGHT` to a number of rows to cap the live view of
    dry run could not check. The dry run is skipped when there is nothing to
    apply or prune. It also prints
    warnings for node labels that `DoNotSchedule` spread or affinity rules
-   need but no schedulable node carries, and whether the working tree has
-   uncommitted changes. Under `--on-error stop`, a plan with a refused write
+   need but no schedulable node carries, for Deployments and StatefulSets
+   requesting more replicas than their `DoNotSchedule` spread can fit across
+   usable nodes or zones, and whether the working tree has uncommitted changes. Under `--on-error stop`, a plan with a refused write
    or a refused prune delete stops the deploy here, before anything is
    applied. With `--offline` the plan is not sent to the cluster. When
    pruning will delete or may delete stored data, the plan starts with a
