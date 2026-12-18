@@ -888,6 +888,12 @@ in
               }
             ];
           };
+          accept = [
+            {
+              rule = "architecture.serviceSelectorFromWorkload";
+              reason = "The Service selects the pods of every Loki component, which no one workload builds, and every component's config names it as the memberlist join address.";
+            }
+          ];
         };
 
         # Gossip, and gRPC to the address each pod registers in a ring.
@@ -1016,7 +1022,7 @@ in
             annotations."checksum/bucket-guard" = self.guardScript.out.contentHash;
             ceiling = {
               max = "none";
-              reason = "Loki 3.7.11 keeps delete requests in a store on the compactor's claim, and a second compactor would keep a second store that the first never reads.";
+              reason = "Loki ${release} keeps delete requests in a store on the compactor's claim, and a second compactor would keep a second store that the first never reads.";
             };
             initContainers = lib.singleton {
               name = "bucket-guard";
