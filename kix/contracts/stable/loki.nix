@@ -69,5 +69,17 @@ mkContract {
     # Return whether the Loki behind `dep` requires a tenant on every
     # request: true or false, or null when the provider does not say.
     tenantsEnabled = dep: dep.out.tenants.enabled or null;
+
+    # Return whether `id` is a tenant ID Loki accepts: at most 150
+    # characters of letters, digits, and `!-_.*'()`, and neither "." nor
+    # ".." (ValidTenantID in vendor/github.com/grafana/dskit/tenant/tenant.go
+    # at Loki 3.7.11). The character set leaves out `|`, which separates
+    # tenants in a query across several.
+    validTenant =
+      id:
+      builtins.stringLength id <= 150
+      && builtins.match "[a-zA-Z0-9!_.*'()-]+" id != null
+      && id != "."
+      && id != "..";
   };
 }

@@ -163,11 +163,11 @@ in
       { };
   lokiDatasource = autoDatasourceOption "Loki" "loki" "Loki" "loki" {
     tenants = lib.mkOption {
-      # Loki's tenant ID: at most 150 letters, digits, and !-_.*'(), and
-      # neither "." nor ".." (ValidTenantID in dskit's tenant package, which
-      # Loki 3.7 uses).
       type = lib.types.listOf (
-        lib.types.addCheck (lib.types.strMatching "[a-zA-Z0-9!_.*'()-]{1,150}") (t: t != "." && t != "..")
+        lib.types.addCheck lib.types.str kix.contracts.loki.helpers.validTenant
+        // {
+          description = "Loki tenant ID: at most 150 letters, digits, and !-_.*'(), and neither \".\" nor \"..\"";
+        }
       );
       default = [ ];
       example = [

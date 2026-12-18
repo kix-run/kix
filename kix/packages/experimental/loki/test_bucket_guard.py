@@ -45,10 +45,13 @@ class BucketGuard(unittest.TestCase):
             with open(os.path.join(path, "fake.tsdb.gz"), "w", encoding="utf-8") as f:
                 f.write("index")
 
-    def run_guard(self, bucket_from, today=None):
+    def run_guard(self, bucket_from, today=None, filesystem_period=True):
         os.environ.update(
             BUCKET_FROM=str(bucket_from), DATA_DIR=self.data, MARKER_FILE=self.marker
         )
+        os.environ.pop("NO_FILESYSTEM_PERIOD", None)
+        if not filesystem_period:
+            os.environ["NO_FILESYSTEM_PERIOD"] = "1"
         err = io.StringIO()
         with redirect_stdout(io.StringIO()), redirect_stderr(err):
             code = guard.main(today)
@@ -72,6 +75,21 @@ class BucketGuard(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn(f"set bucketFrom to {TODAY + DAY}", err)
         self.assertFalse(os.path.exists(self.marker))
+
+    def test_without_a_filesystem_period_old_claim_logs_are_refused(self):
+        self.table(TODAY - 30 * DAY)
+        code, err = self.run_guard(TODAY - DAY, filesystem_period=False)
+        self.assertEqual(code, 1)
+        self.assertIn("no filesystem period", err)
+        self.assertFalse(os.path.exists(self.marker))
+        # The same claim with the filesystem period restated starts.
+        self.assertEqual(self.run_guard(TODAY - DAY)[0], 0)
+
+    def test_without_a_filesystem_period_bucket_tables_are_accepted(self):
+        self.assertEqual(self.run_guard(TODAY - DAY, filesystem_period=False)[0], 0)
+        self.table(TODAY, where=("tsdb-shipper-active", "multitenant"))
+        self.table(TODAY, where=("tsdb-shipper-cache",))
+        self.assertEqual(self.run_guard(TODAY - DAY, filesystem_period=False)[0], 0)
 
     def test_an_empty_table_directory_left_by_a_query_is_not_logs(self):
         self.table(TODAY - DAY, empty=True)

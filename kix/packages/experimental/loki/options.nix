@@ -105,11 +105,11 @@ in
       With `tenants.overrides`, the package also locks
       `runtime_config.file`. With `rules`, it locks `ruler.storage`,
       `ruler.rule_path`, `ruler.wal.dir`, and
-      `storage_config.use_thanos_objstore`, and the
-      `ruler.alertmanager_url`, `ruler.enable_alertmanager_discovery`,
-      `ruler.remote_write.enabled`, and
-      `ruler.remote_write.clients.prometheusServer` keys it sets from the
-      alertmanager and prometheusServer dependencies.
+      `storage_config.use_thanos_objstore`. With an alerting rule and an
+      alertmanager dependency, it locks `ruler.alertmanager_url` and
+      `ruler.enable_alertmanager_discovery`. With a recording rule, it
+      locks `ruler.remote_write.enabled`, and with a prometheusServer
+      dependency too, `ruler.remote_write.clients.prometheusServer`.
 
       Loki runs with `-config.expand-env=true`, so `''${NAME}` in a value
       reads the container's env var NAME (set it through `env`); an unset
@@ -140,9 +140,9 @@ in
       `-compactor.deletion-marker-object-store-prefix` also fail evaluation.
       With `tenants.overrides`, so does `-runtime-config.file`. With
       `rules`, so do `-ruler.storage.*`, `-ruler.rule-path`,
-      `-ruler.wal.dir`, `-ruler.alertmanager-url`,
-      `-ruler.alertmanager-discovery`, `-ruler.remote-write.enabled`, and
-      `-use-thanos-objstore`.
+      `-ruler.wal.dir`, and `-use-thanos-objstore`. Under the same
+      conditions as the settings above, so do `-ruler.alertmanager-url`,
+      `-ruler.alertmanager-discovery`, and `-ruler.remote-write.enabled`.
     '';
   };
 

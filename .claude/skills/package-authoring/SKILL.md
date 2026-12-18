@@ -721,7 +721,7 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | `mergeArgs`, owned flags stated once with their values | `cert-manager/controller.nix`:397-416 |
 | `mergeArgs`, refused flags from owned env groups | keycloak:404-429 |
 | `mergeArgs` with `defaults` that `extraArgs` can override | node-exporter:115-150; a default kept first, `victoria-metrics-operator/operator.nix`:303-317 |
-| `mergeArgs` with `parser = "go"`, `parser = "paerser"`, and `families` | loki:472, conditional `families` `loki/config.nix`:367-399; traefik:442, 506-509 |
+| `mergeArgs` with `parser = "go"`, `parser = "paerser"`, and `families` | loki:492, conditional `families` `loki/config.nix`:366-384 and `loki/rules.nix`:419-440; traefik:442, 506-509 |
 | `mergeArgs` with `parser = "component-base"` | descheduler:269-272 |
 | `mergeArgs` with a flag and its value as two words, written as a list item of `flags` | `clickhouse-logs/vector-agent.nix`:223-239; several values, spegel:307-309 |
 | `mergeArgs` on an attribute set of flags | victoria-metrics-agent:189-210 |

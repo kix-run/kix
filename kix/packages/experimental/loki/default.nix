@@ -163,10 +163,11 @@
 # the pod template carries no checksum of it. The retention periods there
 # get the same whole-day checks as `retention`. The first override, and
 # each tenant's first rules below, add a volume to the pod, so that deploy
-# restarts it. The health check names a
-# tenant when tenants are on. On kind, with tenants on, a line pushed as
-# one tenant read back as that tenant, not as another, and across both
-# with `querier.multi_tenant_queries_enabled`; a query without a tenant was
+# restarts it. The health check names a tenant when tenants are on.
+# Changing `tenants.enabled` on an instance that holds logs hides them,
+# and nothing refuses it. On kind, with tenants on, a line pushed as one
+# tenant could be read as that tenant only, and as both together with
+# `querier.multi_tenant_queries_enabled`. A query without a tenant was
 # refused.
 #
 # Rules: `rules.<tenant>.<file>` holds rule groups. Each tenant's files are
@@ -185,7 +186,9 @@
 # rule with no `out.remoteWriteUrl` and no
 # `settings.ruler.remote_write.clients`. It checks each file's shape, and
 # leaves the LogQL in `expr` to Loki, which refuses a file it cannot parse
-# when it loads it. Without rules, the dependencies change nothing. On kind,
+# when it loads it. An alertmanager provider that names only
+# `out.serviceUrl`, such as a `kix.mkImport`, gets its alerts at that URL
+# without DNS discovery. Without rules, the dependencies change nothing. On kind,
 # under default deny, an alert reached the Alertmanager's API, and a
 # recorded series reached a victoria-metrics-cluster.
 #
@@ -371,6 +374,7 @@ let
         runtimeFile = "${runtimeDir}/runtime.yaml";
       };
       ruleParts = rules.configFor {
+        onBucket = bucket != null;
         inherit
           config
           dataPath
@@ -392,6 +396,7 @@ let
       };
       inherit (tenantParts) runtime;
       ruleFiles = ruleParts.files;
+      ruleFlags = ruleParts.flags;
     };
 in
 {
@@ -447,6 +452,9 @@ in
         onBucket = bucket != null;
         mergedConfig = rendered.merged;
         multiTenantQueries = mergedConfig.querier.multi_tenant_queries_enabled or false;
+        hasFilesystemPeriod = builtins.any (p: (p.object_store or null) == "filesystem") (
+          mergedConfig.schema_config.configs or [ ]
+        );
         credentials = if onBucket then bucket.out.credentials else null;
         guardRuntime = kix.healthCheck.runtimes.python;
         guardPy = builtins.readFile ./bucket-guard.py;
@@ -500,8 +508,8 @@ in
           ++ ownedFlags {
             inherit onBucket;
             overridesOn = config.tenants.overrides != { };
-            rulesOn = config.rules != { };
-          };
+          }
+          ++ rendered.ruleFlags;
         } config.extraArgs;
       in
       {
@@ -680,6 +688,7 @@ in
                         DATA_DIR = dataPath;
                         MARKER_FILE = "${dataPath}/bucket-from";
                       }
+                      // lib.optionalAttrs (!hasFilesystemPeriod) { NO_FILESYSTEM_PERIOD = "1"; }
                     );
                     resources = {
                       requests = {

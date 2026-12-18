@@ -1233,9 +1233,29 @@ in
       }
     )
     && !lokiFails (rules [ alertRule ] // { extra = alertmanagerStub amOut; })
-    && lokiFails (
-      rules [ alertRule ] // { extra = alertmanagerStub { serviceUrl = "http://am.example.net"; }; }
+    # A provider with only a URL gets the alerts there, without discovery.
+    && (
+      (lokiConfig (
+        manifests (
+          lokiCluster (
+            rules [ alertRule ]
+            // {
+              extra = alertmanagerStub { serviceUrl = "http://am.example.net:9093"; };
+            }
+          )
+        )
+      )).ruler == {
+        storage = {
+          type = "local";
+          local.directory = "/etc/loki-rules";
+        };
+        rule_path = "/var/loki/rules-temp";
+        wal.dir = "/var/loki/ruler-wal";
+        enable_alertmanager_discovery = false;
+        alertmanager_url = "http://am.example.net:9093";
+      }
     )
+    && lokiFails (rules [ alertRule ] // { extra = alertmanagerStub { namespace = "logs"; }; })
     && lokiFails (rules [ recordRule ])
     && lokiFails (rules [ recordRule ] // { extra = noUrl; })
     && !lokiFails (rules [ alertRule ] // { extra = noUrl // alertmanagerStub amOut; })
@@ -1279,6 +1299,20 @@ in
     && lokiFails (one [ (recordRule // { "for" = "5m"; }) ])
     && lokiFails (one [ (recordRule // { annotations.summary = "x"; }) ])
     && lokiFails (one [ (alertRule // { "for" = "five minutes"; }) ])
+    # Loki refuses these names, and one refused file stops every reload.
+    && lokiFails (one [ (recordRule // { record = "shop-errors"; }) ])
+    && lokiFails (one [ (recordRule // { labels."team-name" = "a"; }) ])
+    && lokiFails (one [ (alertRule // { annotations."run-book" = "a"; }) ])
+    && !lokiFails (one [
+      (recordRule // { labels.team_name = "a"; })
+      (
+        alertRule
+        // {
+          alert = "Shop errors";
+          annotations.run_book = "a";
+        }
+      )
+    ])
     && lokiFails (groups [
       (group "a")
       (group "a")
@@ -1355,6 +1389,28 @@ in
     && !lokiFails (on {
       extraArgs = [ "-ruler.evaluation-interval=30s" ];
     })
+    && lokiFails (on {
+      extraArgs = [ "-ruler.alertmanager-url=http://elsewhere:9093" ];
+    })
+    && lokiFails (on {
+      extraArgs = [ "-ruler.remote-write.enabled=false" ];
+    })
+    # The alerting and remote-write flags follow the same conditions as
+    # their settings: open without an alerting or a recording rule.
+    && !lokiFails {
+      config = {
+        rules = rulesFor [ "fake" ] [ recordRule ];
+        extraArgs = [ "-ruler.alertmanager-url=http://elsewhere:9093" ];
+      };
+      extra = remoteWriteStub rwOut;
+    }
+    && !lokiFails {
+      config = {
+        rules = rulesFor [ "fake" ] [ alertRule ];
+        extraArgs = [ "-ruler.remote-write.enabled=false" ];
+      };
+      extra = alertmanagerStub amOut;
+    }
     && !lokiFails { config.settings.ruler.storage.type = "local"; }
     && !lokiFails { config.extraArgs = [ "-ruler.wal.dir=/tmp" ]; };
 
@@ -1460,10 +1516,16 @@ in
           tenants.enabled = true;
         };
       helmPeriod = period "2024-04-01" "s3" "loki_index_";
-      rendered = lokiConfig (manifests (lokiCluster (configs "2024-04-01" [ helmPeriod ])));
+      takeover = manifests (lokiCluster (configs "2024-04-01" [ helmPeriod ]));
+      rendered = lokiConfig takeover;
+      # The bucket-guard init container learns that the schema has no
+      # filesystem period, and then refuses a claim with filesystem logs.
+      guardEnv = ms: map (e: e.name) (builtins.head (lokiPod ms).spec.initContainers).env;
     in
     (
       !lokiFails (configs "2024-04-01" [ helmPeriod ])
+      && builtins.elem "NO_FILESYSTEM_PERIOD" (guardEnv takeover)
+      && !builtins.elem "NO_FILESYSTEM_PERIOD" (guardEnv (manifests (lokiCluster (withBucket { }))))
       && rendered.schema_config.configs == [ helmPeriod ]
       && rendered.limits_config.retention_period == "0s"
       && rendered.compactor.retention_enabled
@@ -1479,6 +1541,11 @@ in
           (period "2025-01-01" "s3" "index_")
         ]
       )
+      # A BoltDB period in the bucket is refused at bucketFrom too, which
+      # is where the takeover's periods start.
+      &&
+        (refusalOf (configs "2024-04-01" [ (helmPeriod // { store = "boltdb-shipper"; }) ])).id or null
+        == "K5155"
       && lokiFails (
         configs "2025-01-01" [
           (period "2023-01-01" "s3" "loki_index_")

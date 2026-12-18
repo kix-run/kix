@@ -206,6 +206,7 @@ A `kix.mkImport` may set only `serviceUrl`. A consumer then cannot know whether 
 | Helper | Signature | Behavior |
 | --- | --- | --- |
 | `kix.contracts.loki.helpers.tenantsEnabled` | `dep -> bool or null` | Returns `dep.out.tenants.enabled`, or `null` when the provider leaves `tenants` out. |
+| `kix.contracts.loki.helpers.validTenant` | `string -> bool` | Returns whether Loki accepts the string as a tenant ID: at most 150 letters, digits, and `!-_.*'()`, and neither `.` nor `..`. |
 
 ---
 

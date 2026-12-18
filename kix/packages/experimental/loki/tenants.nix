@@ -8,17 +8,7 @@
 # template carries no checksum of the ConfigMap that holds it.
 { lib, kix }:
 let
-  # Loki's rule for a tenant ID: at most 150 characters of letters, digits,
-  # and `!-_.*'()`, and neither "." nor ".." (ValidTenantID in
-  # vendor/github.com/grafana/dskit/tenant/tenant.go at Loki 3.7.11). The
-  # character set leaves out `|`, which separates tenants in a query across
-  # several.
-  validTenant =
-    id:
-    builtins.stringLength id <= 150
-    && builtins.match "[a-zA-Z0-9!_.*'()-]+" id != null
-    && id != "."
-    && id != "..";
+  inherit (kix.contracts.loki.helpers) validTenant;
 
   # The limits the `retention` options set.
   retentionKeys = [

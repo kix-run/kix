@@ -11,6 +11,18 @@
 # too, and with a bucket the ruler would look for rules there.
 { lib, kix }:
 let
+  # Label and annotation names: letters, digits, and `_`, not starting
+  # with a digit.
+  labelName = "[a-zA-Z_][a-zA-Z0-9_]*";
+  namedAttrs =
+    elemType:
+    lib.types.addCheck (lib.types.attrsOf elemType) (
+      a: builtins.all (n: builtins.match labelName n != null) (builtins.attrNames a)
+    )
+    // {
+      description = "attribute set of ${elemType.description} whose names are letters, digits, and `_`, not starting with a digit";
+    };
+
   rule = lib.types.submodule {
     options = {
       alert = lib.mkOption {
@@ -18,10 +30,13 @@ let
         default = null;
         description = "Name of the alert this rule raises. Set exactly one of `alert` and `record`.";
       };
+      # Loki 3.7.11 refuses a file whose recording rule names a series
+      # outside this pattern, or whose label or annotation names fall
+      # outside `labelName` below.
       record = lib.mkOption {
-        type = lib.types.nullOr lib.types.nonEmptyStr;
+        type = lib.types.nullOr (lib.types.strMatching "[a-zA-Z_:][a-zA-Z0-9_:]*");
         default = null;
-        description = "Name of the series this recording rule writes through remote write. Set exactly one of `alert` and `record`.";
+        description = "Name of the series this recording rule writes through remote write: letters, digits, `_`, and `:`, not starting with a digit. Set exactly one of `alert` and `record`.";
       };
       expr = lib.mkOption {
         type = lib.types.nonEmptyStr;
@@ -34,12 +49,12 @@ let
         description = "How long the alert's condition holds before it fires. Alerts only.";
       };
       labels = lib.mkOption {
-        type = lib.types.attrsOf lib.types.str;
+        type = namedAttrs lib.types.str;
         default = { };
         description = "Labels added to the alert or the recorded series.";
       };
       annotations = lib.mkOption {
-        type = lib.types.attrsOf lib.types.str;
+        type = namedAttrs lib.types.str;
         default = { };
         description = "Annotations on the alert, such as `summary` and `description`. Alerts only.";
       };
@@ -135,7 +150,9 @@ in
       is lowercase letters, digits, and `-`, at most 57 characters.
 
       An alerting rule (`alert`) sends to the `alertmanager` dependency,
-      or to `settings.ruler.alertmanager_url` without one. A recording
+      found by DNS SRV record, or to its `out.serviceUrl` when the
+      provider names no `portName` and `fqdn`, such as a `kix.mkImport`.
+      Without the dependency it sends to `settings.ruler.alertmanager_url`. A recording
       rule (`record`) writes through remote write to the `prometheusServer`
       dependency's `out.remoteWriteUrl`, or to the clients in
       `settings.ruler.remote_write.clients` without one. The build checks
@@ -145,10 +162,12 @@ in
   };
 
   # Return what `rules` adds to config.yaml, as mergeSettings in config.nix
-  # takes it, and `files`, each tenant's rule files as ConfigMap data.
+  # takes it, the `extraArgs` flags it owns, and `files`, each tenant's rule
+  # files as ConfigMap data.
   configFor =
     {
       config,
+      onBucket,
       dataPath,
       rulesDir,
       validTenant,
@@ -247,14 +266,25 @@ in
       # Alerts go to the dependency's Service. The alertmanager package's
       # Service is headless, so the ruler looks up its pods by DNS SRV
       # record, and Loki then requires the `_<port>._tcp.<host>` form
-      # (pkg/ruler/base/notifier.go).
-      alertmanagerUrl =
+      # (pkg/ruler/base/notifier.go). A provider that names only a URL,
+      # such as a kix.mkImport, gets its alerts at that URL.
+      alertmanagerTarget =
         if !(alerting && alertmanager != null) then
           null
         else if alertmanager.out ? portName && alertmanager.out ? fqdn then
-          "http://_${alertmanager.out.portName}._tcp.${alertmanager.out.fqdn}/"
+          {
+            url = "http://_${alertmanager.out.portName}._tcp.${alertmanager.out.fqdn}/";
+            discovery = true;
+          }
+        else if builtins.isString (alertmanager.out.serviceUrl or null) then
+          {
+            url = alertmanager.out.serviceUrl;
+            discovery = false;
+          }
         else
           false;
+      alertmanagerUrl =
+        if builtins.isAttrs alertmanagerTarget then alertmanagerTarget.url else alertmanagerTarget;
       remoteWriteUrl =
         if !(recording && prometheusServer != null) then
           null
@@ -264,8 +294,8 @@ in
       wiringProblems =
         lib.optional (alertmanagerUrl == false) {
           dependency = "alertmanager";
-          message = "deps.alertmanager resolved to an instance whose out has no portName and fqdn, so the ruler cannot find its pods.";
-          fix = "Wire an alertmanager instance from packages.experimental.alertmanager. For an Alertmanager outside the cluster, set settings.ruler.alertmanager_url and let the kix.mkImport answer another alias, so this instance does not bind it.";
+          message = "deps.alertmanager resolved to an instance whose out has no portName and fqdn, and no serviceUrl, so the ruler has no address to send alerts to.";
+          fix = "Wire an alertmanager instance from packages.experimental.alertmanager, or give the kix.mkImport out.serviceUrl, the Alertmanager's base URL.";
         }
         ++
           lib.optional
@@ -313,7 +343,7 @@ in
         wal.dir = "${dataPath}/ruler-wal";
       }
       // lib.optionalAttrs (builtins.isString alertmanagerUrl) {
-        enable_alertmanager_discovery = true;
+        enable_alertmanager_discovery = alertmanagerTarget.discovery;
         alertmanager_url = alertmanagerUrl;
       }
       // lib.optionalAttrs recording {
@@ -384,6 +414,30 @@ in
           use = "deps.prometheusServer";
         }
       );
+      # Loki applies flags after the config file, so each flag that sets a
+      # path above is refused too, under the same conditions.
+      flags =
+        lib.optional on {
+          families = [ "-ruler.storage" ];
+          names = [
+            "-ruler.rule-path"
+            "-ruler.wal.dir"
+          ]
+          # A bucket refuses it already.
+          ++ lib.optional (!onBucket) "-use-thanos-objstore";
+          reason = "it overrides the ruler storage this package sets for `rules`.";
+        }
+        ++ lib.optional (builtins.isString alertmanagerUrl) {
+          names = [
+            "-ruler.alertmanager-url"
+            "-ruler.alertmanager-discovery"
+          ];
+          reason = "it overrides ruler.alertmanager_url, which this package derives from deps.alertmanager.";
+        }
+        ++ lib.optional recording {
+          names = [ "-ruler.remote-write.enabled" ];
+          reason = "it overrides ruler.remote_write.enabled, which this package sets for recording rules.";
+        };
       problems = map (p: { option = "rules"; } // p) (tenantProblems ++ shapeProblems) ++ wiringProblems;
       files = lib.mapAttrs (
         _: tenantFiles:

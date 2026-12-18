@@ -12,7 +12,6 @@
 #   replicationFactor  `common.replication_factor`
 #   addresses          settings naming the addresses components dial,
 #                      merged into the built-in settings and locked
-#   reason             why `settings` may not change the four above
 {
   scope,
   lib,
@@ -255,7 +254,8 @@ let
         "object_store"
       ]
     ]
-    # The ring defaults for every component, which `ring.reason` explains.
+    # The ring defaults for every component, which the importing package
+    # decides.
     # A component's own ring keys (`ingester.lifecycler.ring`) take
     # precedence over `common` in Loki and are not locked.
     ++ [
@@ -317,7 +317,6 @@ let
     {
       onBucket,
       overridesOn,
-      rulesOn,
     }:
     let
       locks = path: names: {
@@ -382,22 +381,7 @@ let
         reason = "it overrides the S3 bucket settings configured from deps.s3Bucket (configure the bucket on the deps.s3Bucket provider, or set HTTP tuning under settings.common.storage.s3).";
       }
     ]
-    ++ lib.optional overridesOn (locks "runtime_config.file" [ "-runtime-config.file" ])
-    ++ lib.optionals rulesOn [
-      {
-        families = [ "-ruler.storage" ];
-        names = [
-          "-ruler.rule-path"
-          "-ruler.wal.dir"
-          "-ruler.alertmanager-url"
-          "-ruler.alertmanager-discovery"
-          "-ruler.remote-write.enabled"
-        ]
-        # A bucket refuses it already.
-        ++ lib.optional (!onBucket) "-use-thanos-objstore";
-        reason = "it overrides the ruler settings this package derives from `rules` and the alertmanager and prometheusServer dependencies.";
-      }
-    ];
+    ++ lib.optional overridesOn (locks "runtime_config.file" [ "-runtime-config.file" ]);
 
   # Refuse schema periods that would read or write the wrong store. With a
   # bucket, one period starts on `bucketFrom`, and every period from then on
@@ -405,8 +389,10 @@ let
   #
   # The periods before `bucketFrom` are on the claim when the instance has
   # a filesystem period. Without one they may be TSDB periods in the
-  # bucket, so an instance can read a bucket another Loki wrote. BoltDB
-  # periods there stay refused, because Loki 4.0 removes BoltDB.
+  # bucket, so an instance can read a bucket another Loki wrote; the
+  # bucket-guard init container then refuses a claim that holds filesystem
+  # logs. Every bucket period uses the TSDB store, because Loki 4.0 removes
+  # BoltDB.
   checkSchema =
     bucket: merged:
     let
@@ -422,14 +408,9 @@ let
       onClaim = p: storeOf p == "filesystem";
       hasFilesystem = builtins.any onClaim configs;
       wrong = builtins.filter (
-        p:
-        if fromOf p >= bucket.from then
-          !(inBucket p)
-        else if hasFilesystem then
-          !(onClaim p)
-        else
-          !(inBucket p && (p.store or null) == "tsdb")
+        p: if hasFilesystem && fromOf p < bucket.from then !(onClaim p) else !(inBucket p)
       ) configs;
+      notTsdb = builtins.filter (p: inBucket p && (p.store or null) != "tsdb") configs;
       startsOnTime = builtins.any (p: fromOf p == bucket.from && inBucket p) configs;
       # bucket-guard.py finds the filesystem store's tables by the name
       # `index_<day>`, so every filesystem period keeps the package's prefix
@@ -441,10 +422,17 @@ let
         if hasFilesystem then
           "Every period before ${bucket.from} must set object_store = \"filesystem\""
         else
-          "Every period before ${bucket.from} must set store = \"tsdb\" and object_store = \"s3\" (with no filesystem period, those periods are in the bucket)";
+          "Every period before ${bucket.from} must set object_store = \"s3\" (with no filesystem period, those periods are in the bucket)";
     in
     if bucket == null then
       merged
+    else if notTsdb != [ ] then
+      scope.fail {
+        option = "settings.schema_config.configs";
+        id = "K5155";
+        message = "With deps.s3Bucket, every schema period in the bucket must set store = \"tsdb\", because Loki 4.0 removes the BoltDB shipper. Periods with another store: ${builtins.toJSON notTsdb}.";
+        fix = "Set store = \"tsdb\" and schema = \"v13\" on these periods. A bucket another Loki wrote with the BoltDB shipper needs that Loki to move to TSDB first.";
+      }
     else if renamed != [ ] then
       scope.fail {
         option = "settings.schema_config.configs";
