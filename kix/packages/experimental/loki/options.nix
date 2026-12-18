@@ -152,6 +152,20 @@ in
 
   env = kix.options.env;
 
+  storage = {
+    size = lib.mkOption {
+      type = kix.types.quantity;
+      default = "10Gi";
+      example = "20Gi";
+      description = "Size of each pod's PersistentVolumeClaim when the instance runs several replicas (with `deps.s3Bucket`, above availability `none`). The claim holds the write-ahead log, the index Loki is building and the index it has downloaded, and the compactor's and ruler's working files. One replica mounts the claim of `deps.storage` instead. Kubernetes cannot resize a StatefulSet's `volumeClaimTemplates` in place, so changing `storage.size` does not resize existing claims.";
+    };
+    storageClassName = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "StorageClass for each pod's claim when the instance runs several replicas. When `null`, Kix uses the `storageClasses` dependency if one is bound, or the cluster's default StorageClass.";
+    };
+  };
+
   bucketGuard.image = kix.options.image {
     inherit (kix.healthCheck.runtimes.python.image) repository tag digest;
     description = "Python container image for the `bucket-guard` init container, which runs when `deps.s3Bucket` is set and blocks startup if `bucketFrom` would hide existing logs on the volume claim.";

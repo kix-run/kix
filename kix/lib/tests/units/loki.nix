@@ -60,9 +60,17 @@ let
       extra ? { },
       # The loki instance's own `deps`.
       deps ? { },
+      # With `bucket`, run several replicas at the cluster's level (node)
+      # on claims of their own. Otherwise a bucket-backed Loki is held at
+      # one replica beside the `storage` claim.
+      replicated ? false,
+      # The loki instance's availability, when it is not the above.
+      availability ? null,
+      # Bind the `standard` class import as the storageClasses dependency.
+      storageClasses ? false,
     }:
     extra
-    // {
+    // lib.optionalAttrs (!replicated) {
       storage = {
         package = pvcPackage;
         config = {
@@ -70,12 +78,23 @@ let
           storageClassName = "standard";
         };
       };
+    }
+    // {
       standard-class = storageClassImport "standard";
       loki = {
         package = lokiPackage;
         inherit config;
-        deps = deps // lib.optionalAttrs bucket { s3Bucket = ref.${ns}.logs-bucket; };
-      };
+        deps =
+          deps
+          // lib.optionalAttrs bucket { s3Bucket = ref.${ns}.logs-bucket; }
+          // lib.optionalAttrs storageClasses { storageClasses = ref.${ns}.standard-class; };
+      }
+      // (
+        if availability != null then
+          { inherit availability; }
+        else
+          lib.optionalAttrs (bucket && !replicated) { availability = "none"; }
+      );
     }
     // lib.optionalAttrs bucket {
       logs-bucket-key = {
@@ -182,6 +201,17 @@ let
     bucket = true;
     config = {
       bucketFrom = "2026-01-01";
+    }
+    // config;
+  };
+
+  # A Loki on a bucket with no filesystem period, at the test cluster's
+  # level (`node`), so it runs several replicas on claims of their own.
+  replicatedWith = config: {
+    bucket = true;
+    replicated = true;
+    config = {
+      bucketFrom = "2024-01-01";
     }
     // config;
   };
@@ -347,6 +377,7 @@ in
         (lokiPackage {
           inherit lib;
           kix = kixlib;
+          availability = "none";
           scope = {
             instanceName = "loki";
             namespaceName = "logs";
@@ -1617,4 +1648,321 @@ in
         ]
     )
     || throw "loki ruler alerts: ${builtins.toJSON (has both)}";
+
+  # With a bucket above `none`, three pods share a memberlist ring found
+  # through the headless Service, each registering its own IP, and each
+  # runs on a claim of its own, of the class the storageClasses dependency
+  # names. Rule groups are shared among the pods, and the delete API is
+  # off. At `none` the same instance keeps one pod on the storage claim and
+  # the in-memory ring.
+  loki-replicas-config =
+    let
+      ms = manifests (
+        lokiCluster (
+          replicatedWith { storage.size = "3Gi"; }
+          // {
+            storageClasses = true;
+          }
+        )
+      );
+      cfg = lokiConfig ms;
+      sts = byName "loki" (ofKind "StatefulSet" ms);
+      headless = byName "loki-headless" (ofKind "Service" ms);
+      podIp = lib.findFirst (e: e.name == "POD_IP") null (lokiContainer ms).env;
+      claim = builtins.head sts.spec.volumeClaimTemplates;
+      guard = builtins.head sts.spec.template.spec.initContainers;
+      one = manifests (
+        lokiCluster (
+          replicatedWith { }
+          // {
+            replicated = false;
+            availability = "none";
+          }
+        )
+      );
+      oneCfg = lokiConfig one;
+      oneSts = byName "loki" (ofKind "StatefulSet" one);
+      unnamed =
+        builtins.head
+          (byName "loki" (ofKind "StatefulSet" (manifests (lokiCluster (replicatedWith { })))))
+          .spec.volumeClaimTemplates;
+    in
+    (
+      sts.spec.replicas == 3
+      && cfg.common.replication_factor == 3
+      && cfg.common.instance_addr == "\${POD_IP}"
+      && cfg.common.ring.kvstore.store == "memberlist"
+      && cfg.memberlist.join_members == [ "dns+loki-headless.logs.svc.cluster.local:7946" ]
+      && cfg.memberlist.bind_port == 7946
+      && cfg.memberlist.cluster_label == "logs/loki"
+      && cfg.memberlist.rejoin_interval == "1m"
+      && cfg.ruler.enable_sharding
+      && cfg.limits_config.deletion_mode == "disabled"
+      && cfg.ingester.wal.flush_on_shutdown
+      && podIp.valueFrom.fieldRef.fieldPath == "status.podIP"
+      && headless.spec.publishNotReadyAddresses
+      && claim.metadata.name == "data"
+      && claim.spec.resources.requests.storage == "3Gi"
+      && claim.spec.storageClassName == "standard"
+      && !(unnamed.spec ? storageClassName)
+      && builtins.elem {
+        name = "data";
+        mountPath = "/var/loki";
+      } (lokiContainer ms).volumeMounts
+      && builtins.elem {
+        name = "data";
+        mountPath = "/var/loki";
+      } guard.volumeMounts
+      && lib.findFirst (e: e.name == "NO_FILESYSTEM_PERIOD") null guard.env != null
+      && !(builtins.any (v: v.name == "data") sts.spec.template.spec.volumes)
+      && byName "loki" (ofKind "PodDisruptionBudget" ms) != null
+      && oneSts.spec.replicas == 1
+      && !(oneSts.spec ? volumeClaimTemplates)
+      && builtins.any (v: v.name == "data" && v ? persistentVolumeClaim) oneSts.spec.template.spec.volumes
+      && oneCfg.common.ring.kvstore.store == "inmemory"
+      && oneCfg.common.instance_addr == "127.0.0.1"
+      && oneCfg.common.replication_factor == 1
+      && !(oneCfg ? memberlist)
+      && !(oneCfg.limits_config ? deletion_mode)
+      && !(oneCfg ? ruler)
+      && byName "loki" (ofKind "PodDisruptionBudget" one) == null
+    )
+    || throw "loki replicas config: ${
+      builtins.toJSON {
+        inherit (sts.spec) replicas;
+        inherit claim;
+        memberlist = cfg.memberlist or null;
+      }
+    }";
+
+  # Without a bucket the instance stays at one replica whatever the level,
+  # under a ceiling on the StatefulSet. With a bucket it runs three at
+  # every level above `none`.
+  loki-replicas-levels =
+    let
+      replicasAt =
+        args: level:
+        (byName "loki" (ofKind "StatefulSet" (manifests (lokiCluster (args // { availability = level; })))))
+        .spec.replicas;
+      # `zone` needs zones; loki-replicas-zones covers it.
+      levels = [
+        "pod"
+        "node"
+      ];
+    in
+    (
+      builtins.all (l: replicasAt { } l == 1) ([ "none" ] ++ levels)
+      && builtins.all (l: replicasAt (replicatedWith { }) l == 3) levels
+    )
+    || throw "loki replicas levels: ${
+      builtins.toJSON (
+        map (l: [
+          l
+          (replicasAt { } l)
+        ]) levels
+      )
+    }";
+
+  # Several replicas refuse a storage dependency, which one pod at a time
+  # can mount, and a filesystem schema period, whose logs are on one claim.
+  # One replica refuses a missing storage dependency. Each refusal sits
+  # beside the same instance without the refused value.
+  loki-replicas-volume-refusals =
+    let
+      fs = {
+        from = "2023-01-01";
+        store = "tsdb";
+        object_store = "filesystem";
+        schema = "v13";
+        index = {
+          prefix = "index_";
+          period = "24h";
+        };
+      };
+      checks = {
+        # The `storage` claim beside an instance that runs three pods.
+        storageBoundRefused = lokiFails (
+          replicatedWith { }
+          // {
+            replicated = false;
+            availability = "node";
+          }
+        );
+        control = !lokiFails (replicatedWith { });
+        packagePeriodRefused = lokiFails (replicatedWith {
+          bucketFrom = "2026-01-01";
+        });
+        settingsPeriodRefused = lokiFails (replicatedWith {
+          settings.schema_config.configs = [
+            fs
+            (
+              fs
+              // {
+                from = "2024-01-01";
+                object_store = "s3";
+              }
+            )
+          ];
+        });
+        periodOneReplica =
+          !lokiFails (
+            replicatedWith { bucketFrom = "2026-01-01"; }
+            // {
+              replicated = false;
+              availability = "none";
+            }
+          );
+        noStorageRefused = lokiFails { replicated = true; };
+        storageControl = !lokiFails { };
+      };
+    in
+    builtins.all lib.id (builtins.attrValues checks)
+    || throw "loki replicas volume refusals: ${builtins.toJSON checks}";
+
+  # With several replicas the package owns the memberlist settings, rule
+  # sharding, and the deletion mode, in settings, in tenants.overrides, and
+  # as flags. One replica leaves them to the instance.
+  loki-replicas-locks =
+    let
+      both = config: {
+        several = lokiFails (replicatedWith config);
+        one = lokiFails (
+          replicatedWith config
+          // {
+            replicated = false;
+            availability = "none";
+          }
+        );
+      };
+      refusedOnlyWithSeveral =
+        config:
+        both config == {
+          several = true;
+          one = false;
+        };
+    in
+    (
+      !lokiFails (replicatedWith { })
+      && refusedOnlyWithSeveral { settings.ruler.enable_sharding = false; }
+      && refusedOnlyWithSeveral { settings.limits_config.deletion_mode = "filter-and-delete"; }
+      && refusedOnlyWithSeveral { settings.memberlist.join_members = [ "loki-0:7946" ]; }
+      && refusedOnlyWithSeveral { settings.memberlist.cluster_label = "other"; }
+      && refusedOnlyWithSeveral {
+        tenants = {
+          enabled = true;
+          overrides.team-a.limits.deletion_mode = "filter-only";
+        };
+      }
+      && refusedOnlyWithSeveral { extraArgs = [ "-memberlist.join=loki-0:7946" ]; }
+      && refusedOnlyWithSeveral { extraArgs = [ "-ruler.enable-sharding=false" ]; }
+      && refusedOnlyWithSeveral { extraArgs = [ "-compactor.deletion-mode=filter-only" ]; }
+      && !lokiFails (replicatedWith {
+        settings.memberlist.rejoin_interval = "30s";
+      })
+    )
+    || throw "loki replicas locks";
+
+  # Two replicated instances in two namespaces keep their own rings.
+  loki-replicas-two-namespaces =
+    let
+      ms = manifests (mkCluster [
+        (
+          { ref, ... }:
+          {
+            instances.logs = lokiInstances ref "logs" (replicatedWith { });
+            instances.audit = lokiInstances ref "audit" (replicatedWith { });
+          }
+        )
+      ]);
+      memberlists = map (cm: (builtins.fromJSON cm.data."config.yaml").memberlist) (
+        builtins.filter (m: m.metadata.name == "loki-config") (ofKind "ConfigMap" ms)
+      );
+    in
+    lib.sort (a: b: a < b) (map (m: m.cluster_label) memberlists) == [
+      "audit/loki"
+      "logs/loki"
+    ]
+    &&
+      lib.sort (a: b: a < b) (map (m: builtins.head m.join_members) memberlists) == [
+        "dns+loki-headless.audit.svc.cluster.local:7946"
+        "dns+loki-headless.logs.svc.cluster.local:7946"
+      ]
+    || throw "loki replicas two namespaces: ${builtins.toJSON memberlists}";
+
+  # Three replicas need three zones at `zone`: two are refused.
+  loki-replicas-zones =
+    let
+      withZones =
+        zones:
+        mkCluster [
+          { cluster.capabilities.availabilityZones = zones; }
+          (
+            { ref, ... }:
+            {
+              instances.logs = lokiInstances ref "logs" (replicatedWith { } // { availability = "zone"; });
+            }
+          )
+        ];
+    in
+    evalFails (withZones [
+      "a"
+      "b"
+    ])
+    && !evalFails (withZones [
+      "a"
+      "b"
+      "c"
+    ]);
+
+  # With several replicas the rules about one pod keep its `pod` label, and
+  # LokiRingMembersMissing compares each pod's view of the ingester ring
+  # with the replica count. One replica keeps the rules it had.
+  loki-replicas-alerts =
+    let
+      rulesWith =
+        args:
+        alertRulesOf "PrometheusRule" "loki" (
+          manifests (mkCluster [
+            (
+              { ref, ... }:
+              {
+                instances.logs = lokiInstances ref "logs" (
+                  args
+                  // {
+                    deps.prometheus = ref.monitoring.prometheus;
+                  }
+                );
+                instances.monitoring.prometheus.package = prometheusStub;
+              }
+            )
+          ])
+        );
+      several = rulesWith (replicatedWith { });
+      one = rulesWith (
+        replicatedWith { }
+        // {
+          replicated = false;
+          availability = "none";
+        }
+      );
+      perPod = name: rules: lib.hasInfix "by (namespace, service, pod)" rules.${name}.expr;
+    in
+    (
+      allSelect ''namespace="logs",service="loki"'' several
+      &&
+        several.LokiRingMembersMissing.expr
+        == ''min by (namespace, service, pod) (loki_ring_members{namespace="logs",service="loki",name="ingester",state="ACTIVE"}) < 3''
+      && builtins.all (n: perPod n several) [
+        "LokiDown"
+        "LokiDiskNearlyFull"
+        "LokiIngestionRefusedDiskFull"
+        "LokiMemoryNearLimit"
+      ]
+      && !(one ? LokiRingMembersMissing)
+      &&
+        one.LokiDown.expr
+        == ''sum by (namespace, service) (up{namespace="logs",service="loki"}) == 0 or absent(up{namespace="logs",service="loki"})''
+      && !(builtins.any (n: perPod n one) (builtins.attrNames one))
+    )
+    || throw "loki replicas alerts: ${builtins.toJSON (lib.mapAttrs (_: r: r.expr) several)}";
 }

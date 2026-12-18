@@ -28,8 +28,16 @@ let
       alertmanager
       prometheusServer
       ;
+    inherit (self) headlessService;
   };
   onBucket = rendered.bucket != null;
+  inherit (rendered) replicas;
+  # With several replicas a pod's own failure is the alert's subject, so
+  # the rules about one pod keep its `pod` label.
+  perPod = if replicas > 1 then "by (namespace, service, pod)" else by;
+  thePod = if replicas > 1 then "pod {{ $labels.pod }} of ${instance}" else instance;
+  ThePod = if replicas > 1 then "Pod {{ $labels.pod }} of ${instance}" else instance;
+  volumeOf = if replicas > 1 then "The volume of ${thePod}" else "${instance}'s volume";
   merged = rendered.merged;
   store = if onBucket then "its bucket" else "its volume";
 
@@ -118,13 +126,23 @@ kix.monitor {
   service = "service";
   port = "http";
   alerts = {
-    LokiDown = {
-      expr = "sum ${by} (up{${sel}}) == 0 or absent(up{${sel}})";
-      "for" = "10m";
-      severity = "critical";
-      summary = "Loki is down.";
-      description = "Prometheus has scraped no running ${instance} for 10 minutes, so it accepts no logs and answers no queries. Check statefulset/${name} and its pod's events.";
-    };
+    LokiDown =
+      if replicas > 1 then
+        {
+          expr = "max ${perPod} (up{${sel}}) == 0 or absent(up{${sel}})";
+          "for" = "10m";
+          severity = "critical";
+          summary = "A Loki pod is down.";
+          description = "Prometheus has found ${thePod} down for 10 minutes, or no pod of it at all. The other pods take writes while two of the ${toString replicas} hold each stream, and a second pod down refuses them. Check statefulset/${name} and its pods' events.";
+        }
+      else
+        {
+          expr = "sum ${by} (up{${sel}}) == 0 or absent(up{${sel}})";
+          "for" = "10m";
+          severity = "critical";
+          summary = "Loki is down.";
+          description = "Prometheus has scraped no running ${instance} for 10 minutes, so it accepts no logs and answers no queries. Check statefulset/${name} and its pod's events.";
+        };
     LokiCompactionStale = {
       expr = noSuccessFor "loki_boltdb_shipper_compact_tables_operation_total" compactionAge;
       "for" = "15m";
@@ -178,18 +196,23 @@ kix.monitor {
   # disk_full_threshold is above 0, so both disk rules need it.
   // lib.optionalAttrs (walEnabled && fullAt > 0) {
     LokiDiskNearlyFull = {
-      expr = "max ${by} (loki_ingester_wal_disk_usage_percent{${sel}}) > ${toString nearlyFullAt}";
+      expr = "max ${perPod} (loki_ingester_wal_disk_usage_percent{${sel}}) > ${toString nearlyFullAt}";
       "for" = "15m";
       severity = "warning";
       summary = "Loki's volume is nearly full.";
-      description = "${instance}'s volume is {{ $value | humanizePercentage }} full; at ${percent fullAt} Loki refuses every push. ${diskAdvice}";
+      description = "${volumeOf} is {{ $value | humanizePercentage }} full; at ${percent fullAt} Loki refuses every push. ${diskAdvice}";
     };
     LokiIngestionRefusedDiskFull = {
-      expr = "max ${by} (loki_ingester_wal_disk_usage_percent{${sel}}) >= ${toString fullAt}";
+      expr = "max ${perPod} (loki_ingester_wal_disk_usage_percent{${sel}}) >= ${toString fullAt}";
       "for" = "5m";
       severity = "critical";
       summary = "Loki refuses all pushes because its volume is full.";
-      description = "${instance}'s volume is {{ $value | humanizePercentage }} full, at or above settings.ingester.wal.disk_full_threshold (${percent fullAt}), so Loki refuses every push and senders hold or drop the logs. ${diskAdvice}";
+      description = "${volumeOf} is {{ $value | humanizePercentage }} full, at or above settings.ingester.wal.disk_full_threshold (${percent fullAt}), so ${
+        if replicas > 1 then
+          "that pod refuses every push"
+        else
+          "Loki refuses every push and senders hold or drop the logs"
+      }. ${diskAdvice}";
     };
   }
   # Chunks can reach the bucket while the index that finds them does
@@ -242,13 +265,26 @@ kix.monitor {
       description = "${instance}'s ruler is {{ $value | humanizeDuration }} behind on sending recorded metrics for tenant {{ $labels.tenant }} to {{ $labels.remote_name }}, leaving gaps in dashboards and alerts that query those series. Check the Loki pod logs for \"Failed to send batch\" and verify that the remote-write endpoint is reachable.";
     };
   }
+  # Each pod reports the ingesters it sees in its ring. A pod that is
+  # missing, or one cut off from the others after a network split, leaves
+  # fewer than `replicas`. With two of three, writes go on. With one, every
+  # push is refused (LokiRequestErrors).
+  // lib.optionalAttrs (replicas > 1) {
+    LokiRingMembersMissing = {
+      expr = ''min ${perPod} (loki_ring_members{${sel},name="ingester",state="ACTIVE"}) < ${toString replicas}'';
+      "for" = "15m";
+      severity = "warning";
+      summary = "Loki's ring has fewer members than it has replicas.";
+      description = "For 15 minutes pod {{ $labels.pod }} of ${instance} has seen {{ $value }} active ingesters in its ring, of ${toString replicas}. A write needs two of the three ingesters that hold its stream, so one more lost pod refuses pushes. Check that every pod of statefulset/${name} runs, and read the pods' logs for memberlist errors.";
+    };
+  }
   // lib.optionalAttrs (memoryBytes != null && memoryBytes > 0) {
     LokiMemoryNearLimit = {
-      expr = "max ${by} (process_resident_memory_bytes{${sel}}) / ${toString memoryBytes} > 0.9";
+      expr = "max ${perPod} (process_resident_memory_bytes{${sel}}) / ${toString memoryBytes} > 0.9";
       "for" = "15m";
       severity = "warning";
       summary = "Loki is near its memory limit.";
-      description = "${instance} uses {{ $value | humanizePercentage }} of its ${toString memoryLimit} memory limit. Unflushed chunks are held in memory; an OOM kill replays the write-ahead log on restart. Raise resources.limits.memory.";
+      description = "${ThePod} uses {{ $value | humanizePercentage }} of its ${toString memoryLimit} memory limit. Unflushed chunks are held in memory; an OOM kill replays the write-ahead log on restart. Raise resources.limits.memory.";
     };
   };
 } args

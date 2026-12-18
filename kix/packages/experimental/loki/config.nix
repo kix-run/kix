@@ -4,8 +4,8 @@
 # checks, and the merge of `settings` over the built-in settings.
 # ../loki/default.nix holds the package's documentation.
 #
-# `ring` is what the importing package decides about how its components
-# find each other:
+# `ring`, an argument of `mergeSettings`, is what the importing package
+# decides about how its components find each other:
 #   instanceAddr       `common.instance_addr`, the address each process
 #                      registers in the ring
 #   kvstore            `common.ring.kvstore`
@@ -18,7 +18,6 @@
   kix,
   httpPort,
   dataPath,
-  ring,
 }:
 let
   # The start of the package's filesystem schema period. Every instance
@@ -117,6 +116,7 @@ let
     {
       config,
       bucket,
+      ring,
       extra,
     }:
     let
@@ -202,7 +202,7 @@ let
     ) ([ ring.addresses ] ++ extra);
 
   lockedPaths =
-    onBucket:
+    { onBucket, ring }:
     [
       # Consumers read whether to send a tenant from the instance's `out`.
       {
@@ -548,6 +548,7 @@ let
     {
       config,
       bucket,
+      ring,
       parts,
     }:
     let
@@ -614,10 +615,15 @@ let
             {
               inherit scope;
               option = "settings";
-              locked = lockedPaths (bucket != null) ++ partsOf "locked";
+              locked =
+                lockedPaths {
+                  onBucket = bucket != null;
+                  inherit ring;
+                }
+                ++ partsOf "locked";
             }
             (builtinConfig {
-              inherit config bucket;
+              inherit config bucket ring;
               extra = map (p: p.settings or { }) parts;
             })
             config.settings
@@ -625,5 +631,10 @@ let
       );
 in
 {
-  inherit bucketOf mergeSettings ownedFlags;
+  inherit
+    bucketOf
+    filesystemFrom
+    mergeSettings
+    ownedFlags
+    ;
 }
