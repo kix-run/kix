@@ -90,10 +90,16 @@ an experimental package may publish a stable contract.
 
 | Field | Value | Notes |
 |---|---|---|
-| `serviceUrl` | base URL of Loki's whole HTTP API | Unchanged meaning, so Grafana and a `kix.mkImport` that answers `loki` keep working. Push, query, rules, delete, and tail all answer here. |
-| `pushUrl` | base URL of the push API | Optional (`providerMayOmit`). A writer uses it when present, and `serviceUrl` otherwise. `loki-microservices` points it at the distributors, so shippers skip the gateway. |
-| `version` | the Loki version `image.tag` names | |
-| `tenants.enabled` | bool | `auth_enabled`. Optional; absent means `false`. |
+| `serviceUrl` | base URL of Loki's whole HTTP API | Required. Unchanged meaning, so Grafana and a `kix.mkImport` that answers `loki` keep working. Push, query, rules, delete, and tail all answer here. |
+| `pushUrl` | base URL of the push API | `required = false`. A writer uses it when present, and `serviceUrl` otherwise. `loki-microservices` points it at the distributors, so shippers skip the gateway. |
+| `version` | the Loki version `image.tag` names | `required = false` |
+| `tenants.enabled` | bool | `required = false`. `auth_enabled`. |
+
+Both packages always publish every field. Only a `kix.mkImport` stand-in
+may leave the optional ones out, so an import that sets only `serviceUrl`
+keeps working with Grafana. A writer whose provider leaves `tenants` out
+cannot know whether Loki wants a tenant, so it sends its own tenant when the
+cluster sets one and otherwise sends none.
 
 `serviceUrl` is the client Service of `loki`. In `loki-microservices` it is
 a gateway, because the query frontend serves neither the ruler API, the
@@ -123,9 +129,11 @@ or its logs are invisible.
 
 `tenants.overrides.<tenant>` holds per-tenant limits, retention included.
 The package renders them into Loki's runtime config file
-(`runtime_config.file`), which Loki reloads without a restart. A bucket
-written with per-tenant retention can only be taken over with it, so this is
-in phase 1.
+(`runtime_config.file`), which Loki reloads without a restart, so the pod
+template carries no checksum of that ConfigMap. The whole-day retention
+checks that cover `retention` cover the overrides too. A bucket written
+with per-tenant retention can only be taken over with it, so this is in
+phase 1.
 
 The health check sends `X-Scope-OrgID` when tenants are on. The labels query
 answers for any tenant, so the probe needs no real tenant name.
@@ -141,9 +149,12 @@ because `common.storage` applies to it, and nothing puts them there.
 - Without tenants, the only tenant key is `fake`. The build refuses others.
 - Alerts: an optional `alertmanager` dependency sets
   `ruler.alertmanager_url`. The `alertmanager` package's Service is
-  headless, so the URL uses Loki's DNS discovery
-  (`ruler.enable_alertmanager_discovery` with a `dnssrvnoa+` name) to reach
-  every replica. `enable_alertmanager_v2` already defaults to true.
+  headless, so the package turns on `ruler.enable_alertmanager_discovery`
+  and writes the URL in the SRV form Loki requires with discovery on
+  (`http://_<portName>._tcp.<service fqdn>/`, `pkg/ruler/base/notifier.go`),
+  built from the dependency's `out.portName` and the Service's `out.fqdn` so
+  the address still carries the dependency. Every replica then gets the
+  alerts. `enable_alertmanager_v2` already defaults to true.
 - Recording rules: `ruler.remote_write.clients` is a map from name to client.
   An optional `prometheusServer` dependency adds an entry from
   `out.remoteWriteUrl`. Only `victoria-metrics-cluster` publishes it today,
@@ -168,7 +179,9 @@ both the global period and every per-tenant and per-stream rule. The
 package's defaults (`retention.period = "168h"`, retention always on) would
 delete everything older than a week at the first compactor run after
 `compactor.retention-delete-delay` (2h). So the procedure starts with
-retention off and turns it on after a comparison.
+`retention.period = "0s"` (keep everything) and no stream or tenant rules,
+and sets the real rules after a comparison. Retention stays enabled,
+because compactor workers do not start without it.
 
 **Schema periods.** Today every period before `bucketFrom` must be
 `filesystem`, and every period must use prefix `index_` and period `24h`,
@@ -187,8 +200,8 @@ periods stay refused, because Loki 4.0 removes BoltDB.
    memberlist `cluster_label` (in three rolling steps, as the guide says).
 2. Deploy the new instance on the same bucket with its own `cluster_label`
    (the package sets one per instance), the matching schema and tenants, and
-   `settings.compactor.retention_enabled = false`. Two compactors now run on
-   one bucket, so keep this stage short.
+   `retention.period = "0s"`. Two compactors now run on one bucket, so keep
+   this stage short.
 3. Point the shippers and the datasource at the new instance, then stop the
    old write path at once. With `flush_on_shutdown` the old ingesters flush
    their chunks and upload their index as they stop. Until they do, queries
@@ -196,7 +209,7 @@ periods stay refused, because Loki 4.0 removes BoltDB.
    up at its next sync (`storage_config.tsdb_shipper.resync_interval`,
    default 5m).
 4. Stop the rest of the old install. Compare line counts for a range before
-   the switch, then remove `retention_enabled = false`.
+   the switch, then set the real retention rules.
 
 Versions: the new instance may run a much newer Loki than the old one.
 Upstream asks for one release at a time where possible, and the 4.0 guides
@@ -216,17 +229,32 @@ package header states which pair was tested on kind.
 | Volume | The `storage` dependency, unchanged | `storage.size`, `storage.storageClassName`, and an optional `storageClasses` dependency, as in `nats` (`volumeClaimTemplates`) |
 | PodDisruptionBudget | None | From the availability plugin |
 
-**Storage.** One replica keeps today's shape, so existing instances render
-the same manifests. With several replicas the build refuses a `storage`
-dependency and names the options that replace it, so a stale claim
-instance cannot linger unbound. Moving an instance from one replica to
-several changes the StatefulSet's `volumeClaimTemplates`, an immutable
-field. Phase 2 tests on kind whether Kix replaces the StatefulSet (its
-fixed-fields record) or stops with the immutable-field error, and the
-header and change record state the step. With a bucket the old claim holds
-only the write-ahead log, which `flush_on_shutdown` empties as the pod
-stops. The `monitoring` module creates the claim (`loki-storage`) and
-wires it. It gets the same choice.
+**Storage.** One replica keeps today's shape. With several replicas the
+build refuses a `storage` dependency and names the options that replace it,
+so a stale claim instance cannot linger unbound. Kix decides whether a
+dependency is optional from the argument's default
+(`kix/lib/eval/resolve.nix`), so `storage` becomes `storage ? null` and the
+package refuses a missing one at one replica itself. Three consequences:
+
+- A required dependency places a demand that switches on an optional
+  instance (`kix/lib/eval/auto.nix`). An optional one does not, so a
+  `storage` instance declared `optional = true` is no longer switched on by
+  Loki. The `monitoring` module wires `deps.storage` explicitly and is not
+  affected.
+- A bucket-backed instance on a cluster at `pod` or above is capped to one
+  replica today. After phase 2 it runs three, and the build refuses its
+  `storage` dependency. That is an `error` change record with an id. Existing
+  instances render the same manifests only at `none` or without a bucket.
+- Moving from one replica to several adds `volumeClaimTemplates`, an
+  immutable field. On an immutable-field error Kix stops and does not
+  recreate the object (`cli/kix/src/cluster/apply/ssa.rs`). Phase 2 tests
+  whether the `kix.run/fixed-fields` record covers `volumeClaimTemplates`,
+  so that Kix replaces the StatefulSet itself, and the header and change
+  record state the step either way.
+
+With a bucket the old claim holds only the write-ahead log, which
+`flush_on_shutdown` empties as the pod stops. The `monitoring` module
+creates the claim (`loki-storage`) and gets the same choice.
 
 **Ring and network.**
 
@@ -240,14 +268,14 @@ wires it. It gets the same choice.
 - Pod-to-pod policy for gossip (7946) and gRPC (9095), over the package's own
   pod labels, as `clickhouse-keeper` does for raft.
 
-**Compactor.** Upstream's HA monolithic guide runs one main compactor and
-workers (`compactor.horizontal_scaling_mode`, `main` on exactly one
-instance, `worker` on the rest), with `common.compactor_grpc_address` on a
-Service that selects the main instance. How the package sets `main` on one
-pod of one StatefulSet (an environment variable from the pod name, or a
-one-replica StatefulSet for the main instance) is settled in phase 2 by
-reading `pkg/compactor` at the pinned release. The same phase checks that
-delete filtering works on pods that do not run the main compactor.
+**Compactor.** On 3.7.11 every pod runs the compactor module and the
+compactor ring picks one owner among them (`pkg/compactor/compactor.go`),
+which needs each pod's own `instance_addr`. The package uses that. Upstream's
+HA monolithic guide instead runs one main compactor and workers
+(`compactor.horizontal_scaling_mode`), but `-help` marks the mode
+experimental on 3.7.11 and the guide's configuration "is for Loki 4.0". The
+package adopts it with 4.0 (section 10). Phase 2 checks that delete
+filtering works on pods that do not own the compactor.
 
 **Zones.** Kix spreads three replicas one per zone at `zone`, and refuses
 three replicas on two zones (`[K1040]`). Zone-aware replication adds nothing
@@ -335,8 +363,12 @@ Each phase is one pull request, red-teamed before it opens.
 - BoltDB is removed, which is why section 6 admits TSDB periods only.
 - Simple Scalable targets are removed.
 
-Section 5 and the shared `config.nix` write the 4.0 names where 3.7.11
-already accepts them, so the move to 4.0 is a version bump.
+On 3.7.11 `ruler_storage` is read only when `use_thanos_objstore` is true
+(`pkg/loki/modules.go`), and the package locks that setting. So the 4.0
+names cannot be written early. The move to the Thanos client is its own
+step, tested on kind against a bucket the legacy client wrote, before the
+package takes Loki 4.0. That step also brings the main and worker
+compactors.
 
 ## 11. Open questions
 
