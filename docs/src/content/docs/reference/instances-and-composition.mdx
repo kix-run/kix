@@ -410,7 +410,7 @@ instances.web.frontend = {
 
 | Option | Value | Effect |
 | --- | --- | --- |
-| `replicasPerDomain."<Kind>/<name>"` | `{ count; reason; }`, where `count` is an integer `>= 2` and `reason` is a string | Sets `maxSkew = count` on the workload's hard spread constraint and `maxUnavailable = count` on its derived `PodDisruptionBudget`. Applies to Deployments and StatefulSets at `"node"` or `"zone"`; ignored at `"none"` and `"pod"`. |
+| `replicasPerDomain."<Kind>/<name>"` | `{ count; reason; }`, where `count` is an integer `>= 2` and `reason` is a string | At `"node"`, sets `maxSkew = count` on the workload's per-node limit and `maxUnavailable = count` on its derived `PodDisruptionBudget`. At `"zone"`, sets `maxSkew = count` on the per-zone limit; the per-node limit stays at one and the budget at `maxUnavailable = 1`. Applies to Deployments and StatefulSets; ignored at `"none"` and `"pod"`. A workload that writes its own placement must limit its replicas to `count` (`K3077`). |
 | `surge."Deployment/<name>"` | `{ reason; }`, where `reason` is a string | Permits the Deployment's `spec.strategy` to start surge pods above `spec.replicas` at `"node"` or `"zone"`. Does not modify `spec.strategy` itself. |
 
 Use `replicasPerDomain` only for workloads that scale with load. Placing two members of a quorum store on the same node loses both if that node fails. When all replicas of an instance can safely share a zone or node, lower [`availability`](#availability) to `"node"` or `"pod"` instead.
@@ -425,8 +425,11 @@ Build-time validation checks:
 | `K9194` | At `"node"` or `"zone"`, `replicasPerDomain.count` is `>= spec.replicas`, which would allow every replica to share a single node or zone. |
 | `K1040` | At `"zone"`, `spec.replicas` exceeds total zone capacity (`replicasPerDomain.count`, or `1` by default, multiplied by the number of zones in `cluster.capabilities.availabilityZones`). |
 | `K1335` | `surge` is not `{ reason; }` with a string `reason`, or a Deployment with a per-node or per-zone replica limit (`"node"` or `"zone"`) uses a `spec.strategy` that can surge (`maxSurge > 0`, or `RollingUpdate` with `maxSurge` unset) without a `surge` reason. |
+| `K3077` | At `"node"` or `"zone"`, a Deployment or StatefulSet with more than one replica, or with `spec.replicas` unset, has placement that lets its replicas share a node or zone. Its spread must limit each domain to one replica (or `replicasPerDomain.count`) with `DoNotSchedule`, `minDomains = 2147483647`, a selector of its own pods, and no `matchLabelKeys` unless the Deployment declares a surge; a zone limit must also set `nodeTaintsPolicy` and `nodeAffinityPolicy` to `Ignore`. A required pod anti-affinity term that selects its own pods in its own namespace also keeps them apart. At `"zone"` with `replicasPerDomain`, it also needs one replica per node. |
+| `K8462` | The instance runs at `"zone"` on a cluster whose `cluster.capabilities.availabilityZones` has fewer than two entries or is unset. |
+| `K4298` | At `"node"` or `"zone"`, a HorizontalPodAutoscaler or KEDA ScaledObject in the instance scales a Deployment or StatefulSet whose `spec.replicas` is below 2. Leave `spec.replicas` unset so the workload gets the per-node or per-zone limit. |
 
-Kix evaluates `K9194`, `K1040`, and `K1335` against each workload's final manifest after `partsOverlays`. Workloads that omit `spec.replicas` (such as autoscaled workloads) skip `K9194` and `K1040`. Because node counts are not fixed at build time, Kix checks `"node"` capacity during [`kix deploy`](/docs/reference/cli/deploy/), counting eligible live nodes and warning if any replicas will stay `Pending`.
+Kix evaluates `K9194`, `K1040`, `K1335`, `K3077`, and `K4298` against each workload's final manifest after `partsOverlays`. Workloads that omit `spec.replicas` (such as autoscaled workloads) skip `K9194` and `K1040`. Because node counts are not fixed at build time, Kix checks `"node"` capacity during [`kix deploy`](/docs/reference/cli/deploy/), counting eligible live nodes and warning if any replicas will stay `Pending`.
 
 ## partsOverlays
 

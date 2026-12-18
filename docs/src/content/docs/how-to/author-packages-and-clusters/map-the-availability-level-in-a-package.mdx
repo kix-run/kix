@@ -142,15 +142,24 @@ has no such escape, which is why it is reserved for limits of the program.
 Kix derives topology spread constraints and a `PodDisruptionBudget` for
 multi-replica Deployments and StatefulSets (and for autoscaled ones at `node`
 and `zone`). At `node` and `zone`, each node or zone holds at most one replica
-of a workload, and Deployments roll out without surge pods.
+of a workload, and Deployments roll out without surge pods. An autoscaled
+workload leaves `spec.replicas` unset: at `node` and `zone`, a count below two
+on a workload that a HorizontalPodAutoscaler or KEDA ScaledObject scales fails
+the build with `[K4298]`.
 
 If a workload scales with load and may need more replicas than the cluster has
 nodes or zones, pass `replicasPerDomain = { count; reason; }` to its workload
 builder. If a Deployment must start new pods before stopping old ones, pass
 `surge = { reason; }` and configure `spec.strategy`. Write
 `topologySpreadConstraints` directly only when the package needs placement rules
-that Kix's availability model cannot express; when you do, you must also add a
+that Kix's availability model cannot express. At `node` and `zone`, the build
+fails with `[K3077]` unless they keep replicas within the same limit, so build
+them with `kix.availability.spreadConstraints`. Below `node`, also add a
 `PodDisruptionBudget` that selects the workload's pods.
+
+When an operator renders the pods from a custom resource, put
+`kix.availability.spreadConstraints` in the resource and check the final
+values, after the user's overrides, with `kix.availability.operandProblems`.
 
 :::note[Reference]
 See [`kix.availability`](/docs/reference/composition-helpers/#availability),

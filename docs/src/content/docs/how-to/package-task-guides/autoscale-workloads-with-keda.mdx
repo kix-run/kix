@@ -51,7 +51,9 @@ Leave `spec.replicas` unset on any Deployment or StatefulSet that KEDA scales
 (for example, in `scope.mkDeployment`). KEDA and its HorizontalPodAutoscaler
 update `spec.replicas` at runtime, including when scaling to or from zero.
 Leaving `spec.replicas` unset keeps Kix from owning that field, so `kix deploy`
-does not reset the live replica count.
+does not reset the live replica count. At `node` and `zone` availability, a
+scaled workload that sets `spec.replicas` below 2 fails the build with
+`[K4298]`, because Kix would give it no per-node or per-zone limit.
 
 Add `keda` and any trigger source dependencies (here, `prometheus` and `nats`)
 to your workload package's `build` arguments
@@ -230,7 +232,8 @@ and the KEDA operator logs:
   regardless of `minReplicaCount` on the `ScaledObject`. At `none` and `pod`
   availability, Kix skips derived `topologySpreadConstraints` and
   `PodDisruptionBudget` resources for that workload. At `node` and `zone`, Kix
-  generates both, capping each node or zone at one replica. If KEDA scales the
+  generates both, capping each node at one replica, and at `zone` each zone
+  too. If KEDA scales the
   workload past the usable nodes or zones, extra pods stay `Pending`; set
   [`replicasPerDomain`](/docs/reference/instances-and-composition/#replicasperdomain-and-surge)
   when a target needs multiple replicas per node or zone.

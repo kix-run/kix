@@ -315,7 +315,7 @@ in
             "Deployment '${m.metadata.name}' limits replicas per ${domain}, but its spec.strategy allows surge pods "
             + "during a rollout (maxSurge is unset or greater than 0). Extra rollout pods would either stay Pending or share a ${domain} with running pods. Kix stopped evaluation.";
           fix =
-            "Set `spec.strategy.rollingUpdate.maxSurge = 0` or `spec.strategy.type = \"Recreate\"` (or omit `spec.strategy` when Kix derives spread, so Kix sets `maxSurge = 0` and `maxUnavailable = 1`). "
+            "Set `spec.strategy.rollingUpdate.maxSurge = 0` or `spec.strategy.type = \"Recreate\"`, or omit `spec.strategy` so Kix sets `maxSurge = 0` and `maxUnavailable = 1`. "
             + "If this Deployment must start new pods before stopping old ones, set "
             + "`instances.${namespaceName}.${instanceName}.surge.\"${keyOf r}\" = { reason = \"...\"; };` "
             + "(or pass `surge = { reason = \"...\"; }` to the workload builder).";

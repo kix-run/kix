@@ -224,7 +224,14 @@ is a finding from the upstream source, not a default.
    Never use soft spread (`ScheduleAnyway`) or preferred anti-affinity on a
    quorum workload: rely on Kix's derived spread, or pass
    `kix.availability.spreadConstraints` in the operand's pod template (with
-   `kind = "Deployment"` when the operator creates a Deployment).
+   `kind = "Deployment"` when the operator creates a Deployment). Then check
+   the CR's final values, after `extraSpec` and other overrides, with
+   `kix.availability.operandProblems` and `scope.fail` what it returns, so an
+   override that loosens the spread, a surging rollout, or more replicas than
+   the zones hold stops the build as it does for a Kix-rendered workload.
+   At `node` and `zone`, placement a package writes on a Kix-rendered
+   workload must keep replicas within the limit, or the build fails with
+   `[K3077]`; an autoscaled workload leaves `spec.replicas` unset (`[K4298]`).
 7. Dependencies resolve their own level from the cluster default
    (`kix/lib/eval/instance.nix:86-98`); no consumer channel raises a
    provider's level. So check the mapping of each provider the package can
@@ -233,13 +240,15 @@ is a finding from the upstream source, not a default.
    package refuses goes to housekeeping instead. A consumer whose
    availability depends on the provider's says so in its header.
 
-Lib: levels and `pick` in `kix/lib/core/availability.nix:21, 64`; `resolve`
-caps at the package ceiling with a warning (`:407, 497`); the per-node or
-per-zone limit is `spreadConstraints` (`:338`); builder ceilings in
+Lib: levels and `pick` in `kix/lib/core/availability.nix:26, 69`; `resolve`
+caps at the package ceiling with a warning (`:665, 779`); the per-node or
+per-zone limit is `spreadConstraints` (`:380`), the placement check
+`separationProblems` (`:445`), and its operator form `operandProblems`
+(`:563`); builder ceilings in
 `kix/lib/scope/builders.nix:653-867, 868-915` (`sealWorkload`, `workloadCeilingOf`). Instance evaluation
 warns on a one-replica root workload at `node` and above, fails on
 `replicas > 1` when the workload's ceiling is `none`, and rejects invalid
-`replicasPerDomain`, zone-fit, and surge settings (`kix/lib/eval/availability.nix:79-213, 214-229, 244-275`).
+`replicasPerDomain`, placement, autoscaled-count, zone-fit, and surge settings (`kix/lib/eval/availability.nix:93-322, 324-339, 354-384`).
 The plugin derives spread constraints, a no-surge Deployment strategy, and a PDB for workloads with
 `replicas > 1` (or unset `spec.replicas` at `node` and `zone`)
 (`kix/lib/plugins/availability/module.nix`). `every-package-evaluates`

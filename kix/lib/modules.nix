@@ -303,11 +303,12 @@ in
 
                   Set each entry to `{ count; reason; }`, where `count` is an
                   integer of 2 or more and `reason` explains why multiple
-                  replicas can share a node or zone. Kix also sets
+                  replicas can share a node or zone. At `"node"`, Kix also sets
                   `maxUnavailable = count` on the workload's derived
                   `PodDisruptionBudget` so a node drain can evict all replicas
-                  on one node. Overrides `replicasPerDomain` on the workload
-                  builder. Ignored at `"none"` and `"pod"`.
+                  on one node. At `"zone"`, each node still holds one replica.
+                  Overrides `replicasPerDomain` on the workload builder.
+                  Ignored at `"none"` and `"pod"`.
                 '';
               };
               surge = lib.mkOption {

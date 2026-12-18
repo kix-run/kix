@@ -19,7 +19,9 @@ cluster.capabilities.availabilityZones = [ "a" "b" "c" ];
 
 Use the zone values your nodes actually carry. An empty list means the cluster
 is known to occupy one zone. Leave a capability unset only when the environment
-really is unknown; Kix warns when it cannot verify the derived level.
+really is unknown; Kix warns when it cannot verify the derived level. The `zone`
+level needs two or more declared zones: requesting it on a cluster that
+declares none, an empty list, or one zone fails the build with `[K8462]`.
 
 Kix derives `cluster.availability.substrate` from these declarations. It also
 uses that value as `cluster.availability.default` unless you set another
@@ -71,15 +73,24 @@ StatefulSet requests more replicas than its `DoNotSchedule` spread constraint
 can place across usable nodes, zones, or custom topology domains. For Kix's
 derived constraints, which set `minDomains`, the warning reports how many
 replicas will stay `Pending`. For a custom `DoNotSchedule` constraint without
-`minDomains`, it warns that extra replicas share a domain. When counting usable
+`minDomains`, it warns that extra replicas share a domain. At `zone`, Kix also
+limits each node to one replica, so the replicas must fit the usable nodes as
+well as the zones. When counting usable
 nodes, Kix excludes nodes rejected by `nodeSelector`, required node affinity,
 or untolerated `NoSchedule` and `NoExecute` taints, while still counting
 cordoned or temporarily unready nodes.
 
+`kix deploy` also warns when running pods of one Deployment or StatefulSet
+already share a node or zone beyond the limit and one of them keeps its data on
+that node (a local PersistentVolume, a PersistentVolume with required node
+affinity, or a `hostPath` volume). The re-created pod can only return to that
+node, so the rollout would stop there. Move all but the allowed number of those
+pods off the node before you deploy, as the warning describes.
+
 ## Let a load-scaled workload share nodes
 
 At `node` availability, each node runs at most one replica of a Deployment or
-StatefulSet; at `zone`, each zone runs at most one. When a workload scales with
+StatefulSet; at `zone`, each zone runs at most one, and each node at most one. When a workload scales with
 load and needs more replicas than the cluster has nodes or zones, set
 `replicasPerDomain` with a count and a reason:
 
@@ -95,8 +106,10 @@ instances.shop.api = {
 ```
 
 Key each entry by `<Kind>/<name>`, matching how Kix identifies workloads in
-diagnostics. Kix also raises the workload's `PodDisruptionBudget` to
-`maxUnavailable = 3` so a node drain can evict all three replicas on a node.
+diagnostics. At `node`, Kix also raises the workload's `PodDisruptionBudget` to
+`maxUnavailable = 3` so a node drain can evict all three replicas on a node. At
+`zone`, `count` is the number of replicas one zone may hold, each node still
+holds one, and the budget stays at `maxUnavailable = 1`.
 Never set `replicasPerDomain` on a quorum store such as etcd, NATS, or Valkey
 with Sentinel, because losing one node would take down multiple quorum members
 at once. If every workload in an instance can safely share zones or nodes, lower
@@ -143,6 +156,11 @@ Multi-replica Deployments and StatefulSets receive derived
 any Deployment without an explicit `spec.strategy` also receives `maxSurge = 0`
 and `maxUnavailable = 1`. On a confirmed single-node cluster,
 `cluster.topology.failureDomainKeys` is empty, so Kix skips all three.
+
+A workload whose package writes its own `topologySpreadConstraints` or pod
+anti-affinity keeps them, and at `node` and `zone` the build fails with
+`[K3077]` unless they keep replicas within the same limit. It still receives
+the budget and the rollout strategy.
 
 :::note[Reference]
 See [`cluster.availability`](/docs/reference/cluster-configuration/#cluster-availability),

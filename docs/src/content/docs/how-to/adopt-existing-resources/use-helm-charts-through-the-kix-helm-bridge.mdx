@@ -20,7 +20,10 @@ dependencies and network policies rely on YAML heuristics rather than `.out`
 references. `cluster.availability` does not set replica counts on chart
 workloads, though Kix still derives topology spread constraints and a
 `PodDisruptionBudget` for multi-replica Deployments and StatefulSets in the
-chart. Upstream chart defaults also often need patching or exemptions
+chart. At `node` and `zone`, a chart that renders its own spread constraints or
+anti-affinity fails the build with `[K3077]` unless they keep replicas as far
+apart as Kix's would, so set the chart's values to drop them. Upstream chart
+defaults also often need patching or exemptions
 to pass Kix scorecard rules. Prefer native Kix packages whenever one is
 available; see
 [Trade-offs of wrapping a Helm chart](/docs/concepts/helm-integration/#trade-offs-of-wrapping-a-helm-chart)

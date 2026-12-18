@@ -53,7 +53,11 @@ winning over the builder's), and their checks are core
 availability plugin still resolves levels and enforces ceilings. It loses
 only the derived topology spread, the Deployment rollout strategy, and
 PodDisruptionBudgets. The checks of replicas per node or zone read the
-limit from the final manifest, so they hold for whoever wrote it.
+placement from the final manifest, so they hold for whoever wrote it:
+`core/availability.nix` `separationProblems` decides whether a pod spec
+keeps a set's replicas apart, and the build check ([K3077]), the scorecard
+rule `reliability.replicasSeparated`, and `operandProblems` (for pods an
+operator renders) all call it.
 
 ## The three `kix` sets
 
@@ -176,7 +180,8 @@ name.
   hook). `spec` may not set `selector`, `template`, or `jobTemplate`,
   because the selector check runs before the hooks. `marks` stay on the
   sealed workload under the hook's name (`_build.hookMarks`). `ctx` carries
-  the workload's resolved `availability` and its `replicasPerDomain`.
+  the workload's resolved `availability`, its `replicasPerDomain`, and its
+  `surge`.
 - `instanceProcessors`: `{ resources, warnings }`, after the parts fixpoint.
   `ctx.marksOf r` returns the marks the interceptor of the same name left on
   `r`.
@@ -299,7 +304,7 @@ together.
 | `package.nix` | What a package value may be, and the one way to call it. |
 | `package-warnings.nix` | Warning names a package declares. |
 | `levels.nix` | Stable and experimental sets. |
-| `availability.nix` | Availability levels, ceilings, failure domains, the per-domain limit (`spreadConstraints`), and `replicasPerDomain` and `surge`. |
+| `availability.nix` | Availability levels, ceilings, failure domains, the per-domain limits (`spreadConstraints`), the placement check (`separationProblems`, `operandProblems`), and `replicasPerDomain` and `surge`. |
 | `default-limits.nix` | The values of `cluster.defaultLimits`. |
 | `dns-peers.nix` | The DNS peers network policy allows. |
 | `kubernetes.nix` | The Kubernetes versions this release supports. |

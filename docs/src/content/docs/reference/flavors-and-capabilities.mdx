@@ -157,7 +157,7 @@ Each flavor configures [`cluster.roles.<role>.binding`](/docs/reference/cluster-
 
 ## Node upgrades and waiting replicas
 
-Kix generates the same pod placement rules on every flavor. At availability `node`, each node runs at most one replica of a workload; at `zone`, each zone runs at most one, and any replica without a free node or zone stays `Pending` (see [Availability levels](/docs/concepts/availability-levels/#keeping-replicas-apart-through-drains-and-failures)). The derived `PodDisruptionBudget` allows a node drain to evict one replica at a time (or `replicasPerDomain.count` when configured). Flavors differ in how their node-upgrade tools behave when the disruption budget blocks a second drain, which Kubernetes manifests cannot control:
+Kix generates the same pod placement rules on every flavor. At availability `node`, each node runs at most one replica of a workload; at `zone`, each zone and each node runs at most one, and any replica without a free node or zone stays `Pending` (see [Availability levels](/docs/concepts/availability-levels/#keeping-replicas-apart-through-drains-and-failures)). The limit counts the replicas on cordoned and tainted nodes too, so a node that an upgrade tool cordons or taints still holds its replica's place. The derived `PodDisruptionBudget` allows a node drain to evict one replica at a time (or `replicasPerDomain.count` at `node` when configured). Flavors differ in how their node-upgrade tools behave when the disruption budget blocks a second drain, which Kubernetes manifests cannot control:
 
 | Flavor | Upgrade and drain behavior |
 | --- | --- |

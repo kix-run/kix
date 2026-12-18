@@ -5,7 +5,7 @@
 # and c, deploys clusters/test-spread.nix, and checks that:
 #   - the "zoned" pods (three, from the derived "zone" level) land one per
 #     zone and get a PDB
-#   - the "pinned" pods land one per node (hard on every key)
+#   - the "pinned" pods land one per node (hard on the host key)
 #   - the "unspread" instance (availability = "none") runs one pod with no
 #     constraints and no PDB
 # Then scales "pinned" to four: each node holds at most one replica, so the
@@ -41,9 +41,8 @@ if ! kind get clusters 2>/dev/null | grep -qx "$NAME"; then
 fi
 kubectl --context "$CTX" get nodes -L topology.kubernetes.io/zone
 
-# Derived constraints honour taints, so a worker still carrying its
-# bring-up not-ready taint is not a domain: apply only once every node is
-# Ready, as a real deploy would.
+# A worker still carrying its bring-up not-ready taint takes no pods, so
+# apply only once every node is Ready, as a real deploy would.
 kubectl --context "$CTX" wait --for=condition=Ready nodes --all --timeout=180s
 nix build .#cluster-spread --extra-experimental-features pipe-operators -o result-spread
 # CRDs first (the PackageInstance kind), then everything.
@@ -119,9 +118,9 @@ check "cordon: movable pod on $node_c still there after two intervals" "${k[@]}"
 runs=$("${k[@]}" -n descheduler logs -l app.kubernetes.io/instance=descheduler --since-time="$cordoned_at" --tail=-1 | grep -c 'Number of evictions' || true)
 check "cordon: the descheduler ran at least twice while cordoned (got $runs)" test "$runs" -ge 2
 
-# Push one movable and one zoned pod out of zone c. The cordoned node
-# leaves the zone count (nodeTaintsPolicy Honor), and zones a and b already
-# hold one each, so the replacements wait Pending.
+# Push one movable and one zoned pod out of zone c. Zones a and b already
+# hold one each, and the cordoned node takes no pods, so the replacements
+# wait Pending.
 "${k[@]}" -n echo delete "$movable_c" "$(pods_on_c zoned | head -1)" --wait=true
 sleep 15
 pending_of() { "${k[@]}" -n echo get pods -l app.kubernetes.io/instance="$1" --field-selector=status.phase=Pending -o name | wc -l; }

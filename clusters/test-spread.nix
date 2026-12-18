@@ -50,7 +50,7 @@ kix.buildCluster {
 
       instances.echo = {
         # cluster default, derived "zone": three replicas from the level, at
-        # most one per zone, soft on hosts, plus a PDB.
+        # most one per zone and one per node, plus a PDB.
         zoned = {
           package = packages.echo-server;
         };

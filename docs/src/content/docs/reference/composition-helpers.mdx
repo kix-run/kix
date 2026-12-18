@@ -377,24 +377,27 @@ Kix models cluster availability across four ordered levels: `"none"` < `"pod"` <
 | `kix.availability.pick` | `level -> { none, pod, node, zone } -> value` | Selects `table.${level}`. All four keys (`none`, `pod`, `node`, and `zone`) are required; omitting any key throws an evaluation error. |
 | `kix.availability.atLeast` | `min -> level -> bool` | Returns `true` when `rank level >= rank min` (for example, `kix.availability.atLeast "node" availability`). Throws an evaluation error inside a package if `min` exceeds the package's `meta.availability.max`. |
 | `kix.availability.spreadConstraints` | `{ level, selector, topology, kind ? null, replicasPerDomain ? null, surge ? null } -> list` | Builds `topologySpreadConstraints` for operator-managed pods (such as a CloudNativePG `Cluster` or a VictoriaMetrics operand), matching the constraints Kix derives for built-in workloads. `topology` (`clusterConfig.cluster.topology`) is required. Returns one constraint per key in `topology.failureDomainKeys`, or `[ ]` on a single-node cluster. See [spreadConstraints](#spreadconstraints) for the constraints at each level. |
+| `kix.availability.operandProblems` | `{ level, what, option, replicas, podSpec, podLabels, namespace, topology, zones, strategy ? null, replicasPerDomain ? null } -> list` | Checks the placement a package puts in an operator's custom resource, after the user's overrides, as the build checks the workloads Kix renders. Returns error records for `scope.fail`: `[K3077]` when the replicas could share a node or zone, `[K1040]` when the declared zones cannot hold them, and `[K1335]` when `strategy` (a Deployment's `spec.strategy`) starts surge pods. See [operandProblems](#operandproblems). |
 
 ### spreadConstraints
 
-`selector` sets `labelSelector.matchLabels` to the operand pods' labels, and every constraint sets `nodeTaintsPolicy = "Honor"`. At `"node"` and `"zone"`, one topology key receives a hard per-domain limit while any remaining key uses best-effort spread:
+`selector` sets `labelSelector.matchLabels` to the operand pods' labels. At `"node"` and `"zone"`, the topology keys in the table below receive a hard per-domain limit, and any remaining key uses best-effort spread:
 
 | `level` | Hard limit | Best effort |
 | --- | --- | --- |
 | `"none"`, `"pod"` | None | Every key: `maxSkew = 1`, `whenUnsatisfiable = "ScheduleAnyway"` |
-| `"node"` | `topology.hostKey`: `maxSkew = 1` (or `replicasPerDomain.count`), `whenUnsatisfiable = "DoNotSchedule"`, `minDomains = 2147483647` | `topology.zoneKey`, on a cluster with two or more zones: `maxSkew = 1`, `whenUnsatisfiable = "ScheduleAnyway"` |
-| `"zone"` | `topology.zoneKey`: `maxSkew = 1` (or `replicasPerDomain.count`), `whenUnsatisfiable = "DoNotSchedule"`, `minDomains = 2147483647` | `topology.hostKey`: `maxSkew = 1`, `whenUnsatisfiable = "ScheduleAnyway"` |
+| `"node"` | `topology.hostKey`: `maxSkew = 1` (or `replicasPerDomain.count`) | `topology.zoneKey`, on a cluster with two or more zones: `maxSkew = 1`, `whenUnsatisfiable = "ScheduleAnyway"` |
+| `"zone"` | `topology.zoneKey`: `maxSkew = 1` (or `replicasPerDomain.count`); `topology.hostKey`: `maxSkew = 1` | None |
 
-`2147483647` is the largest `minDomains` value Kubernetes accepts and exceeds any real node or zone count. Because the cluster always has fewer domains than `minDomains`, the Kubernetes scheduler treats the minimum pod count across domains as `0`, turning `maxSkew` into a hard cap on how many matching pods a single node or zone can run. That cap holds regardless of node count, cordons, taints, node selectors, or replica count; any replica without a node or zone below the cap stays `Pending`.
+Every hard limit sets `whenUnsatisfiable = "DoNotSchedule"`, `minDomains = 2147483647`, `nodeTaintsPolicy = "Ignore"`, and `nodeAffinityPolicy = "Ignore"`. Every best-effort constraint sets `nodeTaintsPolicy = "Honor"`, so it does not pull pods toward nodes they cannot use. On a cluster whose `failureDomainKeys` lacks the zone key, `"zone"` limits `topology.hostKey` to one replica per node.
+
+`2147483647` is the largest `minDomains` value Kubernetes accepts and exceeds any real node or zone count. Because the cluster always has fewer domains than `minDomains`, the Kubernetes scheduler treats the minimum pod count across domains as `0`, turning `maxSkew` into a hard cap on how many matching pods a single node or zone can run. With both node inclusion policies at `Ignore`, the scheduler counts the matching pods on every node, including cordoned and tainted nodes and nodes the pod's node selector leaves out. The cap therefore holds regardless of node count, cordons, taints, node selectors, or replica count; any replica without a node or zone below the cap stays `Pending`. The scheduler does not count pods that are shutting down, so during a pod's grace period its replacement can start beside it. Kix requires Kubernetes 1.30 or newer, where `minDomains` and both node inclusion policies are on by default.
 
 | Argument | Default | Effect |
 | --- | --- | --- |
 | `kind` | `null` | Pass `"Deployment"` when the operator manages the pods through a Deployment; leave `null` for StatefulSets or standalone Pods. At `"none"` and `"pod"`, or when `surge` is set, `"Deployment"` adds `matchLabelKeys = [ "pod-template-hash" ]` to every constraint so rollouts count each ReplicaSet revision separately. At `"node"` and `"zone"` without `surge`, Kix omits `matchLabelKeys` so new pods count running old-revision pods and wait for an old pod to stop before taking its node or zone; pair this with a rollout strategy that sets `maxSurge = 0`. |
 | `surge` | `null` | `{ reason; }` for a Deployment whose rollout starts new pods before it stops old ones. Adds `matchLabelKeys` (see `kind`). |
-| `replicasPerDomain` | `null` | `{ count; reason; }`, where `count` is an integer `>= 2` and `reason` is a string. Sets `maxSkew` on the hard-limited key to `count` (ignored at `"none"` and `"pod"`). Fails evaluation on malformed values (`[K5726]`) or a missing or non-string `reason` (`[K4173]`). When the operator also manages a `PodDisruptionBudget`, set its `maxUnavailable` to `count` so a node drain can evict all replicas on one node. |
+| `replicasPerDomain` | `null` | `{ count; reason; }`, where `count` is an integer `>= 2` and `reason` is a string. Sets `maxSkew` to `count` on `topology.hostKey` at `"node"` and on `topology.zoneKey` at `"zone"`, where each node still holds one (ignored at `"none"` and `"pod"`). Fails evaluation on malformed values (`[K5726]`) or a missing or non-string `reason` (`[K4173]`). At `"node"`, when the operator also manages a `PodDisruptionBudget`, set its `maxUnavailable` to `count` so a node drain can evict all replicas on one node. |
 
 For example:
 
@@ -405,6 +408,46 @@ envoyDeployment.pod.topologySpreadConstraints = kix.availability.spreadConstrain
   selector = proxyLabels;
   topology = clusterConfig.cluster.topology;
 };
+```
+
+### operandProblems
+
+Kix cannot see the pods an operator renders from a custom resource, so the build checks that keep a workload's replicas apart never reach them. A package that places such pods calls `kix.availability.operandProblems` with the values it puts in the custom resource, after the user's overrides, and stops the build with the records it returns:
+
+| Argument | Meaning |
+| --- | --- |
+| `level` | The instance's `availability`. |
+| `what` | The pods, as messages name them, such as `"The vminsert Deployment"`. |
+| `option` | The package option that can change their placement, such as `"extraSpec"`. It becomes the records' `option`. |
+| `replicas` | The replica count, or `null` when an autoscaler sets it. |
+| `podSpec` | The pod spec fields that place the pods: `topologySpreadConstraints` and `affinity`. |
+| `podLabels`, `namespace` | The pods' labels and namespace, which a spread constraint or anti-affinity term must select. |
+| `topology`, `zones` | `clusterConfig.cluster.topology` and `clusterConfig.cluster.capabilities.availabilityZones`. |
+| `strategy` | For pods the operator runs as a Deployment, the rollout as a Deployment `spec.strategy`; `null` for a StatefulSet. |
+| `replicasPerDomain` | `{ count; reason; }` when the package passed one to `spreadConstraints`, or `null`. |
+
+At `"node"` and `"zone"`, with more than one replica or `replicas = null`, it returns a `[K3077]` record when the placement lets replicas share a node or zone, a `[K1335]` record when `strategy` can start surge pods, and at `"zone"` a `[K1040]` record when the declared zones cannot hold the replicas. Below `"node"` it returns `[ ]`. For example:
+
+```nix
+vminsert =
+  let
+    problems = kix.availability.operandProblems {
+      level = availability;
+      what = "The vminsert Deployment";
+      option = "extraSpec";
+      replicas = spec.vminsert.replicaCount;
+      podSpec = spec.vminsert;
+      podLabels = vminsertLabels;
+      namespace = scope.namespaceName;
+      topology = clusterConfig.cluster.topology;
+      zones = clusterConfig.cluster.capabilities.availabilityZones;
+      strategy = {
+        type = "RollingUpdate";
+        rollingUpdate = spec.vminsert.rollingUpdate or { };
+      };
+    };
+  in
+  if problems != [ ] then scope.fail problems else spec.vminsert;
 ```
 
 ---
