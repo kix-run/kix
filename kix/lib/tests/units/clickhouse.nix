@@ -230,6 +230,43 @@ in
     )
     || throw "clickhouse-cluster placement: ${builtins.toJSON two}";
 
+  # At `zone` each Keeper and server replica needs a zone of its own: three
+  # Keeper replicas on two zones, or three servers, are refused ([K1040]).
+  clickhouse-zone-fit =
+    let
+      zones = names: {
+        cluster.capabilities.multiNode = true;
+        cluster.capabilities.availabilityZones = names;
+      };
+      two = zones [
+        "a"
+        "b"
+      ];
+      three = zones [
+        "a"
+        "b"
+        "c"
+      ];
+    in
+    (
+      evalFails (replicated {
+        modules = [ two ];
+      })
+      && !evalFails (replicated {
+        modules = [ two ];
+        keeperConfig.replicas = 1;
+      })
+      && evalFails (replicated {
+        modules = [ two ];
+        keeperConfig.replicas = 1;
+        clusterConfig.replicas = 3;
+      })
+      && !evalFails (replicated {
+        modules = [ three ];
+      })
+    )
+    || throw "clickhouse zone fit: more replicas than zones built, or a fitting count was refused";
+
   # Both server packages publish the version the image tag names, and
   # refuse a tag that names none.
   clickhouse-version-from-image-tag =

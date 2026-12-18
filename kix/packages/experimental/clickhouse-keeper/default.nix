@@ -248,6 +248,20 @@ in
           };
         };
 
+        # The pod template is locked against extraSpec, so its spread is
+        # final here.
+        placementProblems = kix.availability.operandProblems {
+          level = availability;
+          what = "The Keeper StatefulSets of `${name}`";
+          option = "replicas";
+          inherit (config) replicas;
+          podSpec = (builtins.head baseSpec.templates.podTemplates).spec;
+          podLabels = podSelector;
+          namespace = scope.namespaceName;
+          topology = clusterConfig.cluster.topology;
+          zones = clusterConfig.cluster.capabilities.availabilityZones or null;
+        };
+
         netpol = if scope.networkPolicyEnforcer == null then null else scope.networkPolicyEnforcer.netpol;
         mkOperandPolicy =
           suffix:
@@ -270,6 +284,8 @@ in
           message = "replicas is ${toString config.replicas}. A Keeper quorum needs a majority, so an even count survives no more losses than one fewer replica.";
           fix = "Set config.replicas to 1 or an odd number (3 survives the loss of one).";
         }
+      else if placementProblems != [ ] then
+        scope.fail placementProblems
       else
         {
           keeper = clickhouseOperator.out.mkKeeperInstallation scope {

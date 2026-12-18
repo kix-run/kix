@@ -381,6 +381,20 @@ in
           };
         };
 
+        # The pod template is locked against extraSpec, so its spread is
+        # final here.
+        placementProblems = kix.availability.operandProblems {
+          level = availability;
+          what = "The ClickHouse StatefulSets of `${name}`";
+          option = "replicas";
+          inherit (config) replicas;
+          podSpec = (builtins.head baseSpec.templates.podTemplates).spec;
+          podLabels = podSelector;
+          namespace = scope.namespaceName;
+          topology = clusterConfig.cluster.topology;
+          zones = clusterConfig.cluster.capabilities.availabilityZones or null;
+        };
+
         netpol = if scope.networkPolicyEnforcer == null then null else scope.networkPolicyEnforcer.netpol;
         operatorScope = scope.forService clickhouseOperator;
         operatorNamespace = operatorScope.namespaceName;
@@ -409,6 +423,8 @@ in
             else
               "Set config.resources.limits.memory on this instance.";
         }
+      else if placementProblems != [ ] then
+        scope.fail placementProblems
       else
         {
           installation = clickhouseOperator.out.mkClickHouseInstallation scope {

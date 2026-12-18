@@ -520,6 +520,22 @@ in
           inherit scope locked;
         } baseSpec config.extraSpec;
 
+        # The spread `extraSpec` leaves, checked as Kix checks the
+        # StatefulSets it renders.
+        placementProblems = kix.availability.operandProblems {
+          level = availability;
+          what = "The RabbitMQ StatefulSet `${name}-server`";
+          option = "extraSpec";
+          inherit (spec) replicas;
+          podSpec =
+            lib.optionalAttrs (spec ? affinity) { inherit (spec) affinity; }
+            // (spec.override.statefulSet.spec.template.spec or { });
+          podLabels = operandSelector;
+          namespace = ns;
+          topology = clusterConfig.cluster.topology;
+          zones = clusterConfig.cluster.capabilities.availabilityZones or null;
+        };
+
         # Read only when the scope has an enforcer (kix.operandPolicy).
         netpol = scope.networkPolicyEnforcer.netpol;
         tcp = port: {
@@ -534,10 +550,14 @@ in
         operatorNamespace = (scope.forService rabbitmqOperator).namespaceName;
       in
       {
-        cluster = scope.mkCR operator.crds.RabbitmqCluster {
-          inherit name spec;
-          annotations."rabbitmq.com/disable-default-topology-spread-constraints" = "true";
-        };
+        cluster =
+          if placementProblems != [ ] then
+            scope.fail placementProblems
+          else
+            scope.mkCR operator.crds.RabbitmqCluster {
+              inherit name spec;
+              annotations."rabbitmq.com/disable-default-topology-spread-constraints" = "true";
+            };
 
         client = scope.mkServiceRef {
           inherit name;

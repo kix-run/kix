@@ -441,6 +441,42 @@ in
       }
     }";
 
+  # The spread left after extraSpec is checked as Kix checks the
+  # StatefulSets it renders: an override that empties it is refused at
+  # `node` ([K3077]), and three replicas on two zones at `zone` ([K1040]).
+  rabbitmq-cluster-placement-checked =
+    let
+      twoZones = {
+        cluster.capabilities.multiNode = true;
+        cluster.capabilities.availabilityZones = [
+          "a"
+          "b"
+        ];
+      };
+      emptied = rabbitmq {
+        clusterConfig.extraSpec.override.statefulSet.spec.template.spec.topologySpreadConstraints = [ ];
+      };
+    in
+    (
+      !evalFails (rabbitmq { })
+      && evalFails emptied
+      && !evalFails (rabbitmq {
+        modules = [ (lib.recursiveUpdate twoZones { cluster.availability.default = "pod"; }) ];
+        clusterConfig.extraSpec.override.statefulSet.spec.template.spec.topologySpreadConstraints = [ ];
+      })
+      && evalFails (rabbitmq {
+        modules = [ twoZones ];
+      })
+      && !evalFails (rabbitmq {
+        modules = [ multiZone ];
+      })
+      && !evalFails (rabbitmq {
+        modules = [ twoZones ];
+        clusterConfig.replicas = 1;
+      })
+    )
+    || throw "rabbitmq-cluster placement: a loosened spread or an over-full zone built";
+
   # extraSpec cannot set a path an option owns; another path passes.
   rabbitmq-cluster-extra-spec-locks =
     let
