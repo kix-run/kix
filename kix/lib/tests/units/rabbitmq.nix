@@ -474,8 +474,16 @@ in
         modules = [ twoZones ];
         clusterConfig.replicas = 1;
       })
+      # The override's replica count would replace `replicas`, which the
+      # spread and the zone check read.
+      && evalFails (rabbitmq {
+        clusterConfig = {
+          replicas = 1;
+          extraSpec.override.statefulSet.spec.replicas = 3;
+        };
+      })
     )
-    || throw "rabbitmq-cluster placement: a loosened spread or an over-full zone built";
+    || throw "rabbitmq-cluster placement: a loosened spread, an over-full zone, or an override replica count built";
 
   # extraSpec cannot set a path an option owns; another path passes.
   rabbitmq-cluster-extra-spec-locks =

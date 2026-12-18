@@ -187,6 +187,17 @@ let
   # RabbitmqCluster spec paths the options own.
   locked = [
     [ "replicas" ]
+    # The operator takes the StatefulSet's replica count from the override
+    # over `replicas`, which the spread and the zone check read.
+    {
+      path = [
+        "override"
+        "statefulSet"
+        "spec"
+        "replicas"
+      ];
+      use = "replicas";
+    }
     [ "image" ]
     [ "resources" ]
     [
@@ -433,7 +444,8 @@ in
         rabbitmq.additionalPlugins = [ "rabbitmq_shovel" ];
       };
       description = ''
-        Merged over the RabbitmqCluster spec. Refused: `replicas`, `image`,
+        Merged over the RabbitmqCluster spec. Refused: `replicas` (and
+        `override.statefulSet.spec.replicas`; use `replicas`), `image`,
         `resources`, `persistence.storage`, `persistence.storageClassName`,
         `rabbitmq.additionalConfig` (use `settings`), `secretBackend`, and
         `tls.disableNonTLSListeners`, the pod template's

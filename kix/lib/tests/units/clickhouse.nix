@@ -267,6 +267,44 @@ in
     )
     || throw "clickhouse zone fit: more replicas than zones built, or a fitting count was refused";
 
+  # extraSpec cannot name a pod template other than the package's, which
+  # carries the spread: the operator would fall back to its own default
+  # template, with no spread.
+  clickhouse-templates-locked =
+    let
+      node = {
+        cluster.capabilities.multiNode = true;
+        cluster.availability.default = "node";
+      };
+      at =
+        keeperConfig: clusterConfig:
+        replicated {
+          modules = [ node ];
+          inherit keeperConfig clusterConfig;
+        };
+    in
+    (
+      !evalFails (at { } { })
+      && evalFails (at { } { extraSpec.defaults.templates.podTemplate = "elsewhere"; })
+      && evalFails (at { extraSpec.defaults.templates.podTemplate = "elsewhere"; } { })
+      && evalFails (
+        at { } {
+          extraSpec = {
+            templates.hostTemplates = [
+              {
+                name = "h";
+                spec.templates.podTemplate = "elsewhere";
+              }
+            ];
+            defaults.templates.hostTemplate = "h";
+          };
+        }
+      )
+      && evalFails (at { } { extraSpec.useTemplates = [ { name = "no-spread"; } ]; })
+      && evalFails (at { extraSpec.useTemplates = [ { name = "no-spread"; } ]; } { })
+    )
+    || throw "clickhouse templates: an extraSpec that names another pod template built";
+
   # Both server packages publish the version the image tag names, and
   # refuse a tag that names none.
   clickhouse-version-from-image-tag =

@@ -153,7 +153,7 @@ in
     extraSpec = lib.mkOption {
       type = lib.types.attrsOf lib.types.anything;
       default = { };
-      description = "Merged over the ClickHouseKeeperInstallation spec the package builds. The metrics endpoint's `prometheus/port` and `prometheus/endpoint` settings are the package's.";
+      description = "Merged over the ClickHouseKeeperInstallation spec the package builds. The metrics endpoint's `prometheus/port` and `prometheus/endpoint` settings are the package's. So are the pod template and the fields that could name another (`defaults.templates.podTemplate`, `defaults.templates.hostTemplate`, `templates.hostTemplates`, and `useTemplates`), because the package's pod template carries the spread for the availability level.";
     };
 
     metrics = kix.options.monitor;
@@ -303,6 +303,24 @@ in
                   "templates"
                   "podTemplates"
                 ]
+                # A pod template named elsewhere, a host template, or a
+                # ClickHouseInstallationTemplate could give the pods a
+                # template without the spread.
+                [
+                  "defaults"
+                  "templates"
+                  "podTemplate"
+                ]
+                [
+                  "defaults"
+                  "templates"
+                  "hostTemplate"
+                ]
+                [
+                  "templates"
+                  "hostTemplates"
+                ]
+                [ "useTemplates" ]
                 [
                   "templates"
                   "volumeClaimTemplates"

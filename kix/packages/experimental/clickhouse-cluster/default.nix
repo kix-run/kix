@@ -190,7 +190,7 @@ in
     extraSpec = lib.mkOption {
       type = lib.types.attrsOf lib.types.anything;
       default = { };
-      description = "Merged over the ClickHouseInstallation spec the package builds.";
+      description = "Merged over the ClickHouseInstallation spec the package builds. The pod template and the fields that could name another (`defaults.templates.podTemplate`, `defaults.templates.hostTemplate`, `templates.hostTemplates`, and `useTemplates`) are the package's, because its pod template carries the spread for the availability level.";
     };
 
     metrics = kix.options.monitor // {
@@ -467,6 +467,24 @@ in
                   "templates"
                   "podTemplates"
                 ]
+                # A pod template named elsewhere, a host template, or a
+                # ClickHouseInstallationTemplate could give the pods a
+                # template without the spread.
+                [
+                  "defaults"
+                  "templates"
+                  "podTemplate"
+                ]
+                [
+                  "defaults"
+                  "templates"
+                  "hostTemplate"
+                ]
+                [
+                  "templates"
+                  "hostTemplates"
+                ]
+                [ "useTemplates" ]
                 [
                   "templates"
                   "volumeClaimTemplates"
