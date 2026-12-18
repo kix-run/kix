@@ -296,11 +296,29 @@ pub struct ReplicaOverflow {
     /// the replicas in each domain and the rest stay Pending. Otherwise the
     /// extra replicas share a domain.
     pub enforced: bool,
+    /// A second enforced limit, on each node, when `key` is a zone key. The
+    /// two together hold fewer replicas than either alone.
+    pub host: Option<HostLimit>,
+}
+
+/// The per-node limit that [`ReplicaOverflow`] combines with a per-zone one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostLimit {
+    pub key: String,
+    pub max_skew: u64,
+    /// How many usable nodes the zones hold between them.
+    pub nodes: u64,
+    /// The replicas both limits let the usable nodes hold: for each zone,
+    /// the smaller of the zone's limit and the node limit times its nodes.
+    pub capacity: u64,
 }
 
 impl ReplicaOverflow {
     fn capacity(&self) -> u64 {
-        self.max_skew * self.domains
+        match &self.host {
+            Some(host) => host.capacity,
+            None => self.max_skew * self.domains,
+        }
     }
 
     /// Format a one-line summary naming the workload, the limit for each
@@ -308,6 +326,29 @@ impl ReplicaOverflow {
     pub fn describe(&self) -> String {
         let (one, many, on) = domain_noun(&self.key);
         let pending = self.replicas - self.capacity();
+        if let Some(host) = &self.host {
+            let (node_one, node_many, node_on) = domain_noun(&host.key);
+            let domains = if self.domains == 1 { one } else { many };
+            let nodes = if host.nodes == 1 { node_one } else { node_many };
+            return format!(
+                "{} requests {} replicas, but its DoNotSchedule spread allows at most {} {on} \
+                 each {one} ({}) and {} {node_on} each {node_one} ({}). The {} {domains} its \
+                 pods can use have {} {nodes} between them and hold at most {}, so {pending} \
+                 will stay Pending. Pending replicas count against its PodDisruptionBudget and \
+                 can block draining nodes that run its other pods. Kix does not block the \
+                 deploy. Add {node_many} to the {many} with the fewest, lower the replica count, \
+                 or set replicasPerDomain to allow more replicas per {one}.",
+                self.workload,
+                self.replicas,
+                self.max_skew,
+                self.key,
+                host.max_skew,
+                host.key,
+                self.domains,
+                host.nodes,
+                host.capacity,
+            );
+        }
         if self.enforced {
             let (domains, hold) = if self.domains == 1 {
                 (one, "holds")
@@ -395,13 +436,17 @@ pub fn assess_replica_fit(manifests: &[Value], nodes: &[NodeLabels]) -> Vec<Repl
             .iter()
             .filter(|n| rule.admits(&n.labels) && tolerates_all(tolerations, &n.taints))
             .collect();
+        let mut overflows = Vec::new();
+        let mut enforced_limits: Vec<(&str, u64)> = Vec::new();
         for c in pod
             .get("topologySpreadConstraints")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
         {
-            if c.get("whenUnsatisfiable").and_then(Value::as_str) != Some("DoNotSchedule") {
+            if c.get("whenUnsatisfiable").and_then(Value::as_str) != Some("DoNotSchedule")
+                || selects_nothing(c)
+            {
                 continue;
             }
             let Some(key) = c.get("topologyKey").and_then(Value::as_str) else {
@@ -413,26 +458,112 @@ pub fn assess_replica_fit(manifests: &[Value], nodes: &[NodeLabels]) -> Vec<Repl
                 .filter_map(|n| n.labels.get(key))
                 .collect::<BTreeSet<_>>()
                 .len() as u64;
+            let enforced = c
+                .get("minDomains")
+                .and_then(Value::as_u64)
+                .is_some_and(|min| min > domains);
+            if enforced && domains > 0 {
+                enforced_limits.push((key, max_skew));
+            }
             // With no domain at all, every replica stays Pending for a
             // reason other than the replica count. The label check reports
             // a key that no node carries.
             if domains == 0 || replicas <= max_skew * domains {
                 continue;
             }
-            found.push(ReplicaOverflow {
+            overflows.push(ReplicaOverflow {
                 workload: workload_name(m),
                 replicas,
                 key: key.to_string(),
                 max_skew,
                 domains,
-                enforced: c
-                    .get("minDomains")
-                    .and_then(Value::as_u64)
-                    .is_some_and(|min| min > domains),
+                enforced,
+                host: None,
             });
+        }
+        match combined_limit(&enforced_limits, &usable) {
+            // The two limits together hold no more than either alone, so
+            // one warning with the combined count says it all.
+            Some((zone_key, zone_skew, host)) if replicas > host.capacity => {
+                found.push(ReplicaOverflow {
+                    workload: workload_name(m),
+                    replicas,
+                    key: zone_key.to_string(),
+                    max_skew: zone_skew,
+                    domains: usable
+                        .iter()
+                        .filter(|n| n.labels.contains_key(host.key.as_str()))
+                        .filter_map(|n| n.labels.get(zone_key))
+                        .collect::<BTreeSet<_>>()
+                        .len() as u64,
+                    enforced: true,
+                    host: Some(host),
+                });
+            }
+            _ => found.extend(overflows),
         }
     }
     found
+}
+
+/// Return true when a spread constraint's `labelSelector` is missing or
+/// empty. The scheduler then counts no pods for it, so it limits nothing.
+fn selects_nothing(c: &Value) -> bool {
+    match c.get("labelSelector") {
+        None | Some(Value::Null) => true,
+        Some(selector) => {
+            selector
+                .get("matchLabels")
+                .and_then(Value::as_object)
+                .is_none_or(|m| m.is_empty())
+                && selector
+                    .get("matchExpressions")
+                    .and_then(Value::as_array)
+                    .is_none_or(|e| e.is_empty())
+        }
+    }
+}
+
+/// Return true when every node of `nodes` that carries `key` has its own
+/// value of it, as a hostname label does.
+fn names_each_node(key: &str, nodes: &[&NodeLabels]) -> bool {
+    let values: Vec<&String> = nodes.iter().filter_map(|n| n.labels.get(key)).collect();
+    values.len() > 1 && values.iter().collect::<BTreeSet<_>>().len() == values.len()
+}
+
+/// Combine an enforced per-zone limit with an enforced per-node limit from
+/// `limits` (`(key, maxSkew)`). The node limit is the one on
+/// `kubernetes.io/hostname`, or else on a label that names each node; any
+/// other limit is the zone limit. Return the zone key, its `maxSkew`, and the
+/// [`HostLimit`], or `None` when the workload does not have both.
+fn combined_limit<'a>(
+    limits: &[(&'a str, u64)],
+    usable: &[&NodeLabels],
+) -> Option<(&'a str, u64, HostLimit)> {
+    let (host_key, host_skew) = limits
+        .iter()
+        .find(|(key, _)| *key == HOSTNAME_KEY)
+        .or_else(|| limits.iter().find(|(key, _)| names_each_node(key, usable)))?;
+    let (zone_key, zone_skew) = limits.iter().find(|(key, _)| key != host_key)?;
+    let mut nodes_per_zone: BTreeMap<&String, u64> = BTreeMap::new();
+    for n in usable.iter().filter(|n| n.labels.contains_key(*host_key)) {
+        if let Some(zone) = n.labels.get(*zone_key) {
+            *nodes_per_zone.entry(zone).or_default() += 1;
+        }
+    }
+    Some((
+        zone_key,
+        *zone_skew,
+        HostLimit {
+            key: host_key.to_string(),
+            max_skew: *host_skew,
+            nodes: nodes_per_zone.values().sum(),
+            capacity: nodes_per_zone
+                .values()
+                .map(|n| (*zone_skew).min(host_skew * n))
+                .sum(),
+        },
+    ))
 }
 
 /// The nodes a pod's `nodeSelector` and required node affinity admit.
@@ -568,19 +699,31 @@ fn tolerates(toleration: &Value, taint: &Taint) -> bool {
     }
 }
 
-/// A running pod of the cluster, as [`assess_shared_domains`] reads it.
+/// A pod of the cluster that runs or waits Pending, as
+/// [`assess_shared_domains`] reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LivePod {
     pub namespace: String,
     pub name: String,
-    /// The node the pod runs on.
-    pub node: String,
+    /// The node the pod runs on, or `None` while it waits Pending.
+    pub node: Option<String>,
     pub labels: BTreeMap<String, String>,
-    /// The PersistentVolumeClaims whose volume is bound to one node: the
-    /// PersistentVolume is `local`, `hostPath`, or has required node affinity.
-    pub node_bound_claims: Vec<String>,
+    /// The PersistentVolumeClaims whose volume is bound to one node.
+    pub node_bound_claims: Vec<BoundClaim>,
     /// The names of the pod's `hostPath` volumes.
     pub host_paths: Vec<String>,
+}
+
+/// A PersistentVolumeClaim whose PersistentVolume holds its pod to one
+/// node: the volume is `local` or `hostPath`, or its required node affinity
+/// pins a hostname.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoundClaim {
+    pub name: String,
+    /// The node label and value the volume's node affinity pins, such as
+    /// `("kubernetes.io/hostname", "w1")`, or `metadata.name` for a
+    /// `matchFields` pin. `None` when the volume names no node.
+    pub pinned_to: Option<(String, String)>,
 }
 
 impl LivePod {
@@ -588,11 +731,34 @@ impl LivePod {
         !self.node_bound_claims.is_empty() || !self.host_paths.is_empty()
     }
 
+    /// Return the node the pod runs on, or, while it waits Pending, the node
+    /// one of its claims' volumes pins it to.
+    fn node_in<'a>(&'a self, nodes: &'a [NodeLabels]) -> Option<&'a str> {
+        if let Some(node) = &self.node {
+            return Some(node);
+        }
+        self.node_bound_claims
+            .iter()
+            .filter_map(|c| c.pinned_to.as_ref())
+            .find_map(|(key, value)| {
+                nodes
+                    .iter()
+                    .find(|n| {
+                        if key == "metadata.name" {
+                            &n.name == value
+                        } else {
+                            n.labels.get(key) == Some(value)
+                        }
+                    })
+                    .map(|n| n.name.as_str())
+            })
+    }
+
     fn volumes(&self) -> String {
         let mut parts: Vec<String> = self
             .node_bound_claims
             .iter()
-            .map(|c| format!("PersistentVolumeClaim {c}"))
+            .map(|c| format!("PersistentVolumeClaim {}", c.name))
             .collect();
         parts.extend(
             self.host_paths
@@ -642,6 +808,11 @@ impl SharedDomain {
         } else {
             format!("the nodes {on} that {one}")
         };
+        let placed = if self.pods.iter().all(|p| p.node.is_some()) {
+            format!("run {on}")
+        } else {
+            format!("run {on}, or wait Pending for,")
+        };
         let consequence = if claims {
             format!(
                 "A re-created pod whose volume is bound to its node can only return there, \
@@ -655,14 +826,29 @@ impl SharedDomain {
                 self.domain
             )
         };
+        let how = match (claims, self.kind.as_str()) {
+            (true, "StatefulSet") => "delete its PersistentVolumeClaims and then the pod. The \
+                 StatefulSet re-creates the claims from its volumeClaimTemplates and the pod on \
+                 a free node, with empty storage."
+                .to_string(),
+            (true, kind) => format!(
+                "delete its PersistentVolumeClaims and then the pod. The {kind} re-creates the \
+                 pod but not the claims, so the new pod waits Pending until each claim exists \
+                 again: `kix deploy` creates a claim that the build holds, and you create any \
+                 other."
+            ),
+            (false, kind) => format!(
+                "delete the pod, and the {kind} re-creates it on a free node without the files \
+                 it kept."
+            ),
+        };
         format!(
-            "{}: pods {} run {on} the same {one} ({}), but the new DoNotSchedule spread allows \
+            "{}: pods {} {placed} the same {one} ({}), but the new DoNotSchedule spread allows \
              at most {} {on} each {one} ({}). {} {bound_verb} {bound_pronoun} data on \
              {bound_pronoun} node. {consequence} Before you deploy, move all but {} of these \
-             pods off {}. A pod with node-bound storage moves only without its data: delete its \
-             PersistentVolumeClaims, if any, and then the pod, and the {} re-creates it on a \
-             free node with empty storage. Its data on {} is lost, so do this only when the \
-             workload rebuilds a replica from the others. Kix does not block the deploy.",
+             pods off {}. A pod with node-bound storage moves only without its data: {how} Its \
+             data on {} is lost, so do this only when the workload rebuilds a replica from the \
+             others. Kix does not block the deploy.",
             self.workload,
             join_and(&names),
             self.domain,
@@ -671,7 +857,6 @@ impl SharedDomain {
             join_and(&bound),
             self.max_skew,
             self.domain,
-            self.kind,
             self.domain,
         )
     }
@@ -697,7 +882,9 @@ struct DomainLimit<'a> {
 
 /// Return the limits of pod spec `pod`. A constraint with `matchLabelKeys`
 /// counts only the new revision's pods, so the pods running today do not
-/// hold it back, and it is left out. So is a selector Kix cannot read.
+/// hold it back, and it is left out. So is a missing or empty selector,
+/// which the scheduler reads as selecting no pod, and a selector Kix cannot
+/// read.
 fn domain_limits<'a>(pod: &'a Value, nodes: &[NodeLabels]) -> Vec<DomainLimit<'a>> {
     pod.get("topologySpreadConstraints")
         .and_then(Value::as_array)
@@ -705,6 +892,7 @@ fn domain_limits<'a>(pod: &'a Value, nodes: &[NodeLabels]) -> Vec<DomainLimit<'a
         .flatten()
         .filter_map(|c| {
             if c.get("whenUnsatisfiable").and_then(Value::as_str) != Some("DoNotSchedule")
+                || selects_nothing(c)
                 || c.get("matchLabelKeys")
                     .and_then(Value::as_array)
                     .is_some_and(|k| !k.is_empty())
@@ -802,8 +990,9 @@ pub fn assess_shared_domains(
             for p in pods.iter().filter(|p| {
                 p.namespace == namespace && limit.selector.iter().all(|r| r.admits(&p.labels))
             }) {
-                if let Some(domain) = node_by_name
-                    .get(p.node.as_str())
+                if let Some(domain) = p
+                    .node_in(nodes)
+                    .and_then(|node| node_by_name.get(node))
                     .and_then(|n| n.labels.get(limit.key))
                 {
                     by_domain.entry(domain.as_str()).or_default().push(p);
@@ -847,11 +1036,38 @@ pub enum PodsOutcome {
     Forbidden,
 }
 
-/// List the scheduled, running pods of `namespaces` with the volumes that
-/// tie each to its node.
+/// Return the node labels that name one node each: `kubernetes.io/hostname`
+/// and the key of any hard spread constraint in `manifests` whose value
+/// differs on every node, such as a custom `cluster.topology.hostKey`. A
+/// PersistentVolume whose node affinity pins one of them holds its pod to
+/// one node.
+pub fn host_keys(manifests: &[Value], nodes: &[NodeLabels]) -> BTreeSet<String> {
+    let all: Vec<&NodeLabels> = nodes.iter().collect();
+    let mut keys = BTreeSet::from([HOSTNAME_KEY.to_string()]);
+    for m in manifests {
+        for c in pod_spec(m)
+            .and_then(|p| p.get("topologySpreadConstraints"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(key) = c.get("topologyKey").and_then(Value::as_str)
+                && names_each_node(key, &all)
+            {
+                keys.insert(key.to_string());
+            }
+        }
+    }
+    keys
+}
+
+/// List the pods of `namespaces` that run or wait Pending, with the volumes
+/// that tie each to one node. `host_keys` are the node labels that name one
+/// node ([`host_keys`]).
 pub async fn list_live_pods(
     client: &Client,
     namespaces: &BTreeSet<String>,
+    host_keys: &BTreeSet<String>,
 ) -> Result<PodsOutcome, kube::Error> {
     let mut pods = Vec::new();
     let mut claims: BTreeMap<(String, String), String> = BTreeMap::new();
@@ -880,7 +1096,7 @@ pub async fn list_live_pods(
             }
         }
     }
-    let mut bound_volumes = BTreeSet::new();
+    let mut bound_volumes = BTreeMap::new();
     if claims_checked && !claims.is_empty() {
         let api: Api<PersistentVolume> = Api::all(client.clone());
         match api.list(&ListParams::default()).await {
@@ -888,8 +1104,10 @@ pub async fn list_live_pods(
                 bound_volumes = list
                     .items
                     .iter()
-                    .filter(|pv| pv.spec.as_ref().is_some_and(volume_is_node_bound))
-                    .filter_map(|pv| pv.metadata.name.clone())
+                    .filter_map(|pv| {
+                        let pin = volume_pin(pv.spec.as_ref()?, host_keys)?;
+                        Some((pv.metadata.name.clone()?, pin))
+                    })
                     .collect();
             }
             Err(e) if classify(&e) == FailureClass::Forbidden => claims_checked = false,
@@ -906,22 +1124,54 @@ pub async fn list_live_pods(
     })
 }
 
-fn volume_is_node_bound(spec: &PersistentVolumeSpec) -> bool {
-    spec.local.is_some()
-        || spec.host_path.is_some()
-        || spec
-            .node_affinity
-            .as_ref()
-            .is_some_and(|a| a.required.is_some())
+/// Return how a PersistentVolume holds its pod to one node, or `None` when it
+/// does not. A `local` or `hostPath` volume holds it, with the node its
+/// affinity names if any. Otherwise the volume holds it only when every term
+/// of its required node affinity pins a hostname label (one of `host_keys`)
+/// or the node's name to one value. Affinity on a zone alone, as cloud block
+/// storage carries, lets the pod move to another node in the zone.
+fn volume_pin(
+    spec: &PersistentVolumeSpec,
+    host_keys: &BTreeSet<String>,
+) -> Option<Option<(String, String)>> {
+    let terms = spec
+        .node_affinity
+        .as_ref()
+        .and_then(|a| a.required.as_ref())
+        .map(|r| r.node_selector_terms.as_slice())
+        .unwrap_or_default();
+    let pin_of = |term: &k8s_openapi::api::core::v1::NodeSelectorTerm| {
+        let one = |key: &str, operator: &str, values: &Option<Vec<String>>| match values.as_deref()
+        {
+            Some([value]) if operator == "In" => Some((key.to_string(), value.clone())),
+            _ => None,
+        };
+        term.match_expressions
+            .iter()
+            .flatten()
+            .filter(|e| host_keys.contains(&e.key))
+            .find_map(|e| one(&e.key, &e.operator, &e.values))
+            .or_else(|| {
+                term.match_fields
+                    .iter()
+                    .flatten()
+                    .filter(|f| f.key == "metadata.name")
+                    .find_map(|f| one(&f.key, &f.operator, &f.values))
+            })
+    };
+    let pins: Vec<Option<(String, String)>> = terms.iter().map(pin_of).collect();
+    let pinned = !pins.is_empty() && pins.iter().all(Option::is_some);
+    let first = pins.into_iter().flatten().next();
+    (spec.local.is_some() || spec.host_path.is_some() || pinned).then_some(first)
 }
 
-/// Reduce `pod` to a [`LivePod`], or `None` when it is terminating, not
-/// scheduled, or finished. `claims` maps a claim to its volume's name, and
-/// `bound_volumes` names the volumes bound to one node.
+/// Reduce `pod` to a [`LivePod`], or `None` when it is terminating or
+/// finished. `claims` maps a claim to its volume's name, and `bound_volumes`
+/// maps each volume that holds its pod to one node to the node it pins.
 fn live_pod(
     pod: &Pod,
     claims: &BTreeMap<(String, String), String>,
-    bound_volumes: &BTreeSet<String>,
+    bound_volumes: &BTreeMap<String, Option<(String, String)>>,
 ) -> Option<LivePod> {
     if pod.metadata.deletion_timestamp.is_some() {
         return None;
@@ -931,17 +1181,17 @@ fn live_pod(
         return None;
     }
     let spec = pod.spec.as_ref()?;
-    let node = spec.node_name.clone()?;
     let namespace = pod.metadata.namespace.clone()?;
     let volumes = spec.volumes.as_deref().unwrap_or_default();
     let node_bound_claims = volumes
         .iter()
         .filter_map(|v| v.persistent_volume_claim.as_ref())
-        .map(|c| c.claim_name.clone())
-        .filter(|c| {
-            claims
-                .get(&(namespace.clone(), c.clone()))
-                .is_some_and(|v| bound_volumes.contains(v))
+        .filter_map(|c| {
+            let volume = claims.get(&(namespace.clone(), c.claim_name.clone()))?;
+            Some(BoundClaim {
+                name: c.claim_name.clone(),
+                pinned_to: bound_volumes.get(volume)?.clone(),
+            })
         })
         .collect();
     let host_paths = volumes
@@ -952,7 +1202,7 @@ fn live_pod(
     Some(LivePod {
         namespace,
         name: pod.metadata.name.clone()?,
-        node,
+        node: spec.node_name.clone(),
         labels: pod
             .metadata
             .labels
@@ -1393,7 +1643,8 @@ mod tests {
             3,
             json!({ "topologySpreadConstraints": [{
                 "topologyKey": ZONE_KEY, "whenUnsatisfiable": "DoNotSchedule",
-                "maxSkew": 1, "minDomains": 2147483647
+                "maxSkew": 1, "minDomains": 2147483647,
+                "labelSelector": { "matchLabels": { "app": "db" } }
             }] }),
         );
         let found = assess_replica_fit(&[m], &nodes);
@@ -1428,9 +1679,15 @@ mod tests {
         LivePod {
             namespace: "app".to_string(),
             name: name.to_string(),
-            node: node.to_string(),
+            node: Some(node.to_string()),
             labels: BTreeMap::from([("app".to_string(), "db".to_string())]),
-            node_bound_claims: claims.iter().map(|c| c.to_string()).collect(),
+            node_bound_claims: claims
+                .iter()
+                .map(|c| BoundClaim {
+                    name: c.to_string(),
+                    pinned_to: Some((HOST.to_string(), node.to_string())),
+                })
+                .collect(),
             host_paths: host_paths.iter().map(|v| v.to_string()).collect(),
         }
     }
@@ -1462,10 +1719,10 @@ mod tests {
              only return there, where a sibling still runs, so it stays Pending for good. The \
              rollout stops at that pod, and the PodDisruptionBudget then blocks draining that \
              node. Before you deploy, move all but 1 of these pods off w1. A pod with node-bound \
-             storage moves only without its data: delete its PersistentVolumeClaims, if any, and \
-             then the pod, and the StatefulSet re-creates it on a free node with empty storage. \
-             Its data on w1 is lost, so do this only when the workload rebuilds a replica from \
-             the others. Kix does not block the deploy."
+             storage moves only without its data: delete its PersistentVolumeClaims and then the \
+             pod. The StatefulSet re-creates the claims from its volumeClaimTemplates and the pod \
+             on a free node, with empty storage. Its data on w1 is lost, so do this only when the \
+             workload rebuilds a replica from the others. Kix does not block the deploy."
         );
     }
 
@@ -1601,37 +1858,245 @@ mod tests {
                 "pv-nfs".to_string(),
             ),
         ]);
-        let bound = BTreeSet::from(["pv-local".to_string()]);
+        let pin = Some((HOST.to_string(), "w1".to_string()));
+        let bound = BTreeMap::from([("pv-local".to_string(), pin.clone())]);
         let p = live_pod(&pod, &claims, &bound).unwrap();
-        assert_eq!(p.node_bound_claims, vec!["data-db-0".to_string()]);
+        assert_eq!(
+            p.node_bound_claims,
+            vec![BoundClaim {
+                name: "data-db-0".to_string(),
+                pinned_to: pin,
+            }]
+        );
         assert_eq!(p.host_paths, vec!["logs".to_string()]);
 
+        // A Pending pod is kept, so its volume's node can place it.
         let mut unscheduled = pod.clone();
         unscheduled.spec.as_mut().unwrap().node_name = None;
-        assert!(live_pod(&unscheduled, &claims, &bound).is_none());
+        assert_eq!(live_pod(&unscheduled, &claims, &bound).unwrap().node, None);
         let mut terminating = pod;
         terminating.metadata.deletion_timestamp =
             Some(k8s_openapi::apimachinery::pkg::apis::meta::v1::Time(
                 serde_json::from_value(json!("2026-01-01T00:00:00Z")).unwrap(),
             ));
         assert!(live_pod(&terminating, &claims, &bound).is_none());
+    }
 
-        let pv = |spec: Value| -> PersistentVolumeSpec { serde_json::from_value(spec).unwrap() };
-        assert!(volume_is_node_bound(&pv(
-            json!({ "local": { "path": "/mnt" } })
-        )));
-        assert!(volume_is_node_bound(&pv(
-            json!({ "hostPath": { "path": "/mnt" } })
-        )));
-        assert!(volume_is_node_bound(&pv(
-            json!({ "nodeAffinity": { "required": {
-            "nodeSelectorTerms": [ { "matchExpressions": [
-                { "key": HOST, "operator": "In", "values": ["w1"] }
-            ] } ]
-        } } })
-        )));
-        assert!(!volume_is_node_bound(&pv(
-            json!({ "nfs": { "server": "s", "path": "/" } })
-        )));
+    fn pv(spec: Value) -> PersistentVolumeSpec {
+        serde_json::from_value(spec).unwrap()
+    }
+
+    fn affinity_on(key: &str, values: &[&str]) -> Value {
+        json!({ "nodeAffinity": { "required": { "nodeSelectorTerms": [
+            { "matchExpressions": [ { "key": key, "operator": "In", "values": values } ] }
+        ] } } })
+    }
+
+    #[test]
+    fn a_hostname_pinned_volume_is_node_bound() {
+        let keys = BTreeSet::from([HOST.to_string(), "example.com/host".to_string()]);
+        let w1 = Some((HOST.to_string(), "w1".to_string()));
+        assert_eq!(
+            volume_pin(&pv(affinity_on(HOST, &["w1"])), &keys),
+            Some(w1.clone())
+        );
+        assert_eq!(
+            volume_pin(&pv(affinity_on("example.com/host", &["h1"])), &keys),
+            Some(Some(("example.com/host".to_string(), "h1".to_string())))
+        );
+        let by_name = json!({ "nodeAffinity": { "required": { "nodeSelectorTerms": [
+            { "matchFields": [ { "key": "metadata.name", "operator": "In", "values": ["w2"] } ] }
+        ] } } });
+        assert_eq!(
+            volume_pin(&pv(by_name), &keys),
+            Some(Some(("metadata.name".to_string(), "w2".to_string())))
+        );
+        let mut local = affinity_on(HOST, &["w1"]);
+        local["local"] = json!({ "path": "/mnt" });
+        assert_eq!(volume_pin(&pv(local), &keys), Some(w1));
+        assert_eq!(
+            volume_pin(&pv(json!({ "hostPath": { "path": "/mnt" } })), &keys),
+            Some(None)
+        );
+        assert_eq!(
+            volume_pin(&pv(json!({ "nfs": { "server": "s", "path": "/" } })), &keys),
+            None
+        );
+    }
+
+    #[test]
+    fn a_zone_only_volume_affinity_is_not_node_bound() {
+        let keys = BTreeSet::from([HOST.to_string()]);
+        assert_eq!(volume_pin(&pv(affinity_on(ZONE_KEY, &["a"])), &keys), None);
+        // Two hostnames let the pod move between them.
+        assert_eq!(
+            volume_pin(&pv(affinity_on(HOST, &["w1", "w2"])), &keys),
+            None
+        );
+    }
+
+    #[test]
+    fn host_keys_add_a_custom_label_that_names_each_node() {
+        let nodes = vec![
+            node("w1", &[("example.com/host", "h1"), (ZONE_KEY, "a")], true),
+            node("w2", &[("example.com/host", "h2"), (ZONE_KEY, "a")], true),
+        ];
+        let custom = db_set(limit_on("example.com/host", 1));
+        let zoned = db_set(limit_on(ZONE_KEY, 1));
+        assert_eq!(
+            host_keys(&[custom, zoned], &nodes),
+            BTreeSet::from([HOST.to_string(), "example.com/host".to_string()])
+        );
+    }
+
+    #[test]
+    fn a_pending_pod_counts_on_the_node_its_volume_pins() {
+        let mut waiting = live("db-2", "w1", &["data-db-2"], &[]);
+        waiting.node = None;
+        let pods = [
+            live("db-0", "w1", &["data-db-0"], &[]),
+            live("db-1", "w2", &["data-db-1"], &[]),
+            waiting.clone(),
+        ];
+        let found = assess_shared_domains(
+            &[db_set(limit_on(HOST, 1))],
+            &named_hosts(&["w1", "w2", "w3"]),
+            &pods,
+        );
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].domain, "w1");
+        let text = found[0].describe();
+        assert!(
+            text.contains("pods db-0 and db-2 run on, or wait Pending for, the same node (w1)"),
+            "{text}"
+        );
+        // A Pending pod whose volume names no node is not counted.
+        waiting.node_bound_claims[0].pinned_to = None;
+        let pods = [live("db-0", "w1", &["data-db-0"], &[]), waiting];
+        assert!(
+            assess_shared_domains(
+                &[db_set(limit_on(HOST, 1))],
+                &named_hosts(&["w1", "w2", "w3"]),
+                &pods
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_move_advice_follows_the_controller() {
+        let deployment = json!({
+            "apiVersion": "apps/v1", "kind": "Deployment",
+            "metadata": { "name": "db", "namespace": "app" },
+            "spec": { "replicas": 3, "template": { "spec": {
+                "topologySpreadConstraints": [limit_on(HOST, 1)]
+            } } }
+        });
+        let nodes = named_hosts(&["w1", "w2", "w3"]);
+        let claimed = [
+            live("db-a", "w1", &["data"], &[]),
+            live("db-b", "w1", &[], &[]),
+        ];
+        let text = assess_shared_domains(std::slice::from_ref(&deployment), &nodes, &claimed)[0]
+            .describe();
+        assert!(
+            text.contains(
+                "The Deployment re-creates the pod but not the claims, so the new pod waits \
+                 Pending until each claim exists again"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("volumeClaimTemplates"), "{text}");
+        let host_path = [
+            live("db-a", "w1", &[], &["cache"]),
+            live("db-b", "w1", &[], &[]),
+        ];
+        let text = assess_shared_domains(&[deployment], &nodes, &host_path)[0].describe();
+        assert!(
+            text.contains("delete the pod, and the Deployment re-creates it on a free node"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn an_empty_selector_limits_nothing() {
+        let pods = [
+            live("db-0", "w1", &["data-db-0"], &[]),
+            live("db-2", "w1", &["data-db-2"], &[]),
+        ];
+        let nodes = named_hosts(&["w1", "w2", "w3"]);
+        let mut empty = limit_on(HOST, 1);
+        empty["labelSelector"] = json!({});
+        let mut missing = limit_on(HOST, 1);
+        missing.as_object_mut().unwrap().remove("labelSelector");
+        for c in [empty, missing] {
+            assert!(
+                assess_shared_domains(&[db_set(c.clone())], &nodes, &pods).is_empty(),
+                "{c}"
+            );
+            let m = workload(
+                "StatefulSet",
+                "db",
+                5,
+                json!({ "topologySpreadConstraints": [c] }),
+            );
+            assert!(assess_replica_fit(&[m], &nodes).is_empty());
+        }
+    }
+
+    fn zoned_hosts(zones: &[(&str, &str)]) -> Vec<NodeLabels> {
+        zones
+            .iter()
+            .map(|(n, z)| node(n, &[(HOST, n), (ZONE_KEY, z)], true))
+            .collect()
+    }
+
+    fn zone_and_host(zone_skew: u64) -> Value {
+        let mut zone = limit_on(ZONE_KEY, zone_skew);
+        zone["labelSelector"] = json!({ "matchLabels": { "app": "web" } });
+        let mut host = limit_on(HOST, 1);
+        host["labelSelector"] = json!({ "matchLabels": { "app": "web" } });
+        json!({ "topologySpreadConstraints": [zone, host] })
+    }
+
+    #[test]
+    fn a_zone_limit_and_a_node_limit_combine() {
+        let nodes = zoned_hosts(&[
+            ("w1", "a"),
+            ("w2", "a"),
+            ("w3", "a"),
+            ("w4", "b"),
+            ("w5", "c"),
+        ]);
+        let m = workload("Deployment", "web", 5, zone_and_host(2));
+        let found = assess_replica_fit(&[m], &nodes);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(
+            found[0].describe(),
+            "Deployment/web@app requests 5 replicas, but its DoNotSchedule spread allows at most \
+             2 in each zone (topology.kubernetes.io/zone) and 1 on each node \
+             (kubernetes.io/hostname). The 3 zones its pods can use have 5 nodes between them \
+             and hold at most 4, so 1 will stay Pending. Pending replicas count against its \
+             PodDisruptionBudget and can block draining nodes that run its other pods. Kix does \
+             not block the deploy. Add nodes to the zones with the fewest, lower the replica \
+             count, or set replicasPerDomain to allow more replicas per zone."
+        );
+        // Four replicas fit both limits, so nothing is reported.
+        let m = workload("Deployment", "web", 4, zone_and_host(2));
+        assert!(assess_replica_fit(&[m], &nodes).is_empty());
+    }
+
+    #[test]
+    fn a_combined_overflow_is_reported_once() {
+        let nodes = zoned_hosts(&[("w1", "a"), ("w2", "b")]);
+        let m = workload("Deployment", "web", 3, zone_and_host(1));
+        let found = assess_replica_fit(&[m], &nodes);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].host.is_some());
+        assert!(
+            found[0]
+                .describe()
+                .contains("hold at most 2, so 1 will stay Pending")
+        );
     }
 }

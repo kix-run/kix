@@ -856,14 +856,15 @@ fn report_shared_domains(
     nodes: &[kix::cluster::topology::NodeLabels],
 ) {
     use kix::cluster::topology::{
-        PodsOutcome, assess_shared_domains, list_live_pods, shared_domain_namespaces,
+        PodsOutcome, assess_shared_domains, host_keys, list_live_pods, shared_domain_namespaces,
     };
 
     let namespaces = shared_domain_namespaces(manifests);
     if namespaces.is_empty() {
         return;
     }
-    match runtime.block_on(list_live_pods(client, &namespaces)) {
+    let host_keys = host_keys(manifests, nodes);
+    match runtime.block_on(list_live_pods(client, &namespaces, &host_keys)) {
         Ok(PodsOutcome::Listed {
             pods,
             claims_checked,
