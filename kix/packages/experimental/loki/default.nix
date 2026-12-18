@@ -615,7 +615,7 @@ in
         # One pod mounts the claim of the `storage` dependency. Several pods
         # each get their own claim from `volumeClaimTemplates`, and the
         # bucket holds every chunk and index table any of them can read.
-        # Null when the instance is fine as it is.
+        # Empty when the instance is fine as it is.
         volumeProblem =
           if !replicated then
             lib.optionalAttrs (storage == null) {
@@ -631,7 +631,7 @@ in
               id = "K9368";
               dependency = "storage";
               message = "This instance has deps.s3Bucket and availability \"${availability}\", so it runs ${toString replicas} replicas, each on a claim of its own (storage.size and storage.storageClassName), but deps.storage is bound to ${storageName}. One pod at a time can mount that claim.";
-              fix = "Remove ${storageName} from the cluster definition, or set deps.storage = null on this instance, and size the claims with storage.size. To keep one replica on that claim, set availability = \"none\" on this instance. With kix.modules.experimental.monitoring, wire the bucket through monitoring.loki.s3Bucket.";
+              fix = "Remove ${storageName} from the cluster definition, or set deps.storage = null on this instance, and size the claims with storage.size. To keep one replica on that claim, set availability = \"none\" on this instance. With kix.modules.experimental.monitoring, wire the bucket through monitoring.loki.s3Bucket. If Loki already runs on that claim, delete its StatefulSet (kubectl delete statefulset ${name} -n ${scope.namespaceName}) just before the deploy: Kubernetes cannot add the new claims to the running pod.";
             }
           else if hasFilesystemPeriod then
             {
