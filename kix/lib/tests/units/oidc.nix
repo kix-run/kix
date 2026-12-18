@@ -52,6 +52,24 @@ let
     };
   };
   messagesOf = assertions: map (a: a.message) (builtins.filter (a: !a.assertion) assertions);
+
+  # A scope whose `fail` returns the error record instead of throwing, so a
+  # test can read its fields. The record also sits where the helper reads
+  # the client's `out.credentials`, for an error raised by `requireAs`.
+  capture.fail = e: {
+    failed = e;
+    out.credentials.failed = e;
+  };
+  clientCredentials = {
+    out = {
+      keys = [
+        "clientId"
+        "clientSecret"
+      ];
+      keyRef = key: { secretKeyRef = { inherit key; }; };
+    };
+  };
+  clientOf = args: clientContract.helpers.client ({ scope = capture; } // args);
   checks = out: (builtins.tryEval (builtins.deepSeq (contract.check scope out) true)).success;
 
   # The instances an application needs to sign in: the provider stand-in in
@@ -576,17 +594,58 @@ in
   # An oidc-client without a provider fails.
   oidc-client-needs-provider = evalFails (mkCluster [ (grafanaWith true { }) ]);
 
-  # The removed oidc.enabled and oidc.realm are refused, with or without a
-  # client.
-  oidc-removed-options-refused =
-    evalFails (grafanaCluster {
-      config.oidc.enabled = true;
-    })
-    && evalFails (grafanaCluster {
-      sso = false;
-      config.oidc.realm = "main";
-    })
-    && !(evalFails (grafanaCluster { }));
+  # helpers.client names the dependency the package takes the client
+  # under: `arg`, or `oidc` by default. A broken client fails in
+  # `requireAs`, and a client without endpoints fails when they are read.
+  # A valid client with endpoints is the control.
+  oidc-client-helper-names-dependency =
+    let
+      broken = depOf { issuerUrl = "https://login.example.com"; };
+      noEndpoints = depOf {
+        issuerUrl = "https://login.example.com";
+        credentials = clientCredentials;
+      };
+      named = clientOf {
+        oidc = noEndpoints;
+        arg = "studioOidc";
+      };
+      default = clientOf { oidc = noEndpoints; };
+      good = clientOf {
+        oidc = depOf {
+          issuerUrl = "https://login.example.com";
+          credentials = clientCredentials;
+          endpoints = providerOut.endpoints "main";
+        };
+        arg = "studioOidc";
+      };
+    in
+    (
+      (clientOf {
+        oidc = broken;
+        arg = "studioOidc";
+      }).credentials.failed.dependency == "studioOidc"
+      && (clientOf { oidc = broken; }).credentials.failed.dependency == "oidc"
+      && named.endpoints.failed.dependency == "studioOidc"
+      && lib.hasInfix "`studioOidc` dependency" named.endpoints.failed.message
+      && default.endpoints.failed.dependency == "oidc"
+      && lib.hasInfix "`oidc` dependency" default.endpoints.failed.message
+      && !(good.endpoints ? failed)
+      && !(good.credentials ? failed)
+      && good.issuerUrl == "https://login.example.com"
+    )
+    || throw "oidc client helper: ${builtins.toJSON named.endpoints.failed}";
+
+  # helpers.client refuses the `options` argument with the change record
+  # id. The same call without it is the control.
+  oidc-client-helper-refuses-options =
+    let
+      refused = clientOf {
+        oidc = null;
+        options = { };
+      };
+    in
+    (refused.failed.id == "K6136" && clientOf { oidc = null; } == null)
+    || throw "oidc client options: ${builtins.toJSON refused}";
   oidc-grafana-needs-client-keys = evalFails (grafanaCluster {
     config.oidc = oidcOn;
     client.clientId = "app";

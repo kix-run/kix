@@ -256,6 +256,25 @@ let
       smtp = depOf out;
       inherit from;
     };
+  # A scope whose `fail` returns the error record instead of throwing, so a
+  # test can read its fields. The record also sits where the helper reads
+  # the server's `out.credentials`, for an error raised by `requireAs`.
+  capture.fail = e: {
+    failed = e;
+    out = {
+      tls = "starttls";
+      credentials.failed = e;
+    };
+  };
+  settingsAs =
+    args:
+    contract.helpers.settings (
+      {
+        scope = capture;
+        from = null;
+      }
+      // args
+    );
   fails = args: !(builtins.tryEval (builtins.deepSeq (settingsOf args) true)).success;
   messagesOf = assertions: map (a: a.message) (builtins.filter (a: !a.assertion) assertions);
 in
@@ -334,6 +353,74 @@ in
       out = removeAttrs relayOut [ "from" ];
       from = "app@example.org";
     });
+
+  # settings and server name the dependency the package takes the server
+  # under: `arg`, or `smtp` by default. Each refusal has a passing
+  # control: a valid server, a sender, and `external = false`.
+  smtp-helpers-name-dependency =
+    let
+      broken = depOf (removeAttrs relayOut [ "tls" ]);
+      plain = depOf (relayOut // { tls = "none"; });
+      noSender = depOf (removeAttrs relayOut [ "from" ]);
+      plainAs = contract.helpers.server {
+        scope = capture;
+        smtp = plain;
+        arg = "alertSmtp";
+      };
+      plainDefault = contract.helpers.server {
+        scope = capture;
+        smtp = plain;
+      };
+      noSenderAs = settingsAs {
+        smtp = noSender;
+        arg = "alertSmtp";
+      };
+      noSenderDefault = settingsAs { smtp = noSender; };
+    in
+    (
+      (settingsAs {
+        smtp = broken;
+        from = "app@example.org";
+        arg = "alertSmtp";
+      }).credentials.failed.dependency == "alertSmtp"
+      &&
+        (settingsAs {
+          smtp = broken;
+          from = "app@example.org";
+        }).credentials.failed.dependency == "smtp"
+      && plainAs.failed.dependency == "alertSmtp"
+      && lib.hasPrefix "deps.alertSmtp uses" plainAs.failed.message
+      && plainDefault.failed.dependency == "smtp"
+      && lib.hasPrefix "deps.smtp uses" plainDefault.failed.message
+      && noSenderAs.failed.dependency == "alertSmtp"
+      && lib.hasInfix "`alertSmtp` dependency" noSenderAs.failed.message
+      && noSenderDefault.failed.dependency == "smtp"
+      && lib.hasInfix "`smtp` dependency" noSenderDefault.failed.message
+      &&
+        (settingsAs {
+          smtp = depOf relayOut;
+          arg = "alertSmtp";
+        }).host == "smtp.example.org"
+      &&
+        (settingsAs {
+          smtp = noSender;
+          from = "app@example.org";
+          arg = "alertSmtp";
+        }).from == "app@example.org"
+      &&
+        (contract.helpers.server {
+          scope = capture;
+          smtp = depOf (
+            relayOut
+            // {
+              tls = "none";
+              external = false;
+            }
+          );
+          arg = "alertSmtp";
+        }).tls == "none"
+    )
+    || throw "smtp helpers: ${builtins.toJSON plainAs.failed}";
 
   # Vaultwarden gets the server, its security mode, the sender, and the
   # login from the secret the import names, and a mail egress policy under

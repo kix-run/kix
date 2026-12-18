@@ -61,34 +61,35 @@ let
     helpers = {
       inherit endpointKeys;
 
-      # Validate the `oidc` dependency and return `{ issuerUrl; endpoints;
-      # credentials; }`, or null when none is wired. `endpoints` throws when
-      # read on a client that publishes none. `options` is the instance's
-      # `oidc` option set, checked for the removed `enabled` and `realm`.
+      # Validate the dependency `oidc`, which the package takes as
+      # `deps.<arg>`, and return `{ issuerUrl; endpoints; credentials; }`, or
+      # null when none is wired. `endpoints` throws when read on a client
+      # that publishes none. Errors name the dependency `arg`.
       client =
         {
           scope ? null,
           oidc,
-          options,
+          arg ? "oidc",
+          options ? null,
         }:
         let
           scopeFail = failOf "contracts.oidc.helpers.client" scope;
         in
         builtins.seq scopeFail (
-          if (options.enabled or null) != null || (options.realm or null) != null then
-            removedOptionsError scopeFail
+          if options != null then
+            removedOptionsArgError scopeFail
           else if oidc == null then
             null
           else
             let
-              out = (contract.require scope oidc).out;
+              out = (contract.requireAs arg scope oidc).out;
             in
             {
               inherit (out) issuerUrl credentials;
               endpoints =
                 out.endpoints or (scopeFail {
-                  dependency = "oidc";
-                  message = "The `oidc` dependency does not set `out.endpoints`, which this package needs because it does not use OIDC discovery.";
+                  dependency = arg;
+                  message = "The `${arg}` dependency does not set `out.endpoints`, which this package needs because it does not use OIDC discovery.";
                   fix = "In a `kix.mkImport` provider, set `out.endpoints = { authorizationUrl = \"...\"; tokenUrl = \"...\"; userinfoUrl = \"...\"; };`. For Keycloak, wire a `packages.experimental.oidc-client` instance, which sets `out.endpoints` automatically.";
                 });
             }
@@ -102,17 +103,7 @@ let
         scopes,
         autoLogin ? null,
       }:
-      let
-        removed = lib.mkOption {
-          type = lib.types.unspecified;
-          default = null;
-          visible = false;
-          description = "Removed. Single sign-on is on when the instance has an `oidc` dependency, and the realm is set on that dependency.";
-        };
-      in
       {
-        enabled = removed;
-        realm = removed;
         scopes = lib.mkOption {
           type =
             lib.types.addCheck (lib.types.listOf (lib.types.strMatching "[^[:space:],]+")) (
@@ -134,12 +125,13 @@ let
       };
   };
 
-  removedOptionsError =
+  # Refuse the `options` argument, which the helper no longer reads.
+  removedOptionsArgError =
     scopeFail:
     scopeFail {
-      option = "oidc";
-      message = "oidc.enabled and oidc.realm were removed. Single sign-on is enabled whenever this instance has an `oidc` dependency.";
-      fix = "In this namespace, add an oidc-client instance with config.realm set to the realm, deps.oidcProvider naming the provider, and the client secret (keys clientId and clientSecret) as its oidcClient dependency. For a provider outside the cluster, a kix.mkImport whose out sets issuerUrl and credentials = ref.<namespace>.<secret> also works. Then remove oidc.enabled and oidc.realm.";
+      id = "K6136";
+      message = "kix.contracts.oidc.helpers.client no longer takes `options`. Single sign-on is on whenever the instance has an `oidc` dependency, so the helper has no option to check.";
+      fix = "Remove `options = config.oidc;` from the call to kix.contracts.oidc.helpers.client.";
     };
 in
 contract

@@ -71,7 +71,6 @@ let
 
   oidcProviderInfo = kix.contracts.oidc.helpers.client {
     inherit scope oidc;
-    options = config.oidc;
   };
   oidcOn = oidcProviderInfo != null;
   oidcCredentials = if oidcOn then oidcProviderInfo.credentials else null;
