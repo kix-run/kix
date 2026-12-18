@@ -1,0 +1,506 @@
+# Tests for kix/packages/experimental/loki-microservices: the workloads and
+# their counts at each level, the addresses each component dials, the
+# gateway's routes, the ring policy, the refusals, the alert rules, and the
+# `loki` alias it shares with the loki package. Loki runs in namespace
+# `logs` on an s3Bucket stand-in outside the cluster.
+
+{
+  lib,
+  eval,
+  mkCluster,
+  manifests,
+  ofKind,
+  byName,
+  evalFails,
+  alertRulesOf,
+  prometheusStub,
+  storageClassImport,
+  netpolOn,
+  ...
+}:
+
+let
+  msPackage = import ../../../packages/experimental/loki-microservices;
+  lokiPackage = import ../../../packages/experimental/loki;
+  secretPackage = import ../../../packages/stable/secret;
+
+  # The instances of a loki-microservices in namespace `ns`, with
+  # `config` over a `bucketFrom`, beside an s3Bucket stand-in.
+  msInstances =
+    ref: ns:
+    {
+      config ? { },
+      deps ? { },
+      availability ? null,
+      extra ? { },
+      bucket ? true,
+    }:
+    extra
+    // {
+      loki = {
+        package = msPackage;
+        config = {
+          bucketFrom = "2024-01-01";
+        }
+        // config;
+        deps = deps // lib.optionalAttrs bucket { s3Bucket = ref.${ns}.logs-bucket; };
+      }
+      // lib.optionalAttrs (availability != null) { inherit availability; };
+    }
+    // lib.optionalAttrs bucket {
+      logs-bucket-key = {
+        package = secretPackage;
+        config.stringData = {
+          accessKeyId = "GK0123456789abcdef01234567";
+          secretAccessKey = "not-a-real-secret-0123456789abcdef";
+        };
+      };
+      logs-bucket.package = eval.mkImport {
+        scope = "namespace";
+        out = {
+          url = "https://s3.example.net";
+          bucket = "logs-${ns}";
+          region = "eu-west-1";
+          credentials = ref.${ns}.logs-bucket-key;
+        };
+      };
+    };
+
+  msCluster =
+    args:
+    mkCluster [
+      (
+        { ref, ... }:
+        {
+          instances.logs = msInstances ref "logs" args;
+        }
+      )
+    ];
+  msFails = args: evalFails (msCluster args);
+  msManifests = args: manifests (msCluster args);
+
+  configOf = ms: builtins.fromJSON (byName "loki-config" (ofKind "ConfigMap" ms)).data."config.yaml";
+  workloadsOf =
+    ms:
+    builtins.listToAttrs (
+      map (w: lib.nameValuePair w.metadata.name w) (
+        builtins.filter (w: w.metadata.namespace == "logs") (
+          ofKind "Deployment" ms ++ ofKind "StatefulSet" ms
+        )
+      )
+    );
+  argsOf = w: (builtins.head w.spec.template.spec.containers).args or [ ];
+  replicasOf = ms: lib.mapAttrs (_: w: w.spec.replicas) (workloadsOf ms);
+
+  rule = {
+    alert = "Errors";
+    expr = ''sum(rate({app="shop"} |= "error" [5m])) > 1'';
+    labels.severity = "warning";
+  };
+  withRules = {
+    rules.fake.shop.groups = [
+      {
+        name = "shop";
+        rules = [ rule ];
+      }
+    ];
+    settings.ruler.alertmanager_url = "http://alertmanager.example.net:9093";
+  };
+in
+{
+  # Every component runs, each in a workload of its own, with the counts
+  # its `replicas` option takes from the level: two of each, three
+  # ingesters, one compactor at `node` (the test cluster's level), and one
+  # of each at `none`. The ingester ring keeps each stream on three
+  # ingesters, and on one with one.
+  loki-microservices-components =
+    let
+      node = msManifests { config = withRules; };
+      none = msManifests {
+        config = withRules;
+        availability = "none";
+      };
+      want = {
+        loki-distributor = 2;
+        loki-ingester = 3;
+        loki-querier = 2;
+        loki-query-frontend = 2;
+        loki-query-scheduler = 2;
+        loki-index-gateway = 2;
+        loki-compactor = 1;
+        loki-ruler = 2;
+        loki-pattern-ingester = 2;
+        loki-gateway = 2;
+      };
+    in
+    (
+      replicasOf node == want
+      && replicasOf none == lib.mapAttrs (_: _: 1) want
+      && (configOf node).common.replication_factor == 3
+      && (configOf none).common.replication_factor == 1
+      && builtins.all (
+        w:
+        w.metadata.name == "loki-gateway"
+        || builtins.elem "-target=${lib.removePrefix "loki-" w.metadata.name}" (argsOf w)
+      ) (builtins.attrValues (workloadsOf node))
+    )
+    || throw "loki-microservices components: ${
+      builtins.toJSON {
+        node = replicasOf node;
+        none = replicasOf none;
+      }
+    }";
+
+  # The ruler runs only with `rules`, and the pattern ingester only with
+  # `patternIngester.enabled`, which config.yaml follows. The gateway
+  # routes the rules API only to a ruler that runs.
+  loki-microservices-optional-components =
+    let
+      plain = msManifests { config.patternIngester.enabled = false; };
+      ruled = msManifests { config = withRules; };
+      gatewayConf = ms: (byName "loki-gateway" (ofKind "ConfigMap" ms)).data."nginx.conf";
+    in
+    (
+      !(workloadsOf plain ? loki-ruler)
+      && !(workloadsOf plain ? loki-pattern-ingester)
+      && (configOf plain).pattern_ingester.enabled == false
+      && workloadsOf ruled ? loki-ruler
+      && workloadsOf ruled ? loki-pattern-ingester
+      && (configOf ruled).pattern_ingester.enabled == true
+      && (configOf ruled).ruler.enable_sharding == true
+      && !(lib.hasInfix "upstream ruler" (gatewayConf plain))
+      && lib.hasInfix "location = /loki/api/v1/rules" (gatewayConf ruled)
+    )
+    || throw "loki-microservices optional components";
+
+  # Each component dials the compactor, the index gateways, and the
+  # queriers through their Services only when it needs them, so Kix
+  # derives those flows for it alone. Deletes stay on: the compactor is one
+  # pod, so its delete requests are one store.
+  loki-microservices-addresses =
+    let
+      ms = msManifests { config = withRules; };
+      ws = workloadsOf ms;
+      has = w: prefix: builtins.any (lib.hasPrefix prefix) (argsOf ws.${w});
+      compactor = "-common.compactor-grpc-address=loki-compactor.logs.svc.";
+      indexGateway = "-tsdb.shipper.index-gateway-client.server-address=dns+loki-index-gateway-headless.logs.svc.";
+      tail = "-frontend.tail-proxy-url=http://loki-querier.logs.svc.";
+      cfg = configOf ms;
+    in
+    (
+      has "loki-querier" compactor
+      && has "loki-query-frontend" compactor
+      && has "loki-ruler" compactor
+      && !(has "loki-distributor" compactor)
+      && !(has "loki-ingester" compactor)
+      && has "loki-querier" indexGateway
+      && has "loki-ruler" indexGateway
+      && !(has "loki-query-frontend" indexGateway)
+      && has "loki-query-frontend" tail
+      && !(has "loki-querier" tail)
+      && !(cfg.limits_config ? deletion_mode)
+      && cfg.index_gateway.mode == "simple"
+      && cfg.memberlist.join_members == [ "dns+loki-memberlist.logs.svc.cluster.local:7946" ]
+      && cfg.memberlist.cluster_label == "logs/loki"
+      && !(cfg ? frontend)
+      && !(cfg ? frontend_worker)
+    )
+    || throw "loki-microservices addresses: ${builtins.toJSON (lib.mapAttrs (_: argsOf) ws)}";
+
+  # Rule files are mounted on the rulers only; the runtime overrides on
+  # every component, which reads its limits from them.
+  loki-microservices-mounts =
+    let
+      ms = msManifests {
+        config = withRules // {
+          tenants.overrides.fake.limits.ingestion_rate_mb = 8;
+        };
+      };
+      volumesOf = w: map (v: v.name) (w.spec.template.spec.volumes or [ ]);
+      ws = lib.removeAttrs (workloadsOf ms) [ "loki-gateway" ];
+    in
+    (
+      builtins.all (w: builtins.elem "runtime" (volumesOf w)) (builtins.attrValues ws)
+      && builtins.elem "rules-fake" (volumesOf ws.loki-ruler)
+      && !(builtins.elem "rules-fake" (volumesOf ws.loki-querier))
+      && builtins.elem "bucket-guard" (volumesOf ws.loki-compactor)
+      && (ws.loki-compactor.spec.template.spec.initContainers or [ ]) != [ ]
+      && !(ws.loki-ingester.spec.template.spec ? initContainers)
+    )
+    || throw "loki-microservices mounts: ${builtins.toJSON (lib.mapAttrs (_: volumesOf) ws)}";
+
+  # The refusals, each beside the instance it differs from.
+  loki-microservices-refusals =
+    !msFails { }
+    # No bucket: the dependency is required.
+    && msFails { bucket = false; }
+    && msFails { config.bucketFrom = null; }
+    # Two ingesters cannot keep a write going when one stops.
+    && msFails { config.ingester.replicas = 2; }
+    && !msFails { config.ingester.replicas = 3; }
+    && !msFails { config.ingester.replicas = 1; }
+    # A filesystem period would leave logs on one pod's claim.
+    && msFails {
+      config.settings.schema_config.configs = [
+        {
+          from = "2023-01-01";
+          store = "tsdb";
+          object_store = "filesystem";
+          schema = "v13";
+          index = {
+            prefix = "index_";
+            period = "24h";
+          };
+        }
+        {
+          from = "2024-01-01";
+          store = "tsdb";
+          object_store = "s3";
+          schema = "v13";
+          index = {
+            prefix = "index_";
+            period = "24h";
+          };
+        }
+      ];
+    }
+    && !msFails {
+      config.settings.schema_config.configs = [
+        {
+          from = "2024-01-01";
+          store = "tsdb";
+          object_store = "s3";
+          schema = "v13";
+          index = {
+            prefix = "loki_index_";
+            period = "24h";
+          };
+        }
+      ];
+    };
+
+  # The paths and flags the package computes are refused in `settings` and
+  # `extraArgs`, beside a setting and a flag it leaves alone.
+  loki-microservices-locks =
+    let
+      settings = s: msFails { config.settings = s; };
+      flag = f: msFails { config.extraArgs = [ f ]; };
+    in
+    settings { index_gateway.mode = "ring"; }
+    && settings { frontend.scheduler_address = "scheduler:9095"; }
+    && settings { frontend.tail_proxy_url = "http://querier:3100"; }
+    && settings { common.compactor_grpc_address = "compactor:9095"; }
+    && settings { storage_config.tsdb_shipper.index_gateway_client.server_address = "x:9095"; }
+    && settings { pattern_ingester.enabled = false; }
+    && settings { memberlist.join_members = [ "x:7946" ]; }
+    && !settings { querier.max_concurrent = 8; }
+    && flag "-target=all"
+    && flag "-common.compactor-grpc-address=x:9095"
+    && flag "-querier.scheduler-address=x:9095"
+    && flag "-frontend.tail-proxy-url=http://x"
+    && flag "-index-gateway.mode=ring"
+    && flag "-pattern-ingester.enabled=false"
+    && !flag "-log.format=json";
+
+  # Under default deny, the ring policy lets every component pod reach the
+  # others on gRPC and gossip, and selects no gateway pod.
+  loki-microservices-ring-policy =
+    let
+      ms = manifests (mkCluster [
+        netpolOn
+        (
+          { ref, ... }:
+          {
+            instances.logs = msInstances ref "logs" { };
+          }
+        )
+      ]);
+      policy = lib.findFirst (m: m.metadata.name == "loki-ring") null ms;
+      text = builtins.toJSON policy;
+      gatewayLabels = (workloadsOf ms).loki-gateway.spec.template.metadata.labels;
+      distributorLabels = (workloadsOf ms).loki-distributor.spec.template.metadata.labels;
+    in
+    (
+      policy != null
+      && lib.hasInfix "9095" text
+      && lib.hasInfix "7946" text
+      && lib.hasInfix ''"app.kubernetes.io/part-of":"memberlist"'' text
+      && distributorLabels."app.kubernetes.io/part-of" or null == "memberlist"
+      && !(gatewayLabels ? "app.kubernetes.io/part-of")
+    )
+    || throw "loki-microservices ring policy: ${text}";
+
+  # The rules render under the instance's name over its PodMonitor's job,
+  # and not without a prometheus dependency or with metrics off. The ring
+  # rule needs more than one ingester, and the ruler rules need `rules`.
+  loki-microservices-alerts =
+    let
+      rulesWith =
+        {
+          config ? { },
+          availability ? null,
+          prom ? true,
+        }:
+        alertRulesOf "PrometheusRule" "loki" (
+          manifests (mkCluster [
+            (
+              { ref, ... }:
+              {
+                instances.monitoring = lib.optionalAttrs prom { prometheus.package = prometheusStub; };
+                instances.logs = msInstances ref "logs" (
+                  {
+                    inherit config;
+                    deps = lib.optionalAttrs prom { prometheus = ref.monitoring.prometheus; };
+                  }
+                  // lib.optionalAttrs (availability != null) { inherit availability; }
+                );
+              }
+            )
+          ])
+        );
+      node = rulesWith { config = withRules; };
+      none = rulesWith { availability = "none"; };
+      sel = ''namespace="logs",job="logs/loki"'';
+    in
+    (
+      node != null
+      && builtins.all (n: lib.hasInfix sel node.${n}.expr) (builtins.attrNames node)
+      && node ? LokiRingMembersMissing
+      && node ? LokiRuleEvaluationFailing
+      && node ? LokiPodDiskFull
+      && lib.hasInfix ''container="querier"'' node.LokiMemoryNearLimit.expr
+      && lib.hasInfix ''sum by (namespace, job, container) (up{${sel},container="ingester"}) < 2'' node.LokiDown.expr
+      && !(none ? LokiRingMembersMissing)
+      && !(none ? LokiRuleEvaluationFailing)
+      && !(none ? LokiPodDiskFull)
+      && lib.hasInfix ''container="ingester"}) < 1'' none.LokiDown.expr
+      && rulesWith { prom = false; } == null
+      && rulesWith { config.metrics.enabled = false; } == null
+    )
+    || throw "loki-microservices alerts: ${
+      builtins.toJSON (if node == null then null else builtins.attrNames node)
+    }";
+
+  # Two instances in two namespaces keep their names, rings, and buckets
+  # apart.
+  loki-microservices-two-namespaces =
+    let
+      ms = manifests (mkCluster [
+        (
+          { ref, ... }:
+          {
+            instances.logs = msInstances ref "logs" { };
+            instances.audit = msInstances ref "audit" { };
+          }
+        )
+      ]);
+      cfgs = map (cm: builtins.fromJSON cm.data."config.yaml") (
+        builtins.filter (m: m.metadata.name == "loki-config") (ofKind "ConfigMap" ms)
+      );
+    in
+    lib.sort (a: b: a < b) (map (c: c.memberlist.cluster_label) cfgs) == [
+      "audit/loki"
+      "logs/loki"
+    ]
+    &&
+      lib.sort (a: b: a < b) (map (c: c.common.storage.s3.bucketnames) cfgs) == [
+        "logs-audit"
+        "logs-logs"
+      ]
+    || throw "loki-microservices two namespaces";
+
+  # Each optional dependency absent: no storageClasses, alertmanager,
+  # prometheusServer, or prometheus, and the claims fall back to the
+  # cluster's default class; with the class import, they take its class.
+  loki-microservices-optional-dependencies =
+    let
+      plain = workloadsOf (msManifests { });
+      classed = workloadsOf (
+        manifests (mkCluster [
+          (
+            { ref, ... }:
+            {
+              instances.logs = msInstances ref "logs" {
+                deps.storageClasses = ref.logs.standard-class;
+                extra.standard-class = storageClassImport "standard";
+              };
+            }
+          )
+        ])
+      );
+      classOf = w: (builtins.head w.spec.volumeClaimTemplates).spec.storageClassName or null;
+    in
+    (
+      classOf plain.loki-ingester == null
+      && classOf classed.loki-ingester == "standard"
+      && classOf classed.loki-compactor == "standard"
+    )
+    || throw "loki-microservices optional dependencies";
+
+  # Both packages answer `loki`. With both in availablePackages, a consumer
+  # that demands `loki` without wiring is refused; declaring the instance
+  # chooses one, whose `out` gives the gateway's address for queries and
+  # pushes alike.
+  loki-microservices-alias =
+    let
+      consumer = {
+        meta.version = "test";
+        build =
+          {
+            self,
+            scope,
+            loki,
+            ...
+          }:
+          {
+            cm = scope.mkResource {
+              apiVersion = "v1";
+              kind = "ConfigMap";
+              name = "reader";
+              data = {
+                url = loki.out.serviceUrl;
+                push = loki.out.pushUrl;
+                tenants = builtins.toJSON loki.out.tenants;
+              };
+            };
+            root = self.cm;
+          };
+      };
+      withLoki =
+        declared:
+        mkCluster [
+          (
+            { ref, ... }:
+            {
+              availablePackages = {
+                loki = lokiPackage;
+                loki-microservices = msPackage;
+              };
+              instances.logs = {
+                reader.package = consumer;
+              }
+              // lib.optionalAttrs declared (
+                msInstances ref "logs" { }
+                // {
+                  loki = (msInstances ref "logs" { }).loki // {
+                    optional = true;
+                  };
+                }
+              );
+            }
+          )
+        ];
+      chosen = byName "reader" (ofKind "ConfigMap" (manifests (withLoki true)));
+    in
+    (
+      evalFails (withLoki false)
+      && chosen.data.url == "http://loki.logs.svc.cluster.local:3100"
+      && chosen.data.push == chosen.data.url
+      &&
+        chosen.data.tenants == builtins.toJSON {
+          enabled = false;
+          multiTenantQueries = false;
+        }
+    )
+    || throw "loki-microservices alias: ${builtins.toJSON chosen}";
+}
