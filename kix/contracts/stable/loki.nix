@@ -18,10 +18,12 @@ let
   isUrl = v: builtins.isString v && builtins.match "https?://.+" v != null;
 
   fields = {
-    # Push, query, rules, delete, and tail all answer under this URL.
+    # Push, query, rules, delete, and tail all answer under this URL. The
+    # check is no stricter than the consumers were before the contract, so
+    # an import that worked keeps working.
     serviceUrl = {
-      shape = "the http:// or https:// base URL of Loki's whole HTTP API, such as http://loki.logs.svc.cluster.local:3100";
-      test = isUrl;
+      shape = "the base URL of Loki's whole HTTP API, such as http://loki.logs.svc.cluster.local:3100";
+      test = v: builtins.isString v && v != "";
     };
     # A writer appends /loki/api/v1/push. It uses `serviceUrl` when the
     # provider leaves this out.

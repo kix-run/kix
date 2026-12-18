@@ -664,6 +664,86 @@ in
     )
     || throw "the imported datasource checks did not fire";
 
+  # The Loki datasource sends lokiDatasource.tenants as X-Scope-OrgID, one
+  # tenant or several joined with `|`. It is required when the provider has
+  # tenants on, refused when it has them off, and refused for several when
+  # the provider has queries across tenants off. A provider that leaves
+  # `tenants` out, such as an import with only serviceUrl, takes any.
+  monitoring-stack-grafana-loki-tenants =
+    let
+      withLoki =
+        out: tenants:
+        clusterWith {
+          instances =
+            one "grafana" { lokiDatasource.tenants = tenants; }
+            // grafanaAdmin [
+              "admin-user"
+              "admin-password"
+            ]
+            // {
+              loki.package = eval.mkImport { inherit out; };
+            };
+        };
+      url = "http://loki.example.net:3100";
+      on = across: {
+        serviceUrl = url;
+        tenants = {
+          enabled = true;
+          multiTenantQueries = across;
+        };
+      };
+      off = {
+        serviceUrl = url;
+        tenants.enabled = false;
+      };
+      lokiDs =
+        cluster:
+        lib.findFirst (d: d.type == "loki") null
+          (builtins.fromJSON
+            (byName "grafana-datasources" (kindIn "ConfigMap" cluster)).data."datasources.yaml"
+          ).datasources;
+      one' = lokiDs (withLoki (on false) [ "team-a" ]);
+      both = lokiDs (
+        withLoki (on true) [
+          "team-a"
+          "team-b"
+        ]
+      );
+      plain = lokiDs (withLoki { serviceUrl = url; } [ ]);
+    in
+    (
+      one'.jsonData.httpHeaderName1 == "X-Scope-OrgID"
+      && one'.secureJsonData.httpHeaderValue1 == "team-a"
+      && both.secureJsonData.httpHeaderValue1 == "team-a|team-b"
+      && !(plain ? jsonData)
+      && !(plain ? secureJsonData)
+      && plain.url == url
+      && evalFails (withLoki (on false) [ ])
+      && evalFails (withLoki off [ "team-a" ])
+      && !(evalFails (withLoki off [ ]))
+      && evalFails (
+        withLoki (on false) [
+          "team-a"
+          "team-b"
+        ]
+      )
+      && !(evalFails (
+        withLoki { serviceUrl = url; } [
+          "team-a"
+          "team-b"
+        ]
+      ))
+      && evalFails (withLoki { serviceUrl = url; } [ "a|b" ])
+      && evalFails (withLoki { serviceUrl = ""; } [ ])
+    )
+    || throw "grafana loki tenants: ${
+      builtins.toJSON [
+        one'
+        both
+        plain
+      ]
+    }";
+
   # The sidecars need a source to read.
   monitoring-stack-grafana-sidecar-sources =
     let

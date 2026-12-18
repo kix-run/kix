@@ -187,10 +187,33 @@ exiting. If the pod stops abruptly and the volume claim is lost, Loki keeps all
 flushed chunks in the bucket and loses at most the last two hours of unflushed
 logs and the current 15-minute index window.
 
+To read a bucket that another Loki wrote, give this instance the other Loki's
+schema and tenant setting. Restate its schema periods in
+`settings.schema_config.configs`, set `bucketFrom` to the start of the first
+period, set `tenants.enabled` to the other Loki's `auth_enabled`, and set
+`retention.period = "0s"` so the compactor deletes nothing until you have
+compared the two. Stop the other Loki's write path before you remove the rest
+of it, so it flushes its chunks and uploads its index while it can still reach
+the bucket.
+
+### Tenants and rules
+
+Set `tenants.enabled = true` on the Loki instance to make Loki require a tenant
+(the `X-Scope-OrgID` header) on every request and keep each tenant's logs
+apart. `tenants.overrides.<tenant>` sets one tenant's limits and retention.
+`loki-logs` then needs `settings.sinks.loki.tenant_id`, and Grafana's Loki
+datasource needs `lokiDatasource.tenants`. The header names a tenant and
+authenticates no one, so network policy remains the access control.
+
+`rules.<tenant>.<file>` holds rule groups for Loki's ruler. Alerting rules go to
+an `alertmanager` dependency, and recording rules go through remote write to a
+`prometheusServer` dependency that publishes `out.remoteWriteUrl`, such as
+`victoria-metrics-cluster`.
+
 Loki's own configuration goes in
 `instances.<monitoring namespace>.loki.config.settings`, in Loki's
 `config.yaml` keys. A few keys the package needs (the listen port, the data
-paths, and single tenancy) are locked, and setting them fails evaluation
+paths, and `auth_enabled`, which `tenants.enabled` sets) are locked, and setting them fails evaluation
 with the name of the key. The same goes for the `extraArgs` flags that would
 override those keys. Grafana gets a Loki datasource from the Loki instance,
 with a derived network policy that lets it query Loki, and

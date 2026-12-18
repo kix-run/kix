@@ -56,8 +56,13 @@ let
       # the field out.
       expireAfterDays ? "absent",
       permissions ? "absent",
+      # More instances in the namespace, such as an alertmanager stand-in.
+      extra ? { },
+      # The loki instance's own `deps`.
+      deps ? { },
     }:
-    {
+    extra
+    // {
       storage = {
         package = pvcPackage;
         config = {
@@ -69,8 +74,8 @@ let
       loki = {
         package = lokiPackage;
         inherit config;
-      }
-      // lib.optionalAttrs bucket { deps.s3Bucket = ref.${ns}.logs-bucket; };
+        deps = deps // lib.optionalAttrs bucket { s3Bucket = ref.${ns}.logs-bucket; };
+      };
     }
     // lib.optionalAttrs bucket {
       logs-bucket-key = {
@@ -180,6 +185,64 @@ let
     }
     // config;
   };
+
+  # An Alertmanager and a remote-write store outside the cluster, as the
+  # alertmanager and victoria-metrics-cluster packages publish them.
+  alertmanagerStub = out: {
+    alertmanager = {
+      package = eval.mkImport {
+        scope = "namespace";
+        inherit out;
+      };
+    };
+  };
+  amOut = {
+    portName = "web";
+    fqdn = "alertmanager.logs.svc.cluster.local";
+  };
+  remoteWriteStub = out: {
+    metrics-store = {
+      package = eval.mkImport {
+        scope = "namespace";
+        inherit out;
+      };
+      aliases = [ "prometheusServer" ];
+    };
+  };
+  rwOut.remoteWriteUrl = "http://vminsert.metrics.example.net:8480/insert/0/prometheus/api/v1/write";
+
+  alertRule = {
+    alert = "Errors";
+    expr = ''sum(rate({app="shop"} |= "error" [5m])) > 1'';
+    "for" = "5m";
+    labels.severity = "warning";
+    annotations.summary = "Errors.";
+  };
+  recordRule = {
+    record = "shop:errors:rate5m";
+    expr = ''sum(rate({app="shop"} |= "error" [5m]))'';
+  };
+  # `rules` with one file of one group holding `rs` for each tenant.
+  rulesFor =
+    tenants: rs:
+    lib.genAttrs tenants (_: {
+      shop.groups = [
+        {
+          name = "shop";
+          rules = rs;
+        }
+      ];
+    });
+
+  # The runtime config, the ConfigMap names, and the Loki container of a
+  # cluster.
+  runtimeOf =
+    ms:
+    let
+      cm = byName "loki-runtime" (ofKind "ConfigMap" ms);
+    in
+    if cm == null then null else builtins.fromJSON cm.data."runtime.yaml";
+  lokiPod = ms: (byName "loki" (ofKind "StatefulSet" ms)).spec.template;
 
   # The `loki-alerts` rules of a Loki instance with `config`, beside the
   # prometheus stub unless `prometheus` is false.
@@ -864,4 +927,565 @@ in
       owner = false;
     })
     && !lokiFails (withBucket { });
+  # tenants.enabled sets auth_enabled, which settings and the flag may not
+  # change, and the instance publishes it on `out.tenants`. Without it,
+  # auth stays off and the rendered config is as before.
+  loki-tenants-auth =
+    let
+      on = lokiConfig (
+        manifests (lokiCluster {
+          config.tenants.enabled = true;
+        })
+      );
+      off = lokiConfig (manifests (lokiCluster { }));
+      outOf = args: (lokiCluster args).instances.logs.loki.out;
+      refused = refusalOf { config.settings.auth_enabled = true; };
+    in
+    (
+      on.auth_enabled
+      && !off.auth_enabled
+      && !(off ? runtime_config)
+      && !(off ? ruler)
+      &&
+        (outOf { config.tenants.enabled = true; }).tenants == {
+          enabled = true;
+          multiTenantQueries = false;
+        }
+      &&
+        (outOf { config.settings.querier.multi_tenant_queries_enabled = true; }).tenants == {
+          enabled = false;
+          multiTenantQueries = true;
+        }
+      && (outOf { }).pushUrl == (outOf { }).serviceUrl
+      && lokiFails { config.settings.auth_enabled = true; }
+      && lokiFails { config.extraArgs = [ "-auth.enabled=true" ]; }
+      && lokiFails { config.settings.querier.multi_tenant_queries_enabled = "yes"; }
+      && !lokiFails { config.settings.querier.multi_tenant_queries_enabled = false; }
+      && lib.hasInfix "tenants.enabled" (builtins.toJSON refused)
+    )
+    || throw "loki tenants auth: on ${builtins.toJSON on.auth_enabled} refusal ${builtins.toJSON refused}";
+
+  # tenants.overrides renders Loki's runtime config file, mounted beside
+  # config.yaml and named by runtime_config.file, with no checksum on the
+  # pod template. Without overrides there is no file and no mount.
+  loki-tenants-overrides =
+    let
+      ms = manifests (lokiCluster {
+        config.tenants = {
+          enabled = true;
+          overrides = {
+            team-a.retention = {
+              period = "720h";
+              streams = [
+                {
+                  selector = ''{job="audit"}'';
+                  period = "8760h";
+                }
+              ];
+            };
+            team-b.limits.ingestion_rate_mb = 8;
+            team-c.retention.period = "0s";
+          };
+        };
+      });
+      cfg = lokiConfig ms;
+      pod = lokiPod ms;
+      mounts = (builtins.head pod.spec.containers).volumeMounts;
+      plain = manifests (lokiCluster { });
+    in
+    (
+      cfg.runtime_config.file == "/etc/loki-runtime/runtime.yaml"
+      &&
+        runtimeOf ms == {
+          overrides = {
+            team-a = {
+              retention_period = "720h";
+              retention_stream = [
+                {
+                  selector = ''{job="audit"}'';
+                  period = "8760h";
+                  priority = 0;
+                }
+              ];
+            };
+            team-b.ingestion_rate_mb = 8;
+            team-c.retention_period = "0s";
+          };
+        }
+      && builtins.any (m: m.mountPath == "/etc/loki-runtime") mounts
+      && builtins.attrNames pod.metadata.annotations == [ "checksum/config" ]
+      && runtimeOf plain == null
+      && !(builtins.any (m: m.mountPath == "/etc/loki-runtime")
+        (builtins.head (lokiPod plain).spec.containers).volumeMounts
+      )
+    )
+    || throw "loki tenants overrides: ${builtins.toJSON (runtimeOf ms)} annotations ${builtins.toJSON pod.metadata.annotations}";
+
+  # The overrides' retention gets the whole-day checks the instance's gets,
+  # retention keys in `limits` are refused, a tenant ID Loki refuses is
+  # refused, and without tenants only `fake` may be named. Each beside a
+  # control that builds.
+  loki-tenants-overrides-checks =
+    let
+      with' = enabled: overrides: { config.tenants = { inherit enabled overrides; }; };
+      refusedPeriod = refusalOf (with' true { team-a.retention.period = "36h"; });
+    in
+    (
+      lokiFails (with' true { team-a.retention.period = "36h"; })
+      && !lokiFails (with' true { team-a.retention.period = "48h"; })
+      && lokiFails (
+        with' true {
+          team-a.retention.streams = [
+            {
+              selector = ''{job="x"}'';
+              period = "12h";
+            }
+          ];
+        }
+      )
+      && lokiFails (with' true { team-a.limits.retention_period = "720h"; })
+      && lokiFails (with' true { team-a.limits.retention_stream = [ ]; })
+      && !lokiFails (with' true { team-a.limits.max_query_lookback = "720h"; })
+      && lokiFails (with' true { "a|b".limits.ingestion_rate_mb = 1; })
+      && lokiFails (with' true { "..".limits.ingestion_rate_mb = 1; })
+      && !lokiFails (with' true { "Team_A.(x)".limits.ingestion_rate_mb = 1; })
+      && lokiFails (with' false { team-a.limits.ingestion_rate_mb = 1; })
+      && !lokiFails (with' false { fake.limits.ingestion_rate_mb = 1; })
+      && lokiFails (
+        (with' true {
+          team-a.retention.streams = [
+            {
+              selector = ''{job="x"}'';
+              period = "48h";
+            }
+          ];
+        })
+        // {
+          config =
+            (with' true {
+              team-a.retention.streams = [
+                {
+                  selector = ''{job="x"}'';
+                  period = "48h";
+                }
+              ];
+            }).config
+            // {
+              settings.compactor.retention_enabled = false;
+            };
+        }
+      )
+      && lokiFails ({
+        config = (with' true { team-a.limits.ingestion_rate_mb = 1; }).config // {
+          settings.runtime_config.file = "/tmp/other.yaml";
+        };
+      })
+      && !lokiFails { config.settings.runtime_config.file = "/tmp/other.yaml"; }
+      && lokiFails ({
+        config = (with' true { team-a.limits.ingestion_rate_mb = 1; }).config // {
+          extraArgs = [ "-runtime-config.file=/tmp/other.yaml" ];
+        };
+      })
+      && refusedPeriod.option == ''tenants.overrides."team-a".retention.period''
+    )
+    || throw "loki tenants overrides checks: ${builtins.toJSON refusedPeriod}";
+
+  # Rules render one ConfigMap per tenant, mounted under the ruler's local
+  # rule directory, and the ruler reads them from local files, with its
+  # rule copies and write-ahead log on the claim. The same holds with a
+  # bucket, where Loki would otherwise read rules from the bucket. Alerts go
+  # to the alertmanager dependency's pods by SRV name, and recording rules
+  # to the prometheusServer dependency's remote-write URL.
+  loki-rules-config =
+    let
+      args = {
+        config = {
+          tenants.enabled = true;
+          rules =
+            rulesFor
+              [
+                "team-a"
+                "team-b"
+              ]
+              [ alertRule recordRule ];
+        };
+        extra = alertmanagerStub amOut // remoteWriteStub rwOut;
+      };
+      ms = manifests (lokiCluster args);
+      cfg = lokiConfig ms;
+      pod = lokiPod ms;
+      mounts = (builtins.head pod.spec.containers).volumeMounts;
+      cmA = byName "loki-rules-team-a" (ofKind "ConfigMap" ms);
+      onBucket = lokiConfig (
+        manifests (
+          lokiCluster (
+            withBucket { rules = rulesFor [ "fake" ] [ alertRule ]; }
+            // {
+              extra = alertmanagerStub amOut;
+            }
+          )
+        )
+      );
+    in
+    (
+      cfg.ruler.storage == {
+        type = "local";
+        local.directory = "/etc/loki-rules";
+      }
+      && cfg.ruler.rule_path == "/var/loki/rules-temp"
+      && cfg.ruler.wal.dir == "/var/loki/ruler-wal"
+      && cfg.ruler.enable_alertmanager_discovery
+      && cfg.ruler.alertmanager_url == "http://_web._tcp.alertmanager.logs.svc.cluster.local/"
+      &&
+        cfg.ruler.remote_write == {
+          enabled = true;
+          clients.prometheusServer.url = rwOut.remoteWriteUrl;
+        }
+      &&
+        builtins.fromJSON cmA.data.shop == {
+          groups = [
+            {
+              name = "shop";
+              rules = [
+                {
+                  inherit (alertRule)
+                    alert
+                    expr
+                    "for"
+                    labels
+                    annotations
+                    ;
+                }
+                { inherit (recordRule) record expr; }
+              ];
+            }
+          ];
+        }
+      && byName "loki-rules-team-b" (ofKind "ConfigMap" ms) != null
+      && builtins.any (m: m.mountPath == "/etc/loki-rules/team-a") mounts
+      && builtins.any (m: m.mountPath == "/etc/loki-rules/team-b") mounts
+      && builtins.attrNames pod.metadata.annotations == [ "checksum/config" ]
+      && onBucket.ruler.storage.type == "local"
+      && !(onBucket.ruler ? remote_write)
+    )
+    || throw "loki rules config: ${builtins.toJSON cfg.ruler}";
+
+  # A dependency alone turns nothing on: without rules, an alertmanager and
+  # a remote-write store in the namespace leave the config as it was, and
+  # an alert-only rule set leaves remote write off.
+  loki-rules-dependencies-alone =
+    let
+      plain = lokiConfig (manifests (lokiCluster { }));
+      withDeps = lokiConfig (
+        manifests (lokiCluster {
+          extra = alertmanagerStub amOut // remoteWriteStub rwOut;
+        })
+      );
+      alertsOnly = lokiConfig (
+        manifests (lokiCluster {
+          config.rules = rulesFor [ "fake" ] [ alertRule ];
+          extra = alertmanagerStub amOut // remoteWriteStub rwOut;
+        })
+      );
+      recordsOnly = lokiConfig (
+        manifests (lokiCluster {
+          config.rules = rulesFor [ "fake" ] [ recordRule ];
+          extra = alertmanagerStub amOut // remoteWriteStub rwOut;
+        })
+      );
+    in
+    (
+      plain == withDeps
+      && !(alertsOnly.ruler ? remote_write)
+      && alertsOnly.ruler ? alertmanager_url
+      && !(recordsOnly.ruler ? alertmanager_url)
+      && recordsOnly.ruler.remote_write.enabled
+    )
+    || throw "loki rules dependencies alone: ${builtins.toJSON alertsOnly.ruler}";
+
+  # An alerting rule needs somewhere to send, and a recording rule a
+  # remote-write target: the bound provider's out.remoteWriteUrl, or a
+  # client in settings. A prometheusServer without the URL is refused only
+  # with a recording rule. Each refusal sits beside a control that builds.
+  loki-rules-targets =
+    let
+      rules = rs: { config.rules = rulesFor [ "fake" ] rs; };
+      noUrl = remoteWriteStub { serviceUrl = "http://prometheus.example.net:9090"; };
+    in
+    lokiFails (rules [ alertRule ])
+    && !lokiFails (
+      rules [ alertRule ]
+      // {
+        config.rules = rulesFor [ "fake" ] [ alertRule ];
+        config.settings.ruler.alertmanager_url = "http://alertmanager.example.net:9093";
+      }
+    )
+    && !lokiFails (rules [ alertRule ] // { extra = alertmanagerStub amOut; })
+    && lokiFails (
+      rules [ alertRule ] // { extra = alertmanagerStub { serviceUrl = "http://am.example.net"; }; }
+    )
+    && lokiFails (rules [ recordRule ])
+    && lokiFails (rules [ recordRule ] // { extra = noUrl; })
+    && !lokiFails (rules [ alertRule ] // { extra = noUrl // alertmanagerStub amOut; })
+    && !lokiFails (rules [ recordRule ] // { extra = remoteWriteStub rwOut; })
+    && !lokiFails {
+      config = {
+        rules = rulesFor [ "fake" ] [ recordRule ];
+        settings.ruler.remote_write.clients.store.url = "http://store.example.net/api/v1/write";
+      };
+    };
+
+  # The build checks each rule file's shape: one of alert and record per
+  # rule, no `for` or annotations on a recording rule, unique group names,
+  # usable file names, tenant IDs that can name a ConfigMap, and only
+  # `fake` without tenants. Each beside a control.
+  loki-rules-shape =
+    let
+      withAm = config: {
+        inherit config;
+        extra = alertmanagerStub amOut // remoteWriteStub rwOut;
+      };
+      one = rs: withAm { rules = rulesFor [ "fake" ] rs; };
+      groups = gs: withAm { rules.fake.shop.groups = gs; };
+      group = name: {
+        inherit name;
+        rules = [ alertRule ];
+      };
+      tenants =
+        enabled: ts:
+        withAm {
+          tenants.enabled = enabled;
+          rules = rulesFor ts [ alertRule ];
+        };
+    in
+    !lokiFails (one [
+      alertRule
+      recordRule
+    ])
+    && lokiFails (one [ (alertRule // { record = "x"; }) ])
+    && lokiFails (one [ { expr = "vector(1)"; } ])
+    && lokiFails (one [ (recordRule // { "for" = "5m"; }) ])
+    && lokiFails (one [ (recordRule // { annotations.summary = "x"; }) ])
+    && lokiFails (one [ (alertRule // { "for" = "five minutes"; }) ])
+    && lokiFails (groups [
+      (group "a")
+      (group "a")
+    ])
+    && !lokiFails (groups [
+      (group "a")
+      (group "b")
+    ])
+    && lokiFails (withAm {
+      rules.fake."..hidden".groups = [ (group "a") ];
+    })
+    && !lokiFails (withAm {
+      rules.fake."shop.rules".groups = [ (group "a") ];
+    })
+    && lokiFails (tenants false [ "team-a" ])
+    && !lokiFails (tenants false [ "fake" ])
+    && !lokiFails (
+      tenants true [
+        "team-a"
+        "fake"
+      ]
+    )
+    && lokiFails (tenants true [ "Team_A" ])
+    && lokiFails (tenants true [ (lib.concatStrings (lib.replicate 58 "a")) ])
+    && !lokiFails (tenants true [ (lib.concatStrings (lib.replicate 57 "a")) ]);
+
+  # With rules, the ruler's store, its paths, the switch to the Thanos
+  # client that would make it read another store, and the keys set from a
+  # dependency are locked, in settings and as flags. Without rules they
+  # stay open.
+  loki-rules-locks =
+    let
+      on = config: {
+        config = {
+          rules = rulesFor [ "fake" ] [ alertRule recordRule ];
+        }
+        // config;
+        extra = alertmanagerStub amOut // remoteWriteStub rwOut;
+      };
+    in
+    lokiFails (on {
+      settings.ruler.storage.type = "s3";
+    })
+    && lokiFails (on {
+      settings.ruler.rule_path = "/tmp/rules";
+    })
+    && lokiFails (on {
+      settings.ruler.wal.dir = "/tmp/wal";
+    })
+    && lokiFails (on {
+      settings.storage_config.use_thanos_objstore = true;
+    })
+    && lokiFails (on {
+      settings.ruler.alertmanager_url = "http://elsewhere:9093";
+    })
+    && lokiFails (on {
+      settings.ruler.remote_write.clients.prometheusServer.url = "http://x";
+    })
+    && !lokiFails (on {
+      settings.ruler.remote_write.clients.other.url = "http://x";
+    })
+    && !lokiFails (on {
+      settings.ruler.evaluation_interval = "30s";
+    })
+    && lokiFails (on {
+      extraArgs = [ "-ruler.storage.type=s3" ];
+    })
+    && lokiFails (on {
+      extraArgs = [ "-ruler.wal.dir=/tmp" ];
+    })
+    && lokiFails (on {
+      extraArgs = [ "-use-thanos-objstore=true" ];
+    })
+    && !lokiFails (on {
+      extraArgs = [ "-ruler.evaluation-interval=30s" ];
+    })
+    && !lokiFails { config.settings.ruler.storage.type = "local"; }
+    && !lokiFails { config.extraArgs = [ "-ruler.wal.dir=/tmp" ]; };
+
+  # Two instances with tenants and rules, one per namespace, keep their
+  # ConfigMaps apart.
+  loki-rules-two-namespaces =
+    let
+      instances =
+        ref: ns:
+        lokiInstances ref ns {
+          config = {
+            tenants = {
+              enabled = true;
+              overrides.team-a.limits.ingestion_rate_mb = 4;
+            };
+            rules = rulesFor [ "team-a" ] [ alertRule ];
+          };
+          extra = alertmanagerStub (amOut // { fqdn = "alertmanager.${ns}.svc.cluster.local"; });
+        };
+      ms = manifests (mkCluster [
+        (
+          { ref, ... }:
+          {
+            instances.logs = instances ref "logs";
+            instances.audit = instances ref "audit";
+          }
+        )
+      ]);
+      named =
+        n:
+        map (m: m.metadata.namespace) (builtins.filter (m: m.metadata.name == n) (ofKind "ConfigMap" ms));
+    in
+    (
+      lib.sort (a: b: a < b) (named "loki-rules-team-a") == [
+        "audit"
+        "logs"
+      ]
+      &&
+        lib.sort (a: b: a < b) (named "loki-runtime") == [
+          "audit"
+          "logs"
+        ]
+    )
+    || throw "loki rules two namespaces: ${builtins.toJSON (named "loki-rules-team-a")}";
+
+  # With tenants on, the health check names a tenant, which Loki requires
+  # on every request. Without them it sends none.
+  loki-health-check-tenant =
+    let
+      envOf =
+        config:
+        let
+          job = builtins.head (
+            builtins.filter (j: lib.hasPrefix "loki-" j.metadata.name) (
+              ofKind "Job" (
+                manifests (lokiCluster {
+                  config = config // {
+                    healthCheck.enabled = true;
+                  };
+                })
+              )
+            )
+          );
+        in
+        map (e: e.name) (builtins.head job.spec.template.spec.containers).env;
+    in
+    (
+      builtins.elem "LOKI_TENANT" (envOf {
+        tenants.enabled = true;
+      })
+      && !(builtins.elem "LOKI_TENANT" (envOf { }))
+      && builtins.elem "LOKI_URL" (envOf { })
+    )
+    || throw "loki health check tenant: ${
+      builtins.toJSON (envOf {
+        tenants.enabled = true;
+      })
+    }";
+
+  # A bucket another Loki wrote: with no filesystem period, TSDB periods in
+  # the bucket may come before bucketFrom, and only filesystem periods must
+  # keep the package's index prefix and period. BoltDB periods and
+  # filesystem periods before bucketFrom beside bucket ones stay refused.
+  # Retention "0s" keeps everything.
+  loki-bucket-takeover-schema =
+    let
+      period = from: store: prefix: {
+        inherit from;
+        store = "tsdb";
+        object_store = store;
+        schema = "v13";
+        index = {
+          inherit prefix;
+          period = "24h";
+        };
+      };
+      configs =
+        from: cs:
+        withBucket {
+          bucketFrom = from;
+          settings.schema_config.configs = cs;
+          retention.period = "0s";
+          tenants.enabled = true;
+        };
+      helmPeriod = period "2024-04-01" "s3" "loki_index_";
+      rendered = lokiConfig (manifests (lokiCluster (configs "2024-04-01" [ helmPeriod ])));
+    in
+    (
+      !lokiFails (configs "2024-04-01" [ helmPeriod ])
+      && rendered.schema_config.configs == [ helmPeriod ]
+      && rendered.limits_config.retention_period == "0s"
+      && rendered.compactor.retention_enabled
+      && !lokiFails (
+        configs "2025-01-01" [
+          (period "2023-01-01" "s3" "loki_index_")
+          (period "2025-01-01" "s3" "index_")
+        ]
+      )
+      && lokiFails (
+        configs "2025-01-01" [
+          ((period "2023-01-01" "s3" "loki_index_") // { store = "boltdb-shipper"; })
+          (period "2025-01-01" "s3" "index_")
+        ]
+      )
+      && lokiFails (
+        configs "2025-01-01" [
+          (period "2023-01-01" "s3" "loki_index_")
+          (period "2024-04-01" "filesystem" "index_")
+          (period "2025-01-01" "s3" "index_")
+        ]
+      )
+      && lokiFails (
+        configs "2025-01-01" [
+          (period "2024-04-01" "filesystem" "loki_index_")
+          (period "2025-01-01" "s3" "index_")
+        ]
+      )
+      && !lokiFails (
+        configs "2025-01-01" [
+          (period "2024-04-01" "filesystem" "index_")
+          (period "2025-01-01" "s3" "loki_index_")
+        ]
+      )
+    )
+    || throw "loki bucket takeover schema: ${builtins.toJSON rendered.schema_config}";
 }

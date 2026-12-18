@@ -12,9 +12,11 @@
 # common.nix holds what the two share.
 #
 # The kind run: deploy the writer, push lines as two tenants, call
-# `POST /flush` and wait for the index upload (the 15-minute rotation),
-# then deploy the reader on the same kind cluster with --prune and read the
-# lines back, each tenant seeing only its own.
+# `POST /flush`, and scale `deploy/legacy` to 0, which uploads its index as
+# it stops. Then deploy the reader on the same kind cluster with --prune
+# and read the lines back, each tenant seeing only its own. Prune deletes
+# the old pod's network policy with its Deployment, so a pod still
+# stopping then cannot reach the bucket: stop it first.
 #
 # Build:   kix build loki-takeover-writer; kix build loki-takeover
 # Kind:    scripts/kind-for-test.sh loki-takeover-writer, then

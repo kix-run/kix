@@ -19,6 +19,13 @@
 #                          delete requests there too. Requires `bucketFrom`.
 #   prometheus (optional)  ServiceMonitor on Loki's /metrics and the
 #                          alerts below
+#   alertmanager (optional)
+#                          where the ruler sends the alerts `rules` raise,
+#                          an alertmanager instance
+#   prometheusServer (optional)
+#                          where the ruler writes the series `rules`
+#                          record, through the provider's
+#                          `out.remoteWriteUrl` (victoria-metrics-cluster)
 #
 #   instances.logs = {
 #     storage = { package = packages.persistent-volume-claim; config.size = "20Gi"; };
@@ -144,28 +151,80 @@
 # went from 0 to 3 objects as the pod stopped, and the new claim read the
 # line back. Without a bucket, losing the claim loses every log.
 #
+# Tenants: with `tenants.enabled`, Loki requires an X-Scope-OrgID header
+# on every request (`auth_enabled`) and keeps each tenant's logs apart.
+# Without it, Loki stores and reads everything as the tenant `fake`. A store
+# must be read with the setting it was written with, or its logs are not
+# found. The header names a tenant and authenticates no one, so network
+# policy stays the access control. `tenants.overrides.<tenant>` sets one
+# tenant's limits, retention included, in Loki's runtime config file
+# (ConfigMap `<name>-runtime`, `runtime_config.file`). Loki rereads that
+# file every 10 seconds, so a change takes effect without a restart, and
+# the pod template carries no checksum of it. The retention periods there
+# get the same whole-day checks as `retention`. The health check names a
+# tenant when tenants are on. On kind, with tenants on, a line pushed as
+# one tenant read back as that tenant, not as another, and across both
+# with `querier.multi_tenant_queries_enabled`; a query without a tenant was
+# refused.
+#
+# Rules: `rules.<tenant>.<file>` holds rule groups. Each tenant's files are
+# a ConfigMap (`<name>-rules-<tenant>`) mounted at
+# /etc/loki-rules/<tenant>, and the ruler reads them from there
+# (`ruler.storage.type = "local"`) and rereads them every minute, without
+# a restart. Without that setting Loki would apply `common.storage` to the
+# ruler, which with a bucket means rules in the bucket. The ruler keeps its
+# rule copies and its remote-write log on the claim. An alerting rule goes
+# to the alertmanager dependency: the alertmanager package's Service is
+# headless, so the ruler finds its pods by DNS SRV record
+# (`http://_web._tcp.<service>/`). A recording rule goes to the
+# prometheusServer dependency's `out.remoteWriteUrl`. Egress to both is
+# derived from those addresses. The build refuses an alerting rule with no
+# alertmanager and no `settings.ruler.alertmanager_url`, and a recording
+# rule with no `out.remoteWriteUrl` and no
+# `settings.ruler.remote_write.clients`. It checks each file's shape, and
+# leaves the LogQL in `expr` to Loki, which refuses a file it cannot parse
+# when it loads it. Without rules, the dependencies change nothing. On kind,
+# under default deny, an alert reached the Alertmanager's API, and a
+# recorded series reached a victoria-metrics-cluster.
+#
+# Taking over a bucket another Loki wrote: restate its schema periods in
+# `settings.schema_config.configs`, set `bucketFrom` to the start of the
+# first, and set `tenants.enabled` as that Loki ran. With no filesystem
+# period, periods before `bucketFrom` may be TSDB periods in the bucket, and
+# any index prefix is accepted. Start with `retention.period = "0s"`, and
+# set the real retention once both read the same logs. Stop the old Loki's
+# write path before removing the rest of it, so its ingesters flush and
+# upload their index while they can still reach the bucket. On kind, Loki
+# 3.5.12 wrote two tenants' logs, from a day back to a minute ago, into a
+# Garage bucket under the prefix `loki_index_`, and this package read each
+# tenant's own lines back from a new claim.
+#
 # Beside a workload whose own `storage` dependency is optional (Grafana),
 # give Loki's claim another instance name and `aliases`, and wire
 # `deps.storage = ref.<ns>.<claim>` as kix.modules.experimental.monitoring does.
 # Otherwise both pods mount the one ReadWriteOnce claim.
 #
-# `out`:
+# `out`, the Loki contract (kix.contracts.loki):
 #   out.serviceUrl  "http://<name>.<ns>.svc.<clusterDomain>:3100"
+#   out.pushUrl     the same address: the one process takes pushes too
 #   out.url { }     the same address, from the root Service
 #   out.version     the Loki version `image.tag` names
+#   out.tenants     { enabled; multiTenantQueries; }: `tenants.enabled`,
+#                   and `settings.querier.multi_tenant_queries_enabled`
 #
-# Both are the base of Loki's HTTP API; a consumer appends the path
-# (`/loki/api/v1/push`, `/ready`). `auth_enabled` is locked to false, so
-# consumers send no `X-Scope-OrgID` header.
+# The URLs are the base of Loki's HTTP API; a consumer appends the path
+# (`/loki/api/v1/push`, `/ready`). With `out.tenants.enabled`, a consumer
+# sends X-Scope-OrgID.
 #
 # Escape hatches:
 #   settings       Loki's `config.yaml` keys, merged over `builtinConfig`
 #                  in config.nix. A null removes an unlocked key, a list
 #                  replaces the package's list whole, and the paths in
-#                  `lockedPaths` there fail evaluation. With a bucket, every schema period
-#                  before `bucketFrom` must use the filesystem store, one
-#                  must start on `bucketFrom`, and every later one must use
-#                  the bucket.
+#                  `lockedPaths` there, and those tenants.nix and rules.nix
+#                  set, fail evaluation. With a bucket, one schema period
+#                  must start on `bucketFrom` and every later one must use
+#                  the bucket. Every period before it must use the
+#                  filesystem store, unless no period does.
 #   extraArgs      flags after the package's own. The flags in `ownedFlags`
 #                  in config.nix fail evaluation: Loki applies flags after the file, so
 #                  each one would override a locked path.
@@ -217,15 +276,19 @@
 #     memberlist gossip; this package runs one process with an in-memory
 #     ring and no gossip. The write-ahead log is on one ReadWriteOnce
 #     claim, so a second pod cannot share it.
-#   - A single tenant.
 #   - One bucket. Moving to another bucket, or from the bucket back to the
 #     claim, hides the logs in the old store. There is no setting for it.
 #   - Delete requests still within their cancel period
 #     (`compactor.delete_request_cancel_period`, 24h by default) when the
 #     deploy that wires the bucket starts Loki are never applied: from that
 #     start on, the compactor reads delete requests from the bucket only.
-#   - With a bucket, the ruler's storage moves to the bucket too, because
-#     Loki applies `common.storage` to it. The package configures no rules.
+#   - Without `rules`, the ruler reads rules from the store Loki applies
+#     `common.storage` to: the claim, or with a bucket the bucket. Nothing
+#     puts rules there.
+#   - Rules come from `rules` only. The ruler's API cannot write rules to
+#     its local store.
+#   - A tenant ID in `rules` names a ConfigMap and a volume, so it is
+#     lowercase letters, digits, and `-`, at most 57 characters.
 #
 # Upgrades: upstream asks users to upgrade one release at a time where
 # possible and allows skipping releases after a test in a development
