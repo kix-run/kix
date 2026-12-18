@@ -1,0 +1,71 @@
+# Define the Loki contract for packages that answer the `loki` alias and
+# serve Loki's HTTP API (`kix.contracts.loki`). The `loki` package provides
+# it, and a `kix.mkImport` can stand in for a Loki that Kix does not run.
+# Consumers take it as their `loki` dependency: `loki-logs` pushes to it,
+# and `grafana` reads it as a data source.
+#
+# Provider packages call `check`, which requires every field. Consumers
+# validate their dependency with `assertions`, which requires only
+# `serviceUrl`, so an import that sets only `serviceUrl` keeps working.
+# A consumer reads an optional field with `or`, and treats a missing one
+# as "the provider does not say".
+{
+  lib,
+  mkContract,
+  ...
+}:
+let
+  isUrl = v: builtins.isString v && builtins.match "https?://.+" v != null;
+
+  fields = {
+    # Push, query, rules, delete, and tail all answer under this URL.
+    serviceUrl = {
+      shape = "the http:// or https:// base URL of Loki's whole HTTP API, such as http://loki.logs.svc.cluster.local:3100";
+      test = isUrl;
+    };
+    # A writer appends /loki/api/v1/push. It uses `serviceUrl` when the
+    # provider leaves this out.
+    pushUrl = {
+      required = false;
+      shape = "the http:// or https:// base URL of Loki's push API";
+      test = isUrl;
+    };
+    version = {
+      required = false;
+      shape = "the Loki version the instance runs, or null when its image tag names none";
+      test = v: v == null || builtins.isString v;
+    };
+    # `enabled` is Loki's `auth_enabled`: with it on, Loki refuses a
+    # request without an X-Scope-OrgID header. `multiTenantQueries` is
+    # `querier.multi_tenant_queries_enabled`, which a query across tenants
+    # (X-Scope-OrgID "a|b") needs. A provider may leave it out.
+    tenants = {
+      required = false;
+      shape = "{ enabled; multiTenantQueries ? ; }, each true or false";
+      test =
+        v:
+        builtins.isAttrs v
+        && builtins.isBool (v.enabled or null)
+        && (!(v ? multiTenantQueries) || builtins.isBool v.multiTenantQueries)
+        && lib.all (
+          k:
+          builtins.elem k [
+            "enabled"
+            "multiTenantQueries"
+          ]
+        ) (builtins.attrNames v);
+    };
+  };
+in
+mkContract {
+  name = "Loki";
+  alias = "loki";
+  remedyNoun = "Loki instance";
+  inherit fields;
+
+  helpers = {
+    # Return whether the Loki behind `dep` requires a tenant on every
+    # request: true or false, or null when the provider does not say.
+    tenantsEnabled = dep: dep.out.tenants.enabled or null;
+  };
+}

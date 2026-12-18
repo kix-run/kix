@@ -4,8 +4,7 @@
 {
   kix,
   name,
-  bucketOf,
-  mergeSettings,
+  renderConfig,
 }:
 {
   self,
@@ -14,15 +13,24 @@
   lib,
   prometheus ? null,
   s3Bucket ? null,
+  alertmanager ? null,
+  prometheusServer ? null,
   ...
 }@args:
 let
   sel = ''namespace="${scope.namespaceName}",service="${self.service.out.name}"'';
   by = "by (namespace, service)";
   instance = "Loki ${scope.namespaceName}/${name}";
-  bucket = bucketOf config s3Bucket;
-  onBucket = bucket != null;
-  merged = mergeSettings config bucket;
+  rendered = renderConfig {
+    inherit
+      config
+      s3Bucket
+      alertmanager
+      prometheusServer
+      ;
+  };
+  onBucket = rendered.bucket != null;
+  merged = rendered.merged;
   store = if onBucket then "its bucket" else "its volume";
 
   # The alerts read these settings keys, so a value of the wrong type

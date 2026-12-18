@@ -18,7 +18,10 @@
 #                                and plugins). Defaults to an emptyDir.
 #   prometheusServer (optional)  Default Prometheus datasource (`out.serviceUrl`).
 #   alertmanager (optional)      Alertmanager datasource (`out.serviceUrl`).
-#   loki (optional)              Loki datasource (`out.serviceUrl`).
+#   loki (optional)              Loki datasource (`out.serviceUrl`), held to
+#                                kix.contracts.loki. With tenants on there
+#                                (`out.tenants.enabled`), the datasource sends
+#                                `lokiDatasource.tenants` as X-Scope-OrgID.
 #   tempo (optional)             Tempo datasource (`out.queryUrl`). Links spans
 #                                to pod logs when `loki` is wired, and queries
 #                                Tempo's service graph series when
@@ -138,6 +141,8 @@ in
   options = import ./options.nix {
     inherit lib kix release;
   };
+
+  deps.loki.assertions = kix.contracts.loki.assertions;
 
   build = [
     (

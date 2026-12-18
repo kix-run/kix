@@ -6,7 +6,9 @@ ready. kix deploy waits for the Job and keeps the old activation live when
 the probe fails.
 
 The probe only reads. It writes no log line, so it leaves nothing in the
-store and needs no tenant or label of its own.
+store and needs no label of its own. With tenants on, Loki refuses a
+request without a tenant, so the probe names one; the labels query answers
+for any tenant, with or without logs.
 
 Environment, set by the package from out.* values, and RETRY_FOR by
 kix.healthCheck:
@@ -14,6 +16,8 @@ kix.healthCheck:
              "http://<name>.<namespace>.svc.<clusterDomain>:3100"
   RETRY_FOR  seconds to keep re-checking before giving up. Loki answers 503
              on /ready while it replays its write-ahead log.
+  LOKI_TENANT  set when the instance has tenants on: the tenant the probe
+             sends as X-Scope-OrgID
 
 Checks, both of which must pass in the same round:
   1. GET /ready answers 200 with "ready"
@@ -37,10 +41,12 @@ import sys
 import time
 from dataclasses import dataclass
 from urllib.error import HTTPError
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 LOKI_URL = os.environ["LOKI_URL"].rstrip("/")
 RETRY_FOR = int(os.environ["RETRY_FOR"])
+LOKI_TENANT = os.environ.get("LOKI_TENANT")
+HEADERS = {"X-Scope-OrgID": LOKI_TENANT} if LOKI_TENANT else {}
 
 
 @dataclass
@@ -52,7 +58,7 @@ class Check:
 def get(path: str) -> tuple[int, str]:
     """Status and body of a GET; an HTTP error status is returned, not raised."""
     try:
-        with urlopen(LOKI_URL + path, timeout=10) as response:
+        with urlopen(Request(LOKI_URL + path, headers=HEADERS), timeout=10) as response:
             return response.status, response.read().decode()
     except HTTPError as error:
         return error.code, error.read().decode(errors="replace")
