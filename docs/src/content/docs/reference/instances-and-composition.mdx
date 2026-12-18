@@ -388,7 +388,7 @@ An instance can request a higher or lower availability level than `cluster.avail
 
 ## replicasPerDomain and surge
 
-At availability `"node"`, Kix limits each node to at most one replica of a Deployment or StatefulSet; at `"zone"`, it limits each zone to at most one. Replicas with no node or zone below the limit wait `Pending`. Deployments at those levels also default to `maxSurge = 0` and `maxUnavailable = 1`, running one replica short during a rollout instead of starting extra pods. See [Availability levels](/docs/concepts/availability-levels/#keeping-replicas-apart-through-drains-and-failures).
+At availability `"node"`, Kix limits each node to at most one replica of a Deployment or StatefulSet; at `"zone"`, it limits each zone to at most one. Replicas with no eligible node or zone below the limit stay `Pending`. Deployments at those levels also default to `maxSurge = 0` and `maxUnavailable = 1`, running one replica short during a rollout instead of starting extra pods. See [Availability levels](/docs/concepts/availability-levels/#keeping-replicas-apart-through-drains-and-failures).
 
 Use `instances.<namespace>.<name>.replicasPerDomain` and `instances.<namespace>.<name>.surge` to adjust those rules for specific workloads in an instance. Key each entry by `"<Kind>/<name>"`, matching how Kix names workloads in diagnostics. Instance entries override the [workload builder arguments](/docs/reference/resources-and-out/#replicas-per-node-or-zone-and-rollout-surge) of the same name. For example:
 
@@ -413,7 +413,7 @@ instances.web.frontend = {
 | `replicasPerDomain."<Kind>/<name>"` | `{ count; reason; }`, where `count` is an integer `>= 2` and `reason` is a string | Sets `maxSkew = count` on the workload's hard spread constraint and `maxUnavailable = count` on its derived `PodDisruptionBudget`. Applies to Deployments and StatefulSets at `"node"` or `"zone"`; ignored at `"none"` and `"pod"`. |
 | `surge."Deployment/<name>"` | `{ reason; }`, where `reason` is a string | Permits the Deployment's `spec.strategy` to start surge pods above `spec.replicas` at `"node"` or `"zone"`. Does not modify `spec.strategy` itself. |
 
-Use `replicasPerDomain` only for workloads that scale with load. Placing two members of a quorum store on the same node loses both if that node fails. When every replica of an instance can safely share a single node, set [`availability`](#availability) to `"pod"` instead.
+Use `replicasPerDomain` only for workloads that scale with load. Placing two members of a quorum store on the same node loses both if that node fails. When all replicas of an instance can safely share a zone or node, lower [`availability`](#availability) to `"node"` or `"pod"` instead.
 
 Build-time validation checks:
 

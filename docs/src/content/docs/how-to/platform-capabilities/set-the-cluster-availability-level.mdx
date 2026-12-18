@@ -99,8 +99,8 @@ diagnostics. Kix also raises the workload's `PodDisruptionBudget` to
 `maxUnavailable = 3` so a node drain can evict all three replicas on a node.
 Never set `replicasPerDomain` on a quorum store such as etcd, NATS, or Valkey
 with Sentinel, because losing one node would take down multiple quorum members
-at once. If every workload in an instance can safely share nodes, set
-`availability = "pod"` on the instance instead.
+at once. If every workload in an instance can safely share zones or nodes, lower
+`availability` on the instance to `"node"` or `"pod"` instead.
 
 At `zone` availability, `kix check` and `kix build` fail with `[K1040]` if a
 workload requests more replicas than the declared zones can hold, and the error

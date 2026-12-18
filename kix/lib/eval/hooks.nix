@@ -96,14 +96,22 @@ rec {
               || builtins.attrNames (builtins.intersectAttrs specOwnedByPods result.spec) != [ ]
             )
           then
-            fail {
-              message = "hooks.${channel}.${name} returned `spec` ${
+            let
+              forbidden =
                 if builtins.isAttrs result.spec then
-                  "with ${lib.concatStringsSep ", " (builtins.attrNames (builtins.intersectAttrs specOwnedByPods result.spec))}"
+                  builtins.attrNames (builtins.intersectAttrs specOwnedByPods result.spec)
                 else
-                  "of type ${builtins.typeOf result.spec}"
-              }. Kix stopped evaluation.";
-              fix = "Return `spec` as an attribute set of workload fields other than `selector`, `template`, and `jobTemplate`. Return pod spec fields in `podSpec`.";
+                  [ ];
+            in
+            fail {
+              message =
+                if !(builtins.isAttrs result.spec) then
+                  "hooks.${channel}.${name} returned `spec` of type ${builtins.typeOf result.spec}; `spec` must be an attribute set. Kix stopped evaluation."
+                else
+                  "hooks.${channel}.${name} returned disallowed key${
+                    lib.optionalString (builtins.length forbidden != 1) "s"
+                  } in `spec`: ${lib.concatMapStringsSep ", " (k: "`${k}`") forbidden}. Kix stopped evaluation.";
+              fix = "Return `spec` as an attribute set of workload fields without `selector`, `template`, or `jobTemplate`. Return pod spec fields in `podSpec` instead.";
             }
           else if channel == "workloadInterceptors" && result ? marks then
             result // { marks.${name} = result.marks; }

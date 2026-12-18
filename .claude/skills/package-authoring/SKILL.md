@@ -234,12 +234,12 @@ is a finding from the upstream source, not a default.
    availability depends on the provider's says so in its header.
 
 Lib: levels and `pick` in `kix/lib/core/availability.nix:21, 64`; `resolve`
-caps at the package ceiling with a warning (`:389, 479`); the per-node or
-per-zone limit is `spreadConstraints` (`:324`); builder ceilings in
+caps at the package ceiling with a warning (`:407, 497`); the per-node or
+per-zone limit is `spreadConstraints` (`:338`); builder ceilings in
 `kix/lib/scope/builders.nix:653-867, 868-915` (`sealWorkload`, `workloadCeilingOf`). Instance evaluation
 warns on a one-replica root workload at `node` and above, fails on
 `replicas > 1` when the workload's ceiling is `none`, and rejects invalid
-`replicasPerDomain`, zone-fit, and surge settings (`kix/lib/eval/availability.nix:79-212, 213-227, 243-274`).
+`replicasPerDomain`, zone-fit, and surge settings (`kix/lib/eval/availability.nix:79-213, 214-229, 244-275`).
 The plugin derives spread constraints, a no-surge Deployment strategy, and a PDB for workloads with
 `replicas > 1` (or unset `spec.replicas` at `node` and `zone`)
 (`kix/lib/plugins/availability/module.nix`). `every-package-evaluates`

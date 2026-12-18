@@ -42,15 +42,17 @@ let
       limits = builtins.filter (c: hard c && isLimit c && selectsOwn (c.labelSelector or null)) spreads;
       separatingTerms = builtins.filter (t: selectsOwn (t.labelSelector or null)) required;
 
-      drain = "so during a drain the scheduler can place an evicted replica beside another, where it stays after the drain ends";
+      drain = "so a node drain can place an evicted replica alongside another ${
+        if domain == "zone" then "in" else "on"
+      } the same ${domain}, where it stays";
       spreadProblem =
         c:
         if !(hard c) then
-          "Its topology spread constraint on `${key}` is `ScheduleAnyway`, which the scheduler may ignore."
+          "Its topology spread constraint on `${key}` uses `ScheduleAnyway`, which the scheduler can ignore."
         else if !(c ? minDomains) || c.minDomains == null then
           "Its `DoNotSchedule` spread constraint on `${key}` sets no `minDomains`, ${drain}."
         else if !(isLimit c) then
-          "Its `DoNotSchedule` spread constraint on `${key}` sets `minDomains = ${builtins.toJSON c.minDomains}`, below ${toString avail.aboveAnyDomainCount}, ${drain}."
+          "Its `DoNotSchedule` spread constraint on `${key}` sets `minDomains = ${builtins.toJSON c.minDomains}` (below ${toString avail.aboveAnyDomainCount}), ${drain}."
         else
           "Its spread constraint on `${key}` does not select the workload's own pods.";
       found =
@@ -60,13 +62,13 @@ let
         ) "Its required pod anti-affinity on `${key}` does not select the workload's own pods."
         ++ lib.optional (
           preferred != [ ]
-        ) "Its pod anti-affinity on `${key}` is only preferred, which the scheduler may ignore.";
+        ) "Its pod anti-affinity on `${key}` is only preferred, which the scheduler can ignore.";
     in
     if limits != [ ] || separatingTerms != [ ] then
       [ ]
     else if found == [ ] then
       [
-        "It has no `DoNotSchedule` topology spread constraint and no required pod anti-affinity on `${key}`."
+        "It has no `DoNotSchedule` topology spread constraint or required pod anti-affinity on `${key}`."
       ]
     else
       found;
@@ -188,7 +190,7 @@ in
   # builds. It cannot see the pods an operator renders from a custom
   # resource, so this rule does not check them.
   replicasSeparated = {
-    description = "A Deployment or StatefulSet at availability `node` or `zone` holds at most one replica per node or zone, unless it sets `replicasPerDomain`";
+    description = "Multi-replica Deployments and StatefulSets at availability \"node\" or \"zone\" should enforce replica separation across nodes or zones";
     level = "manifest";
     severity = "error";
     tags = [
@@ -227,21 +229,21 @@ in
         objectKey = avail.objectKey kind name;
         problems = separationProblems { inherit resource key domain; };
         perDomainHint =
-          "If the replicas must outnumber the ${domain}s, also set "
-          + "`replicasPerDomain = { count = <n>; reason = \"...\"; }` on its builder call or "
-          + "`instances.${namespaceName}.${instanceName}.replicasPerDomain.\"${objectKey}\"`.";
+          "If this workload needs more replicas than the cluster has ${domain}s, also set "
+          + "`instances.${namespaceName}.${instanceName}.replicasPerDomain.\"${objectKey}\" = { count = <n>; reason = \"...\"; };` "
+          + "(or `replicasPerDomain` on the workload builder).";
       in
       lib.optional (checked && problems != [ ]) {
         message =
-          "${kind} '${name}' runs at availability \"${availability}\", but nothing keeps two of its replicas off one ${domain}. "
+          "${kind} '${name}' runs at availability \"${availability}\", so its replicas must stay separated across ${domain}s, but its pod placement allows replicas to share a ${domain}. "
           + lib.concatStringsSep " " problems
-          + " To fix it, leave `topologySpreadConstraints` unset so Kix adds a limit of one replica per ${domain}, "
+          + " Remove custom `topologySpreadConstraints` so Kix derives a limit of one replica per ${domain}, "
           + "or build them with `kix.availability.spreadConstraints`. "
           + perDomainHint;
       }
       ++ lib.optional (checked && replicasPerDomain != null) {
         detail = true;
-        message = "${kind} '${name}' lets one ${domain} hold up to ${toString replicasPerDomain.count} of its replicas (`replicasPerDomain`). ${reasonSentence replicasPerDomain.reason}";
+        message = "${kind} '${name}' allows up to ${toString replicasPerDomain.count} replicas per ${domain} (`replicasPerDomain`). ${reasonSentence replicasPerDomain.reason}";
       };
   };
 

@@ -258,7 +258,7 @@ in
     (
       builtins.length fs == 1
       && f.severity == "info"
-      && lib.hasInfix "up to 2 of its replicas" f.message
+      && lib.hasInfix "up to 2 replicas per node" f.message
       && lib.hasInfix "Reason: Four replicas share two nodes." f.message
     )
     || throw "replicasPerDomain: ${builtins.toJSON fs}";

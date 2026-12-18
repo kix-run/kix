@@ -2,4 +2,4 @@
 kind = "note"
 library = ["kix.availability.spreadConstraints"]
 +++
-The first deploy after you upgrade changes the pod template of every Deployment and StatefulSet with more than one replica, or without `spec.replicas`, at availability `node` or `zone`, so each rolls out once, one pod at a time. Pods of operator-managed workloads whose package uses `kix.availability.spreadConstraints` roll out once too. You do not need to do anything.
+No configuration changes are required, though workloads will roll out once on the first deploy after upgrading. Kix updates the pod template of every multi-replica Deployment and StatefulSet (and any Deployment or StatefulSet without `spec.replicas`) at availability `node` or `zone`, triggering a one-pod-at-a-time rollout. Operator-managed pods in packages that call `kix.availability.spreadConstraints` also roll out once.

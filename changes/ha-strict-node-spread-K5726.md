@@ -4,4 +4,4 @@ library = ["scope.mkDeployment", "scope.mkStatefulSet", "scope.mkHelmWorkload", 
 id = "K5726"
 permanent = true
 +++
-Kix refuses a `replicasPerDomain` whose `count` is not a whole number of 2 or more, or that is not `{ count; reason; }`. To keep one replica per node or zone, the default, remove `replicasPerDomain`.
+Write every `replicasPerDomain` setting as `{ count; reason; }` with `count` set to an integer of `2` or more, or remove `replicasPerDomain` to keep the default limit of one replica per node or zone. Kix stops the build with `[K5726]` when `replicasPerDomain` has any other shape or sets `count` below `2`.

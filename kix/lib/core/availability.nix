@@ -225,33 +225,41 @@ let
         ]
       );
       count = value.count or null;
-      shown = if builtins.isInt count then toString count else "a ${builtins.typeOf count}";
       refuse = e: fail (e // lib.optionalAttrs (object != null) { inherit object; });
     in
     if !builtins.isAttrs value || unknown != [ ] then
       refuse {
         id = "K5726";
-        message = "${what} must be `{ count; reason; }`, but it ${
+        message =
           if builtins.isAttrs value then
-            "has unknown attribute(s) ${lib.concatStringsSep ", " unknown}"
+            "${what} has unknown ${if builtins.length unknown == 1 then "attribute" else "attributes"} ${
+              lib.concatMapStringsSep ", " (k: "`${k}`") unknown
+            }; only `count` and `reason` are allowed. Kix stopped evaluation."
           else
-            "is a ${builtins.typeOf value}"
-        }.";
-        fix = "Write `{ count = 2; reason = \"...\"; }`.";
+            "${what} must be `{ count; reason; }`, got ${builtins.typeOf value}. Kix stopped evaluation.";
+        fix = "Set ${what} to `{ count = 2; reason = \"...\"; }`, or remove it to keep the default limit of 1 replica per node or zone.";
       }
     else if !builtins.isInt count || count < 2 then
       refuse {
         id = "K5726";
-        message = "The count in ${what} is ${shown}. It must be a whole number of 2 or more.";
-        fix = "Set count to 2 or more. To keep one replica per node or zone, the default, remove ${what}.";
+        message =
+          if !(value ? count) then
+            "${what} is missing `count`, which must be an integer of 2 or more. Kix stopped evaluation."
+          else
+            "`count` in ${what} must be an integer of 2 or more, got ${
+              if builtins.isInt count then toString count else builtins.typeOf count
+            }. Kix stopped evaluation.";
+        fix = "Set `count` to 2 or more, or remove ${what} to keep the default limit of 1 replica per node or zone.";
       }
     else if !builtins.isString (value.reason or null) then
       refuse {
         id = "K4173";
-        message = "The reason in ${what} is ${
-          if value ? reason then "a ${builtins.typeOf value.reason}" else "missing"
-        }. It must be a sentence that says why several replicas may share a node or zone.";
-        fix = "Set reason, for example `reason = \"Each replica holds one shard and the data has a copy in object storage.\";`.";
+        message =
+          if !(value ? reason) then
+            "${what} is missing `reason`, which must explain why multiple replicas can share a node or zone. Kix stopped evaluation."
+          else
+            "`reason` in ${what} must be a string explaining why multiple replicas can share a node or zone, got ${builtins.typeOf value.reason}. Kix stopped evaluation.";
+        fix = "Set `reason` to a short explanation, for example `reason = \"Workers scale with queue depth past the node count.\";`.";
       }
     else
       value;
@@ -265,6 +273,10 @@ let
       object ? null,
       fail ? failFor { instance = null; },
     }:
+    let
+      unknown =
+        if builtins.isAttrs value then builtins.attrNames (removeAttrs value [ "reason" ]) else [ ];
+    in
     if
       builtins.isAttrs value && builtins.attrNames value == [ "reason" ] && builtins.isString value.reason
     then
@@ -273,19 +285,18 @@ let
       fail (
         {
           id = "K1335";
-          message = "${what} must be `{ reason = \"...\"; }`, but it ${
+          message =
             if !builtins.isAttrs value then
-              "is a ${builtins.typeOf value}"
-            else if removeAttrs value [ "reason" ] != { } then
-              "has unknown attribute(s) ${
-                lib.concatStringsSep ", " (builtins.attrNames (removeAttrs value [ "reason" ]))
-              }"
-            else if value ? reason then
-              "has a reason that is a ${builtins.typeOf value.reason}"
+              "${what} must be `{ reason = \"...\"; }`, got ${builtins.typeOf value}. Kix stopped evaluation."
+            else if unknown != [ ] then
+              "${what} has unknown ${if builtins.length unknown == 1 then "attribute" else "attributes"} ${
+                lib.concatMapStringsSep ", " (k: "`${k}`") unknown
+              }; only `reason` is allowed. Kix stopped evaluation."
+            else if !(value ? reason) then
+              "${what} is missing `reason`. Kix stopped evaluation."
             else
-              "has no reason"
-          }.";
-          fix = "Write `{ reason = \"...\"; }` with a sentence that says why the Deployment must start new pods before it stops old ones.";
+              "`reason` in ${what} must be a string, got ${builtins.typeOf value.reason}. Kix stopped evaluation.";
+          fix = "Set ${what} to `{ reason = \"...\"; }` explaining why this Deployment must start new pods before stopping old ones.";
         }
         // lib.optionalAttrs (object != null) { inherit object; }
       );

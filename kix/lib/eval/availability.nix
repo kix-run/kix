@@ -86,12 +86,12 @@ in
           (key: _: {
             inherit instance;
             id = "K7981";
-            message = "instances.${namespaceName}.${instanceName}.${option} has an entry \"${key}\", but the instance builds no ${lib.concatStringsSep " or " kinds} of that name.";
+            message = "instances.${namespaceName}.${instanceName}.${option} sets \"${key}\", which does not match any ${lib.concatStringsSep " or " kinds} in this instance. Kix stopped evaluation.";
             fix =
               if keys == [ ] then
-                "Remove the entry."
+                "Remove \"${key}\" from instances.${namespaceName}.${instanceName}.${option}; this instance has no ${lib.concatStringsSep " or " kinds} workloads."
               else
-                "Use the key of one of its workloads (${options}), written `<Kind>/<name>`, or remove the entry.";
+                "Change \"${key}\" to one of this instance's workloads (${options}) in `<Kind>/<name>` format, or remove the entry.";
           })
           (
             lib.filterAttrs (key: _: !(builtins.elem key keys)) (
@@ -130,12 +130,13 @@ in
           id = "K9194";
           object = objectOf r;
           message =
-            "${m.kind} '${m.metadata.name}' sets replicasPerDomain.count = ${toString count}, and it runs "
-            + "${toString m.spec.replicas} replicas, so every replica could share one ${domain}. "
-            + "That gives no more than availability \"pod\".";
+            "${m.kind} '${m.metadata.name}' sets replicasPerDomain.count = ${toString count} with ${toString m.spec.replicas} replicas at availability \"${levelOf r}\", "
+            + "which would allow all ${toString m.spec.replicas} replicas on a single ${domain}. Kix stopped evaluation.";
           fix =
-            "Lower replicasPerDomain.count below ${toString m.spec.replicas}. If every replica may share one ${domain}, "
-            + "remove replicasPerDomain and set `instances.${namespaceName}.${instanceName}.availability = \"pod\";`.";
+            "Set replicasPerDomain.count below ${toString m.spec.replicas}. If all replicas can run in one ${domain}, "
+            + "remove replicasPerDomain and set `instances.${namespaceName}.${instanceName}.availability = \"${
+              if levelOf r == "zone" then "node" else "pod"
+            }\";`.";
         };
 
       # Zones that cannot hold every replica under the per-zone limit, so
@@ -167,14 +168,18 @@ in
           id = "K1040";
           object = objectOf r;
           message =
-            "${m.kind} '${m.metadata.name}' runs ${toString m.spec.replicas} replicas at availability \"zone\", "
-            + "which allows ${toString perZone} per zone, but the cluster has ${toString zoneCount} zones "
-            + "(cluster.capabilities.availabilityZones). ${toString waiting} "
-            + "${if waiting == 1 then "replica" else "replicas"} would wait Pending.";
+            "${m.kind} '${m.metadata.name}' requests ${toString m.spec.replicas} replicas, "
+            + "but availability \"zone\" allows at most ${toString perZone} per zone across the ${toString zoneCount} "
+            + "declared ${
+              if zoneCount == 1 then "zone" else "zones"
+            } (cluster.capabilities.availabilityZones), "
+            + "leaving ${toString waiting} ${
+              if waiting == 1 then "replica" else "replicas"
+            } permanently Pending. Kix stopped evaluation.";
           fix =
-            "Lower its replica count to ${toString (zoneCount * perZone)}, or let each zone hold more replicas with "
-            + "`replicasPerDomain = { count = ${toString needed}; reason = \"...\"; }` on its builder call or "
-            + "`instances.${namespaceName}.${instanceName}.replicasPerDomain.\"${keyOf r}\"`, "
+            "Lower replicas to ${toString (zoneCount * perZone)} or fewer, set "
+            + "`instances.${namespaceName}.${instanceName}.replicasPerDomain.\"${keyOf r}\" = { count = ${toString needed}; reason = \"...\"; };` "
+            + "(or pass `replicasPerDomain` to the workload builder), "
             + "or set `instances.${namespaceName}.${instanceName}.availability = \"node\";`.";
         };
 
@@ -192,22 +197,26 @@ in
         r:
         let
           m = r.rawManifest;
+          domain =
+            if
+              builtins.any (c: avail.isDomainLimit c && (c.topologyKey or null) == zoneKey) (constraintsOf r)
+            then
+              "zone"
+            else
+              "node";
         in
         {
           inherit instance;
           id = "K1335";
           object = objectOf r;
           message =
-            "Deployment '${m.metadata.name}' runs at availability \"${levelOf r}\", which limits its replicas per "
-            + "${
-              if levelOf r == "zone" then "zone" else "node"
-            }, and its spec.strategy lets a rollout start pods "
-            + "above the replica count (maxSurge is unset or above 0). A surge can put an old and a new pod on one node.";
+            "Deployment '${m.metadata.name}' limits replicas per ${domain}, but its spec.strategy allows surge pods "
+            + "during a rollout (maxSurge is unset or greater than 0). Extra rollout pods would either stay Pending or share a ${domain} with running pods. Kix stopped evaluation.";
           fix =
-            "Remove spec.strategy, and Kix sets maxSurge = 0 and maxUnavailable = 1. Or set "
-            + "spec.strategy.rollingUpdate.maxSurge = 0, or type = \"Recreate\". If the Deployment must surge, set "
-            + "`surge = { reason = \"...\"; }` on its builder call or "
-            + "`instances.${namespaceName}.${instanceName}.surge.\"${keyOf r}\" = { reason = \"...\"; };`.";
+            "Set `spec.strategy.rollingUpdate.maxSurge = 0` or `spec.strategy.type = \"Recreate\"` (or omit `spec.strategy` when Kix derives spread, so Kix sets `maxSurge = 0` and `maxUnavailable = 1`). "
+            + "If this Deployment must start new pods before stopping old ones, set "
+            + "`instances.${namespaceName}.${instanceName}.surge.\"${keyOf r}\" = { reason = \"...\"; };` "
+            + "(or pass `surge = { reason = \"...\"; }` to the workload builder).";
         };
 
       shortfall = builtins.filter (

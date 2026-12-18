@@ -168,7 +168,7 @@ Kix generates the same pod placement rules on every flavor. At availability `nod
 | `gke` | Node upgrades respect `PodDisruptionBudget` limits for up to one hour before forcefully evicting remaining pods. |
 | Karpenter | When `terminationGracePeriod` is set on a `NodePool`, Karpenter deletes remaining pods once that period expires, even if a `PodDisruptionBudget` blocks eviction. A `Pending` replica waiting for a separate node can also trigger Karpenter to provision a new node. |
 
-Pod separation holds across all flavors: Kubernetes never schedules a replica onto a node that already runs another replica of the same workload (above the per-domain limit). Single-replica drain protection holds until an upgrade tool forces eviction past the `PodDisruptionBudget`. Drain-timeout behavior on AKS and OpenShift is not confirmed here; test a node drain on a non-production cluster before relying on it.
+Pod separation holds across all flavors: Kubernetes never schedules a replica onto a node (at `node`) or into a zone (at `zone`) that has already reached the workload's per-domain limit. Single-replica drain protection holds until an upgrade tool forces eviction past the `PodDisruptionBudget`. Drain-timeout behavior on AKS and OpenShift is not confirmed here; test a node drain on a non-production cluster before relying on it.
 
 ## Platform imports
 

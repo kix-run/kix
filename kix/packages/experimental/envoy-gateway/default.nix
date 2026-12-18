@@ -239,9 +239,10 @@ in
         replica count from the cluster's availability level
         (`provider.kubernetes.envoyDeployment.replicas`), pod topology spread
         constraints and a `PodDisruptionBudget` when running multiple
-        replicas, a rollout strategy with `maxSurge = 0` and
-        `maxUnavailable = 1` at availability `node` and `zone` (replaced by
-        your own `provider.kubernetes.envoyDeployment.strategy`), and the
+        replicas, a `RollingUpdate` strategy with `maxSurge = 0` and
+        `maxUnavailable = 1` when running multiple replicas at availability
+        `"node"` or `"zone"` (unless you set
+        `provider.kubernetes.envoyDeployment.strategy`), and the
         proxy Service type (`NodePort` when
         `cluster.roles.loadBalancer.binding = "absent"`, or `LoadBalancer`
         otherwise).

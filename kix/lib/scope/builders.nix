@@ -917,6 +917,10 @@ in
         builder: kind: attrs:
         let
           subject = "${kind} '${attrs.name or attrs.metadata.name or "?"}'";
+          workloadObject = {
+            inherit kind;
+            name = builtins.unsafeDiscardStringContext (attrs.name or attrs.metadata.name or "?");
+          };
           takenBy = {
             replicasPerDomain = [
               "Deployment"
@@ -930,19 +934,17 @@ in
               null
             else if !(builtins.elem kind takenBy.${name}) then
               fail {
-                message = "${builder} for ${subject} sets `${name}`, which applies only to a ${
-                  lib.concatStringsSep " or a " takenBy.${name}
-                }.";
-                fix = "Remove `${name}`.";
+                object = workloadObject;
+                message = "${builder} for ${subject} sets `${name}`, which is supported only on ${
+                  lib.concatStringsSep " and " takenBy.${name}
+                } workloads. Kix stopped evaluation.";
+                fix = "Remove `${name}` from the ${builder} call for ${subject}.";
               }
             else
               check {
                 value = attrs.${name};
-                what = "the `${name}` argument of ${builder}";
-                object = {
-                  inherit kind;
-                  name = builtins.unsafeDiscardStringContext (attrs.name or attrs.metadata.name or "?");
-                };
+                what = "the `${name}` argument of ${builder} for ${subject}";
+                object = workloadObject;
                 inherit fail;
               };
         in

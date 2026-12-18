@@ -4,4 +4,4 @@ library = ["scope.mkDeployment", "scope.mkStatefulSet", "scope.mkHelmWorkload", 
 id = "K4173"
 permanent = true
 +++
-Kix refuses a `replicasPerDomain` without a `reason`, or with a `reason` that is not a string. Set `reason` to a sentence that says why several replicas may share a node or zone.
+Set `reason` on every `replicasPerDomain` entry to a string explaining why multiple replicas can share a node or zone. Kix stops the build with `[K4173]` when `replicasPerDomain.reason` is missing or is not a string.

@@ -44,9 +44,8 @@ vmselect and vminsert run two). Each multi-replica component gets a
 `PodDisruptionBudget` that allows one unavailable pod. On multi-node clusters,
 it also gets `topologySpreadConstraints`: at `node` availability each node runs
 at most one replica of a component, at `zone` availability each zone runs at
-most one, and other levels or domains use best-effort spread. If no eligible
-node or zone is free of another replica of that component, the pod waits
-`Pending`.
+most one, and other levels or domains use best-effort spread. Any replica
+without a free node or zone stays `Pending`.
 
 ## Set retention and storage
 

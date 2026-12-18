@@ -310,10 +310,10 @@ impl ReplicaOverflow {
             format!(
                 "{} requests {} replicas, but its DoNotSchedule spread allows at most {} {on} \
                  each {one} ({}). The {} {domains} its pods can use {hold} at most {}, so \
-                 {pending} will stay Pending, and while they wait its PodDisruptionBudget blocks \
-                 draining the {many} that run its other pods. Kix does not block the deploy. Add \
-                 {many}, lower the replica count, or let each {one} hold more replicas with \
-                 replicasPerDomain on the workload.",
+                 {pending} will stay Pending. Pending replicas count against its \
+                 PodDisruptionBudget and can block draining nodes that run its other pods. Kix \
+                 does not block the deploy. Add {many}, lower the replica count, or set \
+                 replicasPerDomain to allow more replicas per {one}.",
                 self.workload,
                 self.replicas,
                 self.max_skew,
@@ -325,11 +325,12 @@ impl ReplicaOverflow {
             let domains = if self.domains == 1 { one } else { many };
             format!(
                 "{} requests {} replicas with a DoNotSchedule spread on {}, but its pods can use \
-                 only {} {domains}, so more than {} share a {one}. Its spread sets no minDomains \
-                 above the {one} count, so after a drain an evicted replica can join another on \
-                 a surviving {one} and stay there. Kix does not block the deploy. Add {many}, \
-                 lower the replica count, or let Kix derive the spread from the availability \
-                 level.",
+                 only {} {domains}, so more than {} will run {on} the same {one}. Because the \
+                 constraint does not set minDomains above the {one} count, a node drain can also \
+                 place an evicted replica {on} a surviving {one} alongside another replica, where \
+                 it stays. Kix does not block the deploy. Add {many}, lower the replica count, or \
+                 remove custom topologySpreadConstraints so Kix derives spread from the \
+                 availability level.",
                 self.workload, self.replicas, self.key, self.domains, self.max_skew,
             )
         }
@@ -827,10 +828,10 @@ mod tests {
             found[0].describe(),
             "Deployment/web@app requests 5 replicas, but its DoNotSchedule spread allows at most \
              1 on each node (kubernetes.io/hostname). The 3 nodes its pods can use hold at most \
-             3, so 2 will stay Pending, and while they wait its PodDisruptionBudget blocks \
-             draining the nodes that run its other pods. Kix does not block the deploy. Add \
-             nodes, lower the replica count, or let each node hold more replicas with \
-             replicasPerDomain on the workload."
+             3, so 2 will stay Pending. Pending replicas count against its PodDisruptionBudget \
+             and can block draining nodes that run its other pods. Kix does not block the deploy. \
+             Add nodes, lower the replica count, or set replicasPerDomain to allow more replicas \
+             per node."
         );
     }
 
@@ -855,11 +856,12 @@ mod tests {
         assert_eq!(
             found[0].describe(),
             "StatefulSet/valkey@app requests 3 replicas with a DoNotSchedule spread on \
-             kubernetes.io/hostname, but its pods can use only 2 nodes, so more than 1 share a \
-             node. Its spread sets no minDomains above the node count, so after a drain an \
-             evicted replica can join another on a surviving node and stay there. Kix does not \
-             block the deploy. Add nodes, lower the replica count, or let Kix derive the spread \
-             from the availability level."
+             kubernetes.io/hostname, but its pods can use only 2 nodes, so more than 1 will run \
+             on the same node. Because the constraint does not set minDomains above the node \
+             count, a node drain can also place an evicted replica on a surviving node alongside \
+             another replica, where it stays. Kix does not block the deploy. Add nodes, lower the \
+             replica count, or remove custom topologySpreadConstraints so Kix derives spread from \
+             the availability level."
         );
     }
 
