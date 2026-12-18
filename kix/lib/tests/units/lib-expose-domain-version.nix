@@ -13,6 +13,7 @@
   namesOf,
   byName,
   evalFails,
+  netpolOn,
   ...
 }:
 
@@ -135,6 +136,7 @@ let
       ingress ? false,
       ingressPackage ? stubIngressNginx,
       issuer ? false,
+      issuerPackage ? stubClusterIssuer,
       domain ? "example.test",
       build ? mkCluster,
     }:
@@ -164,7 +166,7 @@ let
         // lib.optionalAttrs (gatewayConfig != { }) { config = gatewayConfig; };
       }
       ++ lib.optional ingress { instances.ingressns.ingress-nginx.package = ingressPackage; }
-      ++ lib.optional issuer { instances.issuerns.issuer.package = stubClusterIssuer; }
+      ++ lib.optional issuer { instances.issuerns.issuer.package = issuerPackage; }
     );
 
   recordOf =
@@ -255,6 +257,103 @@ let
     ];
   };
 
+  # A web app with two routes: `web` reads `ingress` and routes to
+  # `service`, and `web-admin` reads `admin.ingress` and routes to
+  # `adminService`.
+  mkTwoRoutePackage =
+    {
+      adminOptions ? true,
+    }:
+    {
+      meta.version = "test";
+      options = {
+        ingress = kixlib.options.ingress;
+      }
+      // lib.optionalAttrs adminOptions { admin.ingress = kixlib.options.ingress; };
+      build = [
+        (
+          {
+            self,
+            scope,
+            kix,
+            ...
+          }@args:
+          (builtins.head (mkWebPackage { }).build) args
+          // {
+            adminService =
+              self.deployment |> kix.service.fromWorkload { name = "web-admin"; } |> scope.mkResource;
+          }
+        )
+        (kixlib.expose { service = "service"; })
+        (kixlib.expose {
+          service = "adminService";
+          nameSuffix = "admin";
+          optionPath = "admin.ingress";
+          partName = "adminRoute";
+          exposurePart = "adminExposure";
+        })
+      ];
+    };
+
+  # Settings that differ between the two routes, so each route shows
+  # which option set it read.
+  twoRouteConfig = {
+    ingress = {
+      annotations.first = "1";
+      timeouts.request = "10s";
+    };
+    admin.ingress = {
+      host = "admin.example.test";
+      annotations.second = "2";
+    };
+  };
+
+  # An ingress controller and a cluster issuer that publish what the
+  # controller and ACME solver network policies need.
+  selectingIngressNginx = stubIngressNginx // {
+    build =
+      { self, scope, ... }@args:
+      let
+        built = stubIngressNginx.build args;
+      in
+      built
+      // {
+        root = built.root // {
+          out = built.root.out // {
+            podSelector."app.kubernetes.io/name" = "ingress-nginx";
+            podNamespace = "ingressns";
+          };
+        };
+      };
+  };
+  solvingIssuer = stubClusterIssuer // {
+    build =
+      { self, scope, ... }@args:
+      let
+        built = stubClusterIssuer.build args;
+      in
+      built
+      // {
+        root = built.root // {
+          out = built.root.out // {
+            http01SolverSelector."acme.cert-manager.io/http01-solver" = "true";
+          };
+        };
+      };
+  };
+  # Build an Ingress cluster with TLS and network policy enforced.
+  mkPolicyIngressCluster =
+    args:
+    mkExposeCluster (
+      {
+        ingress = true;
+        issuer = true;
+        ingressPackage = selectingIngressNginx;
+        issuerPackage = solvingIssuer;
+        build = modules: mkCluster (modules ++ [ netpolOn ]);
+      }
+      // args
+    );
   failsWith = args: !(builtins.tryEval (builtins.deepSeq (urlFor args) true)).success;
   fails = v: !(builtins.tryEval (builtins.deepSeq v true)).success;
 
@@ -531,6 +630,142 @@ in
     ingress = true;
     app = mkWebPackage { extraEntries = [ (kixlib.expose { service = "service"; }) ]; };
   });
+
+  # One instance publishes two routes. Each route takes its resource names
+  # from `name` and its settings from `optionPath`, in Ingress mode with
+  # TLS and network policy.
+  lib-expose-second-route-ingress =
+    let
+      cluster = mkPolicyIngressCluster {
+        app = mkTwoRoutePackage { };
+        appConfig = twoRouteConfig;
+      };
+      ms = manifests cluster;
+      ingresses = ofKind "Ingress" ms;
+      web = byName "web" ingresses;
+      admin = byName "web-admin" ingresses;
+      hostsOf = i: map (r: r.host) i.spec.rules;
+      secretOf = i: (builtins.head i.spec.tls).secretName;
+      annotationsOf = i: i.metadata.annotations or { };
+      policies = namesOf (ofKind "CiliumNetworkPolicy" ms);
+      raw = cluster.instances.appns.web.raw;
+    in
+    (
+      builtins.length ingresses == 2
+      && hostsOf web == [ "web.example.test" ]
+      && hostsOf admin == [ "admin.example.test" ]
+      && secretOf web == "web-tls"
+      && secretOf admin == "web-admin-tls"
+      && (annotationsOf web).first or null == "1"
+      && !((annotationsOf web) ? second)
+      && (annotationsOf admin).second or null == "2"
+      && !((annotationsOf admin) ? first)
+      && builtins.elem "web-acme-solver-from-ingress-controller" policies
+      && builtins.elem "web-admin-acme-solver-from-ingress-controller" policies
+      && raw.exposure.url == "https://web.example.test"
+      && raw.adminExposure.url == "https://admin.example.test"
+    )
+    || throw "second route (ingress): ${
+      builtins.toJSON (map (i: i.metadata // { inherit (i) spec; }) ingresses)
+    } / policies ${builtins.toJSON policies}";
+
+  # The same two routes through a Gateway: two HTTPRoutes, each with its
+  # own host, annotations, and timeouts. The second route's host is derived
+  # from its name when its option set gives none.
+  lib-expose-second-route-gateway =
+    let
+      build =
+        appConfig:
+        mkExposeCluster {
+          app = mkTwoRoutePackage { };
+          inherit appConfig;
+          gatewayConfig.listeners = [ httpAll ];
+        };
+      cluster = build twoRouteConfig;
+      derived = build (removeAttrs twoRouteConfig [ "admin" ]);
+      routes = c: ofKind "HTTPRoute" (manifests c);
+      web = byName "web" (routes cluster);
+      admin = byName "web-admin" (routes cluster);
+      timeoutsOf = r: (builtins.head r.spec.rules).timeouts or null;
+      annotationsOf = r: r.metadata.annotations or { };
+      raw = cluster.instances.appns.web.raw;
+    in
+    (
+      builtins.length (routes cluster) == 2
+      && web.spec.hostnames == [ "web.example.test" ]
+      && admin.spec.hostnames == [ "admin.example.test" ]
+      && timeoutsOf web == { request = "10s"; }
+      && timeoutsOf admin == null
+      && (annotationsOf web).first or null == "1"
+      && !((annotationsOf web) ? second)
+      && (annotationsOf admin).second or null == "2"
+      && !((annotationsOf admin) ? first)
+      && raw.exposure.url == "http://web.example.test"
+      && raw.adminExposure.url == "http://admin.example.test"
+      && (byName "web-admin" (routes derived)).spec.hostnames == [ "web-admin.example.test" ]
+    )
+    || throw "second route (gateway): ${
+      builtins.toJSON (map (r: r.metadata // { inherit (r) spec; }) (routes cluster))
+    }";
+
+  # A call with default arguments keeps the instance name and the
+  # `ingress` option set: the same Ingress, TLS Secret, and solver policy
+  # names, and the same manifests as passing those defaults explicitly. A
+  # package with no ingress options still gets a route.
+  lib-expose-second-route-defaults-unchanged =
+    let
+      explicit = mkWebPackage {
+        exposeArgs = {
+          nameSuffix = null;
+          optionPath = "ingress";
+        };
+      };
+      noOptions = removeAttrs (mkWebPackage { }) [ "options" ];
+      cluster = mkPolicyIngressCluster { };
+      ms = manifests cluster;
+      ingress = byName "web" (ofKind "Ingress" ms);
+    in
+    (
+      namesOf (ofKind "Ingress" ms) == [ "web" ]
+      && (builtins.head ingress.spec.tls).secretName == "web-tls"
+      && builtins.elem "web-acme-solver-from-ingress-controller" (
+        namesOf (ofKind "CiliumNetworkPolicy" ms)
+      )
+      &&
+        manifests (mkPolicyIngressCluster {
+          app = explicit;
+        }) == ms
+      &&
+        (recordOf {
+          cluster = mkExposeCluster {
+            app = noOptions;
+            ingress = true;
+          };
+        }).url == "http://web.example.test"
+    )
+    || throw "defaults: ${builtins.toJSON ingress}";
+
+  # A non-default `optionPath` that the instance's config lacks fails the
+  # build, also when nothing routes to the instance. The control declares
+  # the option set.
+  lib-expose-second-route-missing-option-path =
+    let
+      undeclared = mkTwoRoutePackage { adminOptions = false; };
+    in
+    (
+      evalFails (mkExposeCluster {
+        app = undeclared;
+        ingress = true;
+      })
+      && evalFails (mkExposeCluster {
+        app = undeclared;
+      })
+      && !(evalFails (mkExposeCluster {
+        app = mkTwoRoutePackage { };
+        ingress = true;
+      }))
+    )
+    || throw "missing optionPath did not fail, or the control failed";
 
   # Gateway listener matching.
   lib-expose-domain-version-listener-http =

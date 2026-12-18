@@ -36,6 +36,7 @@ let
     {
       name,
       host,
+      optionPath,
       scope,
       gateway,
     }:
@@ -137,7 +138,7 @@ let
           message = "${gwLabel} has no HTTP or HTTPS listener that accepts host \"${host}\" from namespace \"${routeNs}\", so the HTTPRoute would not attach. Kix rejected this route. Checked: ${
             if judged == [ ] then "no listeners" else checked
           }.";
-          fix = "Allow namespace \"${routeNs}\" on a matching listener of the Gateway instance, or set ingress.host (or ingress.extraHosts) to a hostname an existing listener accepts.";
+          fix = "Allow namespace \"${routeNs}\" on a matching listener of the Gateway instance, or set ${optionPath}.host (or ${optionPath}.extraHosts) to a hostname an existing listener accepts.";
         }
         # A selector on the namespace's name passed with a warning in
         # earlier releases, so its refusal carries the change record's id.
@@ -163,18 +164,21 @@ let
       };
 
   # Compute the public route record `{ via; host; rawHost; scheme; url; urlOrNull; }`
-  # that `kix.expose` publishes for an instance.
+  # that one `kix.expose` call publishes. `settings` is the instance's
+  # `kix.options.ingress` set that the call reads, found at `optionPath` in
+  # its config.
   #
   # `via` is "gateway", "ingress", or null when no route is configured.
   # `scheme` is null when the gateway does not publish `out.listeners` (such as
   # a `kix.mkImport`). `url` throws when no route or scheme is available, while
   # `urlOrNull` returns null for packages that can run without a public URL.
-  # Reading only `config`, `clusterConfig`, `scope`, and exposure dependencies
+  # Reading only `settings`, `clusterConfig`, `scope`, and exposure dependencies
   # avoids forcing `self` so any part can read `exposure`.
   exposureOf =
     {
       name,
-      config,
+      settings,
+      optionPath,
       clusterConfig,
       scope,
       gateway,
@@ -184,7 +188,7 @@ let
     }:
     let
       publicDomain = clusterConfig.cluster.domain or null;
-      configHost = config.ingress.host or null;
+      configHost = settings.host or null;
       candidateHost =
         if configHost != null then
           configHost
@@ -224,6 +228,7 @@ let
             inherit
               name
               host
+              optionPath
               scope
               ;
             gateway = checkedGateway;
@@ -251,9 +256,9 @@ let
           "nothing routes to it: wire a gateway or ingressNginx dependency"
         else if candidateHost == null then
           if deriveHost then
-            "its route has no host: set ingress.host on the instance or cluster.domain"
+            "its route has no host: set ${optionPath}.host on the instance or cluster.domain"
           else
-            "its route has no host: set ingress.host on the instance"
+            "its route has no host: set ${optionPath}.host on the instance"
         else
           "Gateway ${gwRef.namespace}/${gwRef.name} publishes no out.listeners, so Kix cannot tell which listener the HTTPRoute attaches to, or its scheme and port: use a gateway instance that publishes out.listeners";
     in
@@ -498,18 +503,28 @@ rec {
 
   # Expose a Service (or a list of path backends) via a Gateway API HTTPRoute
   # or an Ingress resource, and publish route metadata under `exposurePart`.
+  #
+  # A second call on the same instance sets `nameSuffix`, `optionPath`,
+  # `partName`, and `exposurePart`, so its resources, settings, and parts
+  # do not collide with the first call's.
   expose =
     {
       service ? null,
       paths ? null,
+      # Suffix of the route's name, which is `<instance>-<nameSuffix>`, or the
+      # instance name when null. The TLS Secret, the ACME solver policy, and
+      # the derived host `<name>.<cluster.domain>` follow the route's name.
+      nameSuffix ? null,
+      # Dotted path in the instance's config to the `kix.options.ingress` set
+      # this route reads, without a `config.` prefix.
+      optionPath ? "ingress",
       partName ? "route",
       # Name of the `{ via; host; scheme; url; urlOrNull; }` part (`exposureOf`).
-      # Override both `partName` and `exposurePart` on a second `kix.expose` call.
       exposurePart ? "exposure",
       defaultAnnotations ? { },
       port ? null,
       # Per-rule HTTPRoute timeouts in Gateway mode. Ignored in Ingress mode.
-      # The instance's `ingress.timeouts` replaces them.
+      # The instance's `<optionPath>.timeouts` replaces them.
       timeouts ? null,
       # Gateway API HTTPRouteFilter entries added to every rule the route
       # builds, and whole HTTPRouteRule entries placed before them, such as
@@ -517,7 +532,7 @@ rec {
       # the build fails, because an Ingress has neither.
       filters ? [ ],
       extraRules ? [ ],
-      # When false, require an explicit `config.ingress.host` instead of
+      # When false, require an explicit `<optionPath>.host` instead of
       # falling back to `<instance>.<cluster.domain>`.
       deriveHost ? true,
     }:
@@ -533,7 +548,19 @@ rec {
       ...
     }:
     let
-      name = scope.instanceName;
+      name = if nameSuffix == null then scope.instanceName else "${scope.instanceName}-${nameSuffix}";
+
+      # A package without ingress options reads an empty set at the default
+      # path, so its route takes every default.
+      settings = lib.attrByPath (lib.splitString "." optionPath) (
+        if optionPath == "ingress" then
+          { }
+        else
+          scope.fail {
+            message = "kix.expose reads its route settings from `${optionPath}`, but this instance's config has no `${optionPath}`. Kix stopped the build.";
+            fix = "Declare `options.${optionPath} = kix.options.ingress;` in the package, or set `optionPath` to the path of an option set the package declares.";
+          }
+      ) config;
 
       _modeCheck =
         if service == null && paths == null then
@@ -554,7 +581,8 @@ rec {
       info = exposureOf {
         inherit
           name
-          config
+          settings
+          optionPath
           clusterConfig
           scope
           gateway
@@ -578,11 +606,11 @@ rec {
           fix = "If ingressNginx uses kix.mkImport, set out.ingressClassName = \"<class>\" on that import. If it is a custom package, set root.out.ingressClassName = \"<class>\", or use a controller package that sets out.ingressClassName (such as packages.experimental.ingress-nginx).";
         });
 
-      configAnnotations = config.ingress.annotations or { };
+      configAnnotations = settings.annotations or { };
       routeAnnotations = defaultAnnotations // configAnnotations;
-      extraHosts = config.ingress.extraHosts or [ ];
+      extraHosts = settings.extraHosts or [ ];
       hosts = [ effectiveHost ] ++ extraHosts;
-      instanceTimeouts = config.ingress.timeouts or null;
+      instanceTimeouts = settings.timeouts or null;
       effectiveTimeouts =
         if instanceTimeouts == null then timeouts else lib.filterAttrs (_: v: v != null) instanceTimeouts;
 
@@ -592,7 +620,12 @@ rec {
           map (
             host:
             gatewayListener {
-              inherit name host scope;
+              inherit
+                name
+                host
+                optionPath
+                scope
+                ;
               gateway = gatewayContract.require scope gateway;
             }
           ) extraHosts
@@ -888,7 +921,7 @@ rec {
             "${partName}-netpol-acme-solver" = acmeSolverEdge;
           };
     in
-    builtins.seq _modeCheck (builtins.seq _ingressCheck) (
+    builtins.seq _modeCheck (builtins.seq _ingressCheck) (builtins.seq settings) (
       controllerEdgeParts
       // lib.optionalAttrs (hasExposure && useGateway) {
         "${partName}Crd" = routeCrd;
