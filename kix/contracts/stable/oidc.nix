@@ -89,7 +89,7 @@ let
               endpoints =
                 out.endpoints or (scopeFail {
                   dependency = arg;
-                  message = "The `${arg}` dependency does not set `out.endpoints`, which this package needs because it does not use OIDC discovery.";
+                  message = "The `${arg}` dependency does not set `out.endpoints`. This package does not use OIDC discovery, so it needs the endpoints listed.";
                   fix = "In a `kix.mkImport` provider, set `out.endpoints = { authorizationUrl = \"...\"; tokenUrl = \"...\"; userinfoUrl = \"...\"; };`. For Keycloak, wire a `packages.experimental.oidc-client` instance, which sets `out.endpoints` automatically.";
                 });
             }
@@ -130,7 +130,7 @@ let
     scopeFail:
     scopeFail {
       id = "K6136";
-      message = "`kix.contracts.oidc.helpers.client` no longer takes an `options` argument, so Kix stopped the build. Single sign-on is enabled whenever the dependency is wired, so the helper does not read package options.";
+      message = "`kix.contracts.oidc.helpers.client` no longer takes an `options` argument. Single sign-on is on whenever the dependency is wired, so the helper does not need the package's options.";
       fix = "Remove `options` from the `kix.contracts.oidc.helpers.client` call in this package.";
     };
 in

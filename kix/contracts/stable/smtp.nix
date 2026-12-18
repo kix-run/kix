@@ -188,7 +188,7 @@ let
       if out.tls == "none" && external then
         scopeFail {
           dependency = arg;
-          message = "deps.${arg} uses `tls = \"none\"` without `external = false`, so Kix treats the SMTP server as external and refuses to send mail or credentials over the internet in plain text.";
+          message = "deps.${arg} uses `tls = \"none\"` but does not set `external = false`. Kix treats the SMTP server as outside the cluster and will not send mail or credentials to it unencrypted.";
           fix = "Set tls to \"starttls\" (usually port 587) or \"implicit\" (usually port 465) on its out. A server inside the cluster sets external = false.";
         }
       else
