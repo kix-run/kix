@@ -91,7 +91,7 @@ an experimental package may publish a stable contract.
 | Field | Value | Notes |
 |---|---|---|
 | `serviceUrl` | base URL of Loki's whole HTTP API | Required. Unchanged meaning, so Grafana and a `kix.mkImport` that answers `loki` keep working. Push, query, rules, delete, and tail all answer here. |
-| `pushUrl` | base URL of the push API | `required = false`. A writer uses it when present, and `serviceUrl` otherwise. `loki-microservices` points it at the distributors, so shippers skip the gateway. |
+| `pushUrl` | base URL of the push API | `required = false`. A writer uses it when present, and `serviceUrl` otherwise. `loki-microservices` points it at the gateway too (section 8). |
 | `version` | the Loki version `image.tag` names | `required = false` |
 | `tenants.enabled` | bool | `required = false`. `auth_enabled`. |
 
@@ -337,8 +337,8 @@ which suits a test cluster only.
 | querier | Deployment | 2, option for more | None |
 | query-frontend | Deployment | 2 | None |
 | query-scheduler | Deployment | 2 | None |
-| index-gateway | StatefulSet, ring mode | 2 | Index cache |
-| compactor | StatefulSet | 1 main (`none` ceiling, with the reason), workers optional | Working directory |
+| index-gateway | StatefulSet, simple mode | 2 | Index cache |
+| compactor | StatefulSet | 1 (`none` ceiling, with the reason) | Working directory and the delete-request store |
 | ruler | StatefulSet, when `rules` is set | 2 | Rule copies and the ruler's write-ahead log |
 | pattern-ingester | StatefulSet, when enabled | 2 | None |
 | gateway | Deployment | 2 | None |
@@ -362,6 +362,53 @@ which suits a test cluster only.
   query frontends and distributors. Which proxy it runs is open question 4.
 - Bucket required. No filesystem period.
 
+### As built (phase 3)
+
+Where the package differs from the plan above, and why:
+
+- **`pushUrl` is the gateway**, like `serviceUrl`. A shipper then has one
+  address and one derived policy, the OTLP route comes with it, and the
+  gateway passes pushes on unbuffered (`proxy_request_buffering off`). The
+  cost is one hop, and the gateway's two pods sit in front of every push.
+- **Index gateways in simple mode**, as upstream's chart runs them:
+  queriers and rulers dial `dns+<name>-index-gateway.<ns>.svc:9095`, the
+  headless Service of the pods, and each pod serves the whole index. Ring
+  mode shards tenants over the pods, which a cluster's own logs do not
+  need, and adds a ring.
+- **No compactor workers.** Loki 3.7.11 has none; Loki 4.0 brings them
+  (section 10).
+- **The query schedulers have no Service.** With no scheduler address set,
+  Loki finds them through the scheduler ring (`use_scheduler_ring`,
+  `pkg/loki/config_wrapper.go`), so frontends and queriers dial their pod
+  IPs.
+- **Addresses are per-component flags**, not keys of the shared config:
+  `-common.compactor-grpc-address` on queriers, query frontends, and rulers,
+  the index gateway address on queriers and rulers, and
+  `-frontend.tail-proxy-url` on query frontends. Kix derives each flow from
+  the component that dials it. The shared config still carries the bucket,
+  the gossip Service, and the ruler's Alertmanager and remote-write
+  addresses, so every component gets their egress.
+- **One policy for ring traffic**, `<name>-ring`: every component pod
+  carries `app.kubernetes.io/part-of: memberlist` and may reach every other
+  on 7946 and 9095. The flows the plan lists that go by pod IP are too many
+  to keep as pairs, and all stay inside the instance.
+- **The delete API is on.** One compactor holds the one store. On kind, a
+  request through the gateway took effect in every querier within six
+  minutes: each querier refreshes its copy of the delete requests every
+  five minutes (`pkg/compactor/deletion/delete_requests_client.go`).
+- **The bucket guard runs on the compactor**, the one pod with a claim that
+  lasts, and records `bucketFrom` there.
+- **The health check** probes through the gateway, and checks the ring from
+  each ingester through their headless Service.
+
+Tested on kind (three workers, Cilium default deny, Garage): a worker
+holding an ingester, a distributor, the compactor, and a ruler drained while
+a pod printed 6000 numbered lines; every number read back once. The test
+rule reached Alertmanager. A tail through the gateway upgraded to a
+WebSocket and received a line. With queriers limited to 160 MiB, range
+queries killed both queriers for memory six times each while 6000 more
+lines were pushed, and every line read back.
+
 ## 9. Phases
 
 Each phase is one pull request, red-teamed before it opens.
@@ -378,7 +425,8 @@ Each phase is one pull request, red-teamed before it opens.
    pushed, nothing lost, and the move from one replica to three.
 3. **`loki-microservices`.** The workloads, the per-component options, the
    gateway, and the policy. Tested on kind: the same drain, and a query that
-   runs a querier out of memory while ingestion carries on.
+   runs a querier out of memory while ingestion carries on. Done
+   (section 8, "As built").
 4. **Swap check.** `clusters/test-loki-swap/` and a `loki-swap` flake check: a
    consumer that builds against both packages, and on kind, lines written
    through `loki` read back after swapping to `loki-microservices` on the
@@ -416,8 +464,14 @@ compactors.
    with a replication factor that fits.
 3. **Rule checks at build time.** Whether the Kix runtime can run Loki's rule
    checker or the build checks shape only.
-4. **The gateway.** NGINX as in the Helm chart, or a proxy Kix already
-   packages.
+4. **The gateway.** Closed: NGINX, as in the Helm chart, run by the
+   package as a Deployment of `nginx-unprivileged` with upstream's routes
+   (`loki-microservices/gateway.nix`). The routes are upstream's, so they
+   stay correct as Loki adds paths, and the config names each backend by
+   its Service, so Kix derives the gateway's egress from it. The `caddy`
+   package would need a Caddyfile from a dependency, egress to anywhere,
+   and, by default, a LoadBalancer Service, none of which a proxy inside
+   one instance wants.
 5. **Rules from other packages.** A contract through which a package adds
    rule files to a Loki instance, as packages add PrometheusRules today.
 6. **Bloom components.** Left out of the first version.
