@@ -60,6 +60,16 @@ registry, such as a timeout, a reset connection, a 5xx answer, or a rate
 limit, the kubelet pulls again and Kix keeps waiting. If the timeout runs out
 first, the message shows the last pull error.
 
+A pod failure counts only when it happened after the deploy last changed the
+workload or something the workload depends on. For example, a deploy may apply
+a Job that grants a missing database permission to a Deployment whose pods
+are in `CrashLoopBackOff`. The crash happened before the grant, so Kix waits
+for the pod to run again. Kubernetes restarts a failed container after a
+back-off of up to 5 minutes. If the timeout runs out first, the message says
+so. Deploy again, pass a longer `--timeout`, or delete the pod with
+`kubectl delete pod` to start a new one at once. A progress deadline that a
+Deployment passed before the change is treated the same way.
+
 Kix also checks objects it does not change. Before it deploys an object, it
 reads every unchanged object that the object depends on, directly or through
 other unchanged objects, and waits for it to be ready under the same timeout.

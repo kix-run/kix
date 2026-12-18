@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
+use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 use crate::manifest::keys;
@@ -202,7 +203,7 @@ impl DeployPlan {
             };
             match live.get(rid) {
                 Live::Present(obj)
-                    if readiness::classify_workload_terminal(&obj.data, rid.group_kind())
+                    if readiness::classify_workload_terminal(&obj.data, rid.group_kind(), None)
                         .is_some() =>
                 {
                     failed.insert(rid.clone());
@@ -334,6 +335,10 @@ pub(super) struct SchedulerState {
     /// before their dependents run; every other unchanged node is ready
     /// without a task.
     checked: HashSet<NodeId>,
+    /// For each node, the last time this deploy changed one of its
+    /// predecessors or anything they depend on. A node with no entry depends
+    /// on nothing this deploy changed.
+    inputs_changed_at: HashMap<NodeId, DateTime<Utc>>,
 }
 
 impl SchedulerState {
@@ -376,6 +381,29 @@ impl SchedulerState {
             enqueued: HashSet::new(),
             terminal: HashSet::new(),
             checked,
+            inputs_changed_at: HashMap::new(),
+        }
+    }
+
+    /// Return the last time this deploy changed something `id` depends on,
+    /// directly or through other nodes, or `None` when it changed nothing
+    /// `id` depends on. The value is complete once every predecessor of `id`
+    /// has passed its changes on ([`SchedulerState::pass_on_changes`]).
+    pub(super) fn inputs_changed_at(&self, id: &NodeId) -> Option<DateTime<Utc>> {
+        self.inputs_changed_at.get(id).copied()
+    }
+
+    /// Give each dependent of `id` the last time this deploy changed `id` or
+    /// anything it depends on, keeping a dependent's later time. `changed_at`
+    /// is when `id` itself changed, or `None` when this deploy left it as it
+    /// was. Call it when `id` finishes ready, before its dependents run.
+    pub(super) fn pass_on_changes(&mut self, id: &NodeId, changed_at: Option<DateTime<Utc>>) {
+        let Some(latest) = self.inputs_changed_at(id).max(changed_at) else {
+            return;
+        };
+        for dep in self.dependents.get(id).into_iter().flatten() {
+            let slot = self.inputs_changed_at.entry(dep.clone()).or_insert(latest);
+            *slot = (*slot).max(latest);
         }
     }
 

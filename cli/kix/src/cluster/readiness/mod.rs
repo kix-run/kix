@@ -74,7 +74,7 @@ use declared::{
     FailureWatch, declared_failure, declared_pending_restart, is_wait_for_first_consumer,
     readiness_message,
 };
-use terminal::{progress_fingerprint, scan_terminal};
+use terminal::{StaleFailure, progress_fingerprint, scan_terminal};
 
 /// Return whether API discovery serves the kind that `crd` defines.
 ///
@@ -194,6 +194,40 @@ fn load_balancer_advice(service: &DynamicObject) -> String {
     }
 }
 
+/// What this deploy changed that a readiness wait must judge the live object
+/// against.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ChangeTimes {
+    /// When this deploy changed the object, or `None` when it left the
+    /// object as it was.
+    pub applied_at: Option<DateTime<Utc>>,
+    /// The last time this deploy changed something the object depends on,
+    /// directly or through other objects, or `None` when it changed none of
+    /// them.
+    pub inputs_changed_at: Option<DateTime<Utc>>,
+}
+
+impl ChangeTimes {
+    /// Return the later of the two times. A failure that Kubernetes retries
+    /// is terminal only when it is newer than this, because an older one may
+    /// have had its cause fixed by the change.
+    pub fn since(&self) -> Option<DateTime<Utc>> {
+        self.applied_at.max(self.inputs_changed_at)
+    }
+}
+
+/// Return what to do about a workload whose pod failed before this deploy
+/// changed something the workload depends on, once the wait for it ran out.
+fn stale_failure_advice(namespace: &str, stale: &StaleFailure) -> String {
+    let pod = &stale.pod;
+    format!(
+        "Pod {pod} last failed before this deploy changed something the workload depends on, \
+         so Kix waited for it to run again. Kubernetes retries a failed container after a \
+         back-off of up to 5 minutes. Deploy again, pass a longer --timeout, or run \
+         `kubectl delete pod -n {namespace} {pod}` to start a new pod now."
+    )
+}
+
 /// Absolute upper bound on how long any single resource may take to become
 /// Ready. Enforced regardless of the per-resource idle budget so a resource
 /// whose fingerprint changes continuously without reaching Ready still times
@@ -220,16 +254,22 @@ const HARD_CEILING: Duration = Duration::from_secs(5 * 60);
 /// Before each poll iteration, scans for terminal failure signals
 /// (`ImagePullBackOff`, `CrashLoopBackOff` past threshold,
 /// `ProgressDeadlineExceeded`, or Job backoff exhausted) and returns `Failed`
-/// immediately on a match. An image pull that failed for a network reason is
+/// immediately on a match. A signal of something Kubernetes retries counts
+/// only when it is newer than [`ChangeTimes::since`], the last time this
+/// deploy changed the object or anything it depends on: a pod created since
+/// then, a crashed run that started since then, or a progress deadline
+/// condition updated since then. An older signal may predate the fix, so the
+/// wait goes on, and a timeout then says the pod failed before the change
+/// and how to start it again sooner. An image pull that failed for a network reason is
 /// not terminal because the kubelet pulls again. A timeout during such a
 /// retry ends its message with the pull error. A custom resource whose `kix.run/readiness`
 /// annotation lists `failed` states ends the same way when the controller
 /// reports one of them for the current spec ([`declared_failure`]). A match
 /// counts as current when its `observedGeneration` has reached
 /// `metadata.generation`, or its condition's `lastTransitionTime` is later
-/// than `applied_at`, the time this deploy changed the object (`None` when it
-/// left the object unchanged); with neither field, the state must hold for
-/// [`DECLARED_FAILURE_GRACE`] first.
+/// than `changes.applied_at`, the time this deploy changed the object (`None`
+/// when it left the object unchanged); with neither field, the state must hold
+/// for [`DECLARED_FAILURE_GRACE`] first.
 ///
 /// A ready custom resource whose declared `pendingRestart` state matches for
 /// the current spec returns `ReadyPendingRestart`, as an `OnDelete` DaemonSet
@@ -248,12 +288,13 @@ pub(crate) async fn wait_for_ready(
     ar: &ApiResource,
     scope: &Scope,
     rid: &ResourceId,
-    applied_at: Option<DateTime<Utc>>,
+    changes: ChangeTimes,
     timeout: Duration,
     cancel: &CancelToken,
     on_status: impl Fn(&str),
 ) -> Result<ReadinessResult, ReadinessError> {
     let (name, kind) = (rid.name.as_str(), rid.group_kind());
+    let applied_at = changes.applied_at;
     if is_immediate_kind(kind) {
         return Ok(ReadinessResult::Ready);
     }
@@ -306,7 +347,7 @@ pub(crate) async fn wait_for_ready(
         // Check terminal failures before readiness so partial success does not
         // hide a Failed condition.
         let ns_for_pods = obj.metadata.namespace.as_deref().unwrap_or_default();
-        let scan = scan_terminal(client, &obj, kind, ns_for_pods).await;
+        let scan = scan_terminal(client, &obj, kind, ns_for_pods, changes.since()).await;
         if let Some((reason, detail)) = scan.terminal {
             return Ok(ReadinessResult::Failed {
                 message: format!("{}: {detail}", reason.as_str()),
@@ -382,6 +423,9 @@ pub(crate) async fn wait_for_ready(
         if out_of_time && kind == kinds::SERVICE {
             lead = LOAD_BALANCER_WAIT_ID;
             message = format!("{message}. {}", load_balancer_advice(&obj));
+        }
+        if out_of_time && let Some(stale) = &scan.stale {
+            message = format!("{message}. {}", stale_failure_advice(ns_for_pods, stale));
         }
         if idle >= idle_budget {
             return Ok(ReadinessResult::TimedOut {

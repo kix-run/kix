@@ -1,5 +1,6 @@
 //! Terminal workload failure classification and progress fingerprinting.
 
+use chrono::{DateTime, Utc};
 use kube::{
     api::{Api, DynamicObject},
     client::Client,
@@ -52,13 +53,54 @@ impl TerminalReason {
 /// Scan a single pod's containerStatuses for a terminal failure reason.
 /// Returns the first terminal signal found and a human-readable message.
 ///
+/// `since` is the last time this deploy changed the workload or anything it
+/// depends on, or `None` when it changed neither. A failure that Kubernetes
+/// retries counts only when it is newer than `since` ([`pod_evidence`]).
+///
 /// Kept pure and test-driven so the noisy-event classification logic is
 /// independent of the cluster poll loop.
-pub fn classify_pod_terminal(pod: &Value) -> Option<(TerminalReason, String)> {
+pub fn classify_pod_terminal(
+    pod: &Value,
+    since: Option<DateTime<Utc>>,
+) -> Option<(TerminalReason, String)> {
+    pod_evidence(pod, since).terminal
+}
+
+/// A failure that a pod reported before the last change this deploy made to
+/// its workload or to anything the workload depends on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct StaleFailure {
+    pub pod: String,
+    pub message: String,
+}
+
+/// What the container statuses of one or more pods say about a terminal
+/// failure.
+#[derive(Debug, Default)]
+pub(super) struct PodEvidence {
+    /// The first failure newer than the last change, which ends the wait.
+    pub terminal: Option<(TerminalReason, String)>,
+    /// The first failure older than the last change. The change may have
+    /// fixed its cause, so the wait goes on until the container runs again.
+    pub stale: Option<StaleFailure>,
+}
+
+/// Sort the failures of `pod`'s containers into current and stale.
+///
+/// With `since` set, a pod created before it reports a crash as terminal
+/// only when the crashed run started after `since`. A waiting reason
+/// without a time of its own, such as an image pull error or
+/// `CreateContainerConfigError`, is stale in such a pod, and so is a
+/// failure without a start time. A pod created at or after `since` started
+/// with every change already made, so all its failures count.
+pub(super) fn pod_evidence(pod: &Value, since: Option<DateTime<Utc>>) -> PodEvidence {
     let pod_name = pod
         .pointer("/metadata/name")
         .and_then(Value::as_str)
         .unwrap_or("?");
+    let created_since =
+        since.is_none_or(|since| not_before(pod.pointer("/metadata/creationTimestamp"), since));
+    let mut evidence = PodEvidence::default();
 
     // Check both init and regular container statuses. InitContainer failures
     // are common for things like "wait-for-db" containers with a bad image.
@@ -68,87 +110,137 @@ pub fn classify_pod_terminal(pod: &Value) -> Option<(TerminalReason, String)> {
             continue;
         };
         for cs in statuses {
-            let container = cs.get("name").and_then(Value::as_str).unwrap_or("?");
-            let waiting_reason = cs
-                .pointer("/state/waiting/reason")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let waiting_msg = cs
-                .pointer("/state/waiting/message")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-
-            match waiting_reason {
-                "ImagePullBackOff" | "ErrImagePull"
-                    if classify_pull_error(waiting_msg) == PullError::Transient => {}
-                "ImagePullBackOff" | "ErrImagePull" | "InvalidImageName" | "ImageInspectError" => {
-                    return Some((
-                        TerminalReason::ImagePull,
-                        format!("pod {pod_name}/{container}: {waiting_reason}: {waiting_msg}"),
-                    ));
-                }
-                "CreateContainerConfigError" | "CreateContainerError" | "RunContainerError" => {
-                    return Some((
-                        TerminalReason::ContainerConfig,
-                        format!("pod {pod_name}/{container}: {waiting_reason}: {waiting_msg}"),
-                    ));
-                }
-                "CrashLoopBackOff" => {
-                    let restarts = cs.get("restartCount").and_then(Value::as_i64).unwrap_or(0);
-                    if restarts >= CRASHLOOP_RESTART_THRESHOLD {
-                        // The last-termination reason is usually the real
-                        // story ("Error", "OOMKilled", "StartError").
-                        let last_reason = cs
-                            .pointer("/lastState/terminated/reason")
-                            .and_then(Value::as_str)
-                            .unwrap_or("");
-                        let last_exit = cs
-                            .pointer("/lastState/terminated/exitCode")
-                            .and_then(Value::as_i64);
-                        let detail = match (last_reason, last_exit) {
-                            ("", None) => String::new(),
-                            ("", Some(code)) => format!(" (last exit={code})"),
-                            (r, None) => format!(" (last={r})"),
-                            (r, Some(code)) => format!(" (last={r} exit={code})"),
-                        };
-                        return Some((
-                            TerminalReason::CrashLoop,
-                            format!(
-                                "pod {pod_name}/{container}: CrashLoopBackOff after {restarts} restarts{detail}"
-                            ),
-                        ));
-                    }
-                }
-                _ => {}
+            let Some((reason, message, started)) = container_failure(pod_name, cs) else {
+                continue;
+            };
+            let current = created_since || since.is_some_and(|since| not_before(started, since));
+            if current {
+                evidence.terminal = Some((reason, message));
+                return evidence;
             }
-
-            // Also detect containers currently in a terminated state with a
-            // non-zero exit code and enough restarts. This catches Job pods
-            // between restart attempts; the container shows terminated/Error
-            // rather than waiting/CrashLoopBackOff.
-            let terminated_exit = cs
-                .pointer("/state/terminated/exitCode")
-                .and_then(Value::as_i64);
-            if let Some(exit_code) = terminated_exit
-                && exit_code != 0
-            {
-                let restarts = cs.get("restartCount").and_then(Value::as_i64).unwrap_or(0);
-                if restarts >= CRASHLOOP_RESTART_THRESHOLD {
-                    let term_reason = cs
-                        .pointer("/state/terminated/reason")
-                        .and_then(Value::as_str)
-                        .unwrap_or("Error");
-                    return Some((
-                        TerminalReason::CrashLoop,
-                        format!(
-                            "pod {pod_name}/{container}: terminated with {term_reason} (exit={exit_code}) after {restarts} restarts"
-                        ),
-                    ));
-                }
-            }
+            evidence.stale.get_or_insert(StaleFailure {
+                pod: pod_name.to_string(),
+                message,
+            });
         }
     }
-    None
+    evidence
+}
+
+/// Return the evidence of the first pod in `pods` with a current failure,
+/// or else the first stale failure any of them reports.
+pub(super) fn pods_evidence(pods: &[Value], since: Option<DateTime<Utc>>) -> PodEvidence {
+    let mut stale = None;
+    for pod in pods {
+        let evidence = pod_evidence(pod, since);
+        if evidence.terminal.is_some() {
+            return evidence;
+        }
+        if stale.is_none() {
+            stale = evidence.stale;
+        }
+    }
+    PodEvidence {
+        terminal: None,
+        stale,
+    }
+}
+
+/// Return the terminal failure one container status reports, its message,
+/// and the start time of the failed run when the status records one.
+fn container_failure<'a>(
+    pod_name: &str,
+    cs: &'a Value,
+) -> Option<(TerminalReason, String, Option<&'a Value>)> {
+    let container = cs.get("name").and_then(Value::as_str).unwrap_or("?");
+    let waiting_reason = cs
+        .pointer("/state/waiting/reason")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let waiting_msg = cs
+        .pointer("/state/waiting/message")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+
+    match waiting_reason {
+        "ImagePullBackOff" | "ErrImagePull"
+            if classify_pull_error(waiting_msg) == PullError::Transient => {}
+        "ImagePullBackOff" | "ErrImagePull" | "InvalidImageName" | "ImageInspectError" => {
+            return Some((
+                TerminalReason::ImagePull,
+                format!("pod {pod_name}/{container}: {waiting_reason}: {waiting_msg}"),
+                None,
+            ));
+        }
+        "CreateContainerConfigError" | "CreateContainerError" | "RunContainerError" => {
+            return Some((
+                TerminalReason::ContainerConfig,
+                format!("pod {pod_name}/{container}: {waiting_reason}: {waiting_msg}"),
+                None,
+            ));
+        }
+        "CrashLoopBackOff" => {
+            let restarts = cs.get("restartCount").and_then(Value::as_i64).unwrap_or(0);
+            if restarts >= CRASHLOOP_RESTART_THRESHOLD {
+                // The last-termination reason is usually the real
+                // story ("Error", "OOMKilled", "StartError").
+                let last_reason = cs
+                    .pointer("/lastState/terminated/reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let last_exit = cs
+                    .pointer("/lastState/terminated/exitCode")
+                    .and_then(Value::as_i64);
+                let detail = match (last_reason, last_exit) {
+                    ("", None) => String::new(),
+                    ("", Some(code)) => format!(" (last exit={code})"),
+                    (r, None) => format!(" (last={r})"),
+                    (r, Some(code)) => format!(" (last={r} exit={code})"),
+                };
+                return Some((
+                    TerminalReason::CrashLoop,
+                    format!(
+                        "pod {pod_name}/{container}: CrashLoopBackOff after {restarts} restarts{detail}"
+                    ),
+                    cs.pointer("/lastState/terminated/startedAt"),
+                ));
+            }
+        }
+        _ => {}
+    }
+
+    // Also detect containers currently in a terminated state with a
+    // non-zero exit code and enough restarts. This catches Job pods
+    // between restart attempts; the container shows terminated/Error
+    // rather than waiting/CrashLoopBackOff.
+    let exit_code = cs
+        .pointer("/state/terminated/exitCode")
+        .and_then(Value::as_i64)?;
+    let restarts = cs.get("restartCount").and_then(Value::as_i64).unwrap_or(0);
+    if exit_code == 0 || restarts < CRASHLOOP_RESTART_THRESHOLD {
+        return None;
+    }
+    let term_reason = cs
+        .pointer("/state/terminated/reason")
+        .and_then(Value::as_str)
+        .unwrap_or("Error");
+    Some((
+        TerminalReason::CrashLoop,
+        format!(
+            "pod {pod_name}/{container}: terminated with {term_reason} (exit={exit_code}) after {restarts} restarts"
+        ),
+        cs.pointer("/state/terminated/startedAt"),
+    ))
+}
+
+/// Return whether the Kubernetes timestamp `raw` may be at or after
+/// `since`. Kubernetes writes these timestamps with second precision, so
+/// the time is rounded up to the next second. A missing or unreadable
+/// timestamp is not.
+fn not_before(raw: Option<&Value>, since: DateTime<Utc>) -> bool {
+    raw.and_then(Value::as_str)
+        .and_then(|raw| DateTime::parse_from_rfc3339(raw).ok())
+        .is_some_and(|at| at.with_timezone(&Utc) + chrono::Duration::seconds(1) > since)
 }
 
 /// Whether an image pull error can clear up on a later pull of the same image.
@@ -241,9 +333,16 @@ pub fn transient_pull_error(pod: &Value) -> Option<String> {
 
 /// Classify workload-level terminal failures that don't require pod inspection.
 /// Currently covers Deployment progress deadline and Job backoff limit.
+///
+/// `since` is the last time this deploy changed the workload or anything it
+/// depends on, or `None`. A Deployment's progress deadline counts only when
+/// its condition was last updated at or after `since`, because the
+/// Deployment controller tries again once a pod becomes ready. A failed Job
+/// does not run again, so its failure always counts.
 pub fn classify_workload_terminal(
     obj: &Value,
     kind: GroupKind<'_>,
+    since: Option<DateTime<Utc>>,
 ) -> Option<(TerminalReason, String)> {
     match kind {
         kinds::DEPLOYMENT => {
@@ -259,6 +358,12 @@ pub fn classify_workload_terminal(
                     && status == "False"
                     && reason == "ProgressDeadlineExceeded"
                 {
+                    let updated = c
+                        .get("lastUpdateTime")
+                        .or_else(|| c.get("lastTransitionTime"));
+                    if since.is_some_and(|since| !not_before(updated, since)) {
+                        return None;
+                    }
                     let msg = c
                         .get("message")
                         .and_then(Value::as_str)
@@ -659,6 +764,8 @@ pub(super) struct ScanResult {
     /// The pods of a rollout workload, when the scan read them. `pods` then
     /// holds the same current-revision pods.
     pub rollout: Option<RolloutPods>,
+    /// A failure a pod reported before `since`, which the scan skipped.
+    pub stale: Option<StaleFailure>,
 }
 
 /// Extract the termination message lines from the most recently started pod.
@@ -728,22 +835,27 @@ pub(crate) const TERMINATION_OUTPUT_LINES: usize = 20;
 ///
 /// A rollout workload whose controller has not yet acted on the current spec
 /// is not judged at all, because every signal it has describes the old spec.
+/// A failure older than `since` is not terminal ([`classify_pod_terminal`],
+/// [`classify_workload_terminal`]). The first such pod failure comes back in
+/// `stale`.
 pub(super) async fn scan_terminal(
     client: &Client,
     obj: &DynamicObject,
     kind: GroupKind<'_>,
     namespace: &str,
+    since: Option<DateTime<Utc>>,
 ) -> ScanResult {
     let nothing = || ScanResult {
         terminal: None,
         pods: Vec::new(),
         pull_retrying: None,
         rollout: None,
+        stale: None,
     };
     if !rollout_observed(obj, kind) {
         return nothing();
     }
-    if let Some(hit) = classify_workload_terminal(&obj.data, kind) {
+    if let Some(hit) = classify_workload_terminal(&obj.data, kind, since) {
         let pods = match (kind, workload_label_selector(&obj.data)) {
             (kinds::JOB, Some(selector)) => {
                 list_pods_for_workload(client, namespace, &selector).await
@@ -755,6 +867,7 @@ pub(super) async fn scan_terminal(
             pods,
             pull_retrying: None,
             rollout: None,
+            stale: None,
         };
     }
     if is_rollout(kind) {
@@ -778,11 +891,13 @@ pub(super) async fn scan_terminal(
         } else {
             None
         };
+        let evidence = pods_evidence(&pods, since);
         return ScanResult {
-            terminal: identity.or_else(|| pods.iter().find_map(classify_pod_terminal)),
+            terminal: identity.or(evidence.terminal),
             pull_retrying: pods.iter().find_map(transient_pull_error),
             pods,
             rollout: Some(rollout),
+            stale: evidence.stale,
         };
     }
     if !has_pods(kind) {
@@ -797,13 +912,14 @@ pub(super) async fn scan_terminal(
         RevisionPods::NotCreated => return nothing(),
     };
     let pods = list_pods_for_workload(client, namespace, &selector).await;
-    let terminal = pods.iter().find_map(classify_pod_terminal);
+    let evidence = pods_evidence(&pods, since);
     let pull_retrying = pods.iter().find_map(transient_pull_error);
     ScanResult {
-        terminal,
+        terminal: evidence.terminal,
         pods,
         pull_retrying,
         rollout: None,
+        stale: evidence.stale,
     }
 }
 
