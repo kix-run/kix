@@ -5259,7 +5259,8 @@ let
       || throw "five replicas over three zones: ${builtins.toJSON cs}";
 
     # The substrate caps every level: a request above a known substrate is
-    # an error, above an unknown one it builds with a warning.
+    # an error, and so is "zone" on a cluster that declares fewer than two
+    # zones. "node" above an unknown substrate builds with a warning.
     a10-substrate-caps-the-level =
       evalFails (mkCluster [
         { cluster.capabilities.availabilityZones = [ "only" ]; }
@@ -5276,10 +5277,14 @@ let
           };
         }
       ])
+      && evalFails (mkCluster [
+        { cluster.availability.default = "zone"; }
+        { instances.appns.web.package = mkReplicatedPackage { }; }
+      ])
       && hasName "web" (
         ofKind "Deployment" (
           manifests (mkCluster [
-            { cluster.availability.default = "zone"; }
+            { cluster.availability.default = "node"; }
             { instances.appns.web.package = mkReplicatedPackage { }; }
           ])
         )

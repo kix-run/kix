@@ -20,6 +20,7 @@
 
 let
   helpers = import ../caught.nix { inherit lib; };
+  avail = import ../../core/availability.nix { inherit lib; };
 
   # The core and the availability checks loaded so that `kix.fail` returns
   # `{ thrown = <text>; }`, so a test reads the error's id.
@@ -767,4 +768,39 @@ in
       && evalFails (withHook { selector = { }; } { })
     )
     || throw "interceptor spec: ${builtins.toJSON d.spec}";
+
+  # `zone` needs two or more declared zones, whatever else the cluster
+  # declares: without them there is no zone key to limit.
+  strict-placement-zone-needs-declared-zones =
+    let
+      problemOf =
+        capabilities:
+        (avail.resolve {
+          inherit capabilities;
+          clusterDefault = "zone";
+          where = "appns/web";
+        }).substrateProblem;
+      idOf = capabilities: (problemOf capabilities).id or null;
+    in
+    (
+      idOf { multiNode = true; } == "K8462"
+      && idOf { availabilityZones = [ ]; } == "K8462"
+      &&
+        idOf {
+          multiNode = true;
+          availabilityZones = [ "a" ];
+        } == "K8462"
+      &&
+        problemOf {
+          multiNode = true;
+          availabilityZones = [
+            "a"
+            "b"
+          ];
+        } == null
+      && evalFails (clusterOf [ multiNode (atLevel "zone") ] (mkPlacedPackage { }) { })
+      && evalFails (clusterOf [ multiNode ] (mkPlacedPackage { }) { availability = "zone"; })
+      && builds (clusterOf [ multiZone ] (mkPlacedPackage { }) { })
+    )
+    || throw "zone without zones";
 }

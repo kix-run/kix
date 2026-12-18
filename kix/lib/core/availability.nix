@@ -506,6 +506,11 @@ let
           "two or more cluster.capabilities.availabilityZones"
         else
           "cluster.capabilities.multiNode = true";
+      declaredZones = capabilities.availabilityZones or null;
+      # Zone spread needs zones to spread across. Without two declared zones
+      # Kix has no zone key, and the zone limit would not exist. A cluster
+      # with one node gets the error about its nodes instead.
+      zonesMissing = requested == "zone" && (declaredZones == null || builtins.length declaredZones < 2);
     in
     {
       inherit
@@ -514,7 +519,26 @@ let
         capped
         ;
       substrateProblem =
-        if overSubstrate && sub.certain then
+        if zonesMissing && sub.level != "none" then
+          {
+            instance = where;
+            id = "K8462";
+            message =
+              "${requestedFrom} is \"zone\", which requires two or more cluster.capabilities.availabilityZones, but this cluster declares "
+              + (
+                if declaredZones == null then
+                  "none"
+                else if declaredZones == [ ] then
+                  "an empty list"
+                else
+                  "only one"
+              )
+              + ". Without zones Kix cannot keep replicas in separate zones. Kix stopped the build.";
+            fix =
+              "Set cluster.capabilities.availabilityZones to the names of this cluster's zones (two or more), "
+              + "or lower ${requestedFrom} to \"node\".";
+          }
+        else if overSubstrate && sub.certain then
           {
             instance = where;
             message = "${requestedFrom} is \"${requested}\", which requires ${needs}, but this cluster's capabilities support at most \"${sub.level}\". Kix stopped the build.";
@@ -547,7 +571,7 @@ let
       };
       substrate = sub;
       warnings =
-        lib.optional (overSubstrate && !sub.certain) {
+        lib.optional (overSubstrate && !sub.certain && !zonesMissing) {
           rule = "library.availabilityUnverified";
           message =
             "${requestedFrom} = \"${requested}\" needs ${needs}, which this cluster has not declared. "
