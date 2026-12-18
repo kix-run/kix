@@ -629,18 +629,21 @@ in
 
   # A zone-spread class with more replicas than the cluster has zones is
   # refused, because Mayastor would refuse every volume of it. Lowering
-  # the replicas or turning the spread off builds.
+  # the replicas or turning the spread off builds. The built clusters have
+  # three zones, because the three etcd members need one zone each at
+  # availability `zone`.
   mayastor-zone-spread-too-few-zones =
     let
-      twoZones = {
+      threeZones = {
         cluster.capabilities.multiNode = true;
         cluster.capabilities.availabilityZones = [
           "a"
           "b"
+          "c"
         ];
       };
       withClass = parameters: {
-        extra = twoZones;
+        extra = threeZones;
         config.storageClasses.ms.parameters = parameters;
       };
       zoneConfig = {
@@ -664,17 +667,17 @@ in
       cases = {
         refused = evalFails (
           clusterWith (withClass {
-            repl = "3";
+            repl = "4";
           })
         );
         fewerReplicas = builds (
           clusterWith (withClass {
-            repl = "2";
+            repl = "3";
           })
         );
         spreadOff = builds (
           clusterWith (withClass {
-            repl = "3";
+            repl = "4";
             nodeSpreadTopologyKey = null;
           })
         );

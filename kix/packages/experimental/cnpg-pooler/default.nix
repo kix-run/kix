@@ -45,7 +45,10 @@
 # 128Mi requested per pod.
 #
 # Placement: with more than one instance, the pods spread over nodes and
-# zones as the availability level asks. The operator creates no
+# zones as the availability level asks, and at `node` and `zone` a rollout
+# replaces one pod at a time and starts no surge pod (`extraSpec` can set
+# `deploymentStrategy`, but not one that starts surge pods there,
+# [K1335]). The operator creates no
 # PodDisruptionBudget for a Pooler, and neither does the package.
 #
 # Network policy: with an enforcer, the package opens the pooler pods' DNS
@@ -258,8 +261,14 @@ in
           level = availability;
           selector = poolerSelector;
           topology = clusterConfig.cluster.topology;
+          kind = "Deployment";
         }
       );
+
+      # At `node` and `zone` the hard spread leaves a surge pod no node or
+      # zone to run on, so the rollout replaces one pod at a time, as Kix
+      # does for the Deployments it renders.
+      noSurge = config.instances > 1 && kix.availability.atLeast "node" availability;
 
       baseSpec = {
         cluster.name = cluster.clusterName;
@@ -285,11 +294,35 @@ in
             topologySpreadConstraints = spread;
           };
         };
+      }
+      // lib.optionalAttrs noSurge {
+        deploymentStrategy = {
+          type = "RollingUpdate";
+          rollingUpdate = {
+            maxSurge = 0;
+            maxUnavailable = 1;
+          };
+        };
       };
 
       spec = kix.mergeGuarded {
         inherit scope locked;
       } baseSpec config.extraSpec;
+
+      # The template is locked, but `extraSpec` can replace the rollout:
+      # check it, and the spread, as Kix checks the Deployments it renders.
+      placementProblems = kix.availability.operandProblems {
+        level = availability;
+        what = "The PgBouncer Deployment of Pooler `${name}`";
+        option = "extraSpec";
+        replicas = spec.instances;
+        podSpec = spec.template.spec;
+        podLabels = poolerSelector;
+        namespace = ns;
+        topology = clusterConfig.cluster.topology;
+        zones = clusterConfig.cluster.capabilities.availabilityZones or null;
+        strategy = spec.deploymentStrategy or { };
+      };
 
       # Read only when the scope has an enforcer (kix.operandPolicy).
       netpol = scope.networkPolicyEnforcer.netpol;
@@ -301,9 +334,13 @@ in
       ];
     in
     builtins.seq _sameNamespace {
-      pooler = scope.mkCR operator.crds.Pooler {
-        inherit name spec;
-      };
+      pooler =
+        if placementProblems != [ ] then
+          scope.fail placementProblems
+        else
+          scope.mkCR operator.crds.Pooler {
+            inherit name spec;
+          };
 
       service = scope.mkServiceRef {
         inherit name;

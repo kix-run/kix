@@ -86,6 +86,13 @@
 # collection stay on; process discovery sends the command line of every
 # process on each host to Datadog.
 #
+# The Cluster Agent runs two replicas from availability `node` up. Its
+# override carries the spread for the availability level, the operator's
+# PodDisruptionBudget, and at `node` and `zone` a rollout that starts no
+# surge pod, as Kix derives for the Deployments it renders. An
+# `extraSpec.override.clusterAgent` that lets the replicas share a node or
+# zone, or that starts surge pods there, stops the build.
+#
 # Applications send to `out.dogstatsdHost` and `out.traceUrl`. A package
 # that reads them gets the network policy that lets its pods reach the
 # node agents. DogStatsD over UDP carries no client identity, so a client
@@ -529,6 +536,7 @@ in
       {
         self,
         config,
+        clusterConfig,
         datadogOperator,
         apiKey,
         clusterAgentToken,
@@ -616,6 +624,32 @@ in
           zone = 2;
         };
 
+        # Kix derives spread, a budget, and a rollout strategy only for
+        # workloads it renders, so the Cluster Agent's override carries what
+        # the derivation would give: the spread for the availability level, a
+        # budget of one pod, and at `node` and `zone` a rollout that starts
+        # no surge pod, which the hard spread would leave nowhere to run.
+        clusterAgentPlacement = lib.optionalAttrs (clusterAgentReplicas > 1) (
+          {
+            topologySpreadConstraints = kix.availability.spreadConstraints {
+              level = availability;
+              selector = clusterAgentSelector;
+              topology = clusterConfig.cluster.topology;
+              kind = "Deployment";
+            };
+            createPodDisruptionBudget = true;
+          }
+          // lib.optionalAttrs (kix.availability.atLeast "node" availability) {
+            updateStrategy = {
+              type = "RollingUpdate";
+              rollingUpdate = {
+                maxSurge = 0;
+                maxUnavailable = 1;
+              };
+            };
+          }
+        );
+
         receiverPorts =
           lib.optional config.dogstatsd.enabled {
             port = dogstatsdPort;
@@ -692,13 +726,36 @@ in
               hostNetwork = false;
               replicas = clusterAgentReplicas;
               containers.cluster-agent.resources = config.clusterAgent.resources;
-            };
+            }
+            // clusterAgentPlacement;
           };
         };
 
         spec = kix.mergeGuarded {
           inherit scope locked;
         } baseSpec config.extraSpec;
+
+        # The Cluster Agent's final placement and rollout after extraSpec,
+        # checked as Kix checks the Deployments it renders.
+        clusterAgentOverride = spec.override.clusterAgent or { };
+        placementProblems = kix.availability.operandProblems {
+          level = availability;
+          what = "The Cluster Agent Deployment of DatadogAgent `${name}`";
+          option = "extraSpec.override.clusterAgent";
+          replicas = clusterAgentOverride.replicas or 1;
+          podSpec = lib.filterAttrs (
+            n: _:
+            builtins.elem n [
+              "topologySpreadConstraints"
+              "affinity"
+            ]
+          ) clusterAgentOverride;
+          podLabels = clusterAgentSelector;
+          namespace = ns;
+          topology = clusterConfig.cluster.topology;
+          zones = clusterConfig.cluster.capabilities.availabilityZones or null;
+          strategy = clusterAgentOverride.updateStrategy or { };
+        };
 
         netpol = scope.networkPolicyEnforcer.netpol;
         intentEgress =
@@ -732,9 +789,13 @@ in
       in
       builtins.seq _sameNamespace (
         builtins.seq _extraChecks {
-          agent = scope.mkCR operator.crds.DatadogAgent {
-            inherit name spec;
-          };
+          agent =
+            if placementProblems != [ ] then
+              scope.fail placementProblems
+            else
+              scope.mkCR operator.crds.DatadogAgent {
+                inherit name spec;
+              };
 
           # The operator's local Service for the receivers. Kix derives a
           # caller's egress, and the node agents' ingress, from a reference

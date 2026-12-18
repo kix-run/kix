@@ -40,7 +40,8 @@
 # a Role here for that (`<instance>-envoy-gateway-infra`). Kix renders the
 # EnvoyProxy: the Envoy image the envoy-gateway-controller instance pins,
 # the replica count from the availability level, a topology spread and a
-# PodDisruptionBudget when there is more than one replica, and a NodePort
+# PodDisruptionBudget when there is more than one replica, a rollout that
+# starts no surge pod at `node` and `zone`, and a NodePort
 # Service when `cluster.roles.loadBalancer.binding` is "absent" (the kind
 # flavour sets that). `proxySpec` adds to it. The proxies run as uid 65532
 # with every capability dropped, which the restricted Pod Security level
@@ -238,7 +239,12 @@ in
         replica count from the cluster's availability level
         (`provider.kubernetes.envoyDeployment.replicas`), pod topology spread
         constraints and a `PodDisruptionBudget` when running multiple
-        replicas, and the proxy Service type (`NodePort` when
+        replicas, a `RollingUpdate` strategy with `maxSurge = 0` and
+        `maxUnavailable = 1` when running multiple replicas at availability
+        `"node"` or `"zone"` (unless you set
+        `provider.kubernetes.envoyDeployment.strategy`, which must not allow
+        surge pods; `[K1335]`), and the
+        proxy Service type (`NodePort` when
         `cluster.roles.loadBalancer.binding = "absent"`, or `LoadBalancer`
         otherwise).
 
@@ -248,7 +254,11 @@ in
         `provider.kubernetes.envoyDeployment.container.image` (set
         `operandImages.envoy` on `envoy-gateway-controller` instead),
         `provider.kubernetes.envoyDeployment.pod.topologySpreadConstraints`,
-        and `mergeGateways`.
+        and `mergeGateways`. At `"node"` and `"zone"`,
+        `provider.kubernetes.envoyDeployment.patch` also cannot modify the
+        Deployment's `spec.replicas`, `spec.strategy`, or pod
+        `topologySpreadConstraints`, `affinity`, `nodeName`, or
+        `schedulerName`; configure the typed `envoyDeployment` fields instead.
       '';
     };
 
@@ -660,12 +670,31 @@ in
           "gateway.envoyproxy.io/owning-gateway-namespace" = ns;
         };
 
+        # At `node` and `zone` the hard spread leaves a surge pod no node or
+        # zone to run on, so the rollout replaces one pod at a time, as Kix
+        # does for the Deployments it renders. A strategy the user sets in
+        # proxySpec replaces this one.
+        userStrategy = (proxyMerged.provider.kubernetes.envoyDeployment or { }) ? strategy;
+        noSurge = kix.availability.atLeast "node" availability && !userStrategy;
+
         proxySpread = lib.optionalAttrs (proxyReplicas > 1) {
           provider.kubernetes = {
-            envoyDeployment.pod.topologySpreadConstraints = kix.availability.spreadConstraints {
-              level = availability;
-              selector = proxySelector;
-              topology = clusterConfig.cluster.topology;
+            envoyDeployment = {
+              pod.topologySpreadConstraints = kix.availability.spreadConstraints {
+                level = availability;
+                selector = proxySelector;
+                topology = clusterConfig.cluster.topology;
+                kind = "Deployment";
+              };
+            }
+            // lib.optionalAttrs noSurge {
+              strategy = {
+                type = "RollingUpdate";
+                rollingUpdate = {
+                  maxSurge = 0;
+                  maxUnavailable = 1;
+                };
+              };
             };
           }
           # A PodDisruptionBudget the user sets in proxySpec replaces this one,
@@ -675,6 +704,78 @@ in
           };
         };
         proxySpec = lib.recursiveUpdate proxyMerged proxySpread;
+
+        # At `node` and `zone`, a patch on the proxy Deployment reaches past
+        # the typed fields the spread, the budget, and the placement check
+        # read. A path counts as touched when the patch sets it, replaces or
+        # deletes an object on the way to it, or holds a strategic-merge
+        # directive (`$patch`, `$retainKeys`) on the way to it.
+        deploymentPatch = (proxyMerged.provider.kubernetes.envoyDeployment.patch or { }).value or { };
+        patchTouches =
+          path:
+          let
+            prefixes = map (n: lib.take n path) (lib.range 0 (builtins.length path - 1));
+            atPrefix =
+              prefix: if prefix == [ ] then deploymentPatch else lib.attrByPath prefix null deploymentPatch;
+            blocked =
+              prefix:
+              let
+                v = atPrefix prefix;
+              in
+              (prefix != [ ] && lib.hasAttrByPath prefix deploymentPatch && !builtins.isAttrs v)
+              || (builtins.isAttrs v && builtins.any (lib.hasPrefix "$") (builtins.attrNames v));
+          in
+          lib.hasAttrByPath path deploymentPatch || builtins.any blocked prefixes;
+        # The typed field to use instead of each Deployment path, or null.
+        patchedPaths = {
+          "spec.replicas" = "provider.kubernetes.envoyDeployment.replicas";
+          "spec.strategy" = "provider.kubernetes.envoyDeployment.strategy";
+          "spec.template.spec.topologySpreadConstraints" = null;
+          "spec.template.spec.affinity" = "provider.kubernetes.envoyDeployment.pod.affinity";
+          "spec.template.spec.nodeName" = null;
+          "spec.template.spec.schedulerName" = null;
+        };
+        patchedProblems = builtins.filter (p: patchTouches (lib.splitString "." p)) (
+          builtins.attrNames patchedPaths
+        );
+        patchProblem =
+          lib.optional (kix.availability.atLeast "node" availability && patchedProblems != [ ])
+            {
+              option = "proxySpec.provider.kubernetes.envoyDeployment.patch";
+              message =
+                "proxySpec.provider.kubernetes.envoyDeployment.patch modifies ${
+                  lib.concatMapStringsSep ", " (p: "`${p}`") patchedProblems
+                } on the Envoy proxy Deployment for Gateway `${name}`. "
+                + "At availability \"${availability}\", patching replica count, rollout strategy, or pod placement bypasses Kix's derived spread constraints, PodDisruptionBudget, and replica-separation checks. Kix stopped evaluation.";
+              fix =
+                "Remove those paths from `proxySpec.provider.kubernetes.envoyDeployment.patch`."
+                + lib.optionalString (lib.any (p: patchedPaths.${p} != null) patchedProblems) (
+                  " "
+                  + lib.concatStringsSep " " (
+                    lib.mapAttrsToList (p: use: "Set `proxySpec.${use}` instead of `${p}`.") (
+                      lib.filterAttrs (p: use: use != null && builtins.elem p patchedProblems) patchedPaths
+                    )
+                  )
+                );
+            };
+
+        # The proxies' final placement and rollout, checked as Kix checks
+        # the Deployments it renders.
+        proxyDeployment = proxySpec.provider.kubernetes.envoyDeployment or { };
+        placementProblems =
+          patchProblem
+          ++ kix.availability.operandProblems {
+            level = availability;
+            what = "The Envoy proxy Deployment of Gateway `${name}`";
+            option = "proxySpec";
+            replicas = proxyReplicas;
+            podSpec = proxyDeployment.pod or { };
+            podLabels = proxySelector;
+            namespace = ns;
+            topology = clusterConfig.cluster.topology;
+            zones = clusterConfig.cluster.capabilities.availabilityZones or null;
+            strategy = proxyDeployment.strategy or { };
+          };
 
         gatewayCrds = kix.contracts.experimental.gatewayApi.helpers.crdsFor {
           inherit scope;
@@ -849,7 +950,7 @@ in
           scope.mkCR controller.crds.EnvoyProxy {
             inherit name;
             labels = scope.selectorLabels;
-            spec = proxySpec;
+            spec = if placementProblems != [ ] then scope.fail placementProblems else proxySpec;
           }
           // {
             _warnings = lib.optional (loadBalancerBinding == null && proxyServiceType == "LoadBalancer") {

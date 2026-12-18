@@ -376,7 +376,79 @@ Kix models cluster availability across four ordered levels: `"none"` < `"pod"` <
 | `kix.availability.rank` | `level -> int` | Maps `"none" -> 0`, `"pod" -> 1`, `"node" -> 2`, `"zone" -> 3`. |
 | `kix.availability.pick` | `level -> { none, pod, node, zone } -> value` | Selects `table.${level}`. All four keys (`none`, `pod`, `node`, and `zone`) are required; omitting any key throws an evaluation error. |
 | `kix.availability.atLeast` | `min -> level -> bool` | Returns `true` when `rank level >= rank min` (for example, `kix.availability.atLeast "node" availability`). Throws an evaluation error inside a package if `min` exceeds the package's `meta.availability.max`. |
-| `kix.availability.spreadConstraints` | `{ level, selector, topology } -> list` | Synthesizes `topologySpreadConstraints` for operator custom resources (such as CloudNativePG `Cluster` or Valkey) from `topology` (`clusterConfig.cluster.topology`, which is required). Emits one constraint per key in `topology.failureDomainKeys`, setting `whenUnsatisfiable = "DoNotSchedule"` on `topology.zoneKey` when `level == "zone"` and on `topology.hostKey` when `level == "node"`, and `"ScheduleAnyway"` otherwise. |
+| `kix.availability.spreadConstraints` | `{ level, selector, topology, kind ? null, replicasPerDomain ? null, surge ? null } -> list` | Builds `topologySpreadConstraints` for operator-managed pods (such as a CloudNativePG `Cluster` or a VictoriaMetrics operand), matching the constraints Kix derives for built-in workloads. `topology` (`clusterConfig.cluster.topology`) is required. Returns one constraint per key in `topology.failureDomainKeys`, or `[ ]` on a single-node cluster. See [spreadConstraints](#spreadconstraints) for the constraints at each level. |
+| `kix.availability.operandProblems` | `{ level, what, option, replicas, podSpec, podLabels, namespace, topology, zones, strategy ? null, replicasPerDomain ? null } -> list` | Validates pod placement and rollout settings in an operator custom resource (after user overrides) against the same availability rules Kix applies to built-in workloads. Returns error records for `scope.fail` (`[K0523]`, `[K3077]`, `[K1335]`, and `[K1040]`). See [operandProblems](#operandproblems). |
+
+### spreadConstraints
+
+`selector` sets `labelSelector.matchLabels` to the operand pods' labels. At `"node"` and `"zone"`, the topology keys in the table below receive a hard per-domain limit, and any remaining key uses best-effort spread:
+
+| `level` | Hard limit | Best effort |
+| --- | --- | --- |
+| `"none"`, `"pod"` | None | Every key: `maxSkew = 1`, `whenUnsatisfiable = "ScheduleAnyway"` |
+| `"node"` | `topology.hostKey`: `maxSkew = 1` (or `replicasPerDomain.count`) | `topology.zoneKey`, on a cluster with two or more zones: `maxSkew = 1`, `whenUnsatisfiable = "ScheduleAnyway"` |
+| `"zone"` | `topology.zoneKey`: `maxSkew = 1` (or `replicasPerDomain.count`); `topology.hostKey`: `maxSkew = 1` | None |
+
+Every hard limit sets `whenUnsatisfiable = "DoNotSchedule"`, `minDomains = 2147483647`, `nodeTaintsPolicy = "Ignore"`, and `nodeAffinityPolicy = "Ignore"`. Every best-effort constraint sets `nodeTaintsPolicy = "Honor"`, so it does not pull pods toward nodes they cannot use. On a cluster whose `failureDomainKeys` lacks the zone key, `"zone"` limits `topology.hostKey` to one replica per node.
+
+`2147483647` is the largest `minDomains` value Kubernetes accepts and exceeds any real node or zone count. Because the cluster always has fewer domains than `minDomains`, the Kubernetes scheduler treats the minimum pod count across domains as `0`, turning `maxSkew` into a hard cap on how many matching pods a single node or zone can run. With both node inclusion policies at `Ignore`, the scheduler counts the matching pods on every node, including cordoned and tainted nodes and nodes the pod's node selector leaves out. The cap therefore holds regardless of node count, cordons, taints, node selectors, or replica count; any replica without a node or zone below the cap stays `Pending`. The scheduler does not count pods that are shutting down, so during a pod's grace period its replacement can start beside it. Kix requires Kubernetes 1.30 or newer, where `minDomains` and both node inclusion policies are on by default.
+
+| Argument | Default | Effect |
+| --- | --- | --- |
+| `kind` | `null` | Pass `"Deployment"` when the operator manages the pods through a Deployment; leave `null` for StatefulSets or standalone Pods. At `"none"` and `"pod"`, or when `surge` is set, `"Deployment"` adds `matchLabelKeys = [ "pod-template-hash" ]` to every constraint so rollouts count each ReplicaSet revision separately. At `"node"` and `"zone"` without `surge`, Kix omits `matchLabelKeys` so new pods count running old-revision pods and wait for an old pod to stop before taking its node or zone; pair this with a rollout strategy that sets `maxSurge = 0`. |
+| `surge` | `null` | `{ reason; }` for a Deployment whose rollout starts new pods before it stops old ones. Adds `matchLabelKeys` (see `kind`). |
+| `replicasPerDomain` | `null` | `{ count; reason; }`, where `count` is an integer `>= 2` and `reason` is a non-empty string. Sets `maxSkew` to `count` on `topology.hostKey` at `"node"` and on `topology.zoneKey` at `"zone"`, where each node still holds 1 replica (ignored at `"none"` and `"pod"`). Fails evaluation on malformed values (`[K5726]`) or a missing, empty, or non-string `reason` (`[K4173]`). At `"node"`, when the operator also manages a `PodDisruptionBudget`, set its `maxUnavailable` to `count` so a node drain can evict all replicas on one node. |
+
+For example:
+
+```nix
+envoyDeployment.pod.topologySpreadConstraints = kix.availability.spreadConstraints {
+  level = availability;
+  kind = "Deployment";
+  selector = proxyLabels;
+  topology = clusterConfig.cluster.topology;
+};
+```
+
+### operandProblems
+
+Because operators create operand pods at runtime, Kix's built-in manifest checks cannot inspect those pods directly. Operator packages call `kix.availability.operandProblems` on the custom resource's final values (after user overrides) and pass any returned error records to `scope.fail`:
+
+| Argument | Meaning |
+| --- | --- |
+| `level` | Effective `availability` level for the instance. |
+| `what` | Human-readable workload label used in error messages, such as `"The vminsert Deployment"`. |
+| `option` | Package option path reported on returned error records, such as `"extraSpec"`. |
+| `replicas` | Target replica count, or `null` when managed by an autoscaler. |
+| `podSpec` | Pod placement fields: `topologySpreadConstraints`, `affinity`, `nodeName`, and `schedulerName`. |
+| `podLabels`, `namespace` | Labels guaranteed on every operand pod (typically the operator's pod selector) and the operand's namespace. Any spread constraint or anti-affinity selector must match every pod carrying `podLabels`. |
+| `topology`, `zones` | `clusterConfig.cluster.topology` and `clusterConfig.cluster.capabilities.availabilityZones`. |
+| `strategy` | Deployment rollout strategy shaped like `spec.strategy`, or `null` for StatefulSets and non-Deployment operands. |
+| `replicasPerDomain` | Optional `{ count; reason; }` passed to `spreadConstraints`, or `null`. |
+
+Returns `[K0523]` if `replicas` is non-null and not an integer. At `"node"` and `"zone"` (when `replicas > 1` or `replicas == null`), returns `[K3077]` if placement allows replicas to share a node or zone, `[K1335]` if `strategy` allows surge pods, and (at `"zone"`) `[K1040]` if `replicas` exceeds declared zone capacity. At `"none"` and `"pod"`, returns `[ ]` once `replicas` passes `[K0523]`. For example:
+
+```nix
+vminsert =
+  let
+    problems = kix.availability.operandProblems {
+      level = availability;
+      what = "The vminsert Deployment";
+      option = "extraSpec";
+      replicas = spec.vminsert.replicaCount;
+      podSpec = spec.vminsert;
+      podLabels = vminsertLabels;
+      namespace = scope.namespaceName;
+      topology = clusterConfig.cluster.topology;
+      zones = clusterConfig.cluster.capabilities.availabilityZones;
+      strategy = {
+        type = "RollingUpdate";
+        rollingUpdate = spec.vminsert.rollingUpdate or { };
+      };
+    };
+  in
+  if problems != [ ] then scope.fail problems else spec.vminsert;
+```
 
 ---
 

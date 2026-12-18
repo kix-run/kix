@@ -8,15 +8,16 @@
 # `mkCronJob`) first shape the pod template in `shapeWorkload`.
 # `mkHelmWorkload` enters with the object a chart rendered. `sealWorkload` is
 # the only place that adds dependencies to a workload before its seal: edge
-# analysis, the DNS dependency, the workload interceptors, their `podSpec`
-# fields, and the `requires` splice, in that order.
+# analysis, the DNS dependency, the workload interceptors, their `spec` and
+# `podSpec` fields, and the `requires` splice, in that order.
 #
 # Each sealed resource keeps what the build needs outside its manifest under
 # `_build`. This file adds `builtBy`, `needs`, `accept`, and `cloudIdentity`
-# in `sealWith`, and `injectedResources`, `hookMarks`, and `availability` in
-# `sealWorkload`. Add a field with `_build // { ... }`, never by replacing the
-# record. `emitFor` gives a hook its `ctx.emit`, which writes
-# `kix.run/derived-by`, and the package builders refuse that annotation.
+# in `sealWith`, and `injectedResources`, `hookMarks`, `availability`,
+# `replicasPerDomain`, and `surge` in `sealWorkload`. Add a field with
+# `_build // { ... }`, never by replacing the record. `emitFor` gives a hook
+# its `ctx.emit`, which writes `kix.run/derived-by`, and the package
+# builders refuse that annotation.
 
 { lib, k8s }:
 
@@ -660,6 +661,9 @@ in
           workloadCeiling,
           # Why the workload cannot run above `workloadCeiling`, or null.
           workloadCeilingReason,
+          # The builder call's checked `replicasPerDomain` and `surge`
+          # arguments (`placementArgsOf`), each null when unset.
+          placementArgs,
           # Credential egress of the pod's cloud identity
           # (`cloudIdentityLib.forPod`).
           cloudIdentityEgress,
@@ -729,6 +733,16 @@ in
             kind = workloadKind;
             name = builtins.unsafeDiscardStringContext (workloadInput.name or "?");
           };
+          # The workload's `replicasPerDomain` and `surge`: the instance's
+          # entry for the object, or else the builder call's argument.
+          placement = availabilityLib.placementOf (
+            placementArgs
+            // {
+              inherit availability;
+              kind = workloadKind;
+              name = workloadInput.name or workloadInput.metadata.name or "?";
+            }
+          );
           ceilingWarnings = lib.optional capped {
             rule = "library.availabilityCapped";
             object = workloadObject;
@@ -770,6 +784,7 @@ in
               packageMeta = peekedPackageMeta;
               cluster = clusterCtx;
               availability = workloadAvailability;
+              inherit (placement) replicasPerDomain surge;
             }
           ) workloadInterceptors;
           interceptorRequires = builtins.concatMap (r: r.requires or [ ]) interceptorResults;
@@ -782,12 +797,28 @@ in
           # interceptor fields; an earlier interceptor wins conflicts between
           # interceptors.
           interceptorPodSpec = builtins.foldl' (acc: r: (r.podSpec or { }) // acc) { } interceptorResults;
+          # Workload spec fields from the interceptors, such as a Deployment's
+          # `strategy`, merged the same way below `spec`.
+          interceptorSpec = builtins.foldl' (acc: r: (r.spec or { }) // acc) { } interceptorResults;
+          # An author value that only restates the Kubernetes default (null,
+          # `{ }`, or a `RollingUpdate` strategy with no `rollingUpdate`)
+          # leaves a field an interceptor sets to the interceptor.
+          restatesDefault =
+            name: value:
+            value == null || value == { } || (name == "strategy" && value == { type = "RollingUpdate"; });
+          overInterceptor =
+            fromInterceptors: author:
+            fromInterceptors
+            // lib.filterAttrs (
+              name: value: !(fromInterceptors ? ${name} && restatesDefault name value)
+            ) author;
+          specWithInterceptors = overInterceptor interceptorSpec workloadInput.spec;
           # The path below `spec` to the pod spec.
           podSpecPath = builtins.tail (workloadKinds.templatePathOf workloadKind) ++ [ "spec" ];
           mergeAt =
             path: obj:
             if path == [ ] then
-              interceptorPodSpec // obj
+              overInterceptor interceptorPodSpec obj
             else
               obj
               // {
@@ -798,7 +829,10 @@ in
           # read, which can recurse through ConfigMap and Service references.
           patchedInput = workloadInput // {
             spec =
-              if interceptorPodSpec == { } then workloadInput.spec else mergeAt podSpecPath workloadInput.spec;
+              if interceptorPodSpec == { } then
+                specWithInterceptors
+              else
+                mergeAt podSpecPath specWithInterceptors;
           };
           # Preserve dependency order: author requirements, interceptor
           # requirements, then DNS. kix.run/depends-on retains list order, so
@@ -837,6 +871,7 @@ in
             # The resolved level and ceiling the core availability checks
             # read after sealing.
             availability = workloadAvailability;
+            inherit (placement) replicasPerDomain surge;
           };
         };
 
@@ -873,9 +908,13 @@ in
           }
         else if (a.max or null) == null then
           null
-        else if !builtins.isString (a.reason or "") then
+        else if a ? reason && !availabilityLib.isReason a.reason then
           fail {
-            message = "${subject} availability.reason must be a string, got ${builtins.typeOf a.reason}.";
+            message =
+              if builtins.isString a.reason then
+                "${subject} availability.reason cannot be empty or whitespace."
+              else
+                "${subject} availability.reason must be a string, got ${builtins.typeOf a.reason}.";
             fix = "Set availability.reason to a sentence explaining why this workload cannot run at a higher level, for example `availability.reason = \"Only one pod can write to the SQLite database at a time.\";`.";
           }
         else
@@ -884,6 +923,58 @@ in
             inherit fail;
             what = "${subject} availability.max";
           };
+
+      # Validate the `replicasPerDomain` and `surge` arguments of a call to
+      # `builder` for a workload of `kind`, and return them, each null when
+      # unset. Only a Deployment or a StatefulSet takes `replicasPerDomain`,
+      # and only a Deployment takes `surge`, because a StatefulSet stops a
+      # pod before it starts its replacement.
+      placementArgsOf =
+        builder: kind: attrs:
+        let
+          subject = "${kind} '${attrs.name or attrs.metadata.name or "?"}'";
+          workloadObject = {
+            inherit kind;
+            name = builtins.unsafeDiscardStringContext (attrs.name or attrs.metadata.name or "?");
+          };
+          takenBy = {
+            replicasPerDomain = [
+              "Deployment"
+              "StatefulSet"
+            ];
+            surge = [ "Deployment" ];
+          };
+          argument =
+            name: check:
+            if !(attrs ? ${name}) then
+              null
+            else if !(builtins.elem kind takenBy.${name}) then
+              fail {
+                object = workloadObject;
+                message = "${builder} for ${subject} sets `${name}`, which is supported only on ${
+                  lib.concatStringsSep " and " takenBy.${name}
+                } workloads. Kix stopped evaluation.";
+                fix = "Remove `${name}` from the ${builder} call for ${subject}.";
+              }
+            else
+              check {
+                value = attrs.${name};
+                what = "the `${name}` argument of ${builder} for ${subject}";
+                object = workloadObject;
+                inherit fail;
+              };
+        in
+        {
+          replicasPerDomain = argument "replicasPerDomain" availabilityLib.checkReplicasPerDomain;
+          surge = argument "surge" availabilityLib.checkSurge;
+        };
+
+      # The builder arguments that `placementArgsOf` reads, which never reach
+      # the manifest.
+      placementArgNames = [
+        "replicasPerDomain"
+        "surge"
+      ];
 
       # Force pod validation through outPath so rawSelector remains available
       # without sealing the workload. Validation can traverse ConfigMap and
@@ -929,6 +1020,7 @@ in
           namedPortsId,
           workloadCeiling,
           workloadCeilingReason,
+          placementArgs,
           cloudIdentityEgress,
           fromChart,
           networkDeps,
@@ -943,6 +1035,7 @@ in
           (
             checks
             ++ [
+              (builtins.deepSeq placementArgs null)
               (validators.checkDaemonSet kind)
               (validators.checkSpreadFeasible {
                 inherit kind name templateSpec;
@@ -965,6 +1058,7 @@ in
               selector
               workloadCeiling
               workloadCeilingReason
+              placementArgs
               cloudIdentityEgress
               builder
               fromChart
@@ -1092,6 +1186,7 @@ in
           };
 
           workloadCeiling = workloadCeilingOf kind attrs;
+          placementArgs = placementArgsOf builder kind attrs;
         in
         checkAndSealWorkload {
           inherit
@@ -1099,12 +1194,16 @@ in
             builder
             selector
             workloadCeiling
+            placementArgs
             ;
           workload =
-            removeAttrs attrs [
-              "spec"
-              "availability"
-            ]
+            removeAttrs attrs (
+              [
+                "spec"
+                "availability"
+              ]
+              ++ placementArgNames
+            )
             // {
               inherit apiVersion kind;
               spec = shapedSpec;
@@ -1170,7 +1269,7 @@ in
           builder = "scope.mkHelmWorkload";
           # `networkDeps` goes to edge analysis only, so its store context
           # does not enter the manifest.
-          workload = removeAttrs attrs [ "networkDeps" ] // {
+          workload = removeAttrs attrs ([ "networkDeps" ] ++ placementArgNames) // {
             inherit kind;
             apiVersion = attrs.apiVersion or "apps/v1";
           };
@@ -1192,6 +1291,7 @@ in
           namedPortsId = { };
           workloadCeiling = null;
           workloadCeilingReason = null;
+          placementArgs = placementArgsOf "scope.mkHelmWorkload" kind attrs;
           cloudIdentityEgress = [ ];
           fromChart = true;
           networkDeps = attrs.networkDeps or [ ];

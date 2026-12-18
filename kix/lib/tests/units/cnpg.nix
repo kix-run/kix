@@ -538,6 +538,74 @@ in
     )
     || throw "Cluster spec: ${builtins.toJSON { inherit one two; }}";
 
+  # The instances' placement after extraSpec is checked as Kix checks the
+  # StatefulSets it renders: at `zone` an extraSpec that empties the spread
+  # is refused ([K3077]), and three instances on two zones too ([K1040]).
+  # At `node` the required anti-affinity still keeps them apart.
+  cnpg-cluster-placement-checked =
+    let
+      zones = names: {
+        cluster.capabilities.multiNode = true;
+        cluster.capabilities.availabilityZones = names;
+      };
+      three = zones [
+        "a"
+        "b"
+        "c"
+      ];
+      two = zones [
+        "a"
+        "b"
+      ];
+      with' =
+        extra: clusterConfig:
+        cnpg {
+          database = null;
+          inherit extra clusterConfig;
+        };
+      emptied = {
+        instances = 3;
+        extraSpec.topologySpreadConstraints = [ ];
+      };
+    in
+    (
+      !evalFails (with' three { instances = 3; })
+      && evalFails (with' three emptied)
+      && evalFails (with' two { instances = 3; })
+      && !evalFails (with' (two // { cluster.availability.default = "node"; }) emptied)
+    )
+    || throw "cnpg-cluster placement: a loosened spread or an over-full zone built";
+
+  # Another scheduler may not apply the spread, so at `node` three
+  # instances may not name one in extraSpec.
+  cnpg-cluster-scheduler-checked =
+    let
+      atNode =
+        clusterConfig:
+        cnpg {
+          database = null;
+          extra = {
+            cluster.capabilities.multiNode = true;
+            cluster.availability.default = "node";
+          };
+          inherit clusterConfig;
+        };
+    in
+    (
+      evalFails (atNode {
+        instances = 3;
+        extraSpec.schedulerName = "other";
+      })
+      && !evalFails (atNode {
+        instances = 3;
+      })
+      && !evalFails (atNode {
+        instances = 1;
+        extraSpec.schedulerName = "other";
+      })
+    )
+    || throw "cnpg-cluster with another scheduler built at node";
+
   # The operator requests 100m CPU and may burst to one core.
   cnpg-operator-cpu-bursts =
     let
@@ -568,6 +636,7 @@ in
             cluster.capabilities.availabilityZones = [
               "a"
               "b"
+              "c"
             ];
             instances.data.postgres.availability = level;
           };
@@ -2116,6 +2185,46 @@ in
         policies = map (p: p.metadata.name) policies;
       }
     }";
+
+  # At `node` two pooler pods spread hard over nodes and roll out without a
+  # surge pod, so a new pod counts the old revision's pods. One pod gets
+  # neither.
+  cnpg-pooler-placement =
+    let
+      poolerOf = cluster: (byName "pooler" (ofKind "Pooler" (ms cluster))).spec;
+      two = poolerOf (pooled { });
+      one = poolerOf (pooled {
+        poolerConfig.instances = 1;
+      });
+      spread = two.template.spec.topologySpreadConstraints;
+    in
+    (
+      two.instances == 2
+      && builtins.any (
+        c: c.topologyKey == "kubernetes.io/hostname" && c.whenUnsatisfiable == "DoNotSchedule"
+      ) spread
+      && builtins.all (c: !(c ? matchLabelKeys)) spread
+      &&
+        two.deploymentStrategy.rollingUpdate == {
+          maxSurge = 0;
+          maxUnavailable = 1;
+        }
+      && !(one ? deploymentStrategy)
+      && !(one.template.spec ? topologySpreadConstraints)
+      # A rollout in extraSpec that starts surge pods is refused at `node`
+      # ([K1335]); one that does not is kept.
+      && evalFails (pooled {
+        poolerConfig.extraSpec.deploymentStrategy = {
+          type = "RollingUpdate";
+          rollingUpdate.maxSurge = 1;
+        };
+      })
+      &&
+        (poolerOf (pooled {
+          poolerConfig.extraSpec.deploymentStrategy.type = "Recreate";
+        })).deploymentStrategy.type == "Recreate"
+    )
+    || throw "pooler placement: ${builtins.toJSON { inherit one two; }}";
 
   # The pooler's refusals: an instance name that is not a DNS-1035 label,
   # monitoring.enablePodMonitor, a locked extraSpec path, a pooler in

@@ -288,6 +288,74 @@ in
     )
     || throw "prometheus extraSpec: ${show spec}";
 
+  # Another scheduler may not apply the spread, so at `node` a Prometheus
+  # or Alertmanager with several replicas may not name one in extraSpec.
+  monitoring-stack-operand-scheduler-checked =
+    let
+      atNode = instances: {
+        inherit instances;
+        extra = {
+          cluster.capabilities.multiNode = true;
+          cluster.availability.default = "node";
+        };
+      };
+      other.extraSpec.schedulerName = "other";
+    in
+    (
+      evalFails (clusterWith (atNode (server other)))
+      && evalFails (clusterWith (atNode (server { } // one "alertmanager" other)))
+      && !evalFails (clusterWith (atNode (server { } // one "alertmanager" { })))
+      && !evalFails (
+        clusterWith (
+          atNode (server {
+            extraSpec.schedulerName = "default-scheduler";
+          })
+        )
+      )
+    )
+    || throw "prometheus or alertmanager with another scheduler built at node";
+
+  # With shards, each shard's replicas stay apart: the spread asks the
+  # operator to add the shard label to its selector. The two replicas fit
+  # two zones at `zone`.
+  monitoring-stack-prometheus-shards =
+    let
+      zoned = {
+        cluster.capabilities.multiNode = true;
+        cluster.capabilities.availabilityZones = [
+          "a"
+          "b"
+          "c"
+        ];
+      };
+      specOf =
+        config:
+        (prometheusCr (clusterWith {
+          instances = server config;
+          extra = zoned;
+        })).spec;
+      sharded = specOf { extraSpec.shards = 2; };
+      plain = specOf { };
+      oneZone = {
+        cluster.capabilities.multiNode = true;
+        cluster.capabilities.availabilityZones = [
+          "a"
+          "b"
+        ];
+        cluster.availability.default = "zone";
+      };
+    in
+    (
+      builtins.all (c: c.additionalLabelSelectors == "OnShard") sharded.topologySpreadConstraints
+      && builtins.all (c: !(c ? additionalLabelSelectors)) plain.topologySpreadConstraints
+      && sharded.shards == 2
+      && !evalFails (clusterWith {
+        instances = server { };
+        extra = oneZone;
+      })
+    )
+    || throw "prometheus shards: ${show sharded.topologySpreadConstraints}";
+
   # storage.size gives a claim template, in the storageClasses
   # dependency's class when there is one.
   monitoring-stack-prometheus-storage =

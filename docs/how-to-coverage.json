@@ -876,7 +876,7 @@
       "page": "platform-capabilities/set-the-cluster-availability-level",
       "scenario": "platform",
       "status": "implemented",
-      "unverifiedNixBlocks": 4
+      "unverifiedNixBlocks": 6
     },
     {
       "page": "platform-capabilities/use-externally-managed-secrets",

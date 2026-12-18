@@ -5,19 +5,19 @@
 # and c, deploys clusters/test-spread.nix, and checks that:
 #   - the "zoned" pods (three, from the derived "zone" level) land one per
 #     zone and get a PDB
-#   - the "pinned" pods land one per node (hard on every key)
+#   - the "pinned" pods land one per node (hard on the host key)
 #   - the "unspread" instance (availability = "none") runs one pod with no
 #     constraints and no PDB
-# Then scales "pinned" to four: with maxSkew = 1 a DoNotSchedule constraint
-# is even distribution, so the fourth pod lands (2/1/1), nothing pends.
+# Then scales "pinned" to four: each node holds at most one replica, so the
+# fourth pod waits Pending.
 #
-# Then the descheduler (two leader-elected replicas, 30s interval):
-#   - cordoning zone c's node evicts nothing (the default profile ignores
-#     the cordon taint)
-#   - pods pushed out of zone c while it was cordoned come back after the
-#     uncordon for "movable" (no volumes), through an eviction with a
-#     Descheduled event, and stay put for the echo-server instances, whose
-#     emptyDir protects them
+# Then the descheduler (two leader-elected replicas, 30s interval) and a
+# cordon of zone c's node:
+#   - the cordon evicts nothing (the default profile ignores the cordon
+#     taint), not even "movable", which has no volumes
+#   - a "movable" and a "zoned" pod deleted from zone c while it is cordoned
+#     wait Pending instead of joining a pod in zone a or b, and land in
+#     zone c once it is uncordoned
 #
 # On a NixOS host with networking.firewall.checkReversePath on, pods on
 # different kind nodes cannot reach each other (the host drops bridged
@@ -41,9 +41,8 @@ if ! kind get clusters 2>/dev/null | grep -qx "$NAME"; then
 fi
 kubectl --context "$CTX" get nodes -L topology.kubernetes.io/zone
 
-# Derived constraints honour taints, so a worker still carrying its
-# bring-up not-ready taint is not a domain: apply only once every node is
-# Ready, as a real deploy would.
+# A worker still carrying its bring-up not-ready taint takes no pods, so
+# apply only once every node is Ready, as a real deploy would.
 kubectl --context "$CTX" wait --for=condition=Ready nodes --all --timeout=180s
 nix build .#cluster-spread --extra-experimental-features pipe-operators -o result-spread
 # CRDs first (the PackageInstance kind), then everything.
@@ -76,20 +75,24 @@ check "movable has a PDB" kubectl --context "$CTX" -n echo get pdb movable -o na
 check "unspread has no PDB" test -z "$(kubectl --context "$CTX" -n echo get pdb unspread -o name --ignore-not-found)"
 check "unspread: no constraints" test -z "$(kubectl --context "$CTX" -n echo get deploy unspread -o jsonpath='{.spec.template.spec.topologySpreadConstraints}')"
 
-# A rolling update keeps the spread (matchLabelKeys on pod-template-hash):
-# after a restart the zoned pods are still one per zone.
+# A rolling update keeps the spread: Kix's default strategy replaces one pod
+# at a time and starts no surge pod, so each new pod takes the zone its old
+# pod freed.
 kubectl --context "$CTX" -n echo rollout restart deploy/zoned
 kubectl --context "$CTX" -n echo rollout status deploy/zoned --timeout=120s
 sleep 10
 zones_after=$(placement zoned | while read -r n; do zone_of "$n"; echo; done | sort -u | wc -l)
 check "zoned after a rolling restart: still 3 distinct zones (got $zones_after)" test "$zones_after" -eq 3
 
-# Even distribution, not one-per-domain: a fourth "pinned" pod lands 2/1/1.
+# One replica per node: a fourth "pinned" pod on three nodes waits Pending.
 kubectl --context "$CTX" -n echo scale deploy/pinned --replicas=4
-kubectl --context "$CTX" -n echo rollout status deploy/pinned --timeout=60s
+sleep 15
 pending=$(kubectl --context "$CTX" -n echo get pods -l app.kubernetes.io/instance=pinned --field-selector=status.phase=Pending -o name | wc -l)
-check "pinned at 4 replicas on 3 nodes: nothing Pending (got $pending)" test "$pending" -eq 0
+check "pinned at 4 replicas on 3 nodes: one Pending (got $pending)" test "$pending" -eq 1
+nodes_pinned=$(placement pinned | sort -u | wc -l)
+check "pinned at 4 replicas: running pods on 3 distinct nodes (got $nodes_pinned)" test "$nodes_pinned" -eq 3
 kubectl --context "$CTX" -n echo scale deploy/pinned --replicas=3
+kubectl --context "$CTX" -n echo rollout status deploy/pinned --timeout=60s
 
 # Descheduler.
 k=(kubectl --context "$CTX")
@@ -115,35 +118,24 @@ check "cordon: movable pod on $node_c still there after two intervals" "${k[@]}"
 runs=$("${k[@]}" -n descheduler logs -l app.kubernetes.io/instance=descheduler --since-time="$cordoned_at" --tail=-1 | grep -c 'Number of evictions' || true)
 check "cordon: the descheduler ran at least twice while cordoned (got $runs)" test "$runs" -ge 2
 
-# Push one movable and one zoned pod out of zone c; the replacements land in
-# a and b, because the cordoned node leaves the zone count (nodeTaintsPolicy
-# Honor).
+# Push one movable and one zoned pod out of zone c. Zones a and b already
+# hold one each, and the cordoned node takes no pods, so the replacements
+# wait Pending.
 "${k[@]}" -n echo delete "$movable_c" "$(pods_on_c zoned | head -1)" --wait=true
+sleep 15
+pending_of() { "${k[@]}" -n echo get pods -l app.kubernetes.io/instance="$1" --field-selector=status.phase=Pending -o name | wc -l; }
+for d in movable zoned; do
+  check "$d while cordoned: one Pending (got $(pending_of $d))" test "$(pending_of $d)" -eq 1
+  check "$d while cordoned: running pods in 2 zones" test "$(zones_of $d)" -eq 2
+done
+"${k[@]}" uncordon "$node_c"
 for d in movable zoned; do
   "${k[@]}" -n echo rollout status deploy/$d --timeout=120s
+  check "$d after the uncordon: 3 zones" test "$(zones_of $d)" -eq 3
 done
-check "movable while cordoned: 2 zones" test "$(zones_of movable)" -eq 2
-check "zoned while cordoned: 2 zones" test "$(zones_of zoned)" -eq 2
-"${k[@]}" uncordon "$node_c"
-
-# Up to 180s: the next run (30s interval), the eviction, and the
-# replacement pod's scheduling and readiness, with margin for slow kind
-# nodes.
-restored=0
-for _ in $(seq 1 36); do
-  if [ "$(zones_of movable)" -eq 3 ]; then restored=1; break; fi
-  sleep 5
-done
-check "descheduler: movable back in 3 zones" test "$restored" -eq 1
-descheduled() {
-  "${k[@]}" -n echo get events.events.k8s.io -o jsonpath='{range .items[?(@.action=="Descheduled")]}{.type} {.regarding.name}{"\n"}{end}'
-}
-check "descheduler: a Descheduled event on a movable pod" grep -q '^Normal movable-' <<<"$(descheduled)"
-check "zoned: still 2 zones (emptyDir protects it)" test "$(zones_of zoned)" -eq 2
-check "no Descheduled event on an echo-server pod" test -z "$(descheduled | grep -E ' (zoned|pinned|unspread)-')"
 desch_logs=$("${k[@]}" -n descheduler logs -l app.kubernetes.io/instance=descheduler --prefix --tail=-1)
 check "descheduler: no forbidden in the logs" test -z "$(grep -i forbidden <<<"$desch_logs")"
-if [ "$restored" -ne 1 ]; then
+if [ "$fail" -ne 0 ]; then
   echo "lease holder now: $(holder)"
   echo "$desch_logs" | tail -50
 fi

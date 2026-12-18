@@ -420,12 +420,12 @@ in
           }
         );
 
-        # At `node`, no two instances share a node. The spread alone does not
-        # hold that when the cluster has fewer nodes than instances, because
-        # a skew of 1 still lets two instances share a node. Required
-        # anti-affinity on the instance labels leaves the extra instance
-        # Pending instead. Below `node`, instances may share a node. At
-        # `zone`, several may share a zone.
+        # At `node`, no two instances share a node. The spread already holds
+        # that, and leaves an extra instance Pending. The required
+        # anti-affinity on the instance labels says the same thing. It stays
+        # because removing it changes the instances' pod template, and
+        # CloudNativePG then restarts every instance. Below `node`, instances
+        # may share a node.
         separateNodes = config.instances > 1 && availability == "node";
 
         quantity = q: if builtins.isString q then q else toString q;
@@ -836,6 +836,27 @@ in
           )
         );
 
+        # The instances' final placement after extraSpec, checked as Kix
+        # checks the StatefulSets it renders. CloudNativePG adds
+        # `affinity.additionalPodAntiAffinity` to the pods' anti-affinity.
+        placementProblems = kix.availability.operandProblems {
+          level = availability;
+          what = "The CloudNativePG Cluster `${name}`";
+          option = "extraSpec";
+          replicas = spec.instances;
+          podSpec = {
+            topologySpreadConstraints = spec.topologySpreadConstraints or [ ];
+          }
+          // lib.optionalAttrs ((spec.affinity or { }) ? additionalPodAntiAffinity) {
+            affinity.podAntiAffinity = spec.affinity.additionalPodAntiAffinity;
+          }
+          // lib.optionalAttrs (spec ? schedulerName) { inherit (spec) schedulerName; };
+          podLabels = instanceSelector;
+          namespace = scope.namespaceName;
+          topology = clusterConfig.cluster.topology;
+          zones = clusterConfig.cluster.capabilities.availabilityZones or null;
+        };
+
         postgresService = scope.mkServiceRef {
           name = "${name}-rw";
           selector = instanceSelector;
@@ -863,11 +884,15 @@ in
       {
         inherit postgresService;
 
-        cluster = scope.mkCR crds.Cluster {
-          inherit name spec;
-          outputs.port = toString postgresPort;
-          inherit (identityMetadata) requires;
-        };
+        cluster =
+          if placementProblems != [ ] then
+            scope.fail placementProblems
+          else
+            scope.mkCR crds.Cluster {
+              inherit name spec;
+              outputs.port = toString postgresPort;
+              inherit (identityMetadata) requires;
+            };
 
         objectStore =
           if backupOn then

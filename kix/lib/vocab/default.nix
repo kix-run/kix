@@ -146,6 +146,7 @@ let
         atLeast
         rank
         spreadConstraints
+        operandProblems
         ;
     };
     # Return the level at which this cluster reports a finding of a scorecard

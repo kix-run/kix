@@ -566,7 +566,8 @@ in
 
   # Replicas follow the availability level: one proxy and one controller
   # at none, and at zone two of each, the proxies spread by zone with a
-  # PodDisruptionBudget.
+  # PodDisruptionBudget, counting only pods of their own revision, and
+  # rolled out without a surge pod.
   envoy-gateway-availability =
     let
       zoned = msWith {
@@ -590,6 +591,13 @@ in
       &&
         (builtins.head spread).labelSelector.matchLabels."gateway.envoyproxy.io/owning-gateway-name" == "gw"
       && (byName "envoy-gateway" (ofKind "Deployment" zoned)).spec.replicas == 2
+      && builtins.all (c: !(c ? matchLabelKeys)) spread
+      &&
+        proxy.provider.kubernetes.envoyDeployment.strategy.rollingUpdate == {
+          maxSurge = 0;
+          maxUnavailable = 1;
+        }
+      && !(single.provider.kubernetes.envoyDeployment ? strategy)
     )
     || throw "envoy-gateway availability: ${builtins.toJSON proxy}";
 
@@ -784,6 +792,99 @@ in
         })).provider.kubernetes.envoyPDB;
     in
     pdb == { maxUnavailable = 1; } || throw "envoy-gateway PDB: ${builtins.toJSON pdb}";
+
+  # A rollout strategy set in proxySpec replaces the package's. At `node`
+  # and `zone` one that starts surge pods is refused ([K1335]), since the
+  # hard spread leaves a surge pod no node to run on. Below `node` it is
+  # kept.
+  envoy-gateway-proxy-strategy-replaced =
+    let
+      surging = {
+        type = "RollingUpdate";
+        rollingUpdate.maxSurge = 1;
+      };
+      recreate.type = "Recreate";
+      withStrategy =
+        availability: own:
+        clusterWith {
+          inherit availability;
+          extra = multiZone;
+          config.proxySpec.provider.kubernetes.envoyDeployment.strategy = own;
+        };
+      strategyOf =
+        cluster: (envoyProxyOf (manifests cluster)).provider.kubernetes.envoyDeployment.strategy;
+    in
+    (
+      evalFails (withStrategy "node" surging)
+      && strategyOf (withStrategy "node" recreate) == recreate
+      && strategyOf (withStrategy "pod" surging) == surging
+    )
+    || throw "envoy-gateway strategy: a surging strategy built at node, or a replacement was lost";
+
+  # At `node` a patch on the proxy Deployment may not change its replica
+  # count, rollout, or placement, which the typed fields and the spread
+  # own. A patch elsewhere builds, and below `node` the patch is the
+  # user's.
+  envoy-gateway-proxy-patch-checked =
+    let
+      withPatch =
+        availability: patch:
+        clusterWith {
+          inherit availability;
+          extra = multiZone;
+          config.proxySpec.provider.kubernetes.envoyDeployment = {
+            replicas = 1;
+            inherit patch;
+          };
+        };
+      strategic = value: {
+        type = "StrategicMerge";
+        inherit value;
+      };
+    in
+    (
+      evalFails (
+        withPatch "node" (strategic {
+          spec = {
+            replicas = 4;
+            strategy.rollingUpdate.maxSurge = 2;
+          };
+        })
+      )
+      && evalFails (
+        withPatch "node" {
+          type = "JSONMerge";
+          value.spec.template.spec.topologySpreadConstraints = null;
+        }
+      )
+      && evalFails (
+        withPatch "node" {
+          type = "JSONMerge";
+          value.spec.template = null;
+        }
+      )
+      && evalFails (
+        withPatch "node" (strategic {
+          spec.template.spec."$patch" = "replace";
+        })
+      )
+      && evalFails (
+        withPatch "node" (strategic {
+          spec.template.spec.nodeName = "n1";
+        })
+      )
+      && !evalFails (
+        withPatch "node" (strategic {
+          spec.template.metadata.annotations.team = "edge";
+        })
+      )
+      && !evalFails (
+        withPatch "pod" (strategic {
+          spec.replicas = 4;
+        })
+      )
+    )
+    || throw "envoy-gateway patch: a patch that changes replicas, rollout, or placement built at node";
 
   # With cluster issuers wired, every HTTPS listener that names no Secret
   # gets a Certificate from the issuer chosen for it, in the Gateway's

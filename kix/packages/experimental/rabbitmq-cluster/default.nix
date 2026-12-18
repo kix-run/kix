@@ -187,6 +187,17 @@ let
   # RabbitmqCluster spec paths the options own.
   locked = [
     [ "replicas" ]
+    # The operator takes the StatefulSet's replica count from the override
+    # over `replicas`, which the spread and the zone check read.
+    {
+      path = [
+        "override"
+        "statefulSet"
+        "spec"
+        "replicas"
+      ];
+      use = "replicas";
+    }
     [ "image" ]
     [ "resources" ]
     [
@@ -433,7 +444,8 @@ in
         rabbitmq.additionalPlugins = [ "rabbitmq_shovel" ];
       };
       description = ''
-        Merged over the RabbitmqCluster spec. Refused: `replicas`, `image`,
+        Merged over the RabbitmqCluster spec. Refused: `replicas` (and
+        `override.statefulSet.spec.replicas`; use `replicas`), `image`,
         `resources`, `persistence.storage`, `persistence.storageClassName`,
         `rabbitmq.additionalConfig` (use `settings`), `secretBackend`, and
         `tls.disableNonTLSListeners`, the pod template's
@@ -445,8 +457,12 @@ in
         not checked: a listener port it moves leaves network policy on the
         old port.
         `override.statefulSet.spec.template.spec.topologySpreadConstraints`
-        replaces the spread the package derives from the availability
-        level.
+        replaces the spread constraints derived from the availability level;
+        at `"node"` and `"zone"`, custom constraints must still keep replicas
+        on separate nodes or zones (`[K3077]`). At `"node"` and `"zone"`,
+        strategic-merge directives (any key starting with `$`, such as `$patch`)
+        anywhere under `override.statefulSet` also fail the build, because they
+        could remove the spread constraints at runtime.
       '';
     };
   };
@@ -520,6 +536,59 @@ in
           inherit scope locked;
         } baseSpec config.extraSpec;
 
+        # The operator applies `override.statefulSet` as a strategic merge
+        # patch, so a directive such as `$patch: delete` in it can remove
+        # the spread while the values Kix reads still show one. At `node`
+        # and `zone` any `$` key in it is refused. Return the paths of such
+        # keys in `v`, below `path`.
+        directivePaths =
+          path: v:
+          if builtins.isAttrs v then
+            builtins.concatLists (
+              lib.mapAttrsToList (
+                k: x: (lib.optional (lib.hasPrefix "$" k) (path ++ [ k ])) ++ directivePaths (path ++ [ k ]) x
+              ) v
+            )
+          else if builtins.isList v then
+            builtins.concatLists (lib.imap0 (i: directivePaths (path ++ [ "[${toString i}]" ])) v)
+          else
+            [ ];
+        directives = directivePaths [
+          "override"
+          "statefulSet"
+        ] (config.extraSpec.override.statefulSet or { });
+        directiveProblem =
+          lib.optional (kix.availability.atLeast "node" availability && directives != [ ])
+            {
+              option = "extraSpec";
+              message =
+                "extraSpec sets strategic-merge ${
+                  if builtins.length directives == 1 then "directive" else "directives"
+                } ${
+                  lib.concatMapStringsSep ", " (p: "`${lib.concatStringsSep "." p}`") directives
+                } on RabbitMQ StatefulSet `${name}-server`. "
+                + "At availability \"${availability}\", strategic-merge directives can remove or replace the spread constraints that keep replicas on separate nodes or zones, and Kix cannot verify the resulting StatefulSet. Kix stopped evaluation.";
+              fix = "Remove `$` directive keys from `extraSpec.override.statefulSet` and declare the desired fields directly, or lower `availability` on this instance to \"pod\".";
+            };
+
+        # The spread `extraSpec` leaves, checked as Kix checks the
+        # StatefulSets it renders.
+        placementProblems =
+          directiveProblem
+          ++ kix.availability.operandProblems {
+            level = availability;
+            what = "The RabbitMQ StatefulSet `${name}-server`";
+            option = "extraSpec";
+            inherit (spec) replicas;
+            podSpec =
+              lib.optionalAttrs (spec ? affinity) { inherit (spec) affinity; }
+              // (spec.override.statefulSet.spec.template.spec or { });
+            podLabels = operandSelector;
+            namespace = ns;
+            topology = clusterConfig.cluster.topology;
+            zones = clusterConfig.cluster.capabilities.availabilityZones or null;
+          };
+
         # Read only when the scope has an enforcer (kix.operandPolicy).
         netpol = scope.networkPolicyEnforcer.netpol;
         tcp = port: {
@@ -534,10 +603,14 @@ in
         operatorNamespace = (scope.forService rabbitmqOperator).namespaceName;
       in
       {
-        cluster = scope.mkCR operator.crds.RabbitmqCluster {
-          inherit name spec;
-          annotations."rabbitmq.com/disable-default-topology-spread-constraints" = "true";
-        };
+        cluster =
+          if placementProblems != [ ] then
+            scope.fail placementProblems
+          else
+            scope.mkCR operator.crds.RabbitmqCluster {
+              inherit name spec;
+              annotations."rabbitmq.com/disable-default-topology-spread-constraints" = "true";
+            };
 
         client = scope.mkServiceRef {
           inherit name;

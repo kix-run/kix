@@ -289,6 +289,48 @@ in
                   replicas are not about availability.
                 '';
               };
+              replicasPerDomain = lib.mkOption {
+                type = lib.types.attrsOf lib.types.raw;
+                default = { };
+                example = lib.literalExpression ''
+                  { "Deployment/api" = { count = 3; reason = "Twelve replicas carry peak load across four nodes."; }; }
+                '';
+                description = ''
+                  Maximum replicas per node (at availability `"node"`) or per
+                  zone (at `"zone"`) for specific Deployments and StatefulSets
+                  in this instance, keyed by `"<Kind>/<name>"`. Without an
+                  entry, Kix allows at most 1 replica per node or zone.
+
+                  Set each entry to `{ count; reason; }`, where `count` is an
+                  integer of 2 or more and `reason` explains why multiple
+                  replicas can share a node or zone. At `"node"`, Kix also sets
+                  `maxUnavailable = count` on the workload's derived
+                  `PodDisruptionBudget` so a node drain can evict all replicas
+                  on one node. At `"zone"`, `count` applies per zone while each
+                  node still holds at most 1 replica.
+                  Overrides `replicasPerDomain` on the workload builder.
+                  Ignored at `"none"` and `"pod"`.
+                '';
+              };
+              surge = lib.mkOption {
+                type = lib.types.attrsOf lib.types.raw;
+                default = { };
+                example = lib.literalExpression ''
+                  { "Deployment/web" = { reason = "Each pod warms its cache before the old pod stops."; }; }
+                '';
+                description = ''
+                  Allows specific Deployments in this instance, keyed by
+                  `"Deployment/<name>"`, to start surge pods above
+                  `spec.replicas` during a rollout at availability `"node"` or
+                  `"zone"`.
+
+                  Set each entry to `{ reason; }` explaining why new pods must
+                  start before old pods stop. Without an entry, any Deployment
+                  at `"node"` or `"zone"` whose `spec.strategy` allows
+                  `maxSurge > 0` fails the build (`[K1335]`). Overrides `surge`
+                  on the workload builder.
+                '';
+              };
               labelStyle = lib.mkOption {
                 type = lib.types.enum [
                   "kix"
@@ -1401,15 +1443,18 @@ in
           `mkStatefulSet`, `mkDaemonSet`, `mkJob`, `mkCronJob`, and
           `mkHelmWorkload` before Kix seals the workload manifest. Each entry
           is a function
-          `ctx -> { requires ? [ ]; resources ? [ ]; warnings ? [ ]; podSpec ? { }; marks ? { }; }`
+          `ctx -> { requires ? [ ]; resources ? [ ]; warnings ? [ ]; podSpec ? { }; spec ? { }; marks ? { }; }`
           (or `{ priority ? 1000; fn; }`).
 
           `requires` entries are added to the workload's `requires` before
           sealing, so they deploy before the workload. `podSpec` fields are
           merged into the pod spec (`spec.template.spec`, or
-          `spec.jobTemplate.spec.template.spec` on a CronJob); fields already
-          set on the workload
-          take precedence, and earlier interceptors override later ones.
+          `spec.jobTemplate.spec.template.spec` on a CronJob), and `spec`
+          fields are merged into the workload's `spec` (for example, `strategy`
+          on a Deployment). `spec` cannot set `selector`, `template`, or
+          `jobTemplate`. In both `podSpec` and `spec`, fields already set on
+          the workload take precedence, and earlier interceptors override later
+          ones.
           `resources` are attached via `_build.injectedResources` and added to the
           instance's resources without making the workload depend on them.
           `warnings` are reported on the instance as `library.hookWarning`.
@@ -1421,6 +1466,9 @@ in
           An interceptor receives only `ctx` (the unsealed workload input,
           cluster metadata, and instance metadata) and must not evaluate the
           workload under construction, which would cause infinite recursion.
+          `ctx.availability` holds the workload's resolved availability record,
+          `ctx.replicasPerDomain` holds `{ count; reason; }` or `null`, and
+          `ctx.surge` holds `{ reason; }` or `null`.
           Build companion resources with `ctx.emit` (`mkResource`,
           `mkClusterResource`, and `inNamespace`), which sets the derived-by
           annotation (`kixKeys.derivedBy`) to the hook's name.

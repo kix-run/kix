@@ -560,11 +560,20 @@ in
           replicas = 2;
         };
       })
+      # Five servers over three zones need two per zone.
       && !evalFails (natsCluster {
         level = "zone";
         config = clustered // {
           replicas = 5;
         };
+        modules = [
+          {
+            instances.messaging.nats.replicasPerDomain."StatefulSet/nats" = {
+              count = 2;
+              reason = "Five servers keep a quorum of three when one zone is lost.";
+            };
+          }
+        ];
       })
     )
     || throw "nats mode refusals: ${builtins.toJSON { inherit got standaloneFix clusteredFix; }}";

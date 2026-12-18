@@ -241,7 +241,9 @@
       `managedSql.scripts`, `pods.persistentVolume.size`,
       `pods.persistentVolume.storageClass`, `pods.disableConnectionPooling`,
       and `pods.disableEnvoy = false`. `pods.scheduling.topologySpreadConstraints`
-      replaces the spread derived from the availability level. A
+      replaces the spread derived from the availability level, and at
+      `node` and `zone` must still keep the instances on separate nodes or
+      zones (`[K3077]`). A
       non-production `profile` or
       `nonProductionOptions.disableClusterPodAntiAffinity = true` is refused
       at availability `node` or `zone` with more than one instance.

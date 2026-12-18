@@ -6,7 +6,8 @@
 # `kix deploy`, which applies in dependency order and waits for every
 # workload to be ready, then checks what the seal now derives for these
 # packages:
-#   - coredns (three replicas, hard on the zone key) runs one pod per zone
+#   - coredns (three replicas, hard on the zone and host keys) runs one pod
+#     per zone
 #     and answers on its own Service
 #   - every multi-replica Deployment and StatefulSet has its derived PDB
 #   - the operators reach their operands: KubeVirt and CDI report Deployed,
@@ -57,7 +58,7 @@ placement() {
 fail=0
 check() { local desc=$1; shift; if "$@" >/dev/null 2>&1; then echo "ok:   $desc"; else echo "FAIL: $desc"; fail=1; fi; }
 
-# Derived spread: coredns is hard on the zone key at level zone.
+# Derived spread: coredns is hard on the zone and host keys at level zone.
 zones_dns=$(placement dns app.kubernetes.io/instance=coredns | while read -r n; do zone_of "$n"; echo; done | sort -u | wc -l)
 check "coredns: 3 pods in 3 distinct zones (got $zones_dns)" test "$zones_dns" -eq 3
 

@@ -154,6 +154,14 @@ pub fn run(args: &DeployArgs, ctx: &mut CommandContext) -> Result<Exit> {
 
     print_warnings(&ctx.receipts.warnings(&receipt));
 
+    // A build that assumes several nodes leaves most replicas Pending on a
+    // one-node cluster, so stop before anything is applied.
+    if let Some(client) = p.client()
+        && single_node_refused(ctx, client, p.build.graph())
+    {
+        return Ok(Exit::Failure);
+    }
+
     // Check whether cluster nodes carry the labels referenced by topology
     // spread rules when a pre-confirm client is available.
     if let Some(client) = p.client()
@@ -796,13 +804,63 @@ fn say_nothing_to_apply(
     }
 }
 
+/// Return true, after saying why and what to do, when `graph` leaves
+/// `cluster.capabilities.multiNode` unset and the Kubernetes cluster has one
+/// node pods can run on ([`kix::cluster::topology::single_node_refusal`]).
+/// When the account may not list nodes, say so and go on.
+fn single_node_refused(
+    ctx: &CommandContext,
+    client: &kube::Client,
+    graph: &kix::eval::store_graph::StoreGraph,
+) -> bool {
+    use kix::cluster::topology::{NodesOutcome, list_nodes, single_node_refusal};
+
+    if !graph.multi_node_unset {
+        return false;
+    }
+    let Ok(runtime) = ctx.runtime() else {
+        return false;
+    };
+    match runtime.block_on(list_nodes(client)) {
+        Ok(NodesOutcome::Listed(nodes)) => {
+            match single_node_refusal(&graph.cluster_name, true, &nodes) {
+                Some(text) => {
+                    eprintln!();
+                    eprintln!("{}", output::red(&text));
+                    true
+                }
+                None => false,
+            }
+        }
+        Ok(NodesOutcome::Forbidden) => {
+            crate::say!(
+                "{}",
+                output::dim(
+                    "note: node count not checked (cluster.capabilities.multiNode is unset); this account may not list nodes"
+                )
+            );
+            false
+        }
+        Err(e) => {
+            crate::say!(
+                "{} could not list nodes to check node count: {}",
+                output::yellow("warn:"),
+                kix::cluster::errors::describe(&e)
+            );
+            false
+        }
+    }
+}
+
 /// Warn before confirmation when cluster nodes lack the labels required by
-/// `topologySpreadConstraints`, or when a workload has more replicas than its
-/// hard spread lets the nodes hold.
+/// `topologySpreadConstraints`, when a workload has more replicas than its
+/// hard spread lets the nodes hold, or when its running pods already share a
+/// node beyond that spread and keep data there.
 ///
-/// The compiler cannot inspect live cluster nodes. A missing label under
-/// `DoNotSchedule`, or too few nodes for the replicas, leaves pods
-/// unschedulable until readiness times out.
+/// The compiler cannot inspect live cluster nodes or pods. A missing label
+/// under `DoNotSchedule`, or too few nodes for the replicas, leaves pods
+/// unschedulable until readiness times out. A pod held to its node by its
+/// volume, beside a sibling, stays Pending and stops the rollout.
 fn report_topology_labels(ctx: &CommandContext, client: &kube::Client, manifests: &[Value]) {
     use kix::cluster::topology::{NodesOutcome, assess, assess_replica_fit, list_nodes};
 
@@ -827,6 +885,7 @@ fn report_topology_labels(ctx: &CommandContext, client: &kube::Client, manifests
             for overflow in assess_replica_fit(manifests, &nodes) {
                 crate::say!("{} {}", output::yellow("warn:"), overflow.describe());
             }
+            report_shared_domains(runtime, client, manifests, &nodes);
         }
         Ok(NodesOutcome::Forbidden) => {
             crate::say!(
@@ -837,6 +896,58 @@ fn report_topology_labels(ctx: &CommandContext, client: &kube::Client, manifests
         Err(e) => {
             crate::say!(
                 "{} could not list nodes to check topology labels: {}",
+                output::yellow("warn:"),
+                kix::cluster::errors::describe(&e)
+            );
+        }
+    }
+}
+
+/// Warn when the running pods of a workload already share a node or zone
+/// beyond the plan's hard spread and one of them keeps data on its node.
+fn report_shared_domains(
+    runtime: &tokio::runtime::Runtime,
+    client: &kube::Client,
+    manifests: &[Value],
+    nodes: &[kix::cluster::topology::NodeLabels],
+) {
+    use kix::cluster::topology::{
+        PodsOutcome, assess_shared_domains, host_keys, list_live_pods, shared_domain_namespaces,
+    };
+
+    let namespaces = shared_domain_namespaces(manifests);
+    if namespaces.is_empty() {
+        return;
+    }
+    let host_keys = host_keys(nodes);
+    match runtime.block_on(list_live_pods(client, &namespaces, &host_keys)) {
+        Ok(PodsOutcome::Listed {
+            pods,
+            claims_checked,
+        }) => {
+            for shared in assess_shared_domains(manifests, nodes, &pods) {
+                crate::say!("{} {}", output::yellow("warn:"), shared.describe());
+            }
+            if !claims_checked {
+                crate::say!(
+                    "{}",
+                    output::dim(
+                        "note: PersistentVolumeClaims not checked for node-bound storage; this account may not list PersistentVolumeClaims or PersistentVolumes"
+                    )
+                );
+            }
+        }
+        Ok(PodsOutcome::Forbidden) => {
+            crate::say!(
+                "{}",
+                output::dim(
+                    "note: running pods not checked against topology spread; this account may not list pods"
+                )
+            );
+        }
+        Err(e) => {
+            crate::say!(
+                "{} could not list pods to check topology spread: {}",
                 output::yellow("warn:"),
                 kix::cluster::errors::describe(&e)
             );

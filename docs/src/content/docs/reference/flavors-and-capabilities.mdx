@@ -155,6 +155,21 @@ Each flavor configures [`cluster.roles.<role>.binding`](/docs/reference/cluster-
 | `scaleway` | `exclusive` (`cilium`) | `shadowable` | `shadowable` | `shadowable` (`scaleway-lb`) | `null` | `null` | `null` | `null` |
 | `talos` | `exclusive` (`flannel`) | `shadowable` | `absent` | `absent` | `absent` | `null` | `null` | `null` |
 
+## Node upgrades and waiting replicas
+
+Kix generates the same pod placement rules on every flavor. At availability `node`, each node runs at most one replica of a workload; at `zone`, each zone and each node runs at most one, and any replica without a free node or zone stays `Pending` (see [Availability levels](/docs/concepts/availability-levels/#keeping-replicas-apart-through-drains-and-failures)). Spread limits count pods on cordoned and tainted nodes as well, so a node cordoned by an upgrade tool still counts toward its domain's replica cap. The derived `PodDisruptionBudget` allows a node drain to evict one replica at a time (or `replicasPerDomain.count` at `node` when configured). Flavors differ in how their node-upgrade tools behave when the disruption budget blocks a second drain, which Kubernetes manifests cannot control:
+
+| Flavor | Upgrade and drain behavior |
+| --- | --- |
+| `kind` | Defaults to `cluster.capabilities.multiNode = false`, so Kix skips derived spread constraints and `PodDisruptionBudget` resources. Set `cluster.capabilities.multiNode = true` on a multi-node kind cluster. |
+| `k3s`, `rke2` | Control-plane server nodes run workloads unless tainted, so they count toward usable nodes. When upgrading with `system-upgrade-controller`, keep the upgrade Plan's `concurrency` at `1`, and do not enable `drain.force` or `drain.disableEviction`, which bypass `PodDisruptionBudget` protection. |
+| `kubeadm`, `talos` | Drain one node at a time, and wait until all evicted replicas leave `Pending` before draining the next node. Avoid `kubectl drain --disable-eviction`, which deletes pods directly without checking `PodDisruptionBudget` limits. |
+| `eks` (managed node groups) | Managed node group rolling updates provision new nodes before draining old ones, so evicted replicas usually reschedule immediately onto a fresh node. If a `PodDisruptionBudget` blocks a drain for 15 minutes, the update stops with an error unless you run a forced update, which evicts pods past the budget. |
+| `gke` | Node upgrades respect `PodDisruptionBudget` limits for up to one hour before forcefully evicting remaining pods. |
+| Karpenter | When `terminationGracePeriod` is set on a `NodePool`, Karpenter deletes remaining pods once that period expires, even if a `PodDisruptionBudget` blocks eviction. A `Pending` replica waiting for a separate node can also trigger Karpenter to provision a new node. |
+
+Pod separation holds across all flavors: Kubernetes never schedules a replica onto a node (at `node`) or into a zone (at `zone`) that has already reached the workload's per-domain limit. Single-replica drain protection holds until an upgrade tool forces eviction past the `PodDisruptionBudget`. Drain-timeout behavior on AKS and OpenShift is not confirmed here; test a node drain on a non-production cluster before relying on it.
+
 ## Platform imports
 
 Flavors declare [`kix.mkImport`](/docs/reference/helm-and-imports/) instances to represent services and CRDs that the platform installs out of band. Because dependency resolution prefers managed instances over imports, deploying a managed package that claims the same role (such as `packages.experimental.coredns` or `packages.storage-classes`) shadows a `"shadowable"` platform import automatically.
