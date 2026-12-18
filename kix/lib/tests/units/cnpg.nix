@@ -576,6 +576,36 @@ in
     )
     || throw "cnpg-cluster placement: a loosened spread or an over-full zone built";
 
+  # Another scheduler may not apply the spread, so at `node` three
+  # instances may not name one in extraSpec.
+  cnpg-cluster-scheduler-checked =
+    let
+      atNode =
+        clusterConfig:
+        cnpg {
+          database = null;
+          extra = {
+            cluster.capabilities.multiNode = true;
+            cluster.availability.default = "node";
+          };
+          inherit clusterConfig;
+        };
+    in
+    (
+      evalFails (atNode {
+        instances = 3;
+        extraSpec.schedulerName = "other";
+      })
+      && !evalFails (atNode {
+        instances = 3;
+      })
+      && !evalFails (atNode {
+        instances = 1;
+        extraSpec.schedulerName = "other";
+      })
+    )
+    || throw "cnpg-cluster with another scheduler built at node";
+
   # The operator requests 100m CPU and may burst to one core.
   cnpg-operator-cpu-bursts =
     let

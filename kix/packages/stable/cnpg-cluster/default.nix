@@ -849,7 +849,8 @@ in
           }
           // lib.optionalAttrs ((spec.affinity or { }) ? additionalPodAntiAffinity) {
             affinity.podAntiAffinity = spec.affinity.additionalPodAntiAffinity;
-          };
+          }
+          // lib.optionalAttrs (spec ? schedulerName) { inherit (spec) schedulerName; };
           podLabels = instanceSelector;
           namespace = scope.namespaceName;
           topology = clusterConfig.cluster.topology;

@@ -294,7 +294,10 @@ in
         podSpec = {
           topologySpreadConstraints = spec.topologySpreadConstraints or [ ];
         }
-        // lib.optionalAttrs (spec ? affinity) { inherit (spec) affinity; };
+        // lib.getAttrs (builtins.filter (n: spec ? ${n}) [
+          "affinity"
+          "schedulerName"
+        ]) spec;
         podLabels = podSelector;
         namespace = ns;
         topology = clusterConfig.cluster.topology;

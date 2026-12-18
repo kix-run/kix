@@ -84,6 +84,7 @@ rec {
         builtins.elem n [
           "topologySpreadConstraints"
           "affinity"
+          "schedulerName"
         ]
       ) spec;
       podLabels = selector;

@@ -835,4 +835,30 @@ in
       })
     )
     || throw "extraSpec placement: a loose spread or a surge built, or a valid spread was lost";
+
+  # Another scheduler may not apply the spread, so at `node` a component
+  # with several replicas may not name one in extraSpec.
+  victoria-metrics-placement-scheduler-checked =
+    let
+      atNode = [
+        {
+          cluster.capabilities.multiNode = true;
+          cluster.availability.default = "node";
+        }
+      ];
+    in
+    (
+      evalFails (vmCluster {
+        extra = atNode;
+        clusterConfig.extraSpec.vminsert.schedulerName = "other";
+      })
+      && evalFails (vmCluster {
+        extra = atNode;
+        agentConfig.extraSpec.schedulerName = "other";
+      })
+      && !evalFails (vmCluster {
+        extra = atNode;
+      })
+    )
+    || throw "a VictoriaMetrics component with another scheduler built at node";
 }

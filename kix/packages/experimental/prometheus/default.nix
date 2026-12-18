@@ -293,7 +293,10 @@ in
             }
           ) (spec.topologySpreadConstraints or [ ]);
         }
-        // lib.optionalAttrs (spec ? affinity) { inherit (spec) affinity; };
+        // lib.getAttrs (builtins.filter (n: spec ? ${n}) [
+          "affinity"
+          "schedulerName"
+        ]) spec;
         podLabels = serverPodSelector // shardZero;
         namespace = ns;
         topology = clusterConfig.cluster.topology;
