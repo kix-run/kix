@@ -311,6 +311,15 @@ in
     )
     || throw "autoscaled: ${builtins.toJSON (workloadOf "Deployment" autoscaled).spec}";
 
+  # A derived budget lets a drain evict a running pod that is not ready, so
+  # such a pod never blocks the drain of its own node.
+  strict-placement-budget-evicts-unready-pods =
+    let
+      cluster = clusterOf [ multiNode ] (mkPlacedPackage { }) { };
+    in
+    (pdbOf cluster).spec.unhealthyPodEvictionPolicy == "AlwaysAllow"
+    || throw "budget: ${builtins.toJSON (pdbOf cluster).spec}";
+
   # `replicasPerDomain` raises the limit and the budget together. The
   # instance's entry wins over the builder's, and below `node` it does
   # nothing.

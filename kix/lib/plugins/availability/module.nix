@@ -117,6 +117,11 @@ in
             name = m.metadata.name;
             spec = {
               maxUnavailable = (ctx.marksOf r).perDomain;
+              # A pod that is running but not ready adds nothing to the
+              # set's availability, so evicting it lowers nothing. Without
+              # this, such a pod spends the budget and blocks the drain of
+              # its own node.
+              unhealthyPodEvictionPolicy = "AlwaysAllow";
               selector.matchLabels = m.spec.selector.matchLabels;
             };
           };
