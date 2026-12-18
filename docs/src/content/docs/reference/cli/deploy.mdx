@@ -89,7 +89,13 @@ Set `KIX_TUI_HEIGHT` to a number of rows to cap the live view of
    warnings for node labels that `DoNotSchedule` spread or affinity rules
    need but no schedulable node carries, for Deployments and StatefulSets
    requesting more replicas than their `DoNotSchedule` spread can fit across
-   usable nodes or zones, and whether the working tree has uncommitted changes. Under `--on-error stop`, a plan with a refused write
+   usable nodes or zones, for running pods of one workload that already share
+   a node or zone beyond that spread while one of them keeps data on its node
+   (a local PersistentVolume, a PersistentVolume with required node affinity,
+   or a `hostPath` volume), and whether the working tree has uncommitted
+   changes. The rollout would stop at such a pod, because its volume holds it
+   to a node where a sibling still runs, so the warning names the pods to move
+   before you deploy. Under `--on-error stop`, a plan with a refused write
    or a refused prune delete stops the deploy here, before anything is
    applied. With `--offline` the plan is not sent to the cluster. When
    pruning will delete or may delete stored data, the plan starts with a
