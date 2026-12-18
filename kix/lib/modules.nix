@@ -122,9 +122,11 @@ in
       default = null;
       example = "example.com";
       description = ''
-        Public base domain for exposed services. When an instance has no
-        explicit `ingress.host`, `kix.expose` derives
-        `<instance>.<domain>`. When null, it creates no Ingress or HTTPRoute.
+        Public base domain for exposed services. When a route's option set
+        (`ingress`, or `<route>.ingress` for a named route) has no `host`,
+        `kix.expose` derives `<name>.<domain>`, where `<name>` is the
+        instance name, or `<instance>-<route>` for a named route. When null,
+        it creates no Ingress or HTTPRoute.
       '';
     };
 

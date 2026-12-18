@@ -439,8 +439,8 @@ id in brackets, such as `[K0001] <pkg>: ...`. Take the id from
 `scripts/change-records.py next-id` (O26). People search CHANGELOG.md
 for the id, and tools match it.
 A package that publishes a second route declares a second `kix.options.ingress`
-set (such as `options.admin.ingress`) and calls `kix.expose` again with `nameSuffix`,
-`optionPath`, `partName`, and `exposurePart` set (package-review Na11).
+set under a route id (such as `options.admin.ingress`) and calls `kix.expose`
+again with `route = "admin";` (package-review Na11).
 
 ### 9. Monitoring and alerts
 

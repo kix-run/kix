@@ -2,4 +2,4 @@
 kind = "added"
 library = ["kix.expose"]
 +++
-`kix.expose` takes `nameSuffix` and `optionPath`, so one instance can publish a second route. With `nameSuffix` set, the route is named `<instance>-<nameSuffix>`, and its TLS Secret and derived host follow that name. Without it, the route keeps the instance name. `optionPath` names the `kix.options.ingress` set the route reads, such as `"admin.ingress"`, and defaults to `"ingress"`. A second call also sets `partName` and `exposurePart`. Existing calls build the same resources as before.
+`kix.expose` takes `route`, so one instance can publish a second route. With `route = "admin";`, the route is named `<instance>-admin`, reads its settings from `config.admin.ingress`, and puts `admin` in the names of its TLS Secret, network policies, and derived host, and of its parts `adminRoute` and `adminExposure`. The package declares `options.admin.ingress = kix.options.ingress;`. Calls without `route` build the same resources as before.

@@ -258,18 +258,23 @@ let
   };
 
   # A web app with two routes: `web` reads `ingress` and routes to
-  # `service`, and `web-admin` reads `admin.ingress` and routes to
+  # `service`, and `web-<route>` reads `<route>.ingress` and routes to
   # `adminService`.
   mkTwoRoutePackage =
     {
+      route ? "admin",
       adminOptions ? true,
+      secondExpose ? kixlib.expose {
+        service = "adminService";
+        inherit route;
+      },
     }:
     {
       meta.version = "test";
       options = {
         ingress = kixlib.options.ingress;
       }
-      // lib.optionalAttrs adminOptions { admin.ingress = kixlib.options.ingress; };
+      // lib.optionalAttrs adminOptions { ${route}.ingress = kixlib.options.ingress; };
       build = [
         (
           {
@@ -285,15 +290,82 @@ let
           }
         )
         (kixlib.expose { service = "service"; })
-        (kixlib.expose {
-          service = "adminService";
-          nameSuffix = "admin";
-          optionPath = "admin.ingress";
-          partName = "adminRoute";
-          exposurePart = "adminExposure";
-        })
+        secondExpose
       ];
     };
+
+  # A web app whose Service has two ports, `http` (80) on the first route
+  # and `admin` (9090) on the `admin` route.
+  twoPortPackage = {
+    meta.version = "test";
+    options = {
+      ingress = kixlib.options.ingress;
+      admin.ingress = kixlib.options.ingress;
+    };
+    build = [
+      (
+        { self, scope, ... }:
+        {
+          deployment = scope.mkDeployment {
+            name = "web";
+            spec = {
+              replicas = 1;
+              selector.matchLabels = scope.selectorLabels;
+              template = {
+                metadata.labels = scope.selectorLabels;
+                spec.containers = [
+                  {
+                    name = "web";
+                    image = "web:1";
+                    ports = [
+                      {
+                        name = "http";
+                        containerPort = 8080;
+                      }
+                      {
+                        name = "admin";
+                        containerPort = 9090;
+                      }
+                    ];
+                  }
+                ];
+              };
+            };
+          };
+          service = scope.mkResource {
+            apiVersion = "v1";
+            kind = "Service";
+            name = "web";
+            spec = {
+              selector = scope.selectorLabels;
+              ports = [
+                {
+                  name = "http";
+                  port = 80;
+                  targetPort = 8080;
+                }
+                {
+                  name = "admin";
+                  port = 9090;
+                  targetPort = 9090;
+                }
+              ];
+            };
+          };
+          root = self.service;
+        }
+      )
+      (kixlib.expose {
+        service = "service";
+        port = 80;
+      })
+      (kixlib.expose {
+        service = "service";
+        route = "admin";
+        port = 9090;
+      })
+    ];
+  };
 
   # Settings that differ between the two routes, so each route shows
   # which option set it read.
@@ -631,9 +703,9 @@ in
     app = mkWebPackage { extraEntries = [ (kixlib.expose { service = "service"; }) ]; };
   });
 
-  # One instance publishes two routes. Each route takes its resource names
-  # from `name` and its settings from `optionPath`, in Ingress mode with
-  # TLS and network policy.
+  # One instance publishes two routes. The `admin` route takes its resource
+  # names from `web-admin` and its settings from `admin.ingress`, in
+  # Ingress mode with TLS and network policy.
   lib-expose-second-route-ingress =
     let
       cluster = mkPolicyIngressCluster {
@@ -716,8 +788,9 @@ in
     let
       explicit = mkWebPackage {
         exposeArgs = {
-          nameSuffix = null;
-          optionPath = "ingress";
+          route = null;
+          partName = null;
+          exposurePart = null;
         };
       };
       noOptions = removeAttrs (mkWebPackage { }) [ "options" ];
@@ -745,10 +818,10 @@ in
     )
     || throw "defaults: ${builtins.toJSON ingress}";
 
-  # A non-default `optionPath` that the instance's config lacks fails the
-  # build, also when nothing routes to the instance. The control declares
-  # the option set.
-  lib-expose-second-route-missing-option-path =
+  # A named route whose `<route>.ingress` options the package does not
+  # declare fails the build, also when nothing routes to the instance. The
+  # control declares the option set.
+  lib-expose-second-route-missing-options =
     let
       undeclared = mkTwoRoutePackage { adminOptions = false; };
     in
@@ -765,7 +838,171 @@ in
         ingress = true;
       }))
     )
-    || throw "missing optionPath did not fail, or the control failed";
+    || throw "missing admin.ingress did not fail, or the control failed";
+
+  # Two routes to one Service on different ports build two controller
+  # network policies with different names, through an Ingress and through
+  # a Gateway.
+  lib-expose-second-route-same-service =
+    let
+      ingressCluster = mkPolicyIngressCluster {
+        app = twoPortPackage;
+        appConfig.admin.ingress.host = "admin.example.test";
+      };
+      gatewayCluster = mkExposeCluster {
+        app = twoPortPackage;
+        gatewayConfig.listeners = [ httpAll ];
+        build = modules: mkCluster (modules ++ [ netpolOn ]);
+      };
+      policies = c: namesOf (ofKind "CiliumNetworkPolicy" (manifests c));
+      routes = ofKind "HTTPRoute" (manifests gatewayCluster);
+      portOf = r: (builtins.head (builtins.head r.spec.rules).backendRefs).port;
+      ingressPolicies = policies ingressCluster;
+      gatewayPolicies = policies gatewayCluster;
+    in
+    (
+      builtins.elem "web-from-ingress-controller" ingressPolicies
+      && builtins.elem "web-admin-from-ingress-controller" ingressPolicies
+      && builtins.length (ofKind "Ingress" (manifests ingressCluster)) == 2
+      && builtins.elem "web-from-gateway" gatewayPolicies
+      && builtins.elem "web-admin-from-gateway" gatewayPolicies
+      && portOf (byName "web" routes) == 80
+      && portOf (byName "web-admin" routes) == 9090
+    )
+    || throw "same Service on two routes: ${builtins.toJSON ingressPolicies} / ${builtins.toJSON gatewayPolicies}";
+
+  # A route id that is not a DNS label fails the build. The control uses a
+  # valid id with a hyphen.
+  lib-expose-second-route-invalid-id =
+    let
+      clusterFor =
+        route:
+        mkExposeCluster {
+          app = mkTwoRoutePackage { inherit route; };
+          ingress = true;
+        };
+    in
+    (
+      evalFails (clusterFor "")
+      && evalFails (clusterFor "Admin")
+      && evalFails (clusterFor "a_b")
+      && evalFails (clusterFor "admin-")
+      && !(evalFails (clusterFor "a-b"))
+    )
+    || throw "an invalid route id did not fail, or the control failed";
+
+  # A derived host whose first label, `<instance>-<route>`, passes 63
+  # characters fails the build. The controls use a name of exactly 63
+  # characters, and the long route with its host set.
+  lib-expose-second-route-long-host-label =
+    let
+      # "web-" and 60 characters make 64.
+      longRoute = lib.concatStrings (lib.replicate 60 "a");
+      fitting = lib.concatStrings (lib.replicate 59 "a");
+      clusterFor =
+        route: appConfig:
+        mkExposeCluster {
+          app = mkTwoRoutePackage { inherit route; };
+          inherit appConfig;
+          ingress = true;
+        };
+      fittingRoutes = ofKind "Ingress" (manifests (clusterFor fitting { }));
+    in
+    (
+      evalFails (clusterFor longRoute { })
+      && !(evalFails (clusterFor longRoute { ${longRoute}.ingress.host = "admin.example.test"; }))
+      && builtins.elem "web-${fitting}.example.test" (
+        map (i: (builtins.head i.spec.rules).host) fittingRoutes
+      )
+    )
+    || throw "an over-long derived host label did not fail, or a control failed";
+
+  # When no Gateway listener accepts the second route's host, the refusal
+  # names `admin.ingress.host`. The test replaces `scope.fail` for that
+  # call with a function that returns the error as the listener's scheme,
+  # so the text can be read. The control uses a host the listener accepts.
+  lib-expose-second-route-listener-refusal =
+    let
+      listeners = [ (httpAll // { hostname = "*.example.test"; }) ];
+      readingFailure =
+        {
+          self,
+          config,
+          clusterConfig,
+          scope,
+          lib,
+          gateway ? null,
+          ...
+        }@args:
+        kixlib.expose
+          {
+            service = "adminService";
+            route = "admin";
+          }
+          (
+            args
+            // {
+              scope = args.scope // {
+                fail = e: {
+                  scheme = "${e.message} ${e.fix}";
+                  port = 80;
+                  warnings = [ ];
+                };
+              };
+            }
+          );
+      clusterFor =
+        secondExpose: host:
+        mkExposeCluster {
+          app = mkTwoRoutePackage { inherit secondExpose; };
+          appConfig.admin.ingress.host = host;
+          gatewayConfig.listeners = listeners;
+        };
+      refusal =
+        (recordOf {
+          cluster = clusterFor readingFailure "admin.other.test";
+          part = "adminExposure";
+        }).scheme;
+    in
+    (
+      lib.hasInfix "accepts host \"admin.other.test\"" refusal
+      && lib.hasInfix "set admin.ingress.host (or admin.ingress.extraHosts)" refusal
+      && evalFails (
+        clusterFor (kixlib.expose {
+          service = "adminService";
+          route = "admin";
+        }) "admin.other.test"
+      )
+      && !(evalFails (
+        clusterFor (kixlib.expose {
+          service = "adminService";
+          route = "admin";
+        }) "admin.example.test"
+      ))
+    )
+    || throw "listener refusal: ${refusal}";
+
+  # `extraHosts` in the second option set reach only the second route.
+  lib-expose-second-route-extra-hosts =
+    let
+      cluster = mkExposeCluster {
+        app = mkTwoRoutePackage { };
+        appConfig.admin.ingress = {
+          host = "admin.example.test";
+          extraHosts = [ "admin2.example.test" ];
+        };
+        gatewayConfig.listeners = [ httpAll ];
+      };
+      routes = ofKind "HTTPRoute" (manifests cluster);
+    in
+    (
+      (byName "web-admin" routes).spec.hostnames == [
+        "admin.example.test"
+        "admin2.example.test"
+      ]
+      && (byName "web" routes).spec.hostnames == [ "web.example.test" ]
+    )
+    || throw "extraHosts: ${builtins.toJSON (map (r: r.spec.hostnames) routes)}";
 
   # Gateway listener matching.
   lib-expose-domain-version-listener-http =

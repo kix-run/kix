@@ -180,17 +180,16 @@ build = [
 | `service` | string or `null` | `null` | Part name in `self` (looked up as `self.${service}`) identifying a single target `Service`. Exactly one of `service` or `paths` must be set; setting both or neither throws an evaluation error. |
 | `paths` | list of `{ path; pathType ? "Prefix"; service; port?; }` or `null` | `null` | Path routing table for multi-service packages, where each entry's `service` is a part name in `self`. Cannot be combined with `service`. |
 | `port` | int, string, or `null` | `null` | Explicit Service port name or number used when `service` is set (defaults to `service.out.port`). |
-| `nameSuffix` | string or `null` | `null` | Suffix for the route's name, which becomes `<instance>-<nameSuffix>`. The TLS Secret (`<name>-tls`), the ACME solver network policy, and the derived host (`<name>.<cluster.domain>`) use the route's name too. `null` uses the instance name. |
-| `optionPath` | string | `"ingress"` | Dotted path in the instance's config to the `kix.options.ingress` set that this route reads, such as `"admin.ingress"`. The build fails when a path other than `"ingress"` is missing from the config. |
-| `partName` | string | `"route"` | Part name for the generated `HTTPRoute` or `Ingress` resource. In Gateway mode, `"${partName}Crd"` holds the `HTTPRoute` CRD reference (`scope.mkCRDRef` for `gateway.networking.k8s.io/v1` `HTTPRoute`). |
-| `exposurePart` | string | `"exposure"` | Attribute name in `self` where resolved exposure metadata (`self.exposure`) is published. |
-| `defaultAnnotations` | attrset | `{ }` | Default annotations for the generated `Ingress` or `HTTPRoute`. Keys in the `annotations` of the option set at `optionPath` override them. |
-| `timeouts` | `{ request?; backendRequest?; }` or `null` | `null` | Optional Gateway API `HTTPRoute` rule timeouts (for example, `{ request = "60s"; }`). Overridden when the instance sets `timeouts` in the option set at `optionPath`. Ignored in Ingress mode. |
+| `route` | string or `null` | `null` | Route id for a [second route](#publishing-a-second-route), such as `"admin"`. It must be a DNS label: lowercase letters, digits, and `-`, starting and ending with a letter or digit. With `route` set, the route is named `<instance>-<route>` and reads its settings from `config.<route>.ingress`, which the package must declare. `null` names the route after the instance and reads `config.ingress`. |
+| `partName` | string or `null` | `null` | Part name for the generated `HTTPRoute` or `Ingress` resource. `null` gives `"route"`, or `"<route>Route"` when `route` is set. In Gateway mode, `"<partName>Crd"` holds the `HTTPRoute` CRD reference (`scope.mkCRDRef` for `gateway.networking.k8s.io/v1` `HTTPRoute`). |
+| `exposurePart` | string or `null` | `null` | Attribute name in `self` where resolved exposure metadata is published. `null` gives `"exposure"` (`self.exposure`), or `"<route>Exposure"` when `route` is set. |
+| `defaultAnnotations` | attrset | `{ }` | Default annotations for the generated `Ingress` or `HTTPRoute`. Keys in the `annotations` of the route's option set override them. |
+| `timeouts` | `{ request?; backendRequest?; }` or `null` | `null` | Optional Gateway API `HTTPRoute` rule timeouts (for example, `{ request = "60s"; }`). Overridden when the instance sets `timeouts` in the route's option set. Ignored in Ingress mode. |
 | `filters` | list of Gateway API `HTTPRouteFilter` | `[ ]` | Gateway API `HTTPRouteFilter` entries (such as `ResponseHeaderModifier`) added to every generated backend rule. Supported only in Gateway mode; fails evaluation in Ingress mode. |
 | `extraRules` | list of Gateway API `HTTPRouteRule` | `[ ]` | Complete `HTTPRouteRule` entries prepended before the generated backend rules (for example, a `RequestRedirect` on an exact path). Supported only in Gateway mode; fails evaluation in Ingress mode. |
-| `deriveHost` | bool | `true` | When `true`, falls back to `"<name>.${clusterConfig.cluster.domain}"` if `host` in the option set at `optionPath` is `null`. When `false`, a route is emitted only when that `host` is explicitly set. |
+| `deriveHost` | bool | `true` | When `true`, falls back to `"<name>.${clusterConfig.cluster.domain}"` if `host` in the route's option set is `null`. `<name>` is the instance name, or `<instance>-<route>` when `route` is set. When `false`, a route is emitted only when that `host` is explicitly set. |
 
-`kix.expose` reads the option set at `optionPath` (by default `config.ingress`, defined by `kix.options.ingress`): `host`, `extraHosts`, and `annotations` apply in both Gateway and Ingress modes, while `timeouts` applies only in Gateway mode. A package that declares no `ingress` options gets the defaults.
+`kix.expose` reads the route's option set, which `kix.options.ingress` defines. That set is `config.ingress`, or `config.<route>.ingress` when `route` is set. `host`, `extraHosts`, and `annotations` apply in both Gateway and Ingress modes, while `timeouts` applies only in Gateway mode. A package that declares no `ingress` options gets the defaults.
 
 In Gateway mode, `kix.expose` checks during evaluation that at least one Gateway listener accepts each hostname (`host` and every entry in `extraHosts`) from the instance's namespace, and fails evaluation if none does. When a listener sets `allowedRoutes.namespaces.from = "Selector"`, Kix checks selectors that match only the `kubernetes.io/metadata.name` label; selectors on other labels cannot be checked during evaluation and emit a warning.
 
@@ -206,11 +205,11 @@ Even before the route resource is built, `kix.expose` populates `self.${exposure
 | `url` | string | Full external URL (`"${scheme}://${host}"`, with `:<port>` appended when a Gateway listener uses a non-default port). Throws an evaluation error when `urlOrNull == null`. |
 | `urlOrNull` | string or `null` | Full external URL when `scheme != null` and `host != null`, or `null` when unexposed or when the gateway publishes no `out.listeners`. |
 
-In `"ingress"` mode, when a `clusterIssuer` dependency is bound, `kix.expose` applies `clusterIssuer.out.withCert` to annotate the `Ingress` and populate `spec.tls` (`secretName = "<name>-tls"`, where `<name>` is the route's name: the instance name, or `<instance>-<nameSuffix>`). In `"gateway"` mode, TLS termination is owned by the Gateway listener and no `Certificate` resource is created by `kix.expose`.
+In `"ingress"` mode, when a `clusterIssuer` dependency is bound, `kix.expose` applies `clusterIssuer.out.withCert` to annotate the `Ingress` and populate `spec.tls` (`secretName = "<name>-tls"`, where `<name>` is the route's name: the instance name, or `<instance>-<route>`). In `"gateway"` mode, TLS termination is owned by the Gateway listener and no `Certificate` resource is created by `kix.expose`.
 
 ### Publishing a second route
 
-One instance can publish more than one route, for example a public site and an admin console on another hostname. Call `kix.expose` once per route. The second call sets four arguments so that nothing it builds collides with the first call: `nameSuffix` for the route, TLS Secret, and policy names, `optionPath` for its own option set, and `partName` and `exposurePart` for its parts in `self`. For example:
+One instance can publish more than one route, for example a public site and an admin console on another hostname. Call `kix.expose` once per route, and give each call after the first its own `route` id. The package declares a `kix.options.ingress` set for that route under the id. For example:
 
 ```nix
 options = {
@@ -223,17 +222,27 @@ build = [
   (kix.expose { service = "service"; })
   (kix.expose {
     service = "adminService";
-    nameSuffix = "admin";
-    optionPath = "admin.ingress";
-    partName = "adminRoute";
-    exposurePart = "adminExposure";
+    route = "admin";
   })
 ];
 ```
 
-For an instance named `app`, the second route is named `app-admin`, so two instances of the package in one namespace do not collide.
+For an instance named `app`, the `admin` route builds these names:
 
-The second route's URL is `self.adminExposure.url`. A cluster sets its hostname with `config.admin.ingress.host`. When that is `null`, the route takes `<name>.<cluster.domain>`.
+| What | Name |
+| --- | --- |
+| `Ingress` or `HTTPRoute` | `app-admin` |
+| TLS Secret (Ingress mode) | `app-admin-tls` |
+| Derived host | `app-admin.<cluster.domain>` |
+| Network policy from the controller to each backend Service | `<service>-admin-from-ingress-controller` or `<service>-admin-from-gateway` |
+| Route part in `self` | `adminRoute` |
+| Exposure record in `self` | `adminExposure` |
+
+The second route's URL is `self.adminExposure.url`. A cluster sets its hostname with `config.admin.ingress.host`. When that is `null`, the route takes `app-admin.<cluster.domain>`, and the build fails when `app-admin` is longer than 63 characters, the limit for one DNS label.
+
+Kix fails the build when `route` is not a DNS label, or when the package declares no `admin.ingress` options for the `admin` route.
+
+A route's names start with the instance name, so they can still match another instance's names in the same namespace. Instance `app` with route `admin` and an instance named `app-admin` both build a route named `app-admin`, and Kix fails the build with a duplicate resource error. Rename one of the instances or choose another route id.
 
 ### Lower-level route helpers
 
