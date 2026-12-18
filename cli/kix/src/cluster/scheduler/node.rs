@@ -295,6 +295,16 @@ async fn apply_node(
     let replace_reason = replace_reason(ctx, entry, &rid).await?;
 
     ctx.progress.set_phase(&node, Phase::Apply);
+    let import_target = entry.meta.import_target.as_ref();
+    let waits = !ctx.dry_run
+        && (import_target.is_some() || !readiness::is_immediate(rid.group_kind(), &manifest));
+    // Taken before the apply, so that a pod the apply makes is not in it,
+    // however fast the pod fails. An import target's wait reads no snapshot.
+    let before = if inputs_changed && waits && import_target.is_none() {
+        Some(ctx.resources.snapshot(&rid).await)
+    } else {
+        None
+    };
     // Taken before the apply so a controller's verdict written while the
     // apply is in flight still counts as later than it.
     let apply_started = Utc::now();
@@ -321,7 +331,7 @@ async fn apply_node(
             ApplyAction::Created | ApplyAction::Configured
         )
         .then_some(apply_started),
-        inputs_changed,
+        before,
     };
     let done = match replace_reason {
         Some(ReplaceReason::Rerun(reason)) => NodeOutcome::Rerun {
@@ -337,12 +347,9 @@ async fn apply_node(
         },
     };
 
-    // Dry-run applies are not persisted, so skip readiness polling.
-    if ctx.dry_run {
-        return Ok(done);
-    }
-    let import_target = entry.meta.import_target.as_ref();
-    if import_target.is_none() && readiness::is_immediate(rid.group_kind(), &manifest) {
+    // A dry run persists nothing, and an object that is ready once applied
+    // needs no wait.
+    if !waits {
         return Ok(done);
     }
     Ok(wait_applied(ctx, entry, &node, &rid, changes, done).await)
@@ -602,8 +609,9 @@ pub(super) fn with_sentence(message: &str, sentence: &str) -> String {
 /// Wait through `ResourceIo::wait_ready` for a node's live object (or the
 /// import target it describes) without applying it. The node left the object
 /// as it was, so `applied_at` is `None` and a declared failure is final at
-/// once. With `inputs_changed`, a failure Kubernetes retries counts only
-/// when it happens during the wait (`readiness::wait_for_ready`).
+/// once. With `inputs_changed`, the wait starts from a snapshot of the
+/// object's pods, and a failure Kubernetes retries counts only when it comes
+/// after the snapshot (`readiness::wait_for_ready`).
 async fn wait_live(
     ctx: &NodeCtx,
     entry: &PlanNodeEntry,
@@ -615,6 +623,12 @@ async fn wait_live(
     };
     let node = entry.id.clone();
     ctx.progress.set_phase(&node, Phase::Readiness);
+    let import_target = entry.meta.import_target.as_ref();
+    let before = if inputs_changed && import_target.is_none() {
+        Some(ctx.resources.snapshot(rid).await)
+    } else {
+        None
+    };
     let on_status = |msg: &str| {
         ctx.progress.set_status(&node, msg);
         ctx.emit(DeployEvent::NodeStateChanged {
@@ -628,10 +642,10 @@ async fn wait_live(
         .resources
         .wait_ready(
             rid,
-            entry.meta.import_target.as_ref(),
+            import_target,
             Changes {
                 applied_at: None,
-                inputs_changed,
+                before,
             },
             ctx.timeout,
             &ctx.cancel,

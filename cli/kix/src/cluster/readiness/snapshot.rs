@@ -1,54 +1,78 @@
-//! What a readiness wait saw when it started, so that it can tell a failure
-//! that happened during the wait from one that happened before it.
+//! What a workload looked like before this deploy changed something it
+//! depends on, so that a readiness wait can tell a failure that came after
+//! the change from one that came before it.
 
 use std::collections::HashMap;
 
+use kube::{
+    Client,
+    api::{Api, DynamicObject},
+    discovery::{ApiResource, Scope},
+};
 use serde_json::Value;
 
-use super::terminal::{TerminalReason, restart_count};
+use super::terminal::{
+    TerminalReason, has_pods, restart_count, try_list_pods, workload_label_selector,
+};
+use crate::cluster::discovery;
+use crate::manifest::types::ResourceId;
 
-/// The pods and the progress deadline of a workload when a readiness wait
-/// started. The wait takes one when this deploy changed something the
-/// workload depends on, because a failure from before that change may be
-/// one the change fixed.
+/// The pods and the progress deadline of a workload before this deploy
+/// changed something it depends on. A node that applies the workload takes
+/// it before the apply, and a node that leaves the workload as it was takes
+/// it before its readiness wait.
 ///
 /// A failure that Kubernetes retries counts only when it comes from a run
 /// that started after the snapshot ([`Snapshot::is_current`]). This
 /// compares only values the cluster reports, so the clocks of the cluster
-/// and of the machine that runs Kix do not matter.
-#[derive(Debug, Default)]
-pub(super) struct Snapshot {
-    /// The containers of each pod, by pod uid. `None` until the wait first
-    /// reads the pods.
-    pods: Option<HashMap<String, Vec<Container>>>,
-    /// `None` until the wait first reads the workload. Then the update time
-    /// of the Deployment's `ProgressDeadlineExceeded` condition, or
-    /// `Some(None)` when it had none.
-    deadline: Option<Option<String>>,
+/// and of the machine that runs Kix do not matter. An empty snapshot has no
+/// pods, so every failure counts.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Snapshot {
+    /// The containers of each pod, by pod uid.
+    pods: HashMap<String, Vec<Container>>,
+    /// The update time of the Deployment's `ProgressDeadlineExceeded`
+    /// condition, or `None` when it had none.
+    deadline: Option<String>,
 }
 
 /// One container status of a pod in a [`Snapshot`].
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Container {
     init: bool,
     name: String,
     restarts: i64,
-    waiting: Option<String>,
+    /// The container IDs of the runs the status names: the current run and
+    /// the last one that ended.
+    runs: Vec<String>,
+    waiting: Option<Waiting>,
+}
+
+/// Why a container waits, with the error the kubelet reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Waiting {
+    reason: String,
+    /// `None` when the kubelet gives no error, as kubelets before
+    /// Kubernetes 1.30 do during an image pull back-off.
+    message: Option<String>,
+}
+
+impl Waiting {
+    /// Return whether `self` and `other` report the same error. A side
+    /// without a message can only be compared by its reason.
+    fn same(&self, other: &Waiting) -> bool {
+        self.reason == other.reason
+            && match (&self.message, &other.message) {
+                (Some(a), Some(b)) => a == b,
+                _ => true,
+            }
+    }
 }
 
 impl Snapshot {
-    /// Record the progress deadline of `workload`, unless one is recorded.
-    pub(super) fn record_deadline(&mut self, workload: &Value) {
-        if self.deadline.is_none() {
-            self.deadline = Some(deadline_updated(workload));
-        }
-    }
-
-    /// Record the container statuses of `pods`, unless pods are recorded.
-    pub(super) fn record_pods(&mut self, pods: &[Value]) {
-        if self.pods.is_some() {
-            return;
-        }
+    /// Build a snapshot of `workload` and its `pods`. Pass `None` for a
+    /// workload that does not exist yet.
+    pub(super) fn new(workload: Option<&Value>, pods: &[Value]) -> Snapshot {
         let mut recorded = HashMap::new();
         for pod in pods {
             let Some(uid) = pod.pointer("/metadata/uid").and_then(Value::as_str) else {
@@ -59,25 +83,34 @@ impl Snapshot {
                     init,
                     name: container_name(cs).to_string(),
                     restarts: restart_count(cs),
-                    waiting: waiting_reason(cs),
+                    runs: runs(cs),
+                    waiting: waiting(cs),
                 })
                 .collect();
             recorded.insert(uid.to_string(), containers);
         }
-        self.pods = Some(recorded);
+        Snapshot {
+            pods: recorded,
+            deadline: workload.and_then(deadline_updated),
+        }
     }
 
     /// Return whether the failure `reason` that container status `cs` of
     /// `pod` reports happened after the snapshot.
     ///
-    /// It did when the pod or the container is not in the snapshot, or when
-    /// the container's `restartCount` has risen, so the failure comes from a
-    /// run that started later. An image pull or container config error also
-    /// counts when the container was not waiting for that reason at the
-    /// snapshot, because the kubelet reports these when it tries to start
-    /// the container. A crash of a run that was already going at the
-    /// snapshot does not count, because that run may have started before
-    /// this deploy changed anything.
+    /// It did when the pod or the container is not in the snapshot. A crash
+    /// counts when the run that ended is not one the snapshot names, by its
+    /// container ID. Without a container ID, it counts when the
+    /// `restartCount` differs from the snapshot. The count can also go down,
+    /// for example when a node restarts and its container runtime loses the
+    /// old containers. A crash of a run that was already going at the
+    /// snapshot does not count, because that run started before this deploy
+    /// changed anything.
+    ///
+    /// An image pull or container config error counts when the
+    /// `restartCount` differs or the container waits with another reason or
+    /// error than at the snapshot. The kubelet reports these when it tries to
+    /// start the container, so a changed error comes from a later attempt.
     pub(super) fn is_current(
         &self,
         pod: &Value,
@@ -85,25 +118,27 @@ impl Snapshot {
         cs: &Value,
         reason: &TerminalReason,
     ) -> bool {
-        let Some(pods) = &self.pods else {
-            return true;
-        };
         let uid = pod.pointer("/metadata/uid").and_then(Value::as_str);
-        let Some(containers) = uid.and_then(|uid| pods.get(uid)) else {
+        let Some(containers) = uid.and_then(|uid| self.pods.get(uid)) else {
             return true;
         };
         let name = container_name(cs);
         let Some(seen) = containers.iter().find(|c| c.init == init && c.name == name) else {
             return true;
         };
-        if restart_count(cs) > seen.restarts {
-            return true;
-        }
+        let restarted = restart_count(cs) != seen.restarts;
         match reason {
             TerminalReason::ImagePull | TerminalReason::ContainerConfig => {
-                waiting_reason(cs) != seen.waiting
+                restarted
+                    || match (waiting(cs), &seen.waiting) {
+                        (Some(now), Some(then)) => !now.same(then),
+                        (now, then) => now.is_some() != then.is_some(),
+                    }
             }
-            _ => false,
+            _ => match ended_run(cs) {
+                Some(id) => !seen.runs.iter().any(|run| run == id),
+                None => restarted,
+            },
         }
     }
 
@@ -111,11 +146,38 @@ impl Snapshot {
     /// the one it had passed at the snapshot. The Deployment controller
     /// updates the condition when the deadline passes again.
     pub(super) fn deadline_is_stale(&self, workload: &Value) -> bool {
-        match &self.deadline {
-            Some(Some(seen)) => deadline_updated(workload).as_ref() == Some(seen),
-            _ => false,
-        }
+        self.deadline.is_some() && deadline_updated(workload) == self.deadline
     }
+}
+
+/// Read the workload `rid` names and the pods its selector matches, of
+/// every revision, into a [`Snapshot`].
+///
+/// A workload that does not exist yet, one without a selector, a kind that
+/// runs no pods, and a read that fails all give a snapshot without pods, in
+/// which every pod counts as new.
+pub(crate) async fn take_snapshot(
+    client: &Client,
+    ar: &ApiResource,
+    scope: &Scope,
+    rid: &ResourceId,
+) -> Snapshot {
+    let kind = rid.group_kind();
+    if !has_pods(kind) {
+        return Snapshot::default();
+    }
+    let api: Api<DynamicObject> = discovery::api_for(client, ar, scope, rid);
+    let Ok(Some(obj)) = api.get_opt(&rid.name).await else {
+        return Snapshot::default();
+    };
+    let namespace = obj.metadata.namespace.as_deref().unwrap_or("default");
+    let pods = match workload_label_selector(&obj.data) {
+        Some(selector) => try_list_pods(client, namespace, &selector)
+            .await
+            .unwrap_or_default(),
+        None => Vec::new(),
+    };
+    Snapshot::new(Some(&obj.data), &pods)
 }
 
 /// Return the update time of a Deployment's `ProgressDeadlineExceeded`
@@ -160,15 +222,57 @@ fn container_name(cs: &Value) -> &str {
     cs.get("name").and_then(Value::as_str).unwrap_or("?")
 }
 
-/// Return the reason a container waits. The kubelet moves a failing pull
-/// between `ErrImagePull` and `ImagePullBackOff` on every retry, so both
-/// read as one reason.
-fn waiting_reason(cs: &Value) -> Option<String> {
+/// Return the container IDs of the runs that container status `cs` names.
+fn runs(cs: &Value) -> Vec<String> {
+    [
+        "/containerID",
+        "/state/terminated/containerID",
+        "/lastState/terminated/containerID",
+    ]
+    .into_iter()
+    .filter_map(|p| cs.pointer(p).and_then(Value::as_str))
+    .filter(|id| !id.is_empty())
+    .map(str::to_string)
+    .collect()
+}
+
+/// Return the container ID of the run whose end a crash reports: the run
+/// that has just ended, else the last one that ended before it.
+fn ended_run(cs: &Value) -> Option<&str> {
+    [
+        "/state/terminated/containerID",
+        "/lastState/terminated/containerID",
+    ]
+    .into_iter()
+    .filter_map(|p| cs.pointer(p).and_then(Value::as_str))
+    .find(|id| !id.is_empty())
+}
+
+/// Return why a container waits and the error it reports.
+///
+/// The kubelet moves a failing pull between `ErrImagePull` and
+/// `ImagePullBackOff` on every retry, so both read as one reason. During
+/// the back-off it writes `Back-off pulling image "<image>": ErrImagePull: `
+/// before the error of the last pull, so that prefix is removed.
+fn waiting(cs: &Value) -> Option<Waiting> {
     let reason = cs
         .pointer("/state/waiting/reason")
         .and_then(Value::as_str)?;
-    Some(match reason {
-        "ErrImagePull" => "ImagePullBackOff".to_string(),
-        other => other.to_string(),
+    let message = cs
+        .pointer("/state/waiting/message")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let message = match message.strip_prefix("Back-off pulling image \"") {
+        Some(rest) => rest.split_once('"').map_or("", |(_, rest)| rest),
+        None => message,
+    };
+    let message = message.strip_prefix(": ").unwrap_or(message);
+    let message = message.strip_prefix("ErrImagePull: ").unwrap_or(message);
+    Some(Waiting {
+        reason: match reason {
+            "ErrImagePull" => "ImagePullBackOff".to_string(),
+            other => other.to_string(),
+        },
+        message: (!message.is_empty()).then(|| message.to_string()),
     })
 }

@@ -26,7 +26,7 @@ use super::super::field_manager::FieldManager;
 use super::super::migration_write::{self, WriteError};
 use super::super::prune_guard::{PruneGuard, Pruned};
 use super::super::readiness::{
-    self, Changes, Deletion, ImportTarget, ReadinessError, ReadinessResult,
+    self, Changes, Deletion, ImportTarget, ReadinessError, ReadinessResult, Snapshot,
 };
 use super::super::revision::{AppliedKey, RevisionObject};
 use super::{
@@ -772,6 +772,15 @@ impl ResourceIo for KubeResources {
         self.apply_as(&ar, scope, manifest, apply::Takeover::No)
             .await
             .map_err(|source| ReplaceError::Create { rid, source })
+    }
+
+    /// A kind that discovery does not serve yet has no objects, so its
+    /// snapshot is empty.
+    async fn snapshot(&self, rid: &ResourceId) -> Snapshot {
+        match self.cached(rid).await {
+            Some((ar, scope)) => readiness::take_snapshot(&self.client, &ar, &scope, rid).await,
+            None => Snapshot::default(),
+        }
     }
 
     async fn wait_ready(

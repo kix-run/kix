@@ -46,7 +46,9 @@ use super::cancel::CancelToken;
 use super::errors::FetchError;
 use super::errors::describe;
 use super::prune_guard::{PruneError, Pruned};
-use super::readiness::{Changes, Deletion, ImportTarget, ReadinessError, ReadinessResult, Stuck};
+use super::readiness::{
+    Changes, Deletion, ImportTarget, ReadinessError, ReadinessResult, Snapshot, Stuck,
+};
 use super::secrets::{HydrationResult, SecretError};
 use crate::build_source::SopsSources;
 
@@ -124,14 +126,20 @@ pub(crate) trait ResourceIo: Send + Sync + 'static {
         cancel: &CancelToken,
     ) -> Result<ApplyResult, ReplaceError>;
 
+    /// Read the workload `rid` names and the pods it runs into a
+    /// [`Snapshot`] ([`super::readiness::take_snapshot`]). A node takes one
+    /// before it changes a workload that depends on something this deploy
+    /// changed, or before it waits for such a workload it left as it was.
+    async fn snapshot(&self, rid: &ResourceId) -> Snapshot;
+
     /// Wait for the object (or, for an import marker, the object it
     /// describes) to be ready. `changes.applied_at` is when this deploy
     /// changed the object, or `None` when it left the object as it was. A
     /// declared failure state the controller last reported before that time
-    /// is not trusted. `changes.inputs_changed` says that this deploy
-    /// changed something the object depends on. A failure that Kubernetes
-    /// retries, such as a crash loop, then counts only when it happens during
-    /// the wait. `on_status` is called on every poll.
+    /// is not trusted. `changes.before` is the [`Snapshot`] taken when this
+    /// deploy changed something the object depends on. A failure that
+    /// Kubernetes retries, such as a crash loop, then counts only when the
+    /// snapshot shows it came later. `on_status` is called on every poll.
     async fn wait_ready(
         &self,
         rid: &ResourceId,

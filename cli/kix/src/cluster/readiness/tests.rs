@@ -3380,9 +3380,7 @@ fn crashing_container(name: &str, restarts: i64) -> Value {
 }
 
 fn snapshot_of(pods: &[Value]) -> Snapshot {
-    let mut snapshot = Snapshot::default();
-    snapshot.record_pods(pods);
-    snapshot
+    Snapshot::new(None, pods)
 }
 
 #[test]
@@ -3403,12 +3401,67 @@ fn a_crash_whose_restart_count_has_not_risen_is_stale() {
         evidence.stale,
         [terminal::StaleFailure {
             pod: "api-0".into(),
-            uid: "u1".into(),
             container: "main".into(),
-            restarts: 5,
             reason: TerminalReason::CrashLoop,
         }]
     );
+}
+
+/// After a node restarts, its container runtime can lose the old
+/// containers, and the kubelet counts restarts from 0 again.
+#[test]
+fn a_crash_after_the_restart_count_dropped_is_terminal() {
+    let snapshot = snapshot_of(&[crashing_pod("u1", 40)]);
+    let (_, message) = terminal::pod_evidence(&crashing_pod("u1", 5), Some(&snapshot))
+        .terminal
+        .expect("terminal");
+    assert!(message.contains("after 5 restarts"), "{message}");
+}
+
+/// Build pod `api-0` with uid `u1` whose container `main` crashed in the
+/// run `ended` after `restarts` restarts.
+fn crashed_run(ended: &str, restarts: i64) -> Value {
+    let mut pod = crashing_pod("u1", restarts);
+    pod["status"]["containerStatuses"][0]["lastState"]["terminated"]["containerID"] = json!(ended);
+    pod
+}
+
+#[test]
+fn a_crash_counts_by_the_container_id_of_the_run_that_ended() {
+    let snapshot = snapshot_of(&[crashed_run("containerd://a", 5)]);
+    let stale = terminal::pod_evidence(&crashed_run("containerd://a", 5), Some(&snapshot));
+    assert_eq!(stale.terminal, None);
+    assert!(
+        terminal::pod_evidence(&crashed_run("containerd://b", 5), Some(&snapshot))
+            .terminal
+            .is_some()
+    );
+    // The container ID decides, also when the restart count moved.
+    assert_eq!(
+        terminal::pod_evidence(&crashed_run("containerd://a", 6), Some(&snapshot)).terminal,
+        None
+    );
+}
+
+/// A run that was going at the snapshot started before this deploy
+/// changed anything, so its crash does not count.
+#[test]
+fn the_crash_of_a_run_going_at_the_snapshot_is_stale() {
+    let mut pod = crashing_pod("u1", 5);
+    pod["status"]["containerStatuses"][0] = json!({
+        "name": "main",
+        "containerID": "containerd://r",
+        "state": {"running": {}},
+        "restartCount": 5,
+        "lastState": {"terminated": {"reason": "Error", "exitCode": 1, "containerID": "containerd://a"}}
+    });
+    let snapshot = snapshot_of(std::slice::from_ref(&pod));
+    pod["status"]["containerStatuses"][0]["state"] = json!({"terminated": {
+        "reason": "Error", "exitCode": 1, "containerID": "containerd://r"
+    }});
+    let evidence = terminal::pod_evidence(&pod, Some(&snapshot));
+    assert_eq!(evidence.terminal, None);
+    assert_eq!(evidence.stale[0].reason, TerminalReason::CrashLoop);
 }
 
 #[test]
@@ -3452,6 +3505,62 @@ fn a_config_error_that_appears_after_the_snapshot_is_terminal() {
     assert_eq!(reason, TerminalReason::ContainerConfig);
     let snapshot = snapshot_of(std::slice::from_ref(&pod));
     assert_eq!(terminal::pod_evidence(&pod, Some(&snapshot)).terminal, None);
+}
+
+/// A config error that changes after the snapshot is a later attempt to
+/// start the container, which failed for another cause.
+#[test]
+fn a_config_error_whose_message_changed_is_terminal() {
+    let config_error = |message: &str| {
+        let mut pod = crashing_pod("u1", 0);
+        pod["status"]["containerStatuses"][0] = json!({
+            "name": "main",
+            "state": {"waiting": {"reason": "CreateContainerConfigError", "message": message}},
+            "restartCount": 0
+        });
+        pod
+    };
+    let snapshot = snapshot_of(&[config_error("secret \"creds\" not found")]);
+    assert_eq!(
+        terminal::pod_evidence(&config_error("secret \"creds\" not found"), Some(&snapshot))
+            .terminal,
+        None
+    );
+    let changed = config_error("couldn't find key password in Secret default/creds");
+    let (reason, _) = terminal::pod_evidence(&changed, Some(&snapshot))
+        .terminal
+        .expect("terminal");
+    assert_eq!(reason, TerminalReason::ContainerConfig);
+}
+
+/// During the back-off the kubelet repeats the error of the last pull
+/// after a prefix, or, before Kubernetes 1.30, gives no error at all.
+#[test]
+fn a_pull_error_counts_when_its_error_changed() {
+    let pull = |reason: &str, message: &str| {
+        let mut pod = pulling_pod(reason, message);
+        pod["metadata"]["uid"] = json!("u1");
+        pod
+    };
+    let snapshot = snapshot_of(&[pull("ErrImagePull", "x:1: not found")]);
+    let current = |pod: Value| {
+        terminal::pod_evidence(&pod, Some(&snapshot))
+            .terminal
+            .is_some()
+    };
+    assert!(!current(pull(
+        "ImagePullBackOff",
+        "Back-off pulling image \"x:1\": ErrImagePull: x:1: not found"
+    )));
+    assert!(!current(pull(
+        "ImagePullBackOff",
+        "Back-off pulling image \"x:1\""
+    )));
+    assert!(current(pull(
+        "ImagePullBackOff",
+        "Back-off pulling image \"x:1\": ErrImagePull: x:1: unauthorized"
+    )));
+    assert!(current(pull("ErrImagePull", "x:1: unauthorized")));
 }
 
 /// The kubelet reports a container that could not start as `StartError`
@@ -3538,25 +3647,18 @@ fn deadline_passed(updated: &str) -> Value {
 
 #[test]
 fn only_the_progress_deadline_seen_at_the_snapshot_is_stale() {
-    let mut snapshot = Snapshot::default();
-    snapshot.record_deadline(&deadline_passed("2026-01-01T00:05:00Z"));
-    snapshot.record_deadline(&deadline_passed("2026-01-01T00:09:00Z"));
+    let snapshot = Snapshot::new(Some(&deadline_passed("2026-01-01T00:05:00Z")), &[]);
     assert!(snapshot.deadline_is_stale(&deadline_passed("2026-01-01T00:05:00Z")));
     assert!(!snapshot.deadline_is_stale(&deadline_passed("2026-01-01T00:11:00Z")));
 
-    let mut before = Snapshot::default();
-    before.record_deadline(&json!({"status": {}}));
+    let before = Snapshot::new(Some(&json!({"status": {}})), &[]);
     assert!(!before.deadline_is_stale(&deadline_passed("2026-01-01T00:05:00Z")));
+    assert!(!Snapshot::default().deadline_is_stale(&deadline_passed("2026-01-01T00:05:00Z")));
 }
 
 mod stale_failure_waits {
     use super::*;
     use crate::cluster::fake_api::FakeApi;
-
-    const UPSTREAM_CHANGED: Changes = Changes {
-        applied_at: None,
-        inputs_changed: true,
-    };
 
     /// A StatefulSet whose one pod is not ready.
     fn statefulset() -> Value {
@@ -3617,12 +3719,9 @@ mod stale_failure_waits {
         deployment
     }
 
-    async fn wait(
-        api: &FakeApi,
-        (group, kind, plural, name): (&str, &str, &str, &str),
-        changes: Changes,
-        timeout: Duration,
-    ) -> ReadinessResult {
+    type Target = (&'static str, &'static str, &'static str, &'static str);
+
+    fn resource((group, kind, plural, name): Target) -> (ApiResource, ResourceId) {
         let ar = ApiResource {
             group: group.into(),
             version: "v1".into(),
@@ -3636,6 +3735,26 @@ mod stale_failure_waits {
             namespace: "default".into(),
             name: name.into(),
         };
+        (ar, rid)
+    }
+
+    /// Return the changes of a deploy that changed something `target`
+    /// depends on, with a snapshot of what `api` holds now.
+    async fn upstream_changed(api: &FakeApi, target: Target) -> Changes {
+        let (ar, rid) = resource(target);
+        Changes {
+            applied_at: None,
+            before: Some(take_snapshot(&api.client(), &ar, &Scope::Namespaced, &rid).await),
+        }
+    }
+
+    async fn wait(
+        api: &FakeApi,
+        target: Target,
+        changes: Changes,
+        timeout: Duration,
+    ) -> ReadinessResult {
+        let (ar, rid) = resource(target);
         wait_for_ready(
             &api.client(),
             &ar,
@@ -3650,9 +3769,9 @@ mod stale_failure_waits {
         .unwrap()
     }
 
-    const STATEFULSET: (&str, &str, &str, &str) = ("apps", "StatefulSet", "statefulsets", "api");
-    const JOB: (&str, &str, &str, &str) = ("batch", "Job", "jobs", "migrate");
-    const DEPLOYMENT: (&str, &str, &str, &str) = ("apps", "Deployment", "deployments", "api");
+    const STATEFULSET: Target = ("apps", "StatefulSet", "statefulsets", "api");
+    const JOB: Target = ("batch", "Job", "jobs", "migrate");
+    const DEPLOYMENT: Target = ("apps", "Deployment", "deployments", "api");
     const IDLE: Duration = Duration::from_secs(10);
 
     /// Change pod `name` after `delay`, as the kubelet does.
@@ -3672,13 +3791,27 @@ mod stale_failure_waits {
     #[tokio::test(start_paused = true)]
     async fn a_pending_back_off_holds_the_idle_budget_and_the_ceiling() {
         let api = FakeApi::new([statefulset(), crashing_pod("u1", 5)]);
-        let result = wait(&api, STATEFULSET, UPSTREAM_CHANGED, IDLE).await;
+        let result = wait(
+            &api,
+            STATEFULSET,
+            upstream_changed(&api, STATEFULSET).await,
+            IDLE,
+        )
+        .await;
         let ReadinessResult::TimedOut { elapsed, message } = &result else {
             panic!("expected a timeout, got {result:?}");
         };
         assert!(
             (Duration::from_secs(310)..Duration::from_secs(315)).contains(elapsed),
             "{elapsed:?}"
+        );
+        assert!(
+            message.starts_with(&format!(
+                "no readiness progress for {}s (idle budget 10s, counted from when a crashed \
+                 container was due to restart): ",
+                elapsed.as_secs()
+            )),
+            "{message}"
         );
         assert!(
             message.ends_with(
@@ -3702,7 +3835,13 @@ mod stale_failure_waits {
                 "ready": false
             });
         });
-        let result = wait(&api, STATEFULSET, UPSTREAM_CHANGED, IDLE).await;
+        let result = wait(
+            &api,
+            STATEFULSET,
+            upstream_changed(&api, STATEFULSET).await,
+            IDLE,
+        )
+        .await;
         let ReadinessResult::TimedOut { elapsed, message } = &result else {
             panic!("expected a timeout, got {result:?}");
         };
@@ -3720,7 +3859,13 @@ mod stale_failure_waits {
             pod["status"]["containerStatuses"][0]["restartCount"] = json!(6);
         });
         let started = tokio::time::Instant::now();
-        let result = wait(&api, STATEFULSET, UPSTREAM_CHANGED, IDLE).await;
+        let result = wait(
+            &api,
+            STATEFULSET,
+            upstream_changed(&api, STATEFULSET).await,
+            IDLE,
+        )
+        .await;
         assert!(
             matches!(&result, ReadinessResult::Failed { message, .. } if message.starts_with("CrashLoopBackOff: pod api-0/main")),
             "{result:?}"
@@ -3731,7 +3876,7 @@ mod stale_failure_waits {
     #[tokio::test(start_paused = true)]
     async fn a_job_pod_gets_advice_to_wait() {
         let api = FakeApi::new(job_and_pod());
-        let result = wait(&api, JOB, UPSTREAM_CHANGED, IDLE).await;
+        let result = wait(&api, JOB, upstream_changed(&api, JOB).await, IDLE).await;
         let ReadinessResult::TimedOut { message, .. } = &result else {
             panic!("expected a timeout, got {result:?}");
         };
@@ -3777,11 +3922,11 @@ mod stale_failure_waits {
     async fn a_freshly_applied_deployment_with_a_pull_error_fails_at_once() {
         let applied = Changes {
             applied_at: Some(chrono::Utc::now()),
-            inputs_changed: false,
+            before: None,
         };
         let api = FakeApi::new([deployment(json!({})), pulling("p1")]);
         let started = tokio::time::Instant::now();
-        let result = wait(&api, DEPLOYMENT, applied, IDLE).await;
+        let result = wait(&api, DEPLOYMENT, applied.clone(), IDLE).await;
         assert!(
             matches!(&result, ReadinessResult::Failed { message, .. } if message.starts_with("ImagePullBackOff")),
             "{result:?}"
@@ -3796,8 +3941,8 @@ mod stale_failure_waits {
             inserter.insert(pulling("p2"));
         });
         let changes = Changes {
-            inputs_changed: true,
-            ..applied
+            applied_at: applied.applied_at,
+            ..upstream_changed(&api, DEPLOYMENT).await
         };
         let result = wait(&api, DEPLOYMENT, changes, IDLE).await;
         assert!(
@@ -3806,10 +3951,141 @@ mod stale_failure_waits {
         );
     }
 
+    /// The snapshot is taken before the apply, so a pod the apply makes is
+    /// new, even when it already fails at the first scan.
+    #[tokio::test(start_paused = true)]
+    async fn a_pod_the_apply_made_fails_at_once_even_at_the_first_scan() {
+        let api = FakeApi::new([deployment(json!({}))]);
+        let mut changes = upstream_changed(&api, DEPLOYMENT).await;
+        changes.applied_at = Some(chrono::Utc::now());
+        api.insert(pulling("p1"));
+        let started = tokio::time::Instant::now();
+        let result = wait(&api, DEPLOYMENT, changes, IDLE).await;
+        assert!(
+            matches!(&result, ReadinessResult::Failed { message, .. } if message.starts_with("ImagePullBackOff")),
+            "{result:?}"
+        );
+        assert_eq!(started.elapsed(), Duration::ZERO);
+
+        // A Deployment the apply created has an empty snapshot.
+        let api = FakeApi::new([]);
+        let mut changes = upstream_changed(&api, DEPLOYMENT).await;
+        assert_eq!(changes.before, Some(Snapshot::default()));
+        changes.applied_at = Some(chrono::Utc::now());
+        api.insert(deployment(json!({})));
+        api.insert(pulling("p1"));
+        let result = wait(&api, DEPLOYMENT, changes, IDLE).await;
+        assert!(
+            matches!(&result, ReadinessResult::Failed { .. }),
+            "{result:?}"
+        );
+    }
+
+    /// A pod that was there before the apply is in the snapshot, so its
+    /// failure waits for a new attempt.
+    #[tokio::test(start_paused = true)]
+    async fn a_pod_from_before_the_apply_is_stale() {
+        let api = FakeApi::new([deployment(json!({})), pulling("p1")]);
+        let mut changes = upstream_changed(&api, DEPLOYMENT).await;
+        changes.applied_at = Some(chrono::Utc::now());
+        let result = wait(&api, DEPLOYMENT, changes, IDLE).await;
+        let ReadinessResult::TimedOut { message, .. } = &result else {
+            panic!("expected a timeout, got {result:?}");
+        };
+        assert!(
+            message.contains("Kubernetes keeps trying to start the container."),
+            "{message}"
+        );
+    }
+
+    /// Pod `api-1` of the StatefulSet, whose container runs in run `r1`.
+    fn running_pod() -> Value {
+        let mut pod = crashing_pod("u2", 5);
+        pod["metadata"]["name"] = json!("api-1");
+        pod["status"]["containerStatuses"][0] = json!({
+            "name": "main",
+            "containerID": "containerd://r1",
+            "state": {"running": {}},
+            "restartCount": 5,
+            "ready": false
+        });
+        pod
+    }
+
+    /// A second crash from before the change, seen later in the wait, does
+    /// not extend the budgets again.
+    #[tokio::test(start_paused = true)]
+    async fn two_stale_crashes_extend_the_wait_once() {
+        let api = FakeApi::new([statefulset(), crashing_pod("u1", 5), running_pod()]);
+        let changes = upstream_changed(&api, STATEFULSET).await;
+        later(&api, 250, "api-1", |pod| {
+            pod["status"]["containerStatuses"][0] = json!({
+                "name": "main",
+                "state": {"waiting": {"reason": "CrashLoopBackOff"}},
+                "restartCount": 5,
+                "lastState": {"terminated": {
+                    "reason": "Error", "exitCode": 1, "containerID": "containerd://r1"
+                }}
+            });
+        });
+        let result = wait(&api, STATEFULSET, changes, IDLE).await;
+        let ReadinessResult::TimedOut { elapsed, message } = &result else {
+            panic!("expected a timeout, got {result:?}");
+        };
+        assert!(
+            (Duration::from_secs(310)..Duration::from_secs(315)).contains(elapsed),
+            "{elapsed:?}"
+        );
+        assert!(
+            message.contains(
+                "Pods api-0, api-1 failed before this deploy changed something the workload \
+                 depends on, so Kix waited for them to run again. The containers are waiting \
+                 out a crash-loop back-off of up to 5 minutes. Wait for the containers to \
+                 restart and deploy again, or run `kubectl delete pod -n default api-0 api-1` \
+                 to start them now."
+            ),
+            "{message}"
+        );
+    }
+
+    /// A stale pull error next to a stale crash does not take away the
+    /// crash's time to restart.
+    #[tokio::test(start_paused = true)]
+    async fn a_stale_crash_beside_a_stale_pull_error_still_waits_for_the_restart() {
+        let mut pull = pulling("u2");
+        pull["metadata"]["name"] = json!("api-1");
+        pull["metadata"]["labels"] = json!({"app": "api", "controller-revision-hash": "rev-1"});
+        let api = FakeApi::new([statefulset(), crashing_pod("u1", 5), pull]);
+        let result = wait(
+            &api,
+            STATEFULSET,
+            upstream_changed(&api, STATEFULSET).await,
+            IDLE,
+        )
+        .await;
+        let ReadinessResult::TimedOut { elapsed, message } = &result else {
+            panic!("expected a timeout, got {result:?}");
+        };
+        assert!(
+            (Duration::from_secs(310)..Duration::from_secs(315)).contains(elapsed),
+            "{elapsed:?}"
+        );
+        assert!(
+            message.contains("Kubernetes keeps trying to start the containers."),
+            "{message}"
+        );
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_stale_progress_deadline_waits_and_a_fresh_one_fails() {
         let api = FakeApi::new([deployment(deadline_passed("2026-01-01T00:05:00Z"))]);
-        let result = wait(&api, DEPLOYMENT, UPSTREAM_CHANGED, IDLE).await;
+        let result = wait(
+            &api,
+            DEPLOYMENT,
+            upstream_changed(&api, DEPLOYMENT).await,
+            IDLE,
+        )
+        .await;
         let ReadinessResult::TimedOut { message, .. } = &result else {
             panic!("expected a timeout, got {result:?}");
         };
@@ -3830,7 +4106,13 @@ mod stale_failure_waits {
             });
         });
         let started = tokio::time::Instant::now();
-        let result = wait(&api, DEPLOYMENT, UPSTREAM_CHANGED, IDLE).await;
+        let result = wait(
+            &api,
+            DEPLOYMENT,
+            upstream_changed(&api, DEPLOYMENT).await,
+            IDLE,
+        )
+        .await;
         assert!(
             matches!(&result, ReadinessResult::Failed { message, .. } if message.starts_with("ProgressDeadlineExceeded")),
             "{result:?}"

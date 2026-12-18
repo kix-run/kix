@@ -60,13 +60,11 @@ pub fn classify_pod_terminal(pod: &Value) -> Option<(TerminalReason, String)> {
 }
 
 /// A failure of a container that a readiness wait does not count, because
-/// the container has not run again since the wait took its [`Snapshot`].
+/// the container has not run again since its [`Snapshot`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct StaleFailure {
     pub pod: String,
-    pub uid: String,
     pub container: String,
-    pub restarts: i64,
     pub reason: TerminalReason,
 }
 
@@ -76,7 +74,7 @@ pub(super) struct StaleFailure {
 pub(super) struct PodEvidence {
     /// The first failure that counts, which ends the wait.
     pub terminal: Option<(TerminalReason, String)>,
-    /// Every failure the snapshot shows to be older than the wait.
+    /// Every failure the snapshot shows to be older than the change.
     pub stale: Vec<StaleFailure>,
 }
 
@@ -84,8 +82,7 @@ pub(super) struct PodEvidence {
 /// that are stale.
 ///
 /// Without a `snapshot` every failure counts. With one, a failure counts
-/// only when [`Snapshot::is_current`] says it happened after the wait
-/// started.
+/// only when [`Snapshot::is_current`] says it happened after the snapshot.
 pub(super) fn pod_evidence(pod: &Value, snapshot: Option<&Snapshot>) -> PodEvidence {
     let pod_name = pod
         .pointer("/metadata/name")
@@ -112,13 +109,11 @@ pub(super) fn pod_evidence(pod: &Value, snapshot: Option<&Snapshot>) -> PodEvide
             }
             evidence.stale.push(StaleFailure {
                 pod: pod_name.to_string(),
-                uid: pod_uid(pod).to_string(),
                 container: cs
                     .get("name")
                     .and_then(Value::as_str)
                     .unwrap_or("?")
                     .to_string(),
-                restarts: restart_count(cs),
                 reason,
             });
         }
@@ -141,12 +136,6 @@ pub(super) fn pods_evidence(pods: &[Value], snapshot: Option<&Snapshot>) -> PodE
         terminal: None,
         stale,
     }
-}
-
-fn pod_uid(pod: &Value) -> &str {
-    pod.pointer("/metadata/uid")
-        .and_then(Value::as_str)
-        .unwrap_or("")
 }
 
 pub(super) fn restart_count(cs: &Value) -> i64 {
@@ -592,7 +581,7 @@ async fn current_revision_pods(
 
 /// List pods matching a workload's label selector, or `None` when the API
 /// refuses or fails the request.
-async fn try_list_pods(
+pub(super) async fn try_list_pods(
     client: &Client,
     namespace: &str,
     label_selector: &str,
@@ -718,7 +707,7 @@ pub(super) async fn read_rollout_pods(
 
 /// Return true if `kind` creates pods that can be inspected for terminal
 /// container failures.
-fn has_pods(kind: GroupKind<'_>) -> bool {
+pub(super) fn has_pods(kind: GroupKind<'_>) -> bool {
     matches!(
         kind,
         kinds::DEPLOYMENT
@@ -743,10 +732,10 @@ pub(super) struct ScanResult {
     /// holds the same current-revision pods.
     pub rollout: Option<RolloutPods>,
     /// The pod failures the scan did not count, because the snapshot shows
-    /// them to be older than the wait.
+    /// them to be older than this deploy's change.
     pub stale: Vec<StaleFailure>,
-    /// The message of a progress deadline the Deployment had passed when
-    /// the wait took its snapshot, which the scan did not count.
+    /// The message of a progress deadline the Deployment had passed at the
+    /// snapshot, which the scan did not count.
     pub stale_deadline: Option<String>,
 }
 
@@ -818,30 +807,24 @@ pub(crate) const TERMINATION_OUTPUT_LINES: usize = 20;
 /// A rollout workload whose controller has not yet acted on the current spec
 /// is not judged at all, because every signal it has describes the old spec.
 ///
-/// With a `snapshot`, the scan first records in it what it has not recorded
-/// yet: the Deployment's progress deadline and the pods it reads. A failure
-/// the snapshot shows to be older than the wait does not count and comes
-/// back in `stale` or `stale_deadline`. A failed Job always counts, because
-/// it does not run again.
+/// With a `snapshot`, a failure the snapshot shows to be older than this
+/// deploy's change does not count and comes back in `stale` or
+/// `stale_deadline`. A failed Job always counts, because it does not run
+/// again.
 pub(super) async fn scan_terminal(
     client: &Client,
     obj: &DynamicObject,
     kind: GroupKind<'_>,
     namespace: &str,
-    mut snapshot: Option<&mut Snapshot>,
+    snapshot: Option<&Snapshot>,
 ) -> ScanResult {
     if !rollout_observed(obj, kind) {
         return ScanResult::default();
     }
-    if let Some(snapshot) = snapshot.as_deref_mut() {
-        snapshot.record_deadline(&obj.data);
-    }
     let mut stale_deadline = None;
     if let Some(hit) = classify_workload_terminal(&obj.data, kind) {
         if hit.0 == TerminalReason::ProgressDeadline
-            && snapshot
-                .as_deref()
-                .is_some_and(|s| s.deadline_is_stale(&obj.data))
+            && snapshot.is_some_and(|s| s.deadline_is_stale(&obj.data))
         {
             stale_deadline = Some(hit.1);
         } else {
@@ -867,9 +850,6 @@ pub(super) async fn scan_terminal(
             return nothing();
         };
         let pods = rollout.current.clone();
-        if let Some(snapshot) = snapshot.as_deref_mut() {
-            snapshot.record_pods(&pods);
-        }
         // Only pods known to be of the current revision can show whether the
         // current pod template got its cloud identity, because older pods may
         // run an older identity.
@@ -886,7 +866,7 @@ pub(super) async fn scan_terminal(
         } else {
             None
         };
-        let evidence = pods_evidence(&pods, snapshot.as_deref());
+        let evidence = pods_evidence(&pods, snapshot);
         return ScanResult {
             terminal: identity.or(evidence.terminal),
             pull_retrying: pods.iter().find_map(transient_pull_error),
@@ -910,10 +890,7 @@ pub(super) async fn scan_terminal(
     let Some(pods) = try_list_pods(client, namespace, &selector).await else {
         return nothing();
     };
-    if let Some(snapshot) = snapshot.as_deref_mut() {
-        snapshot.record_pods(&pods);
-    }
-    let evidence = pods_evidence(&pods, snapshot.as_deref());
+    let evidence = pods_evidence(&pods, snapshot);
     let pull_retrying = pods.iter().find_map(transient_pull_error);
     ScanResult {
         terminal: evidence.terminal,

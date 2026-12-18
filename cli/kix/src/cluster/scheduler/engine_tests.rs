@@ -4401,7 +4401,8 @@ async fn a_fresh_deploy_under_network_policy_finishes() {
 fn inputs_changed(ops: &ScriptedOps, name: &str) -> bool {
     ops.changes_received(&rid("Deployment", name))
         .expect("a readiness wait")
-        .inputs_changed
+        .before
+        .is_some()
 }
 
 /// An unchanged object below changed ones knows that something it depends
@@ -4433,6 +4434,15 @@ async fn an_unchanged_node_below_two_changed_nodes_is_told_of_the_change() {
         None
     );
     assert!(inputs_changed(&ops, "api"));
+
+    // The snapshot of a node that applies comes before its apply.
+    let calls = ops.calls();
+    let at = |call: Call| calls.iter().position(|c| *c == call);
+    let api = rid("Deployment", "api");
+    let db = rid("Deployment", "db");
+    assert!(at(Call::Snapshot(api.clone())) < at(Call::ApplyStart(api)));
+    assert!(at(Call::Snapshot(db.clone())) < at(Call::ReadyStart(db)));
+    assert_eq!(at(Call::Snapshot(rid("Deployment", "grant"))), None);
 }
 
 /// An unchanged object that depends on nothing this deploy changed is

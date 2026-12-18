@@ -63,11 +63,12 @@ first, the message shows the last pull error.
 A deploy can fix the cause of a pod failure without changing the workload.
 For example, a deploy may apply a Job that grants a missing database
 permission to a Deployment whose pods are in `CrashLoopBackOff`. When a deploy
-changes something a workload depends on, Kix notes the workload's pods as its
-wait starts. A failure then counts only when it comes from a new pod or from a
-container that has restarted since. A crashed container waits out a
-crash-loop back-off of up to 5 minutes before it restarts, and Kix waits for
-that restart before the timeout starts. If the wait still runs out, the
+changes something a workload depends on, Kix notes the workload's pods before
+it applies the workload, or before it waits for a workload it did not change.
+A failure then counts only when it comes from a new pod, from a container that
+has run again since, or as an error the container did not report before. A
+crashed container waits out a crash-loop back-off of up to 5 minutes before it
+restarts, and Kix waits for that restart once, before the timeout starts. If the wait still runs out, the
 message says the pod failed before the change. Wait for the container to
 restart and deploy again, or start a new pod now with `kubectl delete pod`.
 For a Job's pod, wait for the restart. A progress deadline that a Deployment
