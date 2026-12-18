@@ -800,13 +800,25 @@ in
           # Workload spec fields from the interceptors, such as a Deployment's
           # `strategy`, merged the same way below `spec`.
           interceptorSpec = builtins.foldl' (acc: r: (r.spec or { }) // acc) { } interceptorResults;
-          specWithInterceptors = interceptorSpec // workloadInput.spec;
+          # An author value that only restates the Kubernetes default (null,
+          # `{ }`, or a `RollingUpdate` strategy with no `rollingUpdate`)
+          # leaves a field an interceptor sets to the interceptor.
+          restatesDefault =
+            name: value:
+            value == null || value == { } || (name == "strategy" && value == { type = "RollingUpdate"; });
+          overInterceptor =
+            fromInterceptors: author:
+            fromInterceptors
+            // lib.filterAttrs (
+              name: value: !(fromInterceptors ? ${name} && restatesDefault name value)
+            ) author;
+          specWithInterceptors = overInterceptor interceptorSpec workloadInput.spec;
           # The path below `spec` to the pod spec.
           podSpecPath = builtins.tail (workloadKinds.templatePathOf workloadKind) ++ [ "spec" ];
           mergeAt =
             path: obj:
             if path == [ ] then
-              interceptorPodSpec // obj
+              overInterceptor interceptorPodSpec obj
             else
               obj
               // {
@@ -896,9 +908,13 @@ in
           }
         else if (a.max or null) == null then
           null
-        else if !builtins.isString (a.reason or "") then
+        else if a ? reason && !availabilityLib.isReason a.reason then
           fail {
-            message = "${subject} availability.reason must be a string, got ${builtins.typeOf a.reason}.";
+            message =
+              if builtins.isString a.reason then
+                "${subject} availability.reason is blank."
+              else
+                "${subject} availability.reason must be a string, got ${builtins.typeOf a.reason}.";
             fix = "Set availability.reason to a sentence explaining why this workload cannot run at a higher level, for example `availability.reason = \"Only one pod can write to the SQLite database at a time.\";`.";
           }
         else

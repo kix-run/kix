@@ -620,7 +620,10 @@ in
     in
     (
       evalFails (at surging { } { })
-      && evalFails (at { type = "RollingUpdate"; } { } { })
+      # A strategy that only restates the default gets Kix's rollout.
+      &&
+        (workloadOf "Deployment" (at { type = "RollingUpdate"; } { } { }))
+        .spec.strategy.rollingUpdate.maxSurge == 0
       && evalFails (at { rollingUpdate.maxUnavailable = 1; } { } { })
       && builds (at surging { surge = reason; } { })
       && (workloadOf "Deployment" (at surging { surge = reason; } { })).spec.strategy == surging

@@ -60,8 +60,11 @@ in
         level = ctx.availability.level;
         spec = ctx.workloadInput.spec or { };
         spreads = needsSpread kind level spec;
+        # A null `topologySpreadConstraints` is the same as none.
         derive =
-          spreads && failureDomainKeys != [ ] && !((spec.template.spec or { }) ? topologySpreadConstraints);
+          spreads
+          && failureDomainKeys != [ ]
+          && ((spec.template.spec or { }).topologySpreadConstraints or null) == null;
         # The core refuses placement at `node` and `zone` that lets
         # replicas share a node or zone, whoever wrote it.
         limited = spreads && failureDomainKeys != [ ] && avail.atLeast "node" level;
@@ -106,7 +109,7 @@ in
         # interceptor did not derive has placement its author chose.
         authorPlaced =
           r:
-          (r.rawManifest.spec.template.spec or { }) ? topologySpreadConstraints
+          ((r.rawManifest.spec.template.spec or { }).topologySpreadConstraints or null) != null
           && !((ctx.marksOf r).derivedSpread or false)
           && !((ctx.marksOf r).limited or false);
         uncovered = builtins.filter (r: !(builtins.any (isCoveredBy r.rawManifest) pdbs)) workloads;

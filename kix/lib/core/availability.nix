@@ -79,6 +79,10 @@ let
       fix = "Give an entry for every level: ${lib.concatStringsSep ", " levels}.";
     };
 
+  # Return true when `v` is a string with more than blanks in it. A reason
+  # of "" or " " says nothing, so every check that asks for one refuses it.
+  isReason = v: builtins.isString v && lib.trim v != "";
+
   # Extract `max` from a package's `meta.availability` attrset, or return null.
   # The attrset may also set `reason`, a sentence that says why the package
   # cannot run above `max` (`ceilingReasonOfMeta`).
@@ -106,10 +110,14 @@ let
         message = "meta.availability has unknown attribute(s): ${lib.concatStringsSep ", " unknown}.";
         fix = "Use only `max` and `reason` in meta.availability.";
       }
-    else if !builtins.isString (value.reason or "") then
+    else if value ? reason && !isReason value.reason then
       fail {
         instance = where;
-        message = "meta.availability.reason must be a string, got ${builtins.typeOf value.reason}.";
+        message =
+          if builtins.isString value.reason then
+            "meta.availability.reason is blank."
+          else
+            "meta.availability.reason must be a string, got ${builtins.typeOf value.reason}.";
         fix = "Set meta.availability.reason to a sentence explaining why the package cannot run at a higher level, for example `meta.availability.reason = \"Only one pod can write to the SQLite database at a time.\";`.";
       }
     else
@@ -292,12 +300,14 @@ let
             }. Kix stopped evaluation.";
         fix = "Set `count` to 2 or more, or remove ${what} to keep the default limit of 1 replica per node or zone.";
       }
-    else if !builtins.isString (value.reason or null) then
+    else if !isReason (value.reason or null) then
       refuse {
         id = "K4173";
         message =
           if !(value ? reason) then
             "${what} is missing `reason`, which must explain why multiple replicas can share a node or zone. Kix stopped evaluation."
+          else if builtins.isString value.reason then
+            "`reason` in ${what} is blank; it must explain why multiple replicas can share a node or zone. Kix stopped evaluation."
           else
             "`reason` in ${what} must be a string explaining why multiple replicas can share a node or zone, got ${builtins.typeOf value.reason}. Kix stopped evaluation.";
         fix = "Set `reason` to a short explanation, for example `reason = \"Workers scale with queue depth past the node count.\";`.";
@@ -318,9 +328,7 @@ let
       unknown =
         if builtins.isAttrs value then builtins.attrNames (removeAttrs value [ "reason" ]) else [ ];
     in
-    if
-      builtins.isAttrs value && builtins.attrNames value == [ "reason" ] && builtins.isString value.reason
-    then
+    if builtins.isAttrs value && builtins.attrNames value == [ "reason" ] && isReason value.reason then
       value
     else
       fail (
@@ -335,6 +343,8 @@ let
               }; only `reason` is allowed. Kix stopped evaluation."
             else if !(value ? reason) then
               "${what} is missing `reason`. Kix stopped evaluation."
+            else if builtins.isString value.reason then
+              "`reason` in ${what} is blank. Kix stopped evaluation."
             else
               "`reason` in ${what} must be a string, got ${builtins.typeOf value.reason}. Kix stopped evaluation.";
           fix = "Set ${what} to `{ reason = \"...\"; }` explaining why this Deployment must start new pods before stopping old ones.";
@@ -852,6 +862,7 @@ in
 {
   inherit
     levels
+    isReason
     rank
     checkCeiling
     ceilingOfMeta

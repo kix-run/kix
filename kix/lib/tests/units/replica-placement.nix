@@ -40,6 +40,7 @@ let
       args ? { },
       podExtra ? { },
       podOf ? (_self: { }),
+      specExtra ? { },
       labels ? { },
       extra ? (_scope: _self: { }),
     }:
@@ -71,7 +72,8 @@ let
                   // podOf self;
                 };
               }
-              // lib.optionalAttrs (replicas != null) { inherit replicas; };
+              // lib.optionalAttrs (replicas != null) { inherit replicas; }
+              // specExtra;
             }
             // args
           );
@@ -572,4 +574,350 @@ in
       )
     )
     || throw "ceiling reason";
+
+  # A ceiling of `node` under an instance at `zone` lets replicas share a
+  # zone, so it needs its reason too.
+  replica-placement-node-ceiling-at-zone =
+    let
+      packageCapped =
+        availability:
+        atZone (
+          pkg { }
+          // {
+            meta = {
+              version = "test";
+              inherit availability;
+            };
+          }
+        );
+      reason = "The replicas talk over a link that does not cross zones.";
+    in
+    (
+      evalFails (
+        atZone (pkg {
+          args.availability.max = "node";
+        })
+      )
+      && evalFails (packageCapped {
+        max = "node";
+      })
+      && builds (
+        atZone (pkg {
+          args.availability = {
+            max = "node";
+            inherit reason;
+          };
+        })
+      )
+      && builds (packageCapped {
+        max = "node";
+        inherit reason;
+      })
+    )
+    || throw "node ceiling at zone";
+
+  # A reason of blanks says nothing.
+  replica-placement-blank-reasons =
+    (
+      evalFails (
+        atNode (pkg {
+          args.replicasPerDomain = {
+            count = 2;
+            reason = "";
+          };
+        })
+      )
+      && evalFails (
+        atNode (pkg {
+          args.availability = {
+            max = "pod";
+            reason = " ";
+          };
+        })
+      )
+      && evalFails (
+        atNode (pkg {
+          args.surge.reason = "";
+        })
+      )
+      && evalFails (
+        atNode (
+          pkg { }
+          // {
+            meta = {
+              version = "test";
+              availability = {
+                max = "pod";
+                reason = "";
+              };
+            };
+          }
+        )
+      )
+      && builds (
+        atNode (pkg {
+          args.surge.reason = "The pods warm a cache before they serve.";
+        })
+      )
+    )
+    || throw "blank reasons";
+
+  # A ceiling of `none` runs one pod at a time, so no autoscaler may scale
+  # it, whatever its replica count.
+  replica-placement-none-ceiling-scaled =
+    let
+      withScaler =
+        { replicas, args }:
+        mkCluster [
+          multiNode
+          (atLevel "node")
+          { instances.appns.web.package = pkg { inherit replicas args; }; }
+          { instances.appns.scaler.package = hpaIn "web"; }
+        ];
+      none.availability = {
+        max = "none";
+        reason = "One pod holds the lock.";
+      };
+    in
+    (
+      evalFails (withScaler {
+        replicas = null;
+        args = none;
+      })
+      && evalFails (withScaler {
+        replicas = 1;
+        args = none;
+      })
+      && builds (
+        clusterOf [ multiNode (atLevel "node") ] (pkg {
+          replicas = 1;
+          args = none;
+        })
+      )
+    )
+    || throw "none ceiling scaled";
+
+  # A ReplicaSet or ReplicationController gets no spread, so at `node` it
+  # may run one pod only.
+  replica-placement-bare-replica-sets =
+    let
+      bare =
+        {
+          kind,
+          replicas,
+          level ? "node",
+        }:
+        mkCluster [
+          multiNode
+          (atLevel level)
+          {
+            instances.appns.rs.package = {
+              meta.version = "test";
+              build =
+                { self, scope, ... }:
+                {
+                  root = self.set;
+                  set = scope.mkResource {
+                    apiVersion = if kind == "ReplicaSet" then "apps/v1" else "v1";
+                    inherit kind;
+                    name = "rs";
+                    spec = {
+                      inherit replicas;
+                      selector = if kind == "ReplicaSet" then { matchLabels.app = "rs"; } else { app = "rs"; };
+                      template = {
+                        metadata.labels.app = "rs";
+                        spec.containers = [
+                          (
+                            {
+                              name = "c";
+                              image = "example/web:1";
+                            }
+                            // containerBase
+                          )
+                        ];
+                      };
+                    };
+                  };
+                };
+            };
+          }
+        ];
+    in
+    (
+      evalFails (bare {
+        kind = "ReplicaSet";
+        replicas = 3;
+      })
+      && evalFails (bare {
+        kind = "ReplicationController";
+        replicas = 3;
+      })
+      && builds (bare {
+        kind = "ReplicaSet";
+        replicas = 1;
+      })
+      && builds (bare {
+        kind = "ReplicaSet";
+        replicas = 3;
+        level = "pod";
+      })
+    )
+    || throw "bare replica sets";
+
+  # Any object with `spec.scaleTargetRef` scales its target, such as a KEDA
+  # HTTPScaledObject. One whose maximum is 1 adds no replica.
+  replica-placement-any-scaler =
+    let
+      httpScaled =
+        scope: _self:
+        let
+          crd = scope.mkCRDRef {
+            controller = null;
+            group = "http.keda.sh";
+            kind = "HTTPScaledObject";
+            plural = "httpscaledobjects";
+            version = "v1alpha1";
+            holdsData = _: false;
+          };
+        in
+        {
+          scaled = scope.mkCR crd {
+            name = "web";
+            spec = {
+              hosts = [ "web.example" ];
+              scaleTargetRef = {
+                name = "web";
+                kind = "Deployment";
+                apiVersion = "apps/v1";
+                service = "web";
+                port = 80;
+              };
+              replicas = {
+                min = 1;
+                max = 10;
+              };
+            };
+          };
+        };
+      hpaMax = max: scope: _self: {
+        hpa = scope.mkResource {
+          apiVersion = "autoscaling/v2";
+          kind = "HorizontalPodAutoscaler";
+          name = "web";
+          spec = {
+            scaleTargetRef = {
+              apiVersion = "apps/v1";
+              kind = "Deployment";
+              name = "web";
+            };
+            minReplicas = 1;
+            maxReplicas = max;
+          };
+        };
+      };
+    in
+    (
+      evalFails (
+        atNode (pkg {
+          replicas = 1;
+          extra = httpScaled;
+        })
+      )
+      && evalFails (
+        atNode (pkg {
+          replicas = 1;
+          extra = hpaMax 2;
+        })
+      )
+      && builds (
+        atNode (pkg {
+          replicas = 1;
+          extra = hpaMax 1;
+        })
+      )
+    )
+    || throw "any scaler";
+
+  # A strategy or spread that only restates the Kubernetes default gets
+  # what Kix derives, where it was refused before.
+  replica-placement-default-restated =
+    let
+      deployment = args: byName "web" (ofKind "Deployment" (manifests (atNode (pkg args))));
+      noSurge = d: d.spec.strategy.rollingUpdate.maxSurge == 0;
+      spread = d: d.spec.template.spec.topologySpreadConstraints != null;
+    in
+    (
+      noSurge (deployment {
+        specExtra.strategy = { };
+      })
+      && noSurge (deployment {
+        specExtra.strategy = null;
+      })
+      && noSurge (deployment {
+        specExtra.strategy.type = "RollingUpdate";
+      })
+      && spread (deployment {
+        podExtra.topologySpreadConstraints = null;
+      })
+      && evalFails (
+        atNode (pkg {
+          podExtra.topologySpreadConstraints = [ ];
+        })
+      )
+      && evalFails (
+        atNode (pkg {
+          specExtra.strategy = {
+            type = "RollingUpdate";
+            rollingUpdate.maxSurge = 1;
+          };
+        })
+      )
+    )
+    || throw "default restated";
+
+  # With spec.replicas unset and no autoscaler, Kubernetes runs one pod, so
+  # K3658 says to set it to 1.
+  replica-placement-shared-claim-unset-fix =
+    let
+      checks = (import ../../eval/availability.nix { inherit lib; }).clusterChecks;
+      resources = [
+        {
+          _build.availability.level = "node";
+          rawManifest = {
+            apiVersion = "apps/v1";
+            kind = "Deployment";
+            metadata = {
+              name = "web";
+              namespace = "appns";
+            };
+            spec.template.spec.volumes = [
+              {
+                name = "d";
+                persistentVolumeClaim.claimName = "data";
+              }
+            ];
+          };
+        }
+        {
+          rawManifest = {
+            apiVersion = "v1";
+            kind = "PersistentVolumeClaim";
+            metadata = {
+              name = "data";
+              namespace = "appns";
+            };
+            spec.accessModes = [ "ReadWriteOnce" ];
+          };
+        }
+      ];
+      problems = checks {
+        inherit resources;
+        ownerOf = _: "appns/web";
+      };
+    in
+    (
+      map (p: p.id) problems == [ "K3658" ]
+      && lib.hasPrefix "Set spec.replicas = 1" (builtins.head problems).fix
+    )
+    || throw "shared claim fix: ${builtins.toJSON problems}";
 }
