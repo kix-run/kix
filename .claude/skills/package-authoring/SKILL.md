@@ -301,9 +301,10 @@ the defaults fails there.
   (`kix/contracts/stable/redis.nix`).
 - A package that renames a dependency sets `deps.<arg>.renamedFrom = { name
   = "<old name>"; id = "K1234"; }`, with the id of the `error` change
-  record. A package outside Kix has no change record and can leave `id`
-  out. The error for a missing dependency then carries the id, if any, and
-  says what the dependency was called before (`checkDepsKeys` and
+  record; custom packages can omit `id`. Setting `deps.<old name>` then
+  fails with `[<id>]` (or `[K3646]` when `id` is unset) and names `<arg>`,
+  and a missing `<arg>` error reports `<old name>` and includes `[<id>]`
+  when `id` is set (`checkDepsKeys` and
   `resolveArg` in `kix/lib/eval/resolve.nix`).
 - A consumer that reads an optional field (`username`, `extensions`, `tls`)
   handles its absence on a `kix.mkImport` stand-in
