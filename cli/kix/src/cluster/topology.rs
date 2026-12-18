@@ -18,10 +18,17 @@
 //! [`assess_replica_fit`] compares each workload's replica count with the
 //! nodes it can use, and [`ReplicaOverflow`] formats each workload that does
 //! not fit.
+//!
+//! Pods that already share a node or zone beyond that cap, and keep data on
+//! their node, stop the first rollout under it. [`list_live_pods`] reads the
+//! running pods and their volumes, [`assess_shared_domains`] finds them, and
+//! [`SharedDomain`] says what to move before the deploy.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use k8s_openapi::api::core::v1::{Node, Taint};
+use k8s_openapi::api::core::v1::{
+    Node, PersistentVolume, PersistentVolumeClaim, PersistentVolumeSpec, Pod, Taint,
+};
 use kube::{Api, Client, api::ListParams};
 use serde_json::Value;
 
@@ -561,6 +568,403 @@ fn tolerates(toleration: &Value, taint: &Taint) -> bool {
     }
 }
 
+/// A running pod of the cluster, as [`assess_shared_domains`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LivePod {
+    pub namespace: String,
+    pub name: String,
+    /// The node the pod runs on.
+    pub node: String,
+    pub labels: BTreeMap<String, String>,
+    /// The PersistentVolumeClaims whose volume is bound to one node: the
+    /// PersistentVolume is `local`, `hostPath`, or has required node affinity.
+    pub node_bound_claims: Vec<String>,
+    /// The names of the pod's `hostPath` volumes.
+    pub host_paths: Vec<String>,
+}
+
+impl LivePod {
+    fn node_bound(&self) -> bool {
+        !self.node_bound_claims.is_empty() || !self.host_paths.is_empty()
+    }
+
+    fn volumes(&self) -> String {
+        let mut parts: Vec<String> = self
+            .node_bound_claims
+            .iter()
+            .map(|c| format!("PersistentVolumeClaim {c}"))
+            .collect();
+        parts.extend(
+            self.host_paths
+                .iter()
+                .map(|v| format!("hostPath volume {v}")),
+        );
+        join_and(&parts)
+    }
+}
+
+/// Pods of one workload that already share a node or zone beyond its hard
+/// spread, where at least one of them keeps data on its node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedDomain {
+    pub workload: String,
+    /// `Deployment` or `StatefulSet`.
+    pub kind: String,
+    pub key: String,
+    /// The node's or zone's value of `key`.
+    pub domain: String,
+    /// The constraint's `maxSkew`.
+    pub max_skew: u64,
+    /// The pods of the workload in the domain, sorted by name.
+    pub pods: Vec<LivePod>,
+}
+
+impl SharedDomain {
+    /// Format a one-line warning that names the pods, the storage that holds
+    /// them to their node, what the rollout will do, and what to move first.
+    pub fn describe(&self) -> String {
+        let (one, _, on) = domain_noun(&self.key);
+        let names: Vec<String> = self.pods.iter().map(|p| p.name.clone()).collect();
+        let bound: Vec<String> = self
+            .pods
+            .iter()
+            .filter(|p| p.node_bound())
+            .map(|p| format!("{} ({})", p.name, p.volumes()))
+            .collect();
+        let claims = self.pods.iter().any(|p| !p.node_bound_claims.is_empty());
+        let (bound_verb, bound_pronoun) = if bound.len() == 1 {
+            ("keeps", "its")
+        } else {
+            ("keep", "their")
+        };
+        let drained = if one == "node" {
+            "that node".to_string()
+        } else {
+            format!("the nodes {on} that {one}")
+        };
+        let consequence = if claims {
+            format!(
+                "A re-created pod whose volume is bound to its node can only return there, \
+                 where a sibling still runs, so it stays Pending for good. The rollout stops at \
+                 that pod, and the PodDisruptionBudget then blocks draining {drained}."
+            )
+        } else {
+            format!(
+                "A re-created pod must move to another {one}, where it starts without the files \
+                 it kept on {}, or stays Pending until one is free.",
+                self.domain
+            )
+        };
+        format!(
+            "{}: pods {} run {on} the same {one} ({}), but the new DoNotSchedule spread allows \
+             at most {} {on} each {one} ({}). {} {bound_verb} {bound_pronoun} data on \
+             {bound_pronoun} node. {consequence} Before you deploy, move all but {} of these \
+             pods off {}. A pod with node-bound storage moves only without its data: delete its \
+             PersistentVolumeClaims, if any, and then the pod, and the {} re-creates it on a \
+             free node with empty storage. Its data on {} is lost, so do this only when the \
+             workload rebuilds a replica from the others. Kix does not block the deploy.",
+            self.workload,
+            join_and(&names),
+            self.domain,
+            self.max_skew,
+            self.key,
+            join_and(&bound),
+            self.max_skew,
+            self.domain,
+            self.kind,
+            self.domain,
+        )
+    }
+}
+
+/// Join `items` as "a", "a and b", or "a, b, and c".
+fn join_and(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [a, b] => format!("{a} and {b}"),
+        [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
+    }
+}
+
+/// A hard spread constraint whose `minDomains` the cluster cannot reach, so
+/// `maxSkew` caps the pods of its selector in each domain.
+struct DomainLimit<'a> {
+    key: &'a str,
+    max_skew: u64,
+    selector: Vec<Requirement>,
+}
+
+/// Return the limits of pod spec `pod`. A constraint with `matchLabelKeys`
+/// counts only the new revision's pods, so the pods running today do not
+/// hold it back, and it is left out. So is a selector Kix cannot read.
+fn domain_limits<'a>(pod: &'a Value, nodes: &[NodeLabels]) -> Vec<DomainLimit<'a>> {
+    pod.get("topologySpreadConstraints")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|c| {
+            if c.get("whenUnsatisfiable").and_then(Value::as_str) != Some("DoNotSchedule")
+                || c.get("matchLabelKeys")
+                    .and_then(Value::as_array)
+                    .is_some_and(|k| !k.is_empty())
+            {
+                return None;
+            }
+            let key = c.get("topologyKey").and_then(Value::as_str)?;
+            let domains = nodes
+                .iter()
+                .filter_map(|n| n.labels.get(key))
+                .collect::<BTreeSet<_>>()
+                .len() as u64;
+            let min_domains = c.get("minDomains").and_then(Value::as_u64)?;
+            if min_domains <= domains {
+                return None;
+            }
+            Some(DomainLimit {
+                key,
+                max_skew: c.get("maxSkew").and_then(Value::as_u64).unwrap_or(1),
+                selector: label_selector(c.get("labelSelector")?)?,
+            })
+        })
+        .collect()
+}
+
+/// Read a `labelSelector` as requirements. Return `None` for an operator
+/// Kix does not know.
+fn label_selector(selector: &Value) -> Option<Vec<Requirement>> {
+    let mut requirements: Vec<Requirement> = selector
+        .get("matchLabels")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .map(|(k, v)| Requirement {
+            key: k.clone(),
+            operator: Operator::In,
+            values: vec![v.as_str().unwrap_or_default().to_string()],
+        })
+        .collect();
+    requirements.extend(term_requirements(selector)?);
+    Some(requirements)
+}
+
+/// Return the namespaces of the Deployments and StatefulSets in
+/// `manifests` that carry a hard spread constraint, whose pods
+/// [`assess_shared_domains`] reads.
+pub fn shared_domain_namespaces(manifests: &[Value]) -> BTreeSet<String> {
+    manifests
+        .iter()
+        .filter(|m| {
+            let kind = GroupKind::of_manifest(m);
+            (kind == kinds::DEPLOYMENT || kind == kinds::STATEFUL_SET)
+                && pod_spec(m)
+                    .and_then(|p| p.get("topologySpreadConstraints"))
+                    .and_then(Value::as_array)
+                    .is_some_and(|cs| {
+                        cs.iter().any(|c| {
+                            c.get("whenUnsatisfiable").and_then(Value::as_str)
+                                == Some("DoNotSchedule")
+                        })
+                    })
+        })
+        .filter_map(|m| m.pointer("/metadata/namespace").and_then(Value::as_str))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Find the Deployments and StatefulSets whose live pods already hold more
+/// of a node or zone than the plan's hard spread allows, where one of those
+/// pods keeps data on its node.
+///
+/// A rollout re-creates each pod. A pod whose volume is bound to its node
+/// can only return there, and the sibling still running there holds it
+/// Pending, so the rollout never finishes. Pods sharing a node without such
+/// storage move to free nodes, so they are not reported.
+pub fn assess_shared_domains(
+    manifests: &[Value],
+    nodes: &[NodeLabels],
+    pods: &[LivePod],
+) -> Vec<SharedDomain> {
+    let node_by_name: BTreeMap<&str, &NodeLabels> =
+        nodes.iter().map(|n| (n.name.as_str(), n)).collect();
+    let mut found = Vec::new();
+    for m in manifests {
+        let kind = GroupKind::of_manifest(m);
+        if kind != kinds::DEPLOYMENT && kind != kinds::STATEFUL_SET {
+            continue;
+        }
+        let Some(namespace) = m.pointer("/metadata/namespace").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(pod) = pod_spec(m) else { continue };
+        for limit in domain_limits(pod, nodes) {
+            let mut by_domain: BTreeMap<&str, Vec<&LivePod>> = BTreeMap::new();
+            for p in pods.iter().filter(|p| {
+                p.namespace == namespace && limit.selector.iter().all(|r| r.admits(&p.labels))
+            }) {
+                if let Some(domain) = node_by_name
+                    .get(p.node.as_str())
+                    .and_then(|n| n.labels.get(limit.key))
+                {
+                    by_domain.entry(domain.as_str()).or_default().push(p);
+                }
+            }
+            for (domain, mut sharing) in by_domain {
+                if sharing.len() as u64 <= limit.max_skew || !sharing.iter().any(|p| p.node_bound())
+                {
+                    continue;
+                }
+                sharing.sort_by(|a, b| a.name.cmp(&b.name));
+                found.push(SharedDomain {
+                    workload: workload_name(m),
+                    kind: m
+                        .get("kind")
+                        .and_then(Value::as_str)
+                        .unwrap_or("?")
+                        .to_string(),
+                    key: limit.key.to_string(),
+                    domain: domain.to_string(),
+                    max_skew: limit.max_skew,
+                    pods: sharing.into_iter().cloned().collect(),
+                });
+            }
+        }
+    }
+    found
+}
+
+/// Result of listing the live pods for [`assess_shared_domains`].
+#[derive(Debug)]
+pub enum PodsOutcome {
+    /// `claims_checked` is false when the account may not read
+    /// PersistentVolumeClaims or PersistentVolumes, so only `hostPath`
+    /// volumes were checked.
+    Listed {
+        pods: Vec<LivePod>,
+        claims_checked: bool,
+    },
+    /// The account may not list pods, so the check is skipped.
+    Forbidden,
+}
+
+/// List the scheduled, running pods of `namespaces` with the volumes that
+/// tie each to its node.
+pub async fn list_live_pods(
+    client: &Client,
+    namespaces: &BTreeSet<String>,
+) -> Result<PodsOutcome, kube::Error> {
+    let mut pods = Vec::new();
+    let mut claims: BTreeMap<(String, String), String> = BTreeMap::new();
+    let mut claims_checked = true;
+    for ns in namespaces {
+        let api: Api<Pod> = Api::namespaced(client.clone(), ns);
+        match api.list(&ListParams::default()).await {
+            Ok(list) => pods.extend(list.items),
+            Err(e) if classify(&e) == FailureClass::Forbidden => return Ok(PodsOutcome::Forbidden),
+            Err(e) => return Err(e),
+        }
+        if claims_checked {
+            let api: Api<PersistentVolumeClaim> = Api::namespaced(client.clone(), ns);
+            match api.list(&ListParams::default()).await {
+                Ok(list) => {
+                    for pvc in list.items {
+                        if let (Some(name), Some(volume)) =
+                            (pvc.metadata.name, pvc.spec.and_then(|s| s.volume_name))
+                        {
+                            claims.insert((ns.clone(), name), volume);
+                        }
+                    }
+                }
+                Err(e) if classify(&e) == FailureClass::Forbidden => claims_checked = false,
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    let mut bound_volumes = BTreeSet::new();
+    if claims_checked && !claims.is_empty() {
+        let api: Api<PersistentVolume> = Api::all(client.clone());
+        match api.list(&ListParams::default()).await {
+            Ok(list) => {
+                bound_volumes = list
+                    .items
+                    .iter()
+                    .filter(|pv| pv.spec.as_ref().is_some_and(volume_is_node_bound))
+                    .filter_map(|pv| pv.metadata.name.clone())
+                    .collect();
+            }
+            Err(e) if classify(&e) == FailureClass::Forbidden => claims_checked = false,
+            Err(e) => return Err(e),
+        }
+    }
+    let pods = pods
+        .iter()
+        .filter_map(|p| live_pod(p, &claims, &bound_volumes))
+        .collect();
+    Ok(PodsOutcome::Listed {
+        pods,
+        claims_checked,
+    })
+}
+
+fn volume_is_node_bound(spec: &PersistentVolumeSpec) -> bool {
+    spec.local.is_some()
+        || spec.host_path.is_some()
+        || spec
+            .node_affinity
+            .as_ref()
+            .is_some_and(|a| a.required.is_some())
+}
+
+/// Reduce `pod` to a [`LivePod`], or `None` when it is terminating, not
+/// scheduled, or finished. `claims` maps a claim to its volume's name, and
+/// `bound_volumes` names the volumes bound to one node.
+fn live_pod(
+    pod: &Pod,
+    claims: &BTreeMap<(String, String), String>,
+    bound_volumes: &BTreeSet<String>,
+) -> Option<LivePod> {
+    if pod.metadata.deletion_timestamp.is_some() {
+        return None;
+    }
+    let phase = pod.status.as_ref().and_then(|s| s.phase.as_deref());
+    if matches!(phase, Some("Succeeded" | "Failed")) {
+        return None;
+    }
+    let spec = pod.spec.as_ref()?;
+    let node = spec.node_name.clone()?;
+    let namespace = pod.metadata.namespace.clone()?;
+    let volumes = spec.volumes.as_deref().unwrap_or_default();
+    let node_bound_claims = volumes
+        .iter()
+        .filter_map(|v| v.persistent_volume_claim.as_ref())
+        .map(|c| c.claim_name.clone())
+        .filter(|c| {
+            claims
+                .get(&(namespace.clone(), c.clone()))
+                .is_some_and(|v| bound_volumes.contains(v))
+        })
+        .collect();
+    let host_paths = volumes
+        .iter()
+        .filter(|v| v.host_path.is_some())
+        .map(|v| v.name.clone())
+        .collect();
+    Some(LivePod {
+        namespace,
+        name: pod.metadata.name.clone()?,
+        node,
+        labels: pod
+            .metadata
+            .labels
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .collect(),
+        node_bound_claims,
+        host_paths,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1001,5 +1405,233 @@ mod tests {
             "{}",
             found[0].describe()
         );
+    }
+
+    fn db_set(constraint: Value) -> Value {
+        json!({
+            "apiVersion": "apps/v1", "kind": "StatefulSet",
+            "metadata": { "name": "db", "namespace": "app" },
+            "spec": { "replicas": 3, "template": { "spec": {
+                "topologySpreadConstraints": [constraint]
+            } } }
+        })
+    }
+
+    fn limit_on(key: &str, max_skew: u64) -> Value {
+        json!({
+            "topologyKey": key, "whenUnsatisfiable": "DoNotSchedule", "maxSkew": max_skew,
+            "minDomains": 2147483647, "labelSelector": { "matchLabels": { "app": "db" } }
+        })
+    }
+
+    fn live(name: &str, node: &str, claims: &[&str], host_paths: &[&str]) -> LivePod {
+        LivePod {
+            namespace: "app".to_string(),
+            name: name.to_string(),
+            node: node.to_string(),
+            labels: BTreeMap::from([("app".to_string(), "db".to_string())]),
+            node_bound_claims: claims.iter().map(|c| c.to_string()).collect(),
+            host_paths: host_paths.iter().map(|v| v.to_string()).collect(),
+        }
+    }
+
+    fn named_hosts(names: &[&str]) -> Vec<NodeLabels> {
+        names.iter().map(|n| node(n, &[(HOST, n)], true)).collect()
+    }
+
+    #[test]
+    fn siblings_sharing_a_node_with_local_volumes_are_reported() {
+        let pods = [
+            live("db-0", "w1", &["data-db-0"], &[]),
+            live("db-1", "w2", &["data-db-1"], &[]),
+            live("db-2", "w1", &["data-db-2"], &[]),
+        ];
+        let found = assess_shared_domains(
+            &[db_set(limit_on(HOST, 1))],
+            &named_hosts(&["w1", "w2", "w3"]),
+            &pods,
+        );
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].domain, "w1");
+        assert_eq!(
+            found[0].describe(),
+            "StatefulSet/db@app: pods db-0 and db-2 run on the same node (w1), but the new \
+             DoNotSchedule spread allows at most 1 on each node (kubernetes.io/hostname). db-0 \
+             (PersistentVolumeClaim data-db-0) and db-2 (PersistentVolumeClaim data-db-2) keep \
+             their data on their node. A re-created pod whose volume is bound to its node can \
+             only return there, where a sibling still runs, so it stays Pending for good. The \
+             rollout stops at that pod, and the PodDisruptionBudget then blocks draining that \
+             node. Before you deploy, move all but 1 of these pods off w1. A pod with node-bound \
+             storage moves only without its data: delete its PersistentVolumeClaims, if any, and \
+             then the pod, and the StatefulSet re-creates it on a free node with empty storage. \
+             Its data on w1 is lost, so do this only when the workload rebuilds a replica from \
+             the others. Kix does not block the deploy."
+        );
+    }
+
+    #[test]
+    fn siblings_sharing_a_node_without_node_bound_volumes_are_not_reported() {
+        let pods = [live("db-0", "w1", &[], &[]), live("db-2", "w1", &[], &[])];
+        let found = assess_shared_domains(
+            &[db_set(limit_on(HOST, 1))],
+            &named_hosts(&["w1", "w2", "w3"]),
+            &pods,
+        );
+        assert!(found.is_empty());
+    }
+
+    #[test]
+    fn nodes_within_max_skew_are_not_reported() {
+        let pods = [
+            live("db-0", "w1", &["data-db-0"], &[]),
+            live("db-1", "w2", &["data-db-1"], &[]),
+            live("db-2", "w1", &["data-db-2"], &[]),
+        ];
+        let nodes = named_hosts(&["w1", "w2", "w3"]);
+        assert!(assess_shared_domains(&[db_set(limit_on(HOST, 2))], &nodes, &pods).is_empty());
+        let spread = |p: &[LivePod]| assess_shared_domains(&[db_set(limit_on(HOST, 1))], &nodes, p);
+        assert!(spread(&pods[..2]).is_empty());
+    }
+
+    #[test]
+    fn a_host_path_volume_counts_as_node_bound() {
+        let pods = [
+            live("db-0", "w1", &[], &["data"]),
+            live("db-2", "w1", &[], &[]),
+        ];
+        let found = assess_shared_domains(
+            &[db_set(limit_on(HOST, 1))],
+            &named_hosts(&["w1", "w2", "w3"]),
+            &pods,
+        );
+        assert_eq!(found.len(), 1);
+        let text = found[0].describe();
+        assert!(
+            text.contains("db-0 (hostPath volume data) keeps its data on its node"),
+            "{text}"
+        );
+        assert!(text.contains("must move to another node"), "{text}");
+    }
+
+    #[test]
+    fn only_pods_the_selector_matches_in_the_namespace_count() {
+        let mut other_app = live("cache-0", "w1", &["data-cache-0"], &[]);
+        other_app.labels.insert("app".into(), "cache".into());
+        let mut other_ns = live("db-9", "w1", &["data-db-9"], &[]);
+        other_ns.namespace = "elsewhere".into();
+        let pods = [live("db-0", "w1", &["data-db-0"], &[]), other_app, other_ns];
+        let nodes = named_hosts(&["w1", "w2", "w3"]);
+        assert!(assess_shared_domains(&[db_set(limit_on(HOST, 1))], &nodes, &pods).is_empty());
+
+        let mut expressions = limit_on(HOST, 1);
+        expressions["labelSelector"] = json!({ "matchExpressions": [
+            { "key": "app", "operator": "In", "values": ["db", "cache"] }
+        ] });
+        assert_eq!(
+            assess_shared_domains(&[db_set(expressions)], &nodes, &pods).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_zone_limit_groups_pods_by_zone() {
+        let nodes = vec![
+            node("w1", &[(ZONE_KEY, "a")], true),
+            node("w2", &[(ZONE_KEY, "a")], true),
+            node("w3", &[(ZONE_KEY, "b")], true),
+        ];
+        let pods = [
+            live("db-0", "w1", &["data-db-0"], &[]),
+            live("db-1", "w2", &[], &[]),
+        ];
+        let found = assess_shared_domains(&[db_set(limit_on(ZONE_KEY, 1))], &nodes, &pods);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].domain, "a");
+        let text = found[0].describe();
+        assert!(text.contains("run in the same zone (a)"), "{text}");
+        assert!(
+            text.contains("blocks draining the nodes in that zone"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_soft_unenforced_or_revision_scoped_spread_is_not_read() {
+        let pods = [
+            live("db-0", "w1", &["data-db-0"], &[]),
+            live("db-2", "w1", &["data-db-2"], &[]),
+        ];
+        let nodes = named_hosts(&["w1", "w2", "w3"]);
+        let mut soft = limit_on(HOST, 1);
+        soft["whenUnsatisfiable"] = json!("ScheduleAnyway");
+        let mut unenforced = limit_on(HOST, 1);
+        unenforced["minDomains"] = json!(3);
+        let mut revisions = limit_on(HOST, 1);
+        revisions["matchLabelKeys"] = json!(["pod-template-hash"]);
+        for c in [soft, unenforced, revisions] {
+            assert!(
+                assess_shared_domains(&[db_set(c.clone())], &nodes, &pods).is_empty(),
+                "{c}"
+            );
+        }
+        assert_eq!(
+            shared_domain_namespaces(&[db_set(limit_on(HOST, 1))]),
+            BTreeSet::from(["app".to_string()])
+        );
+    }
+
+    #[test]
+    fn a_live_pod_keeps_only_claims_bound_to_a_node() {
+        let pod: Pod = serde_json::from_value(json!({
+            "metadata": { "name": "db-0", "namespace": "app", "labels": { "app": "db" } },
+            "spec": { "nodeName": "w1", "containers": [], "volumes": [
+                { "name": "data", "persistentVolumeClaim": { "claimName": "data-db-0" } },
+                { "name": "shared", "persistentVolumeClaim": { "claimName": "shared" } },
+                { "name": "logs", "hostPath": { "path": "/var/log" } }
+            ] }
+        }))
+        .unwrap();
+        let claims = BTreeMap::from([
+            (
+                ("app".to_string(), "data-db-0".to_string()),
+                "pv-local".to_string(),
+            ),
+            (
+                ("app".to_string(), "shared".to_string()),
+                "pv-nfs".to_string(),
+            ),
+        ]);
+        let bound = BTreeSet::from(["pv-local".to_string()]);
+        let p = live_pod(&pod, &claims, &bound).unwrap();
+        assert_eq!(p.node_bound_claims, vec!["data-db-0".to_string()]);
+        assert_eq!(p.host_paths, vec!["logs".to_string()]);
+
+        let mut unscheduled = pod.clone();
+        unscheduled.spec.as_mut().unwrap().node_name = None;
+        assert!(live_pod(&unscheduled, &claims, &bound).is_none());
+        let mut terminating = pod;
+        terminating.metadata.deletion_timestamp =
+            Some(k8s_openapi::apimachinery::pkg::apis::meta::v1::Time(
+                serde_json::from_value(json!("2026-01-01T00:00:00Z")).unwrap(),
+            ));
+        assert!(live_pod(&terminating, &claims, &bound).is_none());
+
+        let pv = |spec: Value| -> PersistentVolumeSpec { serde_json::from_value(spec).unwrap() };
+        assert!(volume_is_node_bound(&pv(
+            json!({ "local": { "path": "/mnt" } })
+        )));
+        assert!(volume_is_node_bound(&pv(
+            json!({ "hostPath": { "path": "/mnt" } })
+        )));
+        assert!(volume_is_node_bound(&pv(
+            json!({ "nodeAffinity": { "required": {
+            "nodeSelectorTerms": [ { "matchExpressions": [
+                { "key": HOST, "operator": "In", "values": ["w1"] }
+            ] } ]
+        } } })
+        )));
+        assert!(!volume_is_node_bound(&pv(
+            json!({ "nfs": { "server": "s", "path": "/" } })
+        )));
     }
 }

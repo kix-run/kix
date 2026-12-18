@@ -797,12 +797,14 @@ fn say_nothing_to_apply(
 }
 
 /// Warn before confirmation when cluster nodes lack the labels required by
-/// `topologySpreadConstraints`, or when a workload has more replicas than its
-/// hard spread lets the nodes hold.
+/// `topologySpreadConstraints`, when a workload has more replicas than its
+/// hard spread lets the nodes hold, or when its running pods already share a
+/// node beyond that spread and keep data there.
 ///
-/// The compiler cannot inspect live cluster nodes. A missing label under
-/// `DoNotSchedule`, or too few nodes for the replicas, leaves pods
-/// unschedulable until readiness times out.
+/// The compiler cannot inspect live cluster nodes or pods. A missing label
+/// under `DoNotSchedule`, or too few nodes for the replicas, leaves pods
+/// unschedulable until readiness times out. A pod held to its node by its
+/// volume, beside a sibling, stays Pending and stops the rollout.
 fn report_topology_labels(ctx: &CommandContext, client: &kube::Client, manifests: &[Value]) {
     use kix::cluster::topology::{NodesOutcome, assess, assess_replica_fit, list_nodes};
 
@@ -827,6 +829,7 @@ fn report_topology_labels(ctx: &CommandContext, client: &kube::Client, manifests
             for overflow in assess_replica_fit(manifests, &nodes) {
                 crate::say!("{} {}", output::yellow("warn:"), overflow.describe());
             }
+            report_shared_domains(runtime, client, manifests, &nodes);
         }
         Ok(NodesOutcome::Forbidden) => {
             crate::say!(
@@ -837,6 +840,57 @@ fn report_topology_labels(ctx: &CommandContext, client: &kube::Client, manifests
         Err(e) => {
             crate::say!(
                 "{} could not list nodes to check topology labels: {}",
+                output::yellow("warn:"),
+                kix::cluster::errors::describe(&e)
+            );
+        }
+    }
+}
+
+/// Warn when the running pods of a workload already share a node or zone
+/// beyond the plan's hard spread and one of them keeps data on its node.
+fn report_shared_domains(
+    runtime: &tokio::runtime::Runtime,
+    client: &kube::Client,
+    manifests: &[Value],
+    nodes: &[kix::cluster::topology::NodeLabels],
+) {
+    use kix::cluster::topology::{
+        PodsOutcome, assess_shared_domains, list_live_pods, shared_domain_namespaces,
+    };
+
+    let namespaces = shared_domain_namespaces(manifests);
+    if namespaces.is_empty() {
+        return;
+    }
+    match runtime.block_on(list_live_pods(client, &namespaces)) {
+        Ok(PodsOutcome::Listed {
+            pods,
+            claims_checked,
+        }) => {
+            for shared in assess_shared_domains(manifests, nodes, &pods) {
+                crate::say!("{} {}", output::yellow("warn:"), shared.describe());
+            }
+            if !claims_checked {
+                crate::say!(
+                    "{}",
+                    output::dim(
+                        "note: volumes from PersistentVolumeClaims not checked for node-bound storage; this account may not list PersistentVolumeClaims or PersistentVolumes"
+                    )
+                );
+            }
+        }
+        Ok(PodsOutcome::Forbidden) => {
+            crate::say!(
+                "{}",
+                output::dim(
+                    "note: running pods not checked against the spread; this account may not list pods"
+                )
+            );
+        }
+        Err(e) => {
+            crate::say!(
+                "{} could not list pods to check them against the spread: {}",
                 output::yellow("warn:"),
                 kix::cluster::errors::describe(&e)
             );
