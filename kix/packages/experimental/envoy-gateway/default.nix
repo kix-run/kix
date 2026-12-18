@@ -254,7 +254,10 @@ in
         `provider.kubernetes.envoyDeployment.container.image` (set
         `operandImages.envoy` on `envoy-gateway-controller` instead),
         `provider.kubernetes.envoyDeployment.pod.topologySpreadConstraints`,
-        and `mergeGateways`.
+        and `mergeGateways`. At `"node"` and `"zone"` it also rejects a
+        `provider.kubernetes.envoyDeployment.patch` that changes the Deployment's `spec.replicas`, `spec.strategy`, or
+        the pod's `topologySpreadConstraints`, `affinity`, `nodeName`, or
+        `schedulerName`: set the typed `envoyDeployment` fields instead.
       '';
     };
 
@@ -701,21 +704,74 @@ in
         };
         proxySpec = lib.recursiveUpdate proxyMerged proxySpread;
 
+        # At `node` and `zone`, a patch on the proxy Deployment reaches past
+        # the typed fields the spread, the budget, and the placement check
+        # read. A path counts as touched when the patch sets it, replaces or
+        # deletes an object on the way to it, or holds a strategic-merge
+        # directive (`$patch`, `$retainKeys`) on the way to it.
+        deploymentPatch = (proxyMerged.provider.kubernetes.envoyDeployment.patch or { }).value or { };
+        patchTouches =
+          path:
+          let
+            prefixes = map (n: lib.take n path) (lib.range 0 (builtins.length path - 1));
+            atPrefix =
+              prefix: if prefix == [ ] then deploymentPatch else lib.attrByPath prefix null deploymentPatch;
+            blocked =
+              prefix:
+              let
+                v = atPrefix prefix;
+              in
+              (prefix != [ ] && lib.hasAttrByPath prefix deploymentPatch && !builtins.isAttrs v)
+              || (builtins.isAttrs v && builtins.any (lib.hasPrefix "$") (builtins.attrNames v));
+          in
+          lib.hasAttrByPath path deploymentPatch || builtins.any blocked prefixes;
+        # The typed field to use instead of each Deployment path, or null.
+        patchedPaths = {
+          "spec.replicas" = "provider.kubernetes.envoyDeployment.replicas";
+          "spec.strategy" = "provider.kubernetes.envoyDeployment.strategy";
+          "spec.template.spec.topologySpreadConstraints" = null;
+          "spec.template.spec.affinity" = "provider.kubernetes.envoyDeployment.pod.affinity";
+          "spec.template.spec.nodeName" = null;
+          "spec.template.spec.schedulerName" = null;
+        };
+        patchedProblems = builtins.filter (p: patchTouches (lib.splitString "." p)) (
+          builtins.attrNames patchedPaths
+        );
+        patchProblem =
+          lib.optional (kix.availability.atLeast "node" availability && patchedProblems != [ ])
+            {
+              option = "proxySpec.provider.kubernetes.envoyDeployment.patch";
+              message =
+                "proxySpec.provider.kubernetes.envoyDeployment.patch changes ${
+                  lib.concatMapStringsSep ", " (p: "`${p}`") patchedProblems
+                } of the Envoy proxy Deployment of Gateway `${name}`. "
+                + "The package derives the spread, the PodDisruptionBudget, and the rollout from the typed fields, and a patch would replace them without the check that keeps replicas on separate nodes or zones.";
+              fix =
+                "Remove those paths from the patch. "
+                + lib.concatStringsSep " " (
+                  lib.mapAttrsToList (p: use: "Set `${use}` instead of `${p}`.") (
+                    lib.filterAttrs (p: use: use != null && builtins.elem p patchedProblems) patchedPaths
+                  )
+                );
+            };
+
         # The proxies' final placement and rollout, checked as Kix checks
         # the Deployments it renders.
         proxyDeployment = proxySpec.provider.kubernetes.envoyDeployment or { };
-        placementProblems = kix.availability.operandProblems {
-          level = availability;
-          what = "The Envoy proxy Deployment of Gateway `${name}`";
-          option = "proxySpec";
-          replicas = proxyReplicas;
-          podSpec = proxyDeployment.pod or { };
-          podLabels = proxySelector;
-          namespace = ns;
-          topology = clusterConfig.cluster.topology;
-          zones = clusterConfig.cluster.capabilities.availabilityZones or null;
-          strategy = proxyDeployment.strategy or { };
-        };
+        placementProblems =
+          patchProblem
+          ++ kix.availability.operandProblems {
+            level = availability;
+            what = "The Envoy proxy Deployment of Gateway `${name}`";
+            option = "proxySpec";
+            replicas = proxyReplicas;
+            podSpec = proxyDeployment.pod or { };
+            podLabels = proxySelector;
+            namespace = ns;
+            topology = clusterConfig.cluster.topology;
+            zones = clusterConfig.cluster.capabilities.availabilityZones or null;
+            strategy = proxyDeployment.strategy or { };
+          };
 
         gatewayCrds = kix.contracts.experimental.gatewayApi.helpers.crdsFor {
           inherit scope;

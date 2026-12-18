@@ -821,6 +821,71 @@ in
     )
     || throw "envoy-gateway strategy: a surging strategy built at node, or a replacement was lost";
 
+  # At `node` a patch on the proxy Deployment may not change its replica
+  # count, rollout, or placement, which the typed fields and the spread
+  # own. A patch elsewhere builds, and below `node` the patch is the
+  # user's.
+  envoy-gateway-proxy-patch-checked =
+    let
+      withPatch =
+        availability: patch:
+        clusterWith {
+          inherit availability;
+          extra = multiZone;
+          config.proxySpec.provider.kubernetes.envoyDeployment = {
+            replicas = 1;
+            inherit patch;
+          };
+        };
+      strategic = value: {
+        type = "StrategicMerge";
+        inherit value;
+      };
+    in
+    (
+      evalFails (
+        withPatch "node" (strategic {
+          spec = {
+            replicas = 4;
+            strategy.rollingUpdate.maxSurge = 2;
+          };
+        })
+      )
+      && evalFails (
+        withPatch "node" {
+          type = "JSONMerge";
+          value.spec.template.spec.topologySpreadConstraints = null;
+        }
+      )
+      && evalFails (
+        withPatch "node" {
+          type = "JSONMerge";
+          value.spec.template = null;
+        }
+      )
+      && evalFails (
+        withPatch "node" (strategic {
+          spec.template.spec."$patch" = "replace";
+        })
+      )
+      && evalFails (
+        withPatch "node" (strategic {
+          spec.template.spec.nodeName = "n1";
+        })
+      )
+      && !evalFails (
+        withPatch "node" (strategic {
+          spec.template.metadata.annotations.team = "edge";
+        })
+      )
+      && !evalFails (
+        withPatch "pod" (strategic {
+          spec.replicas = 4;
+        })
+      )
+    )
+    || throw "envoy-gateway patch: a patch that changes replicas, rollout, or placement built at node";
+
   # With cluster issuers wired, every HTTPS listener that names no Secret
   # gets a Certificate from the issuer chosen for it, in the Gateway's
   # namespace, and the Gateway waits for it. The refusals: two issuers and
