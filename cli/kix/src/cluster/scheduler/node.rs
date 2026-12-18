@@ -11,14 +11,14 @@ use crate::manifest::kinds;
 use crate::manifest::lifecycle::never_pruned;
 use crate::manifest::types::ResourceId;
 
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 
 use super::super::apply::{ApplyAction, ApplyError, ApplyResult, ChangeAction, ReplaceReason};
 use super::super::cancel::CancelToken;
 use super::super::edges::Prior;
 use super::super::graph::DeleteOrder;
 use super::super::ops::{DeployRecord, ReplaceError, ResourceIo, SecretHydrator};
-use super::super::readiness::{self, ChangeTimes, DeletePath, ReadinessResult, Runner};
+use super::super::readiness::{self, Changes, DeletePath, ReadinessResult, Runner};
 use super::super::secrets;
 use super::super::stream::{DeployEvent, DeployObserver, NodeDetail, NodeId, Phase, Verdict};
 use super::super::watchdog::Progress;
@@ -203,27 +203,27 @@ pub(super) fn recreate_refusal(rid: &ResourceId) -> Option<String> {
 ///
 /// `checked` says that something in this deploy depends on `entry` although
 /// the plan leaves it unchanged (`SchedulerState::is_checked`).
-/// `inputs_changed_at` is the last time this deploy changed something
-/// `entry` depends on (`SchedulerState::inputs_changed_at`).
+/// `inputs_changed` says that this deploy changed something `entry` depends
+/// on (`SchedulerState::inputs_changed`).
 pub(super) async fn execute_node(
     ctx: &NodeCtx,
     entry: &PlanNodeEntry,
     checked: bool,
-    inputs_changed_at: Option<DateTime<Utc>>,
+    inputs_changed: bool,
 ) -> NodeOutcome {
     match &entry.action {
         ChangeAction::Apply(m) | ChangeAction::Replace(m, _) => {
-            match apply_node(ctx, entry, m.clone(), inputs_changed_at).await {
+            match apply_node(ctx, entry, m.clone(), inputs_changed).await {
                 Ok(outcome) | Err(outcome) => outcome,
             }
         }
         ChangeAction::Skip(rid) if super::plan::skip_reads_live(entry) => {
-            check_unchanged_job(ctx, entry, rid, checked, inputs_changed_at).await
+            check_unchanged_job(ctx, entry, rid, checked, inputs_changed).await
         }
         // The scheduler runs a task for any other Skip node only when
         // something in this deploy depends on it, so the live object is
         // checked.
-        ChangeAction::Skip(rid) => check_unchanged(ctx, entry, rid, inputs_changed_at).await,
+        ChangeAction::Skip(rid) => check_unchanged(ctx, entry, rid, inputs_changed).await,
         ChangeAction::Orphan(_) => NodeOutcome::Ready {
             apply_action: ApplyAction::Skipped,
         },
@@ -239,12 +239,12 @@ async fn check_unchanged_job(
     entry: &PlanNodeEntry,
     rid: &ResourceId,
     checked: bool,
-    inputs_changed_at: Option<DateTime<Utc>>,
+    inputs_changed: bool,
 ) -> NodeOutcome {
     let rerun = entry.rerun.is_some();
     let live = ctx.resources.get_live(rid).await;
     let terminal = match &live {
-        Ok(Some(obj)) => readiness::classify_workload_terminal(obj, rid.group_kind(), None),
+        Ok(Some(obj)) => readiness::classify_workload_terminal(obj, rid.group_kind()),
         _ => None,
     };
     match (live, terminal) {
@@ -266,7 +266,7 @@ async fn check_unchanged_job(
         // A run that is still going holds back what depends on it, as a Job
         // this deploy applied would.
         (Ok(Some(obj)), None) if checked && !readiness::check_job_ready(&obj) => {
-            match check_unchanged(ctx, entry, rid, inputs_changed_at).await {
+            match check_unchanged(ctx, entry, rid, inputs_changed).await {
                 NodeOutcome::Failed { detail, message } => NodeOutcome::Failed {
                     message: with_sentence(&message, &format!("{}.", job_next_step(rerun))),
                     detail,
@@ -287,7 +287,7 @@ async fn apply_node(
     ctx: &NodeCtx,
     entry: &PlanNodeEntry,
     manifest: Value,
-    inputs_changed_at: Option<DateTime<Utc>>,
+    inputs_changed: bool,
 ) -> Result<NodeOutcome, NodeOutcome> {
     let rid = ResourceId::from_value(&manifest);
     let node = NodeId::Resource(rid.clone());
@@ -315,13 +315,13 @@ async fn apply_node(
         });
     }
 
-    let changes = ChangeTimes {
+    let changes = Changes {
         applied_at: matches!(
             applied_action,
             ApplyAction::Created | ApplyAction::Configured
         )
         .then_some(apply_started),
-        inputs_changed_at,
+        inputs_changed,
     };
     let done = match replace_reason {
         Some(ReplaceReason::Rerun(reason)) => NodeOutcome::Rerun {
@@ -458,7 +458,7 @@ async fn wait_applied(
     entry: &PlanNodeEntry,
     node: &NodeId,
     rid: &ResourceId,
-    changes: ChangeTimes,
+    changes: Changes,
     done: NodeOutcome,
 ) -> NodeOutcome {
     ctx.progress.set_phase(node, Phase::Readiness);
@@ -553,7 +553,7 @@ async fn check_unchanged(
     ctx: &NodeCtx,
     entry: &PlanNodeEntry,
     rid: &ResourceId,
-    inputs_changed_at: Option<DateTime<Utc>>,
+    inputs_changed: bool,
 ) -> NodeOutcome {
     let unchanged = NodeOutcome::Ready {
         apply_action: ApplyAction::Unchanged,
@@ -564,7 +564,7 @@ async fn check_unchanged(
     if entry.meta.import_target.is_none() && readiness::is_immediate_kind(rid.group_kind()) {
         return unchanged;
     }
-    match wait_live(ctx, entry, rid, inputs_changed_at).await {
+    match wait_live(ctx, entry, rid, inputs_changed).await {
         NodeOutcome::Failed { detail, message } => {
             let message = with_sentence(
                 &message,
@@ -602,14 +602,13 @@ pub(super) fn with_sentence(message: &str, sentence: &str) -> String {
 /// Wait through `ResourceIo::wait_ready` for a node's live object (or the
 /// import target it describes) without applying it. The node left the object
 /// as it was, so `applied_at` is `None` and a declared failure is final at
-/// once. A failure Kubernetes retries counts only when it is newer than
-/// `inputs_changed_at`, the last time this deploy changed something the
-/// object depends on.
+/// once. With `inputs_changed`, a failure Kubernetes retries counts only
+/// when it happens during the wait (`readiness::wait_for_ready`).
 async fn wait_live(
     ctx: &NodeCtx,
     entry: &PlanNodeEntry,
     rid: &ResourceId,
-    inputs_changed_at: Option<DateTime<Utc>>,
+    inputs_changed: bool,
 ) -> NodeOutcome {
     let unchanged = NodeOutcome::Ready {
         apply_action: ApplyAction::Unchanged,
@@ -630,9 +629,9 @@ async fn wait_live(
         .wait_ready(
             rid,
             entry.meta.import_target.as_ref(),
-            ChangeTimes {
+            Changes {
                 applied_at: None,
-                inputs_changed_at,
+                inputs_changed,
             },
             ctx.timeout,
             &ctx.cancel,

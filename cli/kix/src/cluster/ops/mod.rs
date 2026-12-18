@@ -46,9 +46,7 @@ use super::cancel::CancelToken;
 use super::errors::FetchError;
 use super::errors::describe;
 use super::prune_guard::{PruneError, Pruned};
-use super::readiness::{
-    ChangeTimes, Deletion, ImportTarget, ReadinessError, ReadinessResult, Stuck,
-};
+use super::readiness::{Changes, Deletion, ImportTarget, ReadinessError, ReadinessResult, Stuck};
 use super::secrets::{HydrationResult, SecretError};
 use crate::build_source::SopsSources;
 
@@ -130,15 +128,15 @@ pub(crate) trait ResourceIo: Send + Sync + 'static {
     /// describes) to be ready. `changes.applied_at` is when this deploy
     /// changed the object, or `None` when it left the object as it was. A
     /// declared failure state the controller last reported before that time
-    /// is not trusted. `changes.inputs_changed_at` is the last time this
-    /// deploy changed something the object depends on. A failure that
-    /// Kubernetes retries, such as a crash loop, counts only when it is newer
-    /// than both. `on_status` is called on every poll.
+    /// is not trusted. `changes.inputs_changed` says that this deploy
+    /// changed something the object depends on. A failure that Kubernetes
+    /// retries, such as a crash loop, then counts only when it happens during
+    /// the wait. `on_status` is called on every poll.
     async fn wait_ready(
         &self,
         rid: &ResourceId,
         import_target: Option<&ImportTarget>,
-        changes: ChangeTimes,
+        changes: Changes,
         timeout: Duration,
         cancel: &CancelToken,
         on_status: OnStatus<'_>,

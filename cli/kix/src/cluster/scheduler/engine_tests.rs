@@ -4394,27 +4394,27 @@ async fn a_fresh_deploy_under_network_policy_finishes() {
     assert!(applied(&policy) < applied(&webhook));
 }
 
-// The time a change passes on to what depends on it.
+// Whether a change passes on to what depends on it.
 
-/// Return the last time of a change above `name` that its readiness wait
-/// received.
-fn inputs_changed_at(ops: &ScriptedOps, name: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+/// Return whether the readiness wait of Deployment `name` was told that
+/// this deploy changed something it depends on.
+fn inputs_changed(ops: &ScriptedOps, name: &str) -> bool {
     ops.changes_received(&rid("Deployment", name))
         .expect("a readiness wait")
-        .inputs_changed_at
+        .inputs_changed
 }
 
-/// An unchanged object below a changed one is judged against the time of
-/// that change, so a crash it reported before the change does not fail it.
+/// An unchanged object below changed ones knows that something it depends
+/// on changed, so a crash it reported before the change does not fail it.
 #[tokio::test(start_paused = true)]
-async fn an_unchanged_node_below_a_changed_node_receives_the_change_time() {
+async fn an_unchanged_node_below_two_changed_nodes_is_told_of_the_change() {
     let manifests = vec![
         m("Deployment", "grant", &[]),
-        m("Deployment", "db", &["grant"]),
+        m("Deployment", "schema", &[]),
+        m("Deployment", "db", &["grant", "schema"]),
         m("Deployment", "api", &["db"]),
     ];
     let ops = Arc::new(ScriptedOps::new());
-    let before = chrono::Utc::now();
     run(
         &ops,
         plan_with_skips(&manifests, &["db"]),
@@ -4423,22 +4423,22 @@ async fn an_unchanged_node_below_a_changed_node_receives_the_change_time() {
     )
     .await
     .unwrap();
-    assert_eq!(inputs_changed_at(&ops, "grant"), None);
-    let db = inputs_changed_at(&ops, "db").expect("db depends on a changed node");
-    assert!(db >= before);
+    assert!(!inputs_changed(&ops, "grant"));
+    assert!(!inputs_changed(&ops, "schema"));
+    assert!(inputs_changed(&ops, "db"));
     assert_eq!(
         ops.changes_received(&rid("Deployment", "db"))
             .unwrap()
             .applied_at,
         None
     );
-    assert_eq!(inputs_changed_at(&ops, "api"), Some(db));
+    assert!(inputs_changed(&ops, "api"));
 }
 
 /// An unchanged object that depends on nothing this deploy changed is
 /// judged as before.
 #[tokio::test(start_paused = true)]
-async fn an_unchanged_node_with_no_change_above_it_receives_none() {
+async fn an_unchanged_node_with_no_change_above_it_is_not_told_of_one() {
     let manifests = vec![m("Deployment", "db", &[]), m("Deployment", "api", &["db"])];
     let ops = Arc::new(ScriptedOps::new());
     run(
@@ -4453,12 +4453,12 @@ async fn an_unchanged_node_with_no_change_above_it_receives_none() {
         ops.changes_received(&rid("Deployment", "db")),
         Some(Default::default())
     );
-    assert_eq!(inputs_changed_at(&ops, "api"), None);
+    assert!(!inputs_changed(&ops, "api"));
 }
 
-/// The time passes through an unchanged node to the nodes below it.
+/// A change passes through an unchanged node to the nodes below it.
 #[tokio::test(start_paused = true)]
-async fn the_change_time_passes_through_an_unchanged_middle_node() {
+async fn a_change_passes_through_an_unchanged_middle_node() {
     let manifests = vec![
         m("Deployment", "grant", &[]),
         m("Deployment", "middle", &["grant"]),
@@ -4474,7 +4474,7 @@ async fn the_change_time_passes_through_an_unchanged_middle_node() {
     )
     .await
     .unwrap();
-    let middle = inputs_changed_at(&ops, "middle").expect("middle depends on grant");
-    assert_eq!(inputs_changed_at(&ops, "db"), Some(middle));
-    assert_eq!(inputs_changed_at(&ops, "api"), Some(middle));
+    assert!(inputs_changed(&ops, "middle"));
+    assert!(inputs_changed(&ops, "db"));
+    assert!(inputs_changed(&ops, "api"));
 }

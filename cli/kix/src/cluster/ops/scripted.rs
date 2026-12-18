@@ -31,7 +31,7 @@ use super::super::errors::FetchError;
 use super::super::kept::NotKeptField;
 use super::super::prune_guard::Pruned;
 use super::super::readiness::{
-    ChangeTimes, Deletion, ImportTarget, ReadinessError, ReadinessResult, Stuck,
+    Changes, Deletion, ImportTarget, ReadinessError, ReadinessResult, Stuck,
 };
 use super::super::secrets::{HydrationResult, SecretError};
 pub use super::Finalized;
@@ -235,9 +235,8 @@ pub struct ScriptedOps {
     abort: Mutex<Behaviour<Result<(), String>>>,
     end_partial: Mutex<Behaviour<Result<(), String>>>,
     log: Mutex<Vec<Logged>>,
-    /// The change times each [`ResourceIo::wait_ready`] call received, in
-    /// order.
-    changes: Mutex<Vec<(ResourceId, ChangeTimes)>>,
+    /// The changes each [`ResourceIo::wait_ready`] call received, in order.
+    changes: Mutex<Vec<(ResourceId, Changes)>>,
     /// The propagation policy of each [`ResourceIo::prune`] call, in order.
     propagations: Mutex<Vec<(ResourceId, kube::api::PropagationPolicy)>>,
     applies_now: AtomicUsize,
@@ -375,9 +374,9 @@ impl ScriptedOps {
         self.propagations.lock().unwrap().clone()
     }
 
-    /// Return the change times the last [`ResourceIo::wait_ready`] call for
+    /// Return the changes the last [`ResourceIo::wait_ready`] call for
     /// `rid` received, or `None` when none was made.
-    pub fn changes_received(&self, rid: &ResourceId) -> Option<ChangeTimes> {
+    pub fn changes_received(&self, rid: &ResourceId) -> Option<Changes> {
         self.changes
             .lock()
             .unwrap()
@@ -558,7 +557,7 @@ impl ResourceIo for ScriptedOps {
         &self,
         rid: &ResourceId,
         _import_target: Option<&ImportTarget>,
-        changes: ChangeTimes,
+        changes: Changes,
         _timeout: Duration,
         cancel: &CancelToken,
         on_status: OnStatus<'_>,

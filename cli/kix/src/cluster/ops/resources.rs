@@ -26,7 +26,7 @@ use super::super::field_manager::FieldManager;
 use super::super::migration_write::{self, WriteError};
 use super::super::prune_guard::{PruneGuard, Pruned};
 use super::super::readiness::{
-    self, ChangeTimes, Deletion, ImportTarget, ReadinessError, ReadinessResult,
+    self, Changes, Deletion, ImportTarget, ReadinessError, ReadinessResult,
 };
 use super::super::revision::{AppliedKey, RevisionObject};
 use super::{
@@ -778,7 +778,7 @@ impl ResourceIo for KubeResources {
         &self,
         rid: &ResourceId,
         import_target: Option<&ImportTarget>,
-        changes: ChangeTimes,
+        changes: Changes,
         timeout: Duration,
         cancel: &CancelToken,
         on_status: OnStatus<'_>,

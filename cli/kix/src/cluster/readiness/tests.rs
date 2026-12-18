@@ -1191,7 +1191,7 @@ fn pod_image_pull_backoff_is_terminal() {
             }]
         }
     });
-    let (reason, msg) = classify_pod_terminal(&pod, None).expect("terminal");
+    let (reason, msg) = classify_pod_terminal(&pod).expect("terminal");
     assert_eq!(reason, TerminalReason::ImagePull);
     assert!(msg.contains("app-abc/main"));
     assert!(msg.contains("ImagePullBackOff"));
@@ -1210,7 +1210,7 @@ fn pod_err_image_pull_is_terminal() {
         }
     });
     assert_eq!(
-        classify_pod_terminal(&pod, None).map(|(r, _)| r),
+        classify_pod_terminal(&pod).map(|(r, _)| r),
         Some(TerminalReason::ImagePull)
     );
 }
@@ -1230,7 +1230,7 @@ fn pod_create_container_config_error_is_terminal() {
             }]
         }
     });
-    let (reason, msg) = classify_pod_terminal(&pod, None).expect("terminal");
+    let (reason, msg) = classify_pod_terminal(&pod).expect("terminal");
     assert_eq!(reason, TerminalReason::ContainerConfig);
     assert!(msg.contains("creds"));
 }
@@ -1247,7 +1247,7 @@ fn pod_crashloop_below_threshold_not_terminal() {
             }]
         }
     });
-    assert!(classify_pod_terminal(&pod, None).is_none());
+    assert!(classify_pod_terminal(&pod).is_none());
 }
 
 #[test]
@@ -1265,7 +1265,7 @@ fn pod_crashloop_at_threshold_is_terminal() {
             }]
         }
     });
-    let (reason, msg) = classify_pod_terminal(&pod, None).expect("terminal");
+    let (reason, msg) = classify_pod_terminal(&pod).expect("terminal");
     assert_eq!(reason, TerminalReason::CrashLoop);
     assert!(msg.contains("restarts"));
     assert!(msg.contains("Error"));
@@ -1286,7 +1286,7 @@ fn pod_terminated_error_with_restarts_is_terminal() {
             }]
         }
     });
-    let (reason, msg) = classify_pod_terminal(&pod, None).expect("terminal");
+    let (reason, msg) = classify_pod_terminal(&pod).expect("terminal");
     assert_eq!(reason, TerminalReason::CrashLoop);
     assert!(msg.contains("terminated with Error"));
     assert!(msg.contains("exit=1"));
@@ -1305,7 +1305,7 @@ fn pod_terminated_error_below_threshold_not_terminal() {
             }]
         }
     });
-    assert!(classify_pod_terminal(&pod, None).is_none());
+    assert!(classify_pod_terminal(&pod).is_none());
 }
 
 #[test]
@@ -1321,7 +1321,7 @@ fn pod_terminated_success_not_terminal() {
             }]
         }
     });
-    assert!(classify_pod_terminal(&pod, None).is_none());
+    assert!(classify_pod_terminal(&pod).is_none());
 }
 
 #[test]
@@ -1341,7 +1341,7 @@ fn pod_init_container_failures_detected() {
         }
     });
     assert_eq!(
-        classify_pod_terminal(&pod, None).map(|(r, _)| r),
+        classify_pod_terminal(&pod).map(|(r, _)| r),
         Some(TerminalReason::ImagePull)
     );
 }
@@ -1358,7 +1358,7 @@ fn pod_healthy_not_terminal() {
             }]
         }
     });
-    assert!(classify_pod_terminal(&pod, None).is_none());
+    assert!(classify_pod_terminal(&pod).is_none());
 }
 
 #[test]
@@ -1376,7 +1376,7 @@ fn deployment_progress_deadline_is_terminal() {
             ]
         }
     });
-    let (reason, msg) = classify_workload_terminal(&obj, gk("Deployment"), None).expect("terminal");
+    let (reason, msg) = classify_workload_terminal(&obj, gk("Deployment")).expect("terminal");
     assert_eq!(reason, TerminalReason::ProgressDeadline);
     assert!(msg.contains("timed out"));
 }
@@ -1390,7 +1390,7 @@ fn deployment_progressing_true_not_terminal() {
             ]
         }
     });
-    assert!(classify_workload_terminal(&obj, gk("Deployment"), None).is_none());
+    assert!(classify_workload_terminal(&obj, gk("Deployment")).is_none());
 }
 
 #[test]
@@ -1399,7 +1399,7 @@ fn job_backoff_exceeded_is_terminal() {
         "spec": {"backoffLimit": 2},
         "status": {"failed": 3}
     });
-    let (reason, _) = classify_workload_terminal(&obj, gk("Job"), None).expect("terminal");
+    let (reason, _) = classify_workload_terminal(&obj, gk("Job")).expect("terminal");
     assert_eq!(reason, TerminalReason::JobBackoffExceeded);
 }
 
@@ -1409,7 +1409,7 @@ fn job_within_backoff_not_terminal() {
         "spec": {"backoffLimit": 6},
         "status": {"failed": 2}
     });
-    assert!(classify_workload_terminal(&obj, gk("Job"), None).is_none());
+    assert!(classify_workload_terminal(&obj, gk("Job")).is_none());
 }
 
 #[test]
@@ -1423,7 +1423,7 @@ fn job_failed_condition_is_terminal() {
             ]
         }
     });
-    let (reason, msg) = classify_workload_terminal(&obj, gk("Job"), None).expect("terminal");
+    let (reason, msg) = classify_workload_terminal(&obj, gk("Job")).expect("terminal");
     assert_eq!(reason, TerminalReason::JobBackoffExceeded);
     assert!(msg.contains("DeadlineExceeded"));
 }
@@ -1446,7 +1446,7 @@ fn job_with_succeeded_and_failed_condition_is_terminal() {
     // The job IS "ready" by the succeeded check...
     assert!(check_job_ready(&obj));
     // ...but it IS terminal due to the failed condition.
-    let (reason, _) = classify_workload_terminal(&obj, gk("Job"), None).expect("terminal");
+    let (reason, _) = classify_workload_terminal(&obj, gk("Job")).expect("terminal");
     assert_eq!(reason, TerminalReason::JobBackoffExceeded);
 }
 
@@ -2146,7 +2146,7 @@ fn a_network_pull_error_keeps_the_deploy_waiting() {
         ),
     ] {
         let pod = pulling_pod(reason, &message);
-        assert_eq!(classify_pod_terminal(&pod, None), None, "{reason}");
+        assert_eq!(classify_pod_terminal(&pod), None, "{reason}");
         let retrying = transient_pull_error(&pod).expect("transient");
         assert!(
             retrying.starts_with(&format!("pod cnpg-operator-7d9f/manager: {reason}: ")),
@@ -2204,7 +2204,7 @@ fn a_permanent_pull_error_still_fails_fast() {
         "ErrImagePull",
         "failed to resolve reference \"ghcr.io/x:v9\": ghcr.io/x:v9: not found",
     );
-    let (reason, msg) = classify_pod_terminal(&pod, None).expect("terminal");
+    let (reason, msg) = classify_pod_terminal(&pod).expect("terminal");
     assert_eq!(reason, TerminalReason::ImagePull);
     assert!(msg.starts_with("pod cnpg-operator-7d9f/manager: ErrImagePull: "));
     assert_eq!(transient_pull_error(&pod), None);
@@ -2321,7 +2321,7 @@ mod discovery_waits {
             &ar,
             &Scope::Cluster,
             &rid,
-            ChangeTimes::default(),
+            Changes::default(),
             TIMEOUT,
             &CancelToken::new(),
             |_| {},
@@ -2703,7 +2703,7 @@ mod pending_restart_waits {
             &ar,
             &Scope::Namespaced,
             &rid,
-            ChangeTimes::default(),
+            Changes::default(),
             DEFAULT_TIMEOUT,
             &CancelToken::new(),
             |_| {},
@@ -3101,7 +3101,7 @@ mod workload_waits {
             &ar,
             &Scope::Namespaced,
             &rid,
-            ChangeTimes::default(),
+            Changes::default(),
             DEFAULT_TIMEOUT,
             &CancelToken::new(),
             |_| {},
@@ -3181,7 +3181,7 @@ mod workload_waits {
             &ar,
             &Scope::Namespaced,
             &rid,
-            ChangeTimes::default(),
+            Changes::default(),
             DEFAULT_TIMEOUT,
             &CancelToken::new(),
             |status| seen.lock().unwrap().push(status.to_string()),
@@ -3308,7 +3308,7 @@ mod identity_rollout {
             &ar,
             &Scope::Namespaced,
             &rid,
-            ChangeTimes::default(),
+            Changes::default(),
             DEFAULT_TIMEOUT,
             &CancelToken::new(),
             |_| {},
@@ -3348,131 +3348,182 @@ mod identity_rollout {
     }
 }
 
-// Failures older than the last change this deploy made.
+// Failures that happened before a readiness wait started, when this deploy
+// changed something the workload depends on.
 
-fn at(raw: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-    Some(
-        chrono::DateTime::parse_from_rfc3339(raw)
-            .unwrap()
-            .with_timezone(&chrono::Utc),
-    )
-}
-
-/// Build a pod created at `created` whose container is in CrashLoopBackOff
-/// after a run that started at `started`.
-fn crashlooping_pod(created: &str, started: &str) -> Value {
+/// Build pod `api-0` with uid `uid` whose container `main` is in
+/// CrashLoopBackOff after `restarts` restarts.
+fn crashing_pod(uid: &str, restarts: i64) -> Value {
     json!({
-        "metadata": {"name": "api-1", "creationTimestamp": created},
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {
+            "name": "api-0",
+            "namespace": "default",
+            "uid": uid,
+            "labels": {"app": "api", "controller-revision-hash": "rev-1"}
+        },
         "status": {
-            "containerStatuses": [{
-                "name": "main",
-                "state": {"waiting": {"reason": "CrashLoopBackOff"}},
-                "restartCount": 5,
-                "lastState": {"terminated": {
-                    "reason": "Error",
-                    "exitCode": 1,
-                    "startedAt": started,
-                    "finishedAt": started
-                }}
-            }]
+            "phase": "Running",
+            "containerStatuses": [crashing_container("main", restarts)]
         }
     })
 }
 
+fn crashing_container(name: &str, restarts: i64) -> Value {
+    json!({
+        "name": name,
+        "state": {"waiting": {"reason": "CrashLoopBackOff"}},
+        "restartCount": restarts,
+        "lastState": {"terminated": {"reason": "Error", "exitCode": 1}}
+    })
+}
+
+fn snapshot_of(pods: &[Value]) -> Snapshot {
+    let mut snapshot = Snapshot::default();
+    snapshot.record_pods(pods);
+    snapshot
+}
+
 #[test]
-fn an_old_pod_whose_crash_predates_the_change_is_not_terminal() {
-    let pod = crashlooping_pod("2026-01-01T00:00:00Z", "2026-01-01T00:05:00Z");
-    let since = at("2026-01-01T00:10:00Z");
-    assert_eq!(classify_pod_terminal(&pod, since), None);
-    let evidence = terminal::pod_evidence(&pod, since);
-    let stale = evidence.stale.expect("stale evidence");
-    assert_eq!(stale.pod, "api-1");
-    assert!(
-        stale.message.contains("CrashLoopBackOff"),
-        "{}",
-        stale.message
+fn a_crash_after_the_restart_count_rose_is_terminal() {
+    let snapshot = snapshot_of(&[crashing_pod("u1", 5)]);
+    let evidence = terminal::pod_evidence(&crashing_pod("u1", 6), Some(&snapshot));
+    let (reason, message) = evidence.terminal.expect("terminal");
+    assert_eq!(reason, TerminalReason::CrashLoop);
+    assert!(message.contains("after 6 restarts"), "{message}");
+}
+
+#[test]
+fn a_crash_whose_restart_count_has_not_risen_is_stale() {
+    let snapshot = snapshot_of(&[crashing_pod("u1", 5)]);
+    let evidence = terminal::pod_evidence(&crashing_pod("u1", 5), Some(&snapshot));
+    assert_eq!(evidence.terminal, None);
+    assert_eq!(
+        evidence.stale,
+        [terminal::StaleFailure {
+            pod: "api-0".into(),
+            uid: "u1".into(),
+            container: "main".into(),
+            restarts: 5,
+            reason: TerminalReason::CrashLoop,
+        }]
     );
 }
 
 #[test]
-fn an_old_pod_whose_crash_started_after_the_change_is_terminal() {
-    let pod = crashlooping_pod("2026-01-01T00:00:00Z", "2026-01-01T00:11:00Z");
-    let (reason, _) = classify_pod_terminal(&pod, at("2026-01-01T00:10:00Z")).expect("terminal");
-    assert_eq!(reason, TerminalReason::CrashLoop);
+fn a_new_pod_with_an_image_pull_error_is_terminal() {
+    let snapshot = snapshot_of(&[crashing_pod("u1", 5)]);
+    let mut pod = pulling_pod("ImagePullBackOff", "manifest unknown");
+    pod["metadata"]["uid"] = json!("u2");
+    let (reason, _) = terminal::pod_evidence(&pod, Some(&snapshot))
+        .terminal
+        .expect("terminal");
+    assert_eq!(reason, TerminalReason::ImagePull);
 }
 
 #[test]
-fn an_old_pod_still_restarting_after_a_crash_is_terminal_when_the_run_is_new() {
-    let pod = json!({
-        "metadata": {"name": "job-1", "creationTimestamp": "2026-01-01T00:00:00Z"},
-        "status": {"containerStatuses": [{
-            "name": "main",
-            "state": {"terminated": {
-                "reason": "Error", "exitCode": 1, "startedAt": "2026-01-01T00:11:00Z"
-            }},
-            "restartCount": 4
-        }]}
+fn an_image_pull_error_already_there_at_the_snapshot_is_stale() {
+    let mut pod = pulling_pod("ImagePullBackOff", "manifest unknown");
+    pod["metadata"]["uid"] = json!("u1");
+    let snapshot = snapshot_of(std::slice::from_ref(&pod));
+    pod["status"]["containerStatuses"][0]["state"]["waiting"]["reason"] = json!("ErrImagePull");
+    let evidence = terminal::pod_evidence(&pod, Some(&snapshot));
+    assert_eq!(evidence.terminal, None);
+    assert_eq!(evidence.stale[0].reason, TerminalReason::ImagePull);
+}
+
+#[test]
+fn a_config_error_that_appears_after_the_snapshot_is_terminal() {
+    let mut pod = crashing_pod("u1", 0);
+    pod["status"]["containerStatuses"][0] = json!({
+        "name": "main",
+        "state": {"waiting": {"reason": "ContainerCreating"}},
+        "restartCount": 0
     });
-    assert!(classify_pod_terminal(&pod, at("2026-01-01T00:10:00Z")).is_some());
-    assert!(classify_pod_terminal(&pod, at("2026-01-01T00:12:00Z")).is_none());
+    let snapshot = snapshot_of(std::slice::from_ref(&pod));
+    pod["status"]["containerStatuses"][0]["state"]["waiting"] = json!({
+        "reason": "CreateContainerConfigError",
+        "message": "secret \"creds\" not found"
+    });
+    let (reason, _) = terminal::pod_evidence(&pod, Some(&snapshot))
+        .terminal
+        .expect("terminal");
+    assert_eq!(reason, TerminalReason::ContainerConfig);
+    let snapshot = snapshot_of(std::slice::from_ref(&pod));
+    assert_eq!(terminal::pod_evidence(&pod, Some(&snapshot)).terminal, None);
 }
 
+/// The kubelet reports a container that could not start as `StartError`
+/// with a start time of 1970, which the snapshot does not read.
 #[test]
-fn a_crash_without_a_start_time_in_an_old_pod_is_not_terminal() {
-    let mut pod = crashlooping_pod("2026-01-01T00:00:00Z", "2026-01-01T00:11:00Z");
-    pod["status"]["containerStatuses"][0]["lastState"]["terminated"]
-        .as_object_mut()
-        .unwrap()
-        .remove("startedAt");
+fn a_start_error_after_the_restart_count_rose_is_terminal() {
+    let start_error = |restarts: i64| {
+        let mut pod = crashing_pod("u1", restarts);
+        pod["status"]["containerStatuses"][0]["lastState"]["terminated"] = json!({
+            "reason": "StartError",
+            "exitCode": 128,
+            "startedAt": "1970-01-01T00:00:00Z",
+            "finishedAt": "2026-01-01T00:11:00Z"
+        });
+        pod
+    };
+    let snapshot = snapshot_of(&[start_error(3)]);
     assert_eq!(
-        classify_pod_terminal(&pod, at("2026-01-01T00:10:00Z")),
+        terminal::pod_evidence(&start_error(3), Some(&snapshot)).terminal,
         None
     );
+    let (_, message) = terminal::pod_evidence(&start_error(4), Some(&snapshot))
+        .terminal
+        .expect("terminal");
+    assert!(message.contains("last=StartError exit=128"), "{message}");
 }
 
 #[test]
-fn a_pod_created_after_the_change_counts_its_crashes() {
-    let pod = crashlooping_pod("2026-01-01T00:10:00Z", "2026-01-01T00:05:00Z");
-    assert!(classify_pod_terminal(&pod, at("2026-01-01T00:10:00Z")).is_some());
+fn a_stale_container_does_not_hide_a_current_one_in_the_same_pod() {
+    let pod = |second: i64| {
+        let mut pod = crashing_pod("u1", 5);
+        pod["status"]["containerStatuses"] = json!([
+            crashing_container("first", 5),
+            crashing_container("second", second)
+        ]);
+        pod
+    };
+    let snapshot = snapshot_of(&[pod(3)]);
+    let evidence = terminal::pod_evidence(&pod(4), Some(&snapshot));
+    let (_, message) = evidence.terminal.expect("terminal");
+    assert!(message.starts_with("pod api-0/second:"), "{message}");
 }
 
 #[test]
-fn without_a_change_every_crash_counts() {
-    let pod = crashlooping_pod("2026-01-01T00:00:00Z", "2026-01-01T00:05:00Z");
-    let (reason, _) = classify_pod_terminal(&pod, None).expect("terminal");
-    assert_eq!(reason, TerminalReason::CrashLoop);
+fn an_init_container_crash_counts_once_the_container_restarts() {
+    let pod = |restarts: i64| {
+        let mut pod = crashing_pod("u1", 0);
+        pod["status"]["containerStatuses"] = json!([]);
+        pod["status"]["initContainerStatuses"] =
+            json!([crashing_container("wait-for-db", restarts)]);
+        pod
+    };
+    let snapshot = snapshot_of(&[pod(3)]);
+    let stale = terminal::pod_evidence(&pod(3), Some(&snapshot));
+    assert_eq!(stale.terminal, None);
+    assert_eq!(stale.stale[0].container, "wait-for-db");
+    let (_, message) = terminal::pod_evidence(&pod(4), Some(&snapshot))
+        .terminal
+        .expect("terminal");
+    assert!(message.starts_with("pod api-0/wait-for-db:"), "{message}");
 }
 
 #[test]
-fn an_old_pod_with_a_config_error_is_not_terminal() {
-    let pod = json!({
-        "metadata": {"name": "api-1", "creationTimestamp": "2026-01-01T00:00:00Z"},
-        "status": {"containerStatuses": [{
-            "name": "main",
-            "state": {"waiting": {
-                "reason": "CreateContainerConfigError",
-                "message": "secret \"creds\" not found"
-            }},
-            "restartCount": 0
-        }]}
-    });
-    let since = at("2026-01-01T00:10:00Z");
-    assert_eq!(classify_pod_terminal(&pod, since), None);
-    assert!(terminal::pod_evidence(&pod, since).stale.is_some());
-    assert!(classify_pod_terminal(&pod, None).is_some());
-}
-
-#[test]
-fn a_stale_crash_does_not_hide_a_current_one_in_another_pod() {
-    let pods = [
-        crashlooping_pod("2026-01-01T00:00:00Z", "2026-01-01T00:05:00Z"),
-        crashlooping_pod("2026-01-01T00:00:00Z", "2026-01-01T00:11:00Z"),
-    ];
-    let evidence = terminal::pods_evidence(&pods, at("2026-01-01T00:10:00Z"));
+fn without_a_snapshot_every_failure_counts() {
+    let pod = crashing_pod("u1", 5);
+    assert!(classify_pod_terminal(&pod).is_some());
+    let evidence = terminal::pods_evidence(&[pod], None);
     assert!(evidence.terminal.is_some());
+    assert!(evidence.stale.is_empty());
 }
 
-fn deadline_exceeded(updated: &str) -> Value {
+fn deadline_passed(updated: &str) -> Value {
     json!({
         "status": {"conditions": [{
             "type": "Progressing",
@@ -3486,50 +3537,46 @@ fn deadline_exceeded(updated: &str) -> Value {
 }
 
 #[test]
-fn a_progress_deadline_older_than_the_change_is_not_terminal() {
-    let obj = deadline_exceeded("2026-01-01T00:05:00Z");
-    let since = at("2026-01-01T00:10:00Z");
-    assert_eq!(
-        classify_workload_terminal(&obj, gk("Deployment"), since),
-        None
-    );
-    assert!(classify_workload_terminal(&obj, gk("Deployment"), None).is_some());
-}
+fn only_the_progress_deadline_seen_at_the_snapshot_is_stale() {
+    let mut snapshot = Snapshot::default();
+    snapshot.record_deadline(&deadline_passed("2026-01-01T00:05:00Z"));
+    snapshot.record_deadline(&deadline_passed("2026-01-01T00:09:00Z"));
+    assert!(snapshot.deadline_is_stale(&deadline_passed("2026-01-01T00:05:00Z")));
+    assert!(!snapshot.deadline_is_stale(&deadline_passed("2026-01-01T00:11:00Z")));
 
-#[test]
-fn a_progress_deadline_newer_than_the_change_is_terminal() {
-    let obj = deadline_exceeded("2026-01-01T00:11:00Z");
-    let (reason, _) =
-        classify_workload_terminal(&obj, gk("Deployment"), at("2026-01-01T00:10:00Z"))
-            .expect("terminal");
-    assert_eq!(reason, TerminalReason::ProgressDeadline);
-}
-
-#[test]
-fn a_failed_job_is_terminal_whatever_changed() {
-    let obj = json!({
-        "spec": {"backoffLimit": 1},
-        "status": {"failed": 2}
-    });
-    assert!(classify_workload_terminal(&obj, gk("Job"), at("2026-01-01T00:10:00Z")).is_some());
-}
-
-#[test]
-fn change_times_take_the_later_time() {
-    let changes = ChangeTimes {
-        applied_at: at("2026-01-01T00:05:00Z"),
-        inputs_changed_at: at("2026-01-01T00:10:00Z"),
-    };
-    assert_eq!(changes.since(), at("2026-01-01T00:10:00Z"));
-    assert_eq!(ChangeTimes::default().since(), None);
+    let mut before = Snapshot::default();
+    before.record_deadline(&json!({"status": {}}));
+    assert!(!before.deadline_is_stale(&deadline_passed("2026-01-01T00:05:00Z")));
 }
 
 mod stale_failure_waits {
     use super::*;
     use crate::cluster::fake_api::FakeApi;
 
-    /// A Job still running, whose one pod has crashed five times, the last
-    /// run starting at 00:05.
+    const UPSTREAM_CHANGED: Changes = Changes {
+        applied_at: None,
+        inputs_changed: true,
+    };
+
+    /// A StatefulSet whose one pod is not ready.
+    fn statefulset() -> Value {
+        json!({
+            "apiVersion": "apps/v1",
+            "kind": "StatefulSet",
+            "metadata": {"name": "api", "namespace": "default", "generation": 1},
+            "spec": {"replicas": 1, "selector": {"matchLabels": {"app": "api"}}},
+            "status": {
+                "observedGeneration": 1,
+                "replicas": 1,
+                "readyReplicas": 0,
+                "updatedReplicas": 1,
+                "currentRevision": "rev-1",
+                "updateRevision": "rev-1"
+            }
+        })
+    }
+
+    /// A Job still running, whose one pod has crashed five times.
     fn job_and_pod() -> [Value; 2] {
         let job = json!({
             "apiVersion": "batch/v1",
@@ -3538,27 +3585,56 @@ mod stale_failure_waits {
             "spec": {"selector": {"matchLabels": {"job-name": "migrate"}}},
             "status": {"active": 1}
         });
-        let mut pod = crashlooping_pod("2026-01-01T00:00:00Z", "2026-01-01T00:05:00Z");
-        pod["apiVersion"] = json!("v1");
-        pod["kind"] = json!("Pod");
-        pod["metadata"]["namespace"] = json!("default");
+        let mut pod = crashing_pod("u1", 5);
+        pod["metadata"]["name"] = json!("migrate-x");
         pod["metadata"]["labels"] = json!({"job-name": "migrate"});
         [job, pod]
     }
 
-    async fn wait(api: &FakeApi, changes: ChangeTimes) -> ReadinessResult {
+    /// A Deployment that is not ready, whose pods the wait reads by its
+    /// selector, with `status` merged into its status.
+    fn deployment(status: Value) -> Value {
+        let mut deployment = json!({
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": {"name": "api", "namespace": "default", "generation": 1},
+            "spec": {
+                "replicas": 1,
+                "selector": {"matchLabels": {"app": "api"}},
+                "template": {
+                    "metadata": {"labels": {"app": "api"}},
+                    "spec": {"containers": [{"name": "main", "image": "api:1"}]}
+                }
+            },
+            "status": {"observedGeneration": 1, "replicas": 1, "updatedReplicas": 1}
+        });
+        if let (Some(target), Some(extra)) = (
+            deployment["status"].as_object_mut(),
+            status.get("status").and_then(Value::as_object),
+        ) {
+            target.extend(extra.clone());
+        }
+        deployment
+    }
+
+    async fn wait(
+        api: &FakeApi,
+        (group, kind, plural, name): (&str, &str, &str, &str),
+        changes: Changes,
+        timeout: Duration,
+    ) -> ReadinessResult {
         let ar = ApiResource {
-            group: "batch".into(),
+            group: group.into(),
             version: "v1".into(),
-            api_version: "batch/v1".into(),
-            kind: "Job".into(),
-            plural: "jobs".into(),
+            api_version: format!("{group}/v1"),
+            kind: kind.into(),
+            plural: plural.into(),
         };
         let rid = ResourceId {
-            group: "batch".into(),
-            kind: "Job".into(),
+            group: group.into(),
+            kind: kind.into(),
             namespace: "default".into(),
-            name: "migrate".into(),
+            name: name.into(),
         };
         wait_for_ready(
             &api.client(),
@@ -3566,7 +3642,7 @@ mod stale_failure_waits {
             &Scope::Namespaced,
             &rid,
             changes,
-            Duration::from_secs(10),
+            timeout,
             &CancelToken::new(),
             |_| {},
         )
@@ -3574,34 +3650,197 @@ mod stale_failure_waits {
         .unwrap()
     }
 
+    const STATEFULSET: (&str, &str, &str, &str) = ("apps", "StatefulSet", "statefulsets", "api");
+    const JOB: (&str, &str, &str, &str) = ("batch", "Job", "jobs", "migrate");
+    const DEPLOYMENT: (&str, &str, &str, &str) = ("apps", "Deployment", "deployments", "api");
+    const IDLE: Duration = Duration::from_secs(10);
+
+    /// Change pod `name` after `delay`, as the kubelet does.
+    fn later(
+        api: &FakeApi,
+        delay: u64,
+        name: &'static str,
+        f: impl FnOnce(&mut Value) + Send + 'static,
+    ) {
+        let api = api.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(delay)).await;
+            api.patch_object("Pod", name, f);
+        });
+    }
+
     #[tokio::test(start_paused = true)]
-    async fn a_crash_before_the_change_waits_and_says_why_when_time_runs_out() {
-        let api = FakeApi::new(job_and_pod());
-        let changes = ChangeTimes {
-            applied_at: None,
-            inputs_changed_at: at("2026-01-01T00:10:00Z"),
-        };
-        let result = wait(&api, changes).await;
-        let ReadinessResult::TimedOut { message, .. } = &result else {
+    async fn a_pending_back_off_holds_the_idle_budget_and_the_ceiling() {
+        let api = FakeApi::new([statefulset(), crashing_pod("u1", 5)]);
+        let result = wait(&api, STATEFULSET, UPSTREAM_CHANGED, IDLE).await;
+        let ReadinessResult::TimedOut { elapsed, message } = &result else {
             panic!("expected a timeout, got {result:?}");
         };
         assert!(
+            (Duration::from_secs(310)..Duration::from_secs(315)).contains(elapsed),
+            "{elapsed:?}"
+        );
+        assert!(
             message.ends_with(
-                "Pod api-1 last failed before this deploy changed something the workload \
-                 depends on, so Kix waited for it to run again. Kubernetes retries a failed \
-                 container after a back-off of up to 5 minutes. Deploy again, pass a longer \
-                 --timeout, or run `kubectl delete pod -n default api-1` to start a new pod now."
+                "Pod api-0 failed before this deploy changed something the workload depends \
+                 on, so Kix waited for it to run again. The container is waiting out a \
+                 crash-loop back-off of up to 5 minutes. Wait for the container to restart and \
+                 deploy again, or run `kubectl delete pod -n default api-0` to start it now."
             ),
             "{message}"
         );
     }
 
     #[tokio::test(start_paused = true)]
-    async fn without_a_change_the_crash_fails_the_wait() {
+    async fn after_the_restart_the_idle_budget_runs_as_usual() {
+        let api = FakeApi::new([statefulset(), crashing_pod("u1", 5)]);
+        later(&api, 200, "api-0", |pod| {
+            pod["status"]["containerStatuses"][0] = json!({
+                "name": "main",
+                "state": {"running": {}},
+                "restartCount": 6,
+                "ready": false
+            });
+        });
+        let result = wait(&api, STATEFULSET, UPSTREAM_CHANGED, IDLE).await;
+        let ReadinessResult::TimedOut { elapsed, message } = &result else {
+            panic!("expected a timeout, got {result:?}");
+        };
+        assert!(
+            (Duration::from_secs(210)..Duration::from_secs(215)).contains(elapsed),
+            "{elapsed:?}"
+        );
+        assert!(!message.contains("failed before"), "{message}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_crash_after_the_restart_fails_the_wait() {
+        let api = FakeApi::new([statefulset(), crashing_pod("u1", 5)]);
+        later(&api, 60, "api-0", |pod| {
+            pod["status"]["containerStatuses"][0]["restartCount"] = json!(6);
+        });
+        let started = tokio::time::Instant::now();
+        let result = wait(&api, STATEFULSET, UPSTREAM_CHANGED, IDLE).await;
+        assert!(
+            matches!(&result, ReadinessResult::Failed { message, .. } if message.starts_with("CrashLoopBackOff: pod api-0/main")),
+            "{result:?}"
+        );
+        assert!(started.elapsed() >= Duration::from_secs(60));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_job_pod_gets_advice_to_wait() {
         let api = FakeApi::new(job_and_pod());
-        let result = wait(&api, ChangeTimes::default()).await;
+        let result = wait(&api, JOB, UPSTREAM_CHANGED, IDLE).await;
+        let ReadinessResult::TimedOut { message, .. } = &result else {
+            panic!("expected a timeout, got {result:?}");
+        };
+        assert!(
+            message.ends_with(
+                "Pod migrate-x failed before this deploy changed something the Job depends on, \
+                 so Kix waited for it to run again. The container is waiting out a crash-loop \
+                 back-off of up to 5 minutes. Wait for the container to restart, then deploy again."
+            ),
+            "{message}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn without_an_upstream_change_the_crash_fails_the_wait() {
+        let api = FakeApi::new(job_and_pod());
+        let result = wait(&api, JOB, Changes::default(), IDLE).await;
         assert!(
             matches!(&result, ReadinessResult::Failed { message, .. } if message.starts_with("CrashLoopBackOff")),
+            "{result:?}"
+        );
+        let api = FakeApi::new([statefulset(), crashing_pod("u1", 5)]);
+        let result = wait(&api, STATEFULSET, Changes::default(), IDLE).await;
+        assert!(
+            matches!(&result, ReadinessResult::Failed { .. }),
+            "{result:?}"
+        );
+    }
+
+    fn pulling(uid: &str) -> Value {
+        let mut pod = pulling_pod("ImagePullBackOff", "manifest unknown");
+        pod["apiVersion"] = json!("v1");
+        pod["kind"] = json!("Pod");
+        pod["metadata"]["namespace"] = json!("default");
+        pod["metadata"]["uid"] = json!(uid);
+        pod["metadata"]["labels"] = json!({"app": "api"});
+        pod
+    }
+
+    /// The Deployment this deploy applied runs a pod that cannot pull its
+    /// image, which fails the wait at once.
+    #[tokio::test(start_paused = true)]
+    async fn a_freshly_applied_deployment_with_a_pull_error_fails_at_once() {
+        let applied = Changes {
+            applied_at: Some(chrono::Utc::now()),
+            inputs_changed: false,
+        };
+        let api = FakeApi::new([deployment(json!({})), pulling("p1")]);
+        let started = tokio::time::Instant::now();
+        let result = wait(&api, DEPLOYMENT, applied, IDLE).await;
+        assert!(
+            matches!(&result, ReadinessResult::Failed { message, .. } if message.starts_with("ImagePullBackOff")),
+            "{result:?}"
+        );
+        assert_eq!(started.elapsed(), Duration::ZERO);
+
+        // With an upstream change too, a pod created during the wait counts.
+        let api = FakeApi::new([deployment(json!({}))]);
+        let inserter = api.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            inserter.insert(pulling("p2"));
+        });
+        let changes = Changes {
+            inputs_changed: true,
+            ..applied
+        };
+        let result = wait(&api, DEPLOYMENT, changes, IDLE).await;
+        assert!(
+            matches!(&result, ReadinessResult::Failed { message, .. } if message.starts_with("ImagePullBackOff")),
+            "{result:?}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stale_progress_deadline_waits_and_a_fresh_one_fails() {
+        let api = FakeApi::new([deployment(deadline_passed("2026-01-01T00:05:00Z"))]);
+        let result = wait(&api, DEPLOYMENT, UPSTREAM_CHANGED, IDLE).await;
+        let ReadinessResult::TimedOut { message, .. } = &result else {
+            panic!("expected a timeout, got {result:?}");
+        };
+        assert!(
+            message.ends_with(
+                "The Deployment passed its progress deadline before this deploy changed \
+                 something it depends on, so Kix waited for the rollout to progress again."
+            ),
+            "{message}"
+        );
+
+        let api = FakeApi::new([deployment(deadline_passed("2026-01-01T00:05:00Z"))]);
+        let updater = api.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(6)).await;
+            updater.patch_object("Deployment", "api", |d| {
+                d["status"]["conditions"][0]["lastUpdateTime"] = json!("2026-01-01T00:20:00Z");
+            });
+        });
+        let started = tokio::time::Instant::now();
+        let result = wait(&api, DEPLOYMENT, UPSTREAM_CHANGED, IDLE).await;
+        assert!(
+            matches!(&result, ReadinessResult::Failed { message, .. } if message.starts_with("ProgressDeadlineExceeded")),
+            "{result:?}"
+        );
+        assert!(started.elapsed() >= Duration::from_secs(6));
+
+        let api = FakeApi::new([deployment(deadline_passed("2026-01-01T00:05:00Z"))]);
+        let result = wait(&api, DEPLOYMENT, Changes::default(), IDLE).await;
+        assert!(
+            matches!(&result, ReadinessResult::Failed { .. }),
             "{result:?}"
         );
     }

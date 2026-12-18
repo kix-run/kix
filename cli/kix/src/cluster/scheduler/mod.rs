@@ -597,7 +597,7 @@ impl<'a> Run<'a> {
                 if let NodeId::Resource(rid) = &node_id {
                     self.skipped.push(rid.clone());
                 }
-                self.state.pass_on_changes(&node_id, None);
+                self.state.pass_on_changes(&node_id, false);
                 self.state.mark_terminal(&node_id, true);
                 self.checkpoints.terminal();
                 continue;
@@ -612,10 +612,10 @@ impl<'a> Run<'a> {
             let ctx = self.ctx.clone();
             let id = node_id.clone();
             let checked = self.state.is_checked(&node_id);
-            let inputs_changed_at = self.state.inputs_changed_at(&node_id);
+            let inputs_changed = self.state.inputs_changed(&node_id);
             self.nodes_in_flight += 1;
             let handle = self.tasks.spawn(async move {
-                let out = execute_node(&ctx, &entry, checked, inputs_changed_at).await;
+                let out = execute_node(&ctx, &entry, checked, inputs_changed).await;
                 Done::Node(id, out)
             });
             self.kinds.insert(handle.id(), TaskKind::Node(node_id));
@@ -798,8 +798,8 @@ impl<'a> Run<'a> {
     /// immediately. An unchanged CRD was served before the run began, so its
     /// kinds are already in the discovery view and it needs no refresh.
     ///
-    /// A node that changed the cluster passes the time it finished on to its
-    /// dependents, so their readiness waits do not trust a failure reported
+    /// A node that changed the cluster, or depends on one that did, marks its
+    /// dependents, so their readiness waits do not count a failure reported
     /// before the change ([`SchedulerState::pass_on_changes`]).
     fn node_ready(
         &mut self,
@@ -813,8 +813,7 @@ impl<'a> Run<'a> {
                 detail,
                 NodeDetail::Rerun { .. } | NodeDetail::Replaced { .. }
             );
-        self.state
-            .pass_on_changes(node_id, changed.then(chrono::Utc::now));
+        self.state.pass_on_changes(node_id, changed);
         self.checkpoints.count(apply_action, &mut self.result);
         self.emit(DeployEvent::NodeStateChanged {
             node: node_id.clone(),

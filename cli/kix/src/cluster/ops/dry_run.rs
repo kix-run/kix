@@ -17,9 +17,7 @@ use super::super::preview::{
     DeleteWait, DryRunAnswer, DryRunOutcome, Journal, PruneAnswer, Refusal,
 };
 use super::super::prune_guard::Pruned;
-use super::super::readiness::{
-    ChangeTimes, Deletion, ImportTarget, ReadinessError, ReadinessResult,
-};
+use super::super::readiness::{Changes, Deletion, ImportTarget, ReadinessError, ReadinessResult};
 use super::super::secrets::{HydrationResult, SecretError};
 use super::{
     DeleteError, KubeResources, OnStatus, ReadError, ReplaceError, ResourceIo, SecretHydrator,
@@ -177,7 +175,7 @@ impl ResourceIo for DryRun {
         &self,
         rid: &ResourceId,
         import_target: Option<&ImportTarget>,
-        changes: ChangeTimes,
+        changes: Changes,
         timeout: Duration,
         cancel: &CancelToken,
         on_status: OnStatus<'_>,
