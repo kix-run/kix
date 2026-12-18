@@ -627,7 +627,7 @@ deps.postgres = {
 | `assertions` | `dep: [ { assertion; message; } ]` | Assertions evaluated only when `<arg>` is non-null. Kix sets `dependency` to `<arg>` unless the assertion sets it. |
 | `warnings` | `dep: [ string or attrset ]` | Warnings evaluated only when `<arg>` is non-null. Each takes the fields of a package's top-level `warnings`, and Kix sets `dependency` to `<arg>` unless the warning sets it. |
 | `description` | string | Markdown description of what the package expects from `<arg>`, such as required Secret keys or minimum key length. Shown in the Dependencies table on the package's catalog page; ignored when building a cluster. |
-| `renamedFrom` | `{ name; id; }` | The name this dependency had in earlier releases, and a change id such as `"K1234"`. When no instance matches the dependency, the error carries `id` and adds a sentence saying that the dependency was named `name` in earlier releases. |
+| `renamedFrom` | `{ name; id ? null; }` | The name this dependency had in earlier releases, and optionally a change id such as `"K1234"`. When no instance matches the dependency, the error carries `id` and adds a sentence saying that the dependency was named `name` in earlier releases. An instance that still sets `deps.<name>` fails with `id`, or with `[K3646]` when `id` is not set. Packages in the Kix repository give the id of their `error` change record. A package outside Kix has no change record and can leave `id` out. |
 
 ### Built-in dependency contracts (`kix.contracts.*`)
 

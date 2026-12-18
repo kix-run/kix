@@ -250,6 +250,48 @@ in
       (result.thrown or "")
     || throw "renamed deps key: ${builtins.toJSON result}";
 
+  # A rename without a change id, as a package outside Kix gives, takes the
+  # id for an unknown deps key.
+  dependency-binding-renamed-key-without-id =
+    let
+      result = resolveCaught.checkDepsKeys {
+        mergedInstances.a.app = {
+          package = consumer;
+          deps.valkey = null;
+        };
+        phase1Instances.a.app = {
+          discoveredDeps.redis.optional = true;
+          depsEnrichment.redis.renamedFrom.name = "valkey";
+        };
+      };
+    in
+    lib.hasPrefix
+      "[K3646] a/app: instances.a.app.deps.valkey uses a dependency name that this package renamed to 'redis', so Kix rejected it."
+      (result.thrown or "")
+    || throw "renamed deps key without id: ${builtins.toJSON result}";
+
+  # A missing renamed dependency without a change id names the earlier name
+  # and carries no id.
+  dependency-binding-renamed-missing-without-id =
+    let
+      result = resolveCaught.resolveArg {
+        argName = "redis";
+        resolutionIndex.byKey = { };
+        requesterNamespace = "a";
+        requesterName = "app";
+        requester = "a/app";
+        hasDefault = false;
+        explicitOverride = null;
+        renamedFrom.name = "valkey";
+      };
+      thrown = result.thrown or "";
+    in
+    (
+      lib.hasInfix "This dependency was named 'valkey' in earlier releases." thrown
+      && !(lib.hasPrefix "[" thrown)
+    )
+    || throw "renamed missing dependency without id: ${builtins.toJSON result}";
+
   # An inactive optional instance whose required dependency has no active
   # provider does not fail the cluster.
   dependency-binding-dormant-instance-resolves-nothing =

@@ -258,7 +258,7 @@ rec {
             key:
             let
               newName = renamedTo key;
-              renamedFrom = p1.depsEnrichment.${newName}.renamedFrom;
+              renamedId = p1.depsEnrichment.${newName}.renamedFrom.id or null;
             in
             if isImport then
               fail {
@@ -270,7 +270,9 @@ rec {
               }
             else if newName != null then
               fail {
-                id = lib.removeSuffix "]" (lib.removePrefix "[" renamedFrom.id);
+                # A package outside Kix has no change record for the rename,
+                # so its refusal takes the id for an unknown deps key.
+                id = if renamedId == null then "K3646" else lib.removeSuffix "]" (lib.removePrefix "[" renamedId);
                 instance = instKey nsName instName;
                 dependency = key;
                 message = "${path}.${key} uses a dependency name that this package renamed to '${newName}', so Kix rejected it.";
@@ -337,9 +339,10 @@ rec {
       # The instances whose dependencies made auto-instantiation add the
       # requester, as `<namespace>/<name>`. Empty for a declared instance.
       addedFor ? [ ],
-      # `{ name; id; }` from the package's `deps.<arg>.renamedFrom`, when the
-      # dependency had another name in an earlier release. `id` is the id of
-      # the change record for the rename, such as "K1234".
+      # `{ name; id ? null; }` from the package's `deps.<arg>.renamedFrom`,
+      # when the dependency had another name in an earlier release. `id` is
+      # the id of the change record for the rename, such as "K1234". A
+      # package outside Kix has no change record and may leave it out.
       renamedFrom ? null,
     }:
     let
@@ -545,7 +548,10 @@ rec {
         refuse {
           # Older packages give the id in brackets, as an error printed it.
           id =
-            if renamedFrom == null then null else lib.removeSuffix "]" (lib.removePrefix "[" renamedFrom.id);
+            if (renamedFrom.id or null) == null then
+              null
+            else
+              lib.removeSuffix "]" (lib.removePrefix "[" renamedFrom.id);
           message =
             "dependency '${argName}' has no matching instance in namespace '${requesterNamespace}'."
             +
