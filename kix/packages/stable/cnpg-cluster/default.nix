@@ -836,6 +836,26 @@ in
           )
         );
 
+        # The instances' final placement after extraSpec, checked as Kix
+        # checks the StatefulSets it renders. CloudNativePG adds
+        # `affinity.additionalPodAntiAffinity` to the pods' anti-affinity.
+        placementProblems = kix.availability.operandProblems {
+          level = availability;
+          what = "The PostgreSQL instances of Cluster `${name}`";
+          option = "extraSpec";
+          replicas = spec.instances;
+          podSpec = {
+            topologySpreadConstraints = spec.topologySpreadConstraints or [ ];
+          }
+          // lib.optionalAttrs ((spec.affinity or { }) ? additionalPodAntiAffinity) {
+            affinity.podAntiAffinity = spec.affinity.additionalPodAntiAffinity;
+          };
+          podLabels = instanceSelector;
+          namespace = scope.namespaceName;
+          topology = clusterConfig.cluster.topology;
+          zones = clusterConfig.cluster.capabilities.availabilityZones or null;
+        };
+
         postgresService = scope.mkServiceRef {
           name = "${name}-rw";
           selector = instanceSelector;
@@ -863,11 +883,15 @@ in
       {
         inherit postgresService;
 
-        cluster = scope.mkCR crds.Cluster {
-          inherit name spec;
-          outputs.port = toString postgresPort;
-          inherit (identityMetadata) requires;
-        };
+        cluster =
+          if placementProblems != [ ] then
+            scope.fail placementProblems
+          else
+            scope.mkCR crds.Cluster {
+              inherit name spec;
+              outputs.port = toString postgresPort;
+              inherit (identityMetadata) requires;
+            };
 
         objectStore =
           if backupOn then

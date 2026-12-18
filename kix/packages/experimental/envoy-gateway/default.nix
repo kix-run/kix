@@ -242,7 +242,8 @@ in
         replicas, a `RollingUpdate` strategy with `maxSurge = 0` and
         `maxUnavailable = 1` when running multiple replicas at availability
         `"node"` or `"zone"` (unless you set
-        `provider.kubernetes.envoyDeployment.strategy`), and the
+        `provider.kubernetes.envoyDeployment.strategy`, which may not start
+        surge pods there, `[K1335]`), and the
         proxy Service type (`NodePort` when
         `cluster.roles.loadBalancer.binding = "absent"`, or `LoadBalancer`
         otherwise).
@@ -700,6 +701,22 @@ in
         };
         proxySpec = lib.recursiveUpdate proxyMerged proxySpread;
 
+        # The proxies' final placement and rollout, checked as Kix checks
+        # the Deployments it renders.
+        proxyDeployment = proxySpec.provider.kubernetes.envoyDeployment or { };
+        placementProblems = kix.availability.operandProblems {
+          level = availability;
+          what = "The Envoy proxy Deployment of Gateway `${name}`";
+          option = "proxySpec";
+          replicas = proxyReplicas;
+          podSpec = proxyDeployment.pod or { };
+          podLabels = proxySelector;
+          namespace = ns;
+          topology = clusterConfig.cluster.topology;
+          zones = clusterConfig.cluster.capabilities.availabilityZones or null;
+          strategy = proxyDeployment.strategy or { };
+        };
+
         gatewayCrds = kix.contracts.experimental.gatewayApi.helpers.crdsFor {
           inherit scope;
           inherit gatewayApi;
@@ -873,7 +890,7 @@ in
           scope.mkCR controller.crds.EnvoyProxy {
             inherit name;
             labels = scope.selectorLabels;
-            spec = proxySpec;
+            spec = if placementProblems != [ ] then scope.fail placementProblems else proxySpec;
           }
           // {
             _warnings = lib.optional (loadBalancerBinding == null && proxyServiceType == "LoadBalancer") {

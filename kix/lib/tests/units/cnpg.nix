@@ -538,6 +538,44 @@ in
     )
     || throw "Cluster spec: ${builtins.toJSON { inherit one two; }}";
 
+  # The instances' placement after extraSpec is checked as Kix checks the
+  # StatefulSets it renders: at `zone` an extraSpec that empties the spread
+  # is refused ([K3077]), and three instances on two zones too ([K1040]).
+  # At `node` the required anti-affinity still keeps them apart.
+  cnpg-cluster-placement-checked =
+    let
+      zones = names: {
+        cluster.capabilities.multiNode = true;
+        cluster.capabilities.availabilityZones = names;
+      };
+      three = zones [
+        "a"
+        "b"
+        "c"
+      ];
+      two = zones [
+        "a"
+        "b"
+      ];
+      with' =
+        extra: clusterConfig:
+        cnpg {
+          database = null;
+          inherit extra clusterConfig;
+        };
+      emptied = {
+        instances = 3;
+        extraSpec.topologySpreadConstraints = [ ];
+      };
+    in
+    (
+      !evalFails (with' three { instances = 3; })
+      && evalFails (with' three emptied)
+      && evalFails (with' two { instances = 3; })
+      && !evalFails (with' (two // { cluster.availability.default = "node"; }) emptied)
+    )
+    || throw "cnpg-cluster placement: a loosened spread or an over-full zone built";
+
   # The operator requests 100m CPU and may burst to one core.
   cnpg-operator-cpu-bursts =
     let
@@ -568,6 +606,7 @@ in
             cluster.capabilities.availabilityZones = [
               "a"
               "b"
+              "c"
             ];
             instances.data.postgres.availability = level;
           };
@@ -2142,6 +2181,18 @@ in
         }
       && !(one ? deploymentStrategy)
       && !(one.template.spec ? topologySpreadConstraints)
+      # A rollout in extraSpec that starts surge pods is refused at `node`
+      # ([K1335]); one that does not is kept.
+      && evalFails (pooled {
+        poolerConfig.extraSpec.deploymentStrategy = {
+          type = "RollingUpdate";
+          rollingUpdate.maxSurge = 1;
+        };
+      })
+      &&
+        (poolerOf (pooled {
+          poolerConfig.extraSpec.deploymentStrategy.type = "Recreate";
+        })).deploymentStrategy.type == "Recreate"
     )
     || throw "pooler placement: ${builtins.toJSON { inherit one two; }}";
 

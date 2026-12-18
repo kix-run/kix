@@ -793,21 +793,33 @@ in
     in
     pdb == { maxUnavailable = 1; } || throw "envoy-gateway PDB: ${builtins.toJSON pdb}";
 
-  # A rollout strategy set in proxySpec replaces the package's.
+  # A rollout strategy set in proxySpec replaces the package's. At `node`
+  # and `zone` one that starts surge pods is refused ([K1335]), since the
+  # hard spread leaves a surge pod no node to run on. Below `node` it is
+  # kept.
   envoy-gateway-proxy-strategy-replaced =
     let
-      own = {
+      surging = {
         type = "RollingUpdate";
         rollingUpdate.maxSurge = 1;
       };
-      strategy =
-        (envoyProxyOf (msWith {
-          availability = "node";
+      recreate.type = "Recreate";
+      withStrategy =
+        availability: own:
+        clusterWith {
+          inherit availability;
           extra = multiZone;
           config.proxySpec.provider.kubernetes.envoyDeployment.strategy = own;
-        })).provider.kubernetes.envoyDeployment.strategy;
+        };
+      strategyOf =
+        cluster: (envoyProxyOf (manifests cluster)).provider.kubernetes.envoyDeployment.strategy;
     in
-    strategy == own || throw "envoy-gateway strategy: ${builtins.toJSON strategy}";
+    (
+      evalFails (withStrategy "node" surging)
+      && strategyOf (withStrategy "node" recreate) == recreate
+      && strategyOf (withStrategy "pod" surging) == surging
+    )
+    || throw "envoy-gateway strategy: a surging strategy built at node, or a replacement was lost";
 
   # With cluster issuers wired, every HTTPS listener that names no Secret
   # gets a Certificate from the issuer chosen for it, in the Gateway's
