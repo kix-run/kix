@@ -299,6 +299,9 @@ pub struct ReplicaOverflow {
     /// A second enforced limit, on each node, when `key` is a zone key. The
     /// two together hold fewer replicas than either alone.
     pub host: Option<HostLimit>,
+    /// The autoscaler whose maximum `replicas` is, as `Kind/name`, when the
+    /// workload leaves `spec.replicas` to it.
+    pub autoscaler: Option<String>,
 }
 
 /// The per-node limit that [`ReplicaOverflow`] combines with a per-zone one.
@@ -314,6 +317,18 @@ pub struct HostLimit {
 }
 
 impl ReplicaOverflow {
+    /// Say how many replicas the workload may run: its `spec.replicas`, or
+    /// its autoscaler's maximum.
+    fn requests(&self) -> String {
+        match &self.autoscaler {
+            Some(scaler) => format!(
+                "{} may scale to {} replicas (the maximum of {scaler})",
+                self.workload, self.replicas
+            ),
+            None => format!("{} requests {} replicas", self.workload, self.replicas),
+        }
+    }
+
     fn capacity(&self) -> u64 {
         match &self.host {
             Some(host) => host.capacity,
@@ -331,15 +346,14 @@ impl ReplicaOverflow {
             let domains = if self.domains == 1 { one } else { many };
             let nodes = if host.nodes == 1 { node_one } else { node_many };
             return format!(
-                "{} requests {} replicas, but its DoNotSchedule spread allows at most {} {on} \
+                "{}, but its DoNotSchedule spread allows at most {} {on} \
                  each {one} ({}) and {} {node_on} each {node_one} ({}). The {} {domains} its \
                  pods can use have {} {nodes} between them and hold at most {}, so {pending} \
                  will stay Pending. Pending replicas count against its PodDisruptionBudget and \
                  can block draining nodes that run its other pods. Kix does not block the \
                  deploy. Add {node_many} to the {many} with the fewest, lower the replica count, \
                  or set replicasPerDomain to allow more replicas per {one}.",
-                self.workload,
-                self.replicas,
+                self.requests(),
                 self.max_skew,
                 self.key,
                 host.max_skew,
@@ -350,20 +364,25 @@ impl ReplicaOverflow {
             );
         }
         if self.enforced {
+            let single = if one == "node" && self.domains == 1 {
+                " If this is a single-node cluster, set `cluster.capabilities.multiNode = \
+                 false;` so Kix runs every replica on the one node."
+            } else {
+                ""
+            };
             let (domains, hold) = if self.domains == 1 {
                 (one, "holds")
             } else {
                 (many, "hold")
             };
             format!(
-                "{} requests {} replicas, but its DoNotSchedule spread allows at most {} {on} \
+                "{}, but its DoNotSchedule spread allows at most {} {on} \
                  each {one} ({}). The {} {domains} its pods can use {hold} at most {}, so \
                  {pending} will stay Pending. Pending replicas count against its \
                  PodDisruptionBudget and can block draining nodes that run its other pods. Kix \
                  does not block the deploy. Add {many}, lower the replica count, or set \
-                 replicasPerDomain to allow more replicas per {one}.",
-                self.workload,
-                self.replicas,
+                 replicasPerDomain to allow more replicas per {one}.{single}",
+                self.requests(),
                 self.max_skew,
                 self.key,
                 self.domains,
@@ -372,14 +391,17 @@ impl ReplicaOverflow {
         } else {
             let domains = if self.domains == 1 { one } else { many };
             format!(
-                "{} requests {} replicas with a DoNotSchedule spread on {}, but its pods can use \
+                "{} with a DoNotSchedule spread on {}, but its pods can use \
                  only {} {domains}, so more than {} will run {on} the same {one}. Because the \
                  constraint does not set minDomains above the {one} count, a node drain can also \
                  place an evicted replica {on} a surviving {one} alongside another replica, where \
                  it stays. Kix does not block the deploy. Add {many}, lower the replica count, or \
                  remove custom topologySpreadConstraints so Kix derives spread from the \
                  availability level.",
-                self.workload, self.replicas, self.key, self.domains, self.max_skew,
+                self.requests(),
+                self.key,
+                self.domains,
+                self.max_skew,
             )
         }
     }
@@ -398,6 +420,44 @@ fn domain_noun(key: &str) -> (&'static str, &'static str, &'static str) {
     }
 }
 
+/// Return the refusal `kix deploy` prints when cluster `cluster` leaves
+/// `cluster.capabilities.multiNode` unset (`multi_node_unset`) and the
+/// Kubernetes cluster has one node that ordinary pods can run on, or `None`
+/// otherwise. The build then assumes several nodes and keeps the replicas
+/// of each set on separate nodes, so on one node every set of two or more
+/// runs one pod and the rest wait Pending until the deploy times out.
+///
+/// A node counts unless a `NoSchedule` or `NoExecute` taint keeps pods
+/// without tolerations off it, such as a control-plane taint. A cordon and
+/// the `node.kubernetes.io/` taints do not rule a node out, as in
+/// [`assess_replica_fit`]: a cordoned one-node cluster still has one node.
+pub fn single_node_refusal(
+    cluster: &str,
+    multi_node_unset: bool,
+    nodes: &[NodeLabels],
+) -> Option<String> {
+    if !multi_node_unset {
+        return None;
+    }
+    let usable: Vec<&NodeLabels> = nodes
+        .iter()
+        .filter(|n| tolerates_all(&[], &n.taints))
+        .collect();
+    let [node] = usable.as_slice() else {
+        return None;
+    };
+    Some(format!(
+        "[K0073] Cluster '{cluster}' does not set `cluster.capabilities.multiNode`, so Kix \
+         assumes several nodes and keeps the replicas of each set on separate nodes. This \
+         Kubernetes cluster has one node that pods can run on ({}), so each set of two or more \
+         replicas would run one pod and leave the rest Pending. Kix did not apply anything.\n  \
+         Fix: for a single-node cluster, set `cluster.capabilities.multiNode = false;` in the \
+         '{cluster}' cluster definition. If the cluster will have more nodes, add them first, \
+         or set `cluster.capabilities.multiNode = true;` to deploy anyway.",
+        node.name
+    ))
+}
+
 /// Find every Deployment and StatefulSet whose `DoNotSchedule` spread caps
 /// each domain at `maxSkew` replicas, and whose replica count exceeds that
 /// cap times the domains its nodes carry.
@@ -414,10 +474,15 @@ pub fn assess_replica_fit(manifests: &[Value], nodes: &[NodeLabels]) -> Vec<Repl
         if kind != kinds::DEPLOYMENT && kind != kinds::STATEFUL_SET {
             continue;
         }
-        // A workload without spec.replicas is scaled by an autoscaler, so
-        // its replica count is not known before deploy.
-        let Some(replicas) = m.pointer("/spec/replicas").and_then(Value::as_u64) else {
-            continue;
+        // A workload without spec.replicas is scaled by an autoscaler. Its
+        // count is not known before deploy, but the autoscaler's maximum is
+        // what the nodes must hold.
+        let (replicas, autoscaler) = match m.pointer("/spec/replicas").and_then(Value::as_u64) {
+            Some(replicas) => (replicas, None),
+            None => match autoscaler_max(manifests, m) {
+                Some((max, scaler)) => (max, Some(scaler)),
+                None => continue,
+            },
         };
         if replicas < 2 {
             continue;
@@ -479,6 +544,7 @@ pub fn assess_replica_fit(manifests: &[Value], nodes: &[NodeLabels]) -> Vec<Repl
                 domains,
                 enforced,
                 host: None,
+                autoscaler: autoscaler.clone(),
             });
         }
         match combined_limit(&enforced_limits, &usable) {
@@ -498,12 +564,56 @@ pub fn assess_replica_fit(manifests: &[Value], nodes: &[NodeLabels]) -> Vec<Repl
                         .len() as u64,
                     enforced: true,
                     host: Some(host),
+                    autoscaler,
                 });
             }
             _ => found.extend(overflows),
         }
     }
     found
+}
+
+/// Return the largest replica count an autoscaler in `manifests` may give
+/// `workload`, with the autoscaler as `Kind/name`, or `None` when none
+/// scales it or none states its maximum. An autoscaler is any object with
+/// `spec.scaleTargetRef` in the workload's namespace that names it: a
+/// HorizontalPodAutoscaler (`spec.maxReplicas`), a KEDA ScaledObject
+/// (`spec.maxReplicaCount`), or a KEDA HTTPScaledObject
+/// (`spec.replicas.max`).
+fn autoscaler_max(manifests: &[Value], workload: &Value) -> Option<(u64, String)> {
+    let kind = workload.get("kind").and_then(Value::as_str)?;
+    let name = workload.pointer("/metadata/name").and_then(Value::as_str)?;
+    let namespace = workload
+        .pointer("/metadata/namespace")
+        .and_then(Value::as_str);
+    manifests.iter().find_map(|s| {
+        let target = s.pointer("/spec/scaleTargetRef")?;
+        let targets = target.get("name").and_then(Value::as_str) == Some(name)
+            && target
+                .get("kind")
+                .and_then(Value::as_str)
+                .unwrap_or("Deployment")
+                == kind
+            && s.pointer("/metadata/namespace").and_then(Value::as_str) == namespace;
+        if !targets {
+            return None;
+        }
+        let max = [
+            "/spec/maxReplicas",
+            "/spec/maxReplicaCount",
+            "/spec/replicas/max",
+        ]
+        .iter()
+        .find_map(|p| s.pointer(p).and_then(Value::as_u64))?;
+        let scaler = format!(
+            "{}/{}",
+            s.get("kind").and_then(Value::as_str).unwrap_or("?"),
+            s.pointer("/metadata/name")
+                .and_then(Value::as_str)
+                .unwrap_or("?")
+        );
+        Some((max, scaler))
+    })
 }
 
 /// Return true when a spread constraint's `labelSelector` is missing or
@@ -1036,26 +1146,18 @@ pub enum PodsOutcome {
     Forbidden,
 }
 
-/// Return the node labels that name one node each: `kubernetes.io/hostname`
-/// and the key of any hard spread constraint in `manifests` whose value
-/// differs on every node, such as a custom `cluster.topology.hostKey`. A
-/// PersistentVolume whose node affinity pins one of them holds its pod to
-/// one node.
-pub fn host_keys(manifests: &[Value], nodes: &[NodeLabels]) -> BTreeSet<String> {
+/// Return the node labels that name one node each: `kubernetes.io/hostname`,
+/// and any other label that at least two nodes carry with a different value
+/// on each, such as a custom `cluster.topology.hostKey` or the
+/// `openebs.io/nodeid` a ZFS local volume pins. A PersistentVolume whose
+/// node affinity pins one of them holds its pod to one node. With one node
+/// every label is unique, so only the hostname label counts.
+pub fn host_keys(nodes: &[NodeLabels]) -> BTreeSet<String> {
     let all: Vec<&NodeLabels> = nodes.iter().collect();
     let mut keys = BTreeSet::from([HOSTNAME_KEY.to_string()]);
-    for m in manifests {
-        for c in pod_spec(m)
-            .and_then(|p| p.get("topologySpreadConstraints"))
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            if let Some(key) = c.get("topologyKey").and_then(Value::as_str)
-                && names_each_node(key, &all)
-            {
-                keys.insert(key.to_string());
-            }
+    for key in nodes.iter().flat_map(|n| n.labels.keys()) {
+        if !keys.contains(key) && names_each_node(key, &all) {
+            keys.insert(key.clone());
         }
     }
     keys
@@ -1941,11 +2043,26 @@ mod tests {
             node("w1", &[("example.com/host", "h1"), (ZONE_KEY, "a")], true),
             node("w2", &[("example.com/host", "h2"), (ZONE_KEY, "a")], true),
         ];
-        let custom = db_set(limit_on("example.com/host", 1));
-        let zoned = db_set(limit_on(ZONE_KEY, 1));
         assert_eq!(
-            host_keys(&[custom, zoned], &nodes),
+            host_keys(&nodes),
             BTreeSet::from([HOST.to_string(), "example.com/host".to_string()])
+        );
+        // With one node every label is unique, so only the hostname counts.
+        assert_eq!(host_keys(&nodes[..1]), BTreeSet::from([HOST.to_string()]));
+    }
+
+    #[test]
+    fn a_zfs_local_volume_pinned_by_node_id_is_node_bound() {
+        let nodes: Vec<NodeLabels> = ["w1", "w2", "w3"]
+            .iter()
+            .map(|n| node(n, &[(HOST, n), ("openebs.io/nodeid", n)], true))
+            .collect();
+        let keys = host_keys(&nodes);
+        let mut zfs = affinity_on("openebs.io/nodeid", &["w1"]);
+        zfs["csi"] = json!({ "driver": "zfs.csi.openebs.io", "volumeHandle": "pvc-1" });
+        assert_eq!(
+            volume_pin(&pv(zfs), &keys),
+            Some(Some(("openebs.io/nodeid".to_string(), "w1".to_string())))
         );
     }
 
@@ -2098,5 +2215,122 @@ mod tests {
                 .describe()
                 .contains("hold at most 2, so 1 will stay Pending")
         );
+    }
+    #[test]
+    fn one_node_refuses_a_build_that_leaves_multi_node_unset() {
+        let one = [node("solo", &[(HOST, "solo")], true)];
+        let text = single_node_refusal("home", true, &one).expect("refusal");
+        assert!(text.starts_with("[K0073] Cluster 'home'"), "{text}");
+        assert!(text.contains("(solo)"), "{text}");
+        assert!(
+            text.contains("set `cluster.capabilities.multiNode = false;`"),
+            "{text}"
+        );
+        // Declared either way, Kix goes on.
+        assert_eq!(single_node_refusal("home", false, &one), None);
+        // A cordon does not add a node.
+        let mut cordoned = one.clone();
+        cordoned[0].unschedulable = true;
+        assert!(single_node_refusal("home", true, &cordoned).is_some());
+        // A control-plane node pods cannot use does not count.
+        let with_control_plane = [
+            node("cp", &[(HOST, "cp")], false),
+            node("w1", &[(HOST, "w1")], true),
+        ];
+        assert!(single_node_refusal("home", true, &with_control_plane).is_some());
+        let two = [
+            node("w1", &[(HOST, "w1")], true),
+            node("w2", &[(HOST, "w2")], true),
+        ];
+        assert_eq!(single_node_refusal("home", true, &two), None);
+        // A node that is not ready still counts.
+        let mut not_ready = two.clone();
+        not_ready[1]
+            .taints
+            .push(taint("node.kubernetes.io/not-ready", None, "NoExecute"));
+        assert_eq!(single_node_refusal("home", true, &not_ready), None);
+        // With no node pods can use, the deploy fails for another reason.
+        assert_eq!(
+            single_node_refusal("home", true, &[node("cp", &[(HOST, "cp")], false)]),
+            None
+        );
+    }
+
+    #[test]
+    fn the_fit_warning_names_multi_node_false_on_one_node() {
+        let one = [node("solo", &[(HOST, "solo")], true)];
+        let m = workload("Deployment", "web", 3, host_spread(1, true));
+        let found = assess_replica_fit(&[m], &one);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0]
+                .describe()
+                .ends_with("set `cluster.capabilities.multiNode = false;` so Kix runs every replica on the one node."),
+            "{}",
+            found[0].describe()
+        );
+        let two = [
+            node("w1", &[(HOST, "w1")], true),
+            node("w2", &[(HOST, "w2")], true),
+        ];
+        let m = workload("Deployment", "web", 3, host_spread(1, true));
+        let found = assess_replica_fit(&[m], &two);
+        assert!(!found[0].describe().contains("multiNode"), "{found:?}");
+    }
+
+    #[test]
+    fn an_autoscaled_workload_is_fitted_at_its_autoscalers_maximum() {
+        let nodes = [
+            node("w1", &[(HOST, "w1")], true),
+            node("w2", &[(HOST, "w2")], true),
+        ];
+        let mut web = workload("Deployment", "web", 0, host_spread(1, true));
+        web["spec"].as_object_mut().unwrap().remove("replicas");
+        let scaler = |kind: &str, max: Value| {
+            let mut s = json!({
+                "kind": kind,
+                "metadata": { "name": "web-scaler", "namespace": "app" },
+                "spec": { "scaleTargetRef": { "kind": "Deployment", "name": "web" } }
+            });
+            s["spec"]
+                .as_object_mut()
+                .unwrap()
+                .extend(max.as_object().unwrap().clone());
+            s
+        };
+        let hpa = scaler("HorizontalPodAutoscaler", json!({ "maxReplicas": 4 }));
+        let found = assess_replica_fit(&[web.clone(), hpa], &nodes);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].describe().starts_with(
+                "Deployment/web@app may scale to 4 replicas (the maximum of \
+                 HorizontalPodAutoscaler/web-scaler), but its DoNotSchedule spread allows at \
+                 most 1 on each node"
+            ),
+            "{}",
+            found[0].describe()
+        );
+        assert_eq!(found[0].replicas, 4);
+        let keda = scaler("ScaledObject", json!({ "maxReplicaCount": 3 }));
+        assert_eq!(
+            assess_replica_fit(&[web.clone(), keda], &nodes)[0].replicas,
+            3
+        );
+        let http = scaler(
+            "HTTPScaledObject",
+            json!({ "replicas": { "min": 1, "max": 5 } }),
+        );
+        assert_eq!(
+            assess_replica_fit(&[web.clone(), http], &nodes)[0].replicas,
+            5
+        );
+        // A maximum the nodes hold, an autoscaler in another namespace, or
+        // none at all gives no warning.
+        let fits = scaler("HorizontalPodAutoscaler", json!({ "maxReplicas": 2 }));
+        assert!(assess_replica_fit(&[web.clone(), fits], &nodes).is_empty());
+        let mut elsewhere = scaler("HorizontalPodAutoscaler", json!({ "maxReplicas": 9 }));
+        elsewhere["metadata"]["namespace"] = json!("other");
+        assert!(assess_replica_fit(&[web.clone(), elsewhere], &nodes).is_empty());
+        assert!(assess_replica_fit(&[web], &nodes).is_empty());
     }
 }

@@ -1064,7 +1064,12 @@ in
       # its `clusters` key because the definition set no `name`. The CLI
       # reads a missing field as `false`. Other builds leave the field out,
       # so their index and Activation record stay as they were.
-      // lib.optionalAttrs _nameFromFlakeKey { nameFromFlakeKey = true; };
+      // lib.optionalAttrs _nameFromFlakeKey { nameFromFlakeKey = true; }
+      # `multiNodeUnset = true` says the definition does not declare
+      # `cluster.capabilities.multiNode`, so the build assumes several nodes.
+      # `kix deploy` refuses such a build on a cluster with one node. Builds
+      # that declare it leave the field out.
+      // lib.optionalAttrs (cfg.cluster.capabilities.multiNode == null) { multiNodeUnset = true; };
 
       # Fail the build on the error findings of namespace and cluster rules
       # here, because no instance owns them. Every finding also reaches the

@@ -154,6 +154,14 @@ pub fn run(args: &DeployArgs, ctx: &mut CommandContext) -> Result<Exit> {
 
     print_warnings(&ctx.receipts.warnings(&receipt));
 
+    // A build that assumes several nodes leaves most replicas Pending on a
+    // one-node cluster, so stop before anything is applied.
+    if let Some(client) = p.client()
+        && single_node_refused(ctx, client, p.build.graph())
+    {
+        return Ok(Exit::Failure);
+    }
+
     // Check whether cluster nodes carry the labels referenced by topology
     // spread rules when a pre-confirm client is available.
     if let Some(client) = p.client()
@@ -796,6 +804,54 @@ fn say_nothing_to_apply(
     }
 }
 
+/// Return true, after saying why and what to do, when `graph` leaves
+/// `cluster.capabilities.multiNode` unset and the Kubernetes cluster has one
+/// node pods can run on ([`kix::cluster::topology::single_node_refusal`]).
+/// When the account may not list nodes, say so and go on.
+fn single_node_refused(
+    ctx: &CommandContext,
+    client: &kube::Client,
+    graph: &kix::eval::store_graph::StoreGraph,
+) -> bool {
+    use kix::cluster::topology::{NodesOutcome, list_nodes, single_node_refusal};
+
+    if !graph.multi_node_unset {
+        return false;
+    }
+    let Ok(runtime) = ctx.runtime() else {
+        return false;
+    };
+    match runtime.block_on(list_nodes(client)) {
+        Ok(NodesOutcome::Listed(nodes)) => {
+            match single_node_refusal(&graph.cluster_name, true, &nodes) {
+                Some(text) => {
+                    eprintln!();
+                    eprintln!("{}", output::red(&text));
+                    true
+                }
+                None => false,
+            }
+        }
+        Ok(NodesOutcome::Forbidden) => {
+            crate::say!(
+                "{}",
+                output::dim(
+                    "note: cluster.capabilities.multiNode is unset, and this account may not list nodes, so Kix cannot check that the cluster has more than one"
+                )
+            );
+            false
+        }
+        Err(e) => {
+            crate::say!(
+                "{} could not list nodes to check that the cluster has more than one: {}",
+                output::yellow("warn:"),
+                kix::cluster::errors::describe(&e)
+            );
+            false
+        }
+    }
+}
+
 /// Warn before confirmation when cluster nodes lack the labels required by
 /// `topologySpreadConstraints`, when a workload has more replicas than its
 /// hard spread lets the nodes hold, or when its running pods already share a
@@ -863,7 +919,7 @@ fn report_shared_domains(
     if namespaces.is_empty() {
         return;
     }
-    let host_keys = host_keys(manifests, nodes);
+    let host_keys = host_keys(nodes);
     match runtime.block_on(list_live_pods(client, &namespaces, &host_keys)) {
         Ok(PodsOutcome::Listed {
             pods,
