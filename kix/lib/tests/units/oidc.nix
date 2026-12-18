@@ -646,6 +646,18 @@ in
     in
     (refused.failed.id == "K6136" && clientOf { oidc = null; } == null)
     || throw "oidc client options: ${builtins.toJSON refused}";
+
+  # The removed oidc.enabled and oidc.realm are unknown options, with or
+  # without a client. Grafana without them is the control.
+  oidc-removed-options-unknown =
+    evalFails (grafanaCluster {
+      config.oidc.enabled = true;
+    })
+    && evalFails (grafanaCluster {
+      sso = false;
+      config.oidc.realm = "main";
+    })
+    && !(evalFails (grafanaCluster { }));
   oidc-grafana-needs-client-keys = evalFails (grafanaCluster {
     config.oidc = oidcOn;
     client.clientId = "app";
