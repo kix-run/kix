@@ -948,6 +948,114 @@ in
     )
     || throw "default-rules monitors off: ${show (names "PrometheusRule" off)}";
 
+  # The monitoring module gives Loki the claim `loki-storage` while Loki
+  # runs one replica: without a bucket, or with one at availability
+  # `none`. With `monitoring.loki.s3Bucket` above `none`, Loki runs three
+  # replicas on claims of `storageSize`, and the module adds no claim.
+  monitoring-stack-module-loki-shapes =
+    let
+      packages = import ../../../packages { inherit lib; };
+      withLoki =
+        {
+          bucket,
+          level ? "node",
+        }:
+        manifests (mkCluster [
+          ../../../modules/experimental/monitoring.nix
+          (
+            { ref, ... }:
+            {
+              _module.args.packages = packages;
+              cluster.availability.default = level;
+              monitoring = {
+                enabled = true;
+                grafana.enabled = false;
+                loki = {
+                  enabled = true;
+                  storageSize = "4Gi";
+                }
+                // lib.optionalAttrs bucket { s3Bucket = "logs-bucket"; };
+                lokiLogs.enabled = false;
+              };
+              cluster.roles.storageClasses.binding = "shadowable";
+              instances.kube-system.platform-storage.package = eval.mkImport {
+                kind = "StorageClass";
+                apiVersion = "storage.k8s.io/v1";
+                roles = [ "storageClasses" ];
+                out = {
+                  name = "standard";
+                  storageClassName = "standard";
+                };
+              };
+              instances.monitoring-system = {
+                node-exporter.approve = nodeExporterApproval;
+              }
+              // lib.optionalAttrs bucket {
+                loki.config.bucketFrom = "2024-01-01";
+                logs-bucket-key = {
+                  package = pkg "secret";
+                  config.stringData = {
+                    accessKeyId = "test-only";
+                    secretAccessKey = "test-only";
+                  };
+                };
+                logs-bucket.package = eval.mkImport {
+                  scope = "namespace";
+                  out = {
+                    url = "https://s3.example.net";
+                    bucket = "logs";
+                    region = "eu-west-1";
+                    credentials = ref.monitoring-system.logs-bucket-key;
+                  };
+                };
+              };
+            }
+          )
+        ]);
+      shape =
+        ms:
+        let
+          sts = byName "loki" (ofKind "StatefulSet" ms);
+        in
+        {
+          inherit (sts.spec) replicas;
+          claim = (byName "loki-storage" (ofKind "PersistentVolumeClaim" ms)) != null;
+          templateSize =
+            (builtins.head (sts.spec.volumeClaimTemplates or [ { spec.resources.requests.storage = null; } ]))
+            .spec.resources.requests.storage;
+        };
+      got = {
+        plain = shape (withLoki {
+          bucket = false;
+        });
+        bucket = shape (withLoki {
+          bucket = true;
+        });
+        bucketAtNone = shape (withLoki {
+          bucket = true;
+          level = "none";
+        });
+      };
+    in
+    got == {
+      plain = {
+        replicas = 1;
+        claim = true;
+        templateSize = null;
+      };
+      bucket = {
+        replicas = 3;
+        claim = false;
+        templateSize = "4Gi";
+      };
+      bucketAtNone = {
+        replicas = 1;
+        claim = true;
+        templateSize = null;
+      };
+    }
+    || throw "monitoring module loki shapes: ${show got}";
+
   # The monitoring module turns off the monitors whose targets kind and a
   # managed control plane hide.
   monitoring-stack-module-unreachable-monitors =
