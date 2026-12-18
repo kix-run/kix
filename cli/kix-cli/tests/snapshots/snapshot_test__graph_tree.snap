@@ -5,32 +5,32 @@ expression: stdout
 Namespace/fixture
 ├── Service/store@fixture
 │   ├── PackageInstance.kix.run/store@fixture
-│   │   └── Activation.kix.run/test-cli-fixture-jmq9c27h54yw
+│   │   └── Activation.kix.run/test-cli-fixture-dryn1mm600yr
 │   └── Deployment.apps/web@fixture
 │       └── PackageInstance.kix.run/web@fixture
-│           └── Activation.kix.run/test-cli-fixture-jmq9c27h54yw
+│           └── Activation.kix.run/test-cli-fixture-dryn1mm600yr
 ├── ConfigMap/store@fixture
 │   └── Deployment.apps/store@fixture
 │       └── Service/store@fixture
 │           ├── PackageInstance.kix.run/store@fixture
-│           │   └── Activation.kix.run/test-cli-fixture-jmq9c27h54yw
+│           │   └── Activation.kix.run/test-cli-fixture-dryn1mm600yr
 │           └── Deployment.apps/web@fixture
 │               └── PackageInstance.kix.run/web@fixture
-│                   └── Activation.kix.run/test-cli-fixture-jmq9c27h54yw
+│                   └── Activation.kix.run/test-cli-fixture-dryn1mm600yr
 ├── PodDisruptionBudget.policy/store@fixture
 │   └── PackageInstance.kix.run/store@fixture
-│       └── Activation.kix.run/test-cli-fixture-jmq9c27h54yw
+│       └── Activation.kix.run/test-cli-fixture-dryn1mm600yr
 ├── PackageInstance.kix.run/web@fixture
-│   └── Activation.kix.run/test-cli-fixture-jmq9c27h54yw
+│   └── Activation.kix.run/test-cli-fixture-dryn1mm600yr
 ├── PackageInstance.kix.run/store@fixture
-│   └── Activation.kix.run/test-cli-fixture-jmq9c27h54yw
+│   └── Activation.kix.run/test-cli-fixture-dryn1mm600yr
 ├── Deployment.apps/web@fixture
 │   └── PackageInstance.kix.run/web@fixture
-│       └── Activation.kix.run/test-cli-fixture-jmq9c27h54yw
+│       └── Activation.kix.run/test-cli-fixture-dryn1mm600yr
 └── Deployment.apps/store@fixture
     └── Service/store@fixture
         ├── PackageInstance.kix.run/store@fixture
-        │   └── Activation.kix.run/test-cli-fixture-jmq9c27h54yw
+        │   └── Activation.kix.run/test-cli-fixture-dryn1mm600yr
         └── Deployment.apps/web@fixture
             └── PackageInstance.kix.run/web@fixture
-                └── Activation.kix.run/test-cli-fixture-jmq9c27h54yw
+                └── Activation.kix.run/test-cli-fixture-dryn1mm600yr
