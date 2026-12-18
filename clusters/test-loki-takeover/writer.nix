@@ -9,37 +9,23 @@
 # the same bucket, with the same schema and tenants, `bucketFrom` on the
 # period's start, so the instance has no filesystem period, and
 # `retention.period = "0s"`, so its compactor deletes nothing it took over.
-# common.nix holds what the two share.
+# reader-retention.nix (key `loki-takeover-retention`) then turns
+# retention on (720h). The three `-single-tenant` files (keys with the
+# suffix `-single-tenant`) do the same with tenants off on both sides.
+# common.nix holds what they share.
 #
 # The kind run: deploy the writer, push lines as two tenants, call
 # `POST /flush`, and scale `deploy/legacy` to 0, which uploads its index as
 # it stops. Then deploy the reader on the same kind cluster with --prune
-# and read the lines back, each tenant seeing only its own. Prune deletes
+# and read the lines back, each tenant seeing only its own. Deploy the
+# retention reader and check that the compactor applies retention and the
+# lines stay readable. Prune deletes
 # the old pod's network policy with its Deployment, so a pod still
 # stopping then cannot reach the bucket: stop it first.
 #
 # Build:   kix build loki-takeover-writer; kix build loki-takeover
 # Kind:    scripts/kind-for-test.sh loki-takeover-writer, then
-#          kix deploy loki-takeover --prune --context kind-kix-loki-takeover-writer
+#          kix deploy loki-takeover --prune --context kind-kix-loki-takeover-writer,
+#          then kix deploy loki-takeover-retention with the same context
 #
-{ kix, packages }:
-
-let
-  common = import ./common.nix { inherit packages; };
-in
-
-kix.buildCluster {
-  name = "test-loki-takeover";
-  modules = common.modules ++ [
-    kix.flavors.kind
-    (
-      { ref, ... }:
-      {
-        instances.logs.legacy = {
-          package = import ./old-loki.nix { inherit (common) schema; };
-          deps.s3Bucket = ref.logs.loki-bucket;
-        };
-      }
-    )
-  ];
-}
+{ kix, packages }: (import ./common.nix { inherit kix packages; }).writer { tenants = true; }

@@ -1,6 +1,7 @@
 # clusters/test-loki-takeover/old-loki.nix: Loki 3.5.12 as one process on
-# emptyDirs, writing to an `s3Bucket` with tenants on, as a Loki that Kix
-# did not deploy writes a bucket. writer.nix uses it.
+# emptyDirs, writing to an `s3Bucket` with tenants on or off
+# (`auth_enabled = tenants`), as a Loki that Kix did not deploy writes a
+# bucket. common.nix uses it.
 #
 # Its config is what a Helm-installed single-binary Loki of that release
 # holds for storage: `common.storage.s3` from the bucket's `out`, the key
@@ -8,7 +9,7 @@
 # given. Retention is off. The pod stops with `flush_on_shutdown`, so a
 # deploy that removes it flushes its chunks and uploads its index first.
 
-{ schema }:
+{ schema, tenants }:
 
 { scope, kix, ... }:
 {
@@ -29,7 +30,7 @@
         kind = "ConfigMap";
         name = "${scope.instanceName}-config";
         data."config.yaml" = builtins.toJSON {
-          auth_enabled = true;
+          auth_enabled = tenants;
           server = {
             http_listen_port = 3100;
             grpc_listen_port = 9095;

@@ -1,12 +1,13 @@
-# What the two clusters of clusters/test-loki-takeover/ share: Cilium
+# What the clusters of clusters/test-loki-takeover/ share: Cilium
 # enforcing default deny, one Garage pod in `storage`, and in `logs` the
 # bucket both Loki instances use, with its key from the SOPS file
-# test-loki-bucket.nix uses. writer.nix holds the header.
-{ packages }:
+# test-loki-bucket.nix uses. `writer` and `reader` build the two sides.
+# writer.nix holds the header.
+{ kix, packages }:
 let
   approvals = import ../approvals.nix;
 in
-{
+rec {
   # The bucket's schema: one TSDB period with the index prefix the Loki
   # Helm chart writes, `loki_index_`, as a bucket from another install has.
   schema = [
@@ -74,4 +75,56 @@ in
       }
     )
   ];
+
+  # Loki 3.5.12 (`legacy` in `logs`) writing the bucket, with tenants on
+  # or off.
+  writer =
+    { tenants }:
+    kix.buildCluster {
+      name = "test-loki-takeover";
+      modules = modules ++ [
+        kix.flavors.kind
+        (
+          { ref, ... }:
+          {
+            instances.logs.legacy = {
+              package = import ./old-loki.nix { inherit schema tenants; };
+              deps.s3Bucket = ref.logs.loki-bucket;
+            };
+          }
+        )
+      ];
+    };
+
+  # The loki package (`loki` in `logs`) on a new claim and the same bucket,
+  # with the writer's schema and tenant setting and the given retention.
+  reader =
+    { tenants, retention }:
+    kix.buildCluster {
+      name = "test-loki-takeover";
+      modules = modules ++ [
+        kix.flavors.kind
+        (
+          { ref, ... }:
+          {
+            instances.logs = {
+              storage = {
+                package = packages.persistent-volume-claim;
+                config.size = "1Gi";
+              };
+              loki = {
+                package = packages.experimental.loki;
+                deps.s3Bucket = ref.logs.loki-bucket;
+                config = {
+                  tenants.enabled = tenants;
+                  bucketFrom = "2024-04-01";
+                  settings.schema_config.configs = schema;
+                  retention.period = retention;
+                };
+              };
+            };
+          }
+        )
+      ];
+    };
 }
