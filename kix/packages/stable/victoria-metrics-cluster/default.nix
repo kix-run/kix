@@ -87,6 +87,7 @@ let
   inherit (import ../victoria-metrics-operator/operand-placement.nix { inherit lib kix; })
     operandPlacement
     placementProblems
+    replicasOf
     ;
 in
 {
@@ -289,7 +290,9 @@ in
         constraints set from the availability level. At `node` and `zone`
         the replacement must still keep the replicas on separate nodes or
         zones (`[K3077]`), and `vminsert`'s `rollingUpdate` may not start
-        surge pods (`[K1335]`).
+        surge pods (`[K1335]`). A component whose `hpa` is set counts as
+        autoscaled: at `node` and `zone` it gets the spread and the budget
+        whatever its `replicaCount`.
       '';
     };
   };
@@ -313,10 +316,12 @@ in
           "app.kubernetes.io/instance" = name;
         };
 
+        # A component whose extraSpec sets `hpa` is autoscaled.
         placement =
-          component: replicas: kind:
+          component: replicaCount: kind:
           operandPlacement {
-            inherit availability replicas kind;
+            inherit availability kind;
+            replicas = replicasOf ({ inherit replicaCount; } // (config.extraSpec.${component} or { }));
             topology = clusterConfig.cluster.topology;
             selector = componentSelector component;
           };

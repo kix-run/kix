@@ -65,6 +65,7 @@ let
   inherit (import ../victoria-metrics-operator/operand-placement.nix { inherit lib kix; })
     operandPlacement
     placementProblems
+    replicasOf
     ;
 in
 {
@@ -157,7 +158,7 @@ in
     extraSpec = lib.mkOption {
       type = lib.types.attrsOf lib.types.anything;
       default = { };
-      description = "Extra fields deep-merged into the VMAgent CR spec. The package refuses `remoteWrite` and `scrapeInterval`, which come from the vmCluster dependency, and `image`, `replicaCount`, `selectAllByDefault`, `resources`, and `extraArgs`, which have options of their own. Setting `topologySpreadConstraints` here replaces the default pod spread constraints set from the availability level; at `node` and `zone` the replacement must still keep the replicas on separate nodes or zones (`[K3077]`), and `rollingUpdate` may not start surge pods (`[K1335]`).";
+      description = "Extra fields deep-merged into the VMAgent CR spec. The package refuses `remoteWrite` and `scrapeInterval`, which come from the vmCluster dependency, and `image`, `replicaCount`, `selectAllByDefault`, `resources`, and `extraArgs`, which have options of their own. Setting `topologySpreadConstraints` here replaces the default pod spread constraints set from the availability level; at `node` and `zone` the replacement must still keep the replicas on separate nodes or zones (`[K3077]`), and `rollingUpdate` may not start surge pods (`[K1335]`). With `hpa` set, the agent counts as autoscaled: at `node` and `zone` it gets the spread, the budget, and the rollout that starts no surge pod, whatever `replicaCount` says.";
     };
 
     # The operator scrapes the agent whatever this says; `enabled` only
@@ -234,7 +235,8 @@ in
             "app.kubernetes.io/name" = "vmagent";
             "app.kubernetes.io/instance" = name;
           };
-          replicas = config.replicaCount;
+          # An `hpa` in extraSpec sets the count.
+          replicas = replicasOf ({ inherit (config) replicaCount; } // config.extraSpec);
           kind = "Deployment";
         }
         // lib.optionalAttrs (config.externalLabels != { }) {

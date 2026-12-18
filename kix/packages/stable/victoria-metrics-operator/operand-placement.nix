@@ -6,7 +6,9 @@
 # pods, so each CR carries the same fields the derivation would give: one
 # spread constraint per failure-domain key at the instance's availability
 # level, and a budget of one pod. A single replica gets neither, as a
-# Kix-rendered workload does. A component the operator runs as a Deployment
+# Kix-rendered workload does. A component whose `hpa` sets the count is
+# autoscaled, and at `node` and `zone` it gets both, as a Kix-rendered
+# workload without `spec.replicas` does. A component the operator runs as a Deployment
 # also rolls out at `node` and `zone` without a surge pod, because the hard
 # spread leaves a surge pod no node or zone to run on.
 { lib, kix }:
@@ -16,10 +18,15 @@ let
     "RollingUpdate"
   ];
 in
-{
+rec {
+  # Return the replica count of the operand part `spec` of a custom
+  # resource, or null when its `hpa` sets the count.
+  replicasOf = spec: if (spec.hpa or null) != null then null else spec.replicaCount or 1;
+
   # Return the CR spec fields that place `replicas` pods selected by
-  # `selector` at `availability` across `topology`. `kind` is "Deployment"
-  # for a component the operator runs as a Deployment.
+  # `selector` at `availability` across `topology`. `replicas` is null when
+  # an autoscaler sets the count. `kind` is "Deployment" for a component the
+  # operator runs as a Deployment.
   operandPlacement =
     {
       availability,
@@ -34,20 +41,22 @@ in
         inherit selector topology kind;
       };
     in
-    lib.optionalAttrs (replicas > 1) (
-      {
-        podDisruptionBudget.maxUnavailable = 1;
-      }
-      # A single-node cluster has no failure-domain key to spread over.
-      // lib.optionalAttrs (constraints != [ ]) { topologySpreadConstraints = constraints; }
-      // lib.optionalAttrs (kind == "Deployment" && kix.availability.atLeast "node" availability) {
-        updateStrategy = "RollingUpdate";
-        rollingUpdate = {
-          maxSurge = 0;
-          maxUnavailable = 1;
-        };
-      }
-    );
+    lib.optionalAttrs
+      (if replicas == null then kix.availability.atLeast "node" availability else replicas > 1)
+      (
+        {
+          podDisruptionBudget.maxUnavailable = 1;
+        }
+        # A single-node cluster has no failure-domain key to spread over.
+        // lib.optionalAttrs (constraints != [ ]) { topologySpreadConstraints = constraints; }
+        // lib.optionalAttrs (kind == "Deployment" && kix.availability.atLeast "node" availability) {
+          updateStrategy = "RollingUpdate";
+          rollingUpdate = {
+            maxSurge = 0;
+            maxUnavailable = 1;
+          };
+        }
+      );
 
   # Return the errors in the final placement of one operand, after the
   # user's extraSpec, as `kix.availability.operandProblems` finds them for
@@ -69,7 +78,7 @@ in
     kix.availability.operandProblems {
       level = availability;
       inherit what option namespace;
-      replicas = spec.replicaCount or 1;
+      replicas = replicasOf spec;
       podSpec = lib.filterAttrs (
         n: _:
         builtins.elem n [

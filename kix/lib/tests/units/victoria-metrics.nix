@@ -653,7 +653,7 @@ in
     (says warned && !(says plain)) || throw "inline scrape config warnings: ${show warned}";
 
   # Under "zone", every component above one replica spreads hard across
-  # zones and softly across nodes, and gets a budget of one pod. A single
+  # zones and across nodes, and gets a budget of one pod. A single
   # replica gets neither. The components the operator runs as Deployments
   # (vminsert, vmalert) roll out without a surge pod and count only pods of
   # their own revision, and the StatefulSets get neither field.
@@ -708,6 +708,57 @@ in
       builtins.toJSON {
         inherit (vmc) vmstorage vminsert;
         inherit agent vmalert;
+      }
+    }";
+
+  # A component whose `hpa` sets the replica count is autoscaled: at
+  # `node` it gets the spread, the budget, and, run as a Deployment, a
+  # rollout that starts no surge pod, even with replicaCount = 1.
+  victoria-metrics-placement-hpa-autoscaled =
+    let
+      hpa = {
+        minReplicas = 1;
+        maxReplicas = 4;
+      };
+      ms = vmStack {
+        extra = [
+          {
+            cluster.capabilities.multiNode = true;
+            cluster.availability.default = "node";
+          }
+        ];
+        clusterConfig = {
+          vminsert.replicaCount = 1;
+          vmselect.replicaCount = 1;
+          extraSpec.vminsert.hpa = hpa;
+          extraSpec.vmselect.hpa = hpa;
+        };
+        agentConfig = {
+          replicaCount = 1;
+          extraSpec.hpa = hpa;
+        };
+      };
+      vmc = (byName "vm-cluster" (ofKind "VMCluster" ms)).spec;
+      agent = (byName "vm-agent" (ofKind "VMAgent" ms)).spec;
+      limited =
+        spec:
+        builtins.any (
+          c: c.topologyKey == "kubernetes.io/hostname" && c.whenUnsatisfiable == "DoNotSchedule"
+        ) (spec.topologySpreadConstraints or [ ])
+        && spec.podDisruptionBudget == { maxUnavailable = 1; };
+      noSurge = spec: spec.rollingUpdate.maxSurge == 0;
+    in
+    (
+      limited vmc.vminsert
+      && noSurge vmc.vminsert
+      && limited vmc.vmselect
+      && limited agent
+      && noSurge agent
+    )
+    || throw "hpa-scaled components: ${
+      builtins.toJSON {
+        inherit (vmc) vminsert vmselect;
+        inherit agent;
       }
     }";
 
