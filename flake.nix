@@ -86,6 +86,8 @@
             # Package tests kept in a directory with their fixtures.
             reloader = ./clusters/test-reloader/kind.nix;
             tailscale = ./clusters/test-tailscale/cluster.nix;
+            loki-takeover-writer = ./clusters/test-loki-takeover/writer.nix;
+            loki-takeover = ./clusters/test-loki-takeover/reader.nix;
           };
 
         # region:pinFile
