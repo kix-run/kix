@@ -6,54 +6,59 @@
 ## 1. Problem
 
 The `experimental/loki` package runs Loki as one process in one pod. Its
-in-memory ring, `replication_factor = 1`, and one ReadWriteOnce claim are
-locked, so `meta.availability.max = "none"`. It runs a single tenant
-(`auth_enabled` is locked to `false`) and configures no ruler rules. Since
-0.13 it can keep chunks and index in an `s3Bucket`.
+in-memory ring, `replication_factor = 1`, `common.instance_addr =
+127.0.0.1`, and one ReadWriteOnce claim are locked, so
+`meta.availability.max = "none"`. It runs a single tenant (`auth_enabled` is
+locked to `false`) and configures no ruler rules. Since 0.13 it can keep
+chunks and index in an `s3Bucket`.
 
-Upstream Loki has four deployment modes:
+Upstream documents three deployment models
+(`docs/sources/get-started/deployment-modes.md` in grafana/loki), and the
+monolithic one runs with one replica or several:
 
 | Mode | What runs | Storage | Survives losing a pod | Upstream guidance |
 |---|---|---|---|---|
-| Monolithic, one replica | One `-target=all` process | Volume or bucket | No | Up to about 20 GB a day |
-| Monolithic, several replicas | Several `-target=all` pods on a memberlist ring, replication factor 3 | Bucket, plus a volume per pod | Yes | Allowed; upstream points at microservices to scale further |
-| Simple Scalable | `write`, `read`, and `backend` tiers | Bucket | Yes | Removed in Loki 4.0 |
-| Microservices | Each component as its own workload | Bucket | Yes | Recommended for production by the Helm docs |
+| Monolithic, one replica | One `-target=all` process | Volume or bucket | No | "small read/write volumes of up to approximately 20GB per day" |
+| Monolithic, several replicas | Several `-target=all` pods on a memberlist ring, replication factor 3 | Bucket, plus a volume per pod | Yes | "you must configure object storage" (`setup/install/helm/install-monolithic`) |
+| Simple Scalable | `write`, `read`, and `backend` tiers | Bucket | Yes | "being deprecated and will be removed with the Loki 4.0 release" |
+| Microservices | Each component as its own workload | Bucket | Yes | "for production at scale" (`setup/install/helm/concepts.md`); "only recommended for very large Loki clusters" (`deployment-modes.md`) |
 
-Sources: `docs/sources/get-started/deployment-modes.md` and
-`docs/sources/setup/install/helm/` in grafana/loki. The deployment modes page
-says Simple Scalable "is being deprecated and will be removed with the Loki
-4.0 release" and to "plan to migrate from SSD to microservices or HA
-monolithic deployment".
+The package covers the first row only. Upstream publishes migration guides
+from Simple Scalable to the second and fourth rows
+(`docs/sources/setup/migrate/ssd-to-ha-monolithic/`,
+`ssd-to-distributed/`).
 
-The package covers the first row only.
+**Requirements this design answers:**
 
-**Drivers.** Installs that run Simple Scalable from the Helm chart today and
-want to move to Kix, from about 10 to over 100 GB of logs a day. The largest
-had its read tier killed for lack of memory when its log volume doubled, so it needs
-queries kept apart from ingestion. One stores logs under several tenants.
-All of them run alert rules and recording rules in Loki's ruler. Each keeps
-its logs in a bucket with up to a year of retention, so starting a new store
-and waiting for retention to fill it is not acceptable.
+- Several replicas, so a restart or a drained node does not stop intake,
+  queries, and rules.
+- Query load kept apart from ingestion, for installs whose queries need far
+  more memory than their writes.
+- Several tenants.
+- Alert rules and recording rules in Loki's ruler.
+- Taking over a bucket that another Loki wrote, with its history, so a move
+  to Kix does not start an empty store and wait out a long retention period.
 
 ## 2. Decision: two packages, one alias, one contract
 
-- `loki-monolithic`: the current package, renamed. One replica on a volume
-  or a bucket, or several replicas on a bucket.
+- `loki`: monolithic. One replica on a volume or a bucket, or several
+  replicas on a bucket. This is the current package, extended.
 - `loki-microservices`: each Loki component as its own workload, on a
   bucket.
 
-Both answer the `loki` alias and pass `kix.contracts.experimental.loki`. A
-consumer written against one works against the other, and the cluster
-definition chooses. This is the arrangement of `clickhouse` and
-`clickhouse-cluster` (doc 148), and of `prometheus` and
-`victoria-metrics-cluster` behind `prometheusServer`.
+Both answer the `loki` alias and pass `kix.contracts.loki`. A consumer
+written against one works against the other, and the cluster definition
+chooses. This is the arrangement of `clickhouse` and `clickhouse-cluster`
+(doc 148): the bare name stays with the simpler package, and both declare
+`defaultAliases = [ "clickhouse" ]`. When both `loki` packages are in a
+cluster's `availablePackages`, a consumer that demands `loki` without wiring
+is refused with both claimants named (`kix/lib/eval/auto.nix`), and the
+cluster wires `deps.loki` explicitly.
 
-Loki differs from ClickHouse in one way that matters here. Both modes read
-the same bucket layout: same schema periods, same object keys, and same
-tenant prefixes, written from the same `config.yaml`. Swapping one package
-for the other on the same bucket keeps every log. The contract promises
-this, and a swap check proves it (section 7).
+Both modes can read the same bucket layout when their schema periods,
+tenant setting, and bucket match. Swapping one package for the other on the
+same bucket then keeps every log. The contract cannot express this, so the
+swap check proves it (section 9).
 
 ### Options considered
 
@@ -63,241 +68,289 @@ this, and a swap check proves it (section 7).
 | Kix rules | Representable but invalid combinations (P5) | Matches doc 148 | Against "a multi-component application stays one package" (package-authoring §1) |
 | Moving between modes | Change an option | Swap the package on the same bucket | Not applicable |
 
-### Names
-
-The rename frees the bare name `loki` for the alias and the contract, which
-is the name consumers and cluster definitions use. `loki-monolithic` and
-`loki-microservices` are upstream's names for the modes.
-`loki-cluster` would mislead, because the monolithic package also runs
-several replicas.
-
-The old name goes in `kix/packages/removed.toml` with an `error` change
-record whose message names `loki-monolithic`. There is no forwarding name.
-Objects are named after the instance, so a renamed instance keeps its
-Services, claims, and bucket. `spec.package` on its PackageInstance changes,
-so the first deploy after the upgrade shows it.
-
 ### Shared code
 
 The shared code is build-time functions with nothing to deploy, so it is no
-package of its own. It lives in `loki-monolithic/` and `loki-microservices`
-imports it, as `clickhouse-cluster` imports `../clickhouse/alerts.nix` and
-`loki-logs` imports `../clickhouse-logs/vector-agent.nix`:
+package of its own. It lives in `loki/` and `loki-microservices` imports it,
+as `clickhouse-cluster` imports `../clickhouse/alerts.nix` and `loki-logs`
+imports `../clickhouse-logs/vector-agent.nix`:
 
 - `config.nix`: the built-in `config.yaml`, the locked paths and flags, the
   schema, bucket, and retention checks, and the merge of `settings`. Each
-  package passes what is its own: the ring, the replication factor, and the
-  addresses its components dial.
-- `tenants.nix`, `rules.nix` (sections 4 and 5).
+  package passes what is its own: the ring, the replication factor, the
+  instance address, and the addresses its components dial.
+- `tenants.nix` (tenants and per-tenant overrides), `rules.nix`.
 - `alerts.nix`, `health-check.py`, `bucket-guard.py`.
-
-`kix/packages/default.nix` loads every folder under a level as a package,
-so a neutral folder such as `loki-common/` would need a loader rule. That
-rule would also suit the two existing cases. It is out of scope here.
 
 ## 3. The contract
 
-`kix/contracts/experimental/loki.nix`, built with `mkContract`:
+`kix/contracts/stable/loki.nix`. The `grafana` package is stable and reads
+only stable contracts (`levels-stable-packages-read-stable-contracts`), and
+an experimental package may publish a stable contract.
 
 | Field | Value | Notes |
 |---|---|---|
-| `pushUrl` | base URL of the push API | Monolithic: the client Service. Microservices: the distributor Service. A consumer appends `/loki/api/v1/push`. |
-| `queryUrl` | base URL of the query API | Monolithic: the client Service. Microservices: the query-frontend Service. |
+| `serviceUrl` | base URL of Loki's whole HTTP API | Unchanged meaning, so Grafana and a `kix.mkImport` that answers `loki` keep working. Push, query, rules, delete, and tail all answer here. |
+| `pushUrl` | base URL of the push API | Optional (`providerMayOmit`). A writer uses it when present, and `serviceUrl` otherwise. `loki-microservices` points it at the distributors, so shippers skip the gateway. |
 | `version` | the Loki version `image.tag` names | |
-| `tenants.enabled` | bool | `auth_enabled`. When true, a consumer must send `X-Scope-OrgID`. |
+| `tenants.enabled` | bool | `auth_enabled`. Optional; absent means `false`. |
 
-Two URLs remove the need for the nginx gateway that the Helm chart puts in
-front of microservices, and give each consumer egress to the one Service it
-dials. Today `loki-logs` and `grafana` read `out.serviceUrl` and append a
-path. They move to `pushUrl` and `queryUrl`, and `serviceUrl` goes in the
-same release.
+`serviceUrl` is the client Service of `loki`. In `loki-microservices` it is
+a gateway, because the query frontend serves neither the ruler API, the
+delete API (compactor), nor tail without `frontend.tail_proxy_url`
+(`production/helm/loki/templates/_helpers.tpl`, the gateway's routes).
+Grafana's datasource needs all of them through one URL.
 
-A consumer that writes holds the dependency to the contract and refuses a
-provider with `tenants.enabled` and no tenant of its own (`loki-logs`:
-`sinks.loki.tenant_id` set). Grafana's datasource takes the tenant (or
-`a|b` for a query across tenants, which needs
-`querier.multi_tenant_queries_enabled`) as an `X-Scope-OrgID` header.
+A writer holds the dependency to the contract and refuses a provider with
+`tenants.enabled` and no tenant of its own (`loki-logs`:
+`sinks.loki.tenant_id`). Grafana's datasource sends the tenant, or `a|b` for
+a query across tenants (which needs `querier.multi_tenant_queries_enabled`),
+as `X-Scope-OrgID`. The header selects a tenant. It does not authenticate
+anyone: anything that reaches Loki can name any tenant, so network policy
+stays the access control.
+
+The change to existing manifests in phase 1 is none for `loki`. `loki-logs`
+and `grafana` read the contract through `assertions` and render what they
+render today.
 
 ## 4. Tenants
 
 `tenants.enabled` (default `false`) sets `auth_enabled`. Loki then rejects a
-request without `X-Scope-OrgID`. With it off, Loki stores everything under
-the tenant `fake` (`-auth.enabled` help text: "If false, the OrgID will
-always be set to 'fake'"). An existing bucket must be read with the same
-setting it was written with, or its logs are invisible: section 6 covers
-this.
+request without `X-Scope-OrgID`. With it off, Loki uses the tenant `fake`
+for everything (`-auth.enabled` help: "If false, the OrgID will always be
+set to 'fake'"). A bucket must be read with the setting it was written with,
+or its logs are invisible.
 
-The health check sends a header when tenants are on. The labels query
+`tenants.overrides.<tenant>` holds per-tenant limits, retention included.
+The package renders them into Loki's runtime config file
+(`runtime_config.file`), which Loki reloads without a restart. A bucket
+written with per-tenant retention can only be taken over with it, so this is
+in phase 1.
+
+The health check sends `X-Scope-OrgID` when tenants are on. The labels query
 answers for any tenant, so the probe needs no real tenant name.
-
-Per-tenant limits stay in `settings` (`overrides` through the runtime
-config is an open question).
 
 ## 5. Rules
 
-`rules.<tenant>.<file>` holds rule groups as Nix attribute sets. The package
-renders one ConfigMap per tenant and mounts it under the ruler's local rule
-directory, and sets `ruler.storage.type = "local"`. Today, with a bucket,
-the ruler reads its rules from the bucket because `common.storage` applies
-to it, and nothing puts them there.
+`rules.<tenant>.<file>` holds rule groups (`groups`, each with `name` and
+`rules`). The package renders one ConfigMap per tenant, mounts each under
+the ruler's local rule directory, and sets the ruler's storage to local
+files. Today, with a bucket, the ruler reads its rules from the bucket
+because `common.storage` applies to it, and nothing puts them there.
 
-Without tenants, the tenant key is `fake`. The build refuses any other key
-in that case.
-
+- Without tenants, the only tenant key is `fake`. The build refuses others.
 - Alerts: an optional `alertmanager` dependency sets
-  `ruler.alertmanager_url` and `ruler.enable_alertmanager_v2`, as the
-  `prometheus` and `grafana` packages already take one.
-- Recording rules: an optional `prometheusServer` dependency sets
-  `ruler.remote_write` from `out.remoteWriteUrl`, as `tempo`'s metrics
-  generator does. Several stores are a list, because the ruler writes to
-  every client it has.
-- Rule files are checked at build time with Loki's own rule parser where the
-  Kix runtime allows (open question 4). At minimum the build checks the YAML
-  shape: `groups`, each with `name` and `rules`.
+  `ruler.alertmanager_url`. The `alertmanager` package's Service is
+  headless, so the URL uses Loki's DNS discovery
+  (`ruler.enable_alertmanager_discovery` with a `dnssrvnoa+` name) to reach
+  every replica. `enable_alertmanager_v2` already defaults to true.
+- Recording rules: `ruler.remote_write.clients` is a map from name to client.
+  An optional `prometheusServer` dependency adds an entry from
+  `out.remoteWriteUrl`. Only `victoria-metrics-cluster` publishes it today,
+  so the build refuses a recording rule when the bound provider has none,
+  and does not refuse the dependency alone.
+- The ruler writes its rule copies (`ruler.rule_path`) and its own
+  write-ahead log. Both go on the pod's volume.
+- The build checks the YAML shape. Whether the Kix runtime can also run
+  `lokitool rules check` is open question 3.
 
-Other packages adding rules for a Loki instance, the way packages add
-PrometheusRules today, needs a contract of its own. Out of scope (open
-question 5).
+Loki 4.0 replaces `ruler.storage` with `ruler_storage` (section 10).
 
 ## 6. Taking over an existing bucket
 
 This is the path off Simple Scalable, and off any Loki that Kix did not
-deploy.
+deploy. It follows upstream's two migration guides, which run the new
+deployment beside the old one on the same bucket.
 
-**What has to match.** The schema periods, the index prefix and period, the
-object store, `auth_enabled`, and the bucket. Retention should match, or
-the first compactor run deletes or keeps logs differently.
+**What must match.** The bucket, the schema periods (store, object store,
+schema version, index prefix, and period), `auth_enabled`, and retention,
+both the global period and every per-tenant and per-stream rule. The
+package's defaults (`retention.period = "168h"`, retention always on) would
+delete everything older than a week at the first compactor run after
+`compactor.retention-delete-delay` (2h). So the procedure starts with
+retention off and turns it on after a comparison.
 
 **Schema periods.** Today every period before `bucketFrom` must be
 `filesystem`, and every period must use prefix `index_` and period `24h`,
 because `bucket-guard.py` finds filesystem index tables by that name. A
-bucket with a single TSDB period starting on or before 2024-04-01 fits:
+bucket with one TSDB period starting on or before 2024-04-01 fits:
 `bucketFrom` set to that period's start drops the filesystem period and
-renders the same `schema_config`. A bucket with older periods (BoltDB
-shipper, schema v11 or v12, a custom prefix) does not fit. Proposal: allow
-object-store periods before `bucketFrom` when the instance has no filesystem
-period, and restrict the prefix and period checks to filesystem periods,
-since only those are read from the claim.
+renders the same `schema_config`. Proposal: allow TSDB object-store periods
+before `bucketFrom` when the instance has no filesystem period, and apply
+the prefix and period checks to filesystem periods only. BoltDB shipper
+periods stay refused, because Loki 4.0 removes BoltDB.
 
-**The move.**
+**The move**, after upstream's guides:
 
-1. Set the new instance's schema, tenants, and retention to match the old
-   install. Build and read the rendered `config.yaml` against the old one.
-2. Flush the old ingesters: `POST /flush` on each, then wait for the next
-   index upload (15 minutes by default). An ingester with
-   `flush_on_shutdown` off keeps unflushed lines in its write-ahead log, which
-   is lost with its claim.
-3. Stop the old install completely. Two compactors on one bucket both apply
-   retention and both rewrite index tables.
-4. Deploy the new instance, then move the shippers and the datasource to its
-   URLs. Shippers buffer and retry, so intake pauses for minutes and loses
-   nothing within their buffer.
+1. On the old install: set `ingester.wal.flush_on_shutdown: true`, keep
+   `ingester.lifecycler.unregister_on_shutdown` true, and give it a
+   memberlist `cluster_label` (in three rolling steps, as the guide says).
+2. Deploy the new instance on the same bucket with its own `cluster_label`
+   (the package sets one per instance), the matching schema and tenants, and
+   `settings.compactor.retention_enabled = false`. Two compactors now run on
+   one bucket, so keep this stage short.
+3. Point the shippers and the datasource at the new instance, then stop the
+   old write path at once. With `flush_on_shutdown` the old ingesters flush
+   their chunks and upload their index as they stop. Until they do, queries
+   miss the newest lines, and after they do the new instance picks the index
+   up at its next sync (`storage_config.tsdb_shipper.resync_interval`,
+   default 5m).
+4. Stop the rest of the old install. Compare line counts for a range before
+   the switch, then remove `retention_enabled = false`.
 
 Versions: the new instance may run a much newer Loki than the old one.
-Upstream asks for one release at a time where possible. The package header
-says what was tested (a v13 TSDB bucket written by 3.0 and read by the
-pinned release, on kind).
+Upstream asks for one release at a time where possible, and the 4.0 guides
+say a new deployment on 4.0 can run beside old ones on the latest 3.x. The
+package header states which pair was tested on kind.
 
-## 7. `loki-monolithic` with several replicas
+## 7. `loki` with several replicas
 
 | Setting | One replica | Several replicas |
 |---|---|---|
-| Bucket | Optional | Required (upstream: "When running replicas of a single binary, you must configure object storage") |
-| Ring | `inmemory` | `memberlist`, joined through a headless Service on the gossip port |
+| Bucket | Optional | Required |
+| Filesystem schema period | Allowed | Refused: only one pod's claim holds those chunks |
+| Ring | `inmemory` | `memberlist`, joined through a headless Service with `publishNotReadyAddresses` |
 | `replication_factor` | 1 | 3 |
+| `common.instance_addr` | `127.0.0.1` | The pod IP, from the downward API |
 | Replicas | 1 | `kix.availability.pick availability { none = 1; pod = 3; node = 3; zone = 3; }` |
-| Volume | one per pod (`volumeClaimTemplates`) | one per pod |
-| PodDisruptionBudget | none | from the availability plugin |
+| Volume | The `storage` dependency, unchanged | `storage.size`, `storage.storageClassName`, and an optional `storageClasses` dependency, as in `nats` (`volumeClaimTemplates`) |
+| PodDisruptionBudget | None | From the availability plugin |
 
-- `memberlist.rejoin_interval` must be set (the ROADMAP item records a
-  network split that left each pod alone in its ring and every push refused
-  for over an hour; Loki's default is 0).
-- At `zone`, `ingester.lifecycler.ring.zone_awareness_enabled` and the
-  instance zone, so the three copies of a stream land in three zones.
-- Without a bucket the ceiling stays `none`, with the reason.
-- A new alert: ring members below the expected replica count. The existing
-  `LokiDown` and disk alerts become per pod.
-- The compactor and the ruler run in every pod, and each uses its own ring
-  to pick one owner (compactor) or to shard rule groups (ruler).
+**Storage.** One replica keeps today's shape, so existing instances render
+the same manifests. With several replicas the build refuses a `storage`
+dependency and names the options that replace it, so a stale claim
+instance cannot linger unbound. Moving an instance from one replica to
+several changes the StatefulSet's `volumeClaimTemplates`, an immutable
+field. Phase 2 tests on kind whether Kix replaces the StatefulSet (its
+fixed-fields record) or stops with the immutable-field error, and the
+header and change record state the step. With a bucket the old claim holds
+only the write-ahead log, which `flush_on_shutdown` empties as the pod
+stops. The `monitoring` module creates the claim (`loki-storage`) and
+wires it. It gets the same choice.
 
-**Storage moves to a volume per pod.** The required `storage` dependency (one
-`persistent-volume-claim` instance) becomes `storage.size`,
-`storage.storageClassName`, and an optional `storageClasses` dependency, as
-in `nats`. This is a breaking change on top of the rename, in the same
-release, so one change record explains both. An instance that keeps its
-logs on the claim (no bucket) loses them unless it moves them (open
-question 1).
+**Ring and network.**
+
+- `memberlist.rejoin_interval` set (the ROADMAP item records a split that
+  left each pod alone in its ring and pushes refused for 70 minutes). The
+  `-help` text calls it unnecessary with a headless Service, and
+  `configuration.md` recommends it for partitions. The ROADMAP incident
+  decides.
+- `memberlist.cluster_label` set to the namespace and instance name, so two
+  Loki instances that can reach each other never join one ring.
+- Pod-to-pod policy for gossip (7946) and gRPC (9095), over the package's own
+  pod labels, as `clickhouse-keeper` does for raft.
+
+**Compactor.** Upstream's HA monolithic guide runs one main compactor and
+workers (`compactor.horizontal_scaling_mode`, `main` on exactly one
+instance, `worker` on the rest), with `common.compactor_grpc_address` on a
+Service that selects the main instance. How the package sets `main` on one
+pod of one StatefulSet (an environment variable from the pod name, or a
+one-replica StatefulSet for the main instance) is settled in phase 2 by
+reading `pkg/compactor` at the pinned release. The same phase checks that
+delete filtering works on pods that do not run the main compactor.
+
+**Zones.** Kix spreads three replicas one per zone at `zone`, and refuses
+three replicas on two zones (`[K1040]`). Zone-aware replication adds nothing
+with one replica per zone, so `loki` leaves it off. A two-zone cluster runs
+`loki` at `node` (open question 2).
+
+**Scaling down** removes pods whose write-ahead log is not replayed
+(`operations/storage/wal.md`). With a bucket, `flush_on_shutdown` flushes
+it as each pod stops. The header says so.
+
+**Alerts.** A new alert for ring members below the expected replica count.
+`LokiDown` and the disk alerts become per pod.
 
 ## 8. `loki-microservices`
 
-Workloads, each running the shared `config.yaml` with its own `-target`:
+Workloads, each running the shared `config.yaml` with its own `-target`.
+Every count comes from `pick`. At `none` each component runs one replica,
+which suits a test cluster only.
 
-| Component | Kind | Replicas | Notes |
+| Component | Kind | At `pod` and above | Volume |
 |---|---|---|---|
-| distributor | Deployment | `pick`, at least 2 at `pod` and above | Behind `pushUrl` |
-| ingester | StatefulSet, volume per pod | 3 | Write-ahead log on the volume; `flush_on_shutdown` on |
-| querier | Deployment | `pick`, scalable | Option for an HPA later |
-| query-frontend | Deployment | 2 | Behind `queryUrl` |
-| query-scheduler | Deployment | 2 | Found through its ring |
-| index-gateway | StatefulSet, volume per pod | 2 | Ring mode |
-| compactor | StatefulSet, one volume | 1 | Ceiling `none`: one compactor applies retention for the bucket |
-| ruler | StatefulSet | 2 when `rules` is set, otherwise none | Shards rule groups through its ring |
+| distributor | Deployment | 2 | None |
+| ingester | StatefulSet | 3 | Write-ahead log; `flush_on_shutdown` on |
+| querier | Deployment | 2, option for more | None |
+| query-frontend | Deployment | 2 | None |
+| query-scheduler | Deployment | 2 | None |
+| index-gateway | StatefulSet, ring mode | 2 | Index cache |
+| compactor | StatefulSet | 1 main (`none` ceiling, with the reason), workers optional | Working directory |
+| ruler | StatefulSet, when `rules` is set | 2 | Rule copies and the ruler's write-ahead log |
+| pattern-ingester | StatefulSet, when enabled | 2 | None |
+| gateway | Deployment | 2 | None |
 
-- Each component gets its own `resources` and replica option. Queriers can be
-  sized for query memory without touching ingesters, which is the reason this
-  package exists.
-- Network policy: memberlist gossip between every component, gRPC from
-  distributors to ingesters, from queriers to ingesters and index gateways,
-  and from the frontend to the scheduler. Kix derives most of this from the
-  Services each component dials. Gossip runs between pods that no address
-  names, so the package states it as a policy over its own pod labels, as
-  `clickhouse-keeper` does for raft.
+- Each component gets its own `resources` and replica option, so queriers
+  are sized for query memory without touching ingesters.
+- `common.compactor_grpc_address` names the compactor's Service. Without it
+  queriers fail with "query filtering for deletes requires
+  'compactor_grpc_address'" (`pkg/loki/modules.go`).
+- `pattern_ingester.enabled` follows whether the pattern ingester runs. The
+  shared config turns it on today for the monolithic package.
+- Flows the policy allows: gossip between every component; distributors to
+  ingesters; queriers to ingesters, index gateways, the query scheduler, and
+  the compactor; query frontends to the scheduler; rulers to ingesters, index
+  gateways, the compactor, Alertmanager, and remote write; the gateway to
+  distributors, query frontends, rulers, and the compactor. Kix derives the
+  flows that go through a Service. Gossip and ring-addressed gRPC go through
+  a policy over the package's pod labels.
+- The gateway routes as upstream's guides do: tail with the WebSocket
+  upgrade, delete to the compactor, rules to the rulers, and the rest to
+  query frontends and distributors. Which proxy it runs is open question 4.
 - Bucket required. No filesystem period.
-
-Pattern ingester and bloom components are left out of the first version
-(open question 3).
 
 ## 9. Phases
 
 Each phase is one pull request, red-teamed before it opens.
 
 1. **Shared code, contract, tenants, rules, bucket takeover.** Split the
-   current package's code into the shared files, add the contract, and move
-   `loki-logs`, `grafana`, and the `monitoring` module to `pushUrl` and
-   `queryUrl`. Existing instances render the same manifests apart from the
-   new contract fields. Kind: a bucket written by an older Loki release read
-   through the package.
-2. **Rename and replicas.** `loki` becomes `loki-monolithic`, storage moves to
-   a volume per pod, memberlist and replicas. Kind: three replicas on three
-   workers under Cilium default deny, a node drained while lines are pushed,
-   and nothing lost.
-3. **`loki-microservices`.** The workloads above, the per-component options,
-   and the policy. Kind: the same drain test, plus a large query that runs a
-   querier out of memory while ingestion carries on.
+   package's code into the shared files and add the stable `loki` contract.
+   `loki-logs` and `grafana` hold their dependency to it. Existing instances
+   render the same manifests. Tested on kind: a bucket written by an older
+   Loki release (single tenant, then several) read through the package, with
+   retention off and then on.
+2. **Several replicas in `loki`.** Memberlist, the compactor, storage per pod,
+   the policy, and the `monitoring` module. Tested on kind: three replicas on
+   three workers under Cilium default deny, a node drained while lines are
+   pushed, nothing lost, and the move from one replica to three.
+3. **`loki-microservices`.** The workloads, the per-component options, the
+   gateway, and the policy. Tested on kind: the same drain, and a query that
+   runs a querier out of memory while ingestion carries on.
 4. **Swap check.** `clusters/test-loki-swap/` and a `loki-swap` flake check: a
    consumer that builds against both packages, and on kind, lines written
-   through `loki-monolithic` read back after swapping to
-   `loki-microservices` on the same bucket.
+   through `loki` read back after swapping to `loki-microservices` on the
+   same bucket.
 
-## 10. Open questions
+## 10. Loki 4.0
 
-1. **Instances without a bucket.** Moving to a volume per pod drops the
-   claim that holds their logs. Options: keep a `storage` dependency for one
-   replica without a bucket (two code paths), require a bucket from this
-   release on, or state the loss in the change record and document copying
-   the chunk directory.
-2. **Ingesters and zones.** Zone-aware replication needs three zones at
-   `zone`. Whether `loki-microservices` refuses `zone` on two zones or
-   spreads unevenly.
-3. **Pattern ingester and bloom components.** Grafana's Logs Drilldown reads
-   patterns. The monolithic package turns the pattern ingester on today, so
-   microservices without it loses that view.
-4. **Rule checks at build time.** Whether the Kix runtime can run Loki's rule
-   checker (`lokitool rules check`) or the build checks shape only.
+`v4.0.0-rc.7` is out. The upgrade guide (`docs/sources/setup/upgrade/`,
+4.0.0) changes what this design builds on:
+
+- The Thanos object clients become the default. The package locks
+  `storage_config.use_thanos_objstore` and writes `common.storage.s3`, so it
+  moves to `storage_config.object_store` before 4.0.
+- `ruler.storage` is ignored under the Thanos clients, and rules go through
+  `ruler_storage`.
+- `ruler.remote_write.client` is removed (`clients` stays).
+- BoltDB is removed, which is why section 6 admits TSDB periods only.
+- Simple Scalable targets are removed.
+
+Section 5 and the shared `config.nix` write the 4.0 names where 3.7.11
+already accepts them, so the move to 4.0 is a version bump.
+
+## 11. Open questions
+
+1. **Instances without a bucket that want several replicas.** Their logs are
+   on one claim under the filesystem period, which several replicas refuse.
+   Options: wait for retention to empty the claim, then drop the period with
+   a setting `bucket-guard.py` checks, or copy the chunks into the bucket.
+2. **Two-zone clusters at `zone`.** `loki` runs at `node` there. Whether
+   `loki-microservices` refuses `zone` on two zones or spreads its ingesters
+   with a replication factor that fits.
+3. **Rule checks at build time.** Whether the Kix runtime can run Loki's rule
+   checker or the build checks shape only.
+4. **The gateway.** NGINX as in the Helm chart, or a proxy Kix already
+   packages.
 5. **Rules from other packages.** A contract through which a package adds
-   rule files to a Loki instance, like PrometheusRules for Prometheus.
-6. **Runtime overrides.** Per-tenant limits through Loki's runtime config
-   file, which Loki reloads without a restart.
-7. **Loki 4.0.** Upstream's next major version may change the microservices
-   components (the ingest path in particular). Check before phase 3 whether
-   the component list above survives it.
+   rule files to a Loki instance, as packages add PrometheusRules today.
+6. **Bloom components.** Left out of the first version.
