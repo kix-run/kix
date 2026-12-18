@@ -39,6 +39,7 @@ kix.buildCluster {
         instances.storage = {
           garage = {
             package = packages.experimental.garage;
+            deps.prometheus = ref.monitoring.prometheus-operator;
             # One Garage pod holds the test bucket; Loki's components are
             # what this cluster tests.
             availability = "none";
@@ -66,6 +67,30 @@ kix.buildCluster {
             availability = "none";
             config.storage.size = "1Gi";
           };
+          # Scrapes Loki's PodMonitor under default deny, and evaluates
+          # Loki's alert rules.
+          prometheus = {
+            package = packages.experimental.prometheus;
+            availability = "none";
+            deps = {
+              prometheusOperator = ref.monitoring.prometheus-operator;
+              alertmanager = ref.monitoring.alertmanager;
+            };
+          };
+        };
+
+        # Takes the series the rulers record, by remote write. Apart from
+        # `monitoring`, where both operators would answer `prometheus`.
+        instances.metrics = {
+          vm-operator = {
+            package = packages.victoria-metrics-operator;
+            # prometheus-operator declares them.
+            config.prometheusOperatorCRDs = "reference";
+          };
+          vm-cluster = {
+            package = packages.victoria-metrics-cluster;
+            availability = "none";
+          };
         };
 
         instances.logs = {
@@ -89,6 +114,7 @@ kix.buildCluster {
               s3Bucket = ref.logs.loki-bucket;
               alertmanager = ref.monitoring.alertmanager;
               prometheus = ref.monitoring.prometheus-operator;
+              prometheusServer = ref.metrics.vm-cluster;
             };
             config = {
               bucketFrom = "2024-01-01";
@@ -121,6 +147,10 @@ kix.buildCluster {
                       expr = "vector(1) > 0";
                       labels.severity = "info";
                       annotations.summary = "Always fires, to test that a ruler runs the rule and reaches Alertmanager.";
+                    }
+                    {
+                      record = "kix_test:loki_lines:count1m";
+                      expr = ''sum(count_over_time({namespace=~".+"}[1m]))'';
                     }
                   ];
                 }
