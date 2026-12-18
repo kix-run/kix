@@ -127,20 +127,29 @@ let
       };
     };
 
-  # A hard constraint limits the pods per domain with `minDomains`.
+  # A hard constraint limits the pods per domain with `minDomains` and
+  # counts the pods on every node. A soft one leaves out tainted nodes.
   constraint =
     key: whenUnsatisfiable:
     {
       topologyKey = key;
       maxSkew = 1;
       inherit whenUnsatisfiable;
-      nodeTaintsPolicy = "Honor";
       labelSelector.matchLabels = selector;
     }
-    // lib.optionalAttrs (whenUnsatisfiable == "DoNotSchedule") { minDomains = 2147483647; };
+    // (
+      if whenUnsatisfiable == "DoNotSchedule" then
+        {
+          minDomains = 2147483647;
+          nodeTaintsPolicy = "Ignore";
+          nodeAffinityPolicy = "Ignore";
+        }
+      else
+        { nodeTaintsPolicy = "Honor"; }
+    );
 in
 {
-  # At zone on a multi-zone cluster: the zone key is hard, the host key soft.
+  # At zone on a multi-zone cluster: the zone key and the host key are hard.
   stackgres-spread-zone =
     let
       got = spread "zone" [
@@ -150,7 +159,7 @@ in
     in
     got == [
       (constraint zoneKey "DoNotSchedule")
-      (constraint hostKey "ScheduleAnyway")
+      (constraint hostKey "DoNotSchedule")
     ]
     || throw "spreadConstraints at zone: ${builtins.toJSON got}";
 

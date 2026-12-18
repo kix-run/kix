@@ -5058,8 +5058,7 @@ let
     # strictness is a lowering of the level; constraints and the PDB are
     # derived for every workload above one replica.
 
-    # Two or more zones derive "zone": hard on the zone key, best effort on
-    # hostname.
+    # Two or more zones derive "zone": hard on the zone key and on hostname.
     a01-level-zone-derived-from-zones =
       let
         keys = spreadKeys (
@@ -5071,7 +5070,7 @@ let
       in
       keys == [
         "topology.kubernetes.io/zone=DoNotSchedule"
-        "kubernetes.io/hostname=ScheduleAnyway"
+        "kubernetes.io/hostname=DoNotSchedule"
       ]
       || throw "zone-level spread wrong: ${builtins.toJSON keys}";
 
@@ -5210,7 +5209,7 @@ let
       in
       keys == [
         "topology.kubernetes.io/zone=DoNotSchedule"
-        "kubernetes.io/hostname=ScheduleAnyway"
+        "kubernetes.io/hostname=DoNotSchedule"
       ]
       || throw "instance override above cluster default wrong: ${builtins.toJSON keys}";
 
@@ -5451,7 +5450,7 @@ let
       namesOf pdbs == [ "web-pdb" ] || throw "author PDB not honoured: ${builtins.toJSON (namesOf pdbs)}";
 
     # Helm-imported workloads go through the same seal and get the same
-    # spread, with the zone limited.
+    # spread, with each zone and each node limited.
     a17-helm-workload-gets-spread =
       let
         cs = spreadOf (mkCluster [
@@ -5463,12 +5462,12 @@ let
       (
         keys == [
           "topology.kubernetes.io/zone=DoNotSchedule"
-          "kubernetes.io/hostname=ScheduleAnyway"
+          "kubernetes.io/hostname=DoNotSchedule"
         ]
         &&
           map (c: c.minDomains or null) cs == [
             2147483647
-            null
+            2147483647
           ]
       )
       || throw "helm workload spread wrong: ${builtins.toJSON cs}";
@@ -5572,7 +5571,7 @@ let
       (
         keys == [
           "topology.example.com/rack=DoNotSchedule"
-          "example.com/host=ScheduleAnyway"
+          "example.com/host=DoNotSchedule"
         ]
         && seen == "topology.example.com/rack,example.com/host"
         && nodeKeys == [ "example.com/host=DoNotSchedule" ]
@@ -5693,7 +5692,7 @@ let
         &&
           quorumKeys == [
             "topology.kubernetes.io/zone=DoNotSchedule"
-            "kubernetes.io/hostname=ScheduleAnyway"
+            "kubernetes.io/hostname=DoNotSchedule"
           ]
         && seen == "zone"
         && notInManifest

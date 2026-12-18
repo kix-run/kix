@@ -184,8 +184,8 @@ let
   # A `minDomains` above any real number of nodes or zones. The scheduler
   # then counts the emptiest domain as holding no pods of the set, always,
   # so `maxSkew` becomes a plain limit on the pods of the set one domain
-  # may hold. It holds whatever the node count, taints, node selectors, or
-  # replica count. 2147483647 is the largest value Kubernetes accepts.
+  # may hold. It holds whatever the node count, node selectors, or replica
+  # count. 2147483647 is the largest value Kubernetes accepts.
   aboveAnyDomainCount = 2147483647;
 
   # Return true when topology spread constraint `c` limits the pods of its
@@ -203,6 +203,52 @@ let
       topology.hostKey
     else
       null;
+
+  # Return `{ <topology key> = <replicas per domain>; }` for the limits a set
+  # at `level` must have: one per node at `node`, and one per zone at
+  # `zone`. `perDomain` replaces that one (`replicasPerDomain.count`). A
+  # zone that may hold more than one replica also needs one per node, so
+  # its replicas still share no node.
+  requiredLimits =
+    {
+      level,
+      topology,
+      perDomain ? 1,
+    }:
+    if level == "zone" then
+      {
+        ${topology.zoneKey} = perDomain;
+      }
+      // lib.optionalAttrs (perDomain > 1) { ${topology.hostKey} = 1; }
+    else if level == "node" then
+      { ${topology.hostKey} = perDomain; }
+    else
+      { };
+
+  # Return `{ <topology key> = <maxSkew>; }` for the limits `spreadConstraints`
+  # builds: `requiredLimits`, and at `zone` one per node as well. On a
+  # cluster without the zone key in `failureDomainKeys` a `zone` set gets
+  # one per node, so it is never placed more loosely than at `node`.
+  derivedLimits =
+    {
+      level,
+      topology,
+      perDomain ? 1,
+    }:
+    let
+      has = key: builtins.elem key topology.failureDomainKeys;
+    in
+    if level == "zone" && has topology.zoneKey then
+      {
+        ${topology.zoneKey} = perDomain;
+      }
+      // lib.optionalAttrs (has topology.hostKey) { ${topology.hostKey} = 1; }
+    else if level == "zone" && has topology.hostKey then
+      { ${topology.hostKey} = 1; }
+    else if level == "node" && has topology.hostKey then
+      { ${topology.hostKey} = perDomain; }
+    else
+      { };
 
   # Return the key an instance entry gives an object: `<Kind>/<name>`.
   objectKey = kind: name: "${kind}/${builtins.unsafeDiscardStringContext name}";
@@ -325,17 +371,17 @@ let
 
   # Build `topologySpreadConstraints` for pods at `level` selected by
   # `selector` (`matchLabels`). Returns one constraint per failure-domain key
-  # in `topology`, or `[ ]` on a single-node cluster. At `node` (host key)
-  # and `zone` (zone key) the constraint of that key limits the pods per
-  # domain to one, or to `replicasPerDomain.count`. Every other constraint
-  # is best effort. For `kind = "Deployment"` below `node`, or with a
-  # `surge` setting, `matchLabelKeys` makes a rollout count the pods of each
-  # revision apart, so a surge pod is not held back by the old revision. A
-  # Deployment at `node` or `zone` that does not surge gets no
-  # `matchLabelKeys`: its new pods must count the old pods, or a new pod can
-  # start on a node whose old pod is still running. Packages use this for
-  # operator-managed operands whose CRs accept pod topology spread
-  # constraints.
+  # in `topology`, or `[ ]` on a single-node cluster. At `node` the host key
+  # limits the pods per node to one, or to `replicasPerDomain.count`. At
+  # `zone` the zone key limits the pods per zone the same way, and the host
+  # key limits them to one per node. Every other constraint is best effort.
+  # For `kind = "Deployment"` below `node`, or with a `surge` setting,
+  # `matchLabelKeys` makes a rollout count the pods of each revision apart,
+  # so a surge pod is not held back by the old revision. A Deployment at
+  # `node` or `zone` that does not surge gets no `matchLabelKeys`: its new
+  # pods must count the old pods, or a new pod can start on a node whose old
+  # pod is still running. Packages use this for operator-managed operands
+  # whose CRs accept pod topology spread constraints.
   spreadConstraints =
     {
       level,
@@ -348,33 +394,46 @@ let
       surge ? null,
     }:
     let
-      limitedKey = limitedKeyOf level topology;
-      countsRevisionsApart = kind == "Deployment" && (limitedKey == null || surge != null);
       perDomain =
-        if replicasPerDomain == null || limitedKey == null then
+        if replicasPerDomain == null || !(atLeast "node" level) then
           1
         else
           (checkReplicasPerDomain {
             value = replicasPerDomain;
             what = "the replicasPerDomain argument of kix.availability.spreadConstraints";
           }).count;
+      limits = derivedLimits { inherit level topology perDomain; };
+      countsRevisionsApart = kind == "Deployment" && (limits == { } || surge != null);
     in
-    # `nodeTaintsPolicy = "Honor"` excludes tainted control-plane nodes from
-    # skew counts so a best-effort constraint does not pull pods toward
-    # nodes they cannot use.
     map (
       key:
       let
-        limited = key == limitedKey;
+        limited = limits ? ${key};
       in
       {
         topologyKey = key;
-        maxSkew = if limited then perDomain else 1;
-        whenUnsatisfiable = if limited then "DoNotSchedule" else "ScheduleAnyway";
-        nodeTaintsPolicy = "Honor";
+        maxSkew = limits.${key} or 1;
         labelSelector.matchLabels = selector;
       }
-      // lib.optionalAttrs limited { minDomains = aboveAnyDomainCount; }
+      # A limit counts the pods on every node, so a pod on a cordoned or
+      # tainted node, or on a node the pod's node selector leaves out, still
+      # fills its zone. A best-effort constraint leaves out tainted nodes
+      # (`Honor`), so it does not pull pods toward control-plane nodes they
+      # cannot use.
+      // (
+        if limited then
+          {
+            whenUnsatisfiable = "DoNotSchedule";
+            minDomains = aboveAnyDomainCount;
+            nodeTaintsPolicy = "Ignore";
+            nodeAffinityPolicy = "Ignore";
+          }
+        else
+          {
+            whenUnsatisfiable = "ScheduleAnyway";
+            nodeTaintsPolicy = "Honor";
+          }
+      )
       // lib.optionalAttrs countsRevisionsApart { matchLabelKeys = [ "pod-template-hash" ]; }
     ) topology.failureDomainKeys;
 
@@ -519,6 +578,8 @@ in
     aboveAnyDomainCount
     isDomainLimit
     limitedKeyOf
+    requiredLimits
+    derivedLimits
     objectKey
     checkReplicasPerDomain
     checkSurge

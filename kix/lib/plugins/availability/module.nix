@@ -78,9 +78,10 @@ in
         marks = {
           derivedSpread = derive;
           inherit spreads;
-          # The replicas one node or zone may hold, which a drain may evict
-          # at once.
-          perDomain = if limited && ctx.replicasPerDomain != null then ctx.replicasPerDomain.count else 1;
+          # The replicas one node may hold, which a drain may evict at once.
+          # At `zone` a node holds one, whatever a zone may hold.
+          perNode =
+            if level == "node" && ctx.replicasPerDomain != null then ctx.replicasPerDomain.count else 1;
         };
       };
 
@@ -116,7 +117,7 @@ in
             kind = "PodDisruptionBudget";
             name = m.metadata.name;
             spec = {
-              maxUnavailable = (ctx.marksOf r).perDomain;
+              maxUnavailable = (ctx.marksOf r).perNode;
               selector.matchLabels = m.spec.selector.matchLabels;
             };
           };

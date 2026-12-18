@@ -684,7 +684,7 @@ in
       zoneHard =
         spec:
         whenOf "topology.kubernetes.io/zone" spec.topologySpreadConstraints == [ "DoNotSchedule" ]
-        && whenOf "kubernetes.io/hostname" spec.topologySpreadConstraints == [ "ScheduleAnyway" ]
+        && whenOf "kubernetes.io/hostname" spec.topologySpreadConstraints == [ "DoNotSchedule" ]
         && spec.podDisruptionBudget == { maxUnavailable = 1; };
     in
     (

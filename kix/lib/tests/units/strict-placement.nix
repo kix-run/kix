@@ -168,7 +168,8 @@ let
 in
 {
   # At `node` the host key limits one replica per node, whatever the node
-  # count. On a zoned cluster the zone key stays best effort.
+  # count, and counts the pods on every node. On a zoned cluster the zone
+  # key stays best effort and leaves out tainted nodes.
   strict-placement-node-limits-hosts =
     let
       hosts = constraintsOf "Deployment" (clusterOf [ multiNode ] (mkPlacedPackage { }) { });
@@ -183,31 +184,60 @@ in
       && host.maxSkew == 1
       && host.whenUnsatisfiable == "DoNotSchedule"
       && host.minDomains == limit
-      && host.nodeTaintsPolicy == "Honor"
+      && host.nodeTaintsPolicy == "Ignore"
+      && host.nodeAffinityPolicy == "Ignore"
       && (constraintAt hostKey zoned).minDomains == limit
       && zone.whenUnsatisfiable == "ScheduleAnyway"
       && zone.maxSkew == 1
+      && zone.nodeTaintsPolicy == "Honor"
       && !(zone ? minDomains)
     )
     || throw "node level: ${builtins.toJSON { inherit hosts zoned; }}";
 
-  # At `zone` the zone key limits one replica per zone, and the host key is
-  # best effort.
+  # At `zone` the zone key limits one replica per zone, and the host key one
+  # per node. Both count the pods on cordoned and tainted nodes, so a cordon
+  # does not empty a zone's count (`nodeTaintsPolicy = "Honor"` let a
+  # replacement join a zone whose other replica sat on a cordoned node).
   strict-placement-zone-limits-zones =
     let
       cs = constraintsOf "Deployment" (clusterOf [ multiZone ] (mkPlacedPackage { }) { });
       zone = constraintAt zoneKey cs;
       host = constraintAt hostKey cs;
+      counted = c: c.nodeTaintsPolicy == "Ignore" && c.nodeAffinityPolicy == "Ignore";
     in
     (
       zone.maxSkew == 1
       && zone.whenUnsatisfiable == "DoNotSchedule"
       && zone.minDomains == limit
-      && zone.nodeTaintsPolicy == "Honor"
-      && host.whenUnsatisfiable == "ScheduleAnyway"
-      && !(host ? minDomains)
+      && counted zone
+      && host.maxSkew == 1
+      && host.whenUnsatisfiable == "DoNotSchedule"
+      && host.minDomains == limit
+      && counted host
     )
     || throw "zone level: ${builtins.toJSON cs}";
+
+  # At `zone` with `replicasPerDomain`, a zone may hold that many replicas,
+  # but a node still holds one, and the budget lets a drain take one.
+  strict-placement-zone-count-keeps-one-per-node =
+    let
+      cluster = clusterOf [ multiZone ] (mkPlacedPackage {
+        replicas = 6;
+        args.replicasPerDomain = {
+          count = 2;
+          reason = "Six replicas carry peak load across three zones.";
+        };
+      }) { };
+      cs = constraintsOf "Deployment" cluster;
+    in
+    (
+      (constraintAt zoneKey cs).maxSkew == 2
+      && (constraintAt hostKey cs).maxSkew == 1
+      && (constraintAt hostKey cs).whenUnsatisfiable == "DoNotSchedule"
+      && (constraintAt hostKey cs).minDomains == limit
+      && (pdbOf cluster).spec.maxUnavailable == 1
+    )
+    || throw "zone count: ${builtins.toJSON cs}";
 
   # Below `node` every constraint is best effort and none sets minDomains.
   strict-placement-pod-and-none-are-soft =
@@ -684,7 +714,8 @@ in
           maxSkew = 1;
           whenUnsatisfiable = "DoNotSchedule";
           minDomains = limit;
-          nodeTaintsPolicy = "Honor";
+          nodeTaintsPolicy = "Ignore";
+          nodeAffinityPolicy = "Ignore";
           labelSelector.matchLabels = selector;
         }
       ]
@@ -692,6 +723,12 @@ in
       && (builtins.head surging).matchLabelKeys == [ "pod-template-hash" ]
       && (builtins.head (perDomain "node")).maxSkew == 2
       && (builtins.head (perDomain "pod")).maxSkew == 1
+      # A cluster without the zone key places a `zone` set one per node.
+      &&
+        kixlib.availability.spreadConstraints {
+          level = "zone";
+          inherit selector topology;
+        } == plain
     )
     || throw "spreadConstraints: ${
       builtins.toJSON [
