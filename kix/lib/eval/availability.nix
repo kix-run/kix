@@ -12,7 +12,7 @@
 
 let
   inherit (import ../core/error.nix { inherit lib; }) fail ownWarnings;
-  inherit (import ../core/util.nix { inherit lib; }) reasonSentence;
+  inherit (import ../core/util.nix { inherit lib; }) reasonSentence listOr attrsOr;
   inherit (import ../core/workload-kinds.nix { inherit lib; }) spreadKinds;
   avail = import ../core/availability.nix { inherit lib; };
 
@@ -38,10 +38,10 @@ in
   # workload runs more than one replica under a `none` ceiling, when an
   # instance's `replicasPerDomain` or `surge` entry names no workload, when
   # a `replicasPerDomain.count` reaches the replica count, when a workload's
-  # placement lets its replicas share a node or zone, when an autoscaler
-  # scales a workload whose fixed count gets no limit, when the zones cannot
-  # hold every replica, or when a limited Deployment can surge without a
-  # reason. Each check reads the workload after `partsOverlays`. `warnings`
+  # placement lets its replicas share a node or zone, when a replica count
+  # is not a whole number, when a ceiling below `node` without a reason
+  # caps a set of several replicas, when the zones cannot hold every
+  # replica, or when a limited Deployment can surge without a reason. Each check reads the workload after `partsOverlays`. `warnings`
   # holds the instance's resolution warnings and a warning for each workload
   # in the root closure that runs one replica at node or zone level.
   instanceChecks =
@@ -158,7 +158,7 @@ in
         avail.separationProblems {
           level = levelOf r;
           podSpec = r.rawManifest.spec.template.spec or { };
-          podLabels = r.rawManifest.spec.template.metadata.labels or { };
+          setLabels = r.rawManifest.spec.selector.matchLabels or { };
           namespace = r.rawManifest.metadata.namespace or namespaceName;
           inherit topology;
           replicasPerDomain = r._build.replicasPerDomain or null;
@@ -192,52 +192,59 @@ in
             }\";`.";
         };
 
-      # An autoscaler that scales a workload whose fixed count of fewer
-      # than two replicas gets it no limit, so the replicas it adds can
-      # share a node.
-      scalers = builtins.filter (
+      # A replica count that is not a whole number. Kubernetes stores 3.0 as
+      # 3, but every check here reads an integer, so it would skip them all.
+      fractional = builtins.filter (
         r:
         let
-          m = r.rawManifest or { };
+          replicas = r.rawManifest.spec.replicas or null;
         in
-        (m.kind or null) == "HorizontalPodAutoscaler"
-        || ((m.kind or null) == "ScaledObject" && lib.hasPrefix "keda.sh/" (m.apiVersion or ""))
-      ) allPartResources;
-      scalerOf =
-        r:
-        lib.findFirst (
-          s:
-          let
-            ref = s.rawManifest.spec.scaleTargetRef or { };
-          in
-          (ref.kind or "Deployment") == r.rawManifest.kind
-          &&
-            builtins.unsafeDiscardStringContext (ref.name or "")
-            == builtins.unsafeDiscardStringContext r.rawManifest.metadata.name
-        ) null scalers;
-      fixedAndScaled = builtins.filter (
-        r:
-        let
-          replicas = replicasOf r;
-        in
-        replicas != null && replicas < 2 && avail.atLeast "node" (levelOf r) && scalerOf r != null
+        replicas != null && !builtins.isInt replicas
       ) workloads;
-      fixedAndScaledMessage =
+      fractionalMessage = r: {
+        inherit instance;
+        id = "K0523";
+        object = objectOf r;
+        message = "${r.rawManifest.kind} '${r.rawManifest.metadata.name}' sets spec.replicas = ${builtins.toJSON r.rawManifest.spec.replicas}, which is not a whole number. Kix stopped evaluation.";
+        fix = "Set spec.replicas to an integer, such as 3.";
+      };
+
+      # A ceiling of `pod` takes a set of several replicas out of the limit
+      # of one per node that the instance asked for, so it must say why. A
+      # ceiling of `none` already refuses more than one replica.
+      unexplainedCeilings = builtins.filter (
+        r:
+        let
+          a = availabilityOf availability r;
+          replicas = r.rawManifest.spec.replicas or null;
+        in
+        (a.ceiling or null) != null
+        && (a.ceilingReason or null) == null
+        && avail.atLeast "node" (a.requested or a.level)
+        && a.level == "pod"
+        && (if builtins.isInt replicas then replicas > 1 else replicas == null)
+      ) workloads;
+      unexplainedCeilingMessage =
         r:
         let
           m = r.rawManifest;
-          scaler = (scalerOf r).rawManifest;
-          domain = if levelOf r == "zone" then "zone" else "node";
+          a = availabilityOf availability r;
+          from = a.ceilingFrom or "package";
+          set = {
+            builder = "`availability = { max = \"${a.ceiling}\"; reason = \"...\"; }` on its builder call";
+            package = "`meta.availability = { max = \"${a.ceiling}\"; reason = \"...\"; }` on the package";
+          };
         in
         {
           inherit instance;
-          id = "K4298";
+          id = "K6847";
           object = objectOf r;
           message =
-            "${m.kind} '${m.metadata.name}' sets spec.replicas = ${toString m.spec.replicas}, but ${scaler.kind} '${scaler.metadata.name}' scales it. "
-            + "At availability \"${levelOf r}\" Kix keeps replicas on separate ${domain}s only for a workload with 2 or more replicas, or with spec.replicas unset, "
-            + "so the replicas the autoscaler adds could share a ${domain}. Kix stopped evaluation.";
-          fix = "Leave spec.replicas unset so the autoscaler sets the count, or set it to 2 or more.";
+            "${m.kind} '${m.metadata.name}' runs several replicas under availability \"${a.requested or a.level}\", but a ceiling of \"${a.ceiling}\" "
+            + "with no reason lets them share a node. Kix stopped evaluation.";
+          fix =
+            "Write why the program cannot keep its replicas on separate nodes: ${set.${from}}. "
+            + "If the workload can run at the requested level, remove the ceiling.";
         };
 
       # Zones that cannot hold every replica under the per-zone limit, so
@@ -391,7 +398,8 @@ in
             ++ strayEntries
             ++ map countAtReplicasMessage countAtReplicas
             ++ map unseparatedMessage unseparated
-            ++ map fixedAndScaledMessage fixedAndScaled
+            ++ map fractionalMessage fractional
+            ++ map unexplainedCeilingMessage unexplainedCeilings
             ++ map overZonesMessage overZones
             ++ map surgeMessage surges;
         in
@@ -400,6 +408,147 @@ in
         builtins.deepSeq entries (if problems == [ ] then null else fail problems);
       warnings = ownWarnings (availability.warnings ++ shortfallWarnings);
     };
+
+  # Return the errors in how workloads and the objects around them in one
+  # namespace keep replicas apart at `node` and `zone`, across instances:
+  # an autoscaler that scales a workload whose fixed count of fewer than
+  # two replicas gets it no limit ([K4298]), and a set of several replicas
+  # that mounts one PersistentVolumeClaim that several nodes cannot mount
+  # ([K3658]). `resources` are every instance's sealed resources, and
+  # `ownerOf r` names the instance that owns `r` as `<namespace>/<name>`.
+  clusterChecks =
+    { resources, ownerOf }:
+    let
+      namespaceOf = r: builtins.unsafeDiscardStringContext (r.rawManifest.metadata.namespace or "");
+      nameOf = v: builtins.unsafeDiscardStringContext (toString v);
+      ofKind =
+        kinds: builtins.filter (r: builtins.elem ((r.rawManifest or { }).kind or null) kinds) resources;
+      levelOf = r: (r._build.availability or { }).level or null;
+      limited = r: levelOf r != null && avail.atLeast "node" (levelOf r);
+      objectOf = r: {
+        inherit (r.rawManifest) kind;
+        name = nameOf r.rawManifest.metadata.name;
+      };
+      workloads = builtins.filter limited (ofKind spreadKinds);
+      byNamespace = rs: builtins.groupBy namespaceOf rs;
+
+      scalers = byNamespace (
+        builtins.filter
+          (
+            r:
+            r.rawManifest.kind == "HorizontalPodAutoscaler"
+            || lib.hasPrefix "keda.sh/" (r.rawManifest.apiVersion or "")
+          )
+          (ofKind [
+            "HorizontalPodAutoscaler"
+            "ScaledObject"
+          ])
+      );
+      scalerOf =
+        r:
+        lib.findFirst (
+          s:
+          let
+            ref = attrsOr ((attrsOr (s.rawManifest.spec or null)).scaleTargetRef or null);
+          in
+          (ref.kind or "Deployment") == r.rawManifest.kind
+          && nameOf (ref.name or "") == nameOf r.rawManifest.metadata.name
+        ) null (scalers.${namespaceOf r} or [ ]);
+      fixedAndScaled = builtins.filter (
+        r:
+        let
+          replicas = replicasOf r;
+        in
+        replicas != null && replicas < 2 && scalerOf r != null
+      ) workloads;
+      fixedAndScaledMessage =
+        r:
+        let
+          m = r.rawManifest;
+          scaler = (scalerOf r).rawManifest;
+          domain = if levelOf r == "zone" then "zone" else "node";
+        in
+        {
+          instance = ownerOf r;
+          id = "K4298";
+          object = objectOf r;
+          message =
+            "${m.kind} '${m.metadata.name}' sets spec.replicas = ${toString m.spec.replicas}, but ${scaler.kind} '${scaler.metadata.name}' in namespace '${namespaceOf r}' scales it. "
+            + "At availability \"${levelOf r}\" Kix keeps replicas on separate ${domain}s only for a workload with 2 or more replicas, or with spec.replicas unset, "
+            + "so the replicas the autoscaler adds could share a ${domain}. Kix stopped evaluation.";
+          fix = "Leave spec.replicas unset so the autoscaler sets the count, or set it to 2 or more.";
+        };
+
+      claims = byNamespace (ofKind [ "PersistentVolumeClaim" ]);
+      claimOf =
+        r: name:
+        lib.findFirst (c: nameOf c.rawManifest.metadata.name == name) null (claims.${namespaceOf r} or [ ]);
+      # Only these access modes let pods on several nodes mount one claim.
+      shareable =
+        c:
+        builtins.any (
+          m:
+          builtins.elem m [
+            "ReadWriteMany"
+            "ReadOnlyMany"
+          ]
+        ) (listOr ((attrsOr (c.rawManifest.spec or null)).accessModes or null));
+      volumeClaims =
+        r:
+        builtins.filter (v: v != null) (
+          map
+            (
+              v:
+              let
+                claimName = (attrsOr ((attrsOr v).persistentVolumeClaim or null)).claimName or null;
+              in
+              if claimName == null then null else nameOf claimName
+            )
+            (
+              listOr (
+                (attrsOr (attrsOr (attrsOr r.rawManifest.spec.template or null).spec or null)).volumes or null
+              )
+            )
+        );
+      unshareableClaimsOf =
+        r:
+        builtins.filter (
+          name:
+          let
+            c = claimOf r name;
+          in
+          c != null && !(shareable c)
+        ) (volumeClaims r);
+      multiReplica =
+        r:
+        let
+          replicas = r.rawManifest.spec.replicas or null;
+        in
+        if builtins.isInt replicas then replicas > 1 else replicas == null;
+      sharedClaims = builtins.filter (r: multiReplica r && unshareableClaimsOf r != [ ]) workloads;
+      sharedClaimMessage =
+        r:
+        let
+          m = r.rawManifest;
+          names = unshareableClaimsOf r;
+          domain = if levelOf r == "zone" then "zone" else "node";
+        in
+        {
+          instance = ownerOf r;
+          id = "K3658";
+          object = objectOf r;
+          message =
+            "${m.kind} '${m.metadata.name}' may run several replicas at availability \"${levelOf r}\", and each mounts PersistentVolumeClaim ${
+              lib.concatMapStringsSep ", " (n: "'${n}'") names
+            }, which only pods on one node can mount (no ReadWriteMany or ReadOnlyMany access mode). "
+            + "Kix keeps the replicas on separate ${domain}s, so every replica but one would wait Pending for good, and its PodDisruptionBudget would block every drain. Kix stopped evaluation.";
+          fix =
+            "Give the claim the ReadWriteMany access mode on a storage class that supports it, "
+            + "run one replica with a ceiling and its reason (`availability = { max = \"none\"; reason = \"...\"; }` on the builder call), "
+            + "or, for a StatefulSet, give each replica its own claim with volumeClaimTemplates.";
+        };
+    in
+    map fixedAndScaledMessage fixedAndScaled ++ map sharedClaimMessage sharedClaims;
 
   # Return the cluster's warnings about capabilities that decide its
   # availability substrate and that the cluster leaves unset.

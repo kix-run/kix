@@ -432,21 +432,60 @@ let
       // lib.optionalAttrs countsRevisionsApart { matchLabelKeys = [ "pod-template-hash" ]; }
     ) topology.failureDomainKeys;
 
+  # Return true when every pod that carries `labels` matches label selector
+  # `selector`, whatever its other labels. An empty selector selects no pod
+  # in a spread constraint or an affinity term, so it is never implied. A
+  # `DoesNotExist` or `NotIn` on a key `labels` lacks depends on labels Kix
+  # cannot see, so it is not implied either.
+  impliedBy =
+    labels: selector:
+    let
+      matchLabels = attrsOr (selector.matchLabels or null);
+      holds =
+        e:
+        let
+          key = e.key or null;
+          has = builtins.isString key && labels ? ${key};
+          values = listOr (e.values or null);
+          operator = e.operator or null;
+        in
+        builtins.isAttrs e
+        && has
+        && (
+          if operator == "In" then
+            builtins.elem labels.${key} values
+          else if operator == "NotIn" then
+            !(builtins.elem labels.${key} values)
+          else
+            operator == "Exists"
+        );
+    in
+    builtins.isAttrs selector
+    && !labelSelector.isEmpty selector
+    && builtins.all (k: labels ? ${k} && labels.${k} == matchLabels.${k}) (
+      builtins.attrNames matchLabels
+    )
+    && builtins.all holds (listOr (selector.matchExpressions or null));
+
   # Return sentences that say how pod spec `podSpec` lets the replicas of a
   # set at `level` share a node or zone, or [ ] when its placement keeps
   # them within `requiredLimits`. A key's limit is a `DoNotSchedule` spread
-  # constraint with `minDomains` at `aboveAnyDomainCount` that selects the
-  # set's own pods (`podLabels`) and allows no more than the limit, or a
-  # required pod anti-affinity term that selects them in their own
-  # `namespace`. Either must count every pod of the set, so it may not set
-  # `matchLabelKeys` unless the Deployment declares a surge, and a zone
-  # limit must count the pods on tainted nodes and on nodes the pod's node
-  # selector leaves out.
+  # constraint with `minDomains` at `aboveAnyDomainCount` whose selector
+  # every pod of the set matches (`impliedBy` the set's selector labels,
+  # `setLabels`) and that allows no more than the limit, or a required pod
+  # anti-affinity term that selects them in their own `namespace`. Either
+  # must count every pod of the set, so it may not set `matchLabelKeys`
+  # unless the Deployment declares a surge, an anti-affinity term may not
+  # set `mismatchLabelKeys`, and a zone limit must count the pods on tainted
+  # nodes and on nodes the pod's node selector leaves out. A pod spec that
+  # names its node or another scheduler skips the spread altogether.
   separationProblems =
     {
       level,
       podSpec,
-      podLabels,
+      # The labels every pod of the set carries: the set's
+      # `spec.selector.matchLabels`, or an operator's selector.
+      setLabels,
       namespace,
       topology,
       replicasPerDomain ? null,
@@ -455,9 +494,18 @@ let
     let
       perDomain = if replicasPerDomain == null then 1 else replicasPerDomain.count;
       limits = requiredLimits { inherit level topology perDomain; };
-      labels = attrsOr podLabels;
-      selectsOwn = selector: builtins.isAttrs selector && labelSelector.matches selector labels;
+      labels = attrsOr setLabels;
+      selectsOwn = impliedBy labels;
       countsEveryRevision = c: listOr (c.matchLabelKeys or null) == [ ] || surge != null;
+      nodeName = podSpec.nodeName or null;
+      schedulerName = podSpec.schedulerName or null;
+      bypassesScheduler =
+        lib.optional (
+          nodeName != null && nodeName != ""
+        ) "Its pod template sets `nodeName`, so every replica runs on that one node."
+        ++
+          lib.optional (schedulerName != null && schedulerName != "" && schedulerName != "default-scheduler")
+            "Its pod template names the scheduler `${toString schedulerName}`, which may not apply the spread.";
       antiAffinity = attrsOr ((attrsOr (podSpec.affinity or null)).podAntiAffinity or null);
       # A term with neither `namespaces` nor `namespaceSelector` counts the
       # pod's own namespace. An empty `namespaceSelector` counts every
@@ -504,7 +552,11 @@ let
             && countsEveryRevision c
             && countsEveryNode c;
           separates =
-            t: selectsOwn (t.labelSelector or null) && coversOwnNamespace t && countsEveryRevision t;
+            t:
+            selectsOwn (t.labelSelector or null)
+            && coversOwnNamespace t
+            && countsEveryRevision t
+            && listOr (t.mismatchLabelKeys or null) == [ ];
 
           drain = "so a node drain can place an evicted replica alongside another ${on} the same ${domain}, where it stays";
           spreadProblem =
@@ -516,7 +568,7 @@ let
             else if !(capsEachDomain c) then
               "Its `DoNotSchedule` spread constraint on `${key}` sets `minDomains = ${builtins.toJSON c.minDomains}` (below ${toString aboveAnyDomainCount}), ${drain}."
             else if !(selectsOwn (c.labelSelector or null)) then
-              "Its spread constraint on `${key}` does not select the workload's own pods."
+              "Its spread constraint on `${key}` does not select every pod of the workload (its selector must follow from the workload's own selector, and an empty one selects none), so the pods it leaves out, such as another revision's, are not counted."
             else if !(withinLimit c) then
               "Its spread constraint on `${key}` allows ${
                 builtins.toJSON (c.maxSkew or null)
@@ -528,9 +580,11 @@ let
           termProblem =
             t:
             if !(selectsOwn (t.labelSelector or null)) then
-              "Its required pod anti-affinity on `${key}` does not select the workload's own pods."
+              "Its required pod anti-affinity on `${key}` does not select every pod of the workload."
             else if !(coversOwnNamespace t) then
               "Its required pod anti-affinity on `${key}` counts pods only in other namespaces."
+            else if listOr (t.mismatchLabelKeys or null) != [ ] then
+              "Its required pod anti-affinity on `${key}` sets `mismatchLabelKeys`, so it counts only pods whose labels differ from the new pod's, not its own siblings."
             else
               "Its required pod anti-affinity on `${key}` sets `matchLabelKeys`, so the pods of one revision do not count the others'.";
           found =
@@ -549,7 +603,8 @@ let
         else
           found;
     in
-    builtins.concatLists (lib.mapAttrsToList keyProblems limits);
+    lib.optionals (limits != { }) bypassesScheduler
+    ++ builtins.concatLists (lib.mapAttrsToList keyProblems limits);
 
   # Return the errors in the placement of pods an operator renders from a
   # custom resource, as the build finds them in the Deployments and
@@ -567,9 +622,12 @@ let
       option,
       # The replica count, or null when an autoscaler sets it.
       replicas,
-      # The pod spec fields that place the pods: `topologySpreadConstraints`
-      # and `affinity`.
+      # The pod spec fields that place the pods: `topologySpreadConstraints`,
+      # `affinity`, and any `nodeName` or `schedulerName`.
       podSpec,
+      # The labels every pod of the set carries, such as the operator's
+      # selector for it. A spread constraint must select every pod that
+      # carries them.
       podLabels,
       namespace,
       # `cluster.topology` and `cluster.capabilities.availabilityZones`.
@@ -589,11 +647,11 @@ let
         inherit
           level
           podSpec
-          podLabels
           namespace
           topology
           replicasPerDomain
           ;
+        setLabels = podLabels;
       };
       zoneLimit = lib.findFirst (c: isDomainLimit c && (c.topologyKey or null) == topology.zoneKey) null (
         listOr (podSpec.topologySpreadConstraints or null)
@@ -604,7 +662,13 @@ let
         level == "zone" && builtins.isInt replicas && zoneCount != null && replicas > zoneCount * perZone;
       waiting = replicas - zoneCount * perZone;
     in
-    lib.optional (needsLimit && separation != [ ]) {
+    lib.optional (replicas != null && !builtins.isInt replicas) {
+      id = "K0523";
+      inherit option;
+      message = "${what} requests ${builtins.toJSON replicas} replicas, which is not a whole number. Kix stopped evaluation.";
+      fix = "Set the replica count to an integer, such as 3.";
+    }
+    ++ lib.optional (needsLimit && separation != [ ]) {
       id = "K3077";
       inherit option;
       message =

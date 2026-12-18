@@ -1123,6 +1123,15 @@ in
 
       holdsDataAssertions = clusterChecks.holdsData allInstancesList;
 
+      # Placement checks that read objects of several instances in one
+      # namespace, such as an autoscaler beside the workload it scales.
+      availabilityAssertions = map (problem: { assertion = false; } // problem) (
+        availabilityChecks.clusterChecks {
+          resources = builtins.concatMap collectResources allInstancesList;
+          ownerOf = r: resourceOwners.${outPathKey r} or null;
+        }
+      );
+
       sharedClusterObjectAssertions = clusterChecks.sharedObjects {
         inherit allInstancesList collectResources mergedInstances;
       };
@@ -1160,6 +1169,7 @@ in
           ++ scorecardSettingAssertions
           ++ raisedWarningAssertions
           ++ holdsDataAssertions
+          ++ availabilityAssertions
           ++ crossResourceAssertions
           ++ (if consumerSide == null then [ ] else consumerSide.assertionsFor rawManifestList);
       };

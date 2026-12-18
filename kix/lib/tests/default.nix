@@ -5308,7 +5308,14 @@ let
         keys = spreadKeys (
           spreadOf (mkCluster [
             multiZone
-            { instances.appns.web.package = mkReplicatedPackage { metaExtra.availability.max = "pod"; }; }
+            {
+              instances.appns.web.package = mkReplicatedPackage {
+                metaExtra.availability = {
+                  max = "pod";
+                  reason = "The replicas share a cache on their node.";
+                };
+              };
+            }
           ])
         );
       in
@@ -5323,7 +5330,10 @@ let
             {
               # Constant above "pod": the package never sees a higher level.
               instances.appns.capped.package = mkLevelPackage {
-                metaExtra.availability.max = "pod";
+                metaExtra.availability = {
+                  max = "pod";
+                  reason = "The replicas share a cache on their node.";
+                };
                 table = {
                   none = 1;
                   pod = 2;
@@ -5671,7 +5681,14 @@ let
                 // extra;
             in
             {
-              controller = scope.mkDeployment (body "controller" { availability.max = "pod"; });
+              controller = scope.mkDeployment (
+                body "controller" {
+                  availability = {
+                    max = "pod";
+                    reason = "The controllers share a lock file on their node.";
+                  };
+                }
+              );
               quorum = scope.mkStatefulSet (body "quorum" { });
               seen = scope.mkResource {
                 apiVersion = "v1";

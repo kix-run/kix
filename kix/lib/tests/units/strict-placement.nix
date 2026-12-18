@@ -133,6 +133,7 @@ let
         };
         spec = {
           inherit replicas;
+          selector.matchLabels = ownLabels;
           template = {
             metadata.labels = ownLabels;
             spec = {
@@ -173,6 +174,15 @@ let
         forwardReachable = _: true;
         inherit zoneKey zones topology;
       }).guard;
+  # The ids of the errors of the checks that read several instances.
+  clusterIds =
+    resources:
+    map (p: p.id) (
+      (import ../../eval/availability.nix { inherit lib; }).clusterChecks {
+        inherit resources;
+        ownerOf = _: "appns/web";
+      }
+    );
   ownLabels.app = "web";
   # A limit of `count` replicas per node that counts every pod of the set.
   hostLimit = count: {
@@ -998,7 +1008,10 @@ in
       scaler = kind: apiVersion: ref: {
         rawManifest = {
           inherit kind apiVersion;
-          metadata.name = "web-scaler";
+          metadata = {
+            name = "web-scaler";
+            namespace = "appns";
+          };
           spec.scaleTargetRef = {
             name = "web";
           }
@@ -1008,12 +1021,8 @@ in
       hpa = scaler "HorizontalPodAutoscaler" "autoscaling/v2" { kind = "Deployment"; };
       scaledObject = scaler "ScaledObject" "keda.sh/v1alpha1" { };
       ids =
-        level: workload: extra:
-        checkIds {
-          inherit level;
-          topology = zonedTopology;
-          resources = [ workload ] ++ extra;
-        };
+        _level: workload: extra:
+        clusterIds ([ workload ] ++ extra);
     in
     (
       ids "node" (sealedAs {

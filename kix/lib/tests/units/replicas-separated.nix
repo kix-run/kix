@@ -264,7 +264,7 @@ in
       own = required ownSelector;
       other = required { matchLabels.app = "db"; };
     in
-    (own == [ ] && reportsOnly "does not select the workload's own pods" other)
+    (own == [ ] && reportsOnly "does not select every pod of the workload" other)
     || throw "required: ${builtins.toJSON { inherit own other; }}";
 
   # Nothing at all on the host key is reported.

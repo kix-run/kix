@@ -5,7 +5,7 @@
 
 let
   inherit (import ../core/util.nix { inherit lib; }) listOr attrsOr reasonSentence;
-  inherit (import ../core/pod-spec.nix { inherit lib; }) podSpecOf podTemplateOf;
+  inherit (import ../core/pod-spec.nix { inherit lib; }) podSpecOf;
   workloadKinds = import ../core/workload-kinds.nix { inherit lib; };
   avail = import ../core/availability.nix { inherit lib; };
 
@@ -173,7 +173,7 @@ in
         problems = avail.separationProblems {
           level = availability;
           podSpec = podSpecOf resource;
-          podLabels = attrsOr ((attrsOr (podTemplateOf resource).metadata or null).labels or null);
+          setLabels = attrsOr ((attrsOr (resource.spec.selector or null)).matchLabels or null);
           namespace = resource.metadata.namespace or namespaceName;
           inherit topology replicasPerDomain;
           surge = if kind == "Deployment" then surge else null;
