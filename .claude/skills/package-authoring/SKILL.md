@@ -236,8 +236,10 @@ is a finding from the upstream source, not a default.
    fixes, and `operandProblems` takes the operator's own selector labels as
    `podLabels`. Several replicas cannot share a `ReadWriteOnce` claim
    (`[K3658]`): need `ReadWriteMany`, one replica with a ceiling and its
-   reason, or `volumeClaimTemplates`. A ceiling of `pod` on several replicas
-   needs its reason (`[K6847]`).
+   reason, or `volumeClaimTemplates`. A ceiling below the requested level on
+   several replicas needs its reason (`[K6847]`); a `none` ceiling may not
+   be autoscaled (`[K7504]`); a bare ReplicaSet of several pods fails at
+   `node` (`[K9137]`).
 7. Dependencies resolve their own level from the cluster default
    (`kix/lib/eval/instance.nix:86-98`); no consumer channel raises a
    provider's level. So check the mapping of each provider the package can

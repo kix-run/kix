@@ -54,7 +54,8 @@ Leaving `spec.replicas` unset keeps Kix from owning that field, so `kix deploy`
 does not reset the live replica count. At `node` and `zone` availability, a
 scaled workload that sets `spec.replicas` below 2 fails the build with
 `[K4298]`, because Kix would give it no per-node or per-zone limit. The check
-finds the ScaledObject in any instance of the workload's namespace.
+finds the ScaledObject, or an HTTPScaledObject, in any instance of the
+workload's namespace.
 
 Add `keda` and any trigger source dependencies (here, `prometheus` and `nats`)
 to your workload package's `build` arguments
