@@ -40,10 +40,11 @@ let
         ...
       }:
       {
+        # The ScaledObject sets the replica count, so the Deployment leaves
+        # `spec.replicas` out.
         source = scope.mkDeployment {
           name = "source";
           spec = {
-            replicas = 1;
             selector.matchLabels = scope.selectorLabels;
             template.spec.containers = [
               {

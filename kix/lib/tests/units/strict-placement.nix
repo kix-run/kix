@@ -989,4 +989,53 @@ in
       && (workloadOf "Deployment" placed).spec.strategy == noSurge
     )
     || throw "author placement builds";
+
+  # An autoscaler that scales a workload whose fixed count gets it no limit
+  # stops the build with [K4298]. Leaving the count to the autoscaler gets
+  # the limit.
+  strict-placement-autoscaled-fixed-count =
+    let
+      scaler = kind: apiVersion: ref: {
+        rawManifest = {
+          inherit kind apiVersion;
+          metadata.name = "web-scaler";
+          spec.scaleTargetRef = {
+            name = "web";
+          }
+          // ref;
+        };
+      };
+      hpa = scaler "HorizontalPodAutoscaler" "autoscaling/v2" { kind = "Deployment"; };
+      scaledObject = scaler "ScaledObject" "keda.sh/v1alpha1" { };
+      ids =
+        level: workload: extra:
+        checkIds {
+          inherit level;
+          topology = zonedTopology;
+          resources = [ workload ] ++ extra;
+        };
+    in
+    (
+      ids "node" (sealedAs {
+        replicas = 1;
+      }) [ hpa ] == [ "K4298" ]
+      && ids "node" (sealedAs { replicas = 1; }) [ scaledObject ] == [ "K4298" ]
+      && ids "node" (sealedAs { replicas = 1; }) [ ] == [ ]
+      &&
+        ids "node" (sealedAs {
+          replicas = null;
+          constraints = [ (hostLimit 1) ];
+        }) [ hpa ] == [ ]
+      &&
+        ids "pod" (sealedAs {
+          replicas = 1;
+          level = "pod";
+        }) [ hpa ] == [ ]
+      &&
+        ids "node" (sealedAs {
+          kind = "StatefulSet";
+          replicas = 1;
+        }) [ hpa ] == [ ]
+    )
+    || throw "autoscaled fixed count";
 }

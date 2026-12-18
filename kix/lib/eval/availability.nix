@@ -38,7 +38,8 @@ in
   # workload runs more than one replica under a `none` ceiling, when an
   # instance's `replicasPerDomain` or `surge` entry names no workload, when
   # a `replicasPerDomain.count` reaches the replica count, when a workload's
-  # placement lets its replicas share a node or zone, when the zones cannot
+  # placement lets its replicas share a node or zone, when an autoscaler
+  # scales a workload whose fixed count gets no limit, when the zones cannot
   # hold every replica, or when a limited Deployment can surge without a
   # reason. Each check reads the workload after `partsOverlays`. `warnings`
   # holds the instance's resolution warnings and a warning for each workload
@@ -189,6 +190,54 @@ in
             + "If it does not need to survive the loss of a ${domain}, set `instances.${namespaceName}.${instanceName}.availability = \"${
               if level == "zone" then "node" else "pod"
             }\";`.";
+        };
+
+      # An autoscaler that scales a workload whose fixed count of fewer
+      # than two replicas gets it no limit, so the replicas it adds can
+      # share a node.
+      scalers = builtins.filter (
+        r:
+        let
+          m = r.rawManifest or { };
+        in
+        (m.kind or null) == "HorizontalPodAutoscaler"
+        || ((m.kind or null) == "ScaledObject" && lib.hasPrefix "keda.sh/" (m.apiVersion or ""))
+      ) allPartResources;
+      scalerOf =
+        r:
+        lib.findFirst (
+          s:
+          let
+            ref = s.rawManifest.spec.scaleTargetRef or { };
+          in
+          (ref.kind or "Deployment") == r.rawManifest.kind
+          &&
+            builtins.unsafeDiscardStringContext (ref.name or "")
+            == builtins.unsafeDiscardStringContext r.rawManifest.metadata.name
+        ) null scalers;
+      fixedAndScaled = builtins.filter (
+        r:
+        let
+          replicas = replicasOf r;
+        in
+        replicas != null && replicas < 2 && avail.atLeast "node" (levelOf r) && scalerOf r != null
+      ) workloads;
+      fixedAndScaledMessage =
+        r:
+        let
+          m = r.rawManifest;
+          scaler = (scalerOf r).rawManifest;
+          domain = if levelOf r == "zone" then "zone" else "node";
+        in
+        {
+          inherit instance;
+          id = "K4298";
+          object = objectOf r;
+          message =
+            "${m.kind} '${m.metadata.name}' sets spec.replicas = ${toString m.spec.replicas}, but ${scaler.kind} '${scaler.metadata.name}' scales it. "
+            + "At availability \"${levelOf r}\" Kix keeps replicas on separate ${domain}s only for a workload with 2 or more replicas, or with spec.replicas unset, "
+            + "so the replicas the autoscaler adds could share a ${domain}. Kix stopped evaluation.";
+          fix = "Leave spec.replicas unset so the autoscaler sets the count, or set it to 2 or more.";
         };
 
       # Zones that cannot hold every replica under the per-zone limit, so
@@ -342,6 +391,7 @@ in
             ++ strayEntries
             ++ map countAtReplicasMessage countAtReplicas
             ++ map unseparatedMessage unseparated
+            ++ map fixedAndScaledMessage fixedAndScaled
             ++ map overZonesMessage overZones
             ++ map surgeMessage surges;
         in
