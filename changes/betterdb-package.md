@@ -1,0 +1,5 @@
++++
+kind = "added"
+packages = ["experimental/betterdb"]
++++
+The new experimental `betterdb` package (`packages.experimental.betterdb`) runs BetterDB Monitor 0.60.0 on the free Community tier (no license required) to monitor the Valkey or Redis server from its `redis` dependency. It works with the `valkey` package in standalone and Sentinel modes; with Sentinel, it registers and polls the primary and each replica. It requires `authSecret` and `encryptionKey` secrets, and stores users, connections, and metric history in a PostgreSQL `database` dependency by default (set `storageType = "memory"` to keep them in memory instead). Telemetry, CVE feeds, sign-in through betterdb.com, and OTLP ingest are off by default. Because the first person to register in the UI becomes its owner, Kix routes the UI only when `ingress.host` is set. With a `prometheus` dependency, the package adds a ServiceMonitor and alerts for when BetterDB is down, cannot poll a connection, or has never polled any connection.

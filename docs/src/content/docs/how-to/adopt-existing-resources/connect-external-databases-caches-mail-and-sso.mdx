@@ -26,7 +26,7 @@ Applications that require PostgreSQL take a `database` dependency checked agains
 
 ## Connect an external Redis server (`redis`)
 
-Applications that use Redis (`harbor`, `immich`, and `n8n`) take a `redis` dependency checked against [`kix.contracts.redis`](/docs/reference/dependency-contracts/#redis-kixcontractsredis). Declare a secret with key `password` and reference it from `out.credentials` on a namespaced `redis` import:
+Applications that use Redis (`betterdb`, `harbor`, `immich`, and `n8n`) take a `redis` dependency checked against [`kix.contracts.redis`](/docs/reference/dependency-contracts/#redis-kixcontractsredis). Declare a secret with key `password` and reference it from `out.credentials` on a namespaced `redis` import:
 
 <Snippet {...importedRedisCache} />
 

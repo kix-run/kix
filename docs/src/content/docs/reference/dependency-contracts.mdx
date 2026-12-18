@@ -28,8 +28,8 @@ Every contract in `kix.contracts.*` defines the default dependency alias, the re
 
 | Contract | Default alias | Typical providers | Typical consumers |
 | --- | --- | --- | --- |
-| [`kix.contracts.postgresDatabase`](#postgresql-database-kixcontractspostgresdatabase) | `"database"` | `cnpg-database`, `db-operator-database`, `stackgres-database`, `kix.mkImport` | `harbor`, `immich`, `keycloak`, `metabase`, `n8n`, `plausible`, `vaultwarden` |
-| [`kix.contracts.redis`](#redis-kixcontractsredis) | `"redis"` | `valkey`, `kix.mkImport` | `harbor`, `immich`, `n8n` |
+| [`kix.contracts.postgresDatabase`](#postgresql-database-kixcontractspostgresdatabase) | `"database"` | `cnpg-database`, `db-operator-database`, `stackgres-database`, `kix.mkImport` | `betterdb`, `harbor`, `immich`, `keycloak`, `metabase`, `n8n`, `plausible`, `vaultwarden` |
+| [`kix.contracts.redis`](#redis-kixcontractsredis) | `"redis"` | `valkey`, `kix.mkImport` | `betterdb`, `harbor`, `immich`, `n8n` |
 | [`kix.contracts.smtp`](#mail-kixcontractssmtp) | `"smtp"` | `kix.mkImport` | `grafana`, `immich`, `keycloak`, `plausible`, `vaultwarden` |
 | [`kix.contracts.oidc`](#single-sign-on-kixcontractsoidc-and-kixcontractsexperimentaloidcprovider) | `"oidc"` | `oidc-client`, `kix.mkImport` | `grafana`, `harbor`, `immich` |
 | [`kix.contracts.experimental.oidcProvider`](#multi-realm-providers-kixcontractsexperimentaloidcprovider-and-packagesexperimentaloidc-client) | `"oidcProvider"` | `keycloak`, `kix.mkImport` | `oidc-client` |
@@ -159,7 +159,7 @@ Until the pods restart with the new image, PostgreSQL does not have the new upda
 
 ## Redis (`kix.contracts.redis`)
 
-`kix.contracts.redis` (`kix/contracts/stable/redis.nix`) defines the contract for servers speaking the Redis protocol. `valkey` provides it in-cluster, and consumers (`harbor`, `immich`, `n8n`) request it as their `redis` dependency.
+`kix.contracts.redis` (`kix/contracts/stable/redis.nix`) defines the contract for servers speaking the Redis protocol. `valkey` provides it in-cluster, and consumers (`betterdb`, `harbor`, `immich`, `n8n`) request it as their `redis` dependency.
 
 ### `redis` fields
 
@@ -177,7 +177,7 @@ Until the pods restart with the new image, PostgreSQL does not have the new upda
 | --- | --- | --- |
 | `kix.contracts.redis.fields.credentials.keys` | `[ "password" ]` | Required key names when `out.credentials` is present. |
 | `kix.contracts.redis.helpers.usesSentinel` | `dep -> bool` | Returns `true` when `dep.out.sentinel` is non-null. |
-| `kix.contracts.redis.helpers.requirePlaintext` | `scope -> dep -> dep` | Fails through `scope.fail` (with `dependency = "redis"`) if `dep.out.tls` is `true`; otherwise returns `dep`. Used by `harbor` and `immich`, which do not support Redis over TLS (`n8n` supports `tls = true`). |
+| `kix.contracts.redis.helpers.requirePlaintext` | `scope -> dep -> dep` | Fails through `scope.fail` (with `dependency = "redis"`) if `dep.out.tls` is `true`; otherwise returns `dep`. Used by `harbor` and `immich`, which do not support Redis over TLS (`betterdb` and `n8n` support `tls = true`). |
 
 ### Importing an external Redis server
 

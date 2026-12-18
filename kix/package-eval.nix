@@ -232,6 +232,26 @@ let
         config.keys = [ "github_token" ];
       };
     };
+    # The valkey it monitors, its two secrets, and the database its
+    # default storageType needs.
+    betterdb = {
+      instances = {
+        valkey.package = packages.valkey;
+        valkey-password = valkeyPassword;
+        database.package = packages.stackgres-database;
+        database-password = dbPassword;
+        betterdb-auth-secret = {
+          package = packages.secret;
+          aliases = [ "authSecret" ];
+          config.stringData.secret = "0123456789abcdef0123456789abcdef";
+        };
+        betterdb-encryption-key = {
+          package = packages.secret;
+          aliases = [ "encryptionKey" ];
+          config.stringData.key = "0123456789abcdef";
+        };
+      };
+    };
     # The HorizontalPodAutoscaler scales on CPU, which needs a metricsApi
     # provider.
     caddy = {
