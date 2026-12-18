@@ -5,9 +5,9 @@
 # and PodDisruptionBudgets.
 #
 # The checks of replicas per node or zone read each workload's final
-# manifest, after `partsOverlays`. A limit is there when the pod template
-# holds a constraint that `core/availability.nix` `isDomainLimit` accepts,
-# whoever wrote it.
+# manifest, after `partsOverlays`, whoever wrote its placement.
+# `core/availability.nix` `separationProblems` decides whether the placement
+# keeps the replicas apart.
 { lib }:
 
 let
@@ -37,11 +37,12 @@ in
   # the cluster's capabilities cannot offer the instance's level, when a
   # workload runs more than one replica under a `none` ceiling, when an
   # instance's `replicasPerDomain` or `surge` entry names no workload, when
-  # a `replicasPerDomain.count` reaches the replica count, when the zones
-  # cannot hold every replica, or when a limited Deployment can surge
-  # without a reason. Each check reads the workload after `partsOverlays`. `warnings` holds the instance's
-  # resolution warnings and a warning for each workload in the root closure
-  # that runs one replica at node or zone level.
+  # a `replicasPerDomain.count` reaches the replica count, when a workload's
+  # placement lets its replicas share a node or zone, when the zones cannot
+  # hold every replica, or when a limited Deployment can surge without a
+  # reason. Each check reads the workload after `partsOverlays`. `warnings`
+  # holds the instance's resolution warnings and a warning for each workload
+  # in the root closure that runs one replica at node or zone level.
   instanceChecks =
     {
       # The instance's resolved availability (`core/availability.nix`
@@ -55,6 +56,9 @@ in
       zoneKey ? null,
       # `cluster.capabilities.availabilityZones`, or null when unknown.
       zones ? null,
+      # The cluster's `cluster.topology`, or null in tests that check no
+      # placement.
+      topology ? null,
     }:
     let
       levelOf = r: (availabilityOf availability r).level;
@@ -73,6 +77,15 @@ in
       };
       constraintsOf = r: r.rawManifest.spec.template.spec.topologySpreadConstraints or [ ];
       isLimited = r: builtins.any avail.isDomainLimit (constraintsOf r);
+      # A workload at `node` or `zone` whose replicas must stay apart: more
+      # than one replica, or a count left to an autoscaler.
+      needsLimit =
+        r:
+        let
+          replicas = r.rawManifest.spec.replicas or null;
+        in
+        avail.atLeast "node" (levelOf r)
+        && (if builtins.isInt replicas then replicas > 1 else replicas == null);
 
       # An instance entry that names no workload of the instance. Reading
       # every entry also checks its form, including an entry no check uses.
@@ -139,6 +152,45 @@ in
             }\";`.";
         };
 
+      separationOf =
+        r:
+        avail.separationProblems {
+          level = levelOf r;
+          podSpec = r.rawManifest.spec.template.spec or { };
+          podLabels = r.rawManifest.spec.template.metadata.labels or { };
+          namespace = r.rawManifest.metadata.namespace or namespaceName;
+          inherit topology;
+          replicasPerDomain = r._build.replicasPerDomain or null;
+          surge = if r.rawManifest.kind == "Deployment" then r._build.surge or null else null;
+        };
+      unseparated = lib.optionals (topology != null) (
+        builtins.filter (r: needsLimit r && separationOf r != [ ]) workloads
+      );
+      unseparatedMessage =
+        r:
+        let
+          m = r.rawManifest;
+          level = levelOf r;
+          domain = if level == "zone" then "zone" else "node";
+        in
+        {
+          inherit instance;
+          id = "K3077";
+          object = objectOf r;
+          message =
+            "${m.kind} '${m.metadata.name}' runs at availability \"${level}\", so its replicas must stay on separate ${domain}s, but its placement lets them share a ${domain}. "
+            + lib.concatStringsSep " " (separationOf r)
+            + " Kix stopped evaluation.";
+          fix =
+            "Remove its own `topologySpreadConstraints` so Kix derives one replica per ${domain}, or build them with `kix.availability.spreadConstraints`. "
+            + "If its replicas may share a ${domain}, set "
+            + "`instances.${namespaceName}.${instanceName}.replicasPerDomain.\"${keyOf r}\" = { count = <n>; reason = \"...\"; };` "
+            + "(or `replicasPerDomain` on the workload builder) and limit it to that count. "
+            + "If it does not need to survive the loss of a ${domain}, set `instances.${namespaceName}.${instanceName}.availability = \"${
+              if level == "zone" then "node" else "pod"
+            }\";`.";
+        };
+
       # Zones that cannot hold every replica under the per-zone limit, so
       # some replicas would wait Pending for good.
       zoneCount = if builtins.isList zones then builtins.length zones else null;
@@ -189,7 +241,7 @@ in
       surges = builtins.filter (
         r:
         r.rawManifest.kind == "Deployment"
-        && isLimited r
+        && (needsLimit r || isLimited r)
         && avail.strategyCanSurge (r.rawManifest.spec.strategy or { })
         && (r._build.surge or null) == null
       ) workloads;
@@ -199,7 +251,8 @@ in
           m = r.rawManifest;
           domain =
             if
-              builtins.any (c: avail.isDomainLimit c && (c.topologyKey or null) == zoneKey) (constraintsOf r)
+              levelOf r == "zone"
+              || builtins.any (c: avail.isDomainLimit c && (c.topologyKey or null) == zoneKey) (constraintsOf r)
             then
               "zone"
             else
@@ -288,6 +341,7 @@ in
             ++ map overReplicatedMessage overReplicated
             ++ strayEntries
             ++ map countAtReplicasMessage countAtReplicas
+            ++ map unseparatedMessage unseparated
             ++ map overZonesMessage overZones
             ++ map surgeMessage surges;
         in

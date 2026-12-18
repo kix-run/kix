@@ -17,7 +17,12 @@
 
 let
   inherit (import ./error.nix { inherit lib; }) fail failFor;
-  inherit (import ./util.nix { inherit lib; }) reasonSentence;
+  inherit (import ./util.nix { inherit lib; })
+    reasonSentence
+    attrsOr
+    listOr
+    ;
+  labelSelector = import ./label-selector.nix { inherit lib; };
   levels = [
     "none"
     "pod"
@@ -193,16 +198,6 @@ let
   isDomainLimit =
     c:
     (c.whenUnsatisfiable or null) == "DoNotSchedule" && (c.minDomains or null) == aboveAnyDomainCount;
-
-  # Return the topology key `level` limits replicas on, or null below `node`.
-  limitedKeyOf =
-    level: topology:
-    if level == "zone" then
-      topology.zoneKey
-    else if level == "node" then
-      topology.hostKey
-    else
-      null;
 
   # Return `{ <topology key> = <replicas per domain>; }` for the limits a set
   # at `level` must have: one per node at `node`, and one per zone at
@@ -437,6 +432,125 @@ let
       // lib.optionalAttrs countsRevisionsApart { matchLabelKeys = [ "pod-template-hash" ]; }
     ) topology.failureDomainKeys;
 
+  # Return sentences that say how pod spec `podSpec` lets the replicas of a
+  # set at `level` share a node or zone, or [ ] when its placement keeps
+  # them within `requiredLimits`. A key's limit is a `DoNotSchedule` spread
+  # constraint with `minDomains` at `aboveAnyDomainCount` that selects the
+  # set's own pods (`podLabels`) and allows no more than the limit, or a
+  # required pod anti-affinity term that selects them in their own
+  # `namespace`. Either must count every pod of the set, so it may not set
+  # `matchLabelKeys` unless the Deployment declares a surge, and a zone
+  # limit must count the pods on tainted nodes and on nodes the pod's node
+  # selector leaves out.
+  separationProblems =
+    {
+      level,
+      podSpec,
+      podLabels,
+      namespace,
+      topology,
+      replicasPerDomain ? null,
+      surge ? null,
+    }:
+    let
+      perDomain = if replicasPerDomain == null then 1 else replicasPerDomain.count;
+      limits = requiredLimits { inherit level topology perDomain; };
+      labels = attrsOr podLabels;
+      selectsOwn = selector: builtins.isAttrs selector && labelSelector.matches selector labels;
+      countsEveryRevision = c: listOr (c.matchLabelKeys or null) == [ ] || surge != null;
+      antiAffinity = attrsOr ((attrsOr (podSpec.affinity or null)).podAntiAffinity or null);
+      # A term with neither `namespaces` nor `namespaceSelector` counts the
+      # pod's own namespace. An empty `namespaceSelector` counts every
+      # namespace.
+      coversOwnNamespace =
+        t:
+        let
+          names = listOr (t.namespaces or null);
+          selector = t.namespaceSelector or null;
+        in
+        (names == [ ] && selector == null)
+        || builtins.elem namespace names
+        || (builtins.isAttrs selector && labelSelector.isEmpty selector);
+
+      keyProblems =
+        key: max:
+        let
+          domain = if key == topology.zoneKey then "zone" else "node";
+          on = if domain == "zone" then "in" else "on";
+          onKey = builtins.filter (c: (c.topologyKey or null) == key);
+          spreads = onKey (listOr (podSpec.topologySpreadConstraints or null));
+          required = onKey (listOr (antiAffinity.requiredDuringSchedulingIgnoredDuringExecution or null));
+          preferred = onKey (
+            map (t: attrsOr (t.podAffinityTerm or null)) (
+              listOr (antiAffinity.preferredDuringSchedulingIgnoredDuringExecution or null)
+            )
+          );
+
+          hard = c: (c.whenUnsatisfiable or null) == "DoNotSchedule";
+          capsEachDomain = c: builtins.isInt (c.minDomains or null) && c.minDomains >= aboveAnyDomainCount;
+          withinLimit = c: builtins.isInt (c.maxSkew or null) && c.maxSkew <= max;
+          # Kubernetes leaves `nodeTaintsPolicy` at `Ignore` and
+          # `nodeAffinityPolicy` at `Honor` when unset.
+          countsEveryNode =
+            c:
+            domain == "node"
+            || ((c.nodeTaintsPolicy or "Ignore") == "Ignore" && (c.nodeAffinityPolicy or "Honor") == "Ignore");
+          isLimit =
+            c:
+            hard c
+            && capsEachDomain c
+            && selectsOwn (c.labelSelector or null)
+            && withinLimit c
+            && countsEveryRevision c
+            && countsEveryNode c;
+          separates =
+            t: selectsOwn (t.labelSelector or null) && coversOwnNamespace t && countsEveryRevision t;
+
+          drain = "so a node drain can place an evicted replica alongside another ${on} the same ${domain}, where it stays";
+          spreadProblem =
+            c:
+            if !(hard c) then
+              "Its topology spread constraint on `${key}` uses `ScheduleAnyway`, which the scheduler can ignore."
+            else if !(c ? minDomains) || c.minDomains == null then
+              "Its `DoNotSchedule` spread constraint on `${key}` sets no `minDomains`, ${drain}."
+            else if !(capsEachDomain c) then
+              "Its `DoNotSchedule` spread constraint on `${key}` sets `minDomains = ${builtins.toJSON c.minDomains}` (below ${toString aboveAnyDomainCount}), ${drain}."
+            else if !(selectsOwn (c.labelSelector or null)) then
+              "Its spread constraint on `${key}` does not select the workload's own pods."
+            else if !(withinLimit c) then
+              "Its spread constraint on `${key}` allows ${
+                builtins.toJSON (c.maxSkew or null)
+              } replicas per ${domain}, more than ${toString max}."
+            else if !(countsEveryRevision c) then
+              "Its spread constraint on `${key}` sets `matchLabelKeys`, so the pods of one revision do not count the others' and a rollout can start a new pod ${on} a ${domain} beside an old one."
+            else
+              "Its spread constraint on `${key}` leaves out the pods on tainted nodes or on nodes outside the pod's node selector (`nodeTaintsPolicy` or `nodeAffinityPolicy` is `Honor`), so a cordon lets a replacement join another replica in the same zone. Set both to `Ignore`.";
+          termProblem =
+            t:
+            if !(selectsOwn (t.labelSelector or null)) then
+              "Its required pod anti-affinity on `${key}` does not select the workload's own pods."
+            else if !(coversOwnNamespace t) then
+              "Its required pod anti-affinity on `${key}` counts pods only in other namespaces."
+            else
+              "Its required pod anti-affinity on `${key}` sets `matchLabelKeys`, so the pods of one revision do not count the others'.";
+          found =
+            map spreadProblem spreads
+            ++ map termProblem required
+            ++ lib.optional (
+              preferred != [ ]
+            ) "Its pod anti-affinity on `${key}` is only preferred, which the scheduler can ignore.";
+        in
+        if builtins.any isLimit spreads || builtins.any separates required then
+          [ ]
+        else if found == [ ] then
+          [
+            "It has no `DoNotSchedule` topology spread constraint or required pod anti-affinity on `${key}`."
+          ]
+        else
+          found;
+    in
+    builtins.concatLists (lib.mapAttrsToList keyProblems limits);
+
   # Return `{ replicasPerDomain; surge; }` for workload `kind` `name` of an
   # instance whose resolved availability is `availability`. The instance's
   # entry for the object wins over the builder's argument. Each is null when
@@ -601,9 +715,9 @@ in
     failureDomainKeys
     aboveAnyDomainCount
     isDomainLimit
-    limitedKeyOf
     requiredLimits
     derivedLimits
+    separationProblems
     objectKey
     checkReplicasPerDomain
     checkSurge

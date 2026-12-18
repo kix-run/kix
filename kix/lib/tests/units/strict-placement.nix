@@ -110,24 +110,36 @@ let
     };
   };
 
-  # A sealed workload as the availability checks read it.
+  # A sealed workload as the availability checks read it. A Deployment
+  # rolls out without surge unless `strategy` says otherwise.
   sealedAs =
     {
       kind ? "Deployment",
       replicas ? 3,
       constraints ? [ ],
-      strategy ? null,
+      strategy ? noSurge,
       replicasPerDomain ? null,
       surge ? null,
       level ? "node",
+      # The pod's `affinity`, or null.
+      affinity ? null,
     }:
     {
       rawManifest = {
         inherit kind;
-        metadata.name = "web";
+        metadata = {
+          name = "web";
+          namespace = "appns";
+        };
         spec = {
           inherit replicas;
-          template.spec.topologySpreadConstraints = constraints;
+          template = {
+            metadata.labels = ownLabels;
+            spec = {
+              topologySpreadConstraints = constraints;
+            }
+            // lib.optionalAttrs (affinity != null) { inherit affinity; };
+          };
         }
         // lib.optionalAttrs (strategy != null) { inherit strategy; };
       };
@@ -149,6 +161,8 @@ let
       level ? "node",
       objectEntries ? { },
       zones ? null,
+      # Passed only by the tests of the placement check.
+      topology ? null,
     }:
     idsOf
       (checksCaught.instanceChecks {
@@ -157,15 +171,27 @@ let
         instanceName = "web";
         allPartResources = resources;
         forwardReachable = _: true;
-        inherit zoneKey zones;
+        inherit zoneKey zones topology;
       }).guard;
+  ownLabels.app = "web";
+  # A limit of `count` replicas per node that counts every pod of the set.
   hostLimit = count: {
     topologyKey = hostKey;
     maxSkew = count;
     whenUnsatisfiable = "DoNotSchedule";
     minDomains = limit;
+    nodeTaintsPolicy = "Ignore";
+    nodeAffinityPolicy = "Ignore";
+    labelSelector.matchLabels = ownLabels;
   };
   zoneLimit = count: hostLimit count // { topologyKey = zoneKey; };
+  zonedTopology = {
+    inherit hostKey zoneKey;
+    failureDomainKeys = [
+      zoneKey
+      hostKey
+    ];
+  };
 in
 {
   # At `node` the host key limits one replica per node, whatever the node
@@ -803,4 +829,164 @@ in
       && builds (clusterOf [ multiZone ] (mkPlacedPackage { }) { })
     )
     || throw "zone without zones";
+
+  # Placement a package writes itself must keep replicas apart at `node`
+  # and `zone` as the derived limit does, or the build stops with [K3077].
+  strict-placement-author-placement =
+    let
+      ids =
+        args:
+        checkIds {
+          inherit (args) level;
+          topology = zonedTopology;
+          resources = [ (sealedAs args) ];
+        };
+      node = args: ids ({ level = "node"; } // args);
+      zone = args: ids ({ level = "zone"; } // args);
+      refused = [ "K3077" ];
+      soft = hostLimit 1 // {
+        whenUnsatisfiable = "ScheduleAnyway";
+      };
+      antiAffinity = term: {
+        podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution = [
+          (
+            {
+              topologyKey = hostKey;
+              labelSelector.matchLabels = ownLabels;
+            }
+            // term
+          )
+        ];
+      };
+      two = {
+        count = 2;
+        reason = "Two replicas fit on one node.";
+      };
+    in
+    (
+      node { } == refused
+      && node { constraints = [ soft ]; } == refused
+      && node { constraints = [ (hostLimit 1) ]; } == [ ]
+      && node { replicas = 1; } == [ ]
+      && node { constraints = [ (hostLimit 2) ]; } == refused
+      &&
+        node {
+          constraints = [ (hostLimit 2) ];
+          replicasPerDomain = two;
+        } == [ ]
+      &&
+        node { constraints = [ (hostLimit 1 // { labelSelector.matchLabels.app = "other"; }) ]; } == refused
+      && node { constraints = [ (hostLimit 1 // { minDomains = 3; }) ]; } == refused
+      # A limit at `node` may leave out tainted nodes: the candidate node's
+      # own pods are always counted.
+      && node { constraints = [ (hostLimit 1 // { nodeTaintsPolicy = "Honor"; }) ]; } == [ ]
+      # Counting each revision apart lets a rollout start a new pod beside
+      # an old one, unless the Deployment declares a surge.
+      &&
+        node { constraints = [ (hostLimit 1 // { matchLabelKeys = [ "pod-template-hash" ]; }) ]; }
+        == refused
+      &&
+        node {
+          constraints = [ (hostLimit 1 // { matchLabelKeys = [ "pod-template-hash" ]; }) ];
+          surge.reason = "Each pod warms a cache before an old pod stops.";
+        } == [ ]
+      # Required anti-affinity counts only the namespaces it names.
+      && node { affinity = antiAffinity { }; } == [ ]
+      && node { affinity = antiAffinity { namespaces = [ "appns" ]; }; } == [ ]
+      && node { affinity = antiAffinity { namespaceSelector = { }; }; } == [ ]
+      && node { affinity = antiAffinity { namespaces = [ "elsewhere" ]; }; } == refused
+      &&
+        node {
+          affinity = antiAffinity {
+            namespaceSelector.matchLabels.team = "apps";
+          };
+        } == refused
+      && node { affinity = antiAffinity { labelSelector.matchLabels.app = "other"; }; } == refused
+      # At `zone` the zone limit counts the pods on tainted nodes and on
+      # nodes the node selector leaves out.
+      && zone { constraints = [ (zoneLimit 1) ]; } == [ ]
+      && zone { constraints = [ (zoneLimit 1 // { nodeTaintsPolicy = "Honor"; }) ]; } == refused
+      && zone { constraints = [ (removeAttrs (zoneLimit 1) [ "nodeAffinityPolicy" ]) ]; } == refused
+      && zone { constraints = [ (removeAttrs (zoneLimit 1) [ "nodeTaintsPolicy" ]) ]; } == [ ]
+      && zone { constraints = [ (hostLimit 1) ]; } == refused
+      # A zone that may hold two replicas still needs one per node.
+      &&
+        zone {
+          constraints = [ (zoneLimit 2) ];
+          replicasPerDomain = two;
+        } == refused
+      &&
+        zone {
+          constraints = [
+            (zoneLimit 2)
+            (hostLimit 1)
+          ];
+          replicasPerDomain = two;
+        } == [ ]
+      # Below `node` nothing is checked.
+      && ids { level = "pod"; } == [ ]
+    )
+    || throw "author placement";
+
+  # The build refuses author placement that lets replicas share a node, and
+  # gives placement that meets the limit the derived budget and rollout.
+  strict-placement-author-placement-builds =
+    let
+      emptied = clusterOf [ multiNode ] (mkPlacedPackage {
+        specExtra.template.spec.topologySpreadConstraints = [ ];
+      }) { };
+      placed = clusterOf [ multiNode ] {
+        meta.version = "test";
+        build =
+          {
+            self,
+            scope,
+            kix,
+            availability,
+            clusterConfig,
+            ...
+          }:
+          {
+            root = self.workload;
+            workload = scope.mkDeployment {
+              name = "web";
+              spec = {
+                replicas = 3;
+                selector.matchLabels = scope.selectorLabels;
+                template = {
+                  metadata.labels = scope.selectorLabels;
+                  spec = {
+                    topologySpreadConstraints = kix.availability.spreadConstraints {
+                      level = availability;
+                      selector = scope.selectorLabels;
+                      topology = clusterConfig.cluster.topology;
+                      kind = "Deployment";
+                    };
+                    containers = [
+                      (
+                        {
+                          name = "web";
+                          image = "example/web:1";
+                        }
+                        // containerBase
+                      )
+                    ];
+                  };
+                };
+              };
+            };
+          };
+      } { };
+    in
+    (
+      evalFails emptied
+      && builds (
+        clusterOf [ multiNode ] (mkPlacedPackage {
+          specExtra.template.spec.topologySpreadConstraints = [ ];
+        }) { availability = "pod"; }
+      )
+      && (pdbOf placed).spec.maxUnavailable == 1
+      && (workloadOf "Deployment" placed).spec.strategy == noSurge
+    )
+    || throw "author placement builds";
 }

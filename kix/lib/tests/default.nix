@@ -5113,8 +5113,10 @@ let
       (spreadOf cluster == [ ] && ofKind "PodDisruptionBudget" (manifests cluster) == [ ])
       || throw "single-replica workload got spread or a PDB";
 
-    # Author-written topologySpreadConstraints win whole: nothing is merged
-    # in and no PDB is derived (one signal, one meaning).
+    # Below `node`, author-written topologySpreadConstraints win whole:
+    # nothing is merged in and no PDB is derived (one signal, one meaning).
+    # At `node` and `zone` the build refuses placement that lets replicas
+    # share a node or zone.
     a05-author-placement-wins-whole =
       let
         mine = [
@@ -5125,22 +5127,32 @@ let
             labelSelector.matchLabels.app = "web";
           }
         ];
-        cluster = mkCluster [
-          multiZone
-          {
-            instances.appns.web.package = mkReplicatedPackage {
-              templateExtra.topologySpreadConstraints = mine;
-            };
-          }
-        ];
+        at =
+          level:
+          mkCluster [
+            multiZone
+            {
+              instances.appns.web = {
+                package = mkReplicatedPackage {
+                  templateExtra.topologySpreadConstraints = mine;
+                };
+                availability = level;
+              };
+            }
+          ];
+        cluster = at "pod";
       in
-      (spreadOf cluster == mine && ofKind "PodDisruptionBudget" (manifests cluster) == [ ])
+      (
+        spreadOf cluster == mine
+        && ofKind "PodDisruptionBudget" (manifests cluster) == [ ]
+        && evalFails (at "zone")
+        && evalFails (at "node")
+      )
       || throw "author-written spread was merged with or a PDB was added";
 
-    # Author-written constraints equal to the ones Kix would derive are
-    # still the author's placement, so no PDB is derived. They limit the
-    # replicas per zone, so the Deployment, which keeps the default strategy,
-    # needs a reason to surge.
+    # Author-written constraints equal to the ones Kix would derive meet the
+    # limit, so the workload gets the derived budget and the rollout that
+    # starts no surge pod, as derived placement does.
     a05-author-placement-equal-to-derived =
       let
         derived = spreadOf (mkCluster [
@@ -5150,11 +5162,8 @@ let
         cluster = mkCluster [
           multiZone
           {
-            instances.appns.web = {
-              package = mkReplicatedPackage {
-                templateExtra.topologySpreadConstraints = derived;
-              };
-              surge."Deployment/web".reason = "The test keeps the default strategy.";
+            instances.appns.web.package = mkReplicatedPackage {
+              templateExtra.topologySpreadConstraints = derived;
             };
           }
         ];
@@ -5162,9 +5171,11 @@ let
       (
         derived != [ ]
         && spreadOf cluster == derived
-        && ofKind "PodDisruptionBudget" (manifests cluster) == [ ]
+        && namesOf (ofKind "PodDisruptionBudget" (manifests cluster)) == [ "web" ]
+        &&
+          (byName "web" (ofKind "Deployment" (manifests cluster))).spec.strategy.rollingUpdate.maxSurge == 0
       )
-      || throw "author-written spread equal to the derived spread still got a PDB";
+      || throw "author-written spread equal to the derived spread got no PDB or a surge";
 
     # instances.<ns>.<inst>.availability = "none" with an explicit replica
     # count above one: the count is a request for availability, so the pods

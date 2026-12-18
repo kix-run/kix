@@ -2,12 +2,14 @@
 #
 # The core resolves each instance's level, its ceilings, the cluster's
 # failure domains (`cluster.topology.failureDomainKeys`), and each
-# workload's `replicasPerDomain`, and it checks the results. The workload
-# interceptor injects topology spread constraints before sealing, gives a
-# Deployment at `node` or `zone` a rollout that does not surge, and marks
-# the workloads it spread. The instance processor emits a
-# PodDisruptionBudget for each workload it spread, and warns when
-# author-placed spread has no budget.
+# workload's `replicasPerDomain`, and it checks the results, including
+# placement a package wrote itself. The workload interceptor injects
+# topology spread constraints before sealing when the workload has none,
+# gives a Deployment at `node` or `zone` a rollout that does not surge, and
+# marks the workloads that need spread. The instance processor emits a
+# PodDisruptionBudget for each of them that no budget of the instance
+# covers. Below `node` it emits none for placement the package wrote, and
+# warns instead.
 {
   config,
   lib,
@@ -60,7 +62,9 @@ in
         spreads = needsSpread kind level spec;
         derive =
           spreads && failureDomainKeys != [ ] && !((spec.template.spec or { }) ? topologySpreadConstraints);
-        limited = derive && avail.atLeast "node" level;
+        # The core refuses placement at `node` and `zone` that lets
+        # replicas share a node or zone, whoever wrote it.
+        limited = spreads && failureDomainKeys != [ ] && avail.atLeast "node" level;
       in
       {
         podSpec = lib.optionalAttrs derive {
@@ -77,7 +81,7 @@ in
         };
         marks = {
           derivedSpread = derive;
-          inherit spreads;
+          inherit spreads limited;
           # The replicas one node may hold, which a drain may evict at once.
           # At `zone` a node holds one, whatever a zone may hold.
           perNode =
@@ -98,12 +102,13 @@ in
             [ ]
           else
             builtins.filter (r: (ctx.marksOf r).spreads or false) ctx.allPartResources;
-        # A workload with spread constraints that the interceptor did not
-        # derive has placement its author chose.
+        # A workload below `node` with spread constraints that the
+        # interceptor did not derive has placement its author chose.
         authorPlaced =
           r:
           (r.rawManifest.spec.template.spec or { }) ? topologySpreadConstraints
-          && !((ctx.marksOf r).derivedSpread or false);
+          && !((ctx.marksOf r).derivedSpread or false)
+          && !((ctx.marksOf r).limited or false);
         uncovered = builtins.filter (r: !(builtins.any (isCoveredBy r.rawManifest) pdbs)) workloads;
         mkPdb =
           r:

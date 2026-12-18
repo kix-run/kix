@@ -548,10 +548,11 @@ rec {
       # The cluster's `cluster.defaultLimits`.
       defaultLimits ? (import ./core/default-limits.nix).default,
       # The object's resolved availability level, its `replicasPerDomain`
-      # (`{ count; reason; }`), and the cluster's `cluster.topology`. Each
-      # is null when unknown.
+      # (`{ count; reason; }`), its `surge` (`{ reason; }`), and the
+      # cluster's `cluster.topology`. Each is null when unknown.
       availability ? null,
       replicasPerDomain ? null,
+      surge ? null,
       topology ? null,
       # The checked `accept` entries of the call that built the object.
       accept ? [ ],
@@ -578,6 +579,7 @@ rec {
           defaultLimits
           availability
           replicasPerDomain
+          surge
           topology
           ;
       };

@@ -549,6 +549,7 @@ in
             ;
           zoneKey = clusterConfig.cluster.topology.zoneKey or null;
           zones = clusterConfig.cluster.capabilities.availabilityZones or null;
+          topology = clusterConfig.cluster.topology;
           inherit (processorCtx) forwardReachable;
         };
         processorResources = builtins.concatMap (r: r.resources or [ ]) processorResults;
@@ -626,6 +627,7 @@ in
               inherit defaultLimits;
               availability = (availabilityChecks.availabilityOf availability r).level;
               replicasPerDomain = r._build.replicasPerDomain or null;
+              surge = r._build.surge or null;
               topology = clusterConfig.cluster.topology;
             };
           }

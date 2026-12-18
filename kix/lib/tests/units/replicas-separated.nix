@@ -1,13 +1,15 @@
 # Tests for the scorecard rule `reliability.replicasSeparated`: a
 # Deployment or StatefulSet at availability `node` or `zone` holds at most
 # one replica per node or zone, and a `replicasPerDomain` opt-out is listed
-# at `info`.
+# at `info`. The build refuses the same placement in a managed instance
+# ([K3077]), so the tests of what the rule reports call its check directly.
 
 {
   lib,
   mkCluster,
   containerBase,
   multiZone,
+  evalFails,
   ...
 }:
 
@@ -79,6 +81,7 @@ let
       podSpec,
       level ? "node",
       replicas ? 3,
+      surge ? null,
     }:
     rule.check {
       resource = {
@@ -97,6 +100,7 @@ let
       instanceName = "web";
       availability = level;
       replicasPerDomain = null;
+      inherit surge;
       topology = {
         inherit hostKey zoneKey;
         failureDomainKeys = [ hostKey ];
@@ -133,30 +137,83 @@ in
     fs == [ ] || throw "derived zone: ${builtins.toJSON fs}";
 
   # An author's `ScheduleAnyway` spread replaces the derived limit, so the
-  # rule reports it at its built-in level `error`.
+  # rule reports it at its built-in level `error`, and the build refuses it.
   replicas-separated-schedule-anyway-reported =
     let
-      fs = findingsIn [ multiNode ] (mkWeb {
-        podSpec.topologySpreadConstraints = [ soft ];
-      });
+      fs = checkOn { podSpec.topologySpreadConstraints = [ soft ]; };
       f = builtins.head fs;
     in
     (
       reportsOnly "`ScheduleAnyway`" fs
-      && f.defaultSeverity == "error"
+      && rule.severity == "error"
       && lib.hasInfix "kix.availability.spreadConstraints" f.message
       && lib.hasInfix "instances.appns.web.replicasPerDomain.\"Deployment/web\"" f.message
+      && evalFails (mkCluster [
+        multiNode
+        {
+          instances.appns.web.package = mkWeb {
+            podSpec.topologySpreadConstraints = [ soft ];
+          };
+        }
+      ])
     )
     || throw "schedule anyway: ${builtins.toJSON fs}";
 
   # A hard constraint without `minDomains` lets a drain double replicas up.
   replicas-separated-hard-without-min-domains-reported =
     let
-      fs = findingsIn [ multiNode ] (mkWeb {
-        podSpec.topologySpreadConstraints = [ hardWithout ];
-      });
+      fs = checkOn { podSpec.topologySpreadConstraints = [ hardWithout ]; };
     in
     reportsOnly "sets no `minDomains`" fs || throw "no minDomains: ${builtins.toJSON fs}";
+
+  # A limit that counts each revision apart (`matchLabelKeys`) lets a
+  # rollout start a new pod beside an old one, unless the Deployment
+  # declares a surge.
+  replicas-separated-match-label-keys =
+    let
+      keyed = [
+        (
+          hardWithout
+          // {
+            minDomains = limit;
+            matchLabelKeys = [ "pod-template-hash" ];
+          }
+        )
+      ];
+      plain = checkOn { podSpec.topologySpreadConstraints = keyed; };
+      surging = checkOn {
+        podSpec.topologySpreadConstraints = keyed;
+        surge.reason = "Each pod warms a cache before an old pod stops.";
+      };
+    in
+    (reportsOnly "`matchLabelKeys`" plain && surging == [ ])
+    || throw "matchLabelKeys: ${builtins.toJSON { inherit plain surging; }}";
+
+  # Required anti-affinity counts only the namespaces it names, so one that
+  # names another namespace keeps nothing apart.
+  replicas-separated-anti-affinity-namespaces =
+    let
+      term =
+        extra:
+        checkOn {
+          podSpec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution = [
+            (
+              {
+                topologyKey = hostKey;
+                labelSelector = ownSelector;
+              }
+              // extra
+            )
+          ];
+        };
+      elsewhere = term { namespaces = [ "elsewhere" ]; };
+    in
+    (
+      reportsOnly "only in other namespaces" elsewhere
+      && term { namespaces = [ "appns" ]; } == [ ]
+      && term { namespaceSelector = { }; } == [ ]
+    )
+    || throw "namespaces: ${builtins.toJSON elsewhere}";
 
   # A small `minDomains` is reported. Any `minDomains` at or above the limit
   # form passes.
@@ -235,10 +292,10 @@ in
   # run several replicas.
   replicas-separated-autoscaled-checked =
     let
-      fs = findingsIn [ multiNode ] (mkWeb {
+      fs = checkOn {
         replicas = null;
         podSpec.topologySpreadConstraints = [ soft ];
-      });
+      };
     in
     reportsOnly "`ScheduleAnyway`" fs || throw "autoscaled: ${builtins.toJSON fs}";
 

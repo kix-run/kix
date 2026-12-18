@@ -1,0 +1,7 @@
++++
+kind = "error"
+library = ["scope.mkDeployment", "scope.mkStatefulSet", "scope.mkHelmWorkload", "kix.availability.spreadConstraints", "kix.rules.reliability.replicasSeparated"]
+id = "K3077"
+permanent = true
++++
+At availability `node` or `zone`, if a Deployment or StatefulSet with more than one replica (or with `spec.replicas` unset) sets its own `topologySpreadConstraints` or pod anti-affinity, either remove them so Kix derives one replica per node or zone, or build them with `kix.availability.spreadConstraints`. To let replicas share a node or zone, set `replicasPerDomain = { count; reason; }` and limit them to that count; to let them share freely, lower the instance's `availability`. Kix now stops the build with `[K3077]` when such placement lets replicas share a node or zone: no `DoNotSchedule` constraint with `minDomains = 2147483647` on the key, a `maxSkew` above the allowed count, `matchLabelKeys` without a declared surge, a zone limit with `nodeTaintsPolicy` or `nodeAffinityPolicy` at `Honor`, or a required anti-affinity term that counts only other namespaces. Previously such placement built, switched off the derived limit, budget, and rollout, and the scorecard rule `reliability.replicasSeparated` reported it at `warning` under the default `scorecard.maxDefaultLevel`. Placement that meets the limit now also gets the derived `PodDisruptionBudget` and, on a Deployment without its own `spec.strategy`, the rollout that starts no surge pod.
