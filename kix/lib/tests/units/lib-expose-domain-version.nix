@@ -38,7 +38,6 @@ let
     {
       exposeArgs ? { },
       extraEntries ? [ ],
-      exposurePart ? "exposure",
       urlField ? "url",
     }:
     {
@@ -73,7 +72,7 @@ let
                           containerPort = 8080;
                         }
                       ];
-                      env = kix.mkEnvVars { PUBLIC_URL = self.${exposurePart}.${urlField}; };
+                      env = kix.mkEnvVars { PUBLIC_URL = self.exposure.${urlField}; };
                     }
                   ];
                 };
@@ -667,34 +666,89 @@ in
       builtins.toJSON (removeAttrs rWithHost [ "url" ])
     }";
 
-  # Default part names are `route` and `exposure`; both arguments rename them.
+  # A call without `route` builds the parts `route` and `exposure`. A call
+  # with `route = "admin"` builds `adminRoute` and `adminExposure`, and
+  # in Gateway mode `routeCrd` and `adminRouteCrd`.
   lib-expose-domain-version-part-names =
     let
       defaults = mkExposeCluster { ingress = true; };
-      renamed = mkExposeCluster {
+      twoRoutes = mkExposeCluster {
         ingress = true;
-        app = mkWebPackage {
-          exposeArgs = {
-            partName = "web";
-            exposurePart = "webExposure";
-          };
-          exposurePart = "webExposure";
-        };
+        app = mkTwoRoutePackage { };
+      };
+      twoRoutesGateway = mkExposeCluster {
+        app = mkTwoRoutePackage { };
+        gatewayConfig.listeners = [ httpAll ];
       };
       rawDefault = defaults.instances.appns.web.raw;
-      rawRenamed = renamed.instances.appns.web.raw;
+      rawTwo = twoRoutes.instances.appns.web.raw;
+      rawGateway = twoRoutesGateway.instances.appns.web.raw;
     in
     (
       rawDefault ? route
       && rawDefault ? exposure
       && !(rawDefault ? ingress)
-      && rawRenamed ? web
-      && rawRenamed ? webExposure
-      && !(rawRenamed ? route)
-      && (ofKind "Ingress" (manifests renamed)) != [ ]
-      && publicUrlEnv renamed == "http://web.example.test"
+      && publicUrlEnv defaults == "http://web.example.test"
+      && rawTwo ? route
+      && rawTwo ? exposure
+      && rawTwo ? adminRoute
+      && rawTwo ? adminExposure
+      && rawTwo.adminExposure.url == "http://web-admin.example.test"
+      && rawGateway ? routeCrd
+      && rawGateway ? adminRouteCrd
     )
-    || throw "part names: ${builtins.toJSON (builtins.attrNames rawDefault)} / ${builtins.toJSON (builtins.attrNames rawRenamed)}";
+    || throw "part names: ${builtins.toJSON (builtins.attrNames rawDefault)} / ${builtins.toJSON (builtins.attrNames rawTwo)}";
+
+  # `partName` and `exposurePart` were removed. Passing either, even as
+  # null, fails the build with the id of the change record. The test passes
+  # a `scope.fail` that returns the error, so its fields can be read. The
+  # control builds the same package without them.
+  lib-expose-removed-part-arguments =
+    let
+      refusalFor =
+        args:
+        kixlib.expose ({ service = "service"; } // args) {
+          self = { };
+          config = { };
+          clusterConfig = { };
+          scope.fail = e: e;
+          inherit lib;
+        };
+      partName = refusalFor { partName = "web"; };
+      exposurePart = refusalFor { exposurePart = null; };
+      both = refusalFor {
+        partName = "web";
+        exposurePart = "webExposure";
+      };
+      clusterWith =
+        exposeArgs:
+        mkExposeCluster {
+          ingress = true;
+          app = mkWebPackage { inherit exposeArgs; };
+        };
+    in
+    (
+      partName.id == "K4565"
+      && lib.hasInfix "no longer takes `partName`," partName.message
+      && lib.hasInfix "Remove `partName` from" partName.fix
+      && lib.hasInfix "set `route`" partName.fix
+      && exposurePart.id == "K4565"
+      && lib.hasInfix "no longer takes `exposurePart`," exposurePart.message
+      && lib.hasInfix "`partName` or `exposurePart`" both.message
+      && evalFails (clusterWith {
+        partName = "web";
+      })
+      && evalFails (clusterWith {
+        exposurePart = "webExposure";
+      })
+      && !(evalFails (clusterWith { }))
+    )
+    || throw "removed arguments: ${
+      builtins.toJSON [
+        partName
+        exposurePart
+      ]
+    }";
 
   # A second kix.expose with default names collides on `route` and
   # `exposure`.
@@ -789,8 +843,6 @@ in
       explicit = mkWebPackage {
         exposeArgs = {
           route = null;
-          partName = null;
-          exposurePart = null;
         };
       };
       noOptions = removeAttrs (mkWebPackage { }) [ "options" ];
@@ -862,17 +914,60 @@ in
     in
     (
       builtins.elem "web-from-ingress-controller" ingressPolicies
-      && builtins.elem "web-admin-from-ingress-controller" ingressPolicies
+      && builtins.elem "web-from-ingress-controller-admin" ingressPolicies
       && builtins.length (ofKind "Ingress" (manifests ingressCluster)) == 2
       && builtins.elem "web-from-gateway" gatewayPolicies
-      && builtins.elem "web-admin-from-gateway" gatewayPolicies
+      && builtins.elem "web-from-gateway-admin" gatewayPolicies
       && portOf (byName "web" routes) == 80
       && portOf (byName "web-admin" routes) == 9090
     )
     || throw "same Service on two routes: ${builtins.toJSON ingressPolicies} / ${builtins.toJSON gatewayPolicies}";
 
-  # A route id that is not a DNS label fails the build. The control uses a
-  # valid id with a hyphen.
+  # A named route with `paths` builds one controller network policy per
+  # backend Service, and each name ends in the route id, through an Ingress
+  # and through a Gateway.
+  lib-expose-second-route-paths-policies =
+    let
+      app = mkTwoRoutePackage {
+        secondExpose = kixlib.expose {
+          route = "admin";
+          paths = [
+            {
+              path = "/";
+              service = "service";
+            }
+            {
+              path = "/admin";
+              service = "adminService";
+            }
+          ];
+        };
+      };
+      ingressCluster = mkPolicyIngressCluster { inherit app; };
+      gatewayCluster = mkExposeCluster {
+        inherit app;
+        gatewayConfig.listeners = [ httpAll ];
+        build = modules: mkCluster (modules ++ [ netpolOn ]);
+      };
+      policies = c: namesOf (ofKind "CiliumNetworkPolicy" (manifests c));
+      ingressPolicies = policies ingressCluster;
+      gatewayPolicies = policies gatewayCluster;
+    in
+    (
+      builtins.elem "web-from-ingress-controller" ingressPolicies
+      && builtins.elem "web-from-ingress-controller-admin" ingressPolicies
+      && builtins.elem "web-admin-from-ingress-controller-admin" ingressPolicies
+      && !(builtins.elem "web-admin-from-ingress-controller" ingressPolicies)
+      && builtins.elem "web-from-gateway" gatewayPolicies
+      && builtins.elem "web-from-gateway-admin" gatewayPolicies
+      && builtins.elem "web-admin-from-gateway-admin" gatewayPolicies
+      && !(builtins.elem "web-admin-from-gateway" gatewayPolicies)
+    )
+    || throw "paths on a named route: ${builtins.toJSON ingressPolicies} / ${builtins.toJSON gatewayPolicies}";
+
+  # A route id must start with a lowercase letter and hold only lowercase
+  # letters and digits, so every name derived from it is a Nix identifier.
+  # The control uses a valid id with a digit.
   lib-expose-second-route-invalid-id =
     let
       clusterFor =
@@ -887,7 +982,10 @@ in
       && evalFails (clusterFor "Admin")
       && evalFails (clusterFor "a_b")
       && evalFails (clusterFor "admin-")
-      && !(evalFails (clusterFor "a-b"))
+      && evalFails (clusterFor "a-b")
+      && evalFails (clusterFor "2fa")
+      && evalFails (clusterFor "studio-login")
+      && !(evalFails (clusterFor "studio2"))
     )
     || throw "an invalid route id did not fail, or the control failed";
 

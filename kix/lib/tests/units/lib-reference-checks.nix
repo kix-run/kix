@@ -408,14 +408,17 @@ let
     // extra;
   };
 
-  # A web Service exposed twice: the default route part and a second one
-  # under its own part names. Only the first route is rendered as a part
-  # the cluster reads; both CRD ref parts are compared.
+  # A web Service exposed twice: the default route and a second one with
+  # route id `admin`. Only the first route is rendered as a part the
+  # cluster reads; both CRD ref parts are compared.
   webPackage = {
     meta.version = "test";
-    options.ingress.host = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
+    options = {
+      ingress.host = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+      };
+      admin.ingress = kixlib.options.ingress;
     };
     build = [
       (
@@ -474,12 +477,10 @@ let
         let
           second = kixlib.expose {
             service = "service";
-            partName = "adminRoute";
-            exposurePart = "adminExposure";
+            route = "admin";
           } args;
         in
-        # The second route has the first one's name, so only its CRD ref
-        # part is kept.
+        # Only the second route's CRD ref part is kept.
         {
           inherit (second) adminRouteCrd;
         }
