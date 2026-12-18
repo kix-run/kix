@@ -446,7 +446,9 @@ in
         old port.
         `override.statefulSet.spec.template.spec.topologySpreadConstraints`
         replaces the spread the package derives from the availability
-        level.
+        level. At `node` and `zone` the replacement must still keep the
+        replicas on separate nodes or zones, or the build stops
+        (`[K3077]`).
       '';
     };
   };

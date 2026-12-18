@@ -359,7 +359,9 @@
       set, `externalClusters`, `bootstrap.recovery`, and
       `bootstrap.pg_basebackup`.
       `topologySpreadConstraints` replaces the spread derived from the
-      availability level, and `enablePDB` replaces the package default.
+      availability level, and at `node` and `zone` must still keep the
+      instances on separate nodes or zones (`[K3077]`). `enablePDB`
+      replaces the package default.
     '';
   };
 }

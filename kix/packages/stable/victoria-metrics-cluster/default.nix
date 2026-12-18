@@ -86,6 +86,7 @@ let
   name = scope.instanceName;
   inherit (import ../victoria-metrics-operator/operand-placement.nix { inherit lib kix; })
     operandPlacement
+    placementProblems
     ;
 in
 {
@@ -285,7 +286,10 @@ in
         options (downsampling, requestsLoadBalancer, per-component
         overrides). Setting `topologySpreadConstraints` on `vmstorage`,
         `vmselect`, or `vminsert` here replaces the default pod spread
-        constraints set from the availability level.
+        constraints set from the availability level. At `node` and `zone`
+        the replacement must still keep the replicas on separate nodes or
+        zones (`[K3077]`), and `vminsert`'s `rollingUpdate` may not start
+        surge pods (`[K1335]`).
       '';
     };
   };
@@ -444,6 +448,24 @@ in
           ];
         } baseSpec config.extraSpec;
 
+        # Each component's final placement and rollout after extraSpec.
+        componentProblems =
+          component: kind:
+          placementProblems {
+            inherit availability clusterConfig kind;
+            selector = componentSelector component;
+            spec = spec.${component} or { };
+            what = "The ${component} ${
+              if kind == "Deployment" then "Deployment" else "StatefulSet"
+            } of VMCluster `${name}`";
+            option = "extraSpec.${component}";
+            namespace = scope.namespaceName;
+          };
+        problems =
+          componentProblems "vmstorage" "StatefulSet"
+          ++ componentProblems "vmselect" "StatefulSet"
+          ++ componentProblems "vminsert" "Deployment";
+
         # vmbackupmanager runs in the vmstorage pods when extraSpec sets
         # vmstorage.vmBackup, and uploads to the object store outside the
         # cluster: on the port of customS3Endpoint when it is set, else on
@@ -500,9 +522,13 @@ in
         };
       in
       {
-        vmCluster = vmOperator.out.mkVMCluster scope {
-          inherit name spec;
-        };
+        vmCluster =
+          if problems != [ ] then
+            scope.fail problems
+          else
+            vmOperator.out.mkVMCluster scope {
+              inherit name spec;
+            };
 
         # The operator creates the pods, so no workload policy is derived
         # for them. vminsert writes to vmstorage on its vminsert port and

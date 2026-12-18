@@ -64,6 +64,7 @@ let
   inherit (import ../victoria-metrics-operator/cr-image.nix { inherit lib kix; }) crImage;
   inherit (import ../victoria-metrics-operator/operand-placement.nix { inherit lib kix; })
     operandPlacement
+    placementProblems
     ;
 in
 {
@@ -156,7 +157,7 @@ in
     extraSpec = lib.mkOption {
       type = lib.types.attrsOf lib.types.anything;
       default = { };
-      description = "Extra fields deep-merged into the VMAgent CR spec. The package refuses `remoteWrite` and `scrapeInterval`, which come from the vmCluster dependency, and `image`, `replicaCount`, `selectAllByDefault`, `resources`, and `extraArgs`, which have options of their own. Setting `topologySpreadConstraints` here replaces the default pod spread constraints set from the availability level.";
+      description = "Extra fields deep-merged into the VMAgent CR spec. The package refuses `remoteWrite` and `scrapeInterval`, which come from the vmCluster dependency, and `image`, `replicaCount`, `selectAllByDefault`, `resources`, and `extraArgs`, which have options of their own. Setting `topologySpreadConstraints` here replaces the default pod spread constraints set from the availability level; at `node` and `zone` the replacement must still keep the replicas on separate nodes or zones (`[K3077]`), and `rollingUpdate` may not start surge pods (`[K1335]`).";
     };
 
     # The operator scrapes the agent whatever this says; `enabled` only
@@ -239,23 +240,38 @@ in
         // lib.optionalAttrs (config.externalLabels != { }) {
           externalLabels = config.externalLabels;
         };
+        spec = kix.mergeGuarded {
+          inherit scope;
+          locked = map lib.toList [
+            "remoteWrite"
+            "scrapeInterval"
+            "image"
+            "replicaCount"
+            "selectAllByDefault"
+            "resources"
+            "extraArgs"
+          ];
+        } baseSpec config.extraSpec;
       in
       {
-        vmAgent = vmOperator.out.mkVMAgent scope {
-          inherit name;
-          spec = kix.mergeGuarded {
-            inherit scope;
-            locked = map lib.toList [
-              "remoteWrite"
-              "scrapeInterval"
-              "image"
-              "replicaCount"
-              "selectAllByDefault"
-              "resources"
-              "extraArgs"
-            ];
-          } baseSpec config.extraSpec;
-        };
+        vmAgent =
+          let
+            problems = placementProblems {
+              inherit availability clusterConfig spec;
+              kind = "Deployment";
+              selector = {
+                "app.kubernetes.io/name" = "vmagent";
+                "app.kubernetes.io/instance" = name;
+              };
+              what = "The vmagent Deployment of VMAgent `${name}`";
+              option = "extraSpec";
+              namespace = scope.namespaceName;
+            };
+          in
+          if problems != [ ] then
+            scope.fail problems
+          else
+            vmOperator.out.mkVMAgent scope { inherit name spec; };
 
         # The operator creates the agent pods, so no workload policy is
         # derived for them. Kubernetes service discovery and the

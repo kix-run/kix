@@ -10,6 +10,12 @@
 # also rolls out at `node` and `zone` without a surge pod, because the hard
 # spread leaves a surge pod no node or zone to run on.
 { lib, kix }:
+let
+  strategyTypes = [
+    "Recreate"
+    "RollingUpdate"
+  ];
+in
 {
   # Return the CR spec fields that place `replicas` pods selected by
   # `selector` at `availability` across `topology`. `kind` is "Deployment"
@@ -42,4 +48,49 @@
         };
       }
     );
+
+  # Return the errors in the final placement of one operand, after the
+  # user's extraSpec, as `kix.availability.operandProblems` finds them for
+  # `scope.fail`. `spec` is the operand's part of the custom resource, and
+  # `selector` the labels the operator puts on its pods. `kind` is
+  # "Deployment" for a component the operator runs as a Deployment, whose
+  # `updateStrategy` and `rollingUpdate` give its rollout.
+  placementProblems =
+    {
+      availability,
+      clusterConfig,
+      selector,
+      spec,
+      what,
+      option,
+      namespace,
+      kind ? null,
+    }:
+    kix.availability.operandProblems {
+      level = availability;
+      inherit what option namespace;
+      replicas = spec.replicaCount or 1;
+      podSpec = lib.filterAttrs (
+        n: _:
+        builtins.elem n [
+          "topologySpreadConstraints"
+          "affinity"
+        ]
+      ) spec;
+      podLabels = selector;
+      topology = clusterConfig.cluster.topology;
+      zones = clusterConfig.cluster.capabilities.availabilityZones or null;
+      strategy =
+        if kind != "Deployment" then
+          null
+        else
+          {
+            type =
+              if builtins.elem (spec.updateStrategy or null) strategyTypes then
+                spec.updateStrategy
+              else
+                "RollingUpdate";
+            rollingUpdate = spec.rollingUpdate or { };
+          };
+    };
 }

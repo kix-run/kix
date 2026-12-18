@@ -15,6 +15,7 @@
 
 {
   lib,
+  kixlib,
   mkCluster,
   manifests,
   ofKind,
@@ -724,26 +725,63 @@ in
     )
     || throw "placement on one node: ${builtins.toJSON vmstorage}";
 
-  # A component's topologySpreadConstraints in extraSpec replaces the
-  # derived spread, as an escape hatch.
+  # extraSpec may replace a component's spread with its own, which must
+  # still keep the replicas apart as Kix's does: a loose one is refused
+  # ([K3077]), one that keeps the zone limit and adds a rack is kept. A
+  # surging vminsert or vmalert rollout is refused at `zone` ([K1335]).
   victoria-metrics-placement-extra-spec-replaces =
     let
-      own = [
-        {
-          topologyKey = "example.com/rack";
-          maxSkew = 1;
-          whenUnsatisfiable = "DoNotSchedule";
-          labelSelector.matchLabels.app = "x";
-        }
+      zoned = [
+        multiZone
+        { cluster.availability.default = "zone"; }
       ];
+      rack = {
+        topologyKey = "example.com/rack";
+        maxSkew = 1;
+        whenUnsatisfiable = "ScheduleAnyway";
+        labelSelector.matchLabels.app = "x";
+      };
+      own =
+        kixlib.availability.spreadConstraints {
+          level = "zone";
+          selector = {
+            "app.kubernetes.io/name" = "vmstorage";
+            "app.kubernetes.io/instance" = "vm-cluster";
+          };
+          topology = {
+            zoneKey = "topology.kubernetes.io/zone";
+            hostKey = "kubernetes.io/hostname";
+            failureDomainKeys = [
+              "topology.kubernetes.io/zone"
+              "kubernetes.io/hostname"
+            ];
+          };
+        }
+        ++ [ rack ];
       ms = vmStack {
-        extra = [
-          multiZone
-          { cluster.availability.default = "zone"; }
-        ];
+        extra = zoned;
         clusterConfig.extraSpec.vmstorage.topologySpreadConstraints = own;
       };
+      surging.rollingUpdate.maxSurge = 1;
     in
-    (byName "vm-cluster" (ofKind "VMCluster" ms)).spec.vmstorage.topologySpreadConstraints == own
-    || throw "extraSpec did not replace vmstorage.topologySpreadConstraints";
+    (
+      (byName "vm-cluster" (ofKind "VMCluster" ms)).spec.vmstorage.topologySpreadConstraints == own
+      && evalFails (vmCluster {
+        extra = zoned;
+        clusterConfig.extraSpec.vmstorage.topologySpreadConstraints = [ rack ];
+      })
+      && evalFails (vmCluster {
+        extra = zoned;
+        clusterConfig.extraSpec.vminsert = surging;
+      })
+      && evalFails (vmCluster {
+        extra = zoned;
+        alertConfig.extraSpec = surging;
+      })
+      && !evalFails (vmCluster {
+        extra = zoned;
+        clusterConfig.extraSpec.vminsert.updateStrategy = "Recreate";
+      })
+    )
+    || throw "extraSpec placement: a loose spread or a surge built, or a valid spread was lost";
 }
