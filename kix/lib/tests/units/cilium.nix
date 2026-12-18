@@ -416,6 +416,71 @@ in
     )
     || throw "helmChartConfig values merge: ${builtins.toJSON values}";
 
+  # In the helmChartConfig delivery the environment renders the operator,
+  # so the values carry its spread for the availability level and a budget
+  # of one pod: at `zone` a hard spread across zones and across nodes. The
+  # operator's final values are checked as Kix checks the Deployments it
+  # renders: a surging rollout, or a placement that lets replicas share a
+  # node, is refused at `node`.
+  cilium-helmchartconfig-operator-placement =
+    let
+      at =
+        level: config:
+        rke2CiliumCluster {
+          inherit config;
+          extra = {
+            cluster.availability.default = level;
+            cluster.capabilities.multiNode = true;
+            cluster.capabilities.availabilityZones = [
+              "a"
+              "b"
+              "c"
+            ];
+          };
+        };
+      zone = (valuesOf (at "zone" { })).operator;
+      limitOn =
+        key:
+        builtins.any (c: c.topologyKey == key && c.whenUnsatisfiable == "DoNotSchedule") (
+          zone.topologySpreadConstraints or [ ]
+        );
+    in
+    (
+      limitOn "topology.kubernetes.io/zone"
+      && limitOn "kubernetes.io/hostname"
+      &&
+        zone.podDisruptionBudget == {
+          enabled = true;
+          maxUnavailable = 1;
+        }
+      && zone.updateStrategy.rollingUpdate.maxSurge == 0
+      && !evalFails (at "node" { })
+      && evalFails (
+        at "node" {
+          values.operator = {
+            replicas = 3;
+            affinity = null;
+            updateStrategy.rollingUpdate.maxSurge = 1;
+          };
+        }
+      )
+      && evalFails (
+        at "node" {
+          values.operator = {
+            affinity = null;
+            topologySpreadConstraints = [ ];
+          };
+        }
+      )
+      && !evalFails (at "node" { values.operator.replicas = 3; })
+      && !evalFails (
+        at "pod" {
+          values.operator.updateStrategy.rollingUpdate.maxSurge = 1;
+        }
+      )
+    )
+    || throw "cilium operator placement: ${builtins.toJSON zone}";
+
   # The HelmChartConfig carries spec.failurePolicy only when the instance
   # sets the option, so the environment's own policy applies otherwise.
   # Evaluation fails for a value outside the three helm-controller knows,

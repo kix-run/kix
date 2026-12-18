@@ -56,6 +56,12 @@
 # Escape hatch: `values`, Helm values merged over the delivery's defaults.
 # The none delivery writes no Cilium configuration and refuses them.
 #
+# Operator placement: in the chart delivery Kix renders the operator
+# Deployment and derives its spread and budget. In the helmChartConfig
+# delivery the environment renders it, so the values carry the spread for
+# the availability level and a budget of one pod, and the operator's final
+# values are checked as Kix checks the Deployments it renders.
+#
 # Restarts: the package sets `rollOutCiliumPods` and `operator.rollOutPods`
 # in both deliveries that configure Cilium. A change to `values` that
 # changes Cilium's ConfigMap then restarts the agent on every node and the
@@ -175,6 +181,14 @@ in
         which its helm-controller merges over its own chart defaults. Must
         be empty when the platform-cilium dependency's out.helmChartConfig
         is null, because the instance then writes no Cilium configuration.
+
+        In the helmChartConfig delivery the environment renders the
+        operator, so with more than one operator replica the package sets
+        `operator.topologySpreadConstraints` for the availability level and
+        `operator.podDisruptionBudget`. At `"node"` and `"zone"` the
+        operator's final values must keep its replicas on separate nodes or
+        zones (`[K3077]`), and `operator.updateStrategy` may not start surge
+        pods (`[K1335]`).
       '';
     };
 
@@ -383,12 +397,71 @@ in
         }
       );
 
-      values = lib.recursiveUpdate (
+      # The operator Deployment's selector in the Cilium chart, which every
+      # operator pod carries.
+      operatorSelector = {
+        "io.cilium/app" = "operator";
+        name = "cilium-operator";
+      };
+      userOperator = config.values.operator or { };
+      operatorFinalReplicas = userOperator.replicas or operatorReplicas;
+
+      # In the helmChartConfig delivery the environment renders the chart,
+      # so Kix derives no spread or budget for the operator. The values
+      # carry what the derivation would give for more than one replica: the
+      # spread for the availability level and a budget of one pod. In the
+      # chart delivery Kix renders the operator Deployment and derives both.
+      operatorPlacement = lib.optionalAttrs (delivery == "helmChartConfig" && operatorFinalReplicas > 1) {
+        operator = {
+          topologySpreadConstraints = kix.availability.spreadConstraints {
+            level = availability;
+            selector = operatorSelector;
+            topology = clusterConfig.cluster.topology;
+            kind = "Deployment";
+          };
+          podDisruptionBudget = {
+            enabled = true;
+            maxUnavailable = 1;
+          };
+        };
+      };
+
+      values = lib.recursiveUpdate (lib.recursiveUpdate (
         if delivery == "chart" then chartValues else configureValues
-      ) config.values;
+      ) operatorPlacement) config.values;
+
+      # The operator's final placement and rollout in the helmChartConfig
+      # delivery, after `values`, checked as Kix checks the Deployments it
+      # renders. The Cilium chart's default rollout surges.
+      operatorProblems = lib.optionals (delivery == "helmChartConfig") (
+        kix.availability.operandProblems {
+          level = availability;
+          what = "The cilium-operator Deployment";
+          option = "values.operator";
+          replicas = values.operator.replicas or 1;
+          podSpec = lib.filterAttrs (
+            n: v:
+            v != null
+            && builtins.elem n [
+              "topologySpreadConstraints"
+              "affinity"
+            ]
+          ) (values.operator or { });
+          podLabels = operatorSelector;
+          namespace = scope.namespaceName;
+          topology = clusterConfig.cluster.topology;
+          zones = clusterConfig.cluster.capabilities.availabilityZones or null;
+          strategy = {
+            type = "RollingUpdate";
+          }
+          // (values.operator.updateStrategy or { });
+        }
+      );
 
       checks =
-        if binding == null then
+        if operatorProblems != [ ] then
+          scope.fail operatorProblems
+        else if binding == null then
           scope.fail {
             clusterOption = "cluster.roles.cni.binding";
             message = "installs or uses Cilium as the pod network, but cluster.roles.cni.binding is unset, so Kix cannot tell whether the cluster already runs a CNI.";
