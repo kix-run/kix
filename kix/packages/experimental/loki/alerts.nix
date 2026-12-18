@@ -126,14 +126,16 @@ kix.monitor {
   service = "service";
   port = "http";
   alerts = {
+    # With several pods a write needs two live ingesters, so one pod down
+    # is a warning (LokiPodDown) and two are an outage.
     LokiDown =
       if replicas > 1 then
         {
-          expr = "max ${perPod} (up{${sel}}) == 0 or absent(up{${sel}})";
+          expr = "sum ${by} (up{${sel}}) < 2 or absent(up{${sel}})";
           "for" = "10m";
           severity = "critical";
-          summary = "A Loki pod is down.";
-          description = "Prometheus has found ${thePod} down for 10 minutes, or no pod of it at all. The other pods take writes while two of the ${toString replicas} hold each stream, and a second pod down refuses them. Check statefulset/${name} and its pods' events.";
+          summary = "Loki is down.";
+          description = "Prometheus has scraped fewer than two running pods of ${instance} for 10 minutes. A write needs two live ingesters, so Loki refuses every push, and senders hold or drop the logs. Check statefulset/${name} and its pods' events.";
         }
       else
         {
@@ -143,6 +145,17 @@ kix.monitor {
           summary = "Loki is down.";
           description = "Prometheus has scraped no running ${instance} for 10 minutes, so it accepts no logs and answers no queries. Check statefulset/${name} and its pod's events.";
         };
+  }
+  // lib.optionalAttrs (replicas > 1) {
+    LokiPodDown = {
+      expr = "max ${perPod} (up{${sel}}) == 0";
+      "for" = "10m";
+      severity = "warning";
+      summary = "A Loki pod is down.";
+      description = "Prometheus has found ${thePod} down for 10 minutes. The other pods take writes and answer queries, but one more pod down refuses every push. Check the pod's events and log.";
+    };
+  }
+  // {
     LokiCompactionStale = {
       expr = noSuccessFor "loki_boltdb_shipper_compact_tables_operation_total" compactionAge;
       "for" = "15m";
@@ -200,19 +213,35 @@ kix.monitor {
       "for" = "15m";
       severity = "warning";
       summary = "Loki's volume is nearly full.";
-      description = "${volumeOf} is {{ $value | humanizePercentage }} full; at ${percent fullAt} Loki refuses every push. ${diskAdvice}";
+      description = "${volumeOf} is {{ $value | humanizePercentage }} full; at ${percent fullAt} ${
+        if replicas > 1 then "that pod" else "Loki"
+      } refuses every push. ${diskAdvice}";
     };
-    LokiIngestionRefusedDiskFull = {
+    LokiIngestionRefusedDiskFull =
+      if replicas > 1 then
+        {
+          expr = "count ${by} (loki_ingester_wal_disk_usage_percent{${sel}} >= ${toString fullAt}) >= 2";
+          "for" = "5m";
+          severity = "critical";
+          summary = "Loki refuses all pushes because its volumes are full.";
+          description = "{{ $value }} pods of ${instance} have volumes at or above settings.ingester.wal.disk_full_threshold (${percent fullAt}). A write needs two ingesters that take it, so Loki refuses every push and senders hold or drop the logs. ${diskAdvice}";
+        }
+      else
+        {
+          expr = "max ${by} (loki_ingester_wal_disk_usage_percent{${sel}}) >= ${toString fullAt}";
+          "for" = "5m";
+          severity = "critical";
+          summary = "Loki refuses all pushes because its volume is full.";
+          description = "${volumeOf} is {{ $value | humanizePercentage }} full, at or above settings.ingester.wal.disk_full_threshold (${percent fullAt}), so Loki refuses every push and senders hold or drop the logs. ${diskAdvice}";
+        };
+  }
+  // lib.optionalAttrs (walEnabled && fullAt > 0 && replicas > 1) {
+    LokiPodDiskFull = {
       expr = "max ${perPod} (loki_ingester_wal_disk_usage_percent{${sel}}) >= ${toString fullAt}";
       "for" = "5m";
-      severity = "critical";
-      summary = "Loki refuses all pushes because its volume is full.";
-      description = "${volumeOf} is {{ $value | humanizePercentage }} full, at or above settings.ingester.wal.disk_full_threshold (${percent fullAt}), so ${
-        if replicas > 1 then
-          "that pod refuses every push"
-        else
-          "Loki refuses every push and senders hold or drop the logs"
-      }. ${diskAdvice}";
+      severity = "warning";
+      summary = "A Loki pod refuses pushes because its volume is full.";
+      description = "${volumeOf} is {{ $value | humanizePercentage }} full, at or above settings.ingester.wal.disk_full_threshold (${percent fullAt}), so that pod refuses every push. The other pods take writes while two of them can. ${diskAdvice}";
     };
   }
   # Chunks can reach the bucket while the index that finds them does
@@ -248,12 +277,20 @@ kix.monitor {
   # that fails leaves the ruler with no Alertmanager, and every alert is
   # dropped.
   // lib.optionalAttrs sendsAlerts {
+    # With several pods each runs its own share of the rules, so a pod
+    # whose ruler found no Alertmanager drops its share however many the
+    # others found.
     LokiRulerNoAlertmanager = {
-      expr = "max by (namespace, service, user) (loki_prometheus_notifications_alertmanagers_discovered{${sel}}) == 0";
+      expr = "${
+        if replicas > 1 then
+          "min by (namespace, service, pod, user)"
+        else
+          "max by (namespace, service, user)"
+      } (loki_prometheus_notifications_alertmanagers_discovered{${sel}}) == 0";
       "for" = "15m";
       severity = "warning";
       summary = "Loki's ruler has discovered no Alertmanager endpoints.";
-      description = "${instance}'s ruler has discovered no Alertmanager endpoints for tenant {{ $labels.user }} for 15 minutes, so firing alerts are being dropped. Check the Loki pod logs for \"Error refreshing DNS targets\" and verify that the Alertmanager pods are Ready.";
+      description = "${ThePod}'s ruler has discovered no Alertmanager endpoints for tenant {{ $labels.user }} for 15 minutes, so firing alerts are being dropped. Check the Loki pod logs for \"Error refreshing DNS targets\" and verify that the Alertmanager pods are Ready.";
     };
   }
   // lib.optionalAttrs writesRemote {

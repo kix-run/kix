@@ -249,8 +249,11 @@
 #     joining through the headless Service, which lists pods before they
 #     are ready (`publishNotReadyAddresses`) so that a starting pod can
 #     join. Every ring (ingester, distributor, compactor, ruler, scheduler)
-#     uses it, with a replication factor of 3, so every pod's ingester
-#     holds every stream and pushes go on while one pod is down. Each pod
+#     uses it. The ingester ring keeps each stream on 3 ingesters
+#     (`common.replication_factor`), so every pod's ingester holds every
+#     stream and pushes go on while one pod is down; a push needs two. The
+#     other rings keep Loki's own factors: 2 for the scheduler, 1 for the
+#     compactor, whose ring picks one owner. Each pod
 #     advertises its own IP (`common.instance_addr` from the downward
 #     API). `memberlist.rejoin_interval` is 1m: Loki's default of 0 never
 #     rejoins a peer once gossip has marked it dead, so after a network
@@ -260,6 +263,13 @@
 #   - Kix derives a policy that lets the pods of one StatefulSet reach
 #     each other on every port, so gossip and gRPC (9095) between them pass
 #     under default deny, with no policy of this package's own.
+#   - The health check (`healthCheck.enabled`) also resolves the headless
+#     Service to every pod's address and reads each pod's
+#     `loki_ring_members{name="ingester",state="ACTIVE"}`. It fails while a
+#     pod sees fewer ingesters than there are pods: a pod alone in its ring
+#     answers /ready but refuses every push. On kind under default deny it
+#     passed with each pod seeing 3, through the policy Kix derived from
+#     the probe's address.
 #   - Every pod runs the compactor. Through the compactor ring, one pod at a
 #     time compacts and applies retention
 #     (`loki_boltdb_shipper_compactor_running` is 1 on it); the others
@@ -289,10 +299,23 @@
 #     kind, close to the 180 seconds a deploy waits for a workload. Updates
 #     still replace one pod at a time.
 #   - A pod that stops normally flushes its chunks to the bucket
-#     (`ingester.wal.flush_on_shutdown`), and leaves the ring. Going from
-#     three pods to one keeps the logs: the two pods that stop flush first,
-#     and their claims stay until deleted. The remaining pod reads every
-#     chunk from the bucket.
+#     (`ingester.wal.flush_on_shutdown`), and leaves the ring.
+#   - A pod that has not yet been ready waits until every ingester in the
+#     ring is ACTIVE and heartbeating (`ingester.readiness_check_ring_health`,
+#     Loki's default; dskit `Lifecycler.CheckReady`). After a pod is lost
+#     without stopping normally (a lost node), its ring entry stays, so any
+#     other pod that restarts stays unready until the lost pod returns or
+#     its entry is removed with "Forget" on the `/ring` page of any pod.
+#     Pushes still reach the unready pod's ingester through the ring; only
+#     the Service skips it. The package leaves
+#     `ingester.autoforget_unhealthy` off: with a StatefulSet the lost pod
+#     comes back under the same name and its entry, and Loki's help says the
+#     setting is for an instance that will not return.
+#   - Each pod's distributor admits a third of a tenant's
+#     `limits_config.ingestion_rate_mb` (`ingestion_rate_strategy` is
+#     `global`, Loki's default: the rate is shared over the distributors in
+#     the ring). A sender whose connection stays on one pod gets a third of
+#     the rate; `ingestion_burst_size_mb` applies to each pod whole.
 #   - At `zone`, Kix puts one pod in each zone and refuses a cluster with
 #     fewer than three declared zones ([K1040]). The package does not set
 #     Loki's zone-aware replication: with three pods and a replication
@@ -304,22 +327,51 @@
 #     the config then restarted all three pods one by one, and all 22,743
 #     lines read back.
 #
-# Moving one pod with a bucket to three: if any period still uses the
-# filesystem store, wait until retention has emptied it, then set
-# `bucketFrom` to 2024-04-01 or earlier. Remove the `storage` instance and
-# set `storage.size`. The StatefulSet then gains `volumeClaimTemplates`,
-# which Kubernetes cannot change in place, so Kix deletes and recreates it.
-# The old pod does not make way for the new ones by itself: delete the
-# StatefulSet first (`kubectl delete statefulset <name> -n <ns>`; the pod
-# flushes its chunks as it stops), then deploy. Kix creates the
-# StatefulSet with three pods on new claims, and they read every log from
-# the bucket. `kix gc` then deletes the old claim, which the plan lists as
-# holding data. On kind, the deploy took 80 seconds after the delete, a
-# pod printed numbered lines throughout, and all 3,285 read back. A deploy
-# without the delete first replaced the StatefulSet, but its controller
-# kept trying to add the new claim to the old running pod, which
-# Kubernetes refuses, and the deploy failed after 180 seconds; deleting
-# that pod by hand let the three pods start, and all lines read back.
+# Moving one pod with a bucket to three:
+#   1. If any period still uses the filesystem store, wait until retention
+#      has emptied it, then set `bucketFrom` to 2024-04-01 or earlier.
+#   2. Let pending delete requests finish. Three pods turn the delete API
+#      off, and Loki then neither applies a request it has not processed
+#      nor hides its lines in queries any more (the compactor processes
+#      only `filter-and-delete`, and the querier gets no delete requests
+#      while the mode is `disabled`), so lines a request hides reappear.
+#      Wait until `GET /loki/api/v1/delete`, for each tenant, lists no
+#      request as `received`; a request waits out
+#      `compactor.delete_request_cancel_period` (24h) first.
+#   3. Remove the `storage` instance and set `storage.size`.
+#   4. Call `POST /flush` on the pod's HTTP port, and wait for the index
+#      upload at the next 15-minute rotation (LokiIndexUploadFailing
+#      quiet), so that the bucket holds every line even if the stop below
+#      cannot flush.
+#   5. Delete the StatefulSet (`kubectl delete statefulset <name> -n <ns>`).
+#      The pod flushes again as it stops. The StatefulSet gains
+#      `volumeClaimTemplates`, which Kubernetes cannot change in place, and
+#      the old pod does not make way for the new ones by itself: a deploy
+#      without the delete replaces the StatefulSet, but its controller
+#      keeps trying to add the new claim to the old running pod, which
+#      Kubernetes refuses, and the deploy fails after 180 seconds.
+#   6. Deploy. Kix creates the StatefulSet with three pods on new claims,
+#      and they read every log from the bucket.
+#   7. Query lines from the minutes before the delete and check they read
+#      back. Then `kix gc` deletes the old claim, which the plan lists as
+#      holding data.
+# Until step 7, the old claim holds what the pod had not flushed: its
+# write-ahead log, which the new pods never replay, and the ruler's
+# recorded samples not yet sent by remote write, which are lost in any
+# case. The way back is to declare the `storage` instance again under its
+# old name, set `availability = "none"`, delete the StatefulSet, and
+# deploy: the one pod mounts the old claim and replays its write-ahead log.
+# Going back from three pods to one takes the same steps the other way:
+# delete the StatefulSet, declare the `storage` instance, set
+# `availability = "none"`, and deploy. The per-pod claims
+# (`data-<name>-<n>`) are the StatefulSet's, not Kix's, so `kix gc` does
+# not list them; delete them with kubectl. On kind, a pod printed numbered
+# lines while three pods became one, and all 3,682 read back from the one
+# pod on a new claim.
+# On kind (steps 3, 5, 6, 7), the deploy took 80 seconds after the delete,
+# a pod printed numbered lines throughout, and all 3,285 read back. Without
+# the delete, the deploy failed as above; deleting that pod by hand let the
+# three pods start, and all lines read back.
 #
 # Beside a workload whose own `storage` dependency is optional (Grafana),
 # give Loki's claim another instance name and `aliases`, and wire
@@ -360,12 +412,16 @@
 # Alerts (PrometheusRule `<name>-alerts`, with metrics on and a prometheus
 # dependency):
 #   LokiDown                      critical  no target scraped, or the target down;
-#                                           with several pods, one pod down
+#                                           with several pods, fewer than two up
+#   LokiPodDown                   warning   with several pods, one pod down
 #   LokiRingMembersMissing        warning   with several pods, a pod sees fewer
 #                                           ACTIVE ingesters in its ring than
 #                                           there are pods, for 15 minutes
 #   LokiIngestionRefusedDiskFull  critical  volume at `ingester.wal.disk_full_threshold`
-#                                           (default 90%), every push refused
+#                                           (default 90%), every push refused;
+#                                           with several pods, two volumes there
+#   LokiPodDiskFull               warning   with several pods, one pod's volume
+#                                           at that threshold
 #   LokiDiskNearlyFull            warning   volume 10 points below that threshold
 #   LokiCompactionStale           warning   no successful compaction in twice
 #                                           `compactor.compaction_interval`
@@ -392,8 +448,10 @@
 #                                           when it sends alerts
 #   LokiRulerRemoteWriteBehind    warning   recorded series not sent for
 #                                           10 minutes, with recording rules
-# With several pods, LokiDown, the disk rules, and LokiMemoryNearLimit
-# fire per pod and name it. The disk rules read Loki's own gauge of the volume, which also works on
+# With several pods, LokiPodDown, LokiDiskNearlyFull, LokiPodDiskFull,
+# LokiMemoryNearLimit, and LokiRulerNoAlertmanager fire per pod and name
+# it; a write needs two live ingesters, so one pod's trouble is a warning.
+# The disk rules read Loki's own gauge of the volume, which also works on
 # hostPath-backed claims where the kubelet reports no volume stats. Loki
 # updates that gauge only while `ingester.wal.disk_full_threshold` is above
 # 0, so setting it to 0 removes both disk rules. With a bucket, retention
@@ -631,7 +689,7 @@ in
               id = "K9368";
               dependency = "storage";
               message = "This instance has deps.s3Bucket and availability \"${availability}\", so it runs ${toString replicas} replicas, each on a claim of its own (storage.size and storage.storageClassName), but deps.storage is bound to ${storageName}. One pod at a time can mount that claim.";
-              fix = "Remove ${storageName} from the cluster definition, or set deps.storage = null on this instance, and size the claims with storage.size. To keep one replica on that claim, set availability = \"none\" on this instance. With kix.modules.experimental.monitoring, wire the bucket through monitoring.loki.s3Bucket. If Loki already runs on that claim, delete its StatefulSet (kubectl delete statefulset ${name} -n ${scope.namespaceName}) just before the deploy: Kubernetes cannot add the new claims to the running pod.";
+              fix = "Kix binds a claim in namespace ${scope.namespaceName} named or aliased storage even when deps.storage is unset or null. If ${storageName} is Loki's old claim, remove it from the cluster definition and size the new claims with storage.size. If it belongs to another workload, give it another instance name or aliases = [ \"<name>Storage\" ] and wire that workload with deps.storage = ref.${scope.namespaceName}.<claim>. To keep one replica on that claim, set availability = \"none\" on this instance. With kix.modules.experimental.monitoring, wire the bucket through monitoring.loki.s3Bucket. If Loki already runs on that claim, delete its StatefulSet (kubectl delete statefulset ${name} -n ${scope.namespaceName}) just before the deploy: Kubernetes cannot add the new claims to the running pod.";
             }
           else if hasFilesystemPeriod then
             {
@@ -960,7 +1018,9 @@ in
                               ];
                           } config.env
                         );
-                        # gRPC (9095) stays inside the pod.
+                        # gRPC (9095) is not on the Services: with one pod it
+                        # stays inside the pod, and with several the pods dial
+                        # each other by pod IP through the ring.
                         ports = [ (kix.port "http" httpPort) ];
                         readinessProbe = {
                           httpGet = {
@@ -1096,13 +1156,27 @@ in
 
     (kix.healthCheck {
       env =
-        { self, config, ... }:
+        {
+          self,
+          config,
+          deps,
+        }:
+        let
+          replicas = replicasOf (bucketOf config (deps.s3Bucket or null));
+        in
         {
           LOKI_URL = self.root.out.serviceUrl;
         }
         # Any tenant answers the probe's queries.
         // lib.optionalAttrs config.tenants.enabled {
           LOKI_TENANT = "health-check";
+        }
+        # With several replicas the probe asks every pod, through the
+        # headless Service's addresses, how many ingesters its ring holds:
+        # a pod alone in its ring answers /ready but refuses every push.
+        // lib.optionalAttrs (replicas > 1) {
+          LOKI_PODS_URL = "http://${self.headlessService.out.fqdn}:${toString httpPort}";
+          LOKI_REPLICAS = toString replicas;
         };
       script = builtins.readFile ./health-check.py;
     })

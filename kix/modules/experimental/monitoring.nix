@@ -33,9 +33,10 @@
 #   instances.monitoring-system.loki.config.retention.period = "720h";
 # To keep Loki's logs in a bucket, set `monitoring.loki.s3Bucket` and the
 # instance's `bucketFrom` (see the loki package's header). Loki then runs
-# three replicas when `cluster.availability.default` is above `none`, each
-# on a claim of `monitoring.loki.storageSize`. Otherwise it runs one, on the
-# claim `loki-storage` this module adds.
+# three replicas when its level (the instance's `availability`, or else
+# `cluster.availability.default`) is above `none`, each on a claim of
+# `monitoring.loki.storageSize`. Otherwise it runs one, on the claim
+# `loki-storage` this module adds.
 # `monitoring.lokiLogs.enabled` (on with Loki) adds the loki-logs agent,
 # which ships every pod's logs to that Loki.
 #
@@ -71,9 +72,14 @@ let
     "kubeScheduler"
   ];
   # The loki package runs three replicas, each on a claim of its own, when
-  # it has a bucket and its availability level is above `none`. The module
-  # reads the level the cluster gives the instance by default.
-  lokiReplicated = cfg.loki.s3Bucket != null && config.cluster.availability.default != "none";
+  # it has a bucket and its availability level is above `none`: the
+  # instance's own level, or else the cluster's.
+  lokiLevel =
+    let
+      own = config.instances.${cfg.namespace}.loki.availability or null;
+    in
+    if own != null then own else config.cluster.availability.default;
+  lokiReplicated = cfg.loki.s3Bucket != null && lokiLevel != "none";
   unreachableMonitors =
     if config.cluster.provider == "kind" then
       controlPlaneMonitors ++ [ "kubeProxy" ]
@@ -213,8 +219,9 @@ in
           Name of the `s3Bucket` instance in `monitoring.namespace` that
           Loki stores its chunks and index in, such as a garage-bucket
           instance. The module wires it as the `loki` instance's
-          `deps.s3Bucket`. Set `bucketFrom` on that instance too. When
-          `cluster.availability.default` is above `none`, Loki then runs
+          `deps.s3Bucket`. Set `bucketFrom` on that instance too. When the
+          `loki` instance's level (its `availability`, or else
+          `cluster.availability.default`) is above `none`, Loki then runs
           three replicas, each on a claim of `storageSize`, and this module
           adds no `loki-storage` claim. Name the bucket here rather than in
           the instance's `deps`, because the module chooses the claim before
@@ -311,9 +318,14 @@ in
 
           # Override the package's default `storage` alias with `lokiStorage` so
           # Grafana's optional `storage` dependency does not bind Loki's PVC
-          # when Grafana persistence is disabled.
-          loki-storage = lib.mkIf (cfg.loki.enabled && !lokiReplicated) {
+          # when Grafana persistence is disabled. Optional, so that it exists
+          # only while Loki's `deps.storage` points at it (one replica):
+          # whether Loki runs one replica depends on the loki instance's
+          # level, which a condition on this instance's existence cannot read
+          # without recursion.
+          loki-storage = lib.mkIf cfg.loki.enabled {
             package = packages."persistent-volume-claim";
+            optional = true;
             aliases = [ "lokiStorage" ];
             config.size = cfg.loki.storageSize;
           };

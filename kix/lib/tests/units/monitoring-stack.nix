@@ -959,6 +959,8 @@ in
         {
           bucket,
           level ? "node",
+          # The loki instance's own level, which overrides the cluster's.
+          lokiLevel ? null,
         }:
         manifests (mkCluster [
           ../../../modules/experimental/monitoring.nix
@@ -991,7 +993,10 @@ in
                 node-exporter.approve = nodeExporterApproval;
               }
               // lib.optionalAttrs bucket {
-                loki.config.bucketFrom = "2024-01-01";
+                loki = {
+                  config.bucketFrom = "2024-01-01";
+                }
+                // lib.optionalAttrs (lokiLevel != null) { availability = lokiLevel; };
                 logs-bucket-key = {
                   package = pkg "secret";
                   config.stringData = {
@@ -1035,6 +1040,18 @@ in
           bucket = true;
           level = "none";
         });
+        # The instance held at one pod, as for the delete API, on a cluster
+        # at `node`.
+        bucketInstanceAtNone = shape (withLoki {
+          bucket = true;
+          lokiLevel = "none";
+        });
+        # The instance raised above a cluster at `none`.
+        bucketInstanceAtPod = shape (withLoki {
+          bucket = true;
+          level = "none";
+          lokiLevel = "pod";
+        });
       };
     in
     got == {
@@ -1052,6 +1069,16 @@ in
         replicas = 1;
         claim = true;
         templateSize = null;
+      };
+      bucketInstanceAtNone = {
+        replicas = 1;
+        claim = true;
+        templateSize = null;
+      };
+      bucketInstanceAtPod = {
+        replicas = 3;
+        claim = false;
+        templateSize = "4Gi";
       };
     }
     || throw "monitoring module loki shapes: ${show got}";

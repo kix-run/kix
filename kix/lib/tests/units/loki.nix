@@ -1521,6 +1521,49 @@ in
       })
     }";
 
+  # With several replicas the health check asks each pod for its ring,
+  # through the headless Service and the replica count. One replica keeps
+  # the probe as it was, so its Job is unchanged.
+  loki-health-check-ring =
+    let
+      envOf =
+        args:
+        let
+          job = builtins.head (
+            builtins.filter (j: lib.hasPrefix "loki-" j.metadata.name) (
+              ofKind "Job" (
+                manifests (
+                  lokiCluster (
+                    args
+                    // {
+                      config = (args.config or { }) // {
+                        healthCheck.enabled = true;
+                      };
+                    }
+                  )
+                )
+              )
+            )
+          );
+        in
+        builtins.listToAttrs (
+          map (e: {
+            inherit (e) name;
+            value = e.value or null;
+          }) (builtins.head job.spec.template.spec.containers).env
+        );
+      several = envOf (replicatedWith { });
+      one = envOf (withBucket { });
+    in
+    (
+      several.LOKI_REPLICAS == "3"
+      && lib.hasPrefix "http://loki-headless.logs.svc." several.LOKI_PODS_URL
+      && lib.hasSuffix ":3100" several.LOKI_PODS_URL
+      && !(one ? LOKI_REPLICAS)
+      && !(one ? LOKI_PODS_URL)
+    )
+    || throw "loki health check ring: ${builtins.toJSON { inherit several one; }}";
+
   # A bucket another Loki wrote: with no filesystem period, TSDB periods in
   # the bucket may come before bucketFrom, and only filesystem periods must
   # keep the package's index prefix and period. BoltDB periods and
@@ -1812,6 +1855,35 @@ in
               availability = "none";
             }
           );
+        # Another workload's claim that answers `storage` binds to Loki too.
+        foreignClaimRefused = lokiFails (
+          replicatedWith { }
+          // {
+            extra.grafana-data = {
+              package = pvcPackage;
+              aliases = [ "storage" ];
+              config = {
+                size = "1Gi";
+                storageClassName = "standard";
+              };
+            };
+          }
+        );
+        # The same claim under an alias of its own stays apart.
+        foreignClaimAliased =
+          !lokiFails (
+            replicatedWith { }
+            // {
+              extra.grafana-data = {
+                package = pvcPackage;
+                aliases = [ "grafanaStorage" ];
+                config = {
+                  size = "1Gi";
+                  storageClassName = "standard";
+                };
+              };
+            }
+          );
         noStorageRefused = lokiFails { replicated = true; };
         storageControl = !lokiFails { };
       };
@@ -1953,12 +2025,27 @@ in
         several.LokiRingMembersMissing.expr
         == ''min by (namespace, service, pod) (loki_ring_members{namespace="logs",service="loki",name="ingester",state="ACTIVE"}) < 3''
       && builtins.all (n: perPod n several) [
-        "LokiDown"
+        "LokiPodDown"
         "LokiDiskNearlyFull"
-        "LokiIngestionRefusedDiskFull"
+        "LokiPodDiskFull"
         "LokiMemoryNearLimit"
       ]
+      # One pod down or full is a warning; Loki refuses writes only when
+      # two are.
+      && several.LokiPodDown.labels.severity == "warning"
+      && several.LokiPodDiskFull.labels.severity == "warning"
+      &&
+        several.LokiDown.expr
+        == ''sum by (namespace, service) (up{namespace="logs",service="loki"}) < 2 or absent(up{namespace="logs",service="loki"})''
+      && several.LokiDown.labels.severity == "critical"
+      &&
+        several.LokiIngestionRefusedDiskFull.expr
+        == ''count by (namespace, service) (loki_ingester_wal_disk_usage_percent{namespace="logs",service="loki"} >= 0.900000) >= 2''
+      && several.LokiIngestionRefusedDiskFull.labels.severity == "critical"
       && !(one ? LokiRingMembersMissing)
+      && !(one ? LokiPodDown)
+      && !(one ? LokiPodDiskFull)
+      && one.LokiIngestionRefusedDiskFull.labels.severity == "critical"
       &&
         one.LokiDown.expr
         == ''sum by (namespace, service) (up{namespace="logs",service="loki"}) == 0 or absent(up{namespace="logs",service="loki"})''

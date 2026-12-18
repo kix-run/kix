@@ -212,12 +212,26 @@ each pod keeps its own copy of the delete requests. Retention still deletes
 expired logs. An instance that needs the delete API runs one pod: set
 `instances.<monitoring namespace>.loki.availability = "none"`.
 
-To move a running one-pod Loki to three pods, delete its StatefulSet
-(`kubectl delete statefulset loki -n <monitoring namespace>`) and deploy.
-The pod saves its logs to the bucket as it stops, and the three new pods
-read them from there. Kubernetes cannot add a claim to a running pod, so
-a deploy without the delete first fails. Then run `kix gc` to delete the
-old `loki-storage` claim. The header of
+To move a running one-pod Loki to three pods:
+
+1. Wait until `GET /loki/api/v1/delete` lists no request as `received`
+   for any tenant. Three pods turn the delete API off, and Loki then
+   neither applies a pending request nor hides the lines it names.
+2. Call `POST /flush` on the pod, and wait 15 minutes for Loki to upload
+   its index to the bucket.
+3. Delete the StatefulSet
+   (`kubectl delete statefulset loki -n <monitoring namespace>`) and
+   deploy. Kubernetes cannot add a claim to a running pod, so a deploy
+   without the delete fails. The three new pods read every log from the
+   bucket.
+4. Check that lines from just before the delete read back. Then run
+   `kix gc` to delete the old `loki-storage` claim. Until then the claim
+   holds anything the pod could not flush, and setting
+   `instances.<monitoring namespace>.loki.availability = "none"`, deleting
+   the StatefulSet again, and deploying takes you back to one pod on it.
+
+Recorded samples that Loki's ruler had not yet sent by remote write are
+lost in the move. The header of
 `kix/packages/experimental/loki/default.nix` describes the move in full.
 
 To adopt a bucket written by another Loki installation, copy that installation's
