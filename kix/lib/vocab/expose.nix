@@ -195,7 +195,7 @@ let
       derivedHost =
         if route != null && builtins.stringLength name > 63 then
           scope.fail {
-            message = "kix.expose: route \"${route}\" has no host set, so Kix derived \"${name}.${publicDomain}\". Its first label, \"${name}\", has ${toString (builtins.stringLength name)} characters, and a DNS label can have at most 63. Kix stopped the build.";
+            message = "kix.expose: route \"${route}\" has no host, so Kix derived \"${name}.${publicDomain}\". Its first label, \"${name}\", is ${toString (builtins.stringLength name)} characters long, but a DNS label can be at most 63. Kix stopped the build.";
             fix = "Set `${optionPath}.host` on the instance, or shorten the instance name or the route id.";
             option = "${optionPath}.host";
           }
@@ -576,8 +576,8 @@ rec {
           scope.fail {
             message = "kix.expose: route ${
               if builtins.isString route then "\"${route}\"" else "of type ${builtins.typeOf route}"
-            } is not a valid route id. Kix puts it in the names of the route's resources, parts, and options, so it must start with a lowercase letter and contain only lowercase letters and digits. Kix stopped the build.";
-            fix = "Set `route` to a name such as \"admin\" or \"studio2\".";
+            } is not a valid route id. A route id must start with a lowercase letter and contain only lowercase letters and digits, because Kix uses it in the names of the route's resources, parts, and options. Kix stopped the build.";
+            fix = "Set `route` to an id such as \"admin\" or \"studio2\".";
           };
 
       name = if route == null then scope.instanceName else "${scope.instanceName}-${route}";
@@ -592,7 +592,7 @@ rec {
           config.ingress or { }
         else
           config.${route}.ingress or (scope.fail {
-            message = "kix.expose: route \"${route}\" reads its settings from `${optionPath}`, but this package declares no `${optionPath}` options. Kix stopped the build.";
+            message = "kix.expose: route \"${route}\" reads its settings from `${optionPath}`, but the package does not declare `options.${optionPath}`. Kix stopped the build.";
             fix = "Declare `options.${optionPath} = kix.options.ingress;` in the package.";
           });
 
@@ -966,7 +966,7 @@ rec {
         id = "K4565";
         message = "kix.expose no longer takes ${
           lib.concatMapStringsSep " or " (a: "`${a}`") removedArgs
-        }, so Kix stopped the build. The `route` argument names a route's parts now: `route` and `exposure` when `route` is unset, and `<route>Route` and `<route>Exposure` when it is set.";
+        }, so Kix stopped the build. The `route` argument now sets the part names. A call without `route` builds the parts `route` and `exposure`. A call with `route = \"admin\";` builds `adminRoute` and `adminExposure`.";
         fix = "Remove ${
           lib.concatMapStringsSep " and " (a: "`${a}`") removedArgs
         } from the `kix.expose` call. If the call publishes a second route, set `route` to an id such as \"admin\" instead, and declare `options.admin.ingress = kix.options.ingress;` in the package.";

@@ -180,14 +180,14 @@ build = [
 | `service` | string or `null` | `null` | Part name in `self` (looked up as `self.${service}`) identifying a single target `Service`. Exactly one of `service` or `paths` must be set; setting both or neither throws an evaluation error. |
 | `paths` | list of `{ path; pathType ? "Prefix"; service; port?; }` or `null` | `null` | Path routing table for multi-service packages, where each entry's `service` is a part name in `self`. Cannot be combined with `service`. |
 | `port` | int, string, or `null` | `null` | Explicit Service port name or number used when `service` is set (defaults to `service.out.port`). |
-| `route` | string or `null` | `null` | Route id for a [second route](#publishing-a-second-route), such as `"admin"`. It must start with a lowercase letter and contain only lowercase letters and digits. With `route` set, the route is named `<instance>-<route>`, reads its settings from `config.<route>.ingress`, which the package must declare, and builds the parts `<route>Route` and `<route>Exposure`. `null` names the route after the instance, reads `config.ingress`, and builds the parts `route` and `exposure`. In Gateway mode, the part `routeCrd` (or `<route>RouteCrd`) holds the `HTTPRoute` CRD reference (`scope.mkCRDRef` for `gateway.networking.k8s.io/v1` `HTTPRoute`). |
+| `route` | string or `null` | `null` | Route id for a [second route](#publishing-a-second-route), such as `"admin"`. It must start with a lowercase letter and contain only lowercase letters and digits. When set, the route is named `<instance>-<route>`, reads its settings from `config.<route>.ingress` (the package must declare these options), and builds the parts `<route>Route` and `<route>Exposure`. When `null`, the route is named after the instance, reads `config.ingress`, and builds the parts `route` and `exposure`. In Gateway mode, the part `routeCrd` (or `<route>RouteCrd`) holds the `HTTPRoute` CRD reference (`scope.mkCRDRef` for `gateway.networking.k8s.io/v1` `HTTPRoute`). |
 | `defaultAnnotations` | attrset | `{ }` | Default annotations for the generated `Ingress` or `HTTPRoute`. Keys in the `annotations` of the route's option set override them. |
 | `timeouts` | `{ request?; backendRequest?; }` or `null` | `null` | Optional Gateway API `HTTPRoute` rule timeouts (for example, `{ request = "60s"; }`). Overridden when the instance sets `timeouts` in the route's option set. Ignored in Ingress mode. |
 | `filters` | list of Gateway API `HTTPRouteFilter` | `[ ]` | Gateway API `HTTPRouteFilter` entries (such as `ResponseHeaderModifier`) added to every generated backend rule. Supported only in Gateway mode; fails evaluation in Ingress mode. |
 | `extraRules` | list of Gateway API `HTTPRouteRule` | `[ ]` | Complete `HTTPRouteRule` entries prepended before the generated backend rules (for example, a `RequestRedirect` on an exact path). Supported only in Gateway mode; fails evaluation in Ingress mode. |
-| `deriveHost` | bool | `true` | When `true`, falls back to `"<name>.${clusterConfig.cluster.domain}"` if `host` in the route's option set is `null`. `<name>` is the instance name, or `<instance>-<route>` when `route` is set. When `false`, a route is emitted only when that `host` is explicitly set. |
+| `deriveHost` | bool | `true` | When `true`, falls back to `"<name>.${clusterConfig.cluster.domain}"` if `host` in the route's option set is `null`. `<name>` is the instance name, or `<instance>-<route>` when `route` is set. When `false`, Kix builds the route only when that `host` is set. |
 
-`kix.expose` reads the route's option set, which `kix.options.ingress` defines. That set is `config.ingress`, or `config.<route>.ingress` when `route` is set. `host`, `extraHosts`, and `annotations` apply in both Gateway and Ingress modes, while `timeouts` applies only in Gateway mode. A package that declares no `ingress` options gets the defaults.
+`kix.expose` reads the route's option set, which `kix.options.ingress` defines. That set is `config.ingress`, or `config.<route>.ingress` when `route` is set. `host`, `extraHosts`, and `annotations` apply in both Gateway and Ingress modes, while `timeouts` applies only in Gateway mode. When the package declares no `ingress` options, a call without `route` uses the defaults.
 
 In Gateway mode, `kix.expose` checks during evaluation that at least one Gateway listener accepts each hostname (`host` and every entry in `extraHosts`) from the instance's namespace, and fails evaluation if none does. When a listener sets `allowedRoutes.namespaces.from = "Selector"`, Kix checks selectors that match only the `kubernetes.io/metadata.name` label; selectors on other labels cannot be checked during evaluation and emit a warning.
 
@@ -207,7 +207,7 @@ In `"ingress"` mode, when a `clusterIssuer` dependency is bound, `kix.expose` ap
 
 ### Publishing a second route
 
-One instance can publish more than one route, for example a public site and an admin console on another hostname. Call `kix.expose` once per route, and give each call after the first its own `route` id. The package declares a `kix.options.ingress` set for that route under the id. For example:
+One instance can publish more than one route, for example a public site and an admin console on another hostname. Call `kix.expose` once per route, and give each call after the first its own `route` id. Declare a `kix.options.ingress` set under each id. For example:
 
 ```nix
 options = {
@@ -226,7 +226,7 @@ build = [
 ];
 ```
 
-An admin route usually should not get a public host that Kix derives from `cluster.domain`, so the example sets `deriveHost = false;`. Kix then builds the admin route only when the cluster sets `config.admin.ingress.host`.
+The example sets `deriveHost = false;` so that the admin route gets no public host derived from `cluster.domain`. Kix builds the admin route only when the instance sets `config.admin.ingress.host`.
 
 For an instance named `app`, the `admin` route builds these names:
 
@@ -241,13 +241,13 @@ For an instance named `app`, the `admin` route builds these names:
 | `HTTPRoute` CRD reference part in `self` (Gateway mode) | `adminRouteCrd` |
 | Exposure record in `self` | `adminExposure` |
 
-The second route's URL is `self.adminExposure.url`. A cluster sets its hostname with `config.admin.ingress.host`. When that is `null` and the call leaves `deriveHost` at `true`, the route takes `app-admin.<cluster.domain>`, and the build fails when `app-admin` is longer than 63 characters, the limit for one DNS label.
+The second route's URL is `self.adminExposure.url`. Its hostname comes from `config.admin.ingress.host`. When that is `null` and `deriveHost` is `true`, the route gets `app-admin.<cluster.domain>`. The build fails if `app-admin` is longer than 63 characters, the limit for one DNS label.
 
-Kix fails the build when `route` does not start with a lowercase letter or contains anything other than lowercase letters and digits, or when the package declares no `admin.ingress` options for the `admin` route.
+The build fails when `route` does not start with a lowercase letter, when it contains anything other than lowercase letters and digits, or when the package does not declare `options.admin.ingress` for the `admin` route.
 
-A route's names start with the instance name, so they can still match another instance's names in the same namespace. Instance `app` with route `admin` and an instance named `app-admin` both build a route named `app-admin`, and Kix fails the build with a duplicate resource error. Rename one of the instances or choose another route id.
+A route's names start with the instance name, so they can clash with another instance's names in the same namespace. For example, instance `app` with route `admin` and an instance named `app-admin` both build a route named `app-admin`, and the build fails with a duplicate resource error. Rename one of the instances or choose another route id.
 
-A derived host contains only the route's name, not its namespace. Two instances with the same name in different namespaces derive the same host, and Kix does not check for this yet.
+A derived host does not include the namespace. Two instances with the same name in different namespaces derive the same host, and Kix does not check for this.
 
 ### Lower-level route helpers
 
