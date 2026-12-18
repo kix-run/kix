@@ -161,7 +161,9 @@
 # (ConfigMap `<name>-runtime`, `runtime_config.file`). Loki rereads that
 # file every 10 seconds, so a change takes effect without a restart, and
 # the pod template carries no checksum of it. The retention periods there
-# get the same whole-day checks as `retention`. The health check names a
+# get the same whole-day checks as `retention`. The first override, and
+# each tenant's first rules below, add a volume to the pod, so that deploy
+# restarts it. The health check names a
 # tenant when tenants are on. On kind, with tenants on, a line pushed as
 # one tenant read back as that tenant, not as another, and across both
 # with `querier.multi_tenant_queries_enabled`; a query without a tenant was
