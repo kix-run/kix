@@ -43,7 +43,6 @@ Helper scripts for building, testing, checking, and releasing Kix.
 | --- | --- | --- |
 | `change-kind.py` | Change kind workflow | Builds a set of clusters at a pull request's base and head, then checks its change records against what changed. |
 | [`change-records.py`](#check-change-records-and-write-the-changelog) | Changelog workflow, `release` skill | Checks the change records under `changes/` and writes `CHANGELOG.md` from them. |
-| `copy-pass` | Authors, before a pull request | Hands changed user-facing text to Antigravity for an edit (see `CLAUDE.md`, "User-facing text"). |
 | `private-names` | Private names workflow, `pre-commit` and `commit-msg` hooks | Refuses added lines, commit messages, and pull request text that contain a name from a list of private names kept outside the repository. |
 
 ### Release signing
