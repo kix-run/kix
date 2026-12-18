@@ -118,7 +118,8 @@ restarts. Set `approve.hostPath` on `loki-logs` to allow read-only access to
 `/var/log` and write access (`write = true`) to its `/var/lib/vector`
 directory.
 
-The module runs Loki as one pod in the monitoring namespace, on a
+The module runs Loki as one pod in the monitoring namespace (three with a
+bucket, [below](#run-three-loki-pods)), on a
 PersistentVolumeClaim instance named `loki-storage` of
 `monitoring.loki.storageSize` (10Gi by default). Size it for the log volume
 you keep: Loki holds every line for the retention period, 7 days unless
@@ -186,6 +187,38 @@ On graceful shutdown, Loki flushes in-memory chunks to the bucket before
 exiting. If the pod stops abruptly and the volume claim is lost, Loki keeps all
 flushed chunks in the bucket and loses at most the last two hours of unflushed
 logs and the current 15-minute index window.
+
+### Run three Loki pods
+
+With a bucket, Loki can run as three pods that share the work, so it
+keeps taking logs while one pod or node is down. Name the bucket instance
+in `monitoring.loki.s3Bucket` instead of wiring `deps.s3Bucket` on `loki`:
+
+```nix title="cluster.nix"
+monitoring.loki.s3Bucket = "loki-bucket";
+instances.monitoring-system.loki.config.bucketFrom = "2024-01-01";
+```
+
+On a cluster at availability `pod` or higher, the module then runs three
+Loki pods, each on a PersistentVolumeClaim of its own of
+`monitoring.loki.storageSize`, and adds no `loki-storage` instance. Three
+pods cannot share logs kept on a claim, so every schema period must use
+the bucket: set `bucketFrom` to 2024-04-01 or earlier. A Loki that still
+keeps logs on its claim stays one pod until retention has deleted them.
+At availability `none`, Loki stays one pod on `loki-storage`.
+
+With three pods, the delete API (`/loki/api/v1/delete`) is off, because
+each pod keeps its own copy of the delete requests. Retention still deletes
+expired logs. An instance that needs the delete API runs one pod: set
+`instances.<monitoring namespace>.loki.availability = "none"`.
+
+To move a running one-pod Loki to three pods, delete its StatefulSet
+(`kubectl delete statefulset loki -n <monitoring namespace>`) and deploy.
+The pod saves its logs to the bucket as it stops, and the three new pods
+read them from there. Kubernetes cannot add a claim to a running pod, so
+a deploy without the delete first fails. Then run `kix gc` to delete the
+old `loki-storage` claim. The header of
+`kix/packages/experimental/loki/default.nix` describes the move in full.
 
 To adopt a bucket written by another Loki installation, copy that installation's
 TSDB schema periods into `settings.schema_config.configs` (leaving out any
@@ -260,9 +293,11 @@ and declare those agents in a namespace of their own.
 
 ### Without the module
 
-The loki package takes its volume through a `storage` dependency. Declare a
+As one pod, the loki package takes its volume through a `storage` dependency. Declare a
 `persistent-volume-claim` instance with a `size` beside it; the header of
-`kix/packages/experimental/loki/default.nix` shows the form. When another package in the
+`kix/packages/experimental/loki/default.nix` shows the form. As three
+pods, it takes no `storage` dependency and sizes each pod's claim with
+`storage.size`. When another package in the
 same namespace has an optional `storage` dependency (Grafana does), give
 Loki's claim its own instance name and `aliases`, and wire it with
 `deps.storage = ref.<namespace>.<claim>`. Otherwise both pods mount the one

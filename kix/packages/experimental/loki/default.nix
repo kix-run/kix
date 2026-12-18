@@ -58,6 +58,21 @@
 #     };
 #   };
 #
+# The same, as three pods on a cluster at availability `pod` or higher:
+# no `storage` instance, a claim per pod, and every period in the bucket.
+#
+#   instances.logs = {
+#     logs-bucket = { ... };
+#     logs-bucket-key = { ... };
+#     loki = {
+#       package = packages.experimental.loki;
+#       config = {
+#         bucketFrom = "2024-01-01";
+#         storage.size = "5Gi";
+#       };
+#     };
+#   };
+#
 # Loki reads the bucket's URL, name, region, and path style from the
 # dependency's `out`. Its S3 client takes the key from the
 # AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY variables, which the package
@@ -184,10 +199,10 @@
 # (`ruler.storage.type = "local"`) and rereads them every minute, without
 # a restart. Without that setting Loki would apply `common.storage` to the
 # ruler, which with a bucket means rules in the bucket. The ruler keeps its
-# rule copies and its remote-write log on the claim. An alerting rule goes
-# to the alertmanager dependency: the alertmanager package's Service is
-# headless, so the ruler finds its pods by DNS SRV record
-# (`http://_web._tcp.<service>/`). A recording rule goes to the
+# rule copies and its remote-write log on the claim, each pod on its own.
+# An alerting rule goes to the alertmanager dependency: the alertmanager
+# package's Service is headless, so the ruler finds its pods by DNS SRV
+# record (`http://_web._tcp.<service>/`). A recording rule goes to the
 # prometheusServer dependency's `out.remoteWriteUrl`. Egress to both is
 # derived from those addresses. The build refuses an alerting rule with no
 # alertmanager and no `settings.ruler.alertmanager_url`, and a recording
@@ -215,10 +230,103 @@
 # retention was turned on (720h) and the compactor had applied it once
 # (`clusters/test-loki-takeover/`).
 #
+# Several replicas: with an s3Bucket dependency, the StatefulSet runs
+# `kix.availability.pick availability { none = 1; pod = 3; node = 3;
+# zone = 3; }` pods. Without a bucket it runs one, and the StatefulSet
+# carries a ceiling of `none`, because its chunks would sit on one
+# ReadWriteOnce claim that a second pod cannot read. Kix derives the
+# topology spread and a PodDisruptionBudget that lets one pod stop at a
+# time. With three pods:
+#   - Each pod mounts a claim of its own from `volumeClaimTemplates`
+#     (`data-<name>-<n>`), of `storage.size`, of the class
+#     `storage.storageClassName` names, or else the class of the optional
+#     `storageClasses` dependency, or else the cluster's default class. The
+#     build refuses a `storage` dependency ([K9368]). A one-pod instance
+#     refuses a missing one instead ([K2838]): the dependency is optional
+#     to Kix only so that three pods can go without it, so Kix no longer
+#     adds a claim from `availablePackages` on its own.
+#   - The pods find each other over memberlist gossip on port 7946,
+#     joining through the headless Service, which lists pods before they
+#     are ready (`publishNotReadyAddresses`) so that a starting pod can
+#     join. Every ring (ingester, distributor, compactor, ruler, scheduler)
+#     uses it, with a replication factor of 3, so every pod's ingester
+#     holds every stream and pushes go on while one pod is down. Each pod
+#     advertises its own IP (`common.instance_addr` from the downward
+#     API). `memberlist.rejoin_interval` is 1m: Loki's default of 0 never
+#     rejoins a peer once gossip has marked it dead, so after a network
+#     split each pod stays alone in its own ring. `memberlist.cluster_label`
+#     is `<namespace>/<name>`, so that two Loki instances on one pod network
+#     refuse each other's gossip instead of merging their rings.
+#   - Kix derives a policy that lets the pods of one StatefulSet reach
+#     each other on every port, so gossip and gRPC (9095) between them pass
+#     under default deny, with no policy of this package's own.
+#   - Every pod runs the compactor. Through the compactor ring, one pod at a
+#     time compacts and applies retention
+#     (`loki_boltdb_shipper_compactor_running` is 1 on it); the others
+#     wait. This package does not set `compactor.horizontal_scaling_mode`,
+#     which Loki marks experimental.
+#   - The delete API is off (`limits_config.deletion_mode = "disabled"`,
+#     locked; a tenant override that sets `deletion_mode` is refused).
+#     Loki answers a delete request with 403. In Loki 3.7.11 every pod keeps
+#     its own delete-request store: it reads the bucket's copy only when its
+#     claim has none, and uploads its own copy every five minutes over the
+#     others (pkg/compactor/deletion/delete_requests_db_boltdb.go). A
+#     request reaches only the pod that took it, the compactor on another
+#     pod never applies it, and each pod's querier filters deleted lines
+#     with its own store only. On kind with deletes on, a request sent to a
+#     pod that did not run the compactor stayed `received` and listed on
+#     that pod only for six minutes, and the same query gave 3 lines or 0
+#     by turns. Retention still deletes expired logs. Run one pod to use the
+#     delete API.
+#   - Rule groups are spread over the pods through the ruler ring
+#     (`ruler.enable_sharding`, locked). Without it every pod would run
+#     every rule, and each alert and recorded series would go out three
+#     times. Each pod keeps the remote-write log of the groups it runs on
+#     its own claim. On kind, one pod of three evaluated the test group, and
+#     its alert reached the Alertmanager.
+#   - The pods start together (`podManagementPolicy = "Parallel"`). One at a
+#     time, each waited for the one before to be ready, about 70 seconds on
+#     kind, close to the 180 seconds a deploy waits for a workload. Updates
+#     still replace one pod at a time.
+#   - A pod that stops normally flushes its chunks to the bucket
+#     (`ingester.wal.flush_on_shutdown`), and leaves the ring. Going from
+#     three pods to one keeps the logs: the two pods that stop flush first,
+#     and their claims stay until deleted. The remaining pod reads every
+#     chunk from the bucket.
+#   - At `zone`, Kix puts one pod in each zone and refuses a cluster with
+#     fewer than three declared zones ([K1040]). The package does not set
+#     Loki's zone-aware replication: with three pods and a replication
+#     factor of 3, each pod already holds every stream.
+#   - On kind, three pods on three workers under default deny: a pod
+#     printed numbered lines while the node of one Loki pod was drained.
+#     The evicted pod waited `Pending` for its node-bound claim, and all
+#     5,892 lines read back through each of two pods. A deploy that changed
+#     the config then restarted all three pods one by one, and all 22,743
+#     lines read back.
+#
+# Moving one pod with a bucket to three: if any period still uses the
+# filesystem store, wait until retention has emptied it, then set
+# `bucketFrom` to 2024-04-01 or earlier. Remove the `storage` instance and
+# set `storage.size`. The StatefulSet then gains `volumeClaimTemplates`,
+# which Kubernetes cannot change in place, so Kix deletes and recreates it.
+# The old pod does not make way for the new ones by itself: delete the
+# StatefulSet first (`kubectl delete statefulset <name> -n <ns>`; the pod
+# flushes its chunks as it stops), then deploy. Kix creates the
+# StatefulSet with three pods on new claims, and they read every log from
+# the bucket. `kix gc` then deletes the old claim, which the plan lists as
+# holding data. On kind, the deploy took 80 seconds after the delete, a
+# pod printed numbered lines throughout, and all 3,285 read back. A deploy
+# without the delete first replaced the StatefulSet, but its controller
+# kept trying to add the new claim to the old running pod, which
+# Kubernetes refuses, and the deploy failed after 180 seconds; deleting
+# that pod by hand let the three pods start, and all lines read back.
+#
 # Beside a workload whose own `storage` dependency is optional (Grafana),
 # give Loki's claim another instance name and `aliases`, and wire
 # `deps.storage = ref.<ns>.<claim>` as kix.modules.experimental.monitoring does.
 # Otherwise both pods mount the one ReadWriteOnce claim.
+# kix.modules.experimental.monitoring wires a claim for one pod, and
+# none for three when `monitoring.loki.s3Bucket` names a bucket.
 #
 # `out`, the Loki contract (kix.contracts.loki):
 #   out.serviceUrl  "http://<name>.<ns>.svc.<clusterDomain>:3100"
@@ -251,7 +359,11 @@
 #
 # Alerts (PrometheusRule `<name>-alerts`, with metrics on and a prometheus
 # dependency):
-#   LokiDown                      critical  no target scraped, or the target down
+#   LokiDown                      critical  no target scraped, or the target down;
+#                                           with several pods, one pod down
+#   LokiRingMembersMissing        warning   with several pods, a pod sees fewer
+#                                           ACTIVE ingesters in its ring than
+#                                           there are pods, for 15 minutes
 #   LokiIngestionRefusedDiskFull  critical  volume at `ingester.wal.disk_full_threshold`
 #                                           (default 90%), every push refused
 #   LokiDiskNearlyFull            warning   volume 10 points below that threshold
@@ -280,7 +392,8 @@
 #                                           when it sends alerts
 #   LokiRulerRemoteWriteBehind    warning   recorded series not sent for
 #                                           10 minutes, with recording rules
-# The disk rules read Loki's own gauge of the volume, which also works on
+# With several pods, LokiDown, the disk rules, and LokiMemoryNearLimit
+# fire per pod and name it. The disk rules read Loki's own gauge of the volume, which also works on
 # hostPath-backed claims where the kubelet reports no volume stats. Loki
 # updates that gauge only while `ingester.wal.disk_full_threshold` is above
 # 0, so setting it to 0 removes both disk rules. With a bucket, retention
@@ -293,11 +406,13 @@
 # and the bucket's own space.
 #
 # Limits:
-#   - One replica (`availability.max = "none"`), with or without a bucket.
-#     Loki's other modes run several processes that find each other over
-#     memberlist gossip; this package runs one process with an in-memory
-#     ring and no gossip. The write-ahead log is on one ReadWriteOnce
-#     claim, so a second pod cannot share it.
+#   - One pod without a bucket (`availability.max = "none"` on the
+#     StatefulSet). Moving an instance without a bucket to several pods
+#     would mean moving the logs on its claim to a bucket; nothing does
+#     that.
+#   - Three pods, whatever the level above `none`. Every pod runs every
+#     component, so more pods do not spread the load of one stream.
+#   - No delete API with several pods (above).
 #   - One bucket. Moving to another bucket, or from the bucket back to the
 #     claim, hides the logs in the old store. There is no setting for it.
 #   - Delete requests still within their cancel period

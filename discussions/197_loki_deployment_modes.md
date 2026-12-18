@@ -252,9 +252,22 @@ package refuses a missing one at one replica itself. Three consequences:
   so that Kix replaces the StatefulSet itself, and the header and change
   record state the step either way.
 
+  Result (phase 2, on kind): the record covers it, and Kix replaces the
+  StatefulSet with no flag. The replace is not enough on its own: the new
+  StatefulSet adopts the old pod and tries to add the new claim to it,
+  which Kubernetes refuses for a running pod, so the controller never
+  rolls the pod and the deploy fails after 180 seconds. The step in the
+  header and in `[K9368]` is to delete the StatefulSet first, then deploy.
+
 With a bucket the old claim holds only the write-ahead log, which
 `flush_on_shutdown` empties as the pod stops. The `monitoring` module
 creates the claim (`loki-storage`) and gets the same choice.
+
+Phase 2 gave the module `monitoring.loki.s3Bucket`, the name of the bucket
+instance. The module cannot tell from `deps.s3Bucket` on `loki` whether
+Loki has a bucket: reading a `ref` in the condition that decides which
+instances exist recurses. With the option set, above `none`, the module
+adds no claim.
 
 **Ring and network.**
 
@@ -268,6 +281,11 @@ creates the claim (`loki-storage`) and gets the same choice.
 - Pod-to-pod policy for gossip (7946) and gRPC (9095), over the package's own
   pod labels, as `clickhouse-keeper` does for raft.
 
+  Result (phase 2): not needed. Kix derives ingress and egress between the
+  pods of each StatefulSet on every port
+  (`kix/lib/plugins/netpol/derive.nix`), and gossip passed under default
+  deny on kind with no policy of the package's own.
+
 **Compactor.** On 3.7.11 every pod runs the compactor module and the
 compactor ring picks one owner among them (`pkg/compactor/compactor.go`),
 which needs each pod's own `instance_addr`. The package uses that. Upstream's
@@ -277,6 +295,18 @@ experimental on 3.7.11 and the guide's configuration "is for Loki 4.0". The
 package adopts it with 4.0 (section 10). Phase 2 checks that delete
 filtering works on pods that do not own the compactor.
 
+Result (phase 2): it does not, so `loki` turns the delete API off with
+several replicas (`limits_config.deletion_mode = "disabled"`). On 3.7.11
+every pod's compactor module opens its own delete-request store, reads the
+bucket's copy only when its claim has none, and uploads its own copy every
+five minutes (`pkg/compactor/deletion/delete_requests_db_boltdb.go`). A
+request reaches only the pod that took it, the owner never applies one
+sent to another pod, and each querier filters with its own pod's store
+(`compactorAddress()` in `pkg/loki/modules.go` is local for target `all`).
+On kind, a request sent to a pod that did not own the compactor stayed
+`received`, listed on that pod only, and the same query returned 3 lines
+or 0 by turns. The main compactor of Loki 4.0 brings the API back.
+
 **Zones.** Kix spreads three replicas one per zone at `zone`, and refuses
 three replicas on two zones (`[K1040]`). Zone-aware replication adds nothing
 with one replica per zone, so `loki` leaves it off. A two-zone cluster runs
@@ -285,6 +315,11 @@ with one replica per zone, so `loki` leaves it off. A two-zone cluster runs
 **Scaling down** removes pods whose write-ahead log is not replayed
 (`operations/storage/wal.md`). With a bucket, `flush_on_shutdown` flushes
 it as each pod stops. The header says so.
+
+**Start order.** Phase 2 added `podManagementPolicy = "Parallel"` with
+several replicas. Started one at a time, each pod took about 70 seconds on
+kind, close to the 180 seconds a deploy waits. Updates still replace one
+pod at a time.
 
 **Alerts.** A new alert for ring members below the expected replica count.
 `LokiDown` and the disk alerts become per pod.

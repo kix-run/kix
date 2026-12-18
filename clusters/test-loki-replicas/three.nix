@@ -20,8 +20,9 @@
 #   - The ruler ring gives the rule group to one pod, and the alert reaches
 #     Alertmanager.
 #   - The delete API answers 403 on every pod.
-#   - The move: deploy one.nix, write lines, deploy this file on the same
-#     kind cluster with no extra flag, and read the lines back.
+#   - The move: deploy one.nix, write lines, delete the StatefulSet,
+#     deploy this file on the same kind cluster, read the lines back, and
+#     delete the old claim with `kix gc`.
 #
 # Build:   kix build loki-replicas
 # Kind:    scripts/kind-for-test.sh loki-replicas
