@@ -321,8 +321,8 @@ ReadWriteOnce claim.
 
 The experimental `loki-microservices` package runs each Loki component as
 a workload of its own: distributors, ingesters, queriers, query frontends,
-query schedulers, index gateways, one compactor, rulers, and pattern
-ingesters, behind an nginx gateway. A query that runs a querier out of
+query schedulers, index gateways, one compactor, rulers, and, with
+`patternIngester.enabled`, pattern ingesters, behind an nginx gateway. A query that runs a querier out of
 memory stops that querier, and Loki goes on taking logs. The module does
 not offer it, so declare it without the module. It needs a bucket for
 every log:

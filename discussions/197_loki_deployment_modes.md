@@ -371,12 +371,13 @@ Where the package differs from the plan above, and why:
   gateway passes pushes on unbuffered (`proxy_request_buffering off`). The
   cost is one hop, and the gateway's two pods sit in front of every push.
 - **Index gateways in simple mode**, as upstream's chart runs them:
-  queriers and rulers dial `dns+<name>-index-gateway.<ns>.svc:9095`, the
+  queriers and rulers dial `dns+<name>-index-gateway-headless.<ns>.svc:9095`, the
   headless Service of the pods, and each pod serves the whole index. Ring
   mode shards tenants over the pods, which a cluster's own logs do not
   need, and adds a ring.
-- **No compactor workers.** Loki 3.7.11 has none; Loki 4.0 brings them
-  (section 10).
+- **No compactor workers.** Loki 3.7.11 has them only as an experiment
+  (`compactor.horizontal_scaling_mode`, `disabled` by default), and the
+  package leaves it off.
 - **The query schedulers have no Service.** With no scheduler address set,
   Loki finds them through the scheduler ring (`use_scheduler_ring`,
   `pkg/loki/config_wrapper.go`), so frontends and queriers dial their pod
@@ -398,7 +399,15 @@ Where the package differs from the plan above, and why:
   minutes: each querier refreshes its copy of the delete requests every
   five minutes (`pkg/compactor/deletion/delete_requests_client.go`).
 - **The bucket guard runs on the compactor**, the one pod with a claim that
-  lasts, and records `bucketFrom` there.
+  lasts, and records `bucketFrom` there. Every other Loki workload
+  requires the compactor, so a refused `bucketFrom` stops the deploy
+  before them.
+- **The compactor has two Services**, `<name>-compactor` on 3100 for the
+  gateway and `<name>-compactor-grpc` on 9095 for queriers, query
+  frontends, and rulers, so each caller reaches its own port only.
+- **The pattern ingester is off by default.** The table above runs it when
+  enabled; Loki 3.7.11 can crash a distributor on its first push to one
+  (`housekeeping/2026-12-18-loki-distributor-pattern-tee-crash.md`).
 - **The health check** probes through the gateway, and checks the ring from
   each ingester through their headless Service.
 
@@ -462,13 +471,15 @@ compactors.
    a setting `bucket-guard.py` checks, or copy the chunks into the bucket.
 2. **Two-zone clusters at `zone`.** `loki` runs at `node` there. Whether
    `loki-microservices` refuses `zone` on two zones or spreads its ingesters
-   with a replication factor that fits.
+   with a replication factor that fits. For now it refuses: Kix places its
+   three ingesters one to a zone and refuses fewer than three zones. With
+   more ingesters than zones, which `replicasPerDomain` allows, it warns,
+   since Loki 3.7.11 does not place a stream's copies by zone here.
 3. **Rule checks at build time.** Whether the Kix runtime can run Loki's rule
    checker or the build checks shape only.
 4. **The gateway.** Closed: NGINX, as in the Helm chart, run by the
    package as a Deployment of `nginx-unprivileged` with upstream's routes
-   (`loki-microservices/gateway.nix`). The routes are upstream's, so they
-   stay correct as Loki adds paths, and the config names each backend by
+   (`loki-microservices/gateway.nix`). The config names each backend by
    its Service, so Kix derives the gateway's egress from it. The `caddy`
    package would need a Caddyfile from a dependency, egress to anywhere,
    and, by default, a LoadBalancer Service, none of which a proxy inside

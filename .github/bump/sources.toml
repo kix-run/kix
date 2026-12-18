@@ -53,6 +53,8 @@ pinned = { file = "kix/packages/stable/cnpg-cluster/options.nix", match = 'tag =
 
 [echo-server]
 packages = ["echo-server"]
+# loki-microservices runs its gateway on the same nginx image.
+also = ["experimental.loki-microservices"]
 repo = "https://github.com/nginx/nginx"
 tags = '^release-(\d+\.\d+\.\d+)$'
 # nginx's even minor versions are its stable line, and odd ones mainline.

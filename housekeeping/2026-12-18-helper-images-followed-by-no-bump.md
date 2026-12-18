@@ -1,3 +1,0 @@
-# 2026-12-18 · `.github/bump/sources.toml` · A package's helper image on a version line of its own is followed by no bump source.
-
-`kix/packages/release-images.nix` leaves out an image whose tag does not name the package's version, so a bump of the package never moves it, and no `sources.toml` entry names it either. `loki-microservices` pins `nginxinc/nginx-unprivileged:1.30.6-alpine` for its gateway, the image `echo-server` pins. The `echo-server` entry bumps only `echo-server`, so the gateway's nginx stays at 1.30.6 until someone edits it by hand. The same holds for busybox and kubectl init images in other packages.
