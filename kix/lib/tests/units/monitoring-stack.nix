@@ -288,6 +288,47 @@ in
     )
     || throw "prometheus extraSpec: ${show spec}";
 
+  # With shards, each shard's replicas stay apart: the spread asks the
+  # operator to add the shard label to its selector. The two replicas fit
+  # two zones at `zone`.
+  monitoring-stack-prometheus-shards =
+    let
+      zoned = {
+        cluster.capabilities.multiNode = true;
+        cluster.capabilities.availabilityZones = [
+          "a"
+          "b"
+          "c"
+        ];
+      };
+      specOf =
+        config:
+        (prometheusCr (clusterWith {
+          instances = server config;
+          extra = zoned;
+        })).spec;
+      sharded = specOf { extraSpec.shards = 2; };
+      plain = specOf { };
+      oneZone = {
+        cluster.capabilities.multiNode = true;
+        cluster.capabilities.availabilityZones = [
+          "a"
+          "b"
+        ];
+        cluster.availability.default = "zone";
+      };
+    in
+    (
+      builtins.all (c: c.additionalLabelSelectors == "OnShard") sharded.topologySpreadConstraints
+      && builtins.all (c: !(c ? additionalLabelSelectors)) plain.topologySpreadConstraints
+      && sharded.shards == 2
+      && !evalFails (clusterWith {
+        instances = server { };
+        extra = oneZone;
+      })
+    )
+    || throw "prometheus shards: ${show sharded.topologySpreadConstraints}";
+
   # storage.size gives a claim template, in the storageClasses
   # dependency's class when there is one.
   monitoring-stack-prometheus-storage =

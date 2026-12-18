@@ -385,7 +385,7 @@ in
         # final here.
         placementProblems = kix.availability.operandProblems {
           level = availability;
-          what = "The ClickHouse StatefulSets of `${name}`";
+          what = "The ClickHouseInstallation `${name}`";
           option = "replicas";
           inherit (config) replicas;
           podSpec = (builtins.head baseSpec.templates.podTemplates).spec;

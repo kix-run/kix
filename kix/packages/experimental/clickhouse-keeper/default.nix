@@ -252,7 +252,7 @@ in
         # final here.
         placementProblems = kix.availability.operandProblems {
           level = availability;
-          what = "The Keeper StatefulSets of `${name}`";
+          what = "The ClickHouseKeeperInstallation `${name}`";
           option = "replicas";
           inherit (config) replicas;
           podSpec = (builtins.head baseSpec.templates.podTemplates).spec;

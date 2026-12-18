@@ -841,7 +841,7 @@ in
         # `affinity.additionalPodAntiAffinity` to the pods' anti-affinity.
         placementProblems = kix.availability.operandProblems {
           level = availability;
-          what = "The PostgreSQL instances of Cluster `${name}`";
+          what = "The CloudNativePG Cluster `${name}`";
           option = "extraSpec";
           replicas = spec.instances;
           podSpec = {

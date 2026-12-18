@@ -442,8 +442,35 @@ in
               }) with ${toString config.instances} instances at availability ${availability}, which needs the instances on different nodes.";
               fix = "Use the production profile or set nonProductionOptions.disableClusterPodAntiAffinity = false, or lower the instance's availability.";
             }
+          else if placementProblems != [ ] then
+            scope.fail placementProblems
           else
             null;
+
+        # The instances' final placement after extraSpec, checked as Kix
+        # checks the StatefulSets it renders. With its anti-affinity on,
+        # StackGres keeps the instances on separate nodes.
+        placementProblems = kix.availability.operandProblems {
+          level = availability;
+          what = "The SGCluster `${name}`";
+          option = "extraSpec";
+          replicas = spec.instances;
+          podSpec = {
+            topologySpreadConstraints = spec.pods.scheduling.topologySpreadConstraints or [ ];
+          }
+          // lib.optionalAttrs (!antiAffinityOff) {
+            affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution = [
+              {
+                topologyKey = clusterConfig.cluster.topology.hostKey;
+                labelSelector.matchLabels = operandSelector;
+              }
+            ];
+          };
+          podLabels = operandSelector;
+          namespace = scope.namespaceName;
+          topology = clusterConfig.cluster.topology;
+          zones = clusterConfig.cluster.capabilities.availabilityZones or null;
+        };
 
         exporterOn = exporterOnFor config;
 

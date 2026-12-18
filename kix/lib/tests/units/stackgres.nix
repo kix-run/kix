@@ -287,6 +287,11 @@ in
         }
       ))
       && !(fails { config.postgres.version = "17.11"; })
+      # At `zone` an extraSpec that empties the spread is refused ([K3077]),
+      # and so are more instances than declared zones ([K1040]).
+      && fails (atZone // { config.extraSpec.pods.scheduling.topologySpreadConstraints = [ ]; })
+      && fails (atZone // { config.instances = 4; })
+      && !(fails (atZone // { config.instances = 3; }))
     )
     || throw "stackgres-cluster build refusals";
 
