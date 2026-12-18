@@ -3534,7 +3534,7 @@ fn a_config_error_whose_message_changed_is_terminal() {
 }
 
 /// During the back-off the kubelet repeats the error of the last pull
-/// after a prefix, or, before Kubernetes 1.30, gives no error at all.
+/// after a prefix, or, before Kubernetes 1.32, gives no error at all.
 #[test]
 fn a_pull_error_counts_when_its_error_changed() {
     let pull = |reason: &str, message: &str| {
@@ -3807,7 +3807,7 @@ mod stale_failure_waits {
         );
         assert!(
             message.starts_with(&format!(
-                "no readiness progress for {}s (idle budget 10s, counted from when a crashed \
+                "no readiness progress for {}s (timeout 10s, counted from when the crashed \
                  container was due to restart): ",
                 elapsed.as_secs()
             )),
@@ -3816,9 +3816,9 @@ mod stale_failure_waits {
         assert!(
             message.ends_with(
                 "Pod api-0 failed before this deploy changed something the workload depends \
-                 on, so Kix waited for it to run again. The container is waiting out a \
-                 crash-loop back-off of up to 5 minutes. Wait for the container to restart and \
-                 deploy again, or run `kubectl delete pod -n default api-0` to start it now."
+                 on, so Kix waited for it to run again. Kubernetes waits up to 5 minutes before it \
+                 restarts a crashed container. Wait for the container to restart and deploy \
+                 again, or run `kubectl delete pod -n default api-0` to replace the pod now."
             ),
             "{message}"
         );
@@ -3883,8 +3883,9 @@ mod stale_failure_waits {
         assert!(
             message.ends_with(
                 "Pod migrate-x failed before this deploy changed something the Job depends on, \
-                 so Kix waited for it to run again. The container is waiting out a crash-loop \
-                 back-off of up to 5 minutes. Wait for the container to restart, then deploy again."
+                 so Kix waited for it to run again. Kubernetes waits up to 5 minutes before it \
+                 restarts a crashed container. Wait for the container to restart, then deploy \
+                 again."
             ),
             "{message}"
         );
@@ -4039,10 +4040,10 @@ mod stale_failure_waits {
         assert!(
             message.contains(
                 "Pods api-0, api-1 failed before this deploy changed something the workload \
-                 depends on, so Kix waited for them to run again. The containers are waiting \
-                 out a crash-loop back-off of up to 5 minutes. Wait for the containers to \
-                 restart and deploy again, or run `kubectl delete pod -n default api-0 api-1` \
-                 to start them now."
+                 depends on, so Kix waited for them to run again. Kubernetes waits up to 5 minutes \
+                 before it restarts a crashed container. Wait for the containers to restart and \
+                 deploy again, or run `kubectl delete pod -n default api-0 api-1` to replace \
+                 the pods now."
             ),
             "{message}"
         );

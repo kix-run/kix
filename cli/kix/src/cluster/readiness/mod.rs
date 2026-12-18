@@ -226,21 +226,21 @@ fn stale_failure_advice(kind: GroupKind<'_>, namespace: &str, stale: &[StaleFail
         }
     }
     // Each stale failure is a different container.
-    let (containers, are) = match stale {
-        [_] => ("container", "is"),
-        _ => ("containers", "are"),
+    let containers = match stale {
+        [_] => "container",
+        _ => "containers",
     };
     let workload = if kind == kinds::JOB {
         "Job"
     } else {
         "workload"
     };
-    let (subject, them) = match pods.as_slice() {
-        [pod] => (format!("Pod {pod}"), "it"),
-        _ => (format!("Pods {}", pods.join(", ")), "them"),
+    let (subject, them, the_pods) = match pods.as_slice() {
+        [pod] => (format!("Pod {pod}"), "it", "the pod"),
+        _ => (format!("Pods {}", pods.join(", ")), "them", "the pods"),
     };
     let retry = if stale.iter().all(|f| f.reason == TerminalReason::CrashLoop) {
-        format!("The {containers} {are} waiting out a crash-loop back-off of up to 5 minutes.")
+        "Kubernetes waits up to 5 minutes before it restarts a crashed container.".to_string()
     } else {
         format!("Kubernetes keeps trying to start the {containers}.")
     };
@@ -249,7 +249,7 @@ fn stale_failure_advice(kind: GroupKind<'_>, namespace: &str, stale: &[StaleFail
     } else {
         format!(
             "Wait for the {containers} to restart and deploy again, or run \
-             `kubectl delete pod -n {namespace} {}` to start {them} now.",
+             `kubectl delete pod -n {namespace} {}` to replace {the_pods} now.",
             pods.join(" ")
         )
     };
@@ -501,11 +501,11 @@ pub(crate) async fn wait_for_ready(
         if idle >= idle_budget {
             let budget = if progress_at > last_progress_at {
                 format!(
-                    "idle budget {}s, counted from when a crashed container was due to restart",
+                    "timeout {}s, counted from when the crashed container was due to restart",
                     idle_budget.as_secs()
                 )
             } else {
-                format!("idle budget {}s", idle_budget.as_secs())
+                format!("timeout {}s", idle_budget.as_secs())
             };
             return Ok(ReadinessResult::TimedOut {
                 elapsed: total,

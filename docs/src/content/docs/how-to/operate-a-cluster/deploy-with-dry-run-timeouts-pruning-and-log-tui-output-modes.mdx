@@ -60,19 +60,20 @@ registry, such as a timeout, a reset connection, a 5xx answer, or a rate
 limit, the kubelet pulls again and Kix keeps waiting. If the timeout runs out
 first, the message shows the last pull error.
 
-A deploy can fix the cause of a pod failure without changing the workload.
-For example, a deploy may apply a Job that grants a missing database
-permission to a Deployment whose pods are in `CrashLoopBackOff`. When a deploy
-changes something a workload depends on, Kix notes the workload's pods before
-it applies the workload, or before it waits for a workload it did not change.
-A failure then counts only when it comes from a new pod, from a container that
-has run again since, or as an error the container did not report before. A
-crashed container waits out a crash-loop back-off of up to 5 minutes before it
-restarts, and Kix waits for that restart once, before the timeout starts. If the wait still runs out, the
-message says the pod failed before the change. Wait for the container to
-restart and deploy again, or start a new pod now with `kubectl delete pod`.
-For a Job's pod, wait for the restart. A progress deadline that a Deployment
-passed before the change is treated the same way.
+A deploy can fix the cause of a pod failure without changing the workload
+itself. For example, a Deployment's pods are in `CrashLoopBackOff` because a
+database permission is missing, and the deploy applies a Job that grants it.
+When a deploy changes something a workload depends on, Kix records the state
+of the workload's pods first. Kix then treats a pod failure as final only when
+it happened after the change: in a new pod, in a container that has run again
+since, or as an error the container did not report before. Kubernetes waits up
+to 5 minutes before it restarts a crashed container. Kix allows that time once,
+before the timeout starts. If the timeout still runs out, the message says that
+the pod failed before the change. Wait for the container to restart and deploy
+again, or run `kubectl delete pod` to replace the pod now. For a Job's pod,
+wait for the restart, because deleting the pod can count against the Job's
+`backoffLimit`. Kix treats a Deployment that passed its progress deadline
+before the change the same way.
 
 Kix also checks objects it does not change. Before it deploys an object, it
 reads every unchanged object that the object depends on, directly or through

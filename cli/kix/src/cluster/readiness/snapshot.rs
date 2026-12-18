@@ -53,7 +53,7 @@ struct Container {
 struct Waiting {
     reason: String,
     /// `None` when the kubelet gives no error, as kubelets before
-    /// Kubernetes 1.30 do during an image pull back-off.
+    /// Kubernetes 1.32 do during an image pull back-off.
     message: Option<String>,
 }
 
@@ -251,9 +251,10 @@ fn ended_run(cs: &Value) -> Option<&str> {
 /// Return why a container waits and the error it reports.
 ///
 /// The kubelet moves a failing pull between `ErrImagePull` and
-/// `ImagePullBackOff` on every retry, so both read as one reason. During
-/// the back-off it writes `Back-off pulling image "<image>": ErrImagePull: `
-/// before the error of the last pull, so that prefix is removed.
+/// `ImagePullBackOff` on every retry, so both read as one reason. From
+/// Kubernetes 1.32, during the back-off it writes `Back-off pulling image
+/// "<image>": ErrImagePull: ` before the error of the last pull, so that
+/// prefix is removed. Earlier kubelets write the first part alone.
 fn waiting(cs: &Value) -> Option<Waiting> {
     let reason = cs
         .pointer("/state/waiting/reason")
