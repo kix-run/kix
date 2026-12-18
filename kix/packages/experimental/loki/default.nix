@@ -200,9 +200,12 @@
 # set the real retention once both read the same logs. Stop the old Loki's
 # write path before removing the rest of it, so its ingesters flush and
 # upload their index while they can still reach the bucket. On kind, Loki
-# 3.5.12 wrote two tenants' logs, from a day back to a minute ago, into a
-# Garage bucket under the prefix `loki_index_`, and this package read each
-# tenant's own lines back from a new claim.
+# 3.5.12 wrote logs from a day back to a minute ago into a Garage bucket
+# under the prefix `loki_index_`, once with tenants off and once as two
+# tenants. Each time this package, Loki 3.7.11, read the lines back from a
+# new claim, each tenant only its own, and still read them after
+# retention was turned on (720h) and the compactor had applied it once
+# (`clusters/test-loki-takeover/`).
 #
 # Beside a workload whose own `storage` dependency is optional (Grafana),
 # give Loki's claim another instance name and `aliases`, and wire
