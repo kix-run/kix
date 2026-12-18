@@ -59,7 +59,9 @@
 #   compactor        StatefulSet  1     compacts the index, applies
 #                                       retention and delete requests
 #   ruler            StatefulSet  1, 2  runs `rules`
-#   pattern-ingester StatefulSet  1, 2  finds log patterns
+#   pattern-ingester StatefulSet  1, 2  finds log patterns, with
+#                                       `patternIngester.enabled` (off by
+#                                       default, see Limits)
 # Each count is the component's `replicas` option, and each component has
 # its own `resources`. Kix derives the spread and a PodDisruptionBudget for
 # every component with more than one pod.
@@ -67,8 +69,8 @@
 # The ingester ring keeps each stream on 3 ingesters
 # (`common.replication_factor`) when `ingester.replicas` is 3 or more, and
 # on 1 otherwise. A push needs two of three, so one ingester can stop.
-# The build refuses `ingester.replicas = 2`, where every push would need
-# both. Each ingester keeps its write-ahead log on a claim of its own
+# With two ingesters each stream is on one of them, and while one stops,
+# the pushes of its streams are refused until it is back. Each ingester keeps its write-ahead log on a claim of its own
 # (`ingester.storage.size`), and flushes its chunks to the bucket as it
 # stops (`ingester.wal.flush_on_shutdown`), within 120 seconds.
 #
@@ -80,13 +82,14 @@
 # frontends and queriers find the query schedulers through the scheduler
 # ring, which Loki uses when no scheduler address is set. Queriers and
 # rulers read the index through the index gateways in simple mode, at
-# `dns+<name>-index-gateway.<ns>.svc...:9095`, the headless Service of
+# `dns+<name>-index-gateway-headless.<ns>.svc...:9095`, the headless Service of
 # their pods.
 #
 # Delete requests: the compactor is one pod, so the delete-request store
-# is one too. Queriers, query frontends, and rulers dial it at its Service
-# (`common.compactor_grpc_address`) to filter deleted lines, and the
-# gateway sends `/loki/api/v1/delete` there. The delete API is on, as Loki
+# is one too. Queriers, query frontends, and rulers dial it at its gRPC
+# Service `<name>-compactor-grpc` (`common.compactor_grpc_address`) to
+# filter deleted lines, and the gateway sends `/loki/api/v1/delete` to its
+# HTTP Service `<name>-compactor`. The delete API is on, as Loki
 # sets it by default (`limits_config.deletion_mode` filter-and-delete).
 #
 # The compactor runs one pod (`availability.max = "none"` on its
@@ -113,7 +116,12 @@
 #     (`ruler.enable_sharding`).
 #   - The `bucket-guard` init container runs on the compactor and records
 #     `bucketFrom` on its claim. It refuses a later `bucketFrom` once the
-#     recorded day has begun.
+#     recorded day has begun. Every other Loki workload requires the
+#     compactor, so Kix applies none of them until the compactor's pods
+#     are ready: a refused `bucketFrom` stops the deploy with the other
+#     workloads unchanged. The config map they share is updated before
+#     the compactor, though, so a pod of another component that restarts
+#     before the deploy is fixed reads the refused day.
 #
 # Network policy: Kix derives the flows that go through a Service: the
 # gateway to the components above, query frontends to the querier Service
@@ -156,17 +164,22 @@
 #     every address in it for every component: the bucket, the gossip
 #     Service, and the ruler's Alertmanager and remote-write addresses.
 #   - No zone-aware replication. At `zone` Kix puts one ingester in each
-#     of three zones, and refuses fewer than three declared zones.
+#     zone, and refuses fewer zones than ingesters unless the instance's
+#     `replicasPerDomain` lets several share a zone. Two copies of a
+#     stream can then be in one zone, and the build warns
+#     (ingestersShareZones).
 #   - The gateway reads its backends' addresses at start. A Service that
 #     is deleted and created again gets a new address, and the gateway
 #     needs a restart to see it.
 #   - Without `rules`, no ruler runs.
 #   - Bloom components are not run.
-#   - Loki 3.7.11 can start a distributor whose pattern-ingester tee has
-#     no tenant configs, as the two start in a random order. That
-#     distributor crashes on its first push a pattern ingester accepts,
-#     and starts again. Seen once in four distributor starts on kind.
-#     `patternIngester.enabled = false` avoids it.
+#   - The pattern ingesters are off by default. Loki 3.7.11 can start a
+#     distributor whose pattern-ingester tee has no tenant configs, as the
+#     two start in a random order (`PatternIngesterTee` does not depend on
+#     `TenantConfigs` in pkg/loki/loki.go). That distributor then crashes
+#     on its first push a pattern ingester accepts, and starts again. Seen
+#     once in four distributor starts on kind. The process dies, so
+#     LokiPanics, which counts recovered panics, does not see it.
 #
 # On kind (test cluster loki-microservices: three workers, default deny,
 # Garage for the bucket, tenants and rules on), every component started
@@ -296,6 +309,12 @@ let
         // lib.optionalAttrs rulerSharded { ruler.enable_sharding = true; };
         locked =
           map (path: { inherit path; }) [
+            # The Services, the ring policy, and the addresses above use
+            # port 9095.
+            [
+              "server"
+              "grpc_listen_port"
+            ]
             [
               "index_gateway"
               "mode"
@@ -350,11 +369,6 @@ let
               "enable_sharding"
             ];
           };
-        problems = lib.optional (ingesterReplicas == 2) {
-          option = "ingester.replicas";
-          message = "ingester.replicas is 2. Loki keeps each stream on three ingesters from three of them up, so a push needs two that take it; with two ingesters, one each stream, and a stopped ingester stops pushes for its streams either way.";
-          fix = "Set ingester.replicas to 1, or to 3 or more.";
-        };
       };
       merged = mergeSettings {
         inherit config bucket;
@@ -395,6 +409,8 @@ let
 in
 {
   meta = {
+    name = "loki-microservices";
+    warnings.ingestersShareZones.description = "at availability `zone` with more ingesters than zones, two copies of a stream can be in one zone, as Loki does not place them by zone";
     version = release;
     description = "Grafana Loki in microservices mode, each component a workload of its own, on an S3 bucket";
     owner = "platform";
@@ -421,6 +437,22 @@ in
   };
 
   deps.s3Bucket.assertions = kix.contracts.experimental.s3Bucket.assertions;
+
+  # Kix puts one ingester in each zone, unless `replicasPerDomain` lets
+  # more share one. The ring places a stream's three copies by token
+  # alone, so with more ingesters than zones two copies can be in one
+  # zone, and a zone outage then refuses that stream's pushes.
+  warnings =
+    { config, clusterConfig, ... }:
+    let
+      zones = builtins.length (clusterConfig.cluster.capabilities.availabilityZones or [ ]);
+    in
+    lib.optional (availability == "zone" && config.ingester.replicas > zones) {
+      rule = "ingestersShareZones";
+      option = "ingester.replicas";
+      message = "ingester.replicas is ${toString config.ingester.replicas} at availability `zone`, with ${toString zones} zones declared. Loki ${release} does not place a stream's three copies by zone here, so two copies can be in one zone, and while that zone is down the pushes of such a stream are refused.";
+      fix = "Set ingester.replicas to the number of zones or fewer, one ingester in each zone. To keep more ingesters, accept the risk for this instance with an entry for package.loki-microservices.ingestersShareZones in scorecard.exceptions.";
+    };
 
   build = [
     (
@@ -477,7 +509,7 @@ in
         # The addresses components dial through a Service, as flags of the
         # components that dial them, so that Kix derives each flow for
         # those components alone.
-        compactorAddress = "${self.compactorService.out.fqdn}:${toString grpcPort}";
+        compactorAddress = "${self.compactorGrpcService.out.fqdn}:${toString grpcPort}";
         indexGatewayAddress = "dns+${self.indexGatewayService.out.fqdn}:${toString grpcPort}";
         querierUrl = self.querierService.out.url { port = httpPort; };
         dials = {
@@ -519,6 +551,10 @@ in
               "-querier.frontend-address"
             ];
             reason = "query frontends and queriers find the query schedulers through the scheduler ring, which Loki uses only while none of these is set.";
+          }
+          {
+            names = [ "-server.grpc-listen-port" ];
+            reason = "it overrides server.grpc_listen_port, the port of the package's Services, ring policy, and component addresses.";
           }
           {
             names = [ "-index-gateway.mode" ];
@@ -631,7 +667,12 @@ in
           {
             name = "${name}-${component}";
             labels = componentSelector component;
-            requires = lib.optional (self.storeEgress != null) self.storeEgress;
+            # The compactor's bucket guard refuses a later `bucketFrom`, so
+            # the other components roll out only once it has let the
+            # compactor start.
+            requires =
+              lib.optional (self.storeEgress != null) self.storeEgress
+              ++ lib.optional (component != "compactor") self.compactor;
             spec = {
               inherit replicas;
               selector.matchLabels = componentSelector component;
@@ -724,13 +765,18 @@ in
           {
             component,
             headless ? false,
-            grpc ? false,
+            # The one port of a ClusterIP Service: "http", or "grpc" for a
+            # Service named `<component>-grpc`.
+            port ? "http",
           }:
+          let
+            suffix = if headless then "-headless" else lib.optionalString (port == "grpc") "-grpc";
+          in
           workload
           |> kix.service.fromWorkload (
             {
-              name = "${name}-${component}${lib.optionalString headless "-headless"}";
-              labels."app.kubernetes.io/component" = "${component}${lib.optionalString headless "-headless"}";
+              name = "${name}-${component}${suffix}";
+              labels."app.kubernetes.io/component" = "${component}${suffix}";
             }
             // (
               if headless then
@@ -739,16 +785,11 @@ in
                 {
                   ports = [
                     {
-                      name = "http";
-                      port = httpPort;
-                      targetPort = "http";
+                      name = port;
+                      port = if port == "grpc" then grpcPort else httpPort;
+                      targetPort = port;
                     }
-                  ]
-                  ++ lib.optional grpc {
-                    name = "grpc";
-                    port = grpcPort;
-                    targetPort = "grpc";
-                  };
+                  ];
                 }
             )
           )
@@ -1062,12 +1103,16 @@ in
           component = "compactor";
           headless = true;
         };
-        # The address of the delete requests, for the queriers, query
-        # frontends, rulers, and the gateway. Its ClusterIP stays when the
-        # pod is replaced.
+        # The addresses of the delete requests, whose ClusterIPs stay when
+        # the pod is replaced: HTTP for the gateway, and gRPC for the
+        # queriers, query frontends, and rulers. Two Services, so that each
+        # caller is let through to its own port only.
         compactorService = componentService self.compactor {
           component = "compactor";
-          grpc = true;
+        };
+        compactorGrpcService = componentService self.compactor {
+          component = "compactor";
+          port = "grpc";
         };
 
         ruler =

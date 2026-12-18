@@ -6,10 +6,15 @@
 # mode (`loki.nginxFile` in production/helm/loki/templates/_helpers.tpl at
 # v3.7.11): pushes to the distributors, the rules API to the rulers, the
 # delete API to the compactor, tail with its WebSocket upgrade and the
-# rest of `/loki/api/v1/` to the query frontends. The chart also sends a
-# few per-pod pages (`/flush`, `/ingester/`, the index gateway's and
-# scheduler's ring pages) through Services of single pods; those are left
-# out, because a gateway reaches one pod of each component at random.
+# rest of `/loki/api/v1/` to the query frontends. Where this differs from
+# the chart:
+#   - `/ring` and `/memberlist` go to the distributors, which serve the
+#     same ingester ring and gossip pages, where the chart sends them to an
+#     ingester. The gateway then needs no route to the ingesters.
+#   - Left out: the per-pod pages (`/flush`, `/ingester/`, `/config`, and
+#     the index gateway's and scheduler's ring pages), since a gateway
+#     reaches one pod of each component at random; and `/ui`, Loki's
+#     experimental web UI.
 #
 # Each backend is an `upstream` group, so nginx resolves its Service name
 # once at start and needs no resolver. The Services are ClusterIP, so the
@@ -83,6 +88,9 @@ in
     proxy_read_timeout 600;
     proxy_send_timeout 600;
     proxy_http_version 1.1;
+    # A large query answer streams to the client from memory buffers, and
+    # is never spooled to /tmp, an emptyDir of 256Mi.
+    proxy_max_temp_file_size 0;
 
     default_type application/octet-stream;
     log_format main '$remote_addr [$time_local] $status "$request" $body_bytes_sent $request_time';

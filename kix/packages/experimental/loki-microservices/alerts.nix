@@ -18,7 +18,7 @@
 #                                           than run
 #   LokiIngestionRefusedDiskFull  critical  ingester volumes at
 #                                           `ingester.wal.disk_full_threshold`:
-#                                           two with three ingesters, else one
+#                                           two from three ingesters, else one
 #   LokiPodDiskFull               warning   with three ingesters, one volume
 #                                           at that threshold
 #   LokiDiskNearlyFull            warning   an ingester volume 10 points below
@@ -259,7 +259,12 @@ let
       severity = "critical";
       summary = "Loki refuses pushes because ingester volumes are full.";
       description = "{{ $value }} ingester volumes of ${instance} are at or above settings.ingester.wal.disk_full_threshold (${percent fullAt}), so Loki refuses ${
-        if quorum > 1 then "every push" else "the pushes of that ingester's streams"
+        if ingesters == 1 || (quorum > 1 && ingesters == 3) then
+          "every push"
+        else if quorum > 1 then
+          "the pushes of every stream two of them hold"
+        else
+          "the pushes of those ingesters' streams"
       }, and senders hold or drop the logs. ${diskAdvice}";
     };
   }

@@ -15,12 +15,13 @@ let
       what,
       table,
       text,
+      more ? "",
     }:
     lib.mkOption {
       type = lib.types.ints.positive;
       default = kix.availability.pick availability table;
       defaultText = lib.literalMD text;
-      description = "Number of ${what} pods.";
+      description = "Number of ${what} pods.${more}";
     };
 
   # Two pods above `none`, so one can stop while the other serves.
@@ -93,6 +94,10 @@ in
       restated in `settings.schema_config.configs`. Do not move it once the
       day has begun: the `bucket-guard` init container of the compactor
       refuses a later day, which would hide the logs between the two days.
+      The other components roll out only after the compactor is ready, so
+      the refusal stops the deploy before them. Their pods read the shared
+      config map, which is updated first, so one that restarts before the
+      day is set back reads the refused day.
     '';
   };
 
@@ -170,6 +175,7 @@ in
         zone = 3;
       };
       text = "1 at availability `none`, otherwise 3";
+      more = " From 3, Loki keeps each stream on three of them and takes a push that two accept, so one can stop. Below 3, each stream is on one ingester, and while it stops the pushes of its streams are refused. At availability `zone`, more ingesters than zones (which `replicasPerDomain` allows) can put two copies of a stream in one zone, and the build warns.";
     };
     # Unflushed chunks stay in memory for up to two hours
     # (`ingester.chunk_max_age`).
@@ -282,8 +288,8 @@ in
     // {
       enabled = lib.mkOption {
         type = lib.types.bool;
-        default = true;
-        description = "Run the pattern ingester, which finds the patterns in each stream's lines for Grafana's Logs Drilldown app (`pattern_ingester.enabled`). The loki package always runs it.";
+        default = false;
+        description = "Run the pattern ingester, which finds the patterns in each stream's lines for Grafana's Logs Drilldown app (`pattern_ingester.enabled`). Off by default: Loki 3.7.11 can start a distributor whose pattern-ingester tee has no tenant configs, and that distributor then crashes on its first push a pattern ingester accepts, and restarts. The process dies, so LokiPanics, which counts recovered panics, does not fire. The loki package always runs the pattern ingester.";
       };
     };
 

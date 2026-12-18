@@ -16,6 +16,7 @@
   prometheusStub,
   storageClassImport,
   netpolOn,
+  kixKeys,
   ...
 }:
 
@@ -23,6 +24,7 @@ let
   msPackage = import ../../../packages/experimental/loki-microservices;
   lokiPackage = import ../../../packages/experimental/loki;
   secretPackage = import ../../../packages/stable/secret;
+  pvcPackage = import ../../../packages/stable/persistent-volume-claim;
 
   # The instances of a loki-microservices in namespace `ns`, with
   # `config` over a `bucketFrom`, beside an s3Bucket stand-in.
@@ -115,9 +117,12 @@ in
   # ingesters, and on one with one.
   loki-microservices-components =
     let
-      node = msManifests { config = withRules; };
+      every = withRules // {
+        patternIngester.enabled = true;
+      };
+      node = msManifests { config = every; };
       none = msManifests {
-        config = withRules;
+        config = every;
         availability = "none";
       };
       want = {
@@ -152,12 +157,16 @@ in
     }";
 
   # The ruler runs only with `rules`, and the pattern ingester only with
-  # `patternIngester.enabled`, which config.yaml follows. The gateway
-  # routes the rules API only to a ruler that runs.
+  # `patternIngester.enabled`, off by default, which config.yaml follows.
+  # The gateway routes the rules API only to a ruler that runs.
   loki-microservices-optional-components =
     let
-      plain = msManifests { config.patternIngester.enabled = false; };
-      ruled = msManifests { config = withRules; };
+      plain = msManifests { };
+      ruled = msManifests {
+        config = withRules // {
+          patternIngester.enabled = true;
+        };
+      };
       gatewayConf = ms: (byName "loki-gateway" (ofKind "ConfigMap" ms)).data."nginx.conf";
     in
     (
@@ -182,7 +191,9 @@ in
       ms = msManifests { config = withRules; };
       ws = workloadsOf ms;
       has = w: prefix: builtins.any (lib.hasPrefix prefix) (argsOf ws.${w});
-      compactor = "-common.compactor-grpc-address=loki-compactor.logs.svc.";
+      compactor = "-common.compactor-grpc-address=loki-compactor-grpc.logs.svc.";
+      portsOf = svc: map (p: p.port) (byName svc (ofKind "Service" ms)).spec.ports;
+      gatewayConf = (byName "loki-gateway" (ofKind "ConfigMap" ms)).data."nginx.conf";
       indexGateway = "-tsdb.shipper.index-gateway-client.server-address=dns+loki-index-gateway-headless.logs.svc.";
       tail = "-frontend.tail-proxy-url=http://loki-querier.logs.svc.";
       cfg = configOf ms;
@@ -204,6 +215,13 @@ in
       && cfg.memberlist.cluster_label == "logs/loki"
       && !(cfg ? frontend)
       && !(cfg ? frontend_worker)
+      # The gateway reaches the compactor's HTTP port, and the components
+      # that filter deletes its gRPC port, each through a Service of its
+      # own.
+      && portsOf "loki-compactor" == [ 3100 ]
+      && portsOf "loki-compactor-grpc" == [ 9095 ]
+      && lib.hasInfix "server loki-compactor.logs.svc.cluster.local:3100;" gatewayConf
+      && lib.hasInfix "proxy_max_temp_file_size 0;" gatewayConf
     )
     || throw "loki-microservices addresses: ${builtins.toJSON (lib.mapAttrs (_: argsOf) ws)}";
 
@@ -235,10 +253,10 @@ in
     # No bucket: the dependency is required.
     && msFails { bucket = false; }
     && msFails { config.bucketFrom = null; }
-    # Two ingesters cannot keep a write going when one stops.
-    && msFails { config.ingester.replicas = 2; }
-    && !msFails { config.ingester.replicas = 3; }
+    # Every ingester count builds; below three each stream is on one.
     && !msFails { config.ingester.replicas = 1; }
+    && !msFails { config.ingester.replicas = 2; }
+    && !msFails { config.ingester.replicas = 3; }
     # A filesystem period would leave logs on one pod's claim.
     && msFails {
       config.settings.schema_config.configs = [
@@ -285,21 +303,43 @@ in
     let
       settings = s: msFails { config.settings = s; };
       flag = f: msFails { config.extraArgs = [ f ]; };
+      sharding =
+        c:
+        msFails {
+          config =
+            withRules
+            // c
+            // {
+              settings = lib.recursiveUpdate withRules.settings { ruler.enable_sharding = false; };
+            };
+        };
     in
-    settings { index_gateway.mode = "ring"; }
+    !msFails { config = withRules; }
+    && settings { index_gateway.mode = "ring"; }
+    && settings { server.grpc_listen_port = 9096; }
     && settings { frontend.scheduler_address = "scheduler:9095"; }
+    && settings { frontend.downstream_url = "http://querier:3100"; }
+    && settings { frontend_worker.scheduler_address = "scheduler:9095"; }
+    && settings { frontend_worker.frontend_address = "frontend:9095"; }
     && settings { frontend.tail_proxy_url = "http://querier:3100"; }
     && settings { common.compactor_grpc_address = "compactor:9095"; }
     && settings { storage_config.tsdb_shipper.index_gateway_client.server_address = "x:9095"; }
     && settings { pattern_ingester.enabled = false; }
     && settings { memberlist.join_members = [ "x:7946" ]; }
     && !settings { querier.max_concurrent = 8; }
+    # ruler.enable_sharding is the package's while two rulers share the
+    # groups, and the user's with one ruler.
+    && sharding { ruler.replicas = 2; }
+    && !sharding { ruler.replicas = 1; }
     && flag "-target=all"
     && flag "-common.compactor-grpc-address=x:9095"
     && flag "-querier.scheduler-address=x:9095"
     && flag "-frontend.tail-proxy-url=http://x"
     && flag "-index-gateway.mode=ring"
     && flag "-pattern-ingester.enabled=false"
+    && flag "-server.grpc-listen-port=9096"
+    && flag "-memberlist.join=x:7946"
+    && flag "-ruler.enable-sharding=false"
     && !flag "-log.format=json";
 
   # Under default deny, the ring policy lets every component pod reach the
@@ -437,10 +477,98 @@ in
     )
     || throw "loki-microservices optional dependencies";
 
+  # The compactor's bucket guard refuses a later `bucketFrom`, so every
+  # other Loki workload requires the compactor and rolls out after it.
+  # The gateway reads no bucket and does not wait.
+  loki-microservices-guard-order =
+    let
+      cluster = msCluster { config = withRules; };
+      compactorHash = builtins.unsafeDiscardStringContext cluster.instances.logs.loki.raw.compactor.out.identityHash;
+      requiresCompactor =
+        w: lib.hasInfix "requires:${compactorHash}" (w.metadata.annotations.${kixKeys.dependsOn} or "");
+      ws = workloadsOf (manifests cluster);
+      others = lib.removeAttrs ws [
+        "loki-compactor"
+        "loki-gateway"
+      ];
+    in
+    (
+      others != { }
+      && builtins.all requiresCompactor (builtins.attrValues others)
+      && !(requiresCompactor ws.loki-compactor)
+      && !(requiresCompactor ws.loki-gateway)
+    )
+    || throw "loki-microservices guard order: ${
+      builtins.toJSON (lib.mapAttrs (_: w: w.metadata.annotations.${kixKeys.dependsOn} or "") ws)
+    }";
+
+  # At `zone` the three ingesters need three zones: two are refused. With
+  # more ingesters than zones, which `replicasPerDomain` allows, two
+  # copies of a stream can share a zone, and the build warns; six
+  # ingesters in six zones do not.
+  loki-microservices-zones =
+    let
+      withZones =
+        zones: config: shared:
+        mkCluster [
+          { cluster.capabilities.availabilityZones = zones; }
+          (
+            { ref, ... }:
+            let
+              base = msInstances ref "logs" {
+                inherit config;
+                availability = "zone";
+              };
+            in
+            {
+              instances.logs = base // {
+                loki =
+                  base.loki
+                  // lib.optionalAttrs shared {
+                    replicasPerDomain."StatefulSet/loki-ingester" = {
+                      count = 2;
+                      reason = "test";
+                    };
+                  };
+              };
+            }
+          )
+        ];
+      three = [
+        "a"
+        "b"
+        "c"
+      ];
+      six = three ++ [
+        "d"
+        "e"
+        "f"
+      ];
+      warned =
+        cluster:
+        builtins.any (
+          w: lib.hasSuffix "ingestersShareZones" (w.rule or "")
+        ) cluster.instances.logs.loki._diagnostics.warnings;
+    in
+    (
+      evalFails (
+        withZones [
+          "a"
+          "b"
+        ] { } false
+      )
+      && !evalFails (withZones three { } false)
+      && !warned (withZones three { } false)
+      && warned (withZones three { ingester.replicas = 6; } true)
+      && !warned (withZones six { ingester.replicas = 6; } false)
+    )
+    || throw "loki-microservices zones";
+
   # Both packages answer `loki`. With both in availablePackages, a consumer
-  # that demands `loki` without wiring is refused; declaring the instance
-  # chooses one, whose `out` gives the gateway's address for queries and
-  # pushes alike.
+  # that demands `loki` without wiring is refused. The control: with either
+  # package alone on the shelf, the same cluster evaluates, so the refusal
+  # comes from the ambiguity. Declaring the instance chooses one, whose
+  # `out` gives the gateway's address for queries and pushes alike.
   loki-microservices-alias =
     let
       consumer = {
@@ -466,34 +594,67 @@ in
             root = self.cm;
           };
       };
-      withLoki =
-        declared:
+      # Kix adds a shelf package with its defaults, so the shelf copies set
+      # `bucketFrom`, the one option both need.
+      withDay =
+        package:
+        lib.setFunctionArgs (
+          args:
+          let
+            built = package args;
+          in
+          built
+          // {
+            options = built.options // {
+              bucketFrom = built.options.bucketFrom // {
+                default = "2024-01-01";
+              };
+            };
+          }
+        ) (lib.functionArgs package);
+      shelfCluster =
+        shelf: declared:
         mkCluster [
+          { cluster.availability.default = "none"; }
           (
             { ref, ... }:
             {
-              availablePackages = {
-                loki = lokiPackage;
-                loki-microservices = msPackage;
-              };
+              availablePackages = shelf;
+              # What either package needs beside it at `none`: a bucket
+              # for loki-microservices, and a claim for the loki package.
               instances.logs = {
                 reader.package = consumer;
-              }
-              // lib.optionalAttrs declared (
-                msInstances ref "logs" { }
-                // {
-                  loki = (msInstances ref "logs" { }).loki // {
-                    optional = true;
+                standard-class = storageClassImport "standard";
+                storage = {
+                  package = pvcPackage;
+                  config = {
+                    size = "1Gi";
+                    storageClassName = "standard";
                   };
-                }
-              );
+                };
+                inherit (msInstances ref "logs" { }) logs-bucket-key;
+                logs-bucket = (msInstances ref "logs" { }).logs-bucket // {
+                  aliases = [ "s3Bucket" ];
+                };
+              }
+              // lib.optionalAttrs declared {
+                loki = (msInstances ref "logs" { }).loki // {
+                  optional = true;
+                };
+              };
             }
           )
         ];
-      chosen = byName "reader" (ofKind "ConfigMap" (manifests (withLoki true)));
+      both = {
+        loki = withDay lokiPackage;
+        loki-microservices = withDay msPackage;
+      };
+      chosen = byName "reader" (ofKind "ConfigMap" (manifests (shelfCluster both true)));
     in
     (
-      evalFails (withLoki false)
+      evalFails (shelfCluster both false)
+      && !evalFails (shelfCluster { inherit (both) loki; } false)
+      && !evalFails (shelfCluster { inherit (both) loki-microservices; } false)
       && chosen.data.url == "http://loki.logs.svc.cluster.local:3100"
       && chosen.data.push == chosen.data.url
       &&
