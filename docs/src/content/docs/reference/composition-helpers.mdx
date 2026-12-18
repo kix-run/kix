@@ -420,13 +420,13 @@ Kix cannot see the pods an operator renders from a custom resource, so the build
 | `what` | The pods, as messages name them, such as `"The vminsert Deployment"`. |
 | `option` | The package option that can change their placement, such as `"extraSpec"`. It becomes the records' `option`. |
 | `replicas` | The replica count, or `null` when an autoscaler sets it. |
-| `podSpec` | The pod spec fields that place the pods: `topologySpreadConstraints` and `affinity`. |
-| `podLabels`, `namespace` | The pods' labels and namespace, which a spread constraint or anti-affinity term must select. |
+| `podSpec` | The pod spec fields that place the pods: `topologySpreadConstraints`, `affinity`, and any `nodeName` or `schedulerName`. |
+| `podLabels`, `namespace` | The labels every pod of the set carries, such as the operator's selector for it, and the pods' namespace. A spread constraint or anti-affinity term must select every pod that carries these labels, so its selector may name only labels and values they fix. |
 | `topology`, `zones` | `clusterConfig.cluster.topology` and `clusterConfig.cluster.capabilities.availabilityZones`. |
 | `strategy` | For pods the operator runs as a Deployment, the rollout as a Deployment `spec.strategy`; `null` for a StatefulSet. |
 | `replicasPerDomain` | `{ count; reason; }` when the package passed one to `spreadConstraints`, or `null`. |
 
-At `"node"` and `"zone"`, with more than one replica or `replicas = null`, it returns a `[K3077]` record when the placement lets replicas share a node or zone, a `[K1335]` record when `strategy` can start surge pods, and at `"zone"` a `[K1040]` record when the declared zones cannot hold the replicas. Below `"node"` it returns `[ ]`. For example:
+It returns a `[K0523]` record when `replicas` is a number with a fraction part. At `"node"` and `"zone"`, with more than one replica or `replicas = null`, it returns a `[K3077]` record when the placement lets replicas share a node or zone, a `[K1335]` record when `strategy` can start surge pods, and at `"zone"` a `[K1040]` record when the declared zones cannot hold the replicas. Below `"node"` it returns `[ ]`. For example:
 
 ```nix
 vminsert =

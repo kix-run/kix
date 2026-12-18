@@ -232,6 +232,12 @@ is a finding from the upstream source, not a default.
    At `node` and `zone`, placement a package writes on a Kix-rendered
    workload must keep replicas within the limit, or the build fails with
    `[K3077]`; an autoscaled workload leaves `spec.replicas` unset (`[K4298]`).
+   A spread's selector may name only labels the workload's `spec.selector`
+   fixes, and `operandProblems` takes the operator's own selector labels as
+   `podLabels`. Several replicas cannot share a `ReadWriteOnce` claim
+   (`[K3658]`): need `ReadWriteMany`, one replica with a ceiling and its
+   reason, or `volumeClaimTemplates`. A ceiling of `pod` on several replicas
+   needs its reason (`[K6847]`).
 7. Dependencies resolve their own level from the cluster default
    (`kix/lib/eval/instance.nix:86-98`); no consumer channel raises a
    provider's level. So check the mapping of each provider the package can
