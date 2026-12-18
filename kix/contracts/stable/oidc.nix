@@ -130,8 +130,8 @@ let
     scopeFail:
     scopeFail {
       id = "K6136";
-      message = "kix.contracts.oidc.helpers.client no longer takes `options`. Single sign-on is on whenever the instance has an `oidc` dependency, so the helper has no option to check.";
-      fix = "Remove `options = config.oidc;` from the call to kix.contracts.oidc.helpers.client.";
+      message = "`kix.contracts.oidc.helpers.client` no longer takes an `options` argument, so Kix stopped the build. Single sign-on is enabled whenever the dependency is wired, so the helper does not read package options.";
+      fix = "Remove `options` from the `kix.contracts.oidc.helpers.client` call in this package.";
     };
 in
 contract

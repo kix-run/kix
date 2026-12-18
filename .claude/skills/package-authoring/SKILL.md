@@ -277,9 +277,9 @@ the defaults fails there.
   and maps `kix.contracts.smtp.helpers.settings` onto its own settings (vaultwarden,
   grafana, plausible, immich); one that keeps mail settings elsewhere calls
   `kix.contracts.smtp.helpers.server` for the egress only (keycloak). One that signs users in takes `oidc ? null` and calls
-  `kix.contracts.oidc.helpers.client` (grafana, harbor, immich). A package that
-  takes the dependency under another name passes that name as `arg`, so errors
-  name the dependency the cluster sets.
+  `kix.contracts.oidc.helpers.client` (grafana, harbor, immich). If a package
+  takes an `smtp` or `oidc` dependency under another name, pass `arg = "<name>"`
+  to the helper so errors report that dependency name.
   A contract's own functions sit under its `helpers`, and its option schema
   under `options` (`options.oidc = kix.contracts.oidc.options { ... }`,
   `options.mail = kix.contracts.smtp.options`). Consumers hold the
