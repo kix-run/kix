@@ -96,20 +96,22 @@ in
       in `settings` if needed). Every `schema_config.configs` period before
       `bucketFrom` must set `object_store = "filesystem"`, one period must
       start on `bucketFrom`, and every period from `bucketFrom` onward must
-      set `object_store = "s3"`. Only filesystem periods must keep the
-      package's index prefix (`index_`) and period (`24h`). Without a
-      filesystem period, the periods before `bucketFrom` may be TSDB
-      periods in the bucket (`store = "tsdb"`, `object_store = "s3"`), as
-      when the instance reads a bucket another Loki wrote.
+      set `object_store = "s3"`, except when `schema_config.configs`
+      contains no `filesystem` period (for example, when adopting a bucket
+      written by another Loki installation), in which case periods before
+      `bucketFrom` may also use `object_store = "s3"`. Every bucket period
+      must set `store = "tsdb"`, while `filesystem` periods must keep
+      `index.prefix = "index_"` and `index.period = "24h"`.
 
-      With `tenants.overrides`, the package also locks
-      `runtime_config.file`. With `rules`, it locks `ruler.storage`,
-      `ruler.rule_path`, `ruler.wal.dir`, and
-      `storage_config.use_thanos_objstore`. With an alerting rule and an
-      alertmanager dependency, it locks `ruler.alertmanager_url` and
-      `ruler.enable_alertmanager_discovery`. With a recording rule, it
-      locks `ruler.remote_write.enabled`, and with a prometheusServer
-      dependency too, `ruler.remote_write.clients.prometheusServer`.
+      When `tenants.overrides` is non-empty, the package also locks
+      `runtime_config.file`. When `rules` is non-empty, it locks
+      `ruler.storage`, `ruler.rule_path`, `ruler.wal.dir`, and
+      `storage_config.use_thanos_objstore`; alerting rules with
+      `deps.alertmanager` also lock `ruler.alertmanager_url` and
+      `ruler.enable_alertmanager_discovery`, and recording rules lock
+      `ruler.remote_write.enabled` (plus
+      `ruler.remote_write.clients.prometheusServer` when
+      `deps.prometheusServer` provides `out.remoteWriteUrl`).
 
       Loki runs with `-config.expand-env=true`, so `''${NAME}` in a value
       reads the container's env var NAME (set it through `env`); an unset
@@ -138,11 +140,13 @@ in
       `-use-thanos-objstore`, `-local.chunk-directory`,
       `-compactor.delete-request-store`, and
       `-compactor.deletion-marker-object-store-prefix` also fail evaluation.
-      With `tenants.overrides`, so does `-runtime-config.file`. With
-      `rules`, so do `-ruler.storage.*`, `-ruler.rule-path`,
-      `-ruler.wal.dir`, and `-use-thanos-objstore`. Under the same
-      conditions as the settings above, so do `-ruler.alertmanager-url`,
-      `-ruler.alertmanager-discovery`, and `-ruler.remote-write.enabled`.
+      `-runtime-config.file` is also rejected when `tenants.overrides` is
+      non-empty. When `rules` is non-empty, `-ruler.storage.*`,
+      `-ruler.rule-path`, `-ruler.wal.dir`, and `-use-thanos-objstore` are
+      rejected, along with `-ruler.alertmanager-url` and
+      `-ruler.alertmanager-discovery` (for alerting rules with
+      `deps.alertmanager`) and `-ruler.remote-write.enabled` (for recording
+      rules).
     '';
   };
 

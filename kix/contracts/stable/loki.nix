@@ -22,19 +22,19 @@ let
     # check is no stricter than the consumers were before the contract, so
     # an import that worked keeps working.
     serviceUrl = {
-      shape = "the base URL of Loki's whole HTTP API, such as http://loki.logs.svc.cluster.local:3100";
+      shape = "a non-empty string giving the base URL of Loki's HTTP API, such as \"http://loki.logs.svc.cluster.local:3100\"";
       test = v: builtins.isString v && v != "";
     };
     # A writer appends /loki/api/v1/push. It uses `serviceUrl` when the
     # provider leaves this out.
     pushUrl = {
       required = false;
-      shape = "the http:// or https:// base URL of Loki's push API";
+      shape = "an http:// or https:// base URL for Loki's push API";
       test = isUrl;
     };
     version = {
       required = false;
-      shape = "the Loki version the instance runs, or null when its image tag names none";
+      shape = "a version string such as \"3.7.11\", or null when the image tag does not include a version";
       test = v: v == null || builtins.isString v;
     };
     # `enabled` is Loki's `auth_enabled`: with it on, Loki refuses a
@@ -43,7 +43,7 @@ let
     # (X-Scope-OrgID "a|b") needs. A provider may leave it out.
     tenants = {
       required = false;
-      shape = "{ enabled; multiTenantQueries ? ; }, each true or false";
+      shape = "an attribute set { enabled = true | false; } with optional multiTenantQueries = true | false and no other keys";
       test =
         v:
         builtins.isAttrs v

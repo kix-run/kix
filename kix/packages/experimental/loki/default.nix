@@ -822,8 +822,8 @@ in
                 else
                   scope.fail {
                     option = "settings.querier.multi_tenant_queries_enabled";
-                    message = "settings.querier.multi_tenant_queries_enabled must be true or false (it is ${builtins.toJSON multiTenantQueries}).";
-                    fix = "Set it to true or false.";
+                    message = "settings.querier.multi_tenant_queries_enabled must be a boolean (true or false), got ${builtins.toJSON multiTenantQueries}.";
+                    fix = "Set settings.querier.multi_tenant_queries_enabled to true or false, or remove it to keep the default (false).";
                   };
             };
           };

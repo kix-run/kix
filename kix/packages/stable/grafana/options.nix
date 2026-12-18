@@ -166,7 +166,7 @@ in
       type = lib.types.listOf (
         lib.types.addCheck lib.types.str kix.contracts.loki.helpers.validTenant
         // {
-          description = "Loki tenant ID: at most 150 letters, digits, and !-_.*'(), and neither \".\" nor \"..\"";
+          description = "Loki tenant ID (1 to 150 ASCII letters, digits, or !-_.*'(), excluding \".\" and \"..\")";
         }
       );
       default = [ ];
@@ -175,12 +175,14 @@ in
         "team-b"
       ];
       description = ''
-        Tenants the Loki datasource reads, sent as the `X-Scope-OrgID`
-        header. Required when the `loki` dependency has tenants on
-        (`out.tenants.enabled`), and refused when it has them off, since
-        Loki then ignores the header. More than one tenant queries across
-        them (`a|b`), which needs `querier.multi_tenant_queries_enabled` on
-        Loki. The header names tenants and authenticates no one.
+        Tenant IDs queried by the Loki datasource, sent in the
+        `X-Scope-OrgID` header. Required when `deps.loki` has
+        `out.tenants.enabled = true`, and rejected when `out.tenants.enabled`
+        is `false` (where Loki ignores the header). Listing multiple tenants
+        queries across all of them (`a|b`) and requires
+        `settings.querier.multi_tenant_queries_enabled = true` on the Loki
+        instance. `X-Scope-OrgID` only identifies tenants and does not
+        authenticate requests.
       '';
     };
   };

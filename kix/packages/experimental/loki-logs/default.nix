@@ -132,8 +132,8 @@ in
         assertion = false;
         option = "${a.option}.sinks.loki.tenant_id";
         dependency = "loki";
-        message = "deps.loki has tenants on (out.tenants.enabled = true), so Loki refuses every push without a tenant, and ${a.option} sets no sinks.loki.tenant_id.";
-        fix = "Set ${a.option}.sinks.loki.tenant_id to the tenant these logs belong to.";
+        message = "${a.option}.sinks.loki.tenant_id is not set, but deps.loki requires a tenant ID on every log push (out.tenants.enabled = true). Without a tenant ID, Loki rejects all logs from this agent.";
+        fix = "Set ${a.option}.sinks.loki.tenant_id to a Loki tenant ID, or set tenants.enabled = false on the Loki instance.";
       }) untenanted
     );
 

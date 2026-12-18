@@ -217,8 +217,8 @@ kix.monitor {
       expr = "sum by (namespace, service, user, rule_group) (increase(loki_prometheus_rule_evaluation_failures_total{${sel}}[15m])) > 0";
       "for" = "15m";
       severity = "warning";
-      summary = "Loki's ruler fails to evaluate rules.";
-      description = "${instance}'s ruler has failed to evaluate rules in group {{ $labels.rule_group }} of tenant {{ $labels.user }} for 15 minutes, so their alerts do not fire and their series are not recorded. Check its log for the rule's error, which is often a query that fails or runs over a limit.";
+      summary = "Loki's ruler is failing to evaluate rules.";
+      description = "${instance} has failed to evaluate rules in group {{ $labels.rule_group }} for tenant {{ $labels.user }} for 15 minutes. Alerts in that group will not fire and recording rules will not write metrics. Check the Loki pod logs for evaluation errors, such as invalid LogQL queries or exceeded query limits.";
     };
   }
   # The alertmanager package's Service is found by DNS SRV record; a lookup
@@ -229,8 +229,8 @@ kix.monitor {
       expr = "max by (namespace, service, user) (loki_prometheus_notifications_alertmanagers_discovered{${sel}}) == 0";
       "for" = "15m";
       severity = "warning";
-      summary = "Loki's ruler has no Alertmanager to send alerts to.";
-      description = "${instance}'s ruler has found no Alertmanager for tenant {{ $labels.user }} for 15 minutes, so the alerts its rules raise are dropped. Check its log for \"Error refreshing DNS targets\", and that the Alertmanager's pods are running.";
+      summary = "Loki's ruler has discovered no Alertmanager endpoints.";
+      description = "${instance}'s ruler has discovered no Alertmanager endpoints for tenant {{ $labels.user }} for 15 minutes, so firing alerts are being dropped. Check the Loki pod logs for \"Error refreshing DNS targets\" and verify that the Alertmanager pods are Ready.";
     };
   }
   // lib.optionalAttrs writesRemote {
@@ -238,8 +238,8 @@ kix.monitor {
       expr = "max by (namespace, service, tenant, remote_name) (loki_ruler_wal_prometheus_remote_storage_highest_timestamp_in_seconds{${sel}} - ignoring (remote_name, url) group_right loki_ruler_wal_prometheus_remote_storage_queue_highest_sent_timestamp_seconds{${sel}}) > 600";
       "for" = "15m";
       severity = "warning";
-      summary = "Loki's ruler falls behind writing recorded series.";
-      description = "${instance}'s ruler has not sent tenant {{ $labels.tenant }}'s recorded series to {{ $labels.remote_name }} for {{ $value | humanizeDuration }}, so dashboards and alerts that read them see gaps. Check its log for \"Failed to send batch\", and that the remote-write endpoint is reachable.";
+      summary = "Loki's ruler is falling behind on remote write.";
+      description = "${instance}'s ruler is {{ $value | humanizeDuration }} behind on sending recorded metrics for tenant {{ $labels.tenant }} to {{ $labels.remote_name }}, leaving gaps in dashboards and alerts that query those series. Check the Loki pod logs for \"Failed to send batch\" and verify that the remote-write endpoint is reachable.";
     };
   }
   // lib.optionalAttrs (memoryBytes != null && memoryBytes > 0) {

@@ -418,11 +418,11 @@ let
       renamed = builtins.filter (
         p: onClaim p && ((p.index.prefix or null) != "index_" || (p.index.period or null) != "24h")
       ) configs;
-      before =
+      schemaRule =
         if hasFilesystem then
-          "Every period before ${bucket.from} must set object_store = \"filesystem\""
+          "Every period before ${bucket.from} must set object_store = \"filesystem\", one period must start on ${bucket.from} with object_store = \"s3\" (or \"aws\"), and every later period must also use \"s3\" (or \"aws\")"
         else
-          "Every period before ${bucket.from} must set object_store = \"s3\" (with no filesystem period, those periods are in the bucket)";
+          "Because no period uses object_store = \"filesystem\", every period must set object_store = \"s3\" (or \"aws\") and at least one period must start on ${bucket.from}";
     in
     if bucket == null then
       merged
@@ -430,24 +430,24 @@ let
       scope.fail {
         option = "settings.schema_config.configs";
         id = "K5155";
-        message = "With deps.s3Bucket, every schema period in the bucket must set store = \"tsdb\", because Loki 4.0 removes the BoltDB shipper. Periods with another store: ${builtins.toJSON notTsdb}.";
-        fix = "Set store = \"tsdb\" and schema = \"v13\" on these periods. A bucket another Loki wrote with the BoltDB shipper needs that Loki to move to TSDB first.";
+        message = "settings.schema_config.configs contains bucket periods whose store is not \"tsdb\": ${builtins.toJSON notTsdb}. When deps.s3Bucket is set, every bucket period must use store = \"tsdb\" (Loki 4.0 removes boltdb-shipper).";
+        fix = "Set store = \"tsdb\" and schema = \"v13\" on every bucket period in settings.schema_config.configs. If you are adopting a bucket written with boltdb-shipper, migrate that Loki installation to TSDB before moving the bucket to this package.";
       }
     else if renamed != [ ] then
       scope.fail {
         option = "settings.schema_config.configs";
-        message = "When deps.s3Bucket is set, every filesystem entry in settings.schema_config.configs must set index.prefix = \"index_\" and index.period = \"24h\" so the bucket-guard init container can check existing index tables on the PersistentVolumeClaim. Non-matching entries: ${builtins.toJSON renamed}.";
-        fix = "Set index = { prefix = \"index_\"; period = \"24h\"; } on every filesystem entry in settings.schema_config.configs.";
+        message = "When deps.s3Bucket is set, every entry with object_store = \"filesystem\" in settings.schema_config.configs must set index.prefix = \"index_\" and index.period = \"24h\" so the bucket-guard init container can check existing index tables on the PersistentVolumeClaim. Non-matching entries: ${builtins.toJSON renamed}.";
+        fix = "Set index = { prefix = \"index_\"; period = \"24h\"; } on every entry with object_store = \"filesystem\" in settings.schema_config.configs.";
       }
     else if wrong == [ ] && startsOnTime then
       merged
     else
       scope.fail {
         option = "settings.schema_config.configs";
-        message = "settings.schema_config.configs does not match bucketFrom (\"${bucket.from}\"). ${before}, one period must start on ${bucket.from}, and every period from ${bucket.from} onward must set object_store = \"s3\". Invalid or incomplete periods: ${
+        message = "settings.schema_config.configs does not match bucketFrom (\"${bucket.from}\"). ${schemaRule}. Invalid or incomplete periods: ${
           builtins.toJSON (if wrong != [ ] then wrong else configs)
         }.";
-        fix = "Include the package's built-in periods when overriding schema_config.configs, and set object_store = \"s3\" on the period starting at ${bucket.from} and on any later periods. To read a bucket another Loki wrote, restate its periods, leave out the filesystem period, and set bucketFrom to the start of its first period.";
+        fix = "If this instance started on a PersistentVolumeClaim, include the built-in filesystem period (from = \"${filesystemFrom}\", object_store = \"filesystem\") before ${bucket.from}, and set object_store = \"s3\" on a period starting at ${bucket.from} and on any later periods. To adopt a bucket written by another Loki installation, omit the filesystem period, copy that installation's TSDB periods into settings.schema_config.configs, and set bucketFrom to the start date of its first period.";
       };
 
   # The `retention` options own these paths.

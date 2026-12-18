@@ -4,4 +4,4 @@ packages = ["experimental/loki"]
 id = "K5155"
 permanent = true
 +++
-With an `s3Bucket` dependency, set `store = "tsdb"` on every schema period in the bucket. The build now stops with `[K5155]` when a bucket period in `settings.schema_config.configs` uses another store, such as `boltdb-shipper`, because Loki 4.0 removes the BoltDB shipper. Before, only the periods' `object_store` was checked.
+On any `loki` instance with `deps.s3Bucket` and custom `settings.schema_config.configs`, set `store = "tsdb"` (and `schema = "v13"`) on every bucket schema period (`object_store = "s3"` or `"aws"`). Kix now fails the build with `[K5155]` when a bucket period uses any other store, such as `boltdb-shipper`, which Loki 4.0 removes. Previously, `loki` checked only `object_store` on custom schema periods.

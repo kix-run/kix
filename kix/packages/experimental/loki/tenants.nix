@@ -28,16 +28,17 @@ in
         type = lib.types.bool;
         default = false;
         description = ''
-          Require a tenant on every request (Loki's `auth_enabled`). Loki
-          then refuses a request without an `X-Scope-OrgID` header, and
-          keeps each tenant's logs apart. With it off, Loki stores and reads
-          everything as the tenant `fake`. A store must be read with the
-          setting it was written with, or its logs are not found.
+          Require a tenant ID on every request (`auth_enabled` in Loki). When
+          enabled, Loki rejects requests without an `X-Scope-OrgID` header and
+          stores each tenant's logs separately. When disabled, Loki stores and
+          queries all logs under the tenant `fake`. Changing `tenants.enabled`
+          on an existing store hides previously written logs because Loki
+          looks under a different tenant prefix.
 
-          The header names a tenant and authenticates no one: anything that
-          reaches Loki can read or write any tenant, so network policy stays
-          the access control. Consumers read this setting from the
-          instance's `out.tenants`.
+          `X-Scope-OrgID` only identifies a tenant and does not authenticate
+          callers: any workload that can reach Loki over the network can read
+          or write any tenant, so network policies remain the access control.
+          Consumers read this setting from `out.tenants.enabled`.
         '';
       };
 
@@ -50,12 +51,12 @@ in
                   type = lib.types.nullOr kix.types.promDuration;
                   default = null;
                   example = "720h";
-                  description = "How long Loki keeps this tenant's streams that no `streams` entry matches, as a whole-day Prometheus duration, or `\"0s\"` to keep them indefinitely. Null keeps the instance's `retention.period`.";
+                  description = "Default log retention period for this tenant's streams not matched by `streams`, as a whole-day Prometheus duration (such as `\"720h\"`), or `\"0s\"` to keep logs indefinitely. Defaults to the instance's `retention.period` when `null`.";
                 };
                 streams = lib.mkOption {
                   type = lib.types.nullOr (lib.types.listOf streamType);
                   default = null;
-                  description = "Per-stream retention rules for this tenant, as in the instance's `retention.streams`. They replace the instance's rules for this tenant. Null keeps the instance's `retention.streams`.";
+                  description = "Per-stream retention rules for this tenant, using the same format as `retention.streams`. When non-null, this list replaces the instance's `retention.streams` for this tenant; `null` inherits the instance's `retention.streams`.";
                 };
               };
               limits = lib.mkOption {
@@ -64,7 +65,7 @@ in
                 example = {
                   ingestion_rate_mb = 8;
                 };
-                description = "Other limits for this tenant, as `limits_config` keys. Set retention with `retention` instead.";
+                description = "Additional per-tenant limits using Loki `limits_config` keys (such as `ingestion_rate_mb`). Configure log retention under `retention` instead of setting `retention_period` or `retention_stream` here.";
               };
             };
           }
@@ -75,11 +76,12 @@ in
           team-b.limits.ingestion_rate_mb = 8;
         };
         description = ''
-          Limits for one tenant, keyed by tenant ID, over the instance's own
-          (`limits_config`). The package writes them to Loki's runtime
-          config file (`runtime_config.file`), which Loki reloads without a
-          restart. The retention periods must be whole days, as in
-          `retention`. Without `tenants.enabled`, the only tenant is `fake`.
+          Per-tenant limit and retention overrides, keyed by tenant ID. Kix
+          writes these entries to Loki's runtime config file
+          (`runtime_config.file`), which Loki reloads on updates without
+          restarting the pod. Retention durations must be whole multiples of
+          24 hours, just like `retention`. When `tenants.enabled` is `false`,
+          only the `"fake"` tenant is allowed.
         '';
       };
     };
@@ -100,8 +102,8 @@ in
         t:
         map (k: {
           option = "${option t}.limits.${k}";
-          message = "${option t}.limits sets ${k}, which the tenant's retention options set, so Kix can check it.";
-          fix = "Remove it from limits, and set ${option t}.retention.${
+          message = "${option t}.limits sets ${k} directly. Configure per-tenant retention through ${option t}.retention instead so Kix can validate the duration.";
+          fix = "Remove ${k} from ${option t}.limits and set ${option t}.retention.${
             if k == "retention_period" then "period" else "streams"
           } instead.";
         }) (builtins.filter (k: overrides.${t}.limits ? ${k}) retentionKeys)
@@ -124,15 +126,15 @@ in
       problems =
         map (t: {
           option = "tenants.overrides";
-          message = "tenants.overrides names the tenant ${builtins.toJSON t}, which Loki refuses as a tenant ID. A tenant ID has at most 150 characters of letters, digits, and !-_.*'(), and is neither \".\" nor \"..\".";
-          fix = "Rename the tenant.";
+          message = "tenants.overrides contains an invalid Loki tenant ID (${builtins.toJSON t}). Tenant IDs must be 1 to 150 characters using only ASCII letters, digits, and !-_.*'(), and cannot be \".\" or \"..\".";
+          fix = "Replace ${builtins.toJSON t} in tenants.overrides with a valid Loki tenant ID.";
         }) invalid
         ++ lib.optional (!enabled && notFake != [ ]) {
           option = "tenants.overrides";
-          message = "tenants.overrides names ${
+          message = "tenants.overrides configures ${
             lib.concatMapStringsSep ", " builtins.toJSON notFake
-          }, but tenants.enabled is false, so Loki stores every log as the tenant \"fake\" and never applies those limits.";
-          fix = "Set tenants.enabled = true, or key the limits under \"fake\".";
+          }, but tenants.enabled is false. In single-tenant mode, Loki stores all logs under the tenant \"fake\" and ignores overrides for other tenants.";
+          fix = "Set tenants.enabled = true, or move those overrides under tenants.overrides.fake.";
         }
         ++ retentionInLimits;
       retentions = map (t: {

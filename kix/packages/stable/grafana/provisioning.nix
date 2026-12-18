@@ -33,22 +33,22 @@ let
       fail {
         option = "lokiDatasource.tenants";
         dependency = "loki";
-        message = "deps.loki has tenants on (out.tenants.enabled = true), so Loki refuses a query without a tenant, and lokiDatasource.tenants is empty.";
-        fix = "Set lokiDatasource.tenants to the tenants the datasource reads.";
+        message = "lokiDatasource.tenants is empty, but deps.loki requires a tenant ID on every query (out.tenants.enabled = true). Without a tenant ID, Loki rejects all queries from Grafana.";
+        fix = "Set lokiDatasource.tenants to one or more tenant IDs (for example, [ \"team-a\" ]), or set tenants.enabled = false on the Loki instance.";
       }
     else if enabled == false && tenants != [ ] then
       fail {
         option = "lokiDatasource.tenants";
         dependency = "loki";
-        message = "lokiDatasource.tenants is set, but deps.loki has tenants off (out.tenants.enabled = false), so Loki ignores the tenant and serves every log as the tenant \"fake\".";
-        fix = "Remove lokiDatasource.tenants, or turn tenants on in the Loki instance.";
+        message = "lokiDatasource.tenants is set, but deps.loki has multi-tenancy disabled (out.tenants.enabled = false). In single-tenant mode, Loki ignores X-Scope-OrgID and serves all logs from the \"fake\" tenant.";
+        fix = "Remove lokiDatasource.tenants (or set it to [ ]), or set tenants.enabled = true on the Loki instance.";
       }
     else if builtins.length tenants > 1 && acrossTenants == false then
       fail {
         option = "lokiDatasource.tenants";
         dependency = "loki";
-        message = "lokiDatasource.tenants names ${toString (builtins.length tenants)} tenants, which queries across them, and deps.loki has querier.multi_tenant_queries_enabled off (out.tenants.multiTenantQueries = false), so Loki refuses those queries.";
-        fix = "Set settings.querier.multi_tenant_queries_enabled = true on the Loki instance, or name one tenant.";
+        message = "lokiDatasource.tenants lists ${toString (builtins.length tenants)} tenants, but deps.loki has multi-tenant queries disabled (out.tenants.multiTenantQueries = false). Loki rejects queries spanning multiple tenants unless multi_tenant_queries_enabled is on.";
+        fix = "Set settings.querier.multi_tenant_queries_enabled = true on the Loki instance, or list only one tenant in lokiDatasource.tenants.";
       }
     else if tenants == [ ] then
       null

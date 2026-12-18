@@ -54,8 +54,8 @@ tests:
               user: team-a
               rule_group: /var/loki/rules-temp/team-a/tests;loki-tenants-test
             exp_annotations:
-              summary: "Loki's ruler fails to evaluate rules."
-              description: "Loki logs/loki's ruler has failed to evaluate rules in group /var/loki/rules-temp/team-a/tests;loki-tenants-test of tenant team-a for 15 minutes, so their alerts do not fire and their series are not recorded. Check its log for the rule's error, which is often a query that fails or runs over a limit."
+              summary: "Loki's ruler is failing to evaluate rules."
+              description: "Loki logs/loki has failed to evaluate rules in group /var/loki/rules-temp/team-a/tests;loki-tenants-test for tenant team-a for 15 minutes. Alerts in that group will not fire and recording rules will not write metrics. Check the Loki pod logs for evaluation errors, such as invalid LogQL queries or exceeded query limits."
       - eval_time: 50m
         alertname: LokiRulerNoAlertmanager
         exp_alerts:
@@ -65,8 +65,8 @@ tests:
               service: loki
               user: team-a
             exp_annotations:
-              summary: "Loki's ruler has no Alertmanager to send alerts to."
-              description: "Loki logs/loki's ruler has found no Alertmanager for tenant team-a for 15 minutes, so the alerts its rules raise are dropped. Check its log for \"Error refreshing DNS targets\", and that the Alertmanager's pods are running."
+              summary: "Loki's ruler has discovered no Alertmanager endpoints."
+              description: "Loki logs/loki's ruler has discovered no Alertmanager endpoints for tenant team-a for 15 minutes, so firing alerts are being dropped. Check the Loki pod logs for \"Error refreshing DNS targets\" and verify that the Alertmanager pods are Ready."
       - eval_time: 50m
         alertname: LokiRulerRemoteWriteBehind
         exp_alerts:
@@ -77,5 +77,5 @@ tests:
               tenant: team-a
               remote_name: team-a-rw-prometheusServer
             exp_annotations:
-              summary: "Loki's ruler falls behind writing recorded series."
-              description: "Loki logs/loki's ruler has not sent tenant team-a's recorded series to team-a-rw-prometheusServer for 1h 6m 40s, so dashboards and alerts that read them see gaps. Check its log for \"Failed to send batch\", and that the remote-write endpoint is reachable."
+              summary: "Loki's ruler is falling behind on remote write."
+              description: "Loki logs/loki's ruler is 1h 6m 40s behind on sending recorded metrics for tenant team-a to team-a-rw-prometheusServer, leaving gaps in dashboards and alerts that query those series. Check the Loki pod logs for \"Failed to send batch\" and verify that the remote-write endpoint is reachable."

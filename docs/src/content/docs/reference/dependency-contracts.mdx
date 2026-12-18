@@ -188,25 +188,25 @@ Until the pods restart with the new image, PostgreSQL does not have the new upda
 
 ## Loki (`kix.contracts.loki`)
 
-`kix.contracts.loki` (`kix/contracts/stable/loki.nix`) defines the contract for a Loki that serves Loki's HTTP API. The experimental `loki` package provides it, and a `kix.mkImport` can stand in for a Loki that Kix does not run. `loki-logs` pushes to it, and `grafana` reads it as a data source. Both take it as their `loki` dependency.
+`kix.contracts.loki` (`kix/contracts/stable/loki.nix`) defines the contract for servers exposing the Loki HTTP API. The experimental `loki` package provides it in-cluster, and `kix.mkImport` can declare an external Loki server. Consumers (`grafana` and `loki-logs`) request it as their `loki` dependency.
 
 ### `loki` fields
 
 | Field | Required | Type / shape | Description |
 | --- | --- | --- | --- |
-| `serviceUrl` | Yes | non-empty `str` | Base URL of Loki's whole HTTP API, such as `http://loki.logs.svc.cluster.local:3100`. Push, query, rules, delete, and tail all answer under it. |
-| `pushUrl` | No (required on provider `check`) | `http://` or `https://` URL | Base URL of the push API. A writer appends `/loki/api/v1/push`, and uses `serviceUrl` when the provider leaves this out. |
-| `version` | No (required on provider `check`) | `str` or `null` | The Loki version the instance runs, or `null` when its image tag names none. |
-| `tenants` | No (required on provider `check`) | `{ enabled; multiTenantQueries ? ; }`, each a `bool` | `enabled` is Loki's `auth_enabled`: with it on, Loki refuses a request without an `X-Scope-OrgID` header. `multiTenantQueries` is `querier.multi_tenant_queries_enabled`, which a query across tenants (`X-Scope-OrgID: a\|b`) needs. |
+| `serviceUrl` | Yes | non-empty `str` | Base URL of the Loki HTTP API (for example, `http://loki.logs.svc.cluster.local:3100`), serving push, query, ruler, delete, and tail endpoints. |
+| `pushUrl` | No (required on provider `check`) | `http://` or `https://` URL | Base URL for log ingestion. Log shippers append `/loki/api/v1/push`, falling back to `serviceUrl` when `pushUrl` is omitted. |
+| `version` | No (required on provider `check`) | `str` or `null` | Running Loki version string, or `null` when the image tag does not include a version. |
+| `tenants` | No (required on provider `check`) | `{ enabled = bool; multiTenantQueries ? bool; }` | Multi-tenancy settings. When `enabled` (`auth_enabled` in Loki) is `true`, Loki rejects requests without an `X-Scope-OrgID` header. Optional `multiTenantQueries` (`querier.multi_tenant_queries_enabled` in Loki) indicates whether Loki accepts queries across multiple tenants (`X-Scope-OrgID: a\|b`). |
 
-A `kix.mkImport` may set only `serviceUrl`. A consumer then cannot know whether Loki wants a tenant: `loki-logs` sends the tenant its own settings name, if any, and `grafana` sends `lokiDatasource.tenants`, if set. With `tenants.enabled = true`, `loki-logs` refuses every agent that names no `sinks.loki.tenant_id`, and `grafana` requires `lokiDatasource.tenants`. The header names a tenant and authenticates no one, so network policy stays the access control.
+A `kix.mkImport` only needs to set `serviceUrl`. When `tenants` is omitted, consumers do not know whether the server requires a tenant header: `loki-logs` sends `sinks.loki.tenant_id` only if configured, and `grafana` sends `lokiDatasource.tenants` only if non-empty. When `tenants.enabled` is `true`, `loki-logs` requires `sinks.loki.tenant_id` on every enabled agent, and `grafana` requires `lokiDatasource.tenants` (refusing multiple tenants if `tenants.multiTenantQueries` is `false`). When `tenants.enabled` is `false`, `grafana` rejects `lokiDatasource.tenants`. Because `X-Scope-OrgID` only identifies a tenant and does not authenticate requests, network policies remain the access control.
 
 ### `loki` helper functions
 
 | Helper | Signature | Behavior |
 | --- | --- | --- |
-| `kix.contracts.loki.helpers.tenantsEnabled` | `dep -> bool or null` | Returns `dep.out.tenants.enabled`, or `null` when the provider leaves `tenants` out. |
-| `kix.contracts.loki.helpers.validTenant` | `string -> bool` | Returns whether Loki accepts the string as a tenant ID: at most 150 letters, digits, and `!-_.*'()`, and neither `.` nor `..`. |
+| `kix.contracts.loki.helpers.tenantsEnabled` | `dep -> bool or null` | Returns `dep.out.tenants.enabled`, or `null` when `dep` is `null` or `dep.out` omits `tenants`. |
+| `kix.contracts.loki.helpers.validTenant` | `str -> bool` | Returns `true` when the string is a valid Loki tenant ID: 1 to 150 ASCII letters, digits, or `!-_.*'()`, excluding `.` and `..`. |
 
 ---
 

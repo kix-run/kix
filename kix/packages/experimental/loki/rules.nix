@@ -20,7 +20,7 @@ let
       a: builtins.all (n: builtins.match labelName n != null) (builtins.attrNames a)
     )
     // {
-      description = "attribute set of ${elemType.description} whose names are letters, digits, and `_`, not starting with a digit";
+      description = "attribute set of ${elemType.description} values whose keys contain only ASCII letters, digits, and `_`, and do not start with a digit";
     };
 
   rule = lib.types.submodule {
@@ -28,7 +28,7 @@ let
       alert = lib.mkOption {
         type = lib.types.nullOr lib.types.nonEmptyStr;
         default = null;
-        description = "Name of the alert this rule raises. Set exactly one of `alert` and `record`.";
+        description = "Alert name for an alerting rule. Set `alert` for an alerting rule or `record` for a recording rule.";
       };
       # Loki 3.7.11 refuses a file whose recording rule names a series
       # outside this pattern, or whose label or annotation names fall
@@ -36,7 +36,7 @@ let
       record = lib.mkOption {
         type = lib.types.nullOr (lib.types.strMatching "[a-zA-Z_:][a-zA-Z0-9_:]*");
         default = null;
-        description = "Name of the series this recording rule writes through remote write: letters, digits, `_`, and `:`, not starting with a digit. Set exactly one of `alert` and `record`.";
+        description = "Metric name written via remote write for a recording rule (ASCII letters, digits, `_`, and `:`, starting with a letter, `_`, or `:`). Set `record` for a recording rule or `alert` for an alerting rule.";
       };
       expr = lib.mkOption {
         type = lib.types.nonEmptyStr;
@@ -46,7 +46,7 @@ let
       for = lib.mkOption {
         type = lib.types.nullOr kix.types.promDuration;
         default = null;
-        description = "How long the alert's condition holds before it fires. Alerts only.";
+        description = "Duration the condition must stay true before the alert fires (for example, `\"10m\"`). Allowed on alerting rules only.";
       };
       labels = lib.mkOption {
         type = namedAttrs lib.types.str;
@@ -56,7 +56,7 @@ let
       annotations = lib.mkOption {
         type = namedAttrs lib.types.str;
         default = { };
-        description = "Annotations on the alert, such as `summary` and `description`. Alerts only.";
+        description = "Annotations attached to firing alerts, such as `summary` and `description`. Allowed on alerting rules only.";
       };
     };
   };
@@ -70,16 +70,16 @@ let
       interval = lib.mkOption {
         type = lib.types.nullOr kix.types.promDuration;
         default = null;
-        description = "How often the group's rules run. Null uses the ruler's `evaluation_interval` (1m).";
+        description = "How often the group's rules are evaluated. Defaults to `settings.ruler.evaluation_interval` (`1m` unless overridden).";
       };
       limit = lib.mkOption {
         type = lib.types.nullOr lib.types.ints.unsigned;
         default = null;
-        description = "Most alerts or series one run of a rule may produce. Null or 0 sets no limit.";
+        description = "Maximum number of alerts or time series each rule in the group may produce per evaluation. `null` or `0` imposes no limit.";
       };
       rules = lib.mkOption {
         type = lib.types.listOf rule;
-        description = "The group's rules, run in order.";
+        description = "Rules in this group, evaluated sequentially in list order.";
       };
     };
   };
@@ -87,7 +87,7 @@ let
   file = lib.types.submodule {
     options.groups = lib.mkOption {
       type = lib.types.listOf group;
-      description = "Rule groups, in Prometheus rule file format.";
+      description = "List of rule groups in this file.";
     };
   };
 
@@ -143,21 +143,25 @@ in
       };
     };
     description = ''
-      Rules for Loki's ruler, as `rules.<tenant>.<file>`, each file a set
-      of rule groups. The ruler runs each tenant's rules over that
-      tenant's logs. Without `tenants.enabled` the only tenant is `fake`.
-      A tenant ID here is also the name of a ConfigMap and a volume, so it
-      is lowercase letters, digits, and `-`, at most 57 characters.
+      Alerting and recording rule files for Loki's ruler, keyed by tenant
+      and file name (`rules.<tenant>.<file>`). Loki evaluates each tenant's
+      rules against that tenant's logs; when `tenants.enabled` is `false`,
+      all logs belong to the tenant `fake`. Because each tenant's rules are
+      mounted from a ConfigMap volume named `rules-<tenant>`, tenant IDs in
+      `rules` must be valid DNS labels of at most 57 characters (lowercase
+      ASCII letters, digits, and `-`, starting and ending with a letter or
+      digit).
 
-      An alerting rule (`alert`) sends to the `alertmanager` dependency,
-      found by DNS SRV record, or to its `out.serviceUrl` when the
-      provider names no `portName` and `fqdn`, such as a `kix.mkImport`.
-      Without the dependency it sends to `settings.ruler.alertmanager_url`. A recording
-      rule (`record`) writes through remote write to the `prometheusServer`
-      dependency's `out.remoteWriteUrl`, or to the clients in
-      `settings.ruler.remote_write.clients` without one. The build checks
-      each file's shape. It does not parse the LogQL in `expr`, which Loki
-      checks when it loads the file.
+      Alerting rules (`alert`) send notifications to `deps.alertmanager`
+      (via DNS SRV discovery when the provider exposes `out.portName` and
+      `out.fqdn`, or directly to `out.serviceUrl` on a `kix.mkImport`), or
+      to `settings.ruler.alertmanager_url` when `deps.alertmanager` is not
+      wired. Recording rules (`record`) send metrics via remote write to
+      `out.remoteWriteUrl` on `deps.prometheusServer`, or to
+      `settings.ruler.remote_write.clients` when no `remoteWriteUrl` is
+      available. Kix validates the structure of every rule file during
+      evaluation; Loki parses the LogQL `expr` strings when loading the
+      files at runtime.
     '';
   };
 
@@ -206,31 +210,36 @@ in
             lib.concatMap (
               r:
               let
-                ruleName =
+                what =
                   if r.alert != null then
-                    r.alert
+                    "${f.where}, group ${builtins.toJSON g.name}, rule ${builtins.toJSON r.alert}"
                   else if r.record != null then
-                    r.record
+                    "${f.where}, group ${builtins.toJSON g.name}, rule ${builtins.toJSON r.record}"
                   else
-                    r.expr;
-                what = "${f.where}, group ${builtins.toJSON g.name}, rule ${builtins.toJSON ruleName}";
+                    "${f.where}, group ${builtins.toJSON g.name}, rule with expr ${builtins.toJSON r.expr}";
               in
               if (r.alert == null) == (r.record == null) then
                 [
                   {
                     message = "${what} sets ${
                       if r.alert == null then "neither alert nor record" else "both alert and record"
-                    }. A rule is either an alerting rule or a recording rule.";
-                    fix = "Set exactly one of alert and record on the rule.";
+                    }. Each rule must be either an alerting rule (alert) or a recording rule (record).";
+                    fix =
+                      if r.alert == null then
+                        "Add alert = \"<AlertName>\" or record = \"<metric_name>\" to this rule."
+                      else
+                        "Keep either alert or record on this rule and remove the other.";
                   }
                 ]
               else if r.record != null && (r.for != null || r.annotations != { }) then
+                let
+                  badFields = lib.optional (r.for != null) "for" ++ lib.optional (r.annotations != { }) "annotations";
+                  badText = lib.concatStringsSep " and " badFields;
+                in
                 [
                   {
-                    message = "${what} is a recording rule and sets ${
-                      if r.for != null then "for" else "annotations"
-                    }, which only an alerting rule takes. Loki refuses the file.";
-                    fix = "Remove it from the rule, or make the rule an alerting rule with alert.";
+                    message = "${what} is a recording rule (record = ${builtins.toJSON r.record}) but sets ${badText}, which Loki only allows on alerting rules.";
+                    fix = "Remove ${badText} from this rule, or replace record with alert to make it an alerting rule.";
                   }
                 ]
               else
@@ -239,26 +248,26 @@ in
           ) f.groups;
         in
         lib.optional (!fileName f.file) {
-          message = "${f.where} is not a usable file name. The ruler reads each file of a tenant's rule directory, and a name must start with a letter, a digit, `_`, or `-`, and hold only those and `.`.";
-          fix = "Rename the file.";
+          message = "${f.where} uses an invalid rule file name (${builtins.toJSON f.file}). Rule file names become ConfigMap keys mounted in the tenant's rule directory: they must start with an ASCII letter, digit, `_`, or `-`, and contain only those characters and `.`.";
+          fix = "Rename ${builtins.toJSON f.file} under rules.${builtins.toJSON f.tenant} to a valid file name (such as \"alerts\" or \"shop.rules\").";
         }
         ++ map (n: {
-          message = "${f.where} has more than one group named ${builtins.toJSON n}. Loki refuses a file that repeats a group name.";
-          fix = "Rename one of the groups.";
+          message = "${f.where} defines multiple rule groups named ${builtins.toJSON n}. Loki rejects rule files with duplicate group names.";
+          fix = "Give each group in ${f.where}.groups a unique name, or merge the duplicate ${builtins.toJSON n} groups.";
         }) repeated
         ++ map (p: p // { option = "rules"; }) ruleProblems
       ) files;
 
       tenantProblems =
         map (t: {
-          message = "rules names the tenant ${builtins.toJSON t}, which cannot name the ConfigMap and volume that hold its rules. A tenant here is lowercase letters, digits, and -, at most 57 characters, starting and ending with a letter or digit.";
-          fix = "Use a tenant ID of that form.";
+          message = "rules.${builtins.toJSON t} uses a tenant ID (${builtins.toJSON t}) that cannot be used in the volume name \"rules-${t}\" and the ConfigMap name that ends with it. Tenant IDs in rules must be at most 57 characters of lowercase ASCII letters, digits, and \"-\", starting and ending with a letter or digit.";
+          fix = "Rename tenant ${builtins.toJSON t} in rules to a lowercase DNS label of at most 57 characters.";
         }) (builtins.filter (t: !(validTenant t && dnsLabel t)) tenants)
         ++ lib.optional (!config.tenants.enabled && tenants != [ "fake" ] && on) {
-          message = "rules names ${
+          message = "rules defines rules for tenant ${
             lib.concatMapStringsSep ", " builtins.toJSON (builtins.filter (t: t != "fake") tenants)
-          }, but tenants.enabled is false, so every log belongs to the tenant \"fake\" and the ruler would run those rules over nothing.";
-          fix = "Set tenants.enabled = true, or key the rules under \"fake\".";
+          }, but tenants.enabled is false. In single-tenant mode, Loki stores all logs under the tenant \"fake\", so rules for other tenants never match any logs.";
+          fix = "Set tenants.enabled = true, or move those rule files under rules.fake.";
         };
 
       inSettings = path: lib.hasAttrByPath path config.settings;
@@ -294,8 +303,8 @@ in
       wiringProblems =
         lib.optional (alertmanagerUrl == false) {
           dependency = "alertmanager";
-          message = "deps.alertmanager resolved to an instance whose out has no portName and fqdn, and no serviceUrl, so the ruler has no address to send alerts to.";
-          fix = "Wire an alertmanager instance from packages.experimental.alertmanager, or give the kix.mkImport out.serviceUrl, the Alertmanager's base URL.";
+          message = "deps.alertmanager resolved to an instance whose `out` sets neither `portName` and `fqdn` nor a string `serviceUrl`, so Loki's ruler has no address for sending alerts.";
+          fix = "Point deps.alertmanager at a packages.experimental.alertmanager instance, or set out.serviceUrl (for example, \"http://alertmanager.monitoring.svc.cluster.local:9093\") on your kix.mkImport.";
         }
         ++
           lib.optional
@@ -309,8 +318,8 @@ in
             )
             {
               option = "rules";
-              message = "rules holds an alerting rule, but nothing receives its alerts: this instance has no alertmanager dependency and settings.ruler.alertmanager_url is not set.";
-              fix = "Wire an alertmanager instance with deps.alertmanager = ref.<namespace>.<instance>, or set settings.ruler.alertmanager_url.";
+              message = "rules defines at least one alerting rule, but no Alertmanager destination is configured: deps.alertmanager is not wired and settings.ruler.alertmanager_url is not set.";
+              fix = "Connect deps.alertmanager = ref.<namespace>.<instance>, or set settings.ruler.alertmanager_url.";
             }
         ++
           lib.optional
@@ -325,13 +334,13 @@ in
             )
             {
               option = "rules";
-              message = "rules holds a recording rule, but its series have nowhere to go: ${
+              message = "rules defines at least one recording rule, but no remote-write destination is configured: ${
                 if prometheusServer == null then
-                  "this instance has no prometheusServer dependency"
+                  "deps.prometheusServer is not wired"
                 else
-                  "deps.prometheusServer resolved to an instance without out.remoteWriteUrl, which takes no remote write (the prometheus package does not)"
+                  "deps.prometheusServer resolved to an instance without out.remoteWriteUrl (for example, the prometheus package does not accept remote write)"
               }, and settings.ruler.remote_write.clients is not set.";
-              fix = "Wire an instance that takes Prometheus remote write, such as a victoria-metrics-cluster, with deps.prometheusServer = ref.<namespace>.<instance>, or set settings.ruler.remote_write.clients.";
+              fix = "Connect deps.prometheusServer = ref.<namespace>.<instance> to a provider with out.remoteWriteUrl (such as victoria-metrics-cluster or a kix.mkImport), or configure settings.ruler.remote_write.clients.";
             };
 
       ruler = {
@@ -425,14 +434,14 @@ in
           ]
           # A bucket refuses it already.
           ++ lib.optional (!onBucket) "-use-thanos-objstore";
-          reason = "it overrides the ruler storage this package sets for `rules`.";
+          reason = "it overrides the ruler storage paths configured for the rules option.";
         }
         ++ lib.optional (builtins.isString alertmanagerUrl) {
           names = [
             "-ruler.alertmanager-url"
             "-ruler.alertmanager-discovery"
           ];
-          reason = "it overrides ruler.alertmanager_url, which this package derives from deps.alertmanager.";
+          reason = "it overrides the Alertmanager target derived from deps.alertmanager.";
         }
         ++ lib.optional recording {
           names = [ "-ruler.remote-write.enabled" ];
