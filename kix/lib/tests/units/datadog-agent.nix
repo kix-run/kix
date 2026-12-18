@@ -288,6 +288,20 @@ in
       && !(none ? topologySpreadConstraints)
       && !(none ? createPodDisruptionBudget)
       && !(none ? updateStrategy)
+      # An override that empties the spread ([K3077]) or a rollout that
+      # starts surge pods ([K1335]) is refused at `node`.
+      && evalFails (clusterWith {
+        availability = "node";
+        config.extraSpec.override.clusterAgent.topologySpreadConstraints = [ ];
+      })
+      && evalFails (clusterWith {
+        availability = "node";
+        config.extraSpec.override.clusterAgent.updateStrategy.rollingUpdate.maxSurge = 1;
+      })
+      && !evalFails (clusterWith {
+        availability = "pod";
+        config.extraSpec.override.clusterAgent.updateStrategy.rollingUpdate.maxSurge = 1;
+      })
     )
     || throw "datadog-agent cluster agent placement: ${builtins.toJSON { inherit node none; }}";
 
