@@ -22,7 +22,7 @@ let
     # check is no stricter than the consumers were before the contract, so
     # an import that worked keeps working.
     serviceUrl = {
-      shape = "a non-empty string giving the base URL of Loki's HTTP API, such as \"http://loki.logs.svc.cluster.local:3100\"";
+      shape = "a non-empty string giving the base URL of Loki's HTTP API, such as \"http://loki.example.net:3100\"";
       test = v: builtins.isString v && v != "";
     };
     # A writer appends /loki/api/v1/push. It uses `serviceUrl` when the

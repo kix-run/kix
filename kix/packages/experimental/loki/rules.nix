@@ -304,7 +304,7 @@ in
         lib.optional (alertmanagerUrl == false) {
           dependency = "alertmanager";
           message = "deps.alertmanager resolved to an instance whose `out` sets neither `portName` and `fqdn` nor a string `serviceUrl`, so Loki's ruler has no address for sending alerts.";
-          fix = "Point deps.alertmanager at a packages.experimental.alertmanager instance, or set out.serviceUrl (for example, \"http://alertmanager.monitoring.svc.cluster.local:9093\") on your kix.mkImport.";
+          fix = "Point deps.alertmanager at a packages.experimental.alertmanager instance, or set out.serviceUrl (for example, \"http://alertmanager.example.net:9093\") on your kix.mkImport.";
         }
         ++
           lib.optional
