@@ -460,7 +460,10 @@ in
         replaces the spread the package derives from the availability
         level. At `node` and `zone` the replacement must still keep the
         replicas on separate nodes or zones, or the build stops
-        (`[K3077]`).
+        (`[K3077]`). At `node` and `zone`, a strategic-merge directive
+        (any key starting with `$`, such as `$patch`) anywhere under
+        `override.statefulSet` stops the build, since it could delete
+        the spread.
       '';
     };
   };
@@ -534,21 +537,56 @@ in
           inherit scope locked;
         } baseSpec config.extraSpec;
 
+        # The operator applies `override.statefulSet` as a strategic merge
+        # patch, so a directive such as `$patch: delete` in it can remove
+        # the spread while the values Kix reads still show one. At `node`
+        # and `zone` any `$` key in it is refused. Return the paths of such
+        # keys in `v`, below `path`.
+        directivePaths =
+          path: v:
+          if builtins.isAttrs v then
+            builtins.concatLists (
+              lib.mapAttrsToList (
+                k: x: (lib.optional (lib.hasPrefix "$" k) (path ++ [ k ])) ++ directivePaths (path ++ [ k ]) x
+              ) v
+            )
+          else if builtins.isList v then
+            builtins.concatLists (lib.imap0 (i: directivePaths (path ++ [ "[${toString i}]" ])) v)
+          else
+            [ ];
+        directives = directivePaths [
+          "override"
+          "statefulSet"
+        ] (config.extraSpec.override.statefulSet or { });
+        directiveProblem =
+          lib.optional (kix.availability.atLeast "node" availability && directives != [ ])
+            {
+              option = "extraSpec";
+              message =
+                "extraSpec sets the strategic-merge directive ${
+                  lib.concatMapStringsSep ", " (p: "`${lib.concatStringsSep "." p}`") directives
+                } in the override of the RabbitMQ StatefulSet `${name}-server`. "
+                + "A directive can delete or replace the spread that keeps replicas on separate nodes or zones, and Kix cannot check the StatefulSet the operator then renders.";
+              fix = "Remove the `$` keys from `extraSpec.override.statefulSet` and write the fields you want set, or set the instance's availability to \"pod\".";
+            };
+
         # The spread `extraSpec` leaves, checked as Kix checks the
         # StatefulSets it renders.
-        placementProblems = kix.availability.operandProblems {
-          level = availability;
-          what = "The RabbitMQ StatefulSet `${name}-server`";
-          option = "extraSpec";
-          inherit (spec) replicas;
-          podSpec =
-            lib.optionalAttrs (spec ? affinity) { inherit (spec) affinity; }
-            // (spec.override.statefulSet.spec.template.spec or { });
-          podLabels = operandSelector;
-          namespace = ns;
-          topology = clusterConfig.cluster.topology;
-          zones = clusterConfig.cluster.capabilities.availabilityZones or null;
-        };
+        placementProblems =
+          directiveProblem
+          ++ kix.availability.operandProblems {
+            level = availability;
+            what = "The RabbitMQ StatefulSet `${name}-server`";
+            option = "extraSpec";
+            inherit (spec) replicas;
+            podSpec =
+              lib.optionalAttrs (spec ? affinity) { inherit (spec) affinity; }
+              // (spec.override.statefulSet.spec.template.spec or { });
+            podLabels = operandSelector;
+            namespace = ns;
+            topology = clusterConfig.cluster.topology;
+            zones = clusterConfig.cluster.capabilities.availabilityZones or null;
+          };
 
         # Read only when the scope has an enforcer (kix.operandPolicy).
         netpol = scope.networkPolicyEnforcer.netpol;

@@ -485,6 +485,43 @@ in
     )
     || throw "rabbitmq-cluster placement: a loosened spread, an over-full zone, or an override replica count built";
 
+  # A strategic-merge directive in the StatefulSet override can delete the
+  # spread while the values Kix reads still hold one, so at `node` any `$`
+  # key there is refused. Below `node` it builds.
+  rabbitmq-cluster-override-directives =
+    let
+      deleting = {
+        "$patch" = "delete";
+        topologyKey = "kubernetes.io/hostname";
+        whenUnsatisfiable = "DoNotSchedule";
+        maxSkew = 1;
+        minDomains = 2147483647;
+        nodeTaintsPolicy = "Ignore";
+        nodeAffinityPolicy = "Ignore";
+        labelSelector.matchLabels."app.kubernetes.io/name" = "rabbitmq";
+      };
+      withOverride =
+        modules: statefulSet:
+        rabbitmq {
+          inherit modules;
+          clusterConfig = {
+            replicas = 3;
+            extraSpec.override.statefulSet = statefulSet;
+          };
+        };
+    in
+    (
+      evalFails (withOverride [ ] { spec.template.spec.topologySpreadConstraints = [ deleting ]; })
+      && evalFails (withOverride [ ] { spec.template.spec."$retainKeys" = [ "containers" ]; })
+      && !evalFails (withOverride [ ] { spec.template.metadata.annotations.a = "b"; })
+      && !evalFails (
+        withOverride [ { cluster.availability.default = "pod"; } ] {
+          spec.template.spec.topologySpreadConstraints = [ deleting ];
+        }
+      )
+    )
+    || throw "rabbitmq-cluster: a strategic-merge directive in the override built at node, or a plain override was refused";
+
   # extraSpec cannot set a path an option owns; another path passes.
   rabbitmq-cluster-extra-spec-locks =
     let
