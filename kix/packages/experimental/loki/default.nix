@@ -527,9 +527,14 @@
 # settings set. Without a bucket they accept the config.
 # The first deploy after the pods gained the label
 # `app.kubernetes.io/component: single-binary` restarts them once, one at a
-# time, and then changes the Service `<name>` to select by it. On kind, with
-# three pods and a pod printing lines throughout, the deploy needed no flag
-# and no line was lost.
+# time, and then changes the Service `<name>` to select by it. The policies
+# Kix derives for that Service's callers (`<caller>-to-<name>-ingress` and
+# each caller's egress rule) select by the label too, and wait for the
+# Service. A Prometheus server's scrape policies select by the
+# StatefulSet's selector, so the pods not yet restarted stay scrapeable. On
+# kind, with three pods and a pod printing lines throughout, the deploy
+# needed no flag and no line was lost; with a Prometheus scraping every 5
+# seconds, each pod's `up` dropped only while that pod restarted.
 
 {
   scope,
