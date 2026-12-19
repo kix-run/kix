@@ -76,9 +76,10 @@
 #
 # The components find each other through memberlist gossip on port 7946,
 # joining through the headless Service `<name>-memberlist`, which lists
-# every component pod before it is ready, with
-# `memberlist.cluster_label` set to `<namespace>/<name>` and
-# `memberlist.rejoin_interval` to 1m, as in the loki package. Query
+# every component pod before it is ready, with `memberlist.rejoin_interval`
+# set to 1m, as in the loki package. `memberlist.cluster_label` is
+# `<namespace>/<name>/loki-microservices`, so pods of the loki package
+# under the same instance name keep a ring of their own. Query
 # frontends and queriers find the query schedulers through the scheduler
 # ring, which Loki uses when no scheduler address is set. Queriers and
 # rulers read the index through the index gateways in simple mode, at
@@ -376,7 +377,11 @@ let
           ring.ringFor {
             replicated = true;
             headlessService = memberlistService;
-            label = "${scope.namespaceName}/${name}";
+            # The loki package labels its ring `<namespace>/<name>`, and its
+            # headless Service selects every pod of the instance. Under the
+            # same instance name, such as while one package replaces the
+            # other, its pods would otherwise join this ring.
+            label = "${scope.namespaceName}/${name}/loki-microservices";
           }
           // {
             inherit replicationFactor;

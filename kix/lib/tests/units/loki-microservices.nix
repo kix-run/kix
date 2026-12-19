@@ -212,7 +212,7 @@ in
       && !(cfg.limits_config ? deletion_mode)
       && cfg.index_gateway.mode == "simple"
       && cfg.memberlist.join_members == [ "dns+loki-memberlist.logs.svc.cluster.local:7946" ]
-      && cfg.memberlist.cluster_label == "logs/loki"
+      && cfg.memberlist.cluster_label == "logs/loki/loki-microservices"
       && !(cfg ? frontend)
       && !(cfg ? frontend_worker)
       # The gateway reaches the compactor's HTTP port, and the components
@@ -421,6 +421,34 @@ in
       builtins.toJSON (if node == null then null else builtins.attrNames node)
     }";
 
+  # Under one instance name, the loki package's pods and this package's
+  # carry different memberlist labels, so the two never share a ring while
+  # one replaces the other. The loki package runs three pods here, on the
+  # same bucket.
+  loki-microservices-ring-apart-from-loki =
+    let
+      labelOf =
+        package:
+        (configOf (
+          manifests (mkCluster [
+            (
+              { ref, ... }:
+              {
+                instances.logs = msInstances ref "logs" { } // {
+                  loki = (msInstances ref "logs" { }).loki // {
+                    inherit package;
+                  };
+                };
+              }
+            )
+          ])
+        )).memberlist.cluster_label;
+      ms = labelOf msPackage;
+      mono = labelOf lokiPackage;
+    in
+    (ms == "logs/loki/loki-microservices" && mono == "logs/loki")
+    || throw "loki-microservices ring apart from loki: ${builtins.toJSON { inherit ms mono; }}";
+
   # Two instances in two namespaces keep their names, rings, and buckets
   # apart.
   loki-microservices-two-namespaces =
@@ -439,8 +467,8 @@ in
       );
     in
     lib.sort (a: b: a < b) (map (c: c.memberlist.cluster_label) cfgs) == [
-      "audit/loki"
-      "logs/loki"
+      "audit/loki/loki-microservices"
+      "logs/loki/loki-microservices"
     ]
     &&
       lib.sort (a: b: a < b) (map (c: c.common.storage.s3.bucketnames) cfgs) == [
