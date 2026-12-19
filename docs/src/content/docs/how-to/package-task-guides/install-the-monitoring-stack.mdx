@@ -359,6 +359,83 @@ means. The compactor runs as one pod, so the delete API stays on. The
 header of `kix/packages/experimental/loki-microservices/default.nix`
 lists the components, the network policy, and the limits.
 
+### Switch between loki and loki-microservices
+
+An instance can move from the `loki` package to `loki-microservices`, or
+back, and keep every log, because both read the same layout in the
+bucket. Keep the instance's name and namespace, its bucket, `bucketFrom`,
+`settings.schema_config`, `tenants`, `retention`, and `rules`. Change only
+`package` and the storage options: `storage.size` for `loki`, and
+`ingester.storage.size`, `indexGateway.storage.size`,
+`compactor.storage.size`, and `ruler.storage.size` for
+`loki-microservices`. The `loki` package must run on a bucket with every
+schema period in it, as for three pods.
+
+Both packages publish the same `out.serviceUrl` and `out.pushUrl`, the
+Service named after the instance, so Grafana and `loki-logs` keep their
+settings and are not restarted. Loki takes no logs from step 2 below
+until the new pods are ready in step 3, and `loki-logs` retries the
+pushes it refuses.
+
+The two packages cannot run side by side under one instance name. The
+Services, PodDisruptionBudget, and topology spread of the `loki` package
+select every pod of the instance, so they also select the other
+package's pods. The steps stop the old package before the new one
+starts. In this example the instance is `loki` in namespace `logs`.
+
+1. When moving to `loki` with three pods, wait until
+   `GET /loki/api/v1/delete` lists no request as `received` for any
+   tenant. Three `loki` pods turn the delete API off and stop hiding the
+   lines that delete requests name. Even so, lines named by a recent
+   request can read back after the move. In a test, the lines of a request
+   that the compactor had processed four minutes after they were pushed
+   read back on `loki`, and were hidden again after a move back to
+   `loki-microservices`.
+2. Delete the old workloads and the Service named after the instance,
+   and wait for their pods to stop. From `loki`:
+
+   <Command
+     commands={[
+       "kubectl -n logs delete statefulset/loki service/loki",
+       "kubectl -n logs wait --for=delete pod -l app.kubernetes.io/instance=loki,app.kubernetes.io/name=loki --timeout=180s",
+     ]}
+   />
+
+   From `loki-microservices`:
+
+   <Command
+     commands={[
+       "kubectl -n logs delete deployment,statefulset -l app.kubernetes.io/instance=loki,app.kubernetes.io/name=loki",
+       "kubectl -n logs delete service/loki",
+       "kubectl -n logs wait --for=delete pod -l app.kubernetes.io/instance=loki,app.kubernetes.io/name=loki --timeout=180s",
+     ]}
+   />
+
+   Each ingester flushes its chunks to the bucket as it stops, while the
+   network policy that lets it reach the bucket still exists. The deploy
+   changes the Service last. Until then, the Service of the `loki` package
+   would send pushes to any ready pod of `loki-microservices`, and the
+   components other than the distributors and the gateway answer a push
+   with 404, which `loki-logs` drops without a retry.
+3. Change `package` and the storage options, and deploy with `--prune`,
+   which removes the old package's Services, policies, and monitor.
+
+   <Command commands={["kix deploy <cluster> --prune"]} />
+
+4. Check that lines from before step 2 read back for each tenant. Then
+   delete the old pods' claims, which belonged to the StatefulSets, so
+   `kix gc` does not list them: `data-loki-<n>` from `loki`, and
+   `data-loki-ingester-<n>`, `data-loki-index-gateway-<n>`,
+   `data-loki-compactor-0`, and `data-loki-ruler-<n>` from
+   `loki-microservices`. Until then, they hold anything an ingester could
+   not flush, and moving back to the old package mounts them again.
+
+The rulers' write-ahead logs stay on the old claims, so recorded samples
+that had not yet been sent by remote write are lost. Both packages check a
+change of `bucketFrom` against the day recorded on their claims. The new
+claims are empty, so nothing refuses a changed `bucketFrom` during the
+move. Keep it as it was.
+
 ## Check the stack
 
 Evaluate all monitoring resources:

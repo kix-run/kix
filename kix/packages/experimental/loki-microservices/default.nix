@@ -207,9 +207,79 @@
 #     gateway answered 502. Pods meanwhile printed 3000 lines, then 3000
 #     more, and every line of both was read back afterwards.
 #
-# Upgrades: a new package, so none yet. It reads the bucket layout the
-# loki package writes (the same config.nix), but moving an instance
-# between the two packages is not tested.
+# Moving from the loki package, or back to it: both read the same bucket
+# layout (the same config.nix), so an instance keeps its logs when only its
+# `package` and storage options change. Keep the instance name, the bucket,
+# `bucketFrom`, `settings.schema_config`, `tenants`, `retention`, and
+# `rules`. `out.serviceUrl` and `out.pushUrl` stay the Service named after
+# the instance, so consumers keep their settings and do not restart. The
+# loki package must keep every schema period in the bucket, as it does
+# with three pods.
+#   1. Moving to the loki package with three pods turns the delete API off,
+#      and the lines that delete requests name read back (below). Wait
+#      until `GET /loki/api/v1/delete` lists no request as `received`.
+#   2. Delete the old workloads and the Service `<name>`, and wait for
+#      their pods to stop. From the loki package:
+#        kubectl -n <ns> delete statefulset/<name> service/<name>
+#      From this package:
+#        kubectl -n <ns> delete deployment,statefulset \
+#          -l app.kubernetes.io/instance=<name>,app.kubernetes.io/name=<name>
+#        kubectl -n <ns> delete service/<name>
+#      Then, for either:
+#        kubectl -n <ns> wait --for=delete pod --timeout=180s \
+#          -l app.kubernetes.io/instance=<name>,app.kubernetes.io/name=<name>
+#      The ingesters flush to the bucket as they stop, while the policies
+#      that let them reach it still exist.
+#   3. Change `package` and the storage options, and `kix deploy --prune`,
+#      which removes the old package's Services, PodDisruptionBudget,
+#      monitor, and policies.
+#   4. Check that lines from before step 2 read back for each tenant, then
+#      delete the old StatefulSets' claims with kubectl (`kix gc` does not
+#      list them): `data-<name>-<n>`, or `data-<name>-ingester-<n>`,
+#      `-index-gateway-<n>`, `-compactor-0`, and `-ruler-<n>`. Until then
+#      they hold what an ingester could not flush, and a move back mounts
+#      them again.
+# Logs are refused from step 2 until the new pods are ready. The two
+# packages cannot run side by side under one instance name, and the steps
+# never start one while the other runs:
+#   - The loki package's Services, PodDisruptionBudget, and topology
+#     spread select every pod of the instance, by the labels both packages
+#     put on all their pods. A deploy of this package changes the Service
+#     `<name>` last, once the gateway is ready. Until then the old Service
+#     sent pushes to this package's other components, which answer 404 (a
+#     compactor did on kind). loki-logs drops a push answered 404 and
+#     retries one refused, so the Service goes in step 2. Deployed over
+#     this package, the loki package's pods stayed Pending: their spread
+#     counted this package's pods.
+#   - Its headless Service lists this package's pods too. With one
+#     memberlist label the rings merged: deployed while the loki package's
+#     pods ran, this package's ingester ring held loki-0 to loki-2. This
+#     package's label names it, and with it each ingester ring held only
+#     its own package's pods.
+# The rulers' write-ahead logs stay on the old claims: recorded samples not
+# yet sent by remote write are lost. Each package checks a change of
+# `bucketFrom` against the day its claims recorded, and the new claims are
+# empty, so nothing refuses a changed `bucketFrom` during the move.
+# Delete requests stay in the bucket. On the loki package with three pods
+# the delete API answers 403, and every line a request had hidden read
+# back on kind: those of a request still `received`, and those of one the
+# compactor had processed four minutes after they were pushed. After a
+# move back to this package, the processed request's lines were hidden
+# again. The request that had been `received` was marked processed, and its
+# lines still read back 20 minutes later.
+# On kind (test clusters loki-swap-kind-monolithic and
+# loki-swap-kind-microservices: three workers, default deny, Garage, two
+# tenants, a rule): four moves, two each way, with 3000 numbered lines per
+# tenant pushed before each of the first three. After each move every
+# line pushed so far read back for each tenant, none missing or repeated.
+# Steps 2 and 3 took 1.7 to 2.6 minutes. A pod printed numbered lines
+# throughout, shipped by loki-logs. The first move left the Service in
+# place, and 1431 lines (2.4 minutes) were dropped on 404s. The three
+# that deleted it lost no line. Grafana's Loki data source stayed healthy
+# without a restart, and the test rule's alert stayed active in
+# Alertmanager.
+#
+# Upgrades: a new package, so none yet.
 
 {
   scope,

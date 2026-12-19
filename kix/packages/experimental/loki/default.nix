@@ -260,6 +260,8 @@
 #     split each pod stays alone in its own ring. `memberlist.cluster_label`
 #     is `<namespace>/<name>`, so that two Loki instances on one pod network
 #     refuse each other's gossip instead of merging their rings.
+#     loki-microservices adds its package name to the label, so its pods
+#     under the same instance name keep a ring of their own too.
 #   - Kix derives a policy that lets the pods of one StatefulSet reach
 #     each other on every port, so gossip and gRPC (9095) between them pass
 #     under default deny, with no policy of this package's own.
@@ -372,6 +374,16 @@
 # a pod printed numbered lines throughout, and all 3,285 read back. Without
 # the delete, the deploy failed as above; deleting that pod by hand let the
 # three pods start, and all lines read back.
+#
+# Moving to loki-microservices, or back from it: both read the same bucket
+# layout, so an instance on a bucket with no filesystem period keeps its
+# logs when only its `package` and storage options change. Delete the
+# StatefulSet and the Service `<name>`, wait for the pods to stop, and
+# deploy with `--prune`. Tested with three pods. The two cannot run side
+# by side under one
+# instance name: this package's Services, PodDisruptionBudget, and spread
+# select every pod of the instance, the other package's too. The header of
+# loki-microservices gives the steps each way and what was tested on kind.
 #
 # Beside a workload whose own `storage` dependency is optional (Grafana),
 # give Loki's claim another instance name and `aliases`, and wire
