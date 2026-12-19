@@ -226,7 +226,8 @@ in
     || throw "loki-microservices addresses: ${builtins.toJSON (lib.mapAttrs (_: argsOf) ws)}";
 
   # Rule files are mounted on the rulers only; the runtime overrides on
-  # every component, which reads its limits from them.
+  # every component, which reads its limits from them. The bucket guard
+  # runs on the compactor alone, and gets tenants.enabled to record.
   loki-microservices-mounts =
     let
       ms = msManifests {
@@ -236,6 +237,13 @@ in
       };
       volumesOf = w: map (v: v.name) (w.spec.template.spec.volumes or [ ]);
       ws = lib.removeAttrs (workloadsOf ms) [ "loki-gateway" ];
+      # The compactor's bucket guard records and checks tenants.enabled.
+      guardEnv =
+        built:
+        builtins.listToAttrs (
+          map (e: lib.nameValuePair e.name (e.value or null))
+            (builtins.head (workloadsOf built).loki-compactor.spec.template.spec.initContainers).env
+        );
     in
     (
       builtins.all (w: builtins.elem "runtime" (volumesOf w)) (builtins.attrValues ws)
@@ -244,6 +252,13 @@ in
       && builtins.elem "bucket-guard" (volumesOf ws.loki-compactor)
       && (ws.loki-compactor.spec.template.spec.initContainers or [ ]) != [ ]
       && !(ws.loki-ingester.spec.template.spec ? initContainers)
+      && guardEnv ms ? TENANTS_FILE
+      && guardEnv ms ? TENANTS_ENABLED
+      && (guardEnv ms).TENANTS_ENABLED == "false"
+      &&
+        (guardEnv (msManifests {
+          config.tenants.enabled = true;
+        })).TENANTS_ENABLED == "true"
     )
     || throw "loki-microservices mounts: ${builtins.toJSON (lib.mapAttrs (_: volumesOf) ws)}";
 

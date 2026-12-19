@@ -33,6 +33,7 @@ class BucketGuard(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.data = self.dir.name
         self.marker = os.path.join(self.data, "bucket-from")
+        self.tenants = os.path.join(self.data, "tenants-enabled")
 
     def tearDown(self):
         self.dir.cleanup()
@@ -45,9 +46,13 @@ class BucketGuard(unittest.TestCase):
             with open(os.path.join(path, "fake.tsdb.gz"), "w", encoding="utf-8") as f:
                 f.write("index")
 
-    def run_guard(self, bucket_from, today=None, filesystem_period=True):
+    def run_guard(self, bucket_from, today=None, filesystem_period=True, tenants=False):
         os.environ.update(
-            BUCKET_FROM=str(bucket_from), DATA_DIR=self.data, MARKER_FILE=self.marker
+            BUCKET_FROM=str(bucket_from),
+            DATA_DIR=self.data,
+            MARKER_FILE=self.marker,
+            TENANTS_ENABLED="true" if tenants else "false",
+            TENANTS_FILE=self.tenants,
         )
         os.environ.pop("NO_FILESYSTEM_PERIOD", None)
         if not filesystem_period:
@@ -161,6 +166,49 @@ class BucketGuard(unittest.TestCase):
     def test_changing_to_a_date_that_has_passed_is_refused(self):
         self.assertEqual(self.run_guard(TODAY + 2 * DAY)[0], 0)
         self.assertEqual(self.run_guard(TODAY)[0], 1)
+
+    def recorded_tenants(self):
+        with open(self.tenants, encoding="utf-8") as f:
+            return f.read().strip()
+
+    def test_first_start_records_the_tenants_setting(self):
+        self.assertEqual(self.run_guard(TODAY - DAY, tenants=True)[0], 0)
+        self.assertEqual(self.recorded_tenants(), "true")
+        self.assertEqual(self.run_guard(TODAY - DAY, tenants=True)[0], 0)
+
+    def test_turning_tenants_on_is_refused(self):
+        self.assertEqual(self.run_guard(TODAY - DAY)[0], 0)
+        code, err = self.run_guard(TODAY - DAY, tenants=True)
+        self.assertEqual(code, 1)
+        self.assertIn("changed from false to true", err)
+        self.assertIn('names the tenant "fake"', err)
+        self.assertIn("set tenants.enabled back to false", err)
+        self.assertEqual(self.recorded_tenants(), "false")
+        # Deleting the record, as the refusal says, lets the change through.
+        os.remove(self.tenants)
+        self.assertEqual(self.run_guard(TODAY - DAY, tenants=True)[0], 0)
+        self.assertEqual(self.recorded_tenants(), "true")
+
+    def test_turning_tenants_off_is_refused(self):
+        self.assertEqual(self.run_guard(TODAY - DAY, tenants=True)[0], 0)
+        code, err = self.run_guard(TODAY - DAY)
+        self.assertEqual(code, 1)
+        self.assertIn("changed from true to false", err)
+        self.assertIn("set tenants.enabled back to true", err)
+        self.assertIn(f"delete {self.tenants}", err)
+        self.assertEqual(self.recorded_tenants(), "true")
+
+    def test_a_corrupt_tenants_record_names_the_fix(self):
+        with open(self.tenants, "w", encoding="utf-8") as f:
+            f.write("yes\n")
+        code, err = self.run_guard(TODAY - DAY)
+        self.assertEqual(code, 1)
+        self.assertIn(f"delete {self.tenants}", err)
+
+    def test_a_refused_start_records_no_tenants_setting(self):
+        self.table(TODAY)
+        self.assertEqual(self.run_guard(TODAY - DAY)[0], 1)
+        self.assertFalse(os.path.exists(self.tenants))
 
     def test_moving_a_future_date_to_another_future_date_is_accepted(self):
         self.assertEqual(self.run_guard(TODAY + 2 * DAY)[0], 0)

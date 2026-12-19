@@ -32,8 +32,11 @@ in
           enabled, Loki rejects requests without an `X-Scope-OrgID` header and
           stores each tenant's logs separately. When disabled, Loki stores and
           queries all logs under the tenant `fake`. Changing `tenants.enabled`
-          on an existing store hides previously written logs because Loki
-          looks under a different tenant prefix.
+          on a store that holds logs hides them, because Loki then reads
+          other tenants. With an `s3Bucket` dependency, the `bucket-guard`
+          init container records the setting on the claim and refuses a
+          change: the pod stays in `Init:Error`, and the container's log
+          says how to go ahead. Without a bucket, nothing refuses it.
 
           `X-Scope-OrgID` only identifies a tenant and does not authenticate
           callers: any workload that can reach Loki over the network can read

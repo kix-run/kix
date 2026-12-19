@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Refuse to start Loki when `bucketFrom` would hide logs on the claim.
+"""Refuse to start Loki when `bucketFrom` or `tenants.enabled` would hide
+logs it has stored.
 
 The loki package runs this as an init container when the instance has an
-s3Bucket dependency. Nix cannot see what the claim holds, so the checks
-that need it run here, before Loki starts. Days are UTC days, and a day
+s3Bucket dependency, and loki-microservices runs it on its compactor. Nix
+cannot see what the claim holds, so the checks that need it run here,
+before Loki starts. Days are UTC days, and a day
 "has begun" from its first second.
 
   1. No filesystem index table holds a day on or after BUCKET_FROM. Loki
@@ -29,8 +31,13 @@ that need it run here, before Loki starts. Days are UTC days, and a day
      table for any day. The instance then reads every day from the bucket,
      as when it takes over a bucket another Loki wrote, so logs a claim
      already holds would no longer be found.
+  4. TENANTS_ENABLED is the setting recorded in TENANTS_FILE. Loki stores
+     every line under the tenant `fake` with tenants off, and under the
+     tenant a request names with them on, so a change hides the logs
+     stored so far. A claim with no record accepts either setting.
 
-The script records BUCKET_FROM in MARKER_FILE whenever it lets Loki start.
+The script records BUCKET_FROM in MARKER_FILE, and TENANTS_ENABLED in
+TENANTS_FILE, whenever it lets Loki start.
 
 Environment, set by the package:
   BUCKET_FROM   the instance's bucketFrom, YYYY-MM-DD
@@ -38,6 +45,9 @@ Environment, set by the package:
   MARKER_FILE   where the recorded date lives, inside DATA_DIR
   NO_FILESYSTEM_PERIOD
                 set when the schema has no filesystem period
+  TENANTS_ENABLED
+                the instance's tenants.enabled, "true" or "false"
+  TENANTS_FILE  where the recorded tenants.enabled lives, inside DATA_DIR
 
 Loki names a 24h index table `index_<days since 1970-01-01>` with the
 package's `index_` prefix, which the package locks. It writes the
@@ -84,14 +94,63 @@ def refuse(message: str) -> int:
     return 1
 
 
+def write_record(path: str, value: str) -> None:
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(f"{value}\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def tenants_problem(enabled: str, tenants_file: str) -> str | None:
+    """Return why Loki may not start with tenants.enabled `enabled`, or None."""
+    if not os.path.exists(tenants_file):
+        return None
+    with open(tenants_file, encoding="utf-8") as f:
+        recorded = f.read().strip()
+    if recorded not in ("true", "false"):
+        return (
+            f"{tenants_file} should hold the tenants.enabled this claim last ran "
+            f"with, true or false, but holds {recorded!r}. Fix: from a pod that "
+            f"mounts the claim, delete {tenants_file}, and deploy with the "
+            "tenants.enabled the instance ran with."
+        )
+    if recorded == enabled:
+        return None
+    if recorded == "false":
+        stored = (
+            'Loki stored the logs so far under the tenant "fake". With tenants '
+            'on, a query finds them only when it names the tenant "fake".'
+        )
+    else:
+        stored = (
+            "Loki stored the logs so far under the tenant each request named. "
+            'With tenants off, Loki reads only the tenant "fake" and finds none '
+            "of them."
+        )
+    return (
+        f"tenants.enabled changed from {recorded} to {enabled}. {stored} Fix: set "
+        f"tenants.enabled back to {recorded}. To change it anyway, delete "
+        f"{tenants_file} from a pod that mounts the claim, then delete this pod."
+    )
+
+
 def main(today: datetime.date | None = None) -> int:
     bucket_from = datetime.date.fromisoformat(os.environ["BUCKET_FROM"])
     data_dir = os.environ["DATA_DIR"]
     marker_file = os.environ["MARKER_FILE"]
+    tenants_enabled = os.environ["TENANTS_ENABLED"]
+    tenants_file = os.environ["TENANTS_FILE"]
     if today is None:
         today = datetime.datetime.now(datetime.timezone.utc).date()
 
     print(f"bucket-guard: bucketFrom {bucket_from}, today {today} (UTC)")
+
+    # Check 4: tenants.enabled as the claim's Loki ran it.
+    problem = tenants_problem(tenants_enabled, tenants_file)
+    if problem:
+        return refuse(problem)
 
     recorded = None
     if os.path.exists(marker_file):
@@ -162,13 +221,11 @@ def main(today: datetime.date | None = None) -> int:
             )
 
     if recorded != bucket_from:
-        tmp = marker_file + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(f"{bucket_from}\n")
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, marker_file)
+        write_record(marker_file, str(bucket_from))
         print(f"bucket-guard: recorded bucketFrom {bucket_from}")
+    if not os.path.exists(tenants_file):
+        write_record(tenants_file, tenants_enabled)
+        print(f"bucket-guard: recorded tenants.enabled {tenants_enabled}")
     print("bucket-guard: Loki may start")
     return 0
 

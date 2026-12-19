@@ -116,13 +116,14 @@
 #     the ruler ring shares the rule groups among them
 #     (`ruler.enable_sharding`).
 #   - The `bucket-guard` init container runs on the compactor and records
-#     `bucketFrom` on its claim. It refuses a later `bucketFrom` once the
-#     recorded day has begun. Every other Loki workload requires the
+#     `bucketFrom` and `tenants.enabled` on its claim. It refuses a later
+#     `bucketFrom` once the recorded day has begun, and any change of
+#     `tenants.enabled`. Every other Loki workload requires the
 #     compactor, so Kix applies none of them until the compactor's pods
-#     are ready: a refused `bucketFrom` stops the deploy with the other
+#     are ready: a refused setting stops the deploy with the other
 #     workloads unchanged. The config map they share is updated before
 #     the compactor, though, so a pod of another component that restarts
-#     before the deploy is fixed reads the refused day.
+#     before the deploy is fixed reads the refused setting.
 #
 # Network policy: Kix derives the flows that go through a Service: the
 # gateway to the components above, query frontends to the querier Service
@@ -1173,6 +1174,8 @@ in
                   DATA_DIR = dataPath;
                   MARKER_FILE = "${dataPath}/bucket-from";
                   NO_FILESYSTEM_PERIOD = "1";
+                  TENANTS_ENABLED = lib.boolToString config.tenants.enabled;
+                  TENANTS_FILE = "${dataPath}/tenants-enabled";
                 }
               );
               resources = {

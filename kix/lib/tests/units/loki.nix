@@ -763,7 +763,10 @@ in
       onBucket = sts (withBucket { });
       plain = sts { };
       guard = builtins.head onBucket.spec.template.spec.initContainers;
-      guardEnv = builtins.listToAttrs (map (e: lib.nameValuePair e.name (e.value or null)) guard.env);
+      envOf = g: builtins.listToAttrs (map (e: lib.nameValuePair e.name (e.value or null)) g.env);
+      guardEnv = envOf guard;
+      guardEnvOf =
+        args: (envOf (builtins.head (sts args).spec.template.spec.initContainers)).TENANTS_ENABLED;
       cfg = lokiConfig (manifests (lokiCluster (withBucket { })));
       off = lokiConfig (
         manifests (
@@ -777,6 +780,12 @@ in
       guard.name == "bucket-guard"
       && guardEnv.BUCKET_FROM == "2026-01-01"
       && guardEnv.MARKER_FILE == "/var/loki/bucket-from"
+      && guardEnv.TENANTS_ENABLED == "false"
+      && guardEnv.TENANTS_FILE == "/var/loki/tenants-enabled"
+      &&
+        guardEnvOf (withBucket {
+          tenants.enabled = true;
+        }) == "true"
       && builtins.any (m: m.mountPath == "/var/loki") guard.volumeMounts
       && onBucket.spec.template.spec.terminationGracePeriodSeconds == 120
       && cfg.ingester.wal.flush_on_shutdown

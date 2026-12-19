@@ -116,13 +116,16 @@
 # a `bucketFrom` on or before a day for which the claim holds filesystem
 # index. It records `bucketFrom` on the claim (`/var/loki/bucket-from`),
 # and later refuses a different date when the recorded one or the new one
-# has begun. Its log names the date to set. A refused pod stays in
+# has begun. Its log names the date to set. It also records
+# `tenants.enabled` (`/var/loki/tenants-enabled`) and refuses a change of
+# it, and its log says how to change it anyway. A refused pod stays in
 # `Init:Error`, and the StatefulSet does not replace a pod that is not
-# ready: after correcting `bucketFrom` and deploying, delete the pod. A new,
-# empty claim accepts any date, so moving `bucketFrom` at the same time as
-# losing the claim goes unnoticed. On kind, a claim holding today's
-# filesystem index refused yesterday's date and took tomorrow's; a recorded
-# future date moved to a later one, and then to today, which was refused.
+# ready: after correcting the setting and deploying, delete the pod. A new,
+# empty claim accepts any date and either tenants setting, so changing
+# them at the same time as losing the claim goes unnoticed. On kind, a
+# claim holding today's filesystem index refused yesterday's date and took
+# tomorrow's; a recorded future date moved to a later one, and then to
+# today, which was refused.
 #
 # Never give Loki's bucket a lifecycle rule that expires objects by age,
 # such as garage-bucket's `lifecycle.expireAfterDays`. Such a rule deletes
@@ -187,8 +190,9 @@
 # get the same whole-day checks as `retention`. The first override, and
 # each tenant's first rules below, add a volume to the pod, so that deploy
 # restarts it. The health check names a tenant when tenants are on.
-# Changing `tenants.enabled` on an instance that holds logs hides them,
-# and nothing refuses it. On kind, with tenants on, a line pushed as one
+# Changing `tenants.enabled` on an instance that holds logs hides them.
+# With a bucket, `bucket-guard` refuses the change (above); without one,
+# nothing refuses it. On kind, with tenants on, a line pushed as one
 # tenant could be read as that tenant only, and as both together with
 # `querier.multi_tenant_queries_enabled`. A query without a tenant was
 # refused.
@@ -979,6 +983,8 @@ in
                           BUCKET_FROM = bucket.from;
                           DATA_DIR = dataPath;
                           MARKER_FILE = "${dataPath}/bucket-from";
+                          TENANTS_ENABLED = lib.boolToString config.tenants.enabled;
+                          TENANTS_FILE = "${dataPath}/tenants-enabled";
                         }
                         // lib.optionalAttrs (!hasFilesystemPeriod) { NO_FILESYSTEM_PERIOD = "1"; }
                       );
