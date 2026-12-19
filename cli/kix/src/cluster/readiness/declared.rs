@@ -811,26 +811,34 @@ fn available_pods(data: &Value, kind: GroupKind<'_>) -> i64 {
     data.pointer(field).and_then(Value::as_i64).unwrap_or(0)
 }
 
-/// Return `, <available>/<desired> available (minReadySeconds: <n>)` for a
-/// workload that sets `spec.minReadySeconds` and has fewer than `desired`
-/// pods available while more than that many are `ready`, and an empty
-/// string otherwise. Those ready pods are still waiting out
-/// `minReadySeconds`, which the ready count alone would not explain.
-pub(super) fn availability_note(
-    data: &Value,
-    kind: GroupKind<'_>,
-    ready: i64,
-    desired: i64,
-) -> String {
+/// Return how many pods of a Deployment, StatefulSet, or DaemonSet are ready
+/// but not yet available. Both counts include pods of every revision.
+pub(super) fn pods_awaiting_availability(data: &Value, kind: GroupKind<'_>) -> i64 {
+    let ready_field = if kind == kinds::DAEMON_SET {
+        "/status/numberReady"
+    } else {
+        "/status/readyReplicas"
+    };
+    let ready = data
+        .pointer(ready_field)
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    (ready - available_pods(data, kind)).max(0)
+}
+
+/// Return `, <n> ready pods not yet available (minReadySeconds: <s>)` for a
+/// workload that sets `spec.minReadySeconds` and has pods that are ready but
+/// not yet available, and an empty string otherwise. The ready count alone
+/// would not explain why such a workload still waits.
+pub(super) fn availability_note(data: &Value, kind: GroupKind<'_>) -> String {
     let min_ready = data
         .pointer("/spec/minReadySeconds")
         .and_then(Value::as_i64)
         .unwrap_or(0);
-    let available = available_pods(data, kind);
-    if min_ready > 0 && available < desired && available < ready {
-        format!(", {available}/{desired} available (minReadySeconds: {min_ready})")
-    } else {
-        String::new()
+    match pods_awaiting_availability(data, kind) {
+        n if min_ready <= 0 || n <= 0 => String::new(),
+        1 => format!(", 1 ready pod not yet available (minReadySeconds: {min_ready})"),
+        n => format!(", {n} ready pods not yet available (minReadySeconds: {min_ready})"),
     }
 }
 
@@ -1126,7 +1134,7 @@ pub fn not_ready_reason(obj: &DynamicObject, kind: GroupKind<'_>) -> String {
                 ),
                 _ => format!(
                     "{ready}/{desired} ready{}, {updated}/{desired} updated",
-                    availability_note(&obj.data, kind, ready, desired)
+                    availability_note(&obj.data, kind)
                 ),
             }
         }
@@ -1143,7 +1151,7 @@ pub fn not_ready_reason(obj: &DynamicObject, kind: GroupKind<'_>) -> String {
                 .unwrap_or(0);
             format!(
                 "{ready}/{desired} ready{}",
-                availability_note(&obj.data, kind, ready, desired)
+                availability_note(&obj.data, kind)
             )
         }
         kinds::JOB => {

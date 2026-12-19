@@ -852,12 +852,6 @@ pub fn rollout_not_ready_reason(
         .collect();
     let ready = current.iter().filter(|p| pod_ready(p)).count();
     let mut message = format!("{ready}/{desired} updated pods ready");
-    message.push_str(&super::declared::availability_note(
-        &obj.data,
-        kind,
-        ready as i64,
-        desired,
-    ));
     if kind == kinds::DEPLOYMENT {
         let total = obj
             .data
@@ -875,6 +869,8 @@ pub fn rollout_not_ready_reason(
             n => message.push_str(&format!(", {n} old pods still running")),
         }
     }
+    // The note counts pods of every revision, so it follows the old pods.
+    message.push_str(&super::declared::availability_note(&obj.data, kind));
     if let Some(waiting) = current.iter().find_map(|p| pod_not_ready_reason(p)) {
         message.push_str("; ");
         message.push_str(&waiting);
@@ -900,7 +896,7 @@ pub async fn live_not_ready_reason(
 }
 
 /// Return true when a pod's `Ready` condition is `True`.
-fn pod_ready(pod: &Value) -> bool {
+pub(super) fn pod_ready(pod: &Value) -> bool {
     pod_condition(pod, "Ready").and_then(|c| c.get("status").and_then(Value::as_str))
         == Some("True")
 }

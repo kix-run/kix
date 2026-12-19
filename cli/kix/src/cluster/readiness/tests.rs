@@ -803,7 +803,7 @@ fn a_workload_with_min_ready_seconds_waits_for_available_pods() {
         assert!(!check_readiness(&waiting, gk(kind)), "{kind}");
         assert_eq!(
             not_ready_reason(&waiting, gk(kind)),
-            "2/2 ready, 1/2 available (minReadySeconds: 30), 2/2 updated",
+            "2/2 ready, 1 ready pod not yet available (minReadySeconds: 30), 2/2 updated",
             "{kind}"
         );
         // A pod that is not ready yet is not waiting out minReadySeconds.
@@ -866,7 +866,7 @@ fn a_daemonset_with_min_ready_seconds_waits_for_available_pods() {
         assert!(!check_readiness(&waiting, gk("DaemonSet")), "{strategy}");
         assert_eq!(
             not_ready_reason(&waiting, gk("DaemonSet")),
-            "3/3 ready, 2/3 available (minReadySeconds: 10)",
+            "3/3 ready, 1 ready pod not yet available (minReadySeconds: 10)",
             "{strategy}"
         );
         assert!(
@@ -3075,8 +3075,50 @@ fn a_rollout_description_shows_pods_waiting_for_min_ready_seconds() {
             gk("Deployment"),
             Some(&rollout_pods(&pods, None))
         ),
-        "2/2 updated pods ready, 0/2 available (minReadySeconds: 30)"
+        "2/2 updated pods ready, 2 ready pods not yet available (minReadySeconds: 30)"
     );
+}
+
+/// A Deployment mid-rollout with `maxSurge: 2`: both old pods are still
+/// available, and both updated pods are ready but still wait out
+/// `minReadySeconds`. `availableReplicas` and `updatedReplicas` both reach
+/// the desired count, but the Deployment is not ready while it still runs old
+/// pods. The description counts the ready pods that are not yet available
+/// without saying which revision they belong to.
+#[test]
+fn a_rollout_whose_available_pods_are_old_is_not_ready() {
+    let deployment = |total: i64, ready: i64, available: i64| {
+        make_obj_gen(
+            3,
+            json!({
+                "spec": {"replicas": 2, "minReadySeconds": 30},
+                "status": {
+                    "observedGeneration": 3,
+                    "replicas": total,
+                    "readyReplicas": ready,
+                    "availableReplicas": available,
+                    "updatedReplicas": 2,
+                }
+            }),
+        )
+    };
+    let mid_rollout = deployment(4, 4, 2);
+    assert!(!check_readiness(&mid_rollout, gk("Deployment")));
+    let pods = [
+        pod("hello-new-a", "new", ready_pod_status()),
+        pod("hello-new-b", "new", ready_pod_status()),
+    ];
+    assert_eq!(
+        terminal::rollout_not_ready_reason(
+            &mid_rollout,
+            gk("Deployment"),
+            Some(&rollout_pods(&pods, None))
+        ),
+        "2/2 updated pods ready, 2 old pods still running, 2 ready pods not yet available (minReadySeconds: 30)"
+    );
+    // Once the updated pods are available, the controller removes the old
+    // ones, and the Deployment is ready.
+    assert!(check_readiness(&deployment(2, 2, 2), gk("Deployment")));
 }
 
 /// A StatefulSet held back by a pod of another revision says so while the
@@ -3297,35 +3339,130 @@ mod workload_waits {
         assert_eq!(result, ReadinessResult::Ready);
     }
 
-    /// A workload's `minReadySeconds` adds to the idle budget, because its
-    /// status does not change while its pods stay ready that long.
+    /// A StatefulSet named `hello` with `minReadySeconds` and one pod,
+    /// `hello-0`, of its current revision.
+    fn min_ready_statefulset(min_ready: u64, available: i64, pod_status: Value) -> [Value; 2] {
+        let mut sts = serde_json::to_value(statefulset(
+            json!({"minReadySeconds": min_ready}),
+            "hello-good",
+        ))
+        .unwrap();
+        sts["metadata"]["name"] = json!("hello");
+        sts["metadata"]["generation"] = json!(5);
+        sts["metadata"]["uid"] = json!("sts-uid");
+        let ready = i64::from(pod_ready(&json!({"status": pod_status.clone()})));
+        sts["status"]["readyReplicas"] = json!(ready);
+        sts["status"]["availableReplicas"] = json!(available);
+        sts["status"]["updatedReplicas"] = json!(1);
+        let mut pod = pod("hello-0", "hello-good", pod_status);
+        pod["metadata"]["ownerReferences"] = json!([{"uid": "sts-uid"}]);
+        [sts, pod]
+    }
+
+    /// A pod that is ready and waits out `minReadySeconds` is not idle. The
+    /// idle budget starts once the pod is due to become available, and the
+    /// timeout still names `--timeout`.
     #[tokio::test(start_paused = true)]
-    async fn min_ready_seconds_adds_to_the_idle_budget() {
-        let daemonset = json!({
-            "apiVersion": "apps/v1",
-            "kind": "DaemonSet",
-            "metadata": {"name": "agent", "namespace": "demo", "generation": 1},
-            "spec": {"minReadySeconds": 400},
-            "status": {
-                "observedGeneration": 1,
-                "desiredNumberScheduled": 1,
-                "numberReady": 1,
-                "numberAvailable": 0,
-                "updatedNumberScheduled": 1,
-            },
-        });
-        let api = FakeApi::new([daemonset]);
-        let result = wait(&api, "apps", "DaemonSet", "daemonsets", "agent").await;
-        let ReadinessResult::TimedOut { message, .. } = result else {
+    async fn the_idle_budget_starts_once_ready_pods_are_due_to_be_available() {
+        let api = FakeApi::new(min_ready_statefulset(400, 0, ready_pod_status()));
+        let result = wait(&api, "apps", "StatefulSet", "statefulsets", "hello").await;
+        let ReadinessResult::TimedOut { elapsed, message } = &result else {
             panic!("expected a timeout, got {result:?}");
         };
-        let budget = DEFAULT_TIMEOUT.as_secs() + 400;
+        let due = 400 + DEFAULT_TIMEOUT.as_secs();
         assert!(
-            message.contains(&format!("(idle budget {budget}s)")),
+            (Duration::from_secs(due)..Duration::from_secs(due + 3)).contains(elapsed),
+            "{elapsed:?}"
+        );
+        let budget = DEFAULT_TIMEOUT.as_secs();
+        assert!(
+            message.contains(&format!(
+                "(timeout {budget}s, after the pods had been ready for minReadySeconds, 400s): "
+            )),
             "{message}"
         );
         assert!(
-            message.ends_with("DaemonSet/agent: 1/1 ready, 0/1 available (minReadySeconds: 400)"),
+            message.ends_with(
+                "StatefulSet/hello: 1/1 updated pods ready, 1 ready pod not yet available (minReadySeconds: 400). \
+                 The pods have been ready for longer than minReadySeconds, but StatefulSet/hello still does not count them as available"
+            ),
+            "{message}"
+        );
+    }
+
+    /// A pod that never becomes ready gets no extra time from
+    /// `minReadySeconds`: the wait times out after `--timeout`.
+    #[tokio::test(start_paused = true)]
+    async fn min_ready_seconds_does_not_extend_the_wait_for_a_pod_that_is_not_ready() {
+        let api = FakeApi::new(min_ready_statefulset(600, 0, unschedulable_pod_status()));
+        let result = wait(&api, "apps", "StatefulSet", "statefulsets", "hello").await;
+        let ReadinessResult::TimedOut { elapsed, message } = &result else {
+            panic!("expected a timeout, got {result:?}");
+        };
+        let budget = DEFAULT_TIMEOUT.as_secs();
+        assert!(
+            (Duration::from_secs(budget)..Duration::from_secs(budget + 3)).contains(elapsed),
+            "{elapsed:?}"
+        );
+        assert!(
+            message.contains(&format!("(timeout {budget}s): ")),
+            "{message}"
+        );
+    }
+
+    /// Once the controller counts the pod as available, the StatefulSet is
+    /// ready.
+    #[tokio::test(start_paused = true)]
+    async fn a_statefulset_is_ready_once_its_pods_are_available() {
+        let api = FakeApi::new(min_ready_statefulset(30, 0, ready_pod_status()));
+        let later = api.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            later.patch_object("StatefulSet", "hello", |sts| {
+                sts["status"]["availableReplicas"] = json!(1);
+            });
+        });
+        let started = tokio::time::Instant::now();
+        let result = wait(&api, "apps", "StatefulSet", "statefulsets", "hello").await;
+        assert_eq!(result, ReadinessResult::Ready);
+        assert!(started.elapsed() < Duration::from_secs(35));
+    }
+
+    /// The hard ceiling rises by `minReadySeconds`, so a rollout that keeps
+    /// moving still has time to wait it out once.
+    #[tokio::test(start_paused = true)]
+    async fn min_ready_seconds_raises_the_hard_ceiling() {
+        let not_ready = json!({
+            "phase": "Running",
+            "conditions": [{"type": "Ready", "status": "False"}],
+            "containerStatuses": [{
+                "name": "app",
+                "ready": false,
+                "restartCount": 0,
+                "state": {"running": {}},
+            }],
+        });
+        let api = FakeApi::new(min_ready_statefulset(120, 0, not_ready));
+        let moving = api.clone();
+        tokio::spawn(async move {
+            for restarts in 1..100 {
+                tokio::time::sleep(Duration::from_secs(20)).await;
+                moving.patch_object("Pod", "hello-0", |pod| {
+                    pod["status"]["containerStatuses"][0]["restartCount"] = json!(restarts);
+                });
+            }
+        });
+        let result = wait(&api, "apps", "StatefulSet", "statefulsets", "hello").await;
+        let ReadinessResult::TimedOut { elapsed, message } = &result else {
+            panic!("expected a timeout, got {result:?}");
+        };
+        let ceiling = HARD_CEILING.as_secs() + 120;
+        assert!(
+            (Duration::from_secs(ceiling)..Duration::from_secs(ceiling + 3)).contains(elapsed),
+            "{elapsed:?}"
+        );
+        assert!(
+            message.starts_with(&format!("hard ceiling {ceiling}s exceeded: ")),
             "{message}"
         );
     }

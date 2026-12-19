@@ -57,8 +57,10 @@ catch a container that starts, passes, and then crashes, set
 have stayed ready that long. A pod that crashes in that time counts only once
 it has been ready for `minReadySeconds` again. While new pods wait out
 `minReadySeconds`, `kix deploy` can show a count such as `2/2 updated pods
-ready, 1/2 available (minReadySeconds: 30)`. Kix adds `minReadySeconds` to
-`--timeout` for that workload.
+ready, 1 old pod still running, 2 ready pods not yet available
+(minReadySeconds: 30)`. For that
+workload, `--timeout` does not run while ready pods wait out
+`minReadySeconds`, and the 5-minute limit grows by `minReadySeconds`.
 
 Some failures do not wait for the timeout. A pod in `ImagePullBackOff` or
 `CrashLoopBackOff`, a Job that has used up its retries, or a custom resource

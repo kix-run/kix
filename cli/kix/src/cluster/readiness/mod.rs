@@ -72,9 +72,9 @@ use terminal::{
 
 use declared::{
     FailureWatch, declared_failure, declared_pending_restart, is_wait_for_first_consumer,
-    readiness_message,
+    pods_awaiting_availability, readiness_message,
 };
-use terminal::{progress_fingerprint, scan_terminal};
+use terminal::{pod_ready, progress_fingerprint, scan_terminal};
 
 /// Return whether API discovery serves the kind that `crd` defines.
 ///
@@ -217,6 +217,35 @@ fn min_ready_duration(obj: &DynamicObject, kind: kinds::GroupKind<'_>) -> Durati
     Duration::from_secs(seconds)
 }
 
+/// When the wait first saw each ready pod of a workload's current revision,
+/// by pod name.
+#[derive(Debug, Default)]
+struct ReadySince(std::collections::HashMap<String, Instant>);
+
+impl ReadySince {
+    /// Note the ready pods among `pods` at `now`. Forget a pod that is no
+    /// longer ready, because its `minReadySeconds` starts again once it is
+    /// ready again.
+    fn observe(&mut self, pods: &[Value], now: Instant) {
+        let ready: std::collections::HashSet<&str> = pods
+            .iter()
+            .filter(|p| pod_ready(p))
+            .filter_map(|p| p.pointer("/metadata/name").and_then(Value::as_str))
+            .collect();
+        self.0.retain(|name, _| ready.contains(name.as_str()));
+        for name in ready {
+            self.0.entry(name.to_string()).or_insert(now);
+        }
+    }
+
+    /// Return when the last ready pod is due to become available. A pod
+    /// became ready no later than when the wait first saw it ready, so
+    /// Kubernetes counts it as available by that time plus `min_ready`.
+    fn available_due(&self, min_ready: Duration) -> Option<Instant> {
+        self.0.values().max().map(|seen| *seen + min_ready)
+    }
+}
+
 /// Wait for a resource to become ready, polling every 2 seconds.
 ///
 /// Uses a two-tier timeout model:
@@ -232,8 +261,11 @@ fn min_ready_duration(obj: &DynamicObject, kind: kinds::GroupKind<'_>) -> Durati
 ///   changes continuously without reaching Ready.
 ///
 /// A Deployment, StatefulSet, or DaemonSet that sets `spec.minReadySeconds`
-/// adds it to both budgets. Its pods count as available only once they have
-/// stayed ready that long, and its status does not change while they wait.
+/// counts its pods as available only once they have stayed ready that long,
+/// and its status does not change while they wait. While some of its pods are
+/// ready but not yet available, the idle timeout starts only once the last
+/// pod the wait saw become ready is due to become available
+/// ([`ReadySince`]). The hard ceiling rises by `minReadySeconds`.
 ///
 /// An object being deleted fails at once ([`deletion_reason`]): it will be
 /// gone soon, so it never becomes ready.
@@ -285,6 +317,7 @@ pub(crate) async fn wait_for_ready(
     let mut last_progress_at = start;
     let mut last_fingerprint = String::new();
     let mut failure_watch = FailureWatch::default();
+    let mut ready_since = ReadySince::default();
 
     loop {
         if cancel.is_cancelled() {
@@ -378,11 +411,14 @@ pub(crate) async fn wait_for_ready(
             message = CRD_AWAITING_DISCOVERY.to_string();
         }
 
-        // A pod counts as available only after it has stayed ready for
-        // `minReadySeconds`, and nothing in the status changes meanwhile.
         let min_ready = min_ready_duration(&obj, kind);
-        let idle_budget = timeout + min_ready;
+        let idle_budget = timeout;
+        // A rollout that waits out `minReadySeconds` once still fits under
+        // the ceiling.
         let hard_ceiling = HARD_CEILING + min_ready;
+        if let Some(pods) = &scan.rollout {
+            ready_since.observe(&pods.current, Instant::now());
+        }
 
         // Compute progress fingerprint and reset the idle timer on any change.
         let fingerprint = progress_fingerprint(&obj, kind, &scan.pods);
@@ -391,8 +427,18 @@ pub(crate) async fn wait_for_ready(
             last_progress_at = Instant::now();
         }
 
-        let idle = last_progress_at.elapsed();
-        let total = start.elapsed();
+        // A pod that is ready and waiting out `minReadySeconds` is not idle,
+        // so the idle budget starts once it is due to become available.
+        let now = Instant::now();
+        let mut progress_at = last_progress_at;
+        if !min_ready.is_zero()
+            && pods_awaiting_availability(&obj.data, kind) > 0
+            && let Some(due) = ready_since.available_due(min_ready)
+        {
+            progress_at = progress_at.max(due);
+        }
+        let idle = now.saturating_duration_since(progress_at);
+        let total = now.duration_since(start);
         if scan.pull_retrying.is_some() {
             message.push_str(", retrying an image pull");
         }
@@ -408,13 +454,23 @@ pub(crate) async fn wait_for_ready(
             message = format!("{message}. {}", load_balancer_advice(&obj));
         }
         if idle >= idle_budget {
+            let budget = idle_budget.as_secs();
+            let message = if progress_at > last_progress_at {
+                format!(
+                    "{lead}no readiness progress for {}s (timeout {budget}s, after the pods had been ready for minReadySeconds, {}s): {message}. The pods have been ready for longer than minReadySeconds, but {}/{name} still does not count them as available",
+                    now.saturating_duration_since(last_progress_at).as_secs(),
+                    min_ready.as_secs(),
+                    kind.kind
+                )
+            } else {
+                format!(
+                    "{lead}no readiness progress for {}s (timeout {budget}s): {message}",
+                    idle.as_secs()
+                )
+            };
             return Ok(ReadinessResult::TimedOut {
                 elapsed: total,
-                message: format!(
-                    "{lead}no readiness progress for {}s (idle budget {}s): {message}",
-                    idle.as_secs(),
-                    idle_budget.as_secs()
-                ),
+                message,
             });
         }
         if total >= hard_ceiling {
