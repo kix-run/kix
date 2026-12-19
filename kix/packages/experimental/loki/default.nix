@@ -512,6 +512,10 @@
 # In a test, 3.7.8 started on a claim that 3.7.10 had written, reported
 # ready, and read its logs. In a test, 3.7.10 did the same with a claim that
 # 3.7.11 had written. To go back, deploy the previous package version.
+# With a bucket, the build refuses an `image.tag` that names a release
+# before 3.7.0: Loki 3.4.6 to 3.6.23 exit at start on
+# `compactor.deletion_marker_object_store_prefix`, which the bucket
+# settings set. Without a bucket they accept the config.
 
 {
   scope,

@@ -247,6 +247,20 @@ in
     )
     || throw "loki-microservices mounts: ${builtins.toJSON (lib.mapAttrs (_: volumesOf) ws)}";
 
+  # An image.tag older than Loki 3.7.0 is refused, as in the loki package:
+  # the bucket settings set a key those releases do not know.
+  loki-microservices-image-before-3-7 =
+    let
+      tagged = tag: {
+        config.image = {
+          inherit tag;
+          digest = null;
+        };
+      };
+    in
+    (msFails (tagged "3.6.23") && !msFails (tagged "3.7.0") && !msFails { })
+    || throw "loki-microservices image before 3.7";
+
   # The refusals, each beside the instance it differs from.
   loki-microservices-refusals =
     !msFails { }

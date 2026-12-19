@@ -58,6 +58,7 @@ in
     repository = "docker.io/grafana/loki";
     tag = release;
     digest = "sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e";
+    description = "Loki container image. With a bucket, the build refuses a `tag` that names a Loki release before 3.7.0, because those releases exit at start on `compactor.deletion_marker_object_store_prefix`, which the package then sets. A tag that names no version, such as `latest` or a build of a branch, is not checked.";
   };
 
   settings = lib.mkOption {

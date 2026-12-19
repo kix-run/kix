@@ -831,6 +831,34 @@ in
     )
     || throw "loki outside egress: ${builtins.toJSON https}";
 
+  # With a bucket, an image.tag older than Loki 3.7.0 is refused: those
+  # releases exit at start on the deletion marker prefix the bucket settings
+  # set. 3.7.0 and its prerelease build, a tag that names no version, and
+  # an old tag without a bucket all build.
+  loki-image-before-3-7 =
+    let
+      tagged = tag: {
+        image = {
+          inherit tag;
+          digest = null;
+        };
+      };
+      refused = refusalOf (withBucket (tagged "v3.6.23"));
+    in
+    (
+      lokiFails (withBucket (tagged "3.6.23"))
+      && lokiFails (withBucket (tagged "2.9.4"))
+      && !lokiFails (withBucket (tagged "3.7.0"))
+      && !lokiFails (withBucket (tagged "3.7.0-rc.1"))
+      && !lokiFails (withBucket (tagged "main-1a2b3c4"))
+      && !lokiFails (withBucket { })
+      && !lokiFails { config = tagged "3.6.23"; }
+      && refused.option == "image.tag"
+      && lib.hasInfix "compactor.deletion_marker_object_store_prefix" refused.message
+      && lib.hasInfix "3.7.0 or later" refused.fix
+    )
+    || throw "loki image before 3.7: ${builtins.toJSON refused}";
+
   # Refusals read through their text: K8214 for the old retention keys, and
   # a key in settings pointing at the dependency's credentials.
   loki-refusal-texts =

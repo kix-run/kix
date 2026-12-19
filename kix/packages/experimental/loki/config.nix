@@ -539,6 +539,35 @@ let
     ]
   ];
 
+  # The first Loki release that accepts every key the built-in settings
+  # write: Loki 3.6.23 and older exit at start on
+  # `compactor.deletion_marker_object_store_prefix`, which the bucket
+  # settings set. Without a bucket, 3.4.6 to 3.6.23 accept the config.
+  markerSince = "3.7.0";
+
+  # Refuse an `image.tag` that names a Loki release older than
+  # `markerSince` when `merged` sets the deletion marker prefix. A tag that
+  # names no version, such as `latest` or a build of a branch, passes.
+  checkImage =
+    image: merged:
+    let
+      version = kix.image.version image;
+      # A prerelease of 3.7.0 counts as 3.7.0.
+      release = if version == null then null else builtins.head (lib.splitString "-" version);
+    in
+    if
+      release != null
+      && (merged.compactor or { }) ? deletion_marker_object_store_prefix
+      && kix.versionAtLeast release markerSince == false
+    then
+      scope.fail {
+        option = "image.tag";
+        message = "image.tag is \"${image.tag}\", a Loki release before ${markerSince}. Those releases exit at start on `compactor.deletion_marker_object_store_prefix`, which this package sets because the instance stores its logs in deps.s3Bucket.";
+        fix = "Set image.tag to Loki ${markerSince} or later, or remove image.tag to run the package's own release.";
+      }
+    else
+      merged;
+
   # Return the rendered config.yaml: `settings` over `builtinConfig`, nulls
   # removed. Each of `parts` (from tenants.nix and rules.nix) adds
   # `settings` to the built-in ones, `locked` paths, `problems` to refuse
@@ -609,24 +638,26 @@ let
         fix = "Remove it from settings. To change the bucket or endpoint, configure the provider bound to deps.s3Bucket.";
       }
     else
-      checkSchema bucket (
-        lib.filterAttrsRecursive (_: v: v != null) (
-          kix.mergeGuarded
-            {
-              inherit scope;
-              option = "settings";
-              locked =
-                lockedPaths {
-                  onBucket = bucket != null;
-                  inherit ring;
-                }
-                ++ partsOf "locked";
-            }
-            (builtinConfig {
-              inherit config bucket ring;
-              extra = map (p: p.settings or { }) parts;
-            })
-            config.settings
+      checkImage config.image (
+        checkSchema bucket (
+          lib.filterAttrsRecursive (_: v: v != null) (
+            kix.mergeGuarded
+              {
+                inherit scope;
+                option = "settings";
+                locked =
+                  lockedPaths {
+                    onBucket = bucket != null;
+                    inherit ring;
+                  }
+                  ++ partsOf "locked";
+              }
+              (builtinConfig {
+                inherit config bucket ring;
+                extra = map (p: p.settings or { }) parts;
+              })
+              config.settings
+          )
         )
       );
 in
