@@ -145,17 +145,10 @@ fn fixture_bundle(name: &str) -> std::path::PathBuf {
 /// without a flake or cluster and writes the plan document of two builds.
 #[test]
 fn diff_of_a_bundle_against_itself_is_identical() {
-    let bundle = fixture_bundle("kix-enterprise-test");
+    let bundle = fixture_bundle("bundle-test");
     let out = kix()
         .env("KUBECONFIG", "/dev/null")
-        .args([
-            "-o",
-            "json",
-            "diff",
-            "kix-enterprise-test",
-            "--detail",
-            "fields",
-        ])
+        .args(["-o", "json", "diff", "bundle-test", "--detail", "fields"])
         .arg("--bundle")
         .arg(&bundle)
         .arg("--from-bundle")
@@ -170,7 +163,7 @@ fn diff_of_a_bundle_against_itself_is_identical() {
     );
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(doc["made_by"], "builds");
-    assert_eq!(doc["cluster"], "kix-enterprise-test");
+    assert_eq!(doc["cluster"], "bundle-test");
     assert_eq!(doc["packages"]["added"], serde_json::json!([]));
 }
 
@@ -179,8 +172,8 @@ fn diff_of_a_bundle_against_itself_is_identical() {
 fn diff_of_a_bundle_alone_adds_everything() {
     let out = kix()
         .env("KUBECONFIG", "/dev/null")
-        .args(["-o", "json", "diff", "kix-enterprise-test", "--bundle"])
-        .arg(fixture_bundle("kix-enterprise-test"))
+        .args(["-o", "json", "diff", "bundle-test", "--bundle"])
+        .arg(fixture_bundle("bundle-test"))
         .output()
         .unwrap();
     assert_eq!(
@@ -200,19 +193,19 @@ fn diff_of_a_bundle_alone_adds_everything() {
 fn diff_refuses_a_from_bundle_of_another_cluster() {
     kix()
         .env("KUBECONFIG", "/dev/null")
-        .args(["diff", "kix-enterprise-test", "--bundle"])
-        .arg(fixture_bundle("kix-enterprise-test"))
+        .args(["diff", "bundle-test", "--bundle"])
+        .arg(fixture_bundle("bundle-test"))
         .arg("--from-bundle")
         .arg(fixture_bundle("immich"))
         .assert()
         .failure()
-        .stderr(predicate::str::contains("not 'kix-enterprise-test'"));
+        .stderr(predicate::str::contains("not 'bundle-test'"));
 }
 
 /// Verify that `--from-bundle` rejects a bundle whose content does not match its store paths.
 #[test]
 fn diff_refuses_a_from_bundle_that_does_not_verify() {
-    let bundle = fixture_bundle("kix-enterprise-test");
+    let bundle = fixture_bundle("bundle-test");
     let tmp = tempfile::tempdir().unwrap();
     let broken = tmp.path().join("broken.kixbundle");
     let mut bytes = fs::read(&bundle).unwrap();
@@ -221,7 +214,7 @@ fn diff_refuses_a_from_bundle_that_does_not_verify() {
     fs::write(&broken, bytes).unwrap();
     kix()
         .env("KUBECONFIG", "/dev/null")
-        .args(["diff", "kix-enterprise-test", "--bundle"])
+        .args(["diff", "bundle-test", "--bundle"])
         .arg(&bundle)
         .arg("--from-bundle")
         .arg(&broken)
@@ -234,19 +227,12 @@ fn diff_refuses_a_from_bundle_that_does_not_verify() {
 /// --detail fields` and whose graph matches `kix graph`.
 #[test]
 fn diff_save_writes_the_document_and_the_graph() {
-    let bundle = fixture_bundle("kix-enterprise-test");
+    let bundle = fixture_bundle("bundle-test");
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("diff.kixplan");
     let out = kix()
         .env("KUBECONFIG", "/dev/null")
-        .args([
-            "-o",
-            "json",
-            "diff",
-            "kix-enterprise-test",
-            "--detail",
-            "fields",
-        ])
+        .args(["-o", "json", "diff", "bundle-test", "--detail", "fields"])
         .arg("--bundle")
         .arg(&bundle)
         .arg("--out")
@@ -265,7 +251,7 @@ fn diff_save_writes_the_document_and_the_graph() {
     assert_eq!(serde_json::to_value(&header.plan).unwrap(), printed);
 
     let graph = kix()
-        .args(["graph", "kix-enterprise-test", "-o", "json", "--bundle"])
+        .args(["graph", "bundle-test", "-o", "json", "--bundle"])
         .arg(&bundle)
         .output()
         .unwrap();

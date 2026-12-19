@@ -52,13 +52,13 @@ use kix::plan::fixtures::{
 use kix::plan::{CLUSTER_LEVEL_KEY, ManifestIndex, PlanError};
 use kix_bundle::{Bundle, BundleError, BundleFile, Contents, INDEX_NAME, Provenance};
 
-/// Honest bundles: the kix-enterprise-test build, and this repository's
+/// Honest bundles: the bundle-test build, and this repository's
 /// `bundle-alias` and `immich` test clusters, the second with import
 /// markers several packages list.
 const SEEDS: &[(&str, &[u8])] = &[
     (
-        "kix-enterprise-test",
-        include_bytes!("fixtures/kix-enterprise-test.kixbundle"),
+        "bundle-test",
+        include_bytes!("fixtures/bundle-test.kixbundle"),
     ),
     (
         "bundle-alias",
@@ -384,8 +384,8 @@ fn values() -> Vec<Option<Value>> {
         "shop",
         "cache",
         "landing",
-        "kix-enterprise-test",
-        "kix-enterprise-test-data",
+        "bundle-test",
+        "bundle-test-data",
     ]
     .iter()
     .map(|s| Some(json!(s)))
@@ -402,7 +402,7 @@ fn values() -> Vec<Option<Value>> {
         Some(Value::Null),
         Some(json!({})),
         Some(json!([])),
-        Some(json!({"kix-enterprise-test-data": {"evil": "evil"}})),
+        Some(json!({"bundle-test-data": {"evil": "evil"}})),
     ]);
     v
 }
@@ -855,14 +855,9 @@ fn apply(draft: &mut Draft, change: &Change) {
             referenced_by,
         } => {
             let (kind, api_version, namespaced) = OBJECTS[object % OBJECTS.len()];
-            let names = ["added", "shop", "cache", "unknown", "kix-enterprise-test"];
+            let names = ["added", "shop", "cache", "unknown", "bundle-test"];
             let name = names[name % names.len()];
-            let namespaces = [
-                "kix-enterprise-test-data",
-                "kix-enterprise-test-web",
-                "default",
-                "other",
-            ];
+            let namespaces = ["bundle-test-data", "bundle-test-web", "default", "other"];
             let namespace = namespaces[namespace % namespaces.len()];
             let mut manifest = json!({
                 "apiVersion": api_version,
@@ -876,8 +871,7 @@ fn apply(draft: &mut Draft, change: &Change) {
                 manifest["spec"] = json!({"instanceName": name, "namespaceName": namespace});
             }
             if kind == lifecycle::RECORD_KIND {
-                manifest["metadata"]["labels"] =
-                    json!({(keys::CLUSTER_LABEL): "kix-enterprise-test"});
+                manifest["metadata"]["labels"] = json!({(keys::CLUSTER_LABEL): "bundle-test"});
             }
             let file_name = format!(
                 "k8s-{kind}-{}-{name}",
@@ -902,7 +896,7 @@ fn apply(draft: &mut Draft, change: &Change) {
             let Some(mut manifest) = draft.manifest(record) else {
                 return;
             };
-            let names = ["second", "kix-enterprise-test", ""];
+            let names = ["second", "bundle-test", ""];
             set_pointer(
                 &mut manifest,
                 "/metadata/name",
