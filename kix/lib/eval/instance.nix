@@ -321,10 +321,7 @@ in
               acc: fn:
               helpers.mergeCollide {
                 inherit (scope') fail;
-                error = names: {
-                  message = "Multiple `build` entries define the same part (${names}), and Kix does not allow one `build` entry to overwrite another.";
-                  fix = "If two `kix.expose` calls build these parts, set `route` on the second one, such as `route = \"admin\";`. If two `kix.monitor` calls build them, set `monitorPart`, `rulesPart`, and `name` on one. Otherwise, rename one of the parts. To change an existing part instead, use `partsOverlays` on the instance.";
-                };
+                error = helpers.duplicatePartsError;
               } acc (callBuildFn self fn)
             ) { } rawBuildEntries;
           in

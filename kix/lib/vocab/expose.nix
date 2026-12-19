@@ -196,7 +196,7 @@ let
         if route != null && builtins.stringLength name > 63 then
           scope.fail {
             message = "kix.expose: route \"${route}\" has no `${optionPath}.host`, so Kix derives its host from the name \"${name}\", which is ${toString (builtins.stringLength name)} characters long. A DNS label can be at most 63 characters.";
-            fix = "Set `${optionPath}.host` on the instance to a full hostname, such as \"${route}.${publicDomain}\", or shorten the instance name.";
+            fix = "Set `${optionPath}.host` on the instance to a full hostname, or shorten the instance name or the route id.";
             option = "${optionPath}.host";
           }
         else
@@ -569,18 +569,17 @@ rec {
         "exposurePart"
       ];
 
-      _routeCheck =
-        if route == null || (builtins.isString route && builtins.match "[a-z][a-z0-9]*" route != null) then
-          null
-        else
-          scope.fail {
-            message =
-              if builtins.isString route then
-                "kix.expose: route \"${route}\" is not a valid route id. A route id must start with a lowercase letter and contain only lowercase letters and digits."
-              else
-                "kix.expose: `route` must be a string, but this call passes a value of type ${builtins.typeOf route}.";
-            fix = "Set `route` to an id such as \"admin\" or \"admin2\".";
-          };
+      validRoute =
+        route == null || (builtins.isString route && builtins.match "[a-z][a-z0-9]*" route != null);
+
+      routeRefusal = scope.fail {
+        message =
+          if builtins.isString route then
+            "kix.expose: route \"${route}\" is not a valid route id. A route id must start with a lowercase letter and contain only lowercase letters and digits."
+          else
+            "kix.expose: `route` must be a string, but this call passes a value of type ${builtins.typeOf route}.";
+        fix = "Set `route` to an id such as \"admin\" or \"admin2\".";
+      };
 
       name = if route == null then scope.instanceName else "${scope.instanceName}-${route}";
       optionPath = if route == null then "ingress" else "${route}.ingress";
@@ -589,14 +588,8 @@ rec {
 
       # A package without ingress options gets the defaults for its first
       # route. A named route needs its own option set.
-      settings =
-        if route == null then
-          config.ingress or { }
-        else
-          config.${route}.ingress or (scope.fail {
-            message = "kix.expose: route \"${route}\" reads its settings from `${optionPath}`, but the package does not declare `options.${optionPath}`.";
-            fix = "Add `options.${optionPath} = kix.options.ingress;` to the package.";
-          });
+      missingSettings = route != null && !((config.${route} or { }) ? ingress);
+      settings = if route == null then config.ingress or { } else config.${route}.ingress;
 
       _modeCheck =
         if service == null && paths == null then
@@ -963,25 +956,38 @@ rec {
             "${routePart}-netpol-acme-solver" = acmeSolverEdge;
           };
     in
-    if removedArgs != [ ] then
+    # Refuse an invalid route id first, so the K4565 fix never names a part
+    # built from it.
+    if !validRoute then
+      routeRefusal
+    else if removedArgs != [ ] then
       let
         argList = sep: lib.concatMapStringsSep sep (a: "`${a}`") removedArgs;
         shown =
           a: if builtins.isString exposeArgs.${a} then "`${a} = \"${exposeArgs.${a}}\"`" else "`${a}`";
         # List the part references the reader must rename, for example
-        # "`self.web` to `self.route`". A value that already equals the new
-        # name needs no rename.
+        # "`self.web` to `self.route`". An argument the call did not pass
+        # had its old default name, which also changes on a named route. A
+        # name that already equals the new one needs no rename.
         changeRefs =
           sep: newRoute: newExposure:
           let
-            renames = lib.concatMap (
-              a:
-              let
-                old = exposeArgs.${a};
-                new = if a == "partName" then newRoute else newExposure;
-              in
-              lib.optional (builtins.isString old && old != new) "`self.${old}` to `self.${new}`"
-            ) removedArgs;
+            renames =
+              lib.concatMap
+                (
+                  a:
+                  let
+                    old = exposeArgs.${a} or (if a == "partName" then "route" else "exposure");
+                    new = if a == "partName" then newRoute else newExposure;
+                  in
+                  lib.optional (
+                    builtins.isString old && old != new
+                  ) "`self.${lib.strings.escapeNixIdentifier old}` to `self.${new}`"
+                )
+                [
+                  "partName"
+                  "exposurePart"
+                ];
           in
           lib.optionalString (renames != [ ]) "${sep}change ${lib.concatStringsSep " and " renames}";
       in
@@ -991,113 +997,116 @@ rec {
           lib.concatMapStringsSep " and " shown removedArgs
         }.";
         fix =
-          if builtins.isString route then
+          if route != null then
             "Remove ${argList " and "} from this call${changeRefs " and " "${route}Route" "${route}Exposure"}."
           else
-            "If this is the package's only route, remove ${argList " and "}${
+            "If this is the package's first or only `kix.expose` call, remove ${argList " and "}${
               changeRefs " and " "route" "exposure"
-            }. If this call publishes a second route, replace ${argList " and "} with a route id such as `route = \"admin\";`${
+            }. If it is a second `kix.expose` call, replace ${argList " and "} with a route id such as `route = \"admin\";`${
               changeRefs ", " "adminRoute" "adminExposure"
             }${
               if changeRefs "" "adminRoute" "adminExposure" == "" then " and" else ", and"
             } add `options.admin.ingress = kix.options.ingress;` to the package.";
       }
+    else if missingSettings then
+      scope.fail {
+        message = "kix.expose: route \"${route}\" reads its settings from `${optionPath}`, but the package does not declare `options.${optionPath}`.";
+        fix = "Add `options.${optionPath} = kix.options.ingress;` to the package.";
+      }
     else
-      builtins.seq _routeCheck (builtins.seq _modeCheck) (builtins.seq _ingressCheck)
-        (builtins.seq settings)
-        (
-          controllerEdgeParts
-          // lib.optionalAttrs (hasExposure && useGateway) {
-            "${routePart}Crd" = routeCrd;
-          }
-          // {
-            # Tag the record with `_type` so part walkers (`collectTypedAttrs` in
-            # `eval/helpers.nix`) do not descend into it and force `url`.
-            ${exposureAttr} = {
-              _type = "kix-exposure";
-              inherit (info)
-                via
-                host
-                scheme
-                url
-                urlOrNull
-                ;
-            };
+      builtins.seq _modeCheck (builtins.seq _ingressCheck) (builtins.seq settings) (
+        controllerEdgeParts
+        // lib.optionalAttrs (hasExposure && useGateway) {
+          "${routePart}Crd" = routeCrd;
+        }
+        // {
+          # Tag the record with `_type` so part walkers (`collectTypedAttrs` in
+          # `eval/helpers.nix`) do not descend into it and force `url`.
+          ${exposureAttr} = {
+            _type = "kix-exposure";
+            inherit (info)
+              via
+              host
+              scheme
+              url
+              urlOrNull
+              ;
+          };
 
-            # Force `info.scheme` so listener validation runs even when no consumer
-            # reads `exposure.url`.
-            ${routePart} =
-              if hasExposure && useGateway then
-                builtins.seq info.scheme (builtins.deepSeq (map (l: l.scheme or null) extraHostListeners)) (
-                  scope.mkCR routeCrd (
-                    mkHTTPRoute {
-                      inherit
-                        name
-                        extraHosts
-                        filters
-                        extraRules
-                        ;
-                      host = effectiveHost;
-                      parentRef = gateway.out.gatewayRef;
-                      timeouts = if effectiveTimeouts == { } then null else effectiveTimeouts;
-                      rules = gatewayRules;
+          # Force `info.scheme` so listener validation runs even when no consumer
+          # reads `exposure.url`.
+          ${routePart} =
+            if hasExposure && useGateway then
+              builtins.seq info.scheme (builtins.deepSeq (map (l: l.scheme or null) extraHostListeners)) (
+                scope.mkCR routeCrd (
+                  mkHTTPRoute {
+                    inherit
+                      name
+                      extraHosts
+                      filters
+                      extraRules
+                      ;
+                    host = effectiveHost;
+                    parentRef = gateway.out.gatewayRef;
+                    timeouts = if effectiveTimeouts == { } then null else effectiveTimeouts;
+                    rules = gatewayRules;
+                  }
+                  // lib.optionalAttrs (routeAnnotations != { }) { annotations = routeAnnotations; }
+                )
+              )
+              |> withRouteWarnings
+
+            else if hasExposure && useIngress then
+              (
+                if paths != null then
+                  {
+                    apiVersion = "networking.k8s.io/v1";
+                    kind = "Ingress";
+                    inherit name;
+                    annotations = routeAnnotations;
+                    spec = {
+                      inherit ingressClassName;
+                      rules = multiPathRules;
                     }
-                    // lib.optionalAttrs (routeAnnotations != { }) { annotations = routeAnnotations; }
+                    // lib.optionalAttrs hasTls {
+                      tls = [
+                        {
+                          inherit hosts;
+                          secretName = tlsSecretName;
+                        }
+                      ];
+                    };
+                  }
+                else
+                  svc
+                  |> ingress.fromService ({
+                    inherit name;
+                    host = effectiveHost;
+                    className = ingressClassName;
+                    tls = lib.optional hasTls {
+                      inherit hosts;
+                      secretName = tlsSecretName;
+                    };
+                    annotations = routeAnnotations;
+                    port = resolveServicePort scope.fail "kix.expose" port svc;
+                  })
+                  # One rule per hostname, each with the same paths.
+                  |> (
+                    ing:
+                    ing
+                    // {
+                      spec = ing.spec // {
+                        rules = lib.concatMap (host: map (rule: rule // { inherit host; }) ing.spec.rules) hosts;
+                      };
+                    }
                   )
-                )
-                |> withRouteWarnings
+              )
+              |> (if hasTls then clusterIssuer.out.withCert else lib.id)
+              |> scope.mkResource
+              |> withRouteWarnings
 
-              else if hasExposure && useIngress then
-                (
-                  if paths != null then
-                    {
-                      apiVersion = "networking.k8s.io/v1";
-                      kind = "Ingress";
-                      inherit name;
-                      annotations = routeAnnotations;
-                      spec = {
-                        inherit ingressClassName;
-                        rules = multiPathRules;
-                      }
-                      // lib.optionalAttrs hasTls {
-                        tls = [
-                          {
-                            inherit hosts;
-                            secretName = tlsSecretName;
-                          }
-                        ];
-                      };
-                    }
-                  else
-                    svc
-                    |> ingress.fromService ({
-                      inherit name;
-                      host = effectiveHost;
-                      className = ingressClassName;
-                      tls = lib.optional hasTls {
-                        inherit hosts;
-                        secretName = tlsSecretName;
-                      };
-                      annotations = routeAnnotations;
-                      port = resolveServicePort scope.fail "kix.expose" port svc;
-                    })
-                    # One rule per hostname, each with the same paths.
-                    |> (
-                      ing:
-                      ing
-                      // {
-                        spec = ing.spec // {
-                          rules = lib.concatMap (host: map (rule: rule // { inherit host; }) ing.spec.rules) hosts;
-                        };
-                      }
-                    )
-                )
-                |> (if hasTls then clusterIssuer.out.withCert else lib.id)
-                |> scope.mkResource
-                |> withRouteWarnings
-
-              else
-                null;
-          }
-        );
+            else
+              null;
+        }
+      );
 }

@@ -700,9 +700,11 @@ in
     || throw "part names: ${builtins.toJSON (builtins.attrNames rawDefault)} / ${builtins.toJSON (builtins.attrNames rawTwo)}";
 
   # `partName` and `exposurePart` were removed. Passing either, even as
-  # null, fails the build with the id of the change record. The test passes
-  # a `scope.fail` that returns the error, so its fields can be read. The
-  # control builds the same package without them.
+  # null, fails the build with the id of the change record. An invalid
+  # route id in the same call fails first, so the fix never names a part
+  # built from it. The test passes a `scope.fail` that returns the error,
+  # so its fields can be read. The control builds the same package without
+  # them.
   lib-expose-removed-part-arguments =
     let
       refusalFor =
@@ -720,6 +722,12 @@ in
         route = "admin";
       };
       exposurePart = refusalFor { exposurePart = null; };
+      partNameRoute = refusalFor { partName = "route"; };
+      notIdentifier = refusalFor { partName = "web.ui"; };
+      invalidRoute = refusalFor {
+        partName = "web";
+        route = "a-b";
+      };
       both = refusalFor {
         partName = "web";
         exposurePart = "webExposure";
@@ -734,10 +742,17 @@ in
     (
       partName.id == "K4565"
       && lib.hasInfix "no longer takes `partName`, but this call passes `partName = \"web\"`." partName.message
-      && lib.hasInfix "remove `partName` and change `self.web` to `self.route`." partName.fix
-      && lib.hasInfix "replace `partName` with a route id such as `route = \"admin\";`, change `self.web` to `self.adminRoute`, and add `options.admin.ingress = kix.options.ingress;` to the package." partName.fix
-      && lib.hasInfix "replace `exposurePart` with a route id such as `route = \"admin\";` and add" exposurePart.fix
-      && withRoute.fix == "Remove `partName` from this call and change `self.web` to `self.adminRoute`."
+      && lib.hasInfix "If this is the package's first or only `kix.expose` call, remove `partName` and change `self.web` to `self.route`. If it is a second `kix.expose` call, replace" partName.fix
+      && lib.hasInfix "replace `partName` with a route id such as `route = \"admin\";`, change `self.web` to `self.adminRoute` and `self.exposure` to `self.adminExposure`, and add `options.admin.ingress = kix.options.ingress;` to the package." partName.fix
+      && lib.hasInfix "replace `exposurePart` with a route id such as `route = \"admin\";`, change `self.route` to `self.adminRoute`, and add" exposurePart.fix
+      &&
+        withRoute.fix
+        == "Remove `partName` from this call and change `self.web` to `self.adminRoute` and `self.exposure` to `self.adminExposure`."
+      && lib.hasInfix "`kix.expose` call, remove `partName`. If it is a second" partNameRoute.fix
+      && lib.hasInfix "change `self.route` to `self.adminRoute` and `self.exposure` to `self.adminExposure`, and add" partNameRoute.fix
+      && lib.hasInfix "change `self.\"web.ui\"` to `self.route`." notIdentifier.fix
+      && !(invalidRoute ? id)
+      && lib.hasInfix "route \"a-b\" is not a valid route id." invalidRoute.message
       && exposurePart.id == "K4565"
       && lib.hasInfix "no longer takes `exposurePart`" exposurePart.message
       && lib.hasInfix "`partName` or `exposurePart`, but this call passes `partName = \"web\"` and `exposurePart = \"webExposure\"`." both.message
@@ -754,6 +769,9 @@ in
       builtins.toJSON [
         partName
         exposurePart
+        partNameRoute
+        notIdentifier
+        invalidRoute
       ]
     }";
 
@@ -883,9 +901,25 @@ in
   lib-expose-second-route-missing-options =
     let
       undeclared = mkTwoRoutePackage { adminOptions = false; };
+      refusal =
+        kixlib.expose
+          {
+            service = "adminService";
+            route = "admin";
+          }
+          {
+            self = { };
+            config = { };
+            clusterConfig = { };
+            scope.fail = e: e;
+            inherit lib;
+          };
     in
     (
-      evalFails (mkExposeCluster {
+      refusal.message
+      == "kix.expose: route \"admin\" reads its settings from `admin.ingress`, but the package does not declare `options.admin.ingress`."
+      && refusal.fix == "Add `options.admin.ingress = kix.options.ingress;` to the package."
+      && evalFails (mkExposeCluster {
         app = undeclared;
         ingress = true;
       })
@@ -897,7 +931,7 @@ in
         ingress = true;
       }))
     )
-    || throw "missing admin.ingress did not fail, or the control failed";
+    || throw "missing admin.ingress did not fail, or the control failed: ${builtins.toJSON refusal}";
 
   # Two routes to one Service on different ports build two controller
   # network policies with different names, through an Ingress and through
@@ -977,6 +1011,21 @@ in
   # The control uses a valid id with a digit.
   lib-expose-second-route-invalid-id =
     let
+      refusalFor =
+        route:
+        kixlib.expose
+          {
+            service = "adminService";
+            inherit route;
+          }
+          {
+            self = { };
+            config = { };
+            clusterConfig = { };
+            scope.fail = e: e;
+            inherit lib;
+          };
+      notString = refusalFor 5;
       clusterFor =
         route:
         mkExposeCluster {
@@ -993,12 +1042,17 @@ in
       && evalFails (clusterFor "2fa")
       && evalFails (clusterFor "studio-login")
       && !(evalFails (clusterFor "studio2"))
+      &&
+        notString.message
+        == "kix.expose: `route` must be a string, but this call passes a value of type int."
+      && notString.fix == "Set `route` to an id such as \"admin\" or \"admin2\"."
     )
-    || throw "an invalid route id did not fail, or the control failed";
+    || throw "an invalid route id did not fail, or the control failed: ${builtins.toJSON notString}";
 
   # A derived host whose first label, `<instance>-<route>`, passes 63
   # characters fails the build. The controls use a name of exactly 63
-  # characters, and the long route with its host set.
+  # characters, and the long route with its host set. The text test replaces
+  # `scope.fail` with a function that returns the error as the host.
   lib-expose-second-route-long-host-label =
     let
       # "web-" and 60 characters make 64.
@@ -1012,15 +1066,51 @@ in
           ingress = true;
         };
       fittingRoutes = ofKind "Ingress" (manifests (clusterFor fitting { }));
+      readingFailure =
+        {
+          self,
+          config,
+          clusterConfig,
+          scope,
+          lib,
+          ingressNginx ? null,
+          ...
+        }@args:
+        kixlib.expose
+          {
+            service = "adminService";
+            route = longRoute;
+          }
+          (
+            args
+            // {
+              scope = args.scope // {
+                fail = e: "${e.message} Fix: ${e.fix}";
+              };
+            }
+          );
+      refusal =
+        (recordOf {
+          cluster = mkExposeCluster {
+            app = mkTwoRoutePackage {
+              route = longRoute;
+              secondExpose = readingFailure;
+            };
+            ingress = true;
+          };
+          part = "${longRoute}Exposure";
+        }).host;
     in
     (
-      evalFails (clusterFor longRoute { })
+      refusal
+      == "kix.expose: route \"${longRoute}\" has no `${longRoute}.ingress.host`, so Kix derives its host from the name \"web-${longRoute}\", which is 64 characters long. A DNS label can be at most 63 characters. Fix: Set `${longRoute}.ingress.host` on the instance to a full hostname, or shorten the instance name or the route id."
+      && evalFails (clusterFor longRoute { })
       && !(evalFails (clusterFor longRoute { ${longRoute}.ingress.host = "admin.example.test"; }))
       && builtins.elem "web-${fitting}.example.test" (
         map (i: (builtins.head i.spec.rules).host) fittingRoutes
       )
     )
-    || throw "an over-long derived host label did not fail, or a control failed";
+    || throw "an over-long derived host label did not fail, or a control failed: ${toString refusal}";
 
   # When no Gateway listener accepts the second route's host, the refusal
   # names `admin.ingress.host`. The test replaces `scope.fail` for that
@@ -1241,8 +1331,8 @@ in
     )
     || throw "envoy-gateway listeners: ${builtins.toJSON defaultSpec}";
 
-  # Two build entries that define the same part fail; partsOverlays may
-  # still replace one.
+  # Two build entries that define the same part fail, and the fix names
+  # the helpers that take part names.
   lib-expose-domain-version-build-entries-collide =
     let
       entry =
@@ -1267,8 +1357,16 @@ in
           )
         ];
       };
+      error = (import ../../eval/helpers.nix { inherit lib; }).duplicatePartsError "x";
     in
-    evalFails (mkCluster [ { instances.app.dup.package = package; } ]);
+    (
+      evalFails (mkCluster [ { instances.app.dup.package = package; } ])
+      && lib.hasInfix "define the same part (x)" error.message
+      && lib.hasInfix "If two `kix.expose` calls build these parts, set `route` on the second one" error.fix
+      && lib.hasInfix "If two `kix.monitor` calls build them, set `monitorPart`, `rulesPart`, and `name` on one." error.fix
+      && lib.hasInfix "use `partsOverlays` on the instance." error.fix
+    )
+    || throw "duplicate parts: ${builtins.toJSON error}";
 
   # pickRoot: one Service wins; no Service and one workload wins; anything
   # else throws.
