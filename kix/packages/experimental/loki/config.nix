@@ -456,12 +456,14 @@ let
     "retention_stream"
   ];
 
-  # Refuse retention periods Loki refuses at start, or applies wrongly.
-  # A period is a whole number of days, since the compactor deletes whole
-  # 24h index tables (operations/storage/retention.md upstream), and a
-  # stream's period is at least a day (Limits.Validate in
-  # pkg/validation/limits.go). `option` is the path of the retention
-  # option set, and a null `period` is left to the default.
+  # Refuse retention periods Loki refuses at start, and periods that are
+  # not whole days. A stream's period is at least a day (Limits.Validate
+  # in pkg/validation/limits.go). The whole-day rule is this package's:
+  # Loki 3.7.11 expires chunk by chunk (pkg/compactor/retention/
+  # expiration.go), and its docs ask for a multiple of the index period
+  # only for the deprecated Table Manager (housekeeping). `option` is the
+  # path of the retention option set, and a null `period` is left to the
+  # default.
   retentionProblems =
     {
       option,
