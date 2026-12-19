@@ -460,7 +460,7 @@ Each phase is one pull request, red-teamed before it opens.
   tenants, retention, and rules. Delete the old workloads and the Service
   named after the instance, and wait for the pods to stop, so the
   ingesters flush while their policy to the bucket still exists. Then
-  deploy with `--prune`, check the lines, and delete the old
+  deploy with `--prune`, check the newest lines, and delete the old
   StatefulSets' claims by hand.
 - **The two cannot run side by side under one name.** Both packages put
   the instance's selector labels on every pod, and the `loki` package's
@@ -474,12 +474,23 @@ Each phase is one pull request, red-teamed before it opens.
   `loki-microservices` labelling its ring
   `<namespace>/<name>/loki-microservices`, the rings stayed apart. The selector overlap is a library matter
   (housekeeping).
-- **Delete requests** stay in the bucket. On `loki` at three pods the API
-  answers 403, and every line a request had hidden read back, including
-  those of a request processed minutes after its lines were pushed. Back
-  on `loki-microservices`, that request's lines were hidden again. A
-  request still `received` at the move was marked processed after the
-  move back, and its lines still read back 20 minutes later.
+- **Delete requests** stay in the bucket. Queriers hide the lines of
+  every stored request, processed or not, and the compactor deletes only
+  what ingesters had flushed, so a request is applied in full only when
+  its cancel period (24h by default) outlasts the ingesters' chunk age
+  (2h). On `loki` at three pods the API answers 403 and queriers hide
+  nothing. On kind, with a one-minute cancel period, the lines of a
+  processed request read back there and hid again back on
+  `loki-microservices`. A request still `received` at the move was marked
+  processed after the move back, and its lines still read back 20 minutes
+  later (housekeeping). So the steps list every request before a move to
+  `loki`, to send again after a move back.
+- **Old claims go before any later move.** Each `loki` pod and the
+  compactor of `loki-microservices` keep the delete requests on their
+  claim, read the bucket's copy only when the claim has none, and upload
+  their own over it within five minutes
+  (`pkg/compactor/deletion/delete_requests_db_boltdb.go`). A claim kept
+  until a move back would replace the requests sent since.
 
 Tested on kind (three workers, Garage, two tenants, a rule): four moves,
 two each way, each between 1.7 and 2.6 minutes from the delete to the

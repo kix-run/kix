@@ -400,8 +400,10 @@
               echo "the consumers' manifests changed with the package that answers loki" >&2
               exit 1
             fi
-            grep -rq 'http://loki\.logs\.svc\.cluster\.local:3100' monolithic \
-              || { echo "no Loki address reached the consumers" >&2; exit 1; }
+            for f in grafana-datasources-configmap.yaml loki-logs-config-configmap.yaml; do
+              grep -q 'http://loki\.logs\.svc\.cluster\.local:3100' "monolithic/$f" \
+                || { echo "no Loki address reached $f" >&2; exit 1; }
+            done
             echo "$(ls monolithic | wc -l) consumer manifests identical across both packages"
             touch $out
           '';

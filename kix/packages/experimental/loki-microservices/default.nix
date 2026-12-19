@@ -216,8 +216,9 @@
 # loki package must keep every schema period in the bucket, as it does
 # with three pods.
 #   1. Moving to the loki package with three pods turns the delete API off,
-#      and the lines that delete requests name read back (below). Wait
-#      until `GET /loki/api/v1/delete` lists no request as `received`.
+#      and lines that delete requests hid but the compactor did not delete
+#      read back (below). List every tenant's requests, of any status,
+#      with `GET /loki/api/v1/delete`, to send again after a move back.
 #   2. Delete the old workloads and the Service `<name>`, and wait for
 #      their pods to stop. From the loki package:
 #        kubectl -n <ns> delete statefulset/<name> service/<name>
@@ -228,18 +229,27 @@
 #      Then, for either:
 #        kubectl -n <ns> wait --for=delete pod --timeout=180s \
 #          -l app.kubernetes.io/instance=<name>,app.kubernetes.io/name=<name>
-#      The ingesters flush to the bucket as they stop, while the policies
-#      that let them reach it still exist.
+#      With `ingester.wal.flush_on_shutdown` (on with a bucket unless
+#      `settings` turns it off), the ingesters flush to the bucket as they
+#      stop, while the policies that let them reach it still exist. An
+#      ingester still flushing at 120 seconds is killed, and what it had
+#      not flushed stays on its claim.
 #   3. Change `package` and the storage options, and `kix deploy --prune`,
 #      which removes the old package's Services, PodDisruptionBudget,
 #      monitor, and policies.
-#   4. Check that lines from before step 2 read back for each tenant, then
-#      delete the old StatefulSets' claims with kubectl (`kix gc` does not
-#      list them): `data-<name>-<n>`, or `data-<name>-ingester-<n>`,
-#      `-index-gateway-<n>`, `-compactor-0`, and `-ruler-<n>`. Until then
-#      they hold what an ingester could not flush, and a move back mounts
-#      them again.
-# Logs are refused from step 2 until the new pods are ready. The two
+#   4. Check that the newest lines from before step 2 read back for each
+#      tenant, then delete the old StatefulSets' claims with kubectl before
+#      any later move: `data-<name>-<n>`, or `data-<name>-ingester-<n>`,
+#      `-index-gateway-<n>`, `-compactor-0`, and `-ruler-<n>`. `kix gc`
+#      never lists them. Every loki pod and this package's compactor keep
+#      the delete requests in a store on their claim. Loki 3.7.11 opens that
+#      store when the claim has one, reads the bucket's copy only when it
+#      has none, and uploads its own over the bucket's within five minutes
+#      and on stop (pkg/compactor/deletion/delete_requests_db_boltdb.go).
+#      A claim kept until a move back would therefore replace the requests
+#      sent since with old ones.
+# From step 2 until the new pods are ready, Loki takes no logs, answers no
+# queries, and evaluates no rules: 1.7 to 2.6 minutes on kind. The two
 # packages cannot run side by side under one instance name, and the steps
 # never start one while the other runs:
 #   - The loki package's Services, PodDisruptionBudget, and topology
@@ -260,13 +270,20 @@
 # yet sent by remote write are lost. Each package checks a change of
 # `bucketFrom` against the day its claims recorded, and the new claims are
 # empty, so nothing refuses a changed `bucketFrom` during the move.
-# Delete requests stay in the bucket. On the loki package with three pods
-# the delete API answers 403, and every line a request had hidden read
-# back on kind: those of a request still `received`, and those of one the
-# compactor had processed within four minutes of their push. After a
-# move back to this package, the processed request's lines were hidden
-# again. The request that had been `received` was marked processed, and its
-# lines still read back 20 minutes later.
+# Delete requests stay in the bucket. Queriers hide the lines of every
+# stored request, processed or not (the boltdb store returns them all,
+# delete_requests_store_boltdb.go), and the compactor deletes only lines
+# that ingesters had flushed when it processes a request. A request
+# processed after a `compactor.delete_request_cancel_period` (24h by
+# default) longer than the ingesters hold lines (`ingester.max_chunk_age`,
+# 2h) is applied in full. On the loki package with three pods the delete
+# API answers 403 and queriers hide nothing, so other lines read back. On
+# kind, with a cancel period of one minute, the lines of a request still
+# `received` and of one processed while its lines were in the ingesters
+# read back. After a move back to this package, the processed request's
+# lines were hidden again. The request that had been `received` was marked
+# processed, and its lines still read back 20 minutes later
+# (housekeeping).
 # On kind (test clusters loki-swap-kind-monolithic and
 # loki-swap-kind-microservices: three workers, default deny, Garage, two
 # tenants, a rule): four moves, two each way, with 3000 numbered lines per

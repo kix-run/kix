@@ -379,7 +379,9 @@
 # layout, so an instance on a bucket with no filesystem period keeps its
 # logs when only its `package` and storage options change. Delete the
 # StatefulSet and the Service `<name>`, wait for the pods to stop, and
-# deploy with `--prune`. Tested with three pods. The two cannot run side
+# deploy with `--prune`. Delete the old pods' claims before any later
+# move: each holds a copy of the delete requests that a pod started on it
+# uploads over the bucket's. Tested with three pods. The two cannot run side
 # by side under one
 # instance name: this package's Services, PodDisruptionBudget, and spread
 # select every pod of the instance, the other package's too. The header of
