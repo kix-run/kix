@@ -214,16 +214,21 @@ pub struct Changes {
 /// back-off, which doubles from 10 seconds after each crash.
 const MAX_CONTAINER_BACKOFF: Duration = Duration::from_secs(5 * 60);
 
+/// How many containers a timeout note names before it counts the rest.
+const AWAITING_NAMED: usize = 3;
+
 /// Return the sentences a timeout adds when `containers` (as `(pod,
 /// container)`) of workload `rid` in `namespace` have kept the restart count
-/// the wait noted `since` ago.
+/// the wait noted `since` ago. It names at most [`AWAITING_NAMED`]
+/// containers and their pods.
 fn awaiting_restart_note(
     rid: &ResourceId,
     namespace: &str,
     containers: &[(String, String)],
     since: Duration,
 ) -> String {
-    let items: Vec<String> = containers
+    let named = &containers[..containers.len().min(AWAITING_NAMED)];
+    let mut items: Vec<String> = named
         .iter()
         .map(|(pod, container)| {
             format!(
@@ -233,6 +238,12 @@ fn awaiting_restart_note(
             )
         })
         .collect();
+    let others = containers.len() - named.len();
+    match others {
+        0 => {}
+        1 => items.push("1 other container".to_string()),
+        n => items.push(format!("{n} other containers")),
+    }
     let items = match items.as_slice() {
         [] => return String::new(),
         [one] => one.clone(),
@@ -246,15 +257,20 @@ fn awaiting_restart_note(
     // Deleting a Job's pod can count against its `backoffLimit`, and the
     // scheduler gives a Job its own next step.
     if rid.group_kind() != kinds::JOB {
-        let mut pods: Vec<&str> = containers.iter().map(|(pod, _)| pod.as_str()).collect();
+        let mut pods: Vec<&str> = named.iter().map(|(pod, _)| pod.as_str()).collect();
         pods.dedup();
         let (the_pod, one) = if pods.len() == 1 {
             ("the pod", "a new one")
         } else {
             ("the pods", "new ones")
         };
+        let lead = if others == 0 {
+            format!("Deleting {the_pod} starts {one} at once:")
+        } else {
+            format!("Deleting {the_pod} starts {one} at once, for example:")
+        };
         note.push_str(&format!(
-            " Deleting {the_pod} starts {one} at once: `kubectl delete pod -n {} {}`.",
+            " {lead} `kubectl delete pod -n {} {}`.",
             printable(namespace),
             printable(&pods.join(" "))
         ));
@@ -295,17 +311,16 @@ const HARD_CEILING: Duration = Duration::from_secs(5 * 60);
 ///
 /// When this deploy changed something the object depends on
 /// (`changes.changed`), the change may have fixed the cause of a crash
-/// loop, and the crash says nothing about the change until Kubernetes runs
-/// the container again. The wait then notes the restart count of each
-/// container when it first reads the pods ([`Restarts`]). A crash loop whose
-/// count has not moved waits for its restart: the wait allows
-/// [`MAX_CONTAINER_BACKOFF`] from when it first sees one, the idle budget
-/// starts only after that time, and the hard ceiling rises once to that time
-/// plus the idle budget. A passed progress deadline does not count once the
-/// wait has seen such a crash loop, because it describes the pods from
-/// before the restart. A crash after the count moved fails at once. Image
-/// pull and container configuration errors, a failed Job, and a progress
-/// deadline with no crash loop to wait for count as usual.
+/// loop. The wait then notes the restart count of each container, and a
+/// passed progress deadline, when it first reads them ([`Restarts`]). A
+/// crash loop whose count has not moved has not run since the wait noted
+/// it, so it waits for its restart: the wait allows [`MAX_CONTAINER_BACKOFF`]
+/// from when it first sees one, the idle budget starts only after that time,
+/// and the hard ceiling rises once to that time plus the idle budget. A
+/// crash after the count moved fails at once. A progress deadline that had
+/// already passed when the wait noted it does not count, and one that
+/// passes during the wait counts as usual. Image pull and container
+/// configuration errors and a failed Job count as usual.
 ///
 /// A custom resource whose `kix.run/readiness` annotation lists `failed`
 /// states ends the same way when the controller reports one of them for the
@@ -348,7 +363,7 @@ pub(crate) async fn wait_for_ready(
 
     let idle_budget = timeout;
     let mut hard_ceiling = HARD_CEILING;
-    // When the restart of a crash from before the change is due at the
+    // When the restart of the first crash loop the wait saw is due at the
     // latest. It is set once, so the wait extends its budgets only once.
     let mut restart_due: Option<Instant> = None;
     let mut restarts = (!changes.changed.is_empty()).then(Restarts::default);
@@ -412,14 +427,6 @@ pub(crate) async fn wait_for_ready(
             let due = Instant::now() + MAX_CONTAINER_BACKOFF;
             hard_ceiling = hard_ceiling.max(due.duration_since(start) + idle_budget);
             restart_due = Some(due);
-        }
-        if let Some((reason, detail)) = scan.deadline
-            && restart_due.is_none()
-        {
-            return Ok(ReadinessResult::Failed {
-                message: format!("{}: {detail}", reason.as_str()),
-                output: Vec::new(),
-            });
         }
 
         if let Some(message) =
@@ -513,7 +520,7 @@ pub(crate) async fn wait_for_ready(
         if idle >= idle_budget {
             let budget = if progress_at > last_progress_at {
                 format!(
-                    "timeout {}s, started 5 minutes after Kix first saw the crash loop",
+                    "timeout {}s, after a 5-minute wait for the container to restart",
                     idle_budget.as_secs()
                 )
             } else {

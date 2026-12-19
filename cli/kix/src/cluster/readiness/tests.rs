@@ -3386,8 +3386,8 @@ fn noted(pods: &[Value]) -> terminal::Restarts {
 
 #[test]
 fn a_crash_loop_with_the_noted_count_waits_for_its_restart() {
-    let restarts = noted(&[crashing_pod("u1", 5)]);
-    let evidence = terminal::pod_evidence(&crashing_pod("u1", 5), Some(&restarts));
+    let mut restarts = noted(&[crashing_pod("u1", 5)]);
+    let evidence = terminal::pod_evidence(&crashing_pod("u1", 5), Some(&mut restarts));
     assert_eq!(evidence.terminal, None);
     assert_eq!(
         evidence.awaiting_restart,
@@ -3397,8 +3397,9 @@ fn a_crash_loop_with_the_noted_count_waits_for_its_restart() {
 
 #[test]
 fn a_crash_after_the_count_moved_fails_and_says_so() {
-    let restarts = noted(&[crashing_pod("u1", 5)]);
-    let (reason, message) = terminal::pod_evidence(&crashing_pod("u1", 6), Some(&restarts))
+    let mut restarts = noted(&[crashing_pod("u1", 5)]);
+    terminal::pod_evidence(&crashing_pod("u1", 5), Some(&mut restarts));
+    let (reason, message) = terminal::pod_evidence(&crashing_pod("u1", 6), Some(&mut restarts))
         .terminal
         .expect("terminal");
     assert_eq!(reason, TerminalReason::CrashLoop);
@@ -3410,33 +3411,59 @@ fn a_crash_after_the_count_moved_fails_and_says_so() {
 
     // After a node restarts, its container runtime can lose the old
     // containers, and the kubelet counts restarts from 0 again.
-    let restarts = noted(&[crashing_pod("u1", 40)]);
+    let mut restarts = noted(&[crashing_pod("u1", 40)]);
+    terminal::pod_evidence(&crashing_pod("u1", 40), Some(&mut restarts));
     assert!(
-        terminal::pod_evidence(&crashing_pod("u1", 5), Some(&restarts))
+        terminal::pod_evidence(&crashing_pod("u1", 5), Some(&mut restarts))
             .terminal
             .is_some()
     );
 }
 
-/// A pod that was not crash-looping when the wait noted it fails as usual,
-/// without the sentence about a restart Kix waited for.
+/// The sentence about a restart appears only for a container the wait saw
+/// waiting for its restart.
 #[test]
-fn a_pod_that_crashed_three_times_after_the_note_fails_as_usual() {
-    let restarts = noted(&[crashing_pod("u1", 0)]);
-    let (_, message) = terminal::pod_evidence(&crashing_pod("u1", 3), Some(&restarts))
-        .terminal
-        .expect("terminal");
+fn only_a_container_the_wait_waited_for_says_it_restarted() {
+    let running = |restarts: i64| {
+        let mut pod = crashing_pod("u1", restarts);
+        pod["status"]["containerStatuses"][0]["state"] = json!({"running": {}});
+        pod
+    };
+    let message = |restarts: &mut terminal::Restarts, count: i64| {
+        terminal::pod_evidence(&crashing_pod("u1", count), Some(restarts))
+            .terminal
+            .expect("terminal")
+            .1
+    };
+
+    let mut restarts = noted(&[running(0)]);
     assert_eq!(
-        message,
+        message(&mut restarts, 3),
         "pod api-0/main: CrashLoopBackOff after 3 restarts (last=Error exit=1)"
+    );
+
+    // Old restarts, then two crashes the wait never saw waiting.
+    let mut restarts = noted(&[running(5)]);
+    assert_eq!(
+        message(&mut restarts, 7),
+        "pod api-0/main: CrashLoopBackOff after 7 restarts (last=Error exit=1)"
+    );
+
+    // A container that crashes during the wait waits for its restart too.
+    let mut restarts = noted(&[running(5)]);
+    let waiting = terminal::pod_evidence(&crashing_pod("u1", 5), Some(&mut restarts));
+    assert_eq!(waiting.terminal, None);
+    assert!(
+        message(&mut restarts, 6).ends_with("during this deploy, and it crashed again"),
+        "restarted container"
     );
 }
 
 #[test]
 fn a_pod_the_wait_had_not_seen_counts_at_once() {
-    let restarts = noted(&[crashing_pod("u1", 5)]);
+    let mut restarts = noted(&[crashing_pod("u1", 5)]);
     assert!(
-        terminal::pod_evidence(&crashing_pod("u2", 5), Some(&restarts))
+        terminal::pod_evidence(&crashing_pod("u2", 5), Some(&mut restarts))
             .terminal
             .is_some()
     );
@@ -3444,7 +3471,7 @@ fn a_pod_the_wait_had_not_seen_counts_at_once() {
     let mut restarts = noted(&[]);
     restarts.note(&[crashing_pod("u1", 5)]);
     assert!(
-        terminal::pod_evidence(&crashing_pod("u1", 5), Some(&restarts))
+        terminal::pod_evidence(&crashing_pod("u1", 5), Some(&mut restarts))
             .terminal
             .is_some()
     );
@@ -3454,8 +3481,8 @@ fn a_pod_the_wait_had_not_seen_counts_at_once() {
 fn an_image_pull_or_config_error_counts_at_once() {
     let mut pod = pulling_pod("ImagePullBackOff", "manifest unknown");
     pod["metadata"]["uid"] = json!("u1");
-    let restarts = noted(std::slice::from_ref(&pod));
-    let (reason, _) = terminal::pod_evidence(&pod, Some(&restarts))
+    let mut restarts = noted(std::slice::from_ref(&pod));
+    let (reason, _) = terminal::pod_evidence(&pod, Some(&mut restarts))
         .terminal
         .expect("terminal");
     assert_eq!(reason, TerminalReason::ImagePull);
@@ -3469,8 +3496,8 @@ fn an_image_pull_or_config_error_counts_at_once() {
         }},
         "restartCount": 0
     });
-    let restarts = noted(std::slice::from_ref(&pod));
-    let (reason, _) = terminal::pod_evidence(&pod, Some(&restarts))
+    let mut restarts = noted(std::slice::from_ref(&pod));
+    let (reason, _) = terminal::pod_evidence(&pod, Some(&mut restarts))
         .terminal
         .expect("terminal");
     assert_eq!(reason, TerminalReason::ContainerConfig);
@@ -3486,8 +3513,8 @@ fn a_waiting_container_does_not_hide_a_crash_in_the_same_pod() {
         ]);
         pod
     };
-    let restarts = noted(&[pod(3)]);
-    let (_, message) = terminal::pod_evidence(&pod(4), Some(&restarts))
+    let mut restarts = noted(&[pod(3)]);
+    let (_, message) = terminal::pod_evidence(&pod(4), Some(&mut restarts))
         .terminal
         .expect("terminal");
     assert!(message.starts_with("pod api-0/second:"), "{message}");
@@ -3502,11 +3529,11 @@ fn an_init_container_crash_loop_waits_for_its_restart() {
             json!([crashing_container("wait-for-db", restarts)]);
         pod
     };
-    let restarts = noted(&[pod(3)]);
-    let waiting = terminal::pod_evidence(&pod(3), Some(&restarts));
+    let mut restarts = noted(&[pod(3)]);
+    let waiting = terminal::pod_evidence(&pod(3), Some(&mut restarts));
     assert_eq!(waiting.terminal, None);
     assert_eq!(waiting.awaiting_restart[0].1, "wait-for-db");
-    let (_, message) = terminal::pod_evidence(&pod(4), Some(&restarts))
+    let (_, message) = terminal::pod_evidence(&pod(4), Some(&mut restarts))
         .terminal
         .expect("terminal");
     assert!(message.starts_with("pod api-0/wait-for-db:"), "{message}");
@@ -3679,8 +3706,8 @@ mod restart_waits {
         let waited = elapsed.as_secs();
         assert!(
             message.starts_with(&format!(
-                "no readiness progress for {waited}s (timeout 10s, started 5 minutes after \
-                 Kix first saw the crash loop): "
+                "no readiness progress for {waited}s (timeout 10s, after a 5-minute wait \
+                 for the container to restart): "
             )),
             "{message}"
         );
@@ -3798,10 +3825,22 @@ mod restart_waits {
         assert_eq!(started.elapsed(), Duration::ZERO);
     }
 
-    /// A passed progress deadline describes the pods from before the
-    /// restart, so it does not count while a crash loop waits for one.
+    /// A pod whose container runs but is not ready.
+    fn running_pod() -> Value {
+        let mut pod = crashing_pod("u1", 5);
+        pod["status"]["containerStatuses"][0] = json!({
+            "name": "main",
+            "state": {"running": {}},
+            "restartCount": 5,
+            "ready": false
+        });
+        pod
+    }
+
+    /// A progress deadline that had passed when the wait first read the
+    /// Deployment does not count, whatever state its pods are in.
     #[tokio::test(start_paused = true)]
-    async fn a_progress_deadline_waits_with_a_crash_loop_and_fails_without_one() {
+    async fn a_progress_deadline_from_before_the_wait_does_not_count() {
         let api = FakeApi::new([deployment(deadline_passed()), crashing_pod("u1", 5)]);
         let result = wait(&api, DEPLOYMENT, upstream_changed(), IDLE).await;
         let ReadinessResult::TimedOut { elapsed, .. } = &result else {
@@ -3809,8 +3848,7 @@ mod restart_waits {
         };
         assert!(*elapsed >= Duration::from_secs(310), "{elapsed:?}");
 
-        // Once the wait has seen a crash loop, the deadline stays waived
-        // after the restart.
+        // The crash loop restarts and its container runs but is not ready.
         let api = FakeApi::new([deployment(deadline_passed()), crashing_pod("u1", 5)]);
         later(&api, 30, "api-0", |pod| {
             pod["status"]["containerStatuses"][0] = json!({
@@ -3826,20 +3864,76 @@ mod restart_waits {
             "{result:?}"
         );
 
-        let api = FakeApi::new([deployment(deadline_passed())]);
-        let started = tokio::time::Instant::now();
-        let result = wait(&api, DEPLOYMENT, upstream_changed(), IDLE).await;
-        assert!(
-            matches!(&result, ReadinessResult::Failed { message, .. } if message.starts_with("ProgressDeadlineExceeded")),
-            "{result:?}"
-        );
-        assert_eq!(started.elapsed(), Duration::ZERO);
+        // A running container, and a Deployment with no pods.
+        for objects in [
+            vec![deployment(deadline_passed()), running_pod()],
+            vec![deployment(deadline_passed())],
+        ] {
+            let api = FakeApi::new(objects);
+            let result = wait(&api, DEPLOYMENT, upstream_changed(), IDLE).await;
+            let ReadinessResult::TimedOut { elapsed, .. } = &result else {
+                panic!("expected a timeout, got {result:?}");
+            };
+            assert!(*elapsed >= IDLE, "{elapsed:?}");
+        }
 
         let api = FakeApi::new([deployment(deadline_passed()), crashing_pod("u1", 5)]);
         let result = wait(&api, DEPLOYMENT, Changes::default(), IDLE).await;
         assert!(
             matches!(&result, ReadinessResult::Failed { message, .. } if message.starts_with("ProgressDeadlineExceeded")),
             "{result:?}"
+        );
+    }
+
+    /// A progress deadline that passes during the wait fails it, also when
+    /// the Deployment passed one before the wait.
+    #[tokio::test(start_paused = true)]
+    async fn a_progress_deadline_that_passes_during_the_wait_counts() {
+        let pass_deadline = |deployment: &mut Value| {
+            let mut condition = deadline_passed()["status"]["conditions"][0].clone();
+            condition["lastTransitionTime"] = json!("2026-01-01T01:00:00Z");
+            deployment["status"]["conditions"] = json!([condition]);
+        };
+        for status in [json!({}), deadline_passed()] {
+            let api = FakeApi::new([deployment(status), running_pod()]);
+            let patched = api.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                patched.patch_object("Deployment", "api", pass_deadline);
+            });
+            let started = tokio::time::Instant::now();
+            let result = wait(&api, DEPLOYMENT, upstream_changed(), IDLE).await;
+            assert!(
+                matches!(&result, ReadinessResult::Failed { message, .. } if message.starts_with("ProgressDeadlineExceeded")),
+                "{result:?}"
+            );
+            assert!(started.elapsed() < IDLE, "{:?}", started.elapsed());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_timeout_names_three_containers_and_counts_the_rest() {
+        let pods = ["api-0", "api-1", "api-2", "api-3", "api-4"].map(|name| {
+            let mut pod = crashing_pod(name, 5);
+            pod["metadata"]["name"] = json!(name);
+            pod
+        });
+        let mut objects = vec![statefulset()];
+        objects.extend(pods);
+        let api = FakeApi::new(objects);
+        let result = wait(&api, STATEFULSET, upstream_changed(), IDLE).await;
+        let ReadinessResult::TimedOut { elapsed, message } = &result else {
+            panic!("expected a timeout, got {result:?}");
+        };
+        assert!(
+            message.ends_with(&format!(
+                "Kubernetes has not restarted container main of pod api-0, container main of \
+                 pod api-1, container main of pod api-2, or 2 other containers in the last {}s. \
+                 Deleting the pods starts new ones at once, for example: `kubectl delete pod -n \
+                 default api-0 api-1 api-2`.",
+                elapsed.as_secs()
+            )),
+            "{message}"
         );
     }
 }

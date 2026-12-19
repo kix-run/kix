@@ -1,6 +1,6 @@
 //! Terminal workload failure classification and progress fingerprinting.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use kube::{
     api::{Api, DynamicObject},
@@ -60,21 +60,27 @@ pub fn classify_pod_terminal(pod: &Value) -> Option<(TerminalReason, String)> {
     pod_evidence(pod, None).terminal
 }
 
-/// The restart count of each container of a workload's pods when a
-/// readiness wait first read them.
+/// The restart count of each container of a workload's pods, and the
+/// workload's passed progress deadline, when a readiness wait first read
+/// them.
 ///
 /// A wait keeps one when this deploy changed something the workload depends
-/// on. The change may have fixed the cause of a crash loop, and Kubernetes
-/// runs the container again only when its back-off ends. A crash loop whose
-/// count has not moved since then is waiting for that restart, so it does
-/// not end the wait. A pod or container that the wait had not seen yet
-/// counts as usual.
+/// on. The change may have fixed the cause of a crash loop. A crash loop
+/// whose count has not moved since the wait noted it has not run since then,
+/// so it waits for Kubernetes to restart it and does not end the wait. A
+/// progress deadline that had already passed when the wait noted it does not
+/// end the wait either. A pod or container that the wait had not seen yet,
+/// and a deadline that passes during the wait, count as usual.
 #[derive(Debug, Default)]
 pub(super) struct Restarts {
     noted: bool,
-    /// The count of each container, by pod uid, whether it is an init
-    /// container, and container name.
+    /// The count of each container, by [`container_key`].
     counts: HashMap<(String, bool, String), i64>,
+    /// The containers that the wait has seen waiting for their restart.
+    awaited: HashSet<(String, bool, String)>,
+    /// The `lastTransitionTime` of the passed progress deadline at the first
+    /// read, or `Some(None)` when none had passed.
+    deadline: Option<Option<String>>,
 }
 
 impl Restarts {
@@ -98,8 +104,14 @@ impl Restarts {
         self.noted
     }
 
-    fn noted(&self, pod: &Value, init: bool, cs: &Value) -> Option<i64> {
-        self.counts.get(&container_key(pod, init, cs)?).copied()
+    /// Return whether the progress deadline `passed_at` (its condition's
+    /// `lastTransitionTime`) had already passed when the wait first read the
+    /// workload. The first call notes the deadline.
+    pub(super) fn deadline_is_noted(&mut self, passed_at: Option<&str>) -> bool {
+        let noted = self
+            .deadline
+            .get_or_insert_with(|| passed_at.map(str::to_owned));
+        passed_at.is_some() && noted.as_deref() == passed_at
     }
 }
 
@@ -140,10 +152,12 @@ pub(super) struct PodEvidence {
 /// crash loops waiting for a restart.
 ///
 /// Without `restarts` every failure counts. With them, a crash loop whose
-/// count equals the noted count waits for its restart. A crash after the
-/// count moved counts at once. An image pull or container configuration
-/// error always counts.
-pub(super) fn pod_evidence(pod: &Value, restarts: Option<&Restarts>) -> PodEvidence {
+/// count equals the noted count waits for its restart, and `restarts`
+/// records that the wait saw it waiting. A crash after the count moved
+/// counts at once, and its message says that Kubernetes restarted the
+/// container during this deploy when the wait saw it waiting. An image pull
+/// or container configuration error always counts.
+pub(super) fn pod_evidence(pod: &Value, mut restarts: Option<&mut Restarts>) -> PodEvidence {
     let pod_name = pod
         .pointer("/metadata/name")
         .and_then(Value::as_str)
@@ -153,37 +167,38 @@ pub(super) fn pod_evidence(pod: &Value, restarts: Option<&Restarts>) -> PodEvide
         let Some((reason, mut message)) = container_failure(pod_name, cs) else {
             continue;
         };
-        let noted = match &reason {
-            TerminalReason::CrashLoop => restarts.and_then(|r| r.noted(pod, init, cs)),
+        let key = container_key(pod, init, cs);
+        let restarts = match (&reason, restarts.as_deref_mut(), key) {
+            (TerminalReason::CrashLoop, Some(restarts), Some(key)) => Some((restarts, key)),
             _ => None,
         };
-        match noted {
-            Some(count) if count == restart_count(cs) => {
+        if let Some((restarts, key)) = restarts {
+            if restarts.counts.get(&key) == Some(&restart_count(cs)) {
                 let container = cs.get("name").and_then(Value::as_str).unwrap_or("?");
                 evidence
                     .awaiting_restart
                     .push((pod_name.to_string(), container.to_string()));
+                restarts.awaited.insert(key);
+                continue;
             }
-            noted => {
-                if noted.is_some_and(|count| count >= CRASHLOOP_RESTART_THRESHOLD) {
-                    message.push_str(
-                        ". Kubernetes restarted the container during this deploy, and it crashed again",
-                    );
-                }
-                evidence.terminal = Some((reason, message));
-                return evidence;
+            if restarts.awaited.contains(&key) {
+                message.push_str(
+                    ". Kubernetes restarted the container during this deploy, and it crashed again",
+                );
             }
         }
+        evidence.terminal = Some((reason, message));
+        return evidence;
     }
     evidence
 }
 
 /// Return the evidence of the first pod in `pods` with a failure that
 /// counts, or else every crash loop waiting for a restart.
-pub(super) fn pods_evidence(pods: &[Value], restarts: Option<&Restarts>) -> PodEvidence {
+pub(super) fn pods_evidence(pods: &[Value], mut restarts: Option<&mut Restarts>) -> PodEvidence {
     let mut awaiting_restart = Vec::new();
     for pod in pods {
-        let evidence = pod_evidence(pod, restarts);
+        let evidence = pod_evidence(pod, restarts.as_deref_mut());
         if evidence.terminal.is_some() {
             return evidence;
         }
@@ -367,6 +382,19 @@ pub fn transient_pull_error(pod: &Value) -> Option<String> {
         })
 }
 
+/// Return the Deployment condition that says its progress deadline passed.
+fn progress_deadline(obj: &Value) -> Option<&Value> {
+    obj.pointer("/status/conditions")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|c| {
+            let field = |name| c.get(name).and_then(Value::as_str);
+            field("type") == Some("Progressing")
+                && field("status") == Some("False")
+                && field("reason") == Some("ProgressDeadlineExceeded")
+        })
+}
+
 /// Classify workload-level terminal failures that don't require pod inspection.
 /// Currently covers Deployment progress deadline and Job backoff limit.
 pub fn classify_workload_terminal(
@@ -375,26 +403,11 @@ pub fn classify_workload_terminal(
 ) -> Option<(TerminalReason, String)> {
     match kind {
         kinds::DEPLOYMENT => {
-            // conditions[?(@.type=='Progressing' && @.status=='False' && @.reason=='ProgressDeadlineExceeded')]
-            let conditions = obj
-                .pointer("/status/conditions")
-                .and_then(Value::as_array)?;
-            for c in conditions {
-                let ctype = c.get("type").and_then(Value::as_str).unwrap_or("");
-                let status = c.get("status").and_then(Value::as_str).unwrap_or("");
-                let reason = c.get("reason").and_then(Value::as_str).unwrap_or("");
-                if ctype == "Progressing"
-                    && status == "False"
-                    && reason == "ProgressDeadlineExceeded"
-                {
-                    let msg = c
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .unwrap_or("progress deadline exceeded");
-                    return Some((TerminalReason::ProgressDeadline, msg.to_string()));
-                }
-            }
-            None
+            let msg = progress_deadline(obj)?
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("progress deadline exceeded");
+            Some((TerminalReason::ProgressDeadline, msg.to_string()))
         }
         kinds::JOB => {
             let failed = obj
@@ -791,9 +804,6 @@ pub(super) struct ScanResult {
     /// The crash loops waiting for a restart, as `(pod, container)`
     /// ([`Restarts`]).
     pub awaiting_restart: Vec<(String, String)>,
-    /// A passed progress deadline that the scan did not count, because the
-    /// wait keeps [`Restarts`]. The caller decides whether it counts.
-    pub deadline: Option<(TerminalReason, String)>,
 }
 
 /// Extract the termination message lines from the most recently started pod.
@@ -864,11 +874,11 @@ pub(crate) const TERMINATION_OUTPUT_LINES: usize = 20;
 /// A rollout workload whose controller has not yet acted on the current spec
 /// is not judged at all, because every signal it has describes the old spec.
 ///
-/// With `restarts`, the first pods the scan reads are noted in it, and a
-/// crash loop whose restart count has not moved since comes back in
-/// `awaiting_restart` instead of `terminal`. A passed progress deadline then
-/// comes back in `deadline`, so that the caller can let it wait for those
-/// restarts. A failed Job always counts, because it does not run again.
+/// With `restarts`, the first pods the scan reads, and the progress
+/// deadline as the first scan finds it, are noted in it. A crash loop whose restart count has not
+/// moved since then comes back in `awaiting_restart` instead of `terminal`.
+/// A progress deadline that had passed when it was noted does not count. A
+/// failed Job always counts, because it does not run again.
 pub(super) async fn scan_terminal(
     client: &Client,
     obj: &DynamicObject,
@@ -879,31 +889,33 @@ pub(super) async fn scan_terminal(
     if !rollout_observed(obj, kind) {
         return ScanResult::default();
     }
-    let mut deadline = None;
-    if let Some(hit) = classify_workload_terminal(&obj.data, kind) {
-        if hit.0 == TerminalReason::ProgressDeadline && restarts.is_some() {
-            deadline = Some(hit);
-        } else {
-            let pods = match (kind, workload_label_selector(&obj.data)) {
-                (kinds::JOB, Some(selector)) => {
-                    list_pods_for_workload(client, namespace, &selector).await
-                }
-                _ => Vec::new(),
-            };
-            return ScanResult {
-                terminal: Some(hit),
-                pods,
-                ..ScanResult::default()
-            };
-        }
+    let deadline_passed_at = progress_deadline(&obj.data).map(|condition| {
+        condition
+            .get("lastTransitionTime")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+    });
+    let noted_deadline = restarts
+        .as_deref_mut()
+        .is_some_and(|restarts| restarts.deadline_is_noted(deadline_passed_at));
+    if let Some(hit) = classify_workload_terminal(&obj.data, kind)
+        && !(hit.0 == TerminalReason::ProgressDeadline && noted_deadline)
+    {
+        let pods = match (kind, workload_label_selector(&obj.data)) {
+            (kinds::JOB, Some(selector)) => {
+                list_pods_for_workload(client, namespace, &selector).await
+            }
+            _ => Vec::new(),
+        };
+        return ScanResult {
+            terminal: Some(hit),
+            pods,
+            ..ScanResult::default()
+        };
     }
-    let nothing = || ScanResult {
-        deadline: deadline.clone(),
-        ..ScanResult::default()
-    };
     if is_rollout(kind) {
         let Some(rollout) = read_rollout_pods(client, obj, kind).await else {
-            return nothing();
+            return ScanResult::default();
         };
         let pods = rollout.current.clone();
         // Only pods known to be of the current revision can show whether the
@@ -925,34 +937,33 @@ pub(super) async fn scan_terminal(
         if let Some(restarts) = restarts.as_deref_mut() {
             restarts.note(&pods);
         }
-        let evidence = pods_evidence(&pods, restarts.as_deref());
+        let evidence = pods_evidence(&pods, restarts.as_deref_mut());
         return ScanResult {
             terminal: identity.or(evidence.terminal),
             pull_retrying: pods.iter().find_map(transient_pull_error),
             pods,
             rollout: Some(rollout),
             awaiting_restart: evidence.awaiting_restart,
-            deadline,
         };
     }
     if !has_pods(kind) {
-        return nothing();
+        return ScanResult::default();
     }
     let Some(selector) = workload_label_selector(&obj.data) else {
-        return nothing();
+        return ScanResult::default();
     };
     let selector = match current_revision_pods(client, obj, kind, namespace, &selector).await {
         RevisionPods::Matching(revision) => format!("{selector},{revision}"),
         RevisionPods::All => selector,
-        RevisionPods::NotCreated => return nothing(),
+        RevisionPods::NotCreated => return ScanResult::default(),
     };
     let Some(pods) = try_list_pods(client, namespace, &selector).await else {
-        return nothing();
+        return ScanResult::default();
     };
     if let Some(restarts) = restarts.as_deref_mut() {
         restarts.note(&pods);
     }
-    let evidence = pods_evidence(&pods, restarts.as_deref());
+    let evidence = pods_evidence(&pods, restarts);
     let pull_retrying = pods.iter().find_map(transient_pull_error);
     ScanResult {
         terminal: evidence.terminal,
@@ -960,7 +971,6 @@ pub(super) async fn scan_terminal(
         pull_retrying,
         rollout: None,
         awaiting_restart: evidence.awaiting_restart,
-        deadline,
     }
 }
 
