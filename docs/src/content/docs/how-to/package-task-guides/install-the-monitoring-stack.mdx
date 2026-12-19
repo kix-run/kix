@@ -359,6 +359,97 @@ means. The compactor runs as one pod, so the delete API stays on. The
 header of `kix/packages/experimental/loki-microservices/default.nix`
 lists the components, the network policy, and the limits.
 
+### Switch between loki and loki-microservices
+
+An instance can move from the `loki` package to `loki-microservices`, or
+back, and keep every log, because both read the same layout in the
+bucket. Keep the instance's name and namespace, its bucket, `bucketFrom`,
+`settings.schema_config`, `tenants`, `retention`, and `rules`. Change only
+`package` and the storage options: `storage.size` for `loki`, and
+`ingester.storage.size`, `indexGateway.storage.size`,
+`compactor.storage.size`, and `ruler.storage.size` for
+`loki-microservices`. The `loki` package must run on a bucket with every
+schema period in it, as for three pods.
+
+Both packages publish the same `out.serviceUrl` and `out.pushUrl`, the
+Service named after the instance, so Grafana and `loki-logs` keep their
+settings and are not restarted. From step 2 below until the new pods are
+ready in step 3, Loki takes no logs, answers no queries, and evaluates no
+rules. In a test this took 1.7 to 2.6 minutes each way, and `loki-logs`
+retried the pushes Loki refused.
+
+The two packages cannot run side by side under one instance name. The
+Services, PodDisruptionBudget, and topology spread of the `loki` package
+select every pod of the instance, so they also select the other
+package's pods. The steps stop the old package before the new one
+starts. In this example the instance is `loki` in namespace `logs`.
+
+1. Before moving to `loki` with three pods, list the delete requests of
+   every tenant with `GET /loki/api/v1/delete`, whatever their status.
+   Three `loki` pods turn the delete API off, and their queriers stop
+   hiding the lines that requests name. Those lines then read back unless
+   the compactor deleted them from the bucket. It deletes only lines that
+   ingesters had flushed when it processed the request, so a request
+   applies in full only when it was processed after a
+   `compactor.delete_request_cancel_period` longer than the ingesters hold
+   lines (`ingester.max_chunk_age`, 2h by default). Loki's default period
+   is 24h. In a test with a period of one minute, the lines of a processed
+   request read back on `loki`. After a move back to `loki-microservices`,
+   send again every request whose lines still read back.
+2. Delete the old workloads and the Service named after the instance,
+   and wait for their pods to stop. From `loki`:
+
+   <Command
+     commands={[
+       "kubectl -n logs delete statefulset/loki service/loki",
+       "kubectl -n logs wait --for=delete pod -l app.kubernetes.io/instance=loki,app.kubernetes.io/name=loki --timeout=180s",
+     ]}
+   />
+
+   From `loki-microservices`:
+
+   <Command
+     commands={[
+       "kubectl -n logs delete deployment,statefulset -l app.kubernetes.io/instance=loki,app.kubernetes.io/name=loki",
+       "kubectl -n logs delete service/loki",
+       "kubectl -n logs wait --for=delete pod -l app.kubernetes.io/instance=loki,app.kubernetes.io/name=loki --timeout=180s",
+     ]}
+   />
+
+   With `ingester.wal.flush_on_shutdown`, which both packages turn on with
+   a bucket unless `settings` turns it off, each ingester flushes its chunks to the bucket as it stops,
+   while the network policy that lets it reach the bucket still exists.
+   An ingester that has not finished after 120 seconds is killed, and
+   what it had not flushed stays on its claim. The deploy changes the
+   Service last. Until then, the Service of the `loki` package would send
+   pushes to any ready pod of `loki-microservices`, and the components
+   other than the distributors and the gateway answer a push with 404,
+   which `loki-logs` drops without a retry.
+3. Change `package` and the storage options, and deploy with `--prune`,
+   which removes the old package's Services, policies, and monitor.
+
+   <Command commands={["kix deploy <cluster> --prune"]} />
+
+4. Check that the newest lines from before step 2 read back for each
+   tenant: they are the ones an ingester killed before it finished
+   flushing would have kept on its claim. Then delete the old pods'
+   claims before any later move: `data-loki-<n>` from `loki`, and
+   `data-loki-ingester-<n>`, `data-loki-index-gateway-<n>`,
+   `data-loki-compactor-0`, and `data-loki-ruler-<n>` from
+   `loki-microservices`. They belonged to the StatefulSets, so `kix gc`
+   never lists them. Each `loki` pod and the compactor of
+   `loki-microservices` keep a copy of the delete requests on their claim.
+   A compactor that starts on a claim with a copy uses it instead of the
+   bucket's, and uploads it over the bucket's within five minutes, so a
+   claim kept until a move back would replace the delete requests sent
+   since with old ones.
+
+The rulers' write-ahead logs stay on the old claims, so recorded samples
+that had not yet been sent by remote write are lost. Both packages check a
+change of `bucketFrom` against the day recorded on their claims. The new
+claims are empty, so nothing refuses a changed `bucketFrom` during the
+move. Keep it as it was.
+
 ## Check the stack
 
 Evaluate all monitoring resources:

@@ -1,6 +1,7 @@
 # Define the Loki contract for packages that answer the `loki` alias and
-# serve Loki's HTTP API (`kix.contracts.loki`). The `loki` package provides
-# it, and a `kix.mkImport` can stand in for a Loki that Kix does not run.
+# serve Loki's HTTP API (`kix.contracts.loki`). The `loki` and
+# `loki-microservices` packages provide it, and a `kix.mkImport` can stand
+# in for a Loki that Kix does not run.
 # Consumers take it as their `loki` dependency: `loki-logs` pushes to it,
 # and `grafana` reads it as a data source.
 #

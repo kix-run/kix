@@ -1,6 +1,7 @@
 # 197: Loki deployment modes
 
-**Status:** Design/Draft.
+**Status:** Built, phases 1 to 4 (section 9). Open: Loki 4.0 (section 10)
+and open questions 1, 2, 3, 5, and 6 (section 11).
 **Related:** `148_clickhouse_packages_plan.md` (two implementations behind one alias, the precedent this follows), `149_clickhouse_logging.md` (the shared Vector agent), `110_alerts_as_graph_resources.md` (alerts), `ROADMAP.md` (the `experimental/loki` multi-replica item and its memberlist finding)
 
 ## 1. Problem
@@ -440,7 +441,69 @@ Each phase is one pull request, red-teamed before it opens.
 4. **Swap check.** `clusters/test-loki-swap/` and a `loki-swap` flake check: a
    consumer that builds against both packages, and on kind, lines written
    through `loki` read back after swapping to `loki-microservices` on the
-   same bucket.
+   same bucket. Done (below).
+
+### As built (phase 4)
+
+- **The check.** `loki-swap` builds one cluster with the `loki` package at
+  three pods and with `loki-microservices`, under one instance name,
+  bucket, and settings, and requires the manifests of `loki-logs` and
+  Grafana to match apart from Kix's dependency bookkeeping. Both packages
+  publish `out.serviceUrl` and `out.pushUrl` as the Service named after
+  the instance. The check's clusters have no Cilium and no policy, since
+  Nix alone renders no Helm chart. The kind run uses two more builds of
+  the same cluster with Cilium and default deny. With policy on, only the
+  policy that admits a consumer to Loki differs: it names the gateway's
+  pods.
+- **The move, each way** (monitoring guide; header of
+  `loki-microservices`): keep the name, bucket, `bucketFrom`, schema,
+  tenants, retention, and rules. Delete the old workloads and the Service
+  named after the instance, and wait for the pods to stop, so the
+  ingesters flush while their policy to the bucket still exists. Then
+  deploy with `--prune`, check the newest lines, and delete the old
+  StatefulSets' claims by hand.
+- **The two cannot run side by side under one name.** Both packages put
+  the instance's selector labels on every pod, and the `loki` package's
+  Services, PodDisruptionBudget, and spread select by those labels alone.
+  On kind, without the Service delete, the old Service sent pushes to a
+  compactor of the new package until the deploy changed it last, and
+  `loki-logs` dropped 1431 lines on 404 answers. The `loki` package's pods,
+  deployed over `loki-microservices`, stayed Pending, and the scheduler
+  named their spread. Its headless Service listed the other package's
+  pods, and with one memberlist label the two ingester rings merged. With
+  `loki-microservices` labelling its ring
+  `<namespace>/<name>/loki-microservices`, the rings stayed apart. The selector overlap is a library matter
+  (housekeeping).
+- **Delete requests** stay in the bucket. Queriers hide the lines of
+  every stored request, processed or not, and the compactor deletes only
+  what ingesters had flushed, so a request is applied in full only when
+  its cancel period (24h by default) outlasts the ingesters' chunk age
+  (2h). On `loki` at three pods the API answers 403 and queriers hide
+  nothing. On kind, with a one-minute cancel period, the lines of a
+  processed request read back there and hid again back on
+  `loki-microservices`. A request still `received` at the move was marked
+  processed after the move back, and its lines still read back 20 minutes
+  later (housekeeping). So the steps list every request before a move to
+  `loki`, to send again after a move back.
+- **Old claims go before any later move.** Each `loki` pod and the
+  compactor of `loki-microservices` keep the delete requests on their
+  claim, read the bucket's copy only when the claim has none, and upload
+  their own over it within five minutes
+  (`pkg/compactor/deletion/delete_requests_db_boltdb.go`). A claim kept
+  until a move back would replace the requests sent since.
+
+Tested on kind (three workers, Garage, two tenants, a rule): four moves,
+two each way, each between 1.7 and 2.6 minutes from the delete to the
+deploy's end. After each, every numbered line pushed so far read back for
+each tenant, none missing or repeated. A pod printing lines through
+`loki-logs` lost none in the three moves that deleted the Service.
+Grafana's data source stayed healthy without a restart, and the test
+alert stayed active.
+
+What is left: Loki 4.0 (section 10), which also brings the delete API
+back to `loki` at several replicas; open questions 1, 2, 3, 5, and 6;
+`kix.modules.experimental.monitoring` cannot choose `loki-microservices`
+(housekeeping). Moving from a one-pod `loki` on a bucket is not tested.
 
 ## 10. Loki 4.0
 

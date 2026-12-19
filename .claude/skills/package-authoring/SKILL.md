@@ -346,8 +346,9 @@ the defaults fails there.
   are new, so a new consumer finding gaps in them is expected.
 - Test a contract change three ways: `every-package-evaluates` (every provider
   and consumer re-evaluates); the contract's swap check (`clickhouse-swap`,
-  `postgres-swap`, `gateway-swap`; `flake.nix:240, 276, 318`, fixtures under
-  `clusters/test-*-swap/`); a lib unit test when a vocab file changed. A new
+  `postgres-swap`, `gateway-swap`, `loki-swap`; `flake.nix:268, 303, 345,
+  382`, fixtures under `clusters/test-*-swap/`); a lib unit test when a vocab
+  file changed. A new
   consumer that reads fields which differ between implementations gets a swap
   fixture (`clusters/test-clickhouse-swap/consumer.nix`).
 
@@ -869,7 +870,10 @@ Conditional:
     files such as `health-check.py`, `release.nix`, and `alerts.nix`.
 12. `clusters/test-<contract>-swap/` for a second implementation of an alias,
     and `flake.nix` to add both clusters to `clusters` and a `<contract>-swap`
-    check to `checks`.
+    check to `checks`. The check builds its clusters with Nix alone, so they
+    render no Helm chart. When the move between the implementations needs
+    a kind run under Cilium, give it builds of its own with Cilium
+    (`clusters/test-loki-swap/kind-*.nix`).
 13. `docs/src/content/docs/reference/` and `docs/src/content/docs/concepts/`,
     and the kix-migration, package-review, and crd-vendoring skills and this
     one, when a lib API, role, `meta` key, or convention changes (T6).
@@ -891,7 +895,7 @@ nix build .#cluster-<cluster> $F $P                                      # 1. th
 nix build .#checks.x86_64-linux.kix-lib-tests $F $P                      # 2. unit tests, negative tests with controls
 nix develop -c bash -c 'cd cli && cargo test -p kix-cli --test commands_test -- --ignored flake_checks_evaluate_with_helm'  # 3. every-package-evaluates (defaults at none and zone, default limits off, option contract, settings entry, no unused `accept` entry at availability none) and each cluster's PackageInstance wiring, with Helm charts rendered. Builds Kix and evaluates every cluster (about 10 minutes on 8 cores)
 nix build .#checks.x86_64-linux.rules-cluster-<cluster> $F $P            # 4. promtool check and the .rules-test.yaml (alerts only; use ./scripts/cluster-checks.sh if the cluster uses Helm)
-nix build .#checks.x86_64-linux.{clickhouse,postgres,gateway}-swap $F $P # 5. the contract's swap check (contract changes only)
+nix build .#checks.x86_64-linux.{clickhouse,postgres,gateway,loki}-swap $F $P # 5. the contract's swap check (contract changes only)
 nix shell nixpkgs#uv -c uv run --frozen scripts/vendor-crds.py --check   # 6. CRDs only
 nix run .#kix -- check homelab-kind                                       # 7. smoke over the full package set
 scripts/check-clusters.sh -j 4 /tmp/checks-<pkg> <cluster>...            # 8. run kix check on every cluster that uses the package (omit <cluster>... to check all clusters). Writes one log per cluster.
