@@ -90,38 +90,6 @@ class LastNightly(unittest.TestCase):
         self.assertIsNone(nightly.last_nightly({"0.13.0", "0.14.0-rc.1"}))
 
 
-class UnfinishedRuns(unittest.TestCase):
-    def run_(self, name, status="completed", conclusion="success", event="push"):
-        return {
-            "workflowName": name,
-            "status": status,
-            "conclusion": conclusion,
-            "event": event,
-            "url": "u",
-        }
-
-    def test_passed_and_skipped_runs_let_a_nightly_out(self):
-        runs = [self.run_("CLI tests"), self.run_("Lint", conclusion="skipped")]
-        self.assertEqual(nightly.unfinished_runs(runs, set()), [])
-
-    def test_a_failed_or_running_check_stops_it(self):
-        runs = [
-            self.run_("CLI tests", conclusion="failure"),
-            self.run_("Lint", status="in_progress", conclusion=""),
-        ]
-        lines = nightly.unfinished_runs(runs, set())
-        self.assertEqual(len(lines), 2)
-        self.assertIn("CLI tests ended with failure", lines[0])
-        self.assertIn("Lint is still running", lines[1])
-
-    def test_scheduled_runs_and_the_nightly_itself_do_not_count(self):
-        runs = [
-            self.run_("Security audit", conclusion="failure", event="schedule"),
-            self.run_("Nightly", status="in_progress", event="push"),
-        ]
-        self.assertEqual(nightly.unfinished_runs(runs, {"Nightly"}), [])
-
-
 CARGO_TOML = """[workspace]
 members = ["kix-cli"]
 

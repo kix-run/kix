@@ -253,7 +253,8 @@ release cut after it needs every step above as usual.
 
 When the person asks for a build now, start the workflow on main:
 `gh workflow run nightly.yml --ref main`. It builds only when main has
-changed since the last nightly and main's checks have passed. If it publishes
+changed since the last nightly. A nightly runs no tests or checks of its
+archives. If it publishes
 nothing, its "Decide" step says why. Otherwise follow the `cli-tests.yml` run
 on the branch `nightly` and give the person the release URL in
 kix-run/kix-nightly.

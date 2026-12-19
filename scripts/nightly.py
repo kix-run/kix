@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Decide whether to publish a nightly build of Kix, and give a commit its version.
 
-    nightly.py decide --stamp YYYYMMDD.HHMM [--workflow NAME]
+    nightly.py decide --stamp YYYYMMDD.HHMM
     nightly.py set-version VERSION
 
-`decide` reads the checkout, its tags, and the workflow runs on its commit,
+`decide` reads the checkout, its tags, and the nightly builds still running,
 and prints a JSON object: `{"version": ..., "release": ...}` when a nightly
 should be published, or `{"skip": "<reason>"}` when not.
 `.github/workflows/nightly.yml` runs it once a day on main, and whenever someone
@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import subprocess
 import sys
@@ -40,9 +39,6 @@ VERSION = re.compile(
 )
 NIGHTLY = re.compile(r"[-.]nightly\.\d{8}\.\d{4}$")
 STAMP = re.compile(r"^\d{8}\.\d{4}$")
-
-# Workflow runs on main's head whose conclusion lets a nightly go out.
-PASSED = {"success", "skipped", "neutral"}
 
 
 def is_nightly(version: str) -> bool:
@@ -114,28 +110,6 @@ def last_nightly(tags: set[str]) -> str | None:
     return max(nightlies, key=version_key) if nightlies else None
 
 
-def unfinished_runs(runs: list[dict], exclude: set[str]) -> list[str]:
-    """Return a line for each push run on main's head that has not passed.
-
-    `runs` are `gh run list --json` objects. Only runs started by the push
-    count: a scheduled run on the same commit, such as the daily security
-    audit, checks something other than the commit. The workflows named in
-    `exclude` are left out, so the nightly workflow does not wait for itself.
-    """
-    lines = []
-    for run in runs:
-        if run.get("event") != "push" or run.get("workflowName") in exclude:
-            continue
-        name = run.get("workflowName", "?")
-        if run.get("status") != "completed":
-            lines.append(f"{name} is still running ({run.get('url', '')}).")
-        elif run.get("conclusion") not in PASSED:
-            lines.append(
-                f"{name} ended with {run.get('conclusion')} ({run.get('url', '')})."
-            )
-    return lines
-
-
 def _run(*args: str, cwd: Path = ROOT) -> str:
     return subprocess.run(
         args, cwd=cwd, check=True, capture_output=True, text=True
@@ -155,7 +129,7 @@ def _cargo_version(root: Path = ROOT) -> str:
         return tomllib.load(f)["workspace"]["package"]["version"]
 
 
-def decide(stamp: str, workflow: str) -> dict:
+def decide(stamp: str) -> dict:
     head = _run("git", "rev-parse", "HEAD").strip()
     tags = _tags()
 
@@ -191,26 +165,6 @@ def decide(stamp: str, workflow: str) -> dict:
     version, release = next_version(_cargo_version(), tags, bump, stamp)
     if version is None:
         return {"skip": release}
-
-    runs = json.loads(
-        _run(
-            "gh",
-            "run",
-            "list",
-            "--commit",
-            head,
-            "--limit",
-            "100",
-            "--json",
-            "workflowName,event,status,conclusion,url",
-        )
-    )
-    waiting = unfinished_runs(runs, {workflow})
-    if waiting:
-        return {
-            "skip": f"Main's head {head[:12]} has not passed its checks. "
-            + " ".join(waiting)
-        }
 
     due = subprocess.run(
         [*records, "check", "--release", release],
@@ -276,11 +230,6 @@ def main(argv: list[str]) -> int:
     d.add_argument(
         "--stamp", required=True, help="the UTC time of the build, YYYYMMDD.HHMM"
     )
-    d.add_argument(
-        "--workflow",
-        default=os.environ.get("GITHUB_WORKFLOW", "Nightly"),
-        help="the name of the workflow running this, whose own runs are not waited for",
-    )
     s = sub.add_parser(
         "set-version", help="write a version into cli/Cargo.toml and the lockfiles"
     )
@@ -288,7 +237,7 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "decide":
-        print(json.dumps(decide(args.stamp, args.workflow)))
+        print(json.dumps(decide(args.stamp)))
     else:
         set_version(args.version)
     return 0

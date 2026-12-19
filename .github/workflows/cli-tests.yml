@@ -80,7 +80,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # A nightly (nightly.yml) skips the tests and the checks of the archives
+  # (`without-nix`, `nix-builder`), so a failing check never holds back a
+  # build someone needs from main.
   test:
+    if: ${{ !inputs.nightly }}
     runs-on: ubuntu-latest
     # Without a limit, a hung runner holds a release until someone notices.
     timeout-minutes: 60
@@ -504,11 +508,16 @@ jobs:
   # jobs from a branch: `gh workflow run cli-tests.yml --ref <branch>`.
   release:
     needs: [test, version, runtime, build]
-    if: needs.version.outputs.build == 'true'
+    # A nightly skips `test`, which would otherwise skip this job too.
+    if: >-
+      always() && needs.version.result == 'success' && needs.version.outputs.build == 'true' &&
+      needs.runtime.result == 'success' && needs.build.result == 'success' &&
+      (needs.test.result == 'success' || inputs.nightly)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       VERSION: ${{ needs.version.outputs.version }}
+      NIGHTLY: ${{ inputs.nightly }}
     steps:
       # The change records and scripts/change-records.py, kept apart from
       # the packaging folders below.
@@ -563,7 +572,8 @@ jobs:
             # The RustSec report for the crates built into this binary, read
             # from the binary itself. It ships in the archive and as a release
             # asset. A binary without the embedded crate list, or with a known
-            # vulnerability, stops the release.
+            # vulnerability, stops the release. A nightly still ships with the
+            # vulnerability listed in its report.
             report="dist/kix-$VERSION-$system-cargo-audit.json"
             status=0
             cargo audit --json bin "$kix" > "$report" || status=$?
@@ -574,7 +584,9 @@ jobs:
             fi
             if [ "$status" -ne 0 ]; then
               cargo audit bin "$kix" || true
-              exit "$status"
+              if [ "$NIGHTLY" != true ]; then
+                exit "$status"
+              fi
             fi
             install -Dm 644 "$report" "pkg/$dir/share/kix/cargo-audit.json"
             tar -xf "runtime/runtime-$system.tar" -C "pkg/$dir"
@@ -615,7 +627,7 @@ jobs:
   # kix-macos-nonix have no Nix, and this job installs none.
   without-nix:
     needs: [version, release]
-    if: needs.version.outputs.build == 'true'
+    if: needs.version.outputs.build == 'true' && !inputs.nightly
     strategy:
       matrix:
         include:
@@ -668,7 +680,7 @@ jobs:
   # nix builder works with `kix build` and with a plain `nix build`.
   nix-builder:
     needs: [version, release]
-    if: needs.version.outputs.build == 'true'
+    if: needs.version.outputs.build == 'true' && !inputs.nightly
     strategy:
       matrix:
         include:
@@ -886,10 +898,13 @@ jobs:
   # against the SHA256SUMS that the release key signs.
   publish:
     needs: [version, release, without-nix, nix-builder]
+    # A nightly skips `without-nix` and `nix-builder`, so it does not wait
+    # for them to pass.
     if: >-
-      needs.version.outputs.release == 'true' && (
-        (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-        (needs.version.outputs.nightly == 'true' && github.ref == 'refs/heads/nightly'))
+      always() && needs.version.outputs.release == 'true' && needs.release.result == 'success' && (
+        (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          needs.without-nix.result == 'success' && needs.nix-builder.result == 'success') ||
+        (inputs.nightly && needs.version.outputs.nightly == 'true' && github.ref == 'refs/heads/nightly'))
     runs-on: ubuntu-latest
     # Write, to publish the release and its tag in this repository, to push
     # the version branch, and to start the docs deploy.

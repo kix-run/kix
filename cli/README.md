@@ -202,10 +202,10 @@ A minor such as `kix self install 0.8` never matches one.
 at 03:17 UTC, and whenever someone starts it by hand
 (`gh workflow run nightly.yml`). `scripts/nightly.py decide` publishes
 nothing, and says why in the log, when main has not changed since the last
-nightly, a workflow run started by the push of main's head failed or is
-still running, the last nightly is still being built, `changes/` holds no
+nightly, the last nightly is still being built, `changes/` holds no
 unreleased records, a release is being published, or a record is due for
-removal (`change-records.py check --release`).
+removal (`change-records.py check --release`). It does not wait for main's
+checks.
 
 A nightly is a prerelease named `X.Y.Z-nightly.YYYYMMDD.HHMM`, where `X.Y.Z`
 is the next release by `change-records.py bump` and the stamp is the UTC time
@@ -218,7 +218,9 @@ in `cli/Cargo.toml`, so the tagged commit must hold it.
 
 The workflow then starts `cli-tests.yml` on that branch with the `nightly`
 input. The `version` job writes notes from the unreleased change records, and
-the usual jobs build, test, and sign. `publish` uploads the release to
+the usual jobs build and sign. A nightly skips `test`, `without-nix`, and
+`nix-builder`, and a known vulnerability in its crates goes into its audit
+report without stopping it, so a failing check never holds back a build. `publish` uploads the release to
 [kix-run/kix-nightly](https://github.com/kix-run/kix-nightly), with a token
 from the `kix-run-bump` GitHub App, where the newest nightly is the latest release, and then
 pushes the tag `v<version>` to this repository. The release list of this
