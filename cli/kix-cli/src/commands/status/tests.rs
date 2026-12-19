@@ -138,6 +138,14 @@ fn object(
 ) -> ObjectView {
     let present = matches!(presence, Presence::Present | Presence::External);
     ObjectView {
+        needs: vec![],
+        uid: present.then(|| format!("uid-{name}")),
+        resource_version: present.then(|| "1".to_string()),
+        applied_hash: None,
+        records: vec!["shop-7f3a2b1c0d9e".into()],
+        lifecycle: None,
+        unread: (presence == Presence::Unknown)
+            .then(|| format!("this account may not list {kind} objects")),
         hash: h(c),
         rid: ResourceId {
             group: String::new(),
@@ -257,10 +265,12 @@ fn shop() -> Observation {
             leaving: vec![],
             failed: None,
             stopped: vec![],
+            kept: vec![],
         }],
         unreadable: vec!["secrets".into()],
         unavailable: Vec::new(),
         problems: vec![],
+        copies: vec![],
     }
 }
 
@@ -270,6 +280,7 @@ fn kubernetes() -> Kubernetes {
         server: Some("https://prod.example:6443".into()),
         uid: Some("4d7b1c2e".into()),
         version: Some("v1.33.1".into()),
+        from_objects: vec![],
     }
 }
 

@@ -1,0 +1,4 @@
++++
+kind = "added"
++++
+`kix status --from-objects <PATH>` reads objects saved from a cluster, such as `kubectl get --show-managed-fields -o json` writes them, instead of the cluster itself, and makes no network call. Use it to check a cluster from a copy of its objects without access to it, to review a cluster offline or from an air-gapped network, to test against saved clusters in CI, or to read a cluster as it was in a backup. An object of a kind the saved objects hold none of is not checked rather than missing. `kix status -o json` also gives each object its `uid`, `resource_version`, `placement`, `instance`, `lifecycle`, the deploy `records` that hold it, what it `needs`, its `applied_hash`, and a `not_checked_reason`, and lists each cluster's `kept_orphans` and the `copies` that carry Kix's label but that Kix did not write.

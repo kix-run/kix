@@ -136,6 +136,38 @@ fn a_bundle_carries_the_builds_warnings() {
     assert_eq!(read[0].message, "a warning⟨U+001B⟩[2J");
 }
 
+/// Kix plans a bundle that an older Kix library built, as long as the
+/// bundle's format is one this Kix reads. Kix compares the Kix library with
+/// its own version only when it evaluates a project, and it never evaluates
+/// a bundle: the header names no library version, and reading a bundle
+/// checks its format and its files. The fixture was built by the Kix library
+/// of October 2026 and is kept byte for byte as it was written, so this test
+/// keeps proving it as the library moves on.
+#[test]
+fn a_bundle_an_older_kix_library_built_still_plans() {
+    let header =
+        serde_json::to_value(OpenBundle::open(Cursor::new(FIXTURE)).unwrap().header()).unwrap();
+    let fields: Vec<&str> = header
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(fields, ["files", "format", "kix_rev", "version"]);
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("older.kixbundle");
+    std::fs::write(&path, FIXTURE).unwrap();
+    crate::read_build(&path, &[], "kix-enterprise-test").unwrap();
+    let graph = read(FIXTURE).unwrap();
+    kix::plan::fixtures::plan(
+        &kix::plan::fixtures::deployed(None),
+        &graph,
+        kix::plan::fixtures::flags(&[]),
+    )
+    .unwrap();
+}
+
 fn written(contents: &Contents) -> Vec<u8> {
     let mut bytes = Vec::new();
     contents.write(&mut bytes).unwrap();

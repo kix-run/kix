@@ -62,6 +62,11 @@ kix plan <CLUSTER> --read-only [--bundle <FILE>]
 The planning flags are the ones `kix deploy` takes, so a plan made with the
 same flags is the plan the deploy runs.
 
+A bundle holds a build, not a project, so Kix plans and deploys a bundle that
+an older Kix library built, as long as the bundle is in a format this Kix
+reads. Kix compares the Kix library with its own version only when it builds
+a project. It refuses a bundle in another format and names both formats.
+
 ## Deploy lock
 
 `kix plan` reads the cluster's

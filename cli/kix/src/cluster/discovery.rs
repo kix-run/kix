@@ -40,6 +40,9 @@ const AGGREGATED_KIND: &str = "APIGroupDiscoveryList";
 pub struct Discovery {
     resources: Vec<(ApiResource, Scope)>,
     unavailable: Vec<Unavailable>,
+    /// The resources are only some of the kinds the cluster serves, as with
+    /// saved objects ([`Discovery::partial`]).
+    partial: bool,
 }
 
 /// A group version the API server lists but could not serve, such as the
@@ -73,11 +76,28 @@ impl From<Vec<(ApiResource, Scope)>> for Discovery {
         Discovery {
             resources,
             unavailable: Vec::new(),
+            partial: false,
         }
     }
 }
 
 impl Discovery {
+    /// Return this discovery marked as listing only some of the kinds the
+    /// cluster serves, as discovery of saved objects does
+    /// ([`super::saved`]). A reader then counts an object of a kind it
+    /// lacks as not read, rather than as missing.
+    pub fn partial(self) -> Discovery {
+        Discovery {
+            partial: true,
+            ..self
+        }
+    }
+
+    /// Return whether [`Discovery::partial`] marked this discovery.
+    pub fn is_partial(&self) -> bool {
+        self.partial
+    }
+
     /// Return the group versions whose API did not answer, sorted.
     pub fn unavailable(&self) -> &[Unavailable] {
         &self.unavailable
@@ -672,6 +692,7 @@ mod tests {
                 version: "v1beta1".into(),
                 reason: "HTTP 503".into(),
             }],
+            partial: false,
         };
         let rid = |group: &str, kind: &str| ResourceId {
             group: group.into(),

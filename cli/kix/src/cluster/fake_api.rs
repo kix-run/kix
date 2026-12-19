@@ -500,6 +500,11 @@ impl FakeApi {
         v
     }
 
+    /// Return a copy of every held object, in the order they were added.
+    pub fn objects(&self) -> Vec<Value> {
+        self.state.lock().unwrap().objects.clone()
+    }
+
     /// Return a copy of the held object of `kind` named `name`, in any group.
     pub fn object(&self, kind: &str, name: &str) -> Option<Value> {
         let st = self.state.lock().unwrap();
