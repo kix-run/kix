@@ -77,6 +77,10 @@
             postgres-swap-cnpg = ./clusters/test-postgres-swap/cnpg.nix;
             gateway-swap-envoy = ./clusters/test-gateway-swap/envoy.nix;
             gateway-swap-traefik = ./clusters/test-gateway-swap/traefik.nix;
+            loki-swap-monolithic = ./clusters/test-loki-swap/monolithic.nix;
+            loki-swap-microservices = ./clusters/test-loki-swap/microservices.nix;
+            loki-swap-kind-monolithic = ./clusters/test-loki-swap/kind-monolithic.nix;
+            loki-swap-kind-microservices = ./clusters/test-loki-swap/kind-microservices.nix;
 
             # One external-dns definition shared by two clusters, with the
             # credential given in each cluster file.
@@ -366,6 +370,42 @@
             touch $out
           '';
       });
+
+      # Build one cluster once with Loki from the loki package and once from
+      # loki-microservices, under the same instance name, bucket, and
+      # settings (clusters/test-loki-swap). Its two consumers, loki-logs and
+      # Grafana with a Loki data source, must render the same manifests:
+      # both packages publish the same `out.serviceUrl` and `out.pushUrl`.
+      # Kix's dependency bookkeeping is stripped first. Network policy is
+      # off in both builds: the policy that admits a consumer names the
+      # pods behind the URL, the gateway's with loki-microservices.
+      lokiSwap = lib.genAttrs systems (system: {
+        loki-swap =
+          let
+            pkgs = inputs.nixpkgs.legacyPackages.${system};
+            built = name: clusterOutputs.packages.${system}."cluster-loki-swap-${name}";
+          in
+          pkgs.runCommand "loki-swap" { } ''
+            normalise() {
+              mkdir -p "$2"
+              for f in "$1"/grafana/*.yaml "$1"/logs/loki-logs-*.yaml; do
+                sed -E \
+                  -e '/kix\.run\/(depends-on|identity-hash|closure-hash)/d' \
+                  "$f" > "$2/$(basename "$f")"
+              done
+            }
+            normalise ${built "monolithic"} monolithic
+            normalise ${built "microservices"} microservices
+            if ! diff -ru monolithic microservices; then
+              echo "the consumers' manifests changed with the package that answers loki" >&2
+              exit 1
+            fi
+            grep -rq 'http://loki\.logs\.svc\.cluster\.local:3100' monolithic \
+              || { echo "no Loki address reached the consumers" >&2; exit 1; }
+            echo "$(ls monolithic | wc -l) consumer manifests identical across both packages"
+            touch $out
+          '';
+      });
     in
     clusterOutputs
     // {
@@ -383,6 +423,7 @@
         // (clickhouseSwap.${system} or { })
         // (postgresSwap.${system} or { })
         // (gatewaySwap.${system} or { })
+        // (lokiSwap.${system} or { })
         // (packageEval.${system} or { })
       ) clusterOutputs.checks;
 
