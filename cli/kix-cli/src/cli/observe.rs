@@ -19,6 +19,19 @@ pub struct StatusArgs {
     /// Show only this package, by instance name or `namespace/instance`
     #[arg(long, value_name = "NAME")]
     pub package: Option<String>,
+
+    /// Read saved objects instead of a live cluster. Repeat it to read more
+    /// than one file.
+    ///
+    /// Each PATH is a JSON or YAML file as `kubectl get -o json` or `-o yaml`
+    /// writes it, a folder of such files, or `-` for standard input. Kix makes
+    /// no network call and reads no kubeconfig. The objects must include the
+    /// Kix cluster's Activation, ActivationHead, PackageInstanceRevision, and
+    /// PackageInstance objects. Kix checks the objects of each kind the files
+    /// hold, and counts an object of a kind they do not hold as not checked.
+    /// Give the cluster's name as its deploy records carry it.
+    #[arg(long = "from-objects", value_name = "PATH")]
+    pub from_objects: Vec<std::path::PathBuf>,
 }
 
 /// One check of `kix status`.

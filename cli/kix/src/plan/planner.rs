@@ -2461,7 +2461,7 @@ mod tests {
             "kind": "Activation",
             "metadata": {
                 "name": name,
-                "labels": { (keys::CLUSTER_LABEL): "kix-enterprise-test" },
+                "labels": { (keys::CLUSTER_LABEL): "bundle-test" },
                 "annotations": { (keys::IDENTITY_HASH): "f1" },
             },
             "status": { "phase": crate::manifest::lifecycle::PHASE_FAILED },
@@ -2485,13 +2485,13 @@ mod tests {
             .to_string()
     }
 
-    /// Plan a redeploy of the `kix-enterprise-test` build over itself, with
+    /// Plan a redeploy of the `bundle-test` build over itself, with
     /// the failed record `rec-failed` folded in.
     /// Return a plan that changes no object, of a build whose record
     /// `current` names as the cluster's current record, with the failed
     /// record `rec-failed` folded in.
     fn plan_over(current: Option<&str>) -> CheckedPlan {
-        let build = crate::plan::fixtures::kix_enterprise_test();
+        let build = crate::plan::fixtures::bundle_test();
         let mut baseline = crate::plan::fixtures::deployed(Some(&build));
         baseline.failed.consumed = vec!["rec-failed".to_string()];
         baseline.active = current.map(|name| crate::cluster::activation::Record {
@@ -2504,7 +2504,7 @@ mod tests {
     /// Return a plan that changes no object, of the build the cluster's
     /// current record names.
     fn unchanged_plan() -> CheckedPlan {
-        let build = crate::plan::fixtures::kix_enterprise_test();
+        let build = crate::plan::fixtures::bundle_test();
         let name = record_name(&crate::plan::fixtures::stamp(&build).0).unwrap();
         plan_over(Some(&name))
     }
@@ -2603,7 +2603,7 @@ mod tests {
         use crate::cluster::scheduler::{self, OnErrorPolicy, SchedulerConfig};
         use crate::plan::document::UncheckedReason;
 
-        let build = crate::plan::fixtures::kix_enterprise_test();
+        let build = crate::plan::fixtures::bundle_test();
         let mut checked = crate::plan::fixtures::plan(
             &Baseline::empty(),
             &build,
@@ -2734,13 +2734,13 @@ mod tests {
         }
     }
 
-    /// Run [`Planner::note_unbound`] for the `kix-enterprise-test` build,
+    /// Run [`Planner::note_unbound`] for the `bundle-test` build,
     /// with `uid` as its `cluster.kubernetes.uid` and `active` as the
     /// cluster's Active record, against a cluster whose `kube-system` UID is
     /// `live-uid`. Return the events it reported.
     async fn unbound_events(uid: Option<&str>, active: Option<Value>) -> Vec<String> {
         let api = FakeApi::new([crate::cluster::fake_api::kube_system("live-uid")]);
-        let mut graph = crate::plan::fixtures::kix_enterprise_test();
+        let mut graph = crate::plan::fixtures::bundle_test();
         graph.kubernetes_uid = uid.map(str::to_string);
         let mut baseline = Baseline::empty();
         baseline.active = active.map(|r| Record::of(&serde_json::from_value(r).unwrap()));
@@ -2777,11 +2777,11 @@ mod tests {
         assert!(events[0].contains("prod.example"), "{events:?}");
 
         assert!(unbound_events(Some("live-uid"), None).await.is_empty());
-        let active = record("kix-enterprise-test", "abc");
+        let active = record("bundle-test", "abc");
         assert!(unbound_events(None, Some(active)).await.is_empty());
     }
 
-    /// Build a [`Planned`] for the `kix-enterprise-test` fixture as a first
+    /// Build a [`Planned`] for the `bundle-test` fixture as a first
     /// deploy without connecting.
     fn planned() -> Planned {
         struct Carried;
@@ -2799,15 +2799,14 @@ mod tests {
                 Vec::new()
             }
         }
-        let bytes: &[u8] = crate::eval::fixtures::KIX_ENTERPRISE_TEST_JSON;
-        let graph = crate::plan::fixtures::kix_enterprise_test();
-        let build =
-            crate::build_source::Build::carried(bytes.to_vec(), "kix-enterprise-test", |_| {
-                Ok((Carried, graph))
-            })
-            .unwrap()
-            .installable()
-            .unwrap();
+        let bytes: &[u8] = crate::eval::fixtures::BUNDLE_TEST_JSON;
+        let graph = crate::plan::fixtures::bundle_test();
+        let build = crate::build_source::Build::carried(bytes.to_vec(), "bundle-test", |_| {
+            Ok((Carried, graph))
+        })
+        .unwrap()
+        .installable()
+        .unwrap();
         let baseline = Baseline::empty();
         let flags = super::super::document::PlanFlags {
             prune: PrunePolicy::WarnOnly,
@@ -2822,7 +2821,7 @@ mod tests {
         let checked = futures::executor::block_on(Planner::new(flags, &|_| {}).check(
             build.graph(),
             &new_manifests,
-            "kix-enterprise-test",
+            "bundle-test",
             &baseline,
             None,
             None,

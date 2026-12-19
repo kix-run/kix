@@ -75,9 +75,9 @@ mod allocated {
     }
 }
 
-const FIXTURE: &[u8] = include_bytes!("../tests/fixtures/kix-enterprise-test.kixbundle");
-const STATUS_PAGE: &str = "-k8s-PackageInstance-kix-enterprise-test-web-status-page";
-const STATUS_CONFIG: &str = "-k8s-ConfigMap-kix-enterprise-test-web-status-page";
+const FIXTURE: &[u8] = include_bytes!("../tests/fixtures/bundle-test.kixbundle");
+const STATUS_PAGE: &str = "-k8s-PackageInstance-bundle-test-web-status-page";
+const STATUS_CONFIG: &str = "-k8s-ConfigMap-bundle-test-web-status-page";
 
 fn read(bytes: &[u8]) -> Result<StoreGraph, BundleError> {
     Bundle::read(Cursor::new(bytes)).map(|(_, graph)| graph)
@@ -87,7 +87,7 @@ fn checked(bytes: &[u8]) -> Result<PathsChecked<Cursor<&[u8]>>, BundleError> {
     PathsChecked::read(Cursor::new(bytes))
 }
 
-/// Load the `kix-enterprise-test` fixture contents (26 manifests and
+/// Load the `bundle-test` fixture contents (26 manifests and
 /// `kix-packages.json`).
 fn real() -> Contents {
     OpenBundle::open(Cursor::new(FIXTURE))
@@ -99,7 +99,7 @@ fn real() -> Contents {
 #[test]
 fn the_libs_fixture_is_this_bundles_build() {
     let mut graph = read(FIXTURE).unwrap();
-    let fixture = kix::plan::fixtures::kix_enterprise_test();
+    let fixture = kix::plan::fixtures::bundle_test();
     graph.built_via = fixture.built_via.clone();
     assert!(graph == fixture && graph.packages.keys().eq(fixture.packages.keys()));
 }
@@ -113,7 +113,7 @@ fn a_bundle_carries_the_builds_warnings() {
     let read_warnings = |bytes: &[u8]| {
         let path = dir.path().join("b.kixbundle");
         std::fs::write(&path, bytes).unwrap();
-        crate::read_build(&path, &[], "kix-enterprise-test")
+        crate::read_build(&path, &[], "bundle-test")
             .unwrap()
             .warnings()
             .to_vec()
@@ -134,6 +134,38 @@ fn a_bundle_carries_the_builds_warnings() {
     let read = read_warnings(&written(&contents));
     assert_eq!(read, [warning.printable()]);
     assert_eq!(read[0].message, "a warning⟨U+001B⟩[2J");
+}
+
+/// Kix plans a bundle that an older Kix library built, as long as the
+/// bundle's format is one this Kix reads. Kix compares the Kix library with
+/// its own version only when it evaluates a project, and it never evaluates
+/// a bundle: the header names no library version, and reading a bundle
+/// checks its format and its files. The fixture was built by the Kix library
+/// of October 2026 and is kept byte for byte as it was written, so this test
+/// keeps proving it as the library moves on.
+#[test]
+fn a_bundle_an_older_kix_library_built_still_plans() {
+    let header =
+        serde_json::to_value(OpenBundle::open(Cursor::new(FIXTURE)).unwrap().header()).unwrap();
+    let fields: Vec<&str> = header
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(fields, ["files", "format", "kix_rev", "version"]);
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("older.kixbundle");
+    std::fs::write(&path, FIXTURE).unwrap();
+    crate::read_build(&path, &[], "bundle-test").unwrap();
+    let graph = read(FIXTURE).unwrap();
+    kix::plan::fixtures::plan(
+        &kix::plan::fixtures::deployed(None),
+        &graph,
+        kix::plan::fixtures::flags(&[]),
+    )
+    .unwrap();
 }
 
 fn written(contents: &Contents) -> Vec<u8> {
@@ -173,7 +205,7 @@ fn path_ending(contents: &Contents, suffix: &str) -> String {
 }
 
 fn record(contents: &Contents) -> String {
-    path_ending(contents, "-k8s-Activation-_cluster_-kix-enterprise-test")
+    path_ending(contents, "-k8s-Activation-_cluster_-bundle-test")
 }
 
 fn index(contents: &Contents) -> String {
@@ -285,7 +317,7 @@ fn configmap(name: &str) -> Value {
     json!({
         "apiVersion": "v1",
         "kind": "ConfigMap",
-        "metadata": {"name": name, "namespace": "kix-enterprise-test-web"},
+        "metadata": {"name": name, "namespace": "bundle-test-web"},
     })
 }
 
@@ -297,7 +329,7 @@ fn marker(name: &str) -> Value {
         "kind": kix::plan::fixtures::PACKAGE_INSTANCE_KIND,
         "metadata": {
             "name": name,
-            "namespace": "kix-enterprise-test-web",
+            "namespace": "bundle-test-web",
             "annotations": {(keys::MODE): "import"},
         },
         "spec": {"instanceName": name},
@@ -362,8 +394,8 @@ fn too_large(result: Result<StoreGraph, BundleError>) -> bool {
 fn a_real_build_reads_and_gives_its_graph() {
     let (bundle, graph) = Bundle::read(Cursor::new(FIXTURE)).unwrap();
     assert_eq!(bundle.sha256(), hex(&Sha256::digest(FIXTURE)));
-    assert_eq!(bundle.cluster(), "kix-enterprise-test");
-    assert_eq!(graph.cluster_name, "kix-enterprise-test");
+    assert_eq!(bundle.cluster(), "bundle-test");
+    assert_eq!(graph.cluster_name, "bundle-test");
     assert_eq!(
         graph.built_via,
         PathBuf::from(format!("bundle:sha256:{}", bundle.sha256()))
@@ -498,7 +530,7 @@ fn an_import_marker_only_the_index_lists_is_in_the_build() {
     let mut contents = real();
     let path = add_manifest(
         &mut contents,
-        "k8s-PackageInstance-kix-enterprise-test-web-crd-ref-x",
+        "k8s-PackageInstance-bundle-test-web-crd-ref-x",
         &marker("crd-ref-x"),
     );
     let graph = read_both(&contents).unwrap();
@@ -514,7 +546,7 @@ fn only_an_import_marker_may_be_listed_by_two_packages() {
         let path = add_manifest(&mut contents, "k8s-PackageInstance-x", manifest);
         list_in_index(
             &mut contents,
-            "-k8s-PackageInstance-kix-enterprise-test-edge-landing",
+            "-k8s-PackageInstance-bundle-test-edge-landing",
             &path,
         );
         contents
@@ -586,7 +618,7 @@ fn a_bundle_and_the_store_give_the_same_object_hashes() {
         "kind": "Secret",
         "metadata": {
             "name": "db",
-            "namespace": "kix-enterprise-test-web",
+            "namespace": "bundle-test-web",
             "annotations": { (keys::SOPS_SOURCE): source, (keys::SOPS_DIGEST): "ab12" },
         },
         "type": "Opaque",
@@ -602,7 +634,7 @@ fn a_bundle_and_the_store_give_the_same_object_hashes() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("b.kixbundle");
     std::fs::write(&file, &bytes).unwrap();
-    let from_bundle = crate::read_build(&file, &[], "kix-enterprise-test").unwrap();
+    let from_bundle = crate::read_build(&file, &[], "bundle-test").unwrap();
     // A build from the store holds the same files and is stamped the same
     // way.
     let from_store = kix::plan::fixtures::stamp(&read(&bytes).unwrap()).0;
@@ -621,7 +653,7 @@ fn a_bundle_and_the_store_give_the_same_object_hashes() {
     };
     let (bundle, store) = (hashes(from_bundle.graph()), hashes(&from_store));
     assert_eq!(bundle, store);
-    let db = kix::manifest::types::ResourceId::new("", "Secret", "kix-enterprise-test-web", "db");
+    let db = kix::manifest::types::ResourceId::new("", "Secret", "bundle-test-web", "db");
     assert!(bundle.contains_key(&db), "{bundle:?}");
     let shown = from_bundle
         .graph()
@@ -716,7 +748,7 @@ fn a_header_that_breaks_its_rules_is_malformed() {
     let out_of_range = |h: &mut Value| h["files"][1][2] = json!([9999]);
     let not_a_store_path = |h: &mut Value| h["files"][1][0] = json!("/tmp/x");
     let bad_name = |h: &mut Value| {
-        h["files"][1][0] = json!("/nix/store/gqikj37r12iss0zrq8v90xr2qv65qsgj-a b");
+        h["files"][1][0] = json!("/nix/store/nhp0g06l0wzj5mwjq2ax99bgi2vj7phq-a b");
     };
     for change in [
         &swap as &dyn Fn(&mut Value),
@@ -840,11 +872,8 @@ fn a_changed_byte_or_reference_is_refused() {
     assert_eq!(read_both(&contents), Err(BundleError::PathMismatch(config)));
 
     let mut contents = real();
-    let deployment = path_ending(
-        &contents,
-        "-k8s-Deployment-kix-enterprise-test-web-status-page",
-    );
-    let namespace = "-k8s-Namespace-_cluster_-kix-enterprise-test-web";
+    let deployment = path_ending(&contents, "-k8s-Deployment-bundle-test-web-status-page");
+    let namespace = "-k8s-Namespace-_cluster_-bundle-test-web";
     let refs = &mut contents.files.get_mut(&deployment).unwrap().references;
     refs.retain(|r| !r.ends_with(namespace));
     assert!(matches!(
@@ -864,7 +893,7 @@ fn a_file_outside_the_build_is_refused() {
     // Two files that reference each other are no root, and the record
     // does not reach them. Roles come from the header, before any path
     // is checked.
-    let hash = "gqikj37r12iss0zrq8v90xr2qv65qsgj";
+    let hash = "nhp0g06l0wzj5mwjq2ax99bgi2vj7phq";
     let bytes = with_header(|h| {
         let files = h["files"].as_array_mut().unwrap();
         let n = files.len();
@@ -1154,7 +1183,7 @@ fn configmap_of_objects(name: &str, bytes: usize) -> String {
     let chain = format!("{}0{}", r#"{"":"#.repeat(60), "}".repeat(60));
     let chains = (bytes - 1000) / (chain.len() + 1);
     format!(
-        r#"{{"apiVersion":"v1","kind":"ConfigMap","metadata":{{"name":"{name}","namespace":"kix-enterprise-test-web"}},"data":[{}]}}"#,
+        r#"{{"apiVersion":"v1","kind":"ConfigMap","metadata":{{"name":"{name}","namespace":"bundle-test-web"}},"data":[{}]}}"#,
         vec![chain; chains].join(",")
     )
 }

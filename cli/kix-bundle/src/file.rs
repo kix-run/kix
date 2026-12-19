@@ -198,7 +198,7 @@ fn graph_of(path: &Path, identity_hash: &str) -> Result<StoreGraph, String> {
 mod tests {
     use super::*;
 
-    const FIXTURE: &[u8] = include_bytes!("../tests/fixtures/kix-enterprise-test.kixbundle");
+    const FIXTURE: &[u8] = include_bytes!("../tests/fixtures/bundle-test.kixbundle");
 
     /// A `--deployed-bundle` file that does not verify fails the command,
     /// as a result directory that does not load does.
@@ -225,13 +225,12 @@ mod tests {
         let path = dir.path().join("deployed.kixbundle");
         let mut bytes = FIXTURE.to_vec();
         std::fs::write(&path, &bytes).unwrap();
-        let build = read_build(&path, std::slice::from_ref(&path), "kix-enterprise-test").unwrap();
+        let build = read_build(&path, std::slice::from_ref(&path), "bundle-test").unwrap();
         let hash = store_hash(&build.graph().activation_path);
         let last = bytes.len() - 1;
         bytes[last] ^= 1;
         std::fs::write(&path, &bytes).unwrap();
-        let found =
-            kix::plan::baseline::record_graph(Some(&build), "kix-enterprise-test", &hash, None);
+        let found = kix::plan::baseline::record_graph(Some(&build), "bundle-test", &hash, None);
         assert!(found.is_err());
     }
 

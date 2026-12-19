@@ -9,9 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use kix::cluster::drift::{DriftVerdict, ForeignOwner, UnrecordedScale};
 use kix::cluster::observe::{
-    ClusterView, ExpectedFrom, FailedDeploy, ObjectView, Observation, Presence, Readiness,
-    StoppedDeploy,
+    ClusterView, CopiedObject, ExpectedFrom, FailedDeploy, KeptObject, ObjectView, Observation,
+    Presence, Readiness, StoppedDeploy,
 };
+use kix::cluster::revision::Need;
 use kix::manifest::types::{CLUSTER_SCOPED, ResourceId, qualified_kind};
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -40,8 +41,29 @@ pub struct StatusDocument {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unavailable: Vec<String>,
     pub clusters: Vec<ClusterStatus>,
+    /// Objects that carry Kix's `app.kubernetes.io/managed-by: kix` label
+    /// but that no Kix field manager wrote, so no deploy record holds them.
+    /// Controllers and operators copy Kix's labels onto the objects they
+    /// make, such as ReplicaSets, Pods, and Events of a labelled object they
+    /// do not own. Listed for every Kix cluster, whichever cluster
+    /// `kix status` names, because a copy names none.
+    pub copies: Vec<CopiedStatus>,
     /// The counts over every cluster.
     pub summary: Summary,
+}
+
+/// An object that carries Kix's labels and that Kix did not write.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CopiedStatus {
+    pub kind: String,
+    /// The kind's API group. Left out for the core group.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub group: String,
+    /// `null` for a cluster-scoped object.
+    pub namespace: Option<String>,
+    pub name: String,
+    /// The object's `metadata.uid`.
+    pub uid: Option<String>,
 }
 
 /// The Kubernetes cluster `kix status` read.
@@ -54,8 +76,14 @@ pub struct Kubernetes {
     /// The UID of the `kube-system` Namespace, which `cluster.kubernetes.uid`
     /// names. `null` when this account may not read it.
     pub uid: Option<String>,
-    /// The version the API server reports, such as `v1.33.1`.
+    /// The version the API server reports, such as `v1.33.1`. `null` when
+    /// `kix status` read saved objects, which do not say it.
     pub version: Option<String>,
+    /// The files and folders `kix status --from-objects` read instead of a
+    /// live cluster, as given, with `-` for standard input. Left out when
+    /// `kix status` read a live cluster.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub from_objects: Vec<String>,
 }
 
 /// One Kix cluster.
@@ -81,11 +109,72 @@ pub struct ClusterStatus {
     /// `--only` left. The next `kix deploy` or `kix rollback` reapplies the
     /// objects they wrote and marks them `Superseded`.
     pub stopped_deploys: Vec<StoppedDeployStatus>,
+    /// The objects that earlier deploys left on the cluster when they did not
+    /// prune, as the current record lists them: objects a deploy without
+    /// `--prune` left, and objects a package keeps when it is removed. They are not part of the
+    /// build, no check runs on them, and `summary` does not count them.
+    /// Empty for a record an older Kix wrote, which lists whole builds.
+    pub kept_orphans: Vec<KeptStatus>,
     /// The run that holds the cluster's deploy lock, or `null` when none
     /// does or this account may not read the lock. `kix status` never waits
     /// for the lock and never takes it.
     pub lock: Option<kix::cluster::head::LockView>,
     pub summary: Summary,
+}
+
+/// An object an earlier deploy left on the cluster when it did not prune.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct KeptStatus {
+    pub kind: String,
+    /// The kind's API group. Left out for the core group.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub group: String,
+    /// `null` for a cluster-scoped object.
+    pub namespace: Option<String>,
+    pub name: String,
+    /// Always `kept_orphan`, so a program that reads objects from several
+    /// lists of this document by `uid` can tell where each one belongs.
+    pub placement: Placement,
+    /// `namespace/name` of the package instance that held the object
+    /// before it left the build, or `null` when the record does not say.
+    pub instance: Option<String>,
+    /// `yes`, `no`, or `unknown` when Kix could not read its kind.
+    pub present: Present,
+    /// The live object's `metadata.uid`, or `null` when it is not on the
+    /// cluster.
+    pub uid: Option<String>,
+    /// The live object's `metadata.resourceVersion`, or `null` when it is
+    /// not on the cluster.
+    pub resource_version: Option<String>,
+}
+
+/// Which part of a Kix cluster an object belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Placement {
+    /// A package instance, named in `instance`.
+    Instance,
+    /// The objects of the build that belong to no package instance, such as
+    /// Namespaces.
+    ClusterLevel,
+    /// An object an earlier deploy left on the cluster when it did not
+    /// prune (`kept_orphans`).
+    KeptOrphan,
+}
+
+/// One object another object depends on.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct NeedStatus {
+    pub kind: String,
+    /// The kind's API group. Left out for the core group.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub group: String,
+    /// `null` for a cluster-scoped object.
+    pub namespace: Option<String>,
+    pub name: String,
+    /// How the object depends on it, such as `requires` or `controller`
+    /// (the object manages it), or `null` when the record does not say.
+    pub role: Option<String>,
 }
 
 /// A deploy that failed after the current one.
@@ -193,10 +282,40 @@ pub struct ResourceStatus {
     /// `null` for a cluster-scoped object.
     pub namespace: Option<String>,
     pub name: String,
+    /// The live object's `metadata.uid`, or `null` when it is not on the
+    /// cluster. It joins this object with what `kubectl get` lists.
+    pub uid: Option<String>,
+    /// The live object's `metadata.resourceVersion`, or `null` when it is
+    /// not on the cluster.
+    pub resource_version: Option<String>,
+    /// `instance` for an object of a package instance, or `cluster_level`
+    /// for one that belongs to no instance.
+    pub placement: Placement,
+    /// `namespace/name` of the package instance the object belongs to, or
+    /// `null` for a cluster-level object. The same as the `name` of the
+    /// package that lists it.
+    pub instance: Option<String>,
+    /// The lifecycle the object's package declares in its `meta`, such as
+    /// `stateful`, or `null` when it declares none or the object belongs to
+    /// no package.
+    pub lifecycle: Option<String>,
+    /// The deploy records (`Activation` objects) whose revisions name the
+    /// object, by name, sorted. It holds the cluster's `deploy` record, and
+    /// any other record that also deploys the object: a failed or partial
+    /// deploy of this cluster, or a deploy of another Kix cluster.
+    pub records: Vec<String>,
+    /// The objects this one depends on, from the deploy record. It can name
+    /// objects outside the deploy, such as an object another Kix cluster
+    /// deploys.
+    pub needs: Vec<NeedStatus>,
     /// The hash the deploy record gives the object. For a deploy by this
     /// version of Kix it is a hash of the manifest Kix sends for it. For a
     /// deploy by an older Kix it is the object's identity hash annotation.
     pub hash: String,
+    /// The hash of the fields Kix applied to the object, as the deploy
+    /// record holds it. The drift check compares it with a hash of the same
+    /// fields of the live object. `null` when no record holds one.
+    pub applied_hash: Option<String>,
     /// `false` when Kix could not name a missing object. The deploy record
     /// names its objects from Kix 0.10, and Kix's local store names them
     /// when it holds the build.
@@ -225,6 +344,10 @@ pub struct ResourceStatus {
     pub problems: Vec<Problem>,
     /// Whether a selected check could not run on the object.
     pub not_checked: bool,
+    /// Why a check could not run, when `not_checked` is `true`, such as
+    /// `this account may not list Secret objects` or, for saved objects,
+    /// `the saved objects hold no Secret objects`.
+    pub not_checked_reason: Option<String>,
 }
 
 /// Whether an object is on the cluster.
@@ -473,8 +596,57 @@ pub fn build(
             .map(ToString::to_string)
             .collect(),
         clusters,
+        copies: observation.copies.iter().map(copied_status).collect(),
         summary,
     })
+}
+
+fn copied_status(copied: &CopiedObject) -> CopiedStatus {
+    CopiedStatus {
+        kind: copied.rid.kind.clone(),
+        group: copied.rid.group.clone(),
+        namespace: namespace_of(&copied.rid),
+        name: copied.rid.name.clone(),
+        uid: copied.uid.clone(),
+    }
+}
+
+fn kept_status(kept: &KeptObject) -> KeptStatus {
+    KeptStatus {
+        kind: kept.rid.kind.clone(),
+        group: kept.rid.group.clone(),
+        namespace: namespace_of(&kept.rid),
+        name: kept.rid.name.clone(),
+        placement: Placement::KeptOrphan,
+        instance: kept.instance.clone(),
+        present: present_of(&kept.presence),
+        uid: kept.uid.clone(),
+        resource_version: kept.resource_version.clone(),
+    }
+}
+
+fn need_status(need: &Need) -> NeedStatus {
+    NeedStatus {
+        kind: need.kind.clone(),
+        group: need.group.clone(),
+        namespace: need.namespace.clone(),
+        name: need.name.clone(),
+        role: need.role.clone(),
+    }
+}
+
+fn namespace_of(rid: &ResourceId) -> Option<String> {
+    (rid.namespace != CLUSTER_SCOPED).then(|| rid.namespace.clone())
+}
+
+fn present_of(presence: &Presence) -> Present {
+    match presence {
+        Presence::Present => Present::Yes,
+        Presence::External => Present::External,
+        Presence::Missing => Present::No,
+        Presence::Unknown => Present::Unknown,
+        Presence::Ambiguous => Present::Ambiguous,
+    }
 }
 
 /// The most package names the `--package` error lists in full. Past it, the
@@ -563,6 +735,7 @@ fn cluster_status(
         leaving,
         failed_deploy,
         stopped_deploys,
+        kept_orphans: view.kept.iter().map(kept_status).collect(),
         lock: None,
         summary,
     }
@@ -661,13 +834,7 @@ fn resource_status(
     obj: &ObjectView,
     checks: &[StatusCheck],
 ) -> ResourceStatus {
-    let present = match obj.presence {
-        Presence::Present => Present::Yes,
-        Presence::External => Present::External,
-        Presence::Missing => Present::No,
-        Presence::Unknown => Present::Unknown,
-        Presence::Ambiguous => Present::Ambiguous,
-    };
+    let present = present_of(&obj.presence);
     let on_cluster = matches!(present, Present::Yes | Present::External);
     let mut problems = Vec::new();
     let mut not_checked = matches!(present, Present::Unknown | Present::Ambiguous);
@@ -678,13 +845,27 @@ fn resource_status(
     if deleting.is_some() {
         problems.push(Problem::Deleting);
     }
+    let mut not_checked_reason = obj.unread.clone().filter(|_| not_checked);
     let drift = match (&obj.content, checks.contains(&StatusCheck::Drift)) {
         (Some(verdict), true) => {
             let d = drift_of(verdict);
             match d.verdict {
                 DriftState::Changed if deleting.is_some() => {}
                 DriftState::Changed => problems.push(Problem::Changed),
-                DriftState::Unstamped | DriftState::NoFieldset => not_checked = true,
+                DriftState::Unstamped => {
+                    not_checked = true;
+                    not_checked_reason = Some(
+                        "Kix has no recorded applied hash for the object, so the drift check cannot run"
+                            .to_string(),
+                    );
+                }
+                DriftState::NoFieldset => {
+                    not_checked = true;
+                    not_checked_reason = Some(
+                        "Kubernetes records no fields Kix owns on the object, so the drift check cannot run"
+                            .to_string(),
+                    );
+                }
                 DriftState::InSync => {}
             }
             Some(d)
@@ -716,7 +897,18 @@ fn resource_status(
         group: obj.rid.group.clone(),
         namespace: (obj.rid.namespace != CLUSTER_SCOPED).then(|| obj.rid.namespace.clone()),
         name: obj.rid.name.clone(),
+        uid: obj.uid.clone(),
+        resource_version: obj.resource_version.clone(),
+        placement: match obj.package {
+            Some(_) => Placement::Instance,
+            None => Placement::ClusterLevel,
+        },
+        instance: obj.package.clone(),
+        lifecycle: obj.lifecycle.clone(),
+        records: obj.records.clone(),
+        needs: obj.needs.iter().map(need_status).collect(),
         hash: obj.hash.clone(),
+        applied_hash: obj.applied_hash.clone(),
         named: obj.named,
         present,
         drift,
@@ -727,6 +919,7 @@ fn resource_status(
         finalizers: deleting.map(|d| d.finalizers.clone()).unwrap_or_default(),
         problems,
         not_checked,
+        not_checked_reason,
     }
 }
 
