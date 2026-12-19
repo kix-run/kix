@@ -89,11 +89,17 @@ def tables_under(root_dir: str) -> dict[int, str]:
     return tables
 
 
-# How to reach the claim while Loki's pod is stuck: the claim is
-# ReadWriteOnce, so only a pod on the same node can mount it beside this one.
+# How to reach the claim while Loki's pod is stuck. A ReadWriteOnce claim
+# can be mounted beside this pod only on the same node. A ReadWriteOncePod
+# claim, which a one-replica Loki may take as deps.storage, cannot be
+# mounted beside it at all.
 from_claim = (
     "from a temporary pod on this pod's node that mounts this pod's "
     "PersistentVolumeClaim"
+)
+read_write_once_pod = (
+    " If the claim is ReadWriteOncePod, no other pod can mount it while this "
+    "pod exists: delete Loki's StatefulSet first, and deploy again afterwards."
 )
 
 
@@ -149,7 +155,7 @@ def tenants_problem(enabled: str, tenants_file: str) -> str | None:
             f"{tenants_file} should hold the tenants.enabled this claim last ran "
             f"with, true or false, but holds {recorded!r}. Fix: {from_claim}, delete "
             f"{file_on_claim(tenants_file)}, deploy with the tenants.enabled the "
-            "instance ran with, and delete this pod."
+            f"instance ran with, and delete this pod.{read_write_once_pod}"
         )
     if recorded == enabled:
         return None
@@ -170,7 +176,7 @@ def tenants_problem(enabled: str, tenants_file: str) -> str | None:
         f"tenants.enabled back to {recorded}, deploy, and delete this pod. To change "
         f"it anyway, {from_claim}, "
         f"delete {file_on_claim(tenants_file)}, then delete this pod. With several "
-        "pods, do the same for each pod that stops here."
+        f"pods, do the same for each pod that stops here.{read_write_once_pod}"
     )
 
 
@@ -202,7 +208,7 @@ def main(today: datetime.date | None = None) -> int:
                 f"but holds {text!r}. Fix: {from_claim}, write the bucketFrom this "
                 "instance ran with (YYYY-MM-DD, its value in the cluster definition "
                 f"before this deploy) into {file_on_claim(marker_file)}, and delete "
-                "this pod."
+                f"this pod.{read_write_once_pod}"
             )
         print(f"bucket-guard: the claim records bucketFrom {recorded}")
 

@@ -235,6 +235,35 @@ class BucketGuard(unittest.TestCase):
         )
         self.assertEqual(self.recorded_tenants(), "true")
 
+    def test_an_upgraded_claim_records_the_tenants_setting_it_runs_with(self):
+        # A claim from before the tenants record: bucketFrom is recorded and
+        # the bucket's tables are there, and tenants are on.
+        self.record(f"{TODAY - DAY}\n")
+        self.table(TODAY, where=("tsdb-shipper-active", "fake"))
+        self.assertFalse(os.path.exists(self.tenants))
+        code, err = self.run_guard(TODAY - DAY, tenants=True)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.recorded_tenants(), "true")
+        self.assertEqual(self.recorded(), str(TODAY - DAY))
+        # From then on, a change is refused.
+        self.assertEqual(self.run_guard(TODAY - DAY)[0], 1)
+
+    def test_tenants_without_a_filesystem_period(self):
+        # The compactor of loki-microservices: no filesystem period, and
+        # only the bucket's tables on its claim.
+        first = self.run_guard(TODAY - DAY, filesystem_period=False, tenants=True)
+        self.assertEqual(first[0], 0)
+        self.assertEqual(self.recorded_tenants(), "true")
+        self.table(TODAY, where=("tsdb-shipper-active", "multitenant"))
+        self.assertEqual(
+            self.run_guard(TODAY - DAY, filesystem_period=False, tenants=True)[0], 0
+        )
+        code, err = self.run_guard(TODAY - DAY, filesystem_period=False)
+        self.assertEqual(code, 1)
+        self.assertIn("changed from true to false", err)
+        self.assertIn("If the claim is ReadWriteOncePod", err)
+        self.assertEqual(self.recorded_tenants(), "true")
+
     def test_a_corrupt_tenants_record_names_the_fix(self):
         with open(self.tenants, "w", encoding="utf-8") as f:
             f.write("yes\n")
