@@ -34,7 +34,7 @@ Build errors:
 - 626:
   > `replicas` is 2, but `clustered = true` requires an odd number of at least 3. Clustered JetStream needs at least 3 servers to form a majority quorum, and an even count tolerates no more server failures than the next lower odd count. Set `replicas` to an odd number of at least 3 (such as `3`, which tolerates 1 lost server, or `5`, which tolerates 2).
 - 620:
-  > PostgreSQL database and role name "analytics-reporting-warehouse-..." is 71 bytes long, over PostgreSQL's 63-byte limit. DB Operator names both "<namespace>-<instance>", so Kix rejected this Database. Shorten the instance name or use a shorter namespace name so "<namespace>-<instance>" is at most 63 bytes.
+  > PostgreSQL database and role name "analytics-reporting-warehouse-..." is 71 bytes long, over PostgreSQL's 63-byte limit. DB Operator names both "<namespace>-<instance>". Shorten the instance name or use a shorter namespace name so "<namespace>-<instance>" is at most 63 bytes.
 - 613:
   > `settings.s3_api.s3_region` is `null`, which removes the S3 region from `garage.toml`. Garage requires `s3_region` to start, and applications need it to sign S3 requests. Set `settings.s3_api.s3_region` to a region name (such as `"eu-west-1"`), or remove `s3_api.s3_region` from `settings` to use the default (`"garage"`).
 - 680:
