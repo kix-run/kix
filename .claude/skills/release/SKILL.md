@@ -258,7 +258,7 @@ nothing, its "Decide" step says why. Otherwise follow the `cli-tests.yml` run
 on the branch `nightly` and give the person the release URL in
 kix-run/kix-nightly.
 
-Before the first nightly, or after changing `KIX_NIGHTLY_TOKEN`, rehearse:
+Before the first nightly, or after changing the `kix-run-bump` app's access to kix-run/kix-nightly, rehearse:
 `gh workflow run cli-tests.yml --ref main -f rehearse=0.0.1-nightly.20261219.0317`.
 Its `rehearse-release` job uploads a draft to kix-run/kix-nightly and deletes
 it. If `publish` fails for a nightly, run its failed jobs again. The run skips a

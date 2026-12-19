@@ -219,8 +219,8 @@ in `cli/Cargo.toml`, so the tagged commit must hold it.
 The workflow then starts `cli-tests.yml` on that branch with the `nightly`
 input. The `version` job writes notes from the unreleased change records, and
 the usual jobs build, test, and sign. `publish` uploads the release to
-[kix-run/kix-nightly](https://github.com/kix-run/kix-nightly) (secret
-`KIX_NIGHTLY_TOKEN`), where the newest nightly is the latest release, and then
+[kix-run/kix-nightly](https://github.com/kix-run/kix-nightly), with a token
+from the `kix-run-bump` GitHub App, where the newest nightly is the latest release, and then
 pushes the tag `v<version>` to this repository. The release list of this
 repository never shows a nightly. The site Worker sends downloads of a nightly
 version to kix-run/kix-nightly, and the "Fetch release sums" step of `pages.yml`
@@ -238,7 +238,7 @@ that version. A machine that installed it still runs it.
 
 A rehearsal with a nightly version
 (`gh workflow run cli-tests.yml --ref main -f rehearse=0.0.1-nightly.20261219.0317`)
-uploads its draft to kix-run/kix-nightly, which checks `KIX_NIGHTLY_TOKEN`.
+uploads its draft to kix-run/kix-nightly, which checks the app's access.
 `gh workflow run nightly.yml -f dry-run=true` decides and publishes nothing.
 
 A workspace version lower than the latest `v*` tag that is not a nightly

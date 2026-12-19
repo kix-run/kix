@@ -16,8 +16,8 @@ name: Nightly
 # The `prune` job deletes the nightlies in kix-run/kix-nightly that are more
 # than KEEP_DAYS old. kix.run lists only the nightlies that are still there.
 # The tags stay, because the "Protect release tags" ruleset forbids deleting
-# a v* tag. KIX_NIGHTLY_TOKEN is a fine-grained token with Contents
-# read/write on kix-run/kix-nightly only.
+# a v* tag. The kix-run-bump GitHub App gives the token for
+# kix-run/kix-nightly, where it has Contents write.
 
 on:
   schedule:
@@ -119,14 +119,19 @@ jobs:
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry-run)
     runs-on: ubuntu-latest
     steps:
+      - name: Get a token for kix-run/kix-nightly
+        id: nightly-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.BUMP_APP_ID }}
+          private-key: ${{ secrets.BUMP_APP_PRIVATE_KEY }}
+          owner: kix-run
+          repositories: kix-nightly
+
       - name: Delete old nightlies
         env:
-          GH_TOKEN: ${{ secrets.KIX_NIGHTLY_TOKEN }}
+          GH_TOKEN: ${{ steps.nightly-token.outputs.token }}
         run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::warning::The secret KIX_NIGHTLY_TOKEN is not set, so no old nightly is deleted."
-            exit 0
-          fi
           cutoff=$(date -u -d "$KEEP_DAYS days ago" +%Y-%m-%dT%H:%M:%SZ)
           gh release list --repo kix-run/kix-nightly --limit 1000 --json tagName,publishedAt \
             --jq ".[] | select(.publishedAt < \"$cutoff\") | .tagName" > old.txt

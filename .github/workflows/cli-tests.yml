@@ -835,11 +835,21 @@ jobs:
       # A draft has no tag and nobody outside the repository sees it. This
       # checks that the job's token can make a release here and upload every
       # asset, which the publish job does with the same token.
-      # A nightly rehearsal uploads to kix-run/kix-nightly with
-      # KIX_NIGHTLY_TOKEN instead, as `publish` does for a nightly.
+      - name: Get a token for kix-run/kix-nightly
+        id: nightly-token
+        if: needs.version.outputs.nightly == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.BUMP_APP_ID }}
+          private-key: ${{ secrets.BUMP_APP_PRIVATE_KEY }}
+          owner: kix-run
+          repositories: kix-nightly
+
+      # A nightly rehearsal uploads to kix-run/kix-nightly with the bump app's
+      # token instead, as `publish` does for a nightly.
       - name: Upload the release to a draft
         env:
-          GH_TOKEN: ${{ needs.version.outputs.nightly == 'true' && secrets.KIX_NIGHTLY_TOKEN || github.token }}
+          GH_TOKEN: ${{ needs.version.outputs.nightly == 'true' && steps.nightly-token.outputs.token || github.token }}
           NIGHTLY: ${{ needs.version.outputs.nightly }}
         run: |
           repo=$GITHUB_REPOSITORY
@@ -870,8 +880,10 @@ jobs:
   # A nightly (nightly.yml) goes to kix-run/kix-nightly instead, which keeps
   # it out of this repository's release list, and this job pushes its tag
   # here. Kix downloads it through kix.run like any release (the site Worker
-  # sends nightly downloads to kix-run/kix-nightly). KIX_NIGHTLY_TOKEN is a
-  # fine-grained token with Contents read/write on kix-run/kix-nightly only.
+  # sends nightly downloads to kix-run/kix-nightly). The kix-run-bump GitHub
+  # App, which has Contents write on kix-run/kix-nightly, gives the token for
+  # that repository. The repository holds no trust: Kix checks every download
+  # against the SHA256SUMS that the release key signs.
   publish:
     needs: [version, release, without-nix, nix-builder]
     if: >-
@@ -981,12 +993,22 @@ jobs:
           git fetch -q origin "refs/tags/v$VERSION:refs/tags/v$VERSION"
           test "$(git rev-parse "v$VERSION^{commit}")" = "$GITHUB_SHA"
 
+      - name: Get a token for kix-run/kix-nightly
+        id: nightly-token
+        if: needs.version.outputs.nightly == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.BUMP_APP_ID }}
+          private-key: ${{ secrets.BUMP_APP_PRIVATE_KEY }}
+          owner: kix-run
+          repositories: kix-nightly
+
       # In kix-run/kix-nightly the newest nightly is the latest release, so
       # its release page always shows it.
       - name: Publish nightly
         if: needs.version.outputs.nightly == 'true'
         env:
-          GH_TOKEN: ${{ secrets.KIX_NIGHTLY_TOKEN }}
+          GH_TOKEN: ${{ steps.nightly-token.outputs.token }}
         run: |
           if draft=$(gh release view "v$VERSION" --repo kix-run/kix-nightly --json isDraft --jq .isDraft); then
             if [ "$draft" != true ]; then
