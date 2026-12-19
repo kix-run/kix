@@ -382,13 +382,18 @@
 # Moving to loki-microservices, or back from it: both read the same bucket
 # layout, so an instance on a bucket with no filesystem period keeps its
 # logs when only its `package` and storage options change. Delete the
-# StatefulSet and the Service `<name>`, wait for the pods to stop, and
-# deploy with `--prune`. Delete the old pods' claims before any later
-# move: each holds a copy of the delete requests that a pod started on it
-# uploads over the bucket's. Tested with three pods. The two cannot run side
-# by side under one
-# instance name: this package's Services, PodDisruptionBudget, and spread
-# select every pod of the instance, the other package's too. The header of
+# StatefulSet, wait for the pods to stop, and deploy with `--prune`.
+# Delete the old pods' claims before any later move: each holds a copy of
+# the delete requests that a pod started on it uploads over the bucket's.
+# Tested with three pods. The pods carry `app.kubernetes.io/component:
+# single-binary`, and the Service `<name>` selects by it, so until the
+# deploy changes that Service it sends nothing to the other package's
+# pods. An instance last deployed by an older version of this package has
+# a Service without the label: deploy it once first, which restarts its
+# pods. The two cannot run side by side under one instance name: the
+# headless Service, the PodDisruptionBudget, and the spread select every
+# pod of the instance, the other package's too, because they follow the
+# StatefulSet's selector, which Kubernetes cannot change. The header of
 # loki-microservices gives the steps each way and what was tested on kind.
 #
 # Beside a workload whose own `storage` dependency is optional (Grafana),
