@@ -92,6 +92,8 @@
             loki-takeover-writer-single-tenant = ./clusters/test-loki-takeover/writer-single-tenant.nix;
             loki-takeover-single-tenant = ./clusters/test-loki-takeover/reader-single-tenant.nix;
             loki-takeover-single-tenant-retention = ./clusters/test-loki-takeover/reader-single-tenant-retention.nix;
+            loki-replicas = ./clusters/test-loki-replicas/three.nix;
+            loki-replicas-one = ./clusters/test-loki-replicas/one.nix;
           };
 
         # region:pinFile

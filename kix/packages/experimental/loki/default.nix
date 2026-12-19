@@ -1,16 +1,24 @@
-# loki: Grafana Loki as one single-binary pod on one volume, with its logs
-# on that volume or in an S3 bucket.
+# loki: Grafana Loki in single-binary mode: one pod with its logs on a
+# volume or in an S3 bucket, or with a bucket, three pods that share the
+# work.
 #
-# One StatefulSet pod runs every Loki component in one process. It keeps its
-# write-ahead log on the claim it gets through the `storage` dependency.
-# Without an `s3Bucket` dependency it keeps its TSDB index and chunks there
-# too. With one, it writes them to the bucket, and the claim keeps only the
-# write-ahead log, the index Loki is still building or has downloaded, and
-# the compactor's working files. root = the client Service.
+# Each StatefulSet pod runs every Loki component in one process. One pod
+# keeps its write-ahead log on the claim it gets through the `storage`
+# dependency. Without an `s3Bucket` dependency it keeps its TSDB index and
+# chunks there too. With one, it writes them to the bucket, and the claim
+# keeps only the write-ahead log, the index Loki is still building or has
+# downloaded, and the compactor's and ruler's working files. With a bucket
+# and an availability level above `none`, three pods run, each on a claim
+# of its own (see "Several replicas" below). root = the client Service.
 #
 # Dependencies:
-#   storage (required)     a persistent-volume-claim instance, mounted at
-#                          /var/loki
+#   storage (required with one replica)
+#                          a persistent-volume-claim instance, mounted at
+#                          /var/loki. Several replicas refuse it ([K9368])
+#                          and take a claim per pod from `storage.size`.
+#   storageClasses (optional)
+#                          the class of each pod's claim with several
+#                          replicas, when `storage.storageClassName` is null
 #   s3Bucket (optional)    the `s3Bucket` contract
 #                          (kix.contracts.experimental.s3Bucket), such as a
 #                          garage-bucket instance. Loki stores its chunks and
@@ -46,6 +54,21 @@
 #       config = {
 #         bucketFrom = "2026-12-16";
 #         retention.period = "720h";
+#       };
+#     };
+#   };
+#
+# The same, as three pods on a cluster at availability `pod` or higher:
+# no `storage` instance, a claim per pod, and every period in the bucket.
+#
+#   instances.logs = {
+#     logs-bucket = { ... };
+#     logs-bucket-key = { ... };
+#     loki = {
+#       package = packages.experimental.loki;
+#       config = {
+#         bucketFrom = "2024-01-01";
+#         storage.size = "5Gi";
 #       };
 #     };
 #   };
@@ -176,10 +199,10 @@
 # (`ruler.storage.type = "local"`) and rereads them every minute, without
 # a restart. Without that setting Loki would apply `common.storage` to the
 # ruler, which with a bucket means rules in the bucket. The ruler keeps its
-# rule copies and its remote-write log on the claim. An alerting rule goes
-# to the alertmanager dependency: the alertmanager package's Service is
-# headless, so the ruler finds its pods by DNS SRV record
-# (`http://_web._tcp.<service>/`). A recording rule goes to the
+# rule copies and its remote-write log on the claim, each pod on its own.
+# An alerting rule goes to the alertmanager dependency: the alertmanager
+# package's Service is headless, so the ruler finds its pods by DNS SRV
+# record (`http://_web._tcp.<service>/`). A recording rule goes to the
 # prometheusServer dependency's `out.remoteWriteUrl`. Egress to both is
 # derived from those addresses. The build refuses an alerting rule with no
 # alertmanager and no `settings.ruler.alertmanager_url`, and a recording
@@ -207,10 +230,155 @@
 # retention was turned on (720h) and the compactor had applied it once
 # (`clusters/test-loki-takeover/`).
 #
+# Several replicas: with an s3Bucket dependency, the StatefulSet runs
+# `kix.availability.pick availability { none = 1; pod = 3; node = 3;
+# zone = 3; }` pods. Without a bucket it runs one, and the StatefulSet
+# carries a ceiling of `none`, because its chunks would sit on one
+# ReadWriteOnce claim that a second pod cannot read. Kix derives the
+# topology spread and a PodDisruptionBudget that lets one pod stop at a
+# time. With three pods:
+#   - Each pod mounts a claim of its own from `volumeClaimTemplates`
+#     (`data-<name>-<n>`), of `storage.size`, of the class
+#     `storage.storageClassName` names, or else the class of the optional
+#     `storageClasses` dependency, or else the cluster's default class. The
+#     build refuses a `storage` dependency ([K9368]). A one-pod instance
+#     refuses a missing one instead ([K2838]): the dependency is optional
+#     to Kix only so that three pods can go without it, so Kix no longer
+#     adds a claim from `availablePackages` on its own.
+#   - The pods find each other over memberlist gossip on port 7946,
+#     joining through the headless Service, which lists pods before they
+#     are ready (`publishNotReadyAddresses`) so that a starting pod can
+#     join. Every ring (ingester, distributor, compactor, ruler, scheduler)
+#     uses it. The ingester ring keeps each stream on 3 ingesters
+#     (`common.replication_factor`), so every pod's ingester holds every
+#     stream and pushes go on while one pod is down; a push needs two. The
+#     other rings keep Loki's own factors: 2 for the scheduler, 1 for the
+#     compactor, whose ring picks one owner. Each pod
+#     advertises its own IP (`common.instance_addr` from the downward
+#     API). `memberlist.rejoin_interval` is 1m: Loki's default of 0 never
+#     rejoins a peer once gossip has marked it dead, so after a network
+#     split each pod stays alone in its own ring. `memberlist.cluster_label`
+#     is `<namespace>/<name>`, so that two Loki instances on one pod network
+#     refuse each other's gossip instead of merging their rings.
+#   - Kix derives a policy that lets the pods of one StatefulSet reach
+#     each other on every port, so gossip and gRPC (9095) between them pass
+#     under default deny, with no policy of this package's own.
+#   - The health check (`healthCheck.enabled`) also resolves the headless
+#     Service to every pod's address and reads each pod's
+#     `loki_ring_members{name="ingester",state="ACTIVE"}`. It fails while a
+#     pod sees fewer ingesters than there are pods: a pod alone in its ring
+#     answers /ready but refuses every push. On kind under default deny it
+#     passed with each pod seeing 3, through the policy Kix derived from
+#     the probe's address.
+#   - Every pod runs the compactor. Through the compactor ring, one pod at a
+#     time compacts and applies retention
+#     (`loki_boltdb_shipper_compactor_running` is 1 on it); the others
+#     wait. This package does not set `compactor.horizontal_scaling_mode`,
+#     which Loki marks experimental.
+#   - The delete API is off (`limits_config.deletion_mode = "disabled"`,
+#     locked; a tenant override that sets `deletion_mode` is refused).
+#     Loki answers a delete request with 403. In Loki 3.7.11 every pod keeps
+#     its own delete-request store: it reads the bucket's copy only when its
+#     claim has none, and uploads its own copy every five minutes over the
+#     others (pkg/compactor/deletion/delete_requests_db_boltdb.go). A
+#     request reaches only the pod that took it, the compactor on another
+#     pod never applies it, and each pod's querier filters deleted lines
+#     with its own store only. On kind with deletes on, a request sent to a
+#     pod that did not run the compactor stayed `received` and listed on
+#     that pod only for six minutes, and the same query gave 3 lines or 0
+#     by turns. Retention still deletes expired logs. Run one pod to use the
+#     delete API.
+#   - Rule groups are spread over the pods through the ruler ring
+#     (`ruler.enable_sharding`, locked). Without it every pod would run
+#     every rule, and each alert and recorded series would go out three
+#     times. Each pod keeps the remote-write log of the groups it runs on
+#     its own claim. On kind, one pod of three evaluated the test group, and
+#     its alert reached the Alertmanager.
+#   - The pods start together (`podManagementPolicy = "Parallel"`). One at a
+#     time, each waited for the one before to be ready, about 70 seconds on
+#     kind, close to the 180 seconds a deploy waits for a workload. Updates
+#     still replace one pod at a time.
+#   - A pod that stops normally flushes its chunks to the bucket
+#     (`ingester.wal.flush_on_shutdown`), and leaves the ring.
+#   - A pod that has not yet been ready waits until every ingester in the
+#     ring is ACTIVE and heartbeating (`ingester.readiness_check_ring_health`,
+#     Loki's default; dskit `Lifecycler.CheckReady`). After a pod is lost
+#     without stopping normally (a lost node), its ring entry stays, so any
+#     other pod that restarts stays unready until the lost pod returns or
+#     its entry is removed with "Forget" on the `/ring` page of any pod.
+#     Pushes still reach the unready pod's ingester through the ring; only
+#     the Service skips it. The package leaves
+#     `ingester.autoforget_unhealthy` off: with a StatefulSet the lost pod
+#     comes back under the same name and its entry, and Loki's help says the
+#     setting is for an instance that will not return.
+#   - Each pod's distributor admits a third of a tenant's
+#     `limits_config.ingestion_rate_mb` (`ingestion_rate_strategy` is
+#     `global`, Loki's default: the rate is shared over the distributors in
+#     the ring). A sender whose connection stays on one pod gets a third of
+#     the rate; `ingestion_burst_size_mb` applies to each pod whole.
+#   - At `zone`, Kix puts one pod in each zone and refuses a cluster with
+#     fewer than three declared zones ([K1040]). The package does not set
+#     Loki's zone-aware replication: with three pods and a replication
+#     factor of 3, each pod already holds every stream.
+#   - On kind, three pods on three workers under default deny: a pod
+#     printed numbered lines while the node of one Loki pod was drained.
+#     The evicted pod waited `Pending` for its node-bound claim, and all
+#     5,892 lines read back through each of two pods. A deploy that changed
+#     the config then restarted all three pods one by one, and all 22,743
+#     lines read back.
+#
+# Moving one pod with a bucket to three:
+#   1. If any period still uses the filesystem store, wait until retention
+#      has emptied it, then set `bucketFrom` to 2024-04-01 or earlier.
+#   2. Let pending delete requests finish. Three pods turn the delete API
+#      off, and Loki then neither applies a request it has not processed
+#      nor hides its lines in queries any more (the compactor processes
+#      only `filter-and-delete`, and the querier gets no delete requests
+#      while the mode is `disabled`), so lines a request hides reappear.
+#      Wait until `GET /loki/api/v1/delete`, for each tenant, lists no
+#      request as `received`; a request waits out
+#      `compactor.delete_request_cancel_period` (24h) first.
+#   3. Remove the `storage` instance and set `storage.size`.
+#   4. Call `POST /flush` on the pod's HTTP port, and wait for the index
+#      upload at the next 15-minute rotation (LokiIndexUploadFailing
+#      quiet), so that the bucket holds every line even if the stop below
+#      cannot flush.
+#   5. Delete the StatefulSet (`kubectl delete statefulset <name> -n <ns>`).
+#      The pod flushes again as it stops. The StatefulSet gains
+#      `volumeClaimTemplates`, which Kubernetes cannot change in place, and
+#      the old pod does not make way for the new ones by itself: a deploy
+#      without the delete replaces the StatefulSet, but its controller
+#      keeps trying to add the new claim to the old running pod, which
+#      Kubernetes refuses, and the deploy fails after 180 seconds.
+#   6. Deploy. Kix creates the StatefulSet with three pods on new claims,
+#      and they read every log from the bucket.
+#   7. Query lines from the minutes before the delete and check they read
+#      back. Then `kix gc` deletes the old claim, which the plan lists as
+#      holding data.
+# Until step 7, the old claim holds what the pod had not flushed: its
+# write-ahead log, which the new pods never replay, and the ruler's
+# recorded samples not yet sent by remote write, which are lost in any
+# case. The way back is to declare the `storage` instance again under its
+# old name, set `availability = "none"`, delete the StatefulSet, and
+# deploy: the one pod mounts the old claim and replays its write-ahead log.
+# Going back from three pods to one takes the same steps the other way:
+# delete the StatefulSet, declare the `storage` instance, set
+# `availability = "none"`, and deploy. The per-pod claims
+# (`data-<name>-<n>`) are the StatefulSet's, not Kix's, so `kix gc` does
+# not list them; delete them with kubectl. On kind, a pod printed numbered
+# lines while three pods became one, and all 3,682 read back from the one
+# pod on a new claim.
+# On kind (steps 3, 5, 6, 7), the deploy took 80 seconds after the delete,
+# a pod printed numbered lines throughout, and all 3,285 read back. Without
+# the delete, the deploy failed as above; deleting that pod by hand let the
+# three pods start, and all lines read back.
+#
 # Beside a workload whose own `storage` dependency is optional (Grafana),
 # give Loki's claim another instance name and `aliases`, and wire
 # `deps.storage = ref.<ns>.<claim>` as kix.modules.experimental.monitoring does.
 # Otherwise both pods mount the one ReadWriteOnce claim.
+# kix.modules.experimental.monitoring wires a claim for one pod, and
+# none for three when `monitoring.loki.s3Bucket` names a bucket.
 #
 # `out`, the Loki contract (kix.contracts.loki):
 #   out.serviceUrl  "http://<name>.<ns>.svc.<clusterDomain>:3100"
@@ -243,9 +411,17 @@
 #
 # Alerts (PrometheusRule `<name>-alerts`, with metrics on and a prometheus
 # dependency):
-#   LokiDown                      critical  no target scraped, or the target down
+#   LokiDown                      critical  no target scraped, or the target down;
+#                                           with several pods, fewer than two up
+#   LokiPodDown                   warning   with several pods, one pod down
+#   LokiRingMembersMissing        warning   with several pods, a pod sees fewer
+#                                           ACTIVE ingesters in its ring than
+#                                           there are pods, for 15 minutes
 #   LokiIngestionRefusedDiskFull  critical  volume at `ingester.wal.disk_full_threshold`
-#                                           (default 90%), every push refused
+#                                           (default 90%), every push refused;
+#                                           with several pods, two volumes there
+#   LokiPodDiskFull               warning   with several pods, one pod's volume
+#                                           at that threshold
 #   LokiDiskNearlyFull            warning   volume 10 points below that threshold
 #   LokiCompactionStale           warning   no successful compaction in twice
 #                                           `compactor.compaction_interval`
@@ -272,6 +448,9 @@
 #                                           when it sends alerts
 #   LokiRulerRemoteWriteBehind    warning   recorded series not sent for
 #                                           10 minutes, with recording rules
+# With several pods, LokiPodDown, LokiDiskNearlyFull, LokiPodDiskFull,
+# LokiMemoryNearLimit, and LokiRulerNoAlertmanager fire per pod and name
+# it; a write needs two live ingesters, so one pod's trouble is a warning.
 # The disk rules read Loki's own gauge of the volume, which also works on
 # hostPath-backed claims where the kubelet reports no volume stats. Loki
 # updates that gauge only while `ingester.wal.disk_full_threshold` is above
@@ -285,11 +464,13 @@
 # and the bucket's own space.
 #
 # Limits:
-#   - One replica (`availability.max = "none"`), with or without a bucket.
-#     Loki's other modes run several processes that find each other over
-#     memberlist gossip; this package runs one process with an in-memory
-#     ring and no gossip. The write-ahead log is on one ReadWriteOnce
-#     claim, so a second pod cannot share it.
+#   - One pod without a bucket (`availability.max = "none"` on the
+#     StatefulSet). Moving an instance without a bucket to several pods
+#     would mean moving the logs on its claim to a bucket; nothing does
+#     that.
+#   - Three pods, whatever the level above `none`. Every pod runs every
+#     component, so more pods do not spread the load of one stream.
+#   - No delete API with several pods (above).
 #   - One bucket. Moving to another bucket, or from the bucket back to the
 #     claim, hides the logs in the old store. There is no setting for it.
 #   - Delete requests still within their cancel period
@@ -322,6 +503,7 @@
   scope,
   lib,
   kix,
+  availability,
 }:
 let
   name = scope.instanceName;
@@ -342,24 +524,30 @@ let
         httpPort
         dataPath
         ;
-      ring = {
-        # The components reach each other over gRPC inside the one
-        # process. On loopback that traffic never leaves the pod, so
-        # network policy has no pod-to-itself rule to allow.
-        instanceAddr = "127.0.0.1";
-        # No memberlist Service exists to gossip over, and the one pod
-        # holds every stream.
-        kvstore.store = "inmemory";
-        replicationFactor = 1;
-        addresses = { };
-      };
     })
     bucketOf
+    filesystemFrom
     mergeSettings
     ownedFlags
     ;
   tenants = import ./tenants.nix { inherit lib kix; };
   rules = import ./rules.nix { inherit lib kix; };
+  ring = import ./ring.nix { inherit lib; };
+
+  # One pod without a bucket: its claim holds every chunk, and a second
+  # pod cannot read it. With a bucket, three pods above `none`, so one can
+  # be down while the other two take every write.
+  replicasOf =
+    bucket:
+    if bucket == null then
+      1
+    else
+      kix.availability.pick availability {
+        none = 1;
+        pod = 3;
+        node = 3;
+        zone = 3;
+      };
 
   # Return the instance's config.yaml and what it is built from, for the
   # build and for alerts.nix, which reads the same settings.
@@ -369,9 +557,13 @@ let
       s3Bucket,
       alertmanager,
       prometheusServer,
+      headlessService,
     }:
     let
       bucket = bucketOf config s3Bucket;
+      replicas = replicasOf bucket;
+      replicated = replicas > 1;
+      ringParts = ring.configFor { inherit replicated config; };
       tenantParts = tenants.configFor {
         inherit config;
         runtimeFile = "${runtimeDir}/runtime.yaml";
@@ -389,17 +581,22 @@ let
       };
     in
     {
-      inherit bucket;
+      inherit bucket replicas;
       merged = mergeSettings {
         inherit config bucket;
+        ring = ring.ringFor {
+          inherit replicated headlessService;
+          label = "${scope.namespaceName}/${name}";
+        };
         parts = [
           tenantParts
           ruleParts
+          ringParts
         ];
       };
       inherit (tenantParts) runtime;
       ruleFiles = ruleParts.files;
-      ruleFlags = ruleParts.flags;
+      flags = ruleParts.flags ++ ringParts.flags;
     };
 in
 {
@@ -408,10 +605,6 @@ in
     description = "Grafana Loki single-binary log store backed by a volume or an S3 bucket";
     owner = "platform";
     defaultAliases = [ "loki" ];
-    availability = {
-      max = "none";
-      reason = "This package runs Loki as a single-process instance and writes its write-ahead log to one ReadWriteOnce PersistentVolumeClaim (`storage`), even when `deps.s3Bucket` stores log chunks and indexes.";
-    };
     # Upstream's Helm install page for Loki 3.7.11 says "Kubernetes 1.25 or
     # later" and states no newest version, so no maxVersion is set.
     k8s = {
@@ -435,8 +628,11 @@ in
         config,
         scope,
         kix,
-        storage,
         clusterConfig,
+        # Required with one replica, refused with several (`dataVolume`).
+        # Kix treats a dependency with a default as optional.
+        storage ? null,
+        storageClasses ? null,
         s3Bucket ? null,
         alertmanager ? null,
         prometheusServer ? null,
@@ -450,8 +646,10 @@ in
             alertmanager
             prometheusServer
             ;
+          inherit (self) headlessService;
         };
-        inherit (rendered) bucket ruleFiles;
+        inherit (rendered) bucket ruleFiles replicas;
+        replicated = replicas > 1;
         onBucket = bucket != null;
         mergedConfig = rendered.merged;
         multiTenantQueries = mergedConfig.querier.multi_tenant_queries_enabled or false;
@@ -460,6 +658,67 @@ in
         );
         credentials = if onBucket then bucket.out.credentials else null;
         guardRuntime = kix.healthCheck.runtimes.python;
+
+        storageClassName =
+          if config.storage.storageClassName != null then
+            config.storage.storageClassName
+          else if storageClasses != null then
+            storageClasses.out.storageClassName
+          else
+            null;
+        storageName = "${storage._meta.namespaceName or scope.namespaceName}/${
+          storage._meta.instanceName or "?"
+        }";
+
+        # One pod mounts the claim of the `storage` dependency. Several pods
+        # each get their own claim from `volumeClaimTemplates`, and the
+        # bucket holds every chunk and index table any of them can read.
+        # Empty when the instance is fine as it is.
+        volumeProblem =
+          if !replicated then
+            lib.optionalAttrs (storage == null) {
+              id = "K2838";
+              dependency = "storage";
+              message = "This instance runs one replica, which keeps its write-ahead log${
+                lib.optionalString (!onBucket) ", and all its logs,"
+              } on the claim of its storage dependency, but deps.storage is not bound. Kix does not create or switch on a claim for it.";
+              fix = "Declare a persistent-volume-claim instance in namespace ${scope.namespaceName} and set deps.storage = ref.${scope.namespaceName}.<that instance> on this instance. If Kix created the claim before, declare it under the name it has (by default the package name, persistent-volume-claim) so it keeps its data.";
+            }
+          else if storage != null then
+            {
+              id = "K9368";
+              dependency = "storage";
+              message = "This instance has deps.s3Bucket and availability \"${availability}\", so it runs ${toString replicas} replicas, each on a claim of its own (storage.size and storage.storageClassName), but deps.storage is bound to ${storageName}. One pod at a time can mount that claim.";
+              fix = "Kix binds a claim in namespace ${scope.namespaceName} named or aliased storage even when deps.storage is unset or null. If ${storageName} is Loki's old claim, remove it from the cluster definition and size the new claims with storage.size. If it belongs to another workload, give it another instance name or aliases = [ \"<name>Storage\" ] and wire that workload with deps.storage = ref.${scope.namespaceName}.<claim>. To keep one replica on that claim, set availability = \"none\" on this instance. With kix.modules.experimental.monitoring, wire the bucket through monitoring.loki.s3Bucket. If Loki already runs on that claim, delete its StatefulSet (kubectl delete statefulset ${name} -n ${scope.namespaceName}) just before the deploy: Kubernetes cannot add the new claims to the running pod.";
+            }
+          else if hasFilesystemPeriod then
+            {
+              id = "K9368";
+              option = if bucket.keepsFilesystem then "bucketFrom" else "settings.schema_config.configs";
+              message = "This instance has deps.s3Bucket and availability \"${availability}\", so it runs ${toString replicas} replicas, each on a claim of its own, but its schema keeps a period with object_store = \"filesystem\" (${
+                if bucket.keepsFilesystem then
+                  "the package's period from ${filesystemFrom}, because bucketFrom ${bucket.from} is later"
+                else
+                  "in settings.schema_config.configs"
+              }). Logs under that period are on one claim, which the other pods cannot read.";
+              fix = "To keep one replica, set availability = \"none\" on this instance. Once retention has deleted every log stored before ${bucket.from}, set bucketFrom to ${filesystemFrom} or earlier, which drops the filesystem period, and remove filesystem periods from settings.schema_config.configs.";
+            }
+          else
+            { };
+
+        claimTemplate = {
+          metadata.name = "data";
+          spec = {
+            accessModes = [ "ReadWriteOnce" ];
+            resources.requests.storage = toString config.storage.size;
+          }
+          // lib.optionalAttrs (storageClassName != null) { inherit storageClassName; };
+        };
+        # The claim template's volume, which the StatefulSet declares.
+        claimMount = {
+          name = "data";
+          mountPath = dataPath;
+        };
         guardPy = builtins.readFile ./bucket-guard.py;
 
         # A bucket outside the cluster gets egress to the world on its port.
@@ -512,7 +771,7 @@ in
             inherit onBucket;
             overridesOn = config.tenants.overrides != { };
           }
-          ++ rendered.ruleFlags;
+          ++ rendered.flags;
         } config.extraArgs;
       in
       {
@@ -523,10 +782,14 @@ in
           data."config.yaml" = builtins.toJSON mergedConfig;
         };
 
-        dataMount = kix.mount.pvc storage {
-          name = "data";
-          mountPath = dataPath;
-        };
+        dataMount =
+          if replicated || storage == null then
+            null
+          else
+            kix.mount.pvc storage {
+              name = "data";
+              mountPath = dataPath;
+            };
         configMount = kix.mount.configMap self.configMap {
           name = "config";
           mountPath = configDir;
@@ -639,168 +902,217 @@ in
         };
 
         statefulSet =
-          {
-            inherit name;
-            labels."app.kubernetes.io/name" = "loki";
-            # Loki cannot start without reaching its bucket.
-            requires = lib.optional (self.storeEgress != null) self.storeEgress;
-            spec = {
-              headlessService = self.headlessService;
-              replicas = 1;
-              selector.matchLabels = scope.selectorLabels;
-              template = {
-                metadata.annotations = {
-                  "checksum/config" = self.configMap.out.contentHash;
-                }
-                // lib.optionalAttrs onBucket {
-                  "checksum/bucket-guard" = self.guardScript.out.contentHash;
-                }
-                // lib.optionalAttrs (credentials != null && credentials.out ? contentHash) {
-                  "checksum/s3-credentials" = credentials.out.contentHash;
-                };
-                spec = {
-                  serviceAccount = self.serviceAccount;
-                  automountServiceAccountToken = false;
-                  # Without a bucket, enough to close the write-ahead log; the
-                  # next start replays it. With one, Loki also flushes every
-                  # in-memory chunk to the bucket as it stops
-                  # (`ingester.wal.flush_on_shutdown`). 120 seconds leaves the
-                  # stop and the next pod's start inside the 180 seconds a
-                  # deploy waits for the workload.
-                  terminationGracePeriodSeconds = if onBucket then 120 else 30;
-                  securityContext = {
-                    runAsNonRoot = true;
-                    runAsUser = 10001;
-                    runAsGroup = 10001;
-                    fsGroup = 10001;
-                    fsGroupChangePolicy = "OnRootMismatch";
-                    seccompProfile.type = "RuntimeDefault";
+          if volumeProblem != { } then
+            scope.fail volumeProblem
+          else
+            {
+              inherit name;
+              labels."app.kubernetes.io/name" = "loki";
+              # Loki cannot start without reaching its bucket.
+              requires = lib.optional (self.storeEgress != null) self.storeEgress;
+              spec = {
+                headlessService = self.headlessService;
+                inherit replicas;
+                # A pod needs nothing from the others to start: it finds them
+                # through the headless Service, which lists pods before they
+                # are ready. Starting them together forms the ring at once,
+                # where one at a time would take three startups.
+                ${if replicated then "podManagementPolicy" else null} = "Parallel";
+                selector.matchLabels = scope.selectorLabels;
+                template = {
+                  metadata.annotations = {
+                    "checksum/config" = self.configMap.out.contentHash;
+                  }
+                  // lib.optionalAttrs onBucket {
+                    "checksum/bucket-guard" = self.guardScript.out.contentHash;
+                  }
+                  // lib.optionalAttrs (credentials != null && credentials.out ? contentHash) {
+                    "checksum/s3-credentials" = credentials.out.contentHash;
                   };
-                  ${if onBucket then "initContainers" else null} = lib.singleton {
-                    name = "bucket-guard";
-                    image = kix.image.ref config.bucketGuard.image;
-                    imagePullPolicy = config.bucketGuard.image.pullPolicy;
-                    command = guardRuntime.interpreter ++ [
-                      "-I"
-                      "/bucket-guard/bucket-guard.py"
-                    ];
-                    env = kix.mkEnvVars (
-                      guardRuntime.env
-                      // {
-                        BUCKET_FROM = bucket.from;
-                        DATA_DIR = dataPath;
-                        MARKER_FILE = "${dataPath}/bucket-from";
-                      }
-                      // lib.optionalAttrs (!hasFilesystemPeriod) { NO_FILESYSTEM_PERIOD = "1"; }
-                    );
-                    resources = {
-                      requests = {
-                        cpu = "10m";
-                        memory = "32Mi";
-                      };
-                      limits = {
-                        cpu = "100m";
-                        memory = "64Mi";
-                      };
-                    };
+                  spec = {
+                    serviceAccount = self.serviceAccount;
+                    automountServiceAccountToken = false;
+                    # Without a bucket, enough to close the write-ahead log; the
+                    # next start replays it. With one, Loki also flushes every
+                    # in-memory chunk to the bucket as it stops
+                    # (`ingester.wal.flush_on_shutdown`). 120 seconds leaves the
+                    # stop and the next pod's start inside the 180 seconds a
+                    # deploy waits for the workload.
+                    terminationGracePeriodSeconds = if onBucket then 120 else 30;
                     securityContext = {
-                      allowPrivilegeEscalation = false;
-                      readOnlyRootFilesystem = true;
-                      capabilities.drop = [ "ALL" ];
+                      runAsNonRoot = true;
+                      runAsUser = 10001;
+                      runAsGroup = 10001;
+                      fsGroup = 10001;
+                      fsGroupChangePolicy = "OnRootMismatch";
+                      seccompProfile.type = "RuntimeDefault";
                     };
-                  };
-                  containers = [
-                    {
-                      name = "loki";
-                      image = kix.image.ref config.image;
-                      imagePullPolicy = config.image.pullPolicy;
-                      inherit args;
+                    ${if onBucket then "initContainers" else null} = lib.singleton {
+                      name = "bucket-guard";
+                      image = kix.image.ref config.bucketGuard.image;
+                      imagePullPolicy = config.bucketGuard.image.pullPolicy;
+                      command = guardRuntime.interpreter ++ [
+                        "-I"
+                        "/bucket-guard/bucket-guard.py"
+                      ];
                       env = kix.mkEnvVars (
-                        kix.mergeEnv {
-                          inherit scope;
-                          owned = lib.optionals onBucket [
-                            {
-                              vars = {
-                                AWS_ACCESS_KEY_ID = credentials.out.keyRef "accessKeyId";
-                                AWS_SECRET_ACCESS_KEY = credentials.out.keyRef "secretAccessKey";
-                              };
-                              # Loki's S3 client sends a session token from the
-                              # environment with the key above, and the store
-                              # then refuses the key.
-                              names = [ "AWS_SESSION_TOKEN" ];
-                              from = "the Secret provided by deps.s3Bucket";
-                            }
-                            {
-                              names = [
-                                "AWS_PROFILE"
-                                "AWS_CONFIG_FILE"
-                                "AWS_SHARED_CREDENTIALS_FILE"
-                              ];
-                              reason = "Loki must use the S3 credentials from deps.s3Bucket rather than external AWS profile or credential files.";
-                            }
-                          ];
-                        } config.env
+                        guardRuntime.env
+                        // {
+                          BUCKET_FROM = bucket.from;
+                          DATA_DIR = dataPath;
+                          MARKER_FILE = "${dataPath}/bucket-from";
+                        }
+                        // lib.optionalAttrs (!hasFilesystemPeriod) { NO_FILESYSTEM_PERIOD = "1"; }
                       );
-                      # gRPC (9095) stays inside the pod.
-                      ports = [ (kix.port "http" httpPort) ];
-                      readinessProbe = {
-                        httpGet = {
-                          path = "/ready";
-                          port = "http";
+                      resources = {
+                        requests = {
+                          cpu = "10m";
+                          memory = "32Mi";
                         };
-                        initialDelaySeconds = 15;
-                        periodSeconds = 10;
+                        limits = {
+                          cpu = "100m";
+                          memory = "64Mi";
+                        };
                       };
-                      # /ready answers 503 while the write-ahead log replays
-                      # after a restart, which can take minutes, so liveness
-                      # only asks whether the port is open.
-                      livenessProbe = {
-                        tcpSocket.port = "http";
-                        periodSeconds = 20;
-                        failureThreshold = 6;
-                      };
-                      inherit (config) resources;
                       securityContext = {
                         allowPrivilegeEscalation = false;
                         readOnlyRootFilesystem = true;
                         capabilities.drop = [ "ALL" ];
                       };
-                    }
-                  ];
+                      ${if replicated then "volumeMounts" else null} = [ claimMount ];
+                    };
+                    containers = [
+                      {
+                        name = "loki";
+                        image = kix.image.ref config.image;
+                        imagePullPolicy = config.image.pullPolicy;
+                        inherit args;
+                        env = kix.mkEnvVars (
+                          kix.mergeEnv {
+                            inherit scope;
+                            owned =
+                              lib.optional replicated {
+                                vars.POD_IP.valueFrom.fieldRef.fieldPath = "status.podIP";
+                                from = "the pod's IP, which Loki registers in its rings (common.instance_addr)";
+                              }
+                              ++ lib.optionals onBucket [
+                                {
+                                  vars = {
+                                    AWS_ACCESS_KEY_ID = credentials.out.keyRef "accessKeyId";
+                                    AWS_SECRET_ACCESS_KEY = credentials.out.keyRef "secretAccessKey";
+                                  };
+                                  # Loki's S3 client sends a session token from the
+                                  # environment with the key above, and the store
+                                  # then refuses the key.
+                                  names = [ "AWS_SESSION_TOKEN" ];
+                                  from = "the Secret provided by deps.s3Bucket";
+                                }
+                                {
+                                  names = [
+                                    "AWS_PROFILE"
+                                    "AWS_CONFIG_FILE"
+                                    "AWS_SHARED_CREDENTIALS_FILE"
+                                  ];
+                                  reason = "Loki must use the S3 credentials from deps.s3Bucket rather than external AWS profile or credential files.";
+                                }
+                              ];
+                          } config.env
+                        );
+                        # gRPC (9095) is not on the Services: with one pod it
+                        # stays inside the pod, and with several the pods dial
+                        # each other by pod IP through the ring.
+                        ports = [ (kix.port "http" httpPort) ];
+                        readinessProbe = {
+                          httpGet = {
+                            path = "/ready";
+                            port = "http";
+                          };
+                          initialDelaySeconds = 15;
+                          periodSeconds = 10;
+                        };
+                        # /ready answers 503 while the write-ahead log replays
+                        # after a restart, which can take minutes, so liveness
+                        # only asks whether the port is open.
+                        livenessProbe = {
+                          tcpSocket.port = "http";
+                          periodSeconds = 20;
+                          failureThreshold = 6;
+                        };
+                        inherit (config) resources;
+                        securityContext = {
+                          allowPrivilegeEscalation = false;
+                          readOnlyRootFilesystem = true;
+                          capabilities.drop = [ "ALL" ];
+                        };
+                        ${if replicated then "volumeMounts" else null} = [ claimMount ];
+                      }
+                    ];
+                  };
                 };
+                ${if replicated then "volumeClaimTemplates" else null} = [ claimTemplate ];
               };
-            };
-          }
-          |> kix.withMountsOn "loki" (
-            [
-              self.dataMount
-              self.configMount
-              self.tmpMount
-            ]
-            ++ lib.optional (self.runtimeMount != null) self.runtimeMount
-            ++ self.rulesMounts
-          )
-          |> (
-            if onBucket then
-              kix.withMountsOn "bucket-guard" [
-                self.dataMount
-                self.guardScriptMount
+            }
+            // lib.optionalAttrs (!onBucket) {
+              availability = {
+                max = "none";
+                reason = "Without deps.s3Bucket, Loki keeps its chunks and index on one ReadWriteOnce claim (the storage dependency), which a second pod cannot read. Connect deps.s3Bucket to run several replicas.";
+              };
+            }
+            |> kix.withMountsOn "loki" (
+              lib.optional (self.dataMount != null) self.dataMount
+              ++ [
+                self.configMount
+                self.tmpMount
               ]
-            else
-              lib.id
-          )
-          |> scope.mkStatefulSet;
+              ++ lib.optional (self.runtimeMount != null) self.runtimeMount
+              ++ self.rulesMounts
+            )
+            |> (
+              if onBucket then
+                kix.withMountsOn "bucket-guard" (
+                  lib.optional (self.dataMount != null) self.dataMount ++ [ self.guardScriptMount ]
+                )
+              else
+                lib.id
+            )
+            |> scope.mkStatefulSet;
 
-        # Governs the StatefulSet's pod DNS; nothing dials it. The component
-        # label keeps its labels distinct from the client Service's.
+        # Governs the StatefulSet's pod DNS. With one replica nothing dials
+        # it. With several, the pods find each other through its name
+        # (`memberlist.join_members`), so config.yaml reads its `out.fqdn`.
+        # The ConfigMap is in the StatefulSet's pod template, so this
+        # Service then selects through `rawSelector`, since `out.selector`
+        # would recurse, and it publishes pods before they are ready, so a
+        # starting pod finds its peers. The component label keeps its labels
+        # distinct from the client Service's.
         headlessService =
-          self.statefulSet
-          |> kix.service.fromWorkload {
-            name = "${name}-headless";
-            labels."app.kubernetes.io/component" = "headless";
-            spec.clusterIP = "None";
-          }
-          |> scope.mkResource;
+          if replicated then
+            scope.mkResource {
+              apiVersion = "v1";
+              kind = "Service";
+              name = "${name}-headless";
+              labels."app.kubernetes.io/component" = "headless";
+              spec = {
+                clusterIP = "None";
+                publishNotReadyAddresses = true;
+                selector = self.statefulSet.rawSelector;
+                ports = [
+                  {
+                    name = "http";
+                    port = httpPort;
+                    protocol = "TCP";
+                  }
+                ];
+              };
+            }
+          else
+            self.statefulSet
+            |> kix.service.fromWorkload {
+              name = "${name}-headless";
+              labels."app.kubernetes.io/component" = "headless";
+              spec.clusterIP = "None";
+            }
+            |> scope.mkResource;
 
         service =
           self.statefulSet
@@ -844,13 +1156,27 @@ in
 
     (kix.healthCheck {
       env =
-        { self, config, ... }:
+        {
+          self,
+          config,
+          deps,
+        }:
+        let
+          replicas = replicasOf (bucketOf config (deps.s3Bucket or null));
+        in
         {
           LOKI_URL = self.root.out.serviceUrl;
         }
         # Any tenant answers the probe's queries.
         // lib.optionalAttrs config.tenants.enabled {
           LOKI_TENANT = "health-check";
+        }
+        # With several replicas the probe asks every pod, through the
+        # headless Service's addresses, how many ingesters its ring holds:
+        # a pod alone in its ring answers /ready but refuses every push.
+        // lib.optionalAttrs (replicas > 1) {
+          LOKI_PODS_URL = "http://${self.headlessService.out.fqdn}:${toString httpPort}";
+          LOKI_REPLICAS = toString replicas;
         };
       script = builtins.readFile ./health-check.py;
     })
