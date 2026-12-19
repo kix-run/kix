@@ -94,6 +94,8 @@
             loki-takeover-single-tenant-retention = ./clusters/test-loki-takeover/reader-single-tenant-retention.nix;
             loki-replicas = ./clusters/test-loki-replicas/three.nix;
             loki-replicas-one = ./clusters/test-loki-replicas/one.nix;
+            loki-microservices = ./clusters/test-loki-microservices/main.nix;
+            loki-microservices-oom = ./clusters/test-loki-microservices/oom.nix;
           };
 
         # region:pinFile

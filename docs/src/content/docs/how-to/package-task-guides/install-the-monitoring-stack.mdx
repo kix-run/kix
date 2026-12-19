@@ -317,6 +317,48 @@ Loki's claim its own instance name and `aliases`, and wire it with
 `deps.storage = ref.<namespace>.<claim>`. Otherwise both pods mount the one
 ReadWriteOnce claim.
 
+### Run Loki as microservices
+
+The experimental `loki-microservices` package runs each Loki component as
+a workload of its own: distributors, ingesters, queriers, query frontends,
+query schedulers, index gateways, one compactor, rulers, and, with
+`patternIngester.enabled`, pattern ingesters, behind an nginx gateway. A query that runs a querier out of
+memory stops that querier, and Loki goes on taking logs. The module does
+not offer it, so declare it without the module. It needs a bucket for
+every log:
+
+```nix title="cluster.nix"
+instances.logs = {
+  loki-bucket = {
+    package = packages.experimental.garage-bucket;
+    deps.accessKey = ref.logs.loki-bucket-key;
+  };
+  loki-bucket-key = {
+    package = packages.secret;
+    config = {
+      source = ./secrets/loki-bucket-key.sops.yaml;
+      keys = [ "accessKeyId" "secretAccessKey" ];
+    };
+  };
+  loki = {
+    package = packages.experimental.loki-microservices;
+    config = {
+      bucketFrom = "2026-12-18";
+      querier.resources.limits.memory = "2Gi";
+    };
+  };
+};
+```
+
+It publishes the same Loki contract as the `loki` package, so `grafana`
+and `loki-logs` connect to its gateway unchanged. Tenants, rules, and
+retention take the same options. Each component has its own `replicas`
+and `resources`. With both packages in `availablePackages`, the build
+refuses a `loki` dependency until the cluster declares the instance it
+means. The compactor runs as one pod, so the delete API stays on. The
+header of `kix/packages/experimental/loki-microservices/default.nix`
+lists the components, the network policy, and the limits.
+
 ## Check the stack
 
 Evaluate all monitoring resources:

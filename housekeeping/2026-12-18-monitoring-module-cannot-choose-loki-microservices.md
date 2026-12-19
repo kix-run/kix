@@ -1,0 +1,3 @@
+# 2026-12-18 · `kix/modules/experimental/monitoring.nix` · The monitoring module cannot run `loki-microservices`.
+
+The module sets `package = packages.experimental.loki`, adds the `loki-storage` claim and its `storage` dependency for one pod, and sets `config.storage.size`, an option `loki-microservices` does not have. Overriding `instances.<ns>.loki.package` with `lib.mkForce` therefore fails evaluation. A cluster that wants microservices turns `monitoring.loki` off and declares Loki itself, and with it a `loki-logs` instance, since `monitoring.lokiLogs.enabled` refuses to run without `monitoring.loki`. A choice of package would need its own option and a bucket made required.

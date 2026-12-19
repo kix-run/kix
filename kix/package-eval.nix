@@ -76,9 +76,9 @@ let
 
   # Auto-instantiation refuses a key that two shelf packages answer, so the
   # shelf keeps one implementation per contested required key: the
-  # single-node clickhouse for `clickhouse`, and StackGres for `postgres`
-  # and `database`. The packages left out are still evaluated as their own
-  # instances.
+  # single-node clickhouse for `clickhouse`, the loki package for `loki`,
+  # and StackGres for `postgres` and `database`. The packages left out
+  # are still evaluated as their own instances.
   #
   # Kix refuses to add a package that runs once per cluster, such as an
   # operator, beside its only consumer, so those entries name a namespace of
@@ -107,6 +107,7 @@ let
           "clickhouse-cluster"
           "cnpg-cluster"
           "cnpg-database"
+          "loki-microservices"
         ]
       );
 
@@ -464,6 +465,19 @@ let
       };
     };
     loki.instances = { inherit storage; };
+    # Its bucket, on a Garage that Kix adds in a namespace of its own.
+    loki-microservices = {
+      module = _: { instances.garage = garageSecrets; };
+      config.bucketFrom = "2024-01-01";
+      instances.access-key = {
+        package = packages.secret;
+        aliases = [ "accessKey" ];
+        config.stringData = {
+          accessKeyId = "GK0123456789abcdef01234567";
+          secretAccessKey = "eval-only-secret-access-key";
+        };
+      };
+    };
     # loki-logs auto-instantiates loki, which needs a claim.
     loki-logs.instances = { inherit storage; };
     # A class, a pool, and a Prometheus provider, so the StorageClass, the

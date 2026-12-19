@@ -685,7 +685,7 @@
         "how-to/package-monitoring/check",
         "how-to/package-monitoring/packages"
       ],
-      "unverifiedNixBlocks": 4,
+      "unverifiedNixBlocks": 5,
       "packages": [
         "experimental/prometheus-operator",
         "experimental/prometheus",
@@ -694,7 +694,8 @@
         "node-exporter",
         "kube-state-metrics",
         "experimental/loki",
-        "experimental/loki-logs"
+        "experimental/loki-logs",
+        "experimental/loki-microservices"
       ]
     },
     {
