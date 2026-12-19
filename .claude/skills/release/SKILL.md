@@ -16,6 +16,8 @@ explains how the job decides.
 
 You may merge the release pull request yourself once its checks pass.
 
+Nightly builds are made by a workflow, not by this skill. See § Nightly builds.
+
 ## Before you start
 
 - Work in a new worktree from `origin/main`, outside this checkout
@@ -240,6 +242,27 @@ second run is safe: it skips any release that already exists, deletes any
 draft release left by a failed upload, and creates the tag last. A later push to main can
 replace the run for the merge commit while that run waits to start. The
 later run then publishes the release, from the later commit.
+
+## Nightly builds
+
+`.github/workflows/nightly.yml` publishes a nightly build of main every day,
+with no pull request and no person (`cli/README.md` § Nightly builds). This
+skill does not cut them. A nightly moves no change records and leaves
+`CHANGELOG.md`, `REQUIRED_STOPS`, and the cluster-state fixtures alone, so a
+release cut after it needs every step above as usual.
+
+When the person asks for a build now, start the workflow on main:
+`gh workflow run nightly.yml --ref main`. It builds only when main has
+changed since the last nightly and main's checks have passed. If it publishes
+nothing, its "Decide" step says why. Otherwise follow the `cli-tests.yml` run
+on the branch `nightly` and give the person the release URL in
+kix-run/kix-nightly.
+
+Before the first nightly, or after changing `KIX_NIGHTLY_TOKEN`, rehearse:
+`gh workflow run cli-tests.yml --ref main -f rehearse=0.0.1-nightly.20261219.0317`.
+Its `rehearse-release` job uploads a draft to kix-run/kix-nightly and deletes
+it. If `publish` fails for a nightly, run its failed jobs again. The run skips a
+nightly that kix-run/kix-nightly already has, and pushes the tag last.
 
 ## Withdraw a release
 

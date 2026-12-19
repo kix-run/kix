@@ -231,6 +231,19 @@ mod tests {
     }
 
     #[test]
+    fn a_nightly_sorts_between_the_last_release_and_the_next() {
+        // scripts/nightly.py names nightly builds this way.
+        assert!(v("0.13.0") < v("0.14.0-nightly.20261219.0317"));
+        assert!(v("0.14.0-nightly.20261219.0317") < v("0.14.0-nightly.20261219.1442"));
+        assert!(v("0.14.0-nightly.20261219.1442") < v("0.14.0-nightly.20261220.0317"));
+        assert!(v("0.14.0-nightly.20261220.0317") < v("0.14.0-rc.1"));
+        assert!(v("0.14.0-rc.1") < v("0.14.0-rc.1.nightly.20261221.0317"));
+        assert!(v("0.14.0-rc.1.nightly.20261221.0317") < v("0.14.0-rc.2"));
+        assert!(v("0.14.0-rc.1.nightly.20261221.0317") < v("0.14.0"));
+        assert!(v("0.14.0-nightly.20261219.0317").is_prerelease());
+    }
+
+    #[test]
     fn the_minor_key_drops_the_patch() {
         assert_eq!(v("0.8.4").minor_key(), (0, 8));
         assert_eq!(v("1.2.3-rc.1").minor_text(), "1.2");

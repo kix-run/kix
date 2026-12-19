@@ -196,8 +196,53 @@ builds no docs for its tag, and Kix installs it only when a command names
 it in full (`policy::satisfies`) or a project's `flake.lock` pins its tag.
 A minor such as `kix self install 0.8` never matches one.
 
-A workspace version lower than the latest `v*` tag (compared as semver, so
-`0.8.0-rc.1` is below `0.8.0`), a release with no `CHANGELOG.md` section,
+#### Nightly builds
+
+`.github/workflows/nightly.yml` publishes a nightly build of main every day
+at 03:17 UTC, and whenever someone starts it by hand
+(`gh workflow run nightly.yml`). `scripts/nightly.py decide` publishes
+nothing, and says why in the log, when main has not changed since the last
+nightly, a workflow run started by the push of main's head failed or is
+still running, the last nightly is still being built, `changes/` holds no
+unreleased records, a release is being published, or a record is due for
+removal (`change-records.py check --release`).
+
+A nightly is a prerelease named `X.Y.Z-nightly.YYYYMMDD.HHMM`, where `X.Y.Z`
+is the next release by `change-records.py bump` and the stamp is the UTC time
+of the run. While a release candidate is the workspace version, the name is
+`X.Y.Z-rc.N.nightly.YYYYMMDD.HHMM`, so it sorts after that candidate.
+`scripts/nightly.py set-version` writes the version into `cli/Cargo.toml`
+and the lockfiles in a commit on top of main, which the workflow force-pushes
+to the branch `nightly`. Main gets no commit. The library reports the version
+in `cli/Cargo.toml`, so the tagged commit must hold it.
+
+The workflow then starts `cli-tests.yml` on that branch with the `nightly`
+input. The `version` job writes notes from the unreleased change records, and
+the usual jobs build, test, and sign. `publish` uploads the release to
+[kix-run/kix-nightly](https://github.com/kix-run/kix-nightly) (secret
+`KIX_NIGHTLY_TOKEN`), where the newest nightly is the latest release, and then
+pushes the tag `v<version>` to this repository. The release list of this
+repository never shows a nightly. The site Worker sends downloads of a nightly
+version to kix-run/kix-nightly, and the "Fetch release sums" step of `pages.yml`
+fetches its sums from there, so the index lists it as a prerelease. A nightly
+needs no change record moved, no `CHANGELOG.md` section, no cluster-state
+fixture, and no entry in `REQUIRED_STOPS`. `stops.rs` treats a prerelease of a
+required stop as older than the stop, so a cluster deployed with a nightly
+still has to be deployed with the release.
+
+The `prune` job deletes nightlies in kix-run/kix-nightly older than 30 days
+(`KEEP_DAYS`), and the next index leaves them out. Their tags stay here, since
+the "Protect release tags" ruleset forbids deleting a `v*` tag. A project
+pinned to a deleted nightly still evaluates, but Kix can no longer download
+that version. A machine that installed it still runs it.
+
+A rehearsal with a nightly version
+(`gh workflow run cli-tests.yml --ref main -f rehearse=0.0.1-nightly.20261219.0317`)
+uploads its draft to kix-run/kix-nightly, which checks `KIX_NIGHTLY_TOKEN`.
+`gh workflow run nightly.yml -f dry-run=true` decides and publishes nothing.
+
+A workspace version lower than the latest `v*` tag that is not a nightly
+(compared as semver, so `0.8.0-rc.1` is below `0.8.0`), a release with no `CHANGELOG.md` section,
 or a prerelease with no unreleased change records fails the `version` job,
 before anything is built.
 Running a failed release again is safe: the job skips a release that
