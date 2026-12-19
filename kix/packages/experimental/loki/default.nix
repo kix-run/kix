@@ -520,6 +520,11 @@
 # before 3.7.0: Loki 3.4.6 to 3.6.23 exit at start on
 # `compactor.deletion_marker_object_store_prefix`, which the bucket
 # settings set. Without a bucket they accept the config.
+# The first deploy after the pods gained the label
+# `app.kubernetes.io/component: single-binary` restarts them once, one at a
+# time, and then changes the Service `<name>` to select by it. On kind, with
+# three pods and a pod printing lines throughout, the deploy needed no flag
+# and no line was lost.
 
 {
   scope,
@@ -555,6 +560,18 @@ let
   tenants = import ./tenants.nix { inherit lib kix; };
   rules = import ./rules.nix { inherit lib kix; };
   ring = import ./ring.nix { inherit lib; };
+
+  # Every pod of this package carries this label, and the Service named
+  # after the instance selects by it. loki-microservices names its gateway
+  # Service the same, and its pods carry other `app.kubernetes.io/component`
+  # values, so during a move between the two packages the old Service never
+  # sends a request to a pod of the other. The StatefulSet's selector stays
+  # without the label, because Kubernetes cannot change it on an existing
+  # StatefulSet. The headless Service does too: Kix applies it before the
+  # StatefulSet, so with the label it would list none of the pods that
+  # have not yet restarted with it, and the first pod to restart would
+  # find no peer through it (`memberlist.join_members`).
+  podLabel."app.kubernetes.io/component" = "single-binary";
 
   # One pod without a bucket: its claim holds every chunk, and a second
   # pod cannot read it. With a bucket, three pods above `none`, so one can
@@ -942,6 +959,7 @@ in
                 ${if replicated then "podManagementPolicy" else null} = "Parallel";
                 selector.matchLabels = scope.selectorLabels;
                 template = {
+                  metadata.labels = podLabel;
                   metadata.annotations = {
                     "checksum/config" = self.configMap.out.contentHash;
                   }
@@ -1143,6 +1161,7 @@ in
           |> kix.service.fromWorkload {
             inherit name;
             labels."app.kubernetes.io/component" = "server";
+            spec.selector = podLabel;
           }
           |> scope.mkResource;
 

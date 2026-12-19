@@ -478,6 +478,77 @@ in
     (ms == "logs/loki/loki-microservices" && mono == "logs/loki")
     || throw "loki-microservices ring apart from loki: ${builtins.toJSON { inherit ms mono; }}";
 
+  # Under one instance name, the Service named after the instance selects
+  # only its own package's pods, in either package. So do every Service,
+  # PodDisruptionBudget, and policy to the bucket of loki-microservices.
+  # The selector labels alone would select both packages' pods: that is
+  # the negative control. The loki package's StatefulSet, and its
+  # headless Service and PodDisruptionBudget, keep those labels alone.
+  loki-microservices-selectors-apart-from-loki =
+    let
+      built =
+        package:
+        manifests (mkCluster [
+          netpolOn
+          (
+            { ref, ... }:
+            {
+              instances.logs = msInstances ref "logs" { } // {
+                loki = (msInstances ref "logs" { }).loki // {
+                  inherit package;
+                };
+              };
+            }
+          )
+        ]);
+      inLogs = builtins.filter (m: m.metadata.namespace or null == "logs");
+      podLabelsOf =
+        ms:
+        map (w: w.spec.template.metadata.labels) (
+          inLogs (ofKind "Deployment" ms ++ ofKind "StatefulSet" ms)
+        );
+      matches =
+        selector: labels: lib.all (k: (labels.${k} or null) == selector.${k}) (builtins.attrNames selector);
+      msSelectors =
+        map (s: s.spec.selector) (builtins.filter (s: s.spec ? selector) (inLogs (ofKind "Service" ms)))
+        ++ map (p: p.spec.endpointSelector.matchLabels) (
+          builtins.filter (p: lib.hasSuffix "-object-storage" p.metadata.name) (
+            inLogs (ofKind "CiliumNetworkPolicy" ms)
+          )
+        )
+        ++ map (p: p.spec.selector.matchLabels) (inLogs (ofKind "PodDisruptionBudget" ms));
+      monoSelectors = [ (byName "loki" (ofKind "Service" mono)).spec.selector ];
+      ms = built msPackage;
+      mono = built lokiPackage;
+      apart =
+        own: other: selectors:
+        selectors != [ ]
+        && builtins.all (s: builtins.any (matches s) (podLabelsOf own)) selectors
+        && !(builtins.any (s: builtins.any (matches s) (podLabelsOf other)) selectors);
+      instanceOnly = {
+        "app.kubernetes.io/instance" = "loki";
+        "app.kubernetes.io/name" = "loki";
+      };
+    in
+    (
+      apart ms mono msSelectors
+      && apart mono ms monoSelectors
+      && builtins.length msSelectors > 10
+      && !(apart mono ms [ instanceOnly ])
+      # Kubernetes cannot change a StatefulSet's selector, so the loki
+      # package's keeps the instance labels alone, and its headless
+      # Service follows it.
+      && (byName "loki" (ofKind "StatefulSet" mono)).spec.selector.matchLabels == instanceOnly
+      && (byName "loki-headless" (ofKind "Service" mono)).spec.selector == instanceOnly
+    )
+    || throw "loki-microservices selectors apart from loki: ${
+      builtins.toJSON {
+        ms = msSelectors;
+        mono = monoSelectors;
+        policies = map (p: p.spec) (inLogs (ofKind "CiliumNetworkPolicy" mono));
+      }
+    }";
+
   # Two instances in two namespaces keep their names, rings, and buckets
   # apart.
   loki-microservices-two-namespaces =
