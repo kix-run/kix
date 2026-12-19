@@ -25,12 +25,19 @@ that need it run here, before Loki starts. Days are UTC days, and a day
        found no filesystem logs from the new date on, and the bucket holds
        none before the recorded date, so it is accepted.
 
+  3. With NO_FILESYSTEM_PERIOD set, the claim holds no filesystem index
+     table for any day. The instance then reads every day from the bucket,
+     as when it takes over a bucket another Loki wrote, so logs a claim
+     already holds would no longer be found.
+
 The script records BUCKET_FROM in MARKER_FILE whenever it lets Loki start.
 
 Environment, set by the package:
   BUCKET_FROM   the instance's bucketFrom, YYYY-MM-DD
   DATA_DIR      the claim's mount path, such as /var/loki
   MARKER_FILE   where the recorded date lives, inside DATA_DIR
+  NO_FILESYSTEM_PERIOD
+                set when the schema has no filesystem period
 
 Loki names a 24h index table `index_<days since 1970-01-01>` with the
 package's `index_` prefix, which the package locks. It writes the
@@ -104,6 +111,17 @@ def main(today: datetime.date | None = None) -> int:
         filesystem = tables_under(data_dir)
     else:
         filesystem = tables_under(os.path.join(data_dir, "chunks", "index"))
+
+    # Check 3: without a filesystem period, no filesystem logs at all.
+    if os.environ.get("NO_FILESYSTEM_PERIOD") and filesystem:
+        oldest = min(filesystem)
+        return refuse(
+            f"the claim holds filesystem index from "
+            f"{EPOCH + datetime.timedelta(days=oldest)} ({filesystem[oldest]}), and "
+            "the schema has no filesystem period, so Loki would read every day from "
+            "the bucket and miss those logs. Fix: restate the package's filesystem "
+            "period in settings.schema_config.configs, before the bucket's periods."
+        )
 
     # Check 1: no filesystem logs on or after the new date.
     late = [d for d in filesystem if d >= day_number(bucket_from)]

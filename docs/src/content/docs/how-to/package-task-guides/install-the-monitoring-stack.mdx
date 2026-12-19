@@ -187,10 +187,38 @@ exiting. If the pod stops abruptly and the volume claim is lost, Loki keeps all
 flushed chunks in the bucket and loses at most the last two hours of unflushed
 logs and the current 15-minute index window.
 
+To adopt a bucket written by another Loki installation, copy that installation's
+TSDB schema periods into `settings.schema_config.configs` (leaving out any
+`filesystem` period), set `bucketFrom` to the start date of the first period,
+set `tenants.enabled` to match the existing installation's `auth_enabled`
+setting, and set `retention.period = "0s"` so the compactor does not delete data
+before you verify that queries return the existing logs. When retiring the old
+Loki installation, stop log ingestion before removing its pods so its ingesters
+can flush remaining chunks and upload their index to the bucket.
+
+### Tenants and rules
+
+Set `tenants.enabled = true` on the `loki` instance to require an
+`X-Scope-OrgID` tenant header on every request and store each tenant's logs
+separately. Use `tenants.overrides.<tenant>` to configure per-tenant limits and
+retention. When multi-tenancy is enabled, set `sinks.loki.tenant_id` on every
+enabled `loki-logs` agent (`settings`, plus `hostAuth.settings` and
+`apiServerAudit.settings` when enabled) and set `lokiDatasource.tenants` on the
+`grafana` instance. Because `X-Scope-OrgID` only identifies a tenant and does
+not authenticate callers, network policies remain the access control.
+
+Define alerting and recording rule groups for Loki's ruler under
+`rules.<tenant>.<file>` (use the tenant `fake` when `tenants.enabled` is
+`false`). Alerting rules send notifications to an `alertmanager` dependency (or
+`settings.ruler.alertmanager_url`), and recording rules write metrics via remote
+write to a `prometheusServer` dependency that provides `out.remoteWriteUrl`
+(such as `victoria-metrics-cluster`), or to
+`settings.ruler.remote_write.clients`.
+
 Loki's own configuration goes in
 `instances.<monitoring namespace>.loki.config.settings`, in Loki's
 `config.yaml` keys. A few keys the package needs (the listen port, the data
-paths, and single tenancy) are locked, and setting them fails evaluation
+paths, and `auth_enabled`, which is controlled by `tenants.enabled`) are locked, and setting them fails evaluation
 with the name of the key. The same goes for the `extraArgs` flags that would
 override those keys. Grafana gets a Loki datasource from the Loki instance,
 with a derived network policy that lets it query Loki, and

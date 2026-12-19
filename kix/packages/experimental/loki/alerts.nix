@@ -4,8 +4,7 @@
 {
   kix,
   name,
-  bucketOf,
-  mergeSettings,
+  renderConfig,
 }:
 {
   self,
@@ -14,15 +13,24 @@
   lib,
   prometheus ? null,
   s3Bucket ? null,
+  alertmanager ? null,
+  prometheusServer ? null,
   ...
 }@args:
 let
   sel = ''namespace="${scope.namespaceName}",service="${self.service.out.name}"'';
   by = "by (namespace, service)";
   instance = "Loki ${scope.namespaceName}/${name}";
-  bucket = bucketOf config s3Bucket;
-  onBucket = bucket != null;
-  merged = mergeSettings config bucket;
+  rendered = renderConfig {
+    inherit
+      config
+      s3Bucket
+      alertmanager
+      prometheusServer
+      ;
+  };
+  onBucket = rendered.bucket != null;
+  merged = rendered.merged;
   store = if onBucket then "its bucket" else "its volume";
 
   # The alerts read these settings keys, so a value of the wrong type
@@ -98,6 +106,13 @@ let
     "sum by (namespace, service, route) (rate(loki_request_duration_seconds_count{${sel}${filter}}[5m]))";
   failed = requests '',status_code=~"5.."'';
   total = requests "";
+
+  # The ruler's own failures, with `rules` set. Loki labels the ruler's
+  # metrics with the tenant: `user` on the rule and notifier metrics,
+  # `tenant` on the remote-write ones.
+  rulesOn = config.rules != { };
+  sendsAlerts = rulesOn && merged ? ruler.alertmanager_url;
+  writesRemote = rulesOn && (merged.ruler.remote_write.enabled or false) == true;
 in
 kix.monitor {
   service = "service";
@@ -195,6 +210,36 @@ kix.monitor {
       severity = "warning";
       summary = "Loki has not applied retention recently.";
       description = "${instance} has completed no retention run in ${retentionAge}, so it deletes no expired logs and ${store} keeps growing. Check its log for \"failed to apply retention\".";
+    };
+  }
+  // lib.optionalAttrs rulesOn {
+    LokiRuleEvaluationFailing = {
+      expr = "sum by (namespace, service, user, rule_group) (increase(loki_prometheus_rule_evaluation_failures_total{${sel}}[15m])) > 0";
+      "for" = "15m";
+      severity = "warning";
+      summary = "Loki's ruler is failing to evaluate rules.";
+      description = "${instance} has failed to evaluate rules in group {{ $labels.rule_group }} for tenant {{ $labels.user }} for 15 minutes. Alerts in that group will not fire and recording rules will not write metrics. Check the Loki pod logs for evaluation errors, such as invalid LogQL queries or exceeded query limits.";
+    };
+  }
+  # The alertmanager package's Service is found by DNS SRV record; a lookup
+  # that fails leaves the ruler with no Alertmanager, and every alert is
+  # dropped.
+  // lib.optionalAttrs sendsAlerts {
+    LokiRulerNoAlertmanager = {
+      expr = "max by (namespace, service, user) (loki_prometheus_notifications_alertmanagers_discovered{${sel}}) == 0";
+      "for" = "15m";
+      severity = "warning";
+      summary = "Loki's ruler has discovered no Alertmanager endpoints.";
+      description = "${instance}'s ruler has discovered no Alertmanager endpoints for tenant {{ $labels.user }} for 15 minutes, so firing alerts are being dropped. Check the Loki pod logs for \"Error refreshing DNS targets\" and verify that the Alertmanager pods are Ready.";
+    };
+  }
+  // lib.optionalAttrs writesRemote {
+    LokiRulerRemoteWriteBehind = {
+      expr = "max by (namespace, service, tenant, remote_name) (loki_ruler_wal_prometheus_remote_storage_highest_timestamp_in_seconds{${sel}} - ignoring (remote_name, url) group_right loki_ruler_wal_prometheus_remote_storage_queue_highest_sent_timestamp_seconds{${sel}}) > 600";
+      "for" = "15m";
+      severity = "warning";
+      summary = "Loki's ruler is falling behind on remote write.";
+      description = "${instance}'s ruler is {{ $value | humanizeDuration }} behind on sending recorded metrics for tenant {{ $labels.tenant }} to {{ $labels.remote_name }}, leaving gaps in dashboards and alerts that query those series. Check the Loki pod logs for \"Failed to send batch\" and verify that the remote-write endpoint is reachable.";
     };
   }
   // lib.optionalAttrs (memoryBytes != null && memoryBytes > 0) {

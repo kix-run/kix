@@ -19,6 +19,13 @@
 #                          delete requests there too. Requires `bucketFrom`.
 #   prometheus (optional)  ServiceMonitor on Loki's /metrics and the
 #                          alerts below
+#   alertmanager (optional)
+#                          where the ruler sends the alerts `rules` raise,
+#                          an alertmanager instance
+#   prometheusServer (optional)
+#                          where the ruler writes the series `rules`
+#                          record, through the provider's
+#                          `out.remoteWriteUrl` (victoria-metrics-cluster)
 #
 #   instances.logs = {
 #     storage = { package = packages.persistent-volume-claim; config.size = "20Gi"; };
@@ -144,28 +151,88 @@
 # went from 0 to 3 objects as the pod stopped, and the new claim read the
 # line back. Without a bucket, losing the claim loses every log.
 #
+# Tenants: with `tenants.enabled`, Loki requires an X-Scope-OrgID header
+# on every request (`auth_enabled`) and keeps each tenant's logs apart.
+# Without it, Loki stores and reads everything as the tenant `fake`. A store
+# must be read with the setting it was written with, or its logs are not
+# found. The header names a tenant and authenticates no one, so network
+# policy stays the access control. `tenants.overrides.<tenant>` sets one
+# tenant's limits, retention included, in Loki's runtime config file
+# (ConfigMap `<name>-runtime`, `runtime_config.file`). Loki rereads that
+# file every 10 seconds, so a change takes effect without a restart, and
+# the pod template carries no checksum of it. The retention periods there
+# get the same whole-day checks as `retention`. The first override, and
+# each tenant's first rules below, add a volume to the pod, so that deploy
+# restarts it. The health check names a tenant when tenants are on.
+# Changing `tenants.enabled` on an instance that holds logs hides them,
+# and nothing refuses it. On kind, with tenants on, a line pushed as one
+# tenant could be read as that tenant only, and as both together with
+# `querier.multi_tenant_queries_enabled`. A query without a tenant was
+# refused.
+#
+# Rules: `rules.<tenant>.<file>` holds rule groups. Each tenant's files are
+# a ConfigMap (`<name>-rules-<tenant>`) mounted at
+# /etc/loki-rules/<tenant>, and the ruler reads them from there
+# (`ruler.storage.type = "local"`) and rereads them every minute, without
+# a restart. Without that setting Loki would apply `common.storage` to the
+# ruler, which with a bucket means rules in the bucket. The ruler keeps its
+# rule copies and its remote-write log on the claim. An alerting rule goes
+# to the alertmanager dependency: the alertmanager package's Service is
+# headless, so the ruler finds its pods by DNS SRV record
+# (`http://_web._tcp.<service>/`). A recording rule goes to the
+# prometheusServer dependency's `out.remoteWriteUrl`. Egress to both is
+# derived from those addresses. The build refuses an alerting rule with no
+# alertmanager and no `settings.ruler.alertmanager_url`, and a recording
+# rule with no `out.remoteWriteUrl` and no
+# `settings.ruler.remote_write.clients`. It checks each file's shape, and
+# leaves the LogQL in `expr` to Loki, which refuses a file it cannot parse
+# when it loads it. An alertmanager provider that names only
+# `out.serviceUrl`, such as a `kix.mkImport`, gets its alerts at that URL
+# without DNS discovery. Without rules, the dependencies change nothing. On kind,
+# under default deny, an alert reached the Alertmanager's API, and a
+# recorded series reached a victoria-metrics-cluster.
+#
+# Taking over a bucket another Loki wrote: restate its schema periods in
+# `settings.schema_config.configs`, set `bucketFrom` to the start of the
+# first, and set `tenants.enabled` as that Loki ran. With no filesystem
+# period, periods before `bucketFrom` may be TSDB periods in the bucket, and
+# any index prefix is accepted. Start with `retention.period = "0s"`, and
+# set the real retention once both read the same logs. Stop the old Loki's
+# write path before removing the rest of it, so its ingesters flush and
+# upload their index while they can still reach the bucket. On kind, Loki
+# 3.5.12 wrote logs from a day back to a minute ago into a Garage bucket
+# under the prefix `loki_index_`, once with tenants off and once as two
+# tenants. Each time this package, Loki 3.7.11, read the lines back from a
+# new claim, each tenant only its own, and still read them after
+# retention was turned on (720h) and the compactor had applied it once
+# (`clusters/test-loki-takeover/`).
+#
 # Beside a workload whose own `storage` dependency is optional (Grafana),
 # give Loki's claim another instance name and `aliases`, and wire
 # `deps.storage = ref.<ns>.<claim>` as kix.modules.experimental.monitoring does.
 # Otherwise both pods mount the one ReadWriteOnce claim.
 #
-# `out`:
+# `out`, the Loki contract (kix.contracts.loki):
 #   out.serviceUrl  "http://<name>.<ns>.svc.<clusterDomain>:3100"
+#   out.pushUrl     the same address: the one process takes pushes too
 #   out.url { }     the same address, from the root Service
 #   out.version     the Loki version `image.tag` names
+#   out.tenants     { enabled; multiTenantQueries; }: `tenants.enabled`,
+#                   and `settings.querier.multi_tenant_queries_enabled`
 #
-# Both are the base of Loki's HTTP API; a consumer appends the path
-# (`/loki/api/v1/push`, `/ready`). `auth_enabled` is locked to false, so
-# consumers send no `X-Scope-OrgID` header.
+# The URLs are the base of Loki's HTTP API; a consumer appends the path
+# (`/loki/api/v1/push`, `/ready`). With `out.tenants.enabled`, a consumer
+# sends X-Scope-OrgID.
 #
 # Escape hatches:
 #   settings       Loki's `config.yaml` keys, merged over `builtinConfig`
 #                  in config.nix. A null removes an unlocked key, a list
 #                  replaces the package's list whole, and the paths in
-#                  `lockedPaths` there fail evaluation. With a bucket, every schema period
-#                  before `bucketFrom` must use the filesystem store, one
-#                  must start on `bucketFrom`, and every later one must use
-#                  the bucket.
+#                  `lockedPaths` there, and those tenants.nix and rules.nix
+#                  set, fail evaluation. With a bucket, one schema period
+#                  must start on `bucketFrom` and every later one must use
+#                  the bucket. Every period before it must use the
+#                  filesystem store, unless no period does.
 #   extraArgs      flags after the package's own. The flags in `ownedFlags`
 #                  in config.nix fail evaluation: Loki applies flags after the file, so
 #                  each one would override a locked path.
@@ -199,6 +266,12 @@
 #   LokiPanics                    warning   a request panicked
 #   LokiMemoryNearLimit           warning   resident memory above 90% of
 #                                           `resources.limits.memory`, when set
+#   LokiRuleEvaluationFailing     warning   the ruler fails to evaluate a
+#                                           group's rules, with `rules`
+#   LokiRulerNoAlertmanager       warning   the ruler finds no Alertmanager,
+#                                           when it sends alerts
+#   LokiRulerRemoteWriteBehind    warning   recorded series not sent for
+#                                           10 minutes, with recording rules
 # The disk rules read Loki's own gauge of the volume, which also works on
 # hostPath-backed claims where the kubelet reports no volume stats. Loki
 # updates that gauge only while `ingester.wal.disk_full_threshold` is above
@@ -217,15 +290,23 @@
 #     memberlist gossip; this package runs one process with an in-memory
 #     ring and no gossip. The write-ahead log is on one ReadWriteOnce
 #     claim, so a second pod cannot share it.
-#   - A single tenant.
 #   - One bucket. Moving to another bucket, or from the bucket back to the
 #     claim, hides the logs in the old store. There is no setting for it.
 #   - Delete requests still within their cancel period
 #     (`compactor.delete_request_cancel_period`, 24h by default) when the
 #     deploy that wires the bucket starts Loki are never applied: from that
 #     start on, the compactor reads delete requests from the bucket only.
-#   - With a bucket, the ruler's storage moves to the bucket too, because
-#     Loki applies `common.storage` to it. The package configures no rules.
+#   - Without `rules`, the ruler reads rules from the store Loki applies
+#     `common.storage` to: the claim, or with a bucket the bucket. Nothing
+#     puts rules there.
+#   - Rules come from `rules` only. The ruler's API cannot write rules to
+#     its local store.
+#   - A tenant ID in `rules` names a ConfigMap and a volume, so it is
+#     lowercase letters, digits, and `-`, at most 57 characters.
+#   - The build does not parse the LogQL in a rule. A file Loki cannot
+#     parse stops the ruler from loading any change to any tenant's rules
+#     until it is fixed: the ruler keeps running the rules it had, and its
+#     log says "unable to list rules". Seen with Loki 3.7.11 in docker.
 #
 # Upgrades: upstream asks users to upgrade one release at a time where
 # possible and allows skipping releases after a test in a development
@@ -249,6 +330,8 @@ let
   httpPort = 3100;
   dataPath = "/var/loki";
   configDir = "/etc/loki";
+  runtimeDir = "/etc/loki-runtime";
+  rulesDir = "/etc/loki-rules";
 
   inherit
     (import ./config.nix {
@@ -259,11 +342,65 @@ let
         httpPort
         dataPath
         ;
+      ring = {
+        # The components reach each other over gRPC inside the one
+        # process. On loopback that traffic never leaves the pod, so
+        # network policy has no pod-to-itself rule to allow.
+        instanceAddr = "127.0.0.1";
+        # No memberlist Service exists to gossip over, and the one pod
+        # holds every stream.
+        kvstore.store = "inmemory";
+        replicationFactor = 1;
+        addresses = { };
+      };
     })
     bucketOf
     mergeSettings
     ownedFlags
     ;
+  tenants = import ./tenants.nix { inherit lib kix; };
+  rules = import ./rules.nix { inherit lib kix; };
+
+  # Return the instance's config.yaml and what it is built from, for the
+  # build and for alerts.nix, which reads the same settings.
+  renderConfig =
+    {
+      config,
+      s3Bucket,
+      alertmanager,
+      prometheusServer,
+    }:
+    let
+      bucket = bucketOf config s3Bucket;
+      tenantParts = tenants.configFor {
+        inherit config;
+        runtimeFile = "${runtimeDir}/runtime.yaml";
+      };
+      ruleParts = rules.configFor {
+        onBucket = bucket != null;
+        inherit
+          config
+          dataPath
+          rulesDir
+          alertmanager
+          prometheusServer
+          ;
+        inherit (tenants) validTenant;
+      };
+    in
+    {
+      inherit bucket;
+      merged = mergeSettings {
+        inherit config bucket;
+        parts = [
+          tenantParts
+          ruleParts
+        ];
+      };
+      inherit (tenantParts) runtime;
+      ruleFiles = ruleParts.files;
+      ruleFlags = ruleParts.flags;
+    };
 in
 {
   meta = {
@@ -301,12 +438,26 @@ in
         storage,
         clusterConfig,
         s3Bucket ? null,
+        alertmanager ? null,
+        prometheusServer ? null,
         ...
       }:
       let
-        bucket = bucketOf config s3Bucket;
+        rendered = renderConfig {
+          inherit
+            config
+            s3Bucket
+            alertmanager
+            prometheusServer
+            ;
+        };
+        inherit (rendered) bucket ruleFiles;
         onBucket = bucket != null;
-        mergedConfig = mergeSettings config bucket;
+        mergedConfig = rendered.merged;
+        multiTenantQueries = mergedConfig.querier.multi_tenant_queries_enabled or false;
+        hasFilesystemPeriod = builtins.any (p: (p.object_store or null) == "filesystem") (
+          mergedConfig.schema_config.configs or [ ]
+        );
         credentials = if onBucket then bucket.out.credentials else null;
         guardRuntime = kix.healthCheck.runtimes.python;
         guardPy = builtins.readFile ./bucket-guard.py;
@@ -344,6 +495,10 @@ in
           parser = "go";
           args = [
             {
+              names = [ "-target" ];
+              reason = "this package runs Loki in single-binary mode inside one pod.";
+            }
+            {
               flags = [ "-config.file=${configDir}/config.yaml" ];
               from = "the settings option, which builds config.yaml";
               fix = "Remove it from extraArgs and configure Loki in settings instead.";
@@ -353,7 +508,11 @@ in
               reason = "Loki must expand environment variables referenced in settings.";
             }
           ]
-          ++ ownedFlags (bucket != null);
+          ++ ownedFlags {
+            inherit onBucket;
+            overridesOn = config.tenants.overrides != { };
+          }
+          ++ rendered.ruleFlags;
         } config.extraArgs;
       in
       {
@@ -373,6 +532,54 @@ in
           mountPath = configDir;
           readOnly = true;
         };
+        # Loki rereads this file every `runtime_config.period` (10s), and the
+        # kubelet updates a mounted ConfigMap in place, so a change to the
+        # overrides needs no restart and the pod template carries no
+        # checksum of it.
+        runtimeConfigMap =
+          if rendered.runtime == null then
+            null
+          else
+            scope.mkResource {
+              apiVersion = "v1";
+              kind = "ConfigMap";
+              name = "${name}-runtime";
+              data."runtime.yaml" = builtins.toJSON rendered.runtime;
+            };
+        runtimeMount =
+          if rendered.runtime == null then
+            null
+          else
+            kix.mount.configMap self.runtimeConfigMap {
+              name = "runtime";
+              mountPath = runtimeDir;
+              readOnly = true;
+            };
+
+        # One ConfigMap of rule files per tenant, mounted as that tenant's
+        # directory. The ruler rereads them every `ruler.poll_interval`, so
+        # they carry no checksum either. The keys carry a prefix, because
+        # the library drops a part named `root` or `meta`.
+        rulesConfigMaps = lib.mapAttrs' (
+          tenant: files:
+          lib.nameValuePair "rules-${tenant}" (
+            scope.mkResource {
+              apiVersion = "v1";
+              kind = "ConfigMap";
+              name = "${name}-rules-${tenant}";
+              data = files;
+            }
+          )
+        ) ruleFiles;
+        rulesMounts = lib.mapAttrsToList (
+          tenant: _:
+          kix.mount.configMap self.rulesConfigMaps."rules-${tenant}" {
+            name = "rules-${tenant}";
+            mountPath = "${rulesDir}/${tenant}";
+            readOnly = true;
+          }
+        ) ruleFiles;
+
         tmpMount = kix.mount.emptyDir {
           name = "tmp";
           mountPath = "/tmp";
@@ -484,6 +691,7 @@ in
                         DATA_DIR = dataPath;
                         MARKER_FILE = "${dataPath}/bucket-from";
                       }
+                      // lib.optionalAttrs (!hasFilesystemPeriod) { NO_FILESYSTEM_PERIOD = "1"; }
                     );
                     resources = {
                       requests = {
@@ -563,11 +771,15 @@ in
               };
             };
           }
-          |> kix.withMountsOn "loki" [
-            self.dataMount
-            self.configMount
-            self.tmpMount
-          ]
+          |> kix.withMountsOn "loki" (
+            [
+              self.dataMount
+              self.configMount
+              self.tmpMount
+            ]
+            ++ lib.optional (self.runtimeMount != null) self.runtimeMount
+            ++ self.rulesMounts
+          )
           |> (
             if onBucket then
               kix.withMountsOn "bucket-guard" [
@@ -600,8 +812,24 @@ in
 
         root = {
           resource = self.service;
-          out.serviceUrl = self.service.out.url { };
-          out.version = kix.image.version config.image;
+          out = kix.contracts.loki.check scope {
+            serviceUrl = self.service.out.url { };
+            # The one process serves pushes on the same port.
+            pushUrl = self.service.out.url { };
+            version = kix.image.version config.image;
+            tenants = {
+              inherit (config.tenants) enabled;
+              multiTenantQueries =
+                if builtins.isBool multiTenantQueries then
+                  multiTenantQueries
+                else
+                  scope.fail {
+                    option = "settings.querier.multi_tenant_queries_enabled";
+                    message = "settings.querier.multi_tenant_queries_enabled must be a boolean (true or false), got ${builtins.toJSON multiTenantQueries}.";
+                    fix = "Set settings.querier.multi_tenant_queries_enabled to true or false, or remove it to keep the default (false).";
+                  };
+            };
+          };
         };
       }
     )
@@ -610,16 +838,19 @@ in
       inherit
         kix
         name
-        bucketOf
-        mergeSettings
+        renderConfig
         ;
     })
 
     (kix.healthCheck {
       env =
-        { self, ... }:
+        { self, config, ... }:
         {
           LOKI_URL = self.root.out.serviceUrl;
+        }
+        # Any tenant answers the probe's queries.
+        // lib.optionalAttrs config.tenants.enabled {
+          LOKI_TENANT = "health-check";
         };
       script = builtins.readFile ./health-check.py;
     })

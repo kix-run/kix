@@ -7,10 +7,10 @@
 }:
 let
   autoDatasourceOption =
-    kind: dep: defaultName: defaultUid:
+    kind: dep: defaultName: defaultUid: extraOptions:
     lib.mkOption {
       type = lib.types.submodule {
-        options = {
+        options = extraOptions // {
           name = lib.mkOption {
             type = lib.types.str;
             default = defaultName;
@@ -156,13 +156,37 @@ in
     };
   };
   prometheusDatasource =
-    autoDatasourceOption "Prometheus" "prometheusServer" "Prometheus"
-      "prometheus";
+    autoDatasourceOption "Prometheus" "prometheusServer" "Prometheus" "prometheus"
+      { };
   alertmanagerDatasource =
-    autoDatasourceOption "Alertmanager" "alertmanager" "Alertmanager"
-      "alertmanager";
-  lokiDatasource = autoDatasourceOption "Loki" "loki" "Loki" "loki";
-  tempoDatasource = autoDatasourceOption "Tempo" "tempo" "Tempo" "tempo";
+    autoDatasourceOption "Alertmanager" "alertmanager" "Alertmanager" "alertmanager"
+      { };
+  lokiDatasource = autoDatasourceOption "Loki" "loki" "Loki" "loki" {
+    tenants = lib.mkOption {
+      type = lib.types.listOf (
+        lib.types.addCheck lib.types.str kix.contracts.loki.helpers.validTenant
+        // {
+          description = "Loki tenant ID (1 to 150 ASCII letters, digits, or !-_.*'(), excluding \".\" and \"..\")";
+        }
+      );
+      default = [ ];
+      example = [
+        "team-a"
+        "team-b"
+      ];
+      description = ''
+        Tenant IDs queried by the Loki datasource, sent in the
+        `X-Scope-OrgID` header. Required when `deps.loki` has
+        `out.tenants.enabled = true`, and rejected when `out.tenants.enabled`
+        is `false` (where Loki ignores the header). Listing multiple tenants
+        queries across all of them (`a|b`) and requires
+        `settings.querier.multi_tenant_queries_enabled = true` on the Loki
+        instance. `X-Scope-OrgID` only identifies tenants and does not
+        authenticate requests.
+      '';
+    };
+  };
+  tempoDatasource = autoDatasourceOption "Tempo" "tempo" "Tempo" "tempo" { };
   datasources = lib.mkOption {
     type = lib.types.listOf (
       lib.types.submodule {
