@@ -388,7 +388,7 @@ starts. In this example the instance is `loki` in namespace `logs`.
    tenant. Three `loki` pods turn the delete API off and stop hiding the
    lines that delete requests name. Even so, lines named by a recent
    request can read back after the move. In a test, the lines of a request
-   that the compactor had processed four minutes after they were pushed
+   that the compactor had processed within four minutes of their push
    read back on `loki`, and were hidden again after a move back to
    `loki-microservices`.
 2. Delete the old workloads and the Service named after the instance,

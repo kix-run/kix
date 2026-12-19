@@ -468,11 +468,11 @@ Each phase is one pull request, red-teamed before it opens.
   On kind, without the Service delete, the old Service sent pushes to a
   compactor of the new package until the deploy changed it last, and
   `loki-logs` dropped 1431 lines on 404 answers. The `loki` package's pods,
-  deployed over `loki-microservices`, stayed Pending on their spread. Its
-  headless Service listed the other package's pods, and with one
-  memberlist label the two ingester rings merged. `loki-microservices` now
-  labels its ring `<namespace>/<name>/loki-microservices`, and with that
-  the rings stayed apart. The selector overlap is a library matter
+  deployed over `loki-microservices`, stayed Pending, and the scheduler
+  named their spread. Its headless Service listed the other package's
+  pods, and with one memberlist label the two ingester rings merged. With
+  `loki-microservices` labelling its ring
+  `<namespace>/<name>/loki-microservices`, the rings stayed apart. The selector overlap is a library matter
   (housekeeping).
 - **Delete requests** stay in the bucket. On `loki` at three pods the API
   answers 403, and every line a request had hidden read back, including

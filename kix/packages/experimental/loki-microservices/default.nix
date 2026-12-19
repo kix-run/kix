@@ -249,8 +249,8 @@
 #     sent pushes to this package's other components, which answer 404 (a
 #     compactor did on kind). loki-logs drops a push answered 404 and
 #     retries one refused, so the Service goes in step 2. Deployed over
-#     this package, the loki package's pods stayed Pending: their spread
-#     counted this package's pods.
+#     this package, the loki package's pods stayed Pending, and the
+#     scheduler named their spread, which counted this package's pods.
 #   - Its headless Service lists this package's pods too. With one
 #     memberlist label the rings merged: deployed while the loki package's
 #     pods ran, this package's ingester ring held loki-0 to loki-2. This
@@ -263,7 +263,7 @@
 # Delete requests stay in the bucket. On the loki package with three pods
 # the delete API answers 403, and every line a request had hidden read
 # back on kind: those of a request still `received`, and those of one the
-# compactor had processed four minutes after they were pushed. After a
+# compactor had processed within four minutes of their push. After a
 # move back to this package, the processed request's lines were hidden
 # again. The request that had been `received` was marked processed, and its
 # lines still read back 20 minutes later.
