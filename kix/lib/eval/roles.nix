@@ -137,7 +137,7 @@ rec {
               fail {
                 id = "K1515";
                 instance = instKey nsName instName;
-                message = "${who} claims ${roleNoun} ${names} and sets `${scopeField} = \"namespace\"`. A cluster role serves every namespace, so its provider cannot be limited to one namespace. Kix stopped the build.";
+                message = "${who} claims ${roleNoun} ${names} and sets `${scopeField} = \"namespace\"`. A cluster role serves every namespace, so its provider cannot be limited to one namespace.";
                 fix =
                   if isImport then
                     "Remove `scope = \"namespace\"` from the `kix.mkImport` call, or remove ${names} from `roles`."

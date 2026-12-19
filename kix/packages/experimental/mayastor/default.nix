@@ -227,7 +227,7 @@ in
           || lib.toInt def.parameters.repl <= zoneCount;
         id = "K6957";
         option = "storageClasses.${cls}.parameters.repl";
-        message = "StorageClass \"${cls}\" (storageClasses.${cls}) requires ${def.parameters.repl} replicas across separate zones (${zoneKey} in parameters.nodeSpreadTopologyKey), but cluster.capabilities.availabilityZones lists ${toString zoneCount} zone(s). Mayastor will not create a volume unless each replica can go in a different zone, so Kix stopped the build.";
+        message = "StorageClass \"${cls}\" (storageClasses.${cls}) requires ${def.parameters.repl} replicas across separate zones (${zoneKey} in parameters.nodeSpreadTopologyKey), but cluster.capabilities.availabilityZones lists ${toString zoneCount} zone(s). Mayastor will not create a volume unless each replica can go in a different zone.";
         fix = "Lower storageClasses.${cls}.parameters.repl to match the ${toString zoneCount} configured zone(s), add any missing zones to cluster.capabilities.availabilityZones, or set storageClasses.${cls}.parameters.nodeSpreadTopologyKey = null to keep ${def.parameters.repl} replicas without spreading across zones.";
       }) (c.classes { inherit config availability clusterConfig; });
     in

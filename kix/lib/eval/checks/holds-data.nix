@@ -44,7 +44,7 @@ let
             "Set holdsData on ${builtins.concatStringsSep " and " declarations}, which declares the kind: ${answer}. "
           )
           + lib.optionalString (raw != [ ]) (
-            "Kix stopped the build because no holdsData declaration covers ${
+            "No holdsData declaration covers ${
               builtins.concatStringsSep ", " (map (r: plain r.rawManifest.metadata.name) raw)
             }. "
             + "For resources rendered by a Helm chart, set kinds.${kind}.holdsData on scope.helm.importChart or kix.helmChart. "

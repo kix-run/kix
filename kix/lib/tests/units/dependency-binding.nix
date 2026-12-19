@@ -222,7 +222,7 @@ in
       ))
       &&
         lib.hasInfix
-          "[K3646] a/app: `instances.a.app.deps.svcc` is set, but this package has no `svcc` dependency, so Kix rejected it instead of ignoring the value. The only dependency this package takes is `svc`."
+          "[K3646] a/app: `instances.a.app.deps.svcc` is set, but this package has no `svcc` dependency. The only dependency this package takes is `svc`."
           (result.thrown or "")
     )
     || throw "undeclared deps key: ${builtins.toJSON result}";
@@ -246,7 +246,7 @@ in
       };
     in
     lib.hasInfix
-      "[K0001] a/app: instances.a.app.deps.valkey uses a dependency name that this package renamed to 'redis', so Kix rejected it."
+      "[K0001] a/app: instances.a.app.deps.valkey uses a dependency name that this package renamed to 'redis'."
       (result.thrown or "")
     || throw "renamed deps key: ${builtins.toJSON result}";
 

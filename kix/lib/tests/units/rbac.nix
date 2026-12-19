@@ -164,7 +164,7 @@ in
 
   rbac-misspelt-resource-is-refused =
     expectText [
-      "[K5209] In ClusterRole r, 'deployment' is not a resource in API group 'apps'. Kix stopped the build."
+      "[K5209] In ClusterRole r, 'deployment' is not a resource in API group 'apps'."
       "Fix: Use 'deployments' instead of 'deployment'."
     ] (roleFailures (group "apps" [ "deployment" ] |> (g: g.deployment) |> rbac.watch))
     && expectText [ "Use 'configmaps' instead of 'configmap'." ] (

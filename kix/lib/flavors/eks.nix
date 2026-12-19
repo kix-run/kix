@@ -167,7 +167,7 @@ in
           if (config.networkPolicy.enable or false) && !vpcCni then
             fail {
               clusterOption = "cluster.flavor.eks.networkPolicy";
-              message = "`networkPolicy.enable` is `true`, but `cluster.flavor.eks.networkPolicy` is `\"none\"`. Amazon EKS does not enforce `NetworkPolicy` objects by default, so Kix stopped the build rather than generate policies that would not be enforced.";
+              message = "`networkPolicy.enable` is `true`, but `cluster.flavor.eks.networkPolicy` is `\"none\"`. Amazon EKS does not enforce `NetworkPolicy` objects by default, so the policies Kix generates may not be enforced.";
               fix = "Turn on `enableNetworkPolicy` (`\"true\"`) in the Amazon VPC CNI add-on configuration and set `cluster.flavor.eks.networkPolicy = \"vpc-cni\";`, or set `networkPolicy.enable = false;`.";
             }
           else

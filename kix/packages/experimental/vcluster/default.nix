@@ -1147,12 +1147,12 @@ in
         storeProblems =
           lib.optional (!ha && replicas > 1) {
             option = "store";
-            message = "`store = \"sqlite\"` supports only one control-plane replica (availability `\"none\"`), while availability `\"pod\"` or higher runs three replicas and requires `store = \"etcd\"`. Kix stopped evaluation instead of switching stores automatically: vCluster does not migrate data from SQLite to etcd, so switching an existing virtual cluster starts an empty control plane that deletes its synced workloads on the host.";
+            message = "`store = \"sqlite\"` supports only one control-plane replica (availability `\"none\"`), while availability `\"pod\"` or higher runs three replicas and requires `store = \"etcd\"`. Kix does not switch stores automatically, because vCluster does not migrate data from SQLite to etcd. Switching an existing virtual cluster starts an empty control plane that deletes its synced workloads on the host.";
             fix = "For a new virtual cluster, set `config.store = \"etcd\";`. For an existing SQLite virtual cluster, set `availability = \"none\";` on this instance.";
           }
           ++ lib.optional (ha && replicas == 1) {
             option = "store";
-            message = "`store = \"etcd\"` deploys three etcd members and three control-plane replicas, which requires availability `\"pod\"`, `\"node\"`, or `\"zone\"`, while this instance has availability `\"none\"`. Kix stopped evaluation.";
+            message = "`store = \"etcd\"` deploys three etcd members and three control-plane replicas, which requires availability `\"pod\"`, `\"node\"`, or `\"zone\"`, while this instance has availability `\"none\"`.";
             fix = "Set `availability = \"pod\";` (or `\"node\"` or `\"zone\"`) on this instance. For a new single-replica virtual cluster, set `config.store = \"sqlite\";` instead (do not switch an existing `etcd` virtual cluster to `sqlite`, because vCluster does not migrate data between stores).";
           };
 
@@ -1358,7 +1358,7 @@ in
           storeProblems
           ++ map (r: {
             option = "settings.${lib.concatStringsSep "." r.path}";
-            message = "`settings.${lib.concatStringsSep "." r.path}` is not supported because ${r.reason}. Kix stopped evaluation.";
+            message = "`settings.${lib.concatStringsSep "." r.path}` is not supported because ${r.reason}.";
             fix = "Remove `${lib.concatStringsSep "." r.path}` from `settings`.";
           }) refusals
         )

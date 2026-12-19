@@ -134,7 +134,7 @@ let
     else if candidates == [ ] then
       scope.fail (
         {
-          message = "${gwLabel} has no HTTP or HTTPS listener that accepts host \"${host}\" from namespace \"${routeNs}\", so the HTTPRoute would not attach. Kix rejected this route. Checked: ${
+          message = "${gwLabel} has no HTTP or HTTPS listener that accepts host \"${host}\" from namespace \"${routeNs}\", so the HTTPRoute would not attach. Checked: ${
             if judged == [ ] then "no listeners" else checked
           }.";
           fix = "Allow namespace \"${routeNs}\" on a matching listener of the Gateway instance, or set ingress.host (or ingress.extraHosts) to a hostname an existing listener accepts.";
@@ -204,7 +204,7 @@ let
         if hasGateway then
           if hasIngress then
             scope.fail {
-              message = "Both `gateway` and `ingressNginx` dependencies are wired to this instance, so Kix cannot choose whether to create an HTTPRoute or an Ingress. Kix stopped the build.";
+              message = "Both `gateway` and `ingressNginx` dependencies are wired to this instance, so Kix cannot choose whether to create an HTTPRoute or an Ingress.";
               fix = "Wire exactly one via deps in the cluster definition.";
             }
           else
@@ -272,7 +272,7 @@ let
           urlOrNull
         else
           scope.fail {
-            message = "This package needs a public URL (`exposure.url`) for this instance, and ${missing}. Kix stopped the build.";
+            message = "This package needs a public URL (`exposure.url`) for this instance, and ${missing}.";
             fix = "If the package has an option for its URL, set that instead.";
           };
     };
@@ -289,7 +289,7 @@ let
       t
     else
       fail {
-        message = "${caller}: Gateway API HTTPRoute rules do not support `pathType = \"${toString t}\"`. Kix stopped the build.";
+        message = "${caller}: Gateway API HTTPRoute rules do not support `pathType = \"${toString t}\"`.";
         fix = "Set `pathType` to `\"Prefix\"` (the default, mapped to `\"PathPrefix\"`), `\"PathPrefix\"`, `\"Exact\"`, or `\"RegularExpression\"`.";
       };
 
@@ -538,12 +538,12 @@ rec {
       _modeCheck =
         if service == null && paths == null then
           scope.fail {
-            message = "kix.expose was called without `service` or `paths`, so Kix has no backend Service to route to and stopped the build.";
+            message = "kix.expose was called without `service` or `paths`, so Kix has no backend Service to route to.";
             fix = "Pass `service = \"<part>\";` to expose one Service part, or `paths = [ { path = \"/...\"; service = \"<part>\"; } ];` to route URL paths across Services.";
           }
         else if service != null && paths != null then
           scope.fail {
-            message = "kix.expose sets both `service` and `paths`, which are mutually exclusive. Kix stopped the build.";
+            message = "kix.expose sets both `service` and `paths`, which are mutually exclusive.";
             fix = "Keep `service` to route all traffic to one Service part, or keep `paths` to route by URL path, and remove the other.";
           }
         else
@@ -605,7 +605,7 @@ rec {
           scope.fail {
             message = "This package configures Gateway API HTTPRoute ${
               if filters != [ ] then "filters" else "rules"
-            }, which Kubernetes Ingress resources do not support. Because this instance is wired to `ingressNginx`, Kix cannot build its route and stopped the build.";
+            }, which Kubernetes Ingress resources do not support. Because this instance is wired to `ingressNginx`, Kix cannot build its route.";
             fix = "Route this instance through a Gateway API package (such as `envoy-gateway` or `traefik`) instead of `ingress-nginx`, or wire `deps.gateway` in place of `deps.ingressNginx`.";
           }
         else
@@ -623,7 +623,7 @@ rec {
           builtins.fromJSON (builtins.unsafeDiscardStringContext backendSvc.out.port)
         else
           scope.fail {
-            message = "kix.expose: the `paths` entry for Service part '${p.service}' omits `port`, and that Service does not set `out.port`. Kix stopped the build because it cannot determine the backend port.";
+            message = "kix.expose: the `paths` entry for Service part '${p.service}' omits `port`, and that Service does not set `out.port`, so Kix cannot determine the backend port.";
             fix = "Set `port = <number>;` on the `paths` entry, or set `outputs.port` on the Service.";
           };
 

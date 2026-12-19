@@ -1379,7 +1379,7 @@ in
 
   v25-selector-operator-is-not-valid =
     onlyFailure "validLabelSelector"
-      "PodDisruptionBudget a/bad has an invalid label selector in spec.selector, so Kix stopped the build: the matchExpressions entry for key 'app' sets operator 'Equals'"
+      "PodDisruptionBudget a/bad has an invalid label selector in spec.selector: the matchExpressions entry for key 'app' sets operator 'Equals'"
       (
         base "a"
         ++ [
@@ -1401,7 +1401,7 @@ in
   # renders, so the volume is left with no source. A literal `{ }` stays.
   v27-volume-whose-source-collapses-is-refused =
     onlyFailure "volumeHasSource"
-      "Deployment a/web has volume 'b' with no source. The Kubernetes API server rejects volumes without a source, so Kix stopped the build."
+      "Deployment a/web has volume 'b' with no source. The Kubernetes API server rejects volumes without a source."
       [
         (namespace "a")
         (deployment "a" "web" {

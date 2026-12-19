@@ -184,13 +184,13 @@ in
         assert
           rawByKindName ? ${fromId}
           || failChart {
-            message = "importChart (${releaseName}): `extraEdges` entry `from` names `${fromId}`, which does not match any resource rendered by the chart. Kix stopped the build.";
+            message = "importChart (${releaseName}): `extraEdges` entry `from` names `${fromId}`, which does not match any resource rendered by the chart.";
             fix = "Update `from` to the `{ kind; name; }` of a resource the chart renders, or remove this `extraEdges` entry.";
           };
         assert
           rawByKindName ? ${toId}
           || failChart {
-            message = "importChart (${releaseName}): `extraEdges` entry `to` names `${toId}`, which does not match any resource rendered by the chart. Kix stopped the build.";
+            message = "importChart (${releaseName}): `extraEdges` entry `to` names `${toId}`, which does not match any resource rendered by the chart.";
             fix = "Update `to` to the `{ kind; name; }` of a resource the chart renders, or remove this `extraEdges` entry.";
           };
         {

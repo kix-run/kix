@@ -265,7 +265,7 @@ rec {
                 id = "K3646";
                 instance = instKey nsName instName;
                 dependency = key;
-                message = "${path}.${key} is set on a kix.mkImport instance. Imports describe resources managed outside Kix and take no dependencies, so Kix rejected it.";
+                message = "${path}.${key} is set on a kix.mkImport instance. Imports describe resources managed outside Kix and take no dependencies.";
                 fix = "Remove ${path}.${key}. To deploy this import after another instance, add ref.<namespace>.<instance> to instances.${nsName}.${instName}.extraDeps.";
               }
             else if newName != null then
@@ -273,7 +273,7 @@ rec {
                 id = lib.removeSuffix "]" (lib.removePrefix "[" renamedFrom.id);
                 instance = instKey nsName instName;
                 dependency = key;
-                message = "${path}.${key} uses a dependency name that this package renamed to '${newName}', so Kix rejected it.";
+                message = "${path}.${key} uses a dependency name that this package renamed to '${newName}'.";
                 fix = "Rename ${path}.${key} to ${path}.${newName}.";
               }
             else
@@ -284,9 +284,9 @@ rec {
                 message =
                   (
                     if taken == [ ] then
-                      "`${path}.${key}` is set, but this package takes no dependencies, so Kix rejected it instead of ignoring the value."
+                      "`${path}.${key}` is set, but this package takes no dependencies."
                     else
-                      "`${path}.${key}` is set, but this package has no `${key}` dependency, so Kix rejected it instead of ignoring the value."
+                      "`${path}.${key}` is set, but this package has no `${key}` dependency."
                   )
                   + (
                     if taken == [ ] then
@@ -399,7 +399,7 @@ rec {
       refuse {
         message = "${consumerPath}.deps.${argName} ${
           if builtins.isList explicitOverride then "includes" else "points to"
-        } ref.${selfRef.namespace}.${selfRef.instanceName}, which is the instance itself. An instance cannot depend on itself, so Kix rejected it.";
+        } ref.${selfRef.namespace}.${selfRef.instanceName}, which is the instance itself. An instance cannot depend on itself.";
         fix =
           if builtins.isList explicitOverride then
             "Remove ref.${selfRef.namespace}.${selfRef.instanceName} from ${consumerPath}.deps.${argName}, or replace it with a ref to another instance."

@@ -342,7 +342,7 @@ in
     in
     lib.all (needle: lib.hasInfix needle text) [
       "[K9267]"
-      "scope.mkCRD for example.test/Widget received unknown argument(s): controler. Kix rejected this CRD declaration."
+      "scope.mkCRD for example.test/Widget received unknown argument(s): controler."
       "Rename or remove the unknown argument(s). Accepted arguments: spec, labels, annotations, ownership"
       "controller"
     ]

@@ -223,7 +223,7 @@ in
       refusal.id == "K0951"
       &&
         refusal.message
-        == "scope.mkCRD gadgets.example.com in app/gadgets does not set holdsData for example.com/Gadget, so Kix rejected this CRD declaration. Kix uses holdsData to flag resources that store data before deleting or replacing them."
+        == "scope.mkCRD gadgets.example.com in app/gadgets does not set holdsData for example.com/Gadget. Kix uses holdsData to flag resources that store data before deleting or replacing them."
       && lib.hasInfix "Add holdsData = true when deleting a Gadget loses data" refusal.fix
       && lib.hasInfix "Add holdsData = false when it does not" refusal.fix
     )

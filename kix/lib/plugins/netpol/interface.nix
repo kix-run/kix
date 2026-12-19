@@ -91,7 +91,7 @@ let
     else
       fail {
         id = "K2060";
-        message = "${where} lists unsupported network entities ${builtins.toJSON unknown}, so Kix rejected the network policy.";
+        message = "${where} lists unsupported network entities ${builtins.toJSON unknown}.";
         fix = "Replace ${builtins.toJSON unknown} with supported entity names (${
           lib.concatMapStringsSep ", " (e: "\"${e}\"") entityNames
         }). For Cilium-only entities such as \"health\" or \"ingress\", build a custom policy resource with `cilium.out.crds.CiliumNetworkPolicy` instead.";

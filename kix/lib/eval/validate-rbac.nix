@@ -110,7 +110,7 @@ in
     {
       failures = map (f: {
         inherit (f.problem) id fix;
-        message = "In ${f.who}, ${f.problem.problem} Kix stopped the build. Kubernetes accepts unknown names in RBAC rules, so this rule would grant no permissions. Workloads that need it would fail at runtime with \"forbidden\".";
+        message = "In ${f.who}, ${f.problem.problem} Kubernetes accepts unknown names in RBAC rules, so this rule would grant no permissions. Workloads that need it would fail at runtime with \"forbidden\".";
       }) (builtins.filter (f: f.source == null) found);
 
       warnings = map (f: {

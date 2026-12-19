@@ -451,7 +451,7 @@ in
               instance = instKey namespaceName instanceName;
               message = "PersistentVolumeClaim '${
                 (builtins.head claims).name or "?"
-              }' is built directly by this package, so Kix stopped evaluation. Only a dedicated claim package (whose `root` resource is the PersistentVolumeClaim, such as `packages.persistent-volume-claim`) can build one.";
+              }' is built directly by this package. Only a dedicated claim package (whose `root` resource is the PersistentVolumeClaim, such as `packages.persistent-volume-claim`) can build one.";
               fix =
                 "Take a `storage` dependency in `build` and mount it with "
                 + "`kix.mount.pvc storage { mountPath = ...; }` (disable built-in persistence if importing a Helm chart), "

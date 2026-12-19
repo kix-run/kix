@@ -229,7 +229,7 @@ in
       assertion = false;
       id = "K6279";
       option = "extensions";
-      message = "extensions entry ${e.name} sets version, which was removed. Kix stopped the build.";
+      message = "extensions entry ${e.name} sets version, which was removed.";
       fix = "Replace version = \"${toString e.version}\" with provides = { ${e.name} = \"${toString e.version}\"; }, using the name you pass to CREATE EXTENSION as the key.";
     }) withVersion
     ++ lib.optionals (withVersion == [ ]) (
@@ -238,25 +238,25 @@ in
           assertion = pg == null || kix.versionAtLeast pg "18" != false;
           id = "K2805";
           option = "extensions";
-          message = "extensions on this Cluster requires PostgreSQL 18 or newer, but image.tag selects PostgreSQL ${toString pg}. Kix stopped the build.";
+          message = "extensions on this Cluster requires PostgreSQL 18 or newer, but image.tag selects PostgreSQL ${toString pg}.";
           fix = "Update image.tag and image.digest to PostgreSQL 18 or newer, or remove extensions and use a PostgreSQL image that includes those extensions.";
         }
         {
           assertion = k8s == null || kix.versionAtLeast k8s "1.33" != false;
           id = "K2805";
           option = "extensions";
-          message = "extensions on this Cluster requires Kubernetes 1.33 or newer for image volumes, but k8sVersion is ${toString k8s}. Kix stopped the build.";
+          message = "extensions on this Cluster requires Kubernetes 1.33 or newer for image volumes, but k8sVersion is ${toString k8s}.";
           fix = "Upgrade the cluster to Kubernetes 1.35 or newer (or to 1.33 or 1.34 with the ImageVolume feature gate enabled on the API server and kubelets) and update k8sVersion. Otherwise, remove extensions and use a PostgreSQL image that includes those extensions.";
         }
         {
           assertion = repeated == [ ];
           option = "extensions";
-          message = "extensions uses name ${lib.concatStringsSep ", " repeated} on more than one entry in this Cluster. Kix stopped the build. Give each entry in extensions a unique name, or remove the duplicate entry.";
+          message = "extensions uses name ${lib.concatStringsSep ", " repeated} on more than one entry in this Cluster. Give each entry in extensions a unique name, or remove the duplicate entry.";
         }
         {
           assertion = repeatedProvided == [ ];
           option = "extensions";
-          message = "More than one entry in extensions lists ${lib.concatStringsSep ", " repeatedProvided} in provides. Kix stopped the build.";
+          message = "More than one entry in extensions lists ${lib.concatStringsSep ", " repeatedProvided} in provides.";
           fix = "Remove the duplicate image from extensions, or keep ${lib.concatStringsSep ", " repeatedProvided} in provides on only the image that provides it.";
         }
         {
@@ -264,13 +264,13 @@ in
           option = "extensions";
           message = "CloudNativePG allows at most 59 characters for each name in extensions, exceeded by: ${
             lib.concatMapStringsSep ", " (e: e.name) longNames
-          }. Kix stopped the build.";
+          }.";
           fix = "Shorten name to 59 characters or fewer. It names only the image volume (/extensions/<name>), while provides names the PostgreSQL extensions.";
         }
         {
           assertion = badPaths == [ ];
           option = "extensions";
-          message = "Invalid directory path in extensions (paths cannot be empty or contain \"..\"): ${lib.concatStringsSep ", " badPaths}. Kix stopped the build.";
+          message = "Invalid directory path in extensions (paths cannot be empty or contain \"..\"): ${lib.concatStringsSep ", " badPaths}.";
           fix = "Use a non-empty path inside the image without \"..\" (such as \"lib\"), or remove the empty entry.";
         }
       ]
@@ -485,7 +485,7 @@ in
           if identity != null && builtins.any (k: k != null) (builtins.attrValues bk.credentialKeys) then
             scope.fail {
               option = "backup.credentialKeys";
-              message = "`backup.credentialKeys` is set while `deps.storageCredentials` uses an AWS IAM role (`kix.cloudIdentity.aws`). The backup `ObjectStore` authenticates with that role instead of a Secret, so Kix rejected `backup.credentialKeys`.";
+              message = "`backup.credentialKeys` is set while `deps.storageCredentials` uses an AWS IAM role (`kix.cloudIdentity.aws`). The backup `ObjectStore` authenticates with that role instead of a Secret, so it does not use `backup.credentialKeys`.";
               fix = "Remove `backup.credentialKeys` to use the IAM role, or set `deps.storageCredentials` to a Secret instance (`ref.<namespace>.<instance>`).";
             }
           else
@@ -800,7 +800,7 @@ in
           else if identity != null && config.extraSpec ? serviceAccountName then
             scope.fail {
               option = "extraSpec.serviceAccountName";
-              message = "`extraSpec.serviceAccountName` tells CloudNativePG to use an existing ServiceAccount instead of creating one, while `deps.storageCredentials` uses an AWS IAM role (`kix.cloudIdentity.aws`). Kix writes that cloud identity to `spec.serviceAccountTemplate` on the `Cluster`, which only applies when CloudNativePG creates the ServiceAccount, so Kix rejected this `Cluster`.";
+              message = "`extraSpec.serviceAccountName` tells CloudNativePG to use an existing ServiceAccount instead of creating one, while `deps.storageCredentials` uses an AWS IAM role (`kix.cloudIdentity.aws`). Kix writes that cloud identity to `spec.serviceAccountTemplate` on the `Cluster`, which only applies when CloudNativePG creates the ServiceAccount.";
               fix = "Remove `extraSpec.serviceAccountName` so CloudNativePG creates the ServiceAccount, or set `deps.storageCredentials` to a Secret instance (`ref.<namespace>.<instance>`).";
             }
           else if backupOn && (config.extraSpec.backup or { }) ? barmanObjectStore then

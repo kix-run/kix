@@ -302,7 +302,7 @@ in
       {
         assertion = config.clustered || !multi;
         option = "clustered";
-        message = "`clustered` is `false` (1 standalone server), which conflicts with availability level `${availability}` (multiple replicas). Kix stopped before changing the cluster, so any running server and its JetStream streams are untouched. Kix does not turn on `clustered` automatically because `nats-server` cannot convert a standalone JetStream server in place: new pods cannot elect a leader while `${name}-0` runs standalone, `kix deploy` times out, and when `${name}-0` next restarts it marks its stored streams as orphaned and deletes them.";
+        message = "`clustered` is `false` (1 standalone server), which conflicts with availability level `${availability}` (multiple replicas). Kix has not changed the cluster, so any running server and its JetStream streams are untouched. Kix does not turn on `clustered` automatically because `nats-server` cannot convert a standalone JetStream server in place: new pods cannot elect a leader while `${name}-0` runs standalone, `kix deploy` times out, and when `${name}-0` next restarts it marks its stored streams as orphaned and deletes them.";
         fix = ''
           Choose one:
           - Keep one standalone server: set `instances.${scope.namespaceName}.${name}.availability = "none";`.
@@ -316,7 +316,7 @@ in
       {
         assertion = !config.clustered || multi;
         option = "clustered";
-        message = "`clustered` is `true` (3 or more servers), which conflicts with availability level `none` (1 replica). Kix stopped before changing the cluster, so any running servers and their JetStream streams are untouched. Kix does not turn off `clustered` automatically because `nats-server` cannot convert a JetStream cluster to a standalone server in place: `${name}-0` refuses to load multi-replica streams and fails its health check, leaving the pod unready while stream files remain on the volumes.";
+        message = "`clustered` is `true` (3 or more servers), which conflicts with availability level `none` (1 replica). Kix has not changed the cluster, so any running servers and their JetStream streams are untouched. Kix does not turn off `clustered` automatically because `nats-server` cannot convert a JetStream cluster to a standalone server in place: `${name}-0` refuses to load multi-replica streams and fails its health check, leaving the pod unready while stream files remain on the volumes.";
         fix = ''
           Choose one:
           - Run a NATS cluster: set `instances.${scope.namespaceName}.${name}.availability` to `"pod"`, `"node"`, or `"zone"`, or raise `cluster.availability.default`.
@@ -329,7 +329,7 @@ in
       {
         assertion = config.clustered || n == 1;
         option = "replicas";
-        message = "`replicas` is ${toString n}, but standalone mode (`clustered = false`) runs 1 server pod. Kix stopped before changing the cluster.";
+        message = "`replicas` is ${toString n}, but standalone mode (`clustered = false`) runs 1 server pod.";
         fix = ''
           Choose one:
           - Run one standalone server: remove `replicas` or set `replicas = 1;`.
@@ -339,7 +339,7 @@ in
       {
         assertion = !config.clustered || (n >= 3 && lib.mod n 2 == 1);
         option = "replicas";
-        message = "`replicas` is ${toString n}, but `clustered = true` requires an odd number of at least 3. Clustered JetStream needs at least 3 servers to form a majority quorum, and an even count tolerates no more server failures than the next lower odd count. Kix stopped before changing the cluster.";
+        message = "`replicas` is ${toString n}, but `clustered = true` requires an odd number of at least 3. Clustered JetStream needs at least 3 servers to form a majority quorum, and an even count tolerates no more server failures than the next lower odd count.";
         fix = "Set `replicas` to an odd number of at least 3 (such as `3`, which tolerates 1 lost server, or `5`, which tolerates 2).";
       }
     ];

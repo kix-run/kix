@@ -305,7 +305,7 @@ in
                 id = "K4799";
                 message = "${lib.concatStringsSep ", " instancesWithIntents} ${
                   if builtins.length instancesWithIntents == 1 then "sets" else "set"
-                } `platformIntents`, which was removed from instances. Kix stopped the build.";
+                } `platformIntents`, which was removed from instances.";
                 fix = "Move each entry to `networkPolicy.platformIntents` under a cluster-unique name, and set `namespace` on namespaced entries.";
               }
           )
@@ -479,7 +479,7 @@ in
                   clusterOption = "networkPolicy.namespaces";
                   message = "`networkPolicy.namespaces` lists ${unknownList}, which ${
                     if singleUnknown then "is not a namespace" else "are not namespaces"
-                  } in this cluster. Kix stopped the build.";
+                  } in this cluster.";
                   fix = "Correct ${
                     if singleUnknown then "its" else "their"
                   } spelling, remove ${unknownList} from `networkPolicy.namespaces`, or declare ${
@@ -505,7 +505,7 @@ in
                       } do"
                   } not target a single namespace (`targetNamespace` when `scope = \"clusterwide\"`, or `namespace` otherwise), so ${
                     if singleIntent then "it" else "they"
-                  } would select pods outside `networkPolicy.namespaces`. Kix stopped the build.";
+                  } would select pods outside `networkPolicy.namespaces`.";
                   fix = "Set `targetNamespace` on ${
                     if singleIntent then "a clusterwide intent" else "each clusterwide intent"
                   } (or `namespace` on a namespaced intent), or remove `networkPolicy.namespaces`.";

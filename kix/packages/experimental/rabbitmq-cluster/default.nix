@@ -567,7 +567,7 @@ in
                 } ${
                   lib.concatMapStringsSep ", " (p: "`${lib.concatStringsSep "." p}`") directives
                 } on RabbitMQ StatefulSet `${name}-server`. "
-                + "At availability \"${availability}\", strategic-merge directives can remove or replace the spread constraints that keep replicas on separate nodes or zones, and Kix cannot verify the resulting StatefulSet. Kix stopped evaluation.";
+                + "At availability \"${availability}\", strategic-merge directives can remove or replace the spread constraints that keep replicas on separate nodes or zones, and Kix cannot verify the resulting StatefulSet.";
               fix = "Remove `$` directive keys from `extraSpec.override.statefulSet` and declare the desired fields directly, or lower `availability` on this instance to \"pod\".";
             };
 

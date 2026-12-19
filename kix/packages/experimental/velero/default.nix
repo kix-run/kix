@@ -572,7 +572,7 @@ in
         option = "volumeSnapshotLocation.provider";
         message = "VolumeSnapshotLocation/default sets volumeSnapshotLocation.provider to \"${
           if vsl == null then "" else vsl.provider
-        }\" (${cloudName vslCloud}), while BackupStorageLocation/default and deps.cloudCredentials use a cloud identity for ${cloudName bslCloud}. Velero runs both locations under one ServiceAccount, which can hold only one cloud identity, so Kix rejected this configuration.";
+        }\" (${cloudName vslCloud}), while BackupStorageLocation/default and deps.cloudCredentials use a cloud identity for ${cloudName bslCloud}. Velero runs both locations under one ServiceAccount, which can hold only one cloud identity.";
         fix = "Set volumeSnapshotLocation.provider to a snapshot provider for ${cloudName bslCloud}, remove volumeSnapshotLocation, or pass a Secret instance in deps.cloudCredentials.";
       }
       # The Azure volume snapshotter reads AZURE_SUBSCRIPTION_ID and
@@ -582,7 +582,7 @@ in
       {
         assertion = identity == null || vslCloud != "azure";
         option = "volumeSnapshotLocation";
-        message = "VolumeSnapshotLocation/default uses the Azure plugin, which reads the disk subscription and resource group only from a mounted credentials file. When deps.cloudCredentials is a cloud identity, no credentials file is mounted, so Kix rejected volumeSnapshotLocation because the snapshot plugin would fail to start.";
+        message = "VolumeSnapshotLocation/default uses the Azure plugin, which reads the disk subscription and resource group only from a mounted credentials file. When deps.cloudCredentials is a cloud identity, no credentials file is mounted, so the snapshot plugin would fail to start.";
         fix = "Remove volumeSnapshotLocation and use CSI snapshots (features = [ \"EnableCSI\" ]) or file-system backups instead, or pass a Secret instance with key \"cloud\" in deps.cloudCredentials.";
       }
       # Without a key file, the GCP plugin signs download URLs through the
@@ -592,7 +592,7 @@ in
       {
         assertion = identity == null || bslCloud != "gcp" || bsl.config ? serviceAccount;
         option = "backupStorageLocation.config.serviceAccount";
-        message = "BackupStorageLocation/default does not set backupStorageLocation.config.serviceAccount, which Velero's GCP plugin requires when deps.cloudCredentials is a Google Cloud identity. Without a JSON key file, the plugin needs that Google service account email to sign download URLs and fails to start if it is unset, so Kix rejected this configuration.";
+        message = "BackupStorageLocation/default does not set backupStorageLocation.config.serviceAccount, which Velero's GCP plugin requires when deps.cloudCredentials is a Google Cloud identity. Without a JSON key file, the plugin needs that Google service account email to sign download URLs and fails to start if it is unset.";
         fix = "Set backupStorageLocation.config.serviceAccount to a Google service account email. If you set serviceAccount in kix.cloudIdentity.gcp { serviceAccount = \"...\"; }, use that same email. If you use kix.cloudIdentity.gcp { }, pass a Google service account on which Velero's Kubernetes ServiceAccount has roles/iam.serviceAccountTokenCreator.";
       }
       # The Azure plugin reads the account's resource group and subscription
@@ -611,7 +611,7 @@ in
         option = "backupStorageLocation.config";
         message = "BackupStorageLocation/default is missing required Azure storage settings in backupStorageLocation.config (currently sets ${
           if bsl.config == { } then "nothing" else lib.concatStringsSep ", " (builtins.attrNames bsl.config)
-        }). Without a mounted credentials file, Velero's Azure plugin needs storageAccount and either useAAD = \"true\" or both resourceGroup and subscriptionId, so Kix rejected this configuration.";
+        }). Without a mounted credentials file, Velero's Azure plugin needs storageAccount and either useAAD = \"true\" or both resourceGroup and subscriptionId.";
         fix = "In backupStorageLocation.config, set storageAccount and either useAAD = \"true\" (requires the Storage Blob Data Contributor role on the storage account) or both resourceGroup and subscriptionId (requires permission to list the storage account keys).";
       }
       (dataPathLabelCollisions "nodeAgent.settings" config.nodeAgent.settings)

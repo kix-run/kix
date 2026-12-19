@@ -100,7 +100,7 @@ in
           (key: _: {
             inherit instance;
             id = "K7981";
-            message = "instances.${namespaceName}.${instanceName}.${option} sets \"${key}\", which does not match any ${lib.concatStringsSep " or " kinds} in this instance. Kix stopped evaluation.";
+            message = "instances.${namespaceName}.${instanceName}.${option} sets \"${key}\", which does not match any ${lib.concatStringsSep " or " kinds} in this instance.";
             fix =
               if keys == [ ] then
                 "Remove \"${key}\" from instances.${namespaceName}.${instanceName}.${option}; this instance has no ${lib.concatStringsSep " or " kinds} workloads."
@@ -145,7 +145,7 @@ in
           object = objectOf r;
           message =
             "${m.kind} '${m.metadata.name}' sets replicasPerDomain.count = ${toString count} with ${toString m.spec.replicas} replicas at availability \"${levelOf r}\", "
-            + "which would allow all ${toString m.spec.replicas} replicas on a single ${domain}. Kix stopped evaluation.";
+            + "which would allow all ${toString m.spec.replicas} replicas on a single ${domain}.";
           fix =
             "Set replicasPerDomain.count below ${toString m.spec.replicas}. If all replicas can share a single ${domain}, "
             + "remove replicasPerDomain and set `instances.${namespaceName}.${instanceName}.availability = \"${
@@ -180,8 +180,7 @@ in
           object = objectOf r;
           message =
             "${m.kind} '${m.metadata.name}' runs at availability \"${level}\", which requires replicas to run on separate ${domain}s, but its pod placement allows replicas to share a ${domain}. "
-            + lib.concatStringsSep " " (separationOf r)
-            + " Kix stopped evaluation.";
+            + lib.concatStringsSep " " (separationOf r);
           fix =
             "Remove custom `topologySpreadConstraints` and placement overrides so Kix derives 1 replica per ${domain}, or build spread constraints with `kix.availability.spreadConstraints`. "
             + "To allow multiple replicas per ${domain}, set "
@@ -213,7 +212,7 @@ in
         object = objectOf r;
         message =
           "${r.rawManifest.kind} '${r.rawManifest.metadata.name}' can run multiple pods at availability \"${levelOf r}\", "
-          + "but Kix derives spread constraints and disruption budgets only for Deployments and StatefulSets, so its pods could share a node or zone. Kix stopped evaluation.";
+          + "but Kix derives spread constraints and disruption budgets only for Deployments and StatefulSets, so its pods could share a node or zone.";
         fix = "Replace it with a Deployment (`scope.mkDeployment`) or StatefulSet (`scope.mkStatefulSet`), or set `spec.replicas = 1`.";
       };
 
@@ -230,7 +229,7 @@ in
         inherit instance;
         id = "K0523";
         object = objectOf r;
-        message = "${r.rawManifest.kind} '${r.rawManifest.metadata.name}' sets spec.replicas = ${builtins.toJSON r.rawManifest.spec.replicas}, which is not an integer. Kix stopped evaluation.";
+        message = "${r.rawManifest.kind} '${r.rawManifest.metadata.name}' sets spec.replicas = ${builtins.toJSON r.rawManifest.spec.replicas}, which is not an integer.";
         fix = "Set spec.replicas to an integer, such as 3.";
       };
 
@@ -270,7 +269,7 @@ in
           object = objectOf r;
           message =
             "${m.kind} '${m.metadata.name}' runs multiple replicas (or is autoscaled) when the instance requests availability \"${a.requested or a.level}\", "
-            + "but its availability ceiling of \"${a.ceiling}\" omits `reason`, allowing replicas to share a ${domain} without explanation. Kix stopped evaluation.";
+            + "but its availability ceiling of \"${a.ceiling}\" omits `reason`, allowing replicas to share a ${domain} without explanation.";
           fix =
             "Add a non-empty `reason` explaining why replicas cannot be separated across ${domain}s (${set.${from}}), "
             + "or remove the ceiling if the workload supports \"${a.requested or a.level}\".";
@@ -312,7 +311,7 @@ in
             } (cluster.capabilities.availabilityZones), "
             + "leaving ${toString waiting} ${
               if waiting == 1 then "replica" else "replicas"
-            } permanently Pending. Kix stopped evaluation.";
+            } permanently Pending.";
           fix =
             "Lower `spec.replicas` to ${toString (zoneCount * perZone)} or fewer, declare additional zones in `cluster.capabilities.availabilityZones`, set "
             + "`instances.${namespaceName}.${instanceName}.replicasPerDomain.\"${keyOf r}\" = { count = ${toString needed}; reason = \"...\"; };` "
@@ -349,7 +348,7 @@ in
           object = objectOf r;
           message =
             "Deployment '${m.metadata.name}' limits replicas per ${domain}, but its spec.strategy allows surge pods "
-            + "during a rollout (maxSurge is unset or greater than 0). Extra rollout pods would either stay Pending or share a ${domain} with running pods. Kix stopped evaluation.";
+            + "during a rollout (maxSurge is unset or greater than 0). Extra rollout pods would either stay Pending or share a ${domain} with running pods.";
           fix =
             "Set `spec.strategy.rollingUpdate.maxSurge = 0` or `spec.strategy.type = \"Recreate\"`, or omit `spec.strategy` so Kix sets `maxSurge = 0` and `maxUnavailable = 1`. "
             + "If this Deployment must start new pods before stopping old ones, set "
@@ -516,7 +515,7 @@ in
           message =
             "${m.kind} '${m.metadata.name}' sets spec.replicas = ${toString m.spec.replicas} while targeted by ${scaler.kind} '${scaler.metadata.name}' in namespace '${namespaceOf r}'. "
             + "At availability \"${levelOf r}\", Kix derives per-${domain} spread constraints and a PodDisruptionBudget only when spec.replicas is unset or at least 2, "
-            + "so replicas added by the autoscaler could share a ${domain}. Kix stopped evaluation.";
+            + "so replicas added by the autoscaler could share a ${domain}.";
           fix = "Leave `spec.replicas` unset so the autoscaler manages the replica count, or set `spec.replicas` to 2 or more.";
         };
 
@@ -538,7 +537,7 @@ in
           message =
             "${m.kind} '${m.metadata.name}' has an availability ceiling of \"none\" (single pod only), but ${scaler.kind} '${scaler.metadata.name}' in namespace '${namespaceOf r}' scales it above 1 replica. "
             + lib.optionalString (avail.isReason reason) "${reasonSentence reason} "
-            + "Replicas added by the autoscaler would run without spread constraints or a PodDisruptionBudget. Kix stopped evaluation.";
+            + "Replicas added by the autoscaler would run without spread constraints or a PodDisruptionBudget.";
           fix = "Remove ${scaler.kind} '${scaler.metadata.name}', or raise the workload's availability ceiling if it safely runs multiple pods at once.";
         };
 
@@ -603,7 +602,7 @@ in
             "${m.kind} '${m.metadata.name}' can run multiple replicas at availability \"${levelOf r}\", and each pod mounts PersistentVolumeClaim ${
               lib.concatMapStringsSep ", " (n: "'${n}'") names
             }, which lacks `ReadWriteMany` or `ReadOnlyMany` access and can mount on only one node at a time. "
-            + "Because Kix places replicas on separate nodes, all replicas after the first would remain Pending and the PodDisruptionBudget would block node drains. Kix stopped evaluation.";
+            + "Because Kix places replicas on separate nodes, all replicas after the first would remain Pending and the PodDisruptionBudget would block node drains.";
           fix =
             if (m.spec.replicas or null) == null && scalerOf r == null then
               "Set spec.replicas = 1: Kubernetes runs one replica when it is unset, but Kix keeps an unset count apart as if it may be several. "
