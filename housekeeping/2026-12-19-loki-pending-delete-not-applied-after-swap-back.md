@@ -1,0 +1,3 @@
+# 2026-12-19 · `experimental/loki-microservices` · A delete request still `received` when an instance moved to `loki` was marked processed after the move back, and its lines still read back.
+
+On kind (`clusters/test-loki-swap/`), a request sent through `loki-microservices` just before the move to `loki` with three pods was listed as `processed` within minutes of the move back, yet all 100 lines it named still read back 20 minutes later. A request processed before the move hid its lines again after the move back. The cause is not known: it may be the request's state in the bucket copy that the `loki` pods upload, or how Loki 3.7.11 filters processed requests. A user who deletes lines and moves between the packages cannot rely on the lines staying hidden.
