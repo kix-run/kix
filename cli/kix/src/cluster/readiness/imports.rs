@@ -25,7 +25,7 @@ use crate::manifest::kinds::{self, GroupKind};
 /// A resource described by an import marker. The CLI polls the cluster for
 /// this resource and blocks dependents until it is present and ready, using the
 /// same per-kind readiness checks as managed resources (for example, waiting
-/// for `readyReplicas == spec.replicas` on `Deployment` resources). CRDs also
+/// for `availableReplicas == spec.replicas` on `Deployment` resources). CRDs also
 /// require `Established=True`, and `Secret` resources with `expected_keys`
 /// verify that every declared key is present in `data`.
 ///

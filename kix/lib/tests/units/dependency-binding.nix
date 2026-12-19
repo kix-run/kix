@@ -222,7 +222,7 @@ in
       ))
       &&
         lib.hasInfix
-          "[K3646] a/app: `instances.a.app.deps.svcc` is set, but this package has no `svcc` dependency, so Kix rejected it instead of ignoring the value. The only dependency this package takes is `svc`."
+          "[K3646] a/app: `instances.a.app.deps.svcc` is set, but this package has no `svcc` dependency. The only dependency this package takes is `svc`."
           (result.thrown or "")
     )
     || throw "undeclared deps key: ${builtins.toJSON result}";
@@ -246,9 +246,51 @@ in
       };
     in
     lib.hasInfix
-      "[K0001] a/app: instances.a.app.deps.valkey uses a dependency name that this package renamed to 'redis', so Kix rejected it."
+      "[K0001] a/app: This package renamed dependency 'valkey' to 'redis', but instances.a.app.deps.valkey still uses the old name."
       (result.thrown or "")
     || throw "renamed deps key: ${builtins.toJSON result}";
+
+  # A rename without a change id, as a package outside Kix gives, takes the
+  # id for an unknown deps key.
+  dependency-binding-renamed-key-without-id =
+    let
+      result = resolveCaught.checkDepsKeys {
+        mergedInstances.a.app = {
+          package = consumer;
+          deps.valkey = null;
+        };
+        phase1Instances.a.app = {
+          discoveredDeps.redis.optional = true;
+          depsEnrichment.redis.renamedFrom.name = "valkey";
+        };
+      };
+    in
+    lib.hasPrefix
+      "[K3646] a/app: This package renamed dependency 'valkey' to 'redis', but instances.a.app.deps.valkey still uses the old name."
+      (result.thrown or "")
+    || throw "renamed deps key without id: ${builtins.toJSON result}";
+
+  # A missing renamed dependency without a change id names the earlier name
+  # and carries no id.
+  dependency-binding-renamed-missing-without-id =
+    let
+      result = resolveCaught.resolveArg {
+        argName = "redis";
+        resolutionIndex.byKey = { };
+        requesterNamespace = "a";
+        requesterName = "app";
+        requester = "a/app";
+        hasDefault = false;
+        explicitOverride = null;
+        renamedFrom.name = "valkey";
+      };
+      thrown = result.thrown or "";
+    in
+    (
+      lib.hasInfix "This dependency was named 'valkey' in earlier releases." thrown
+      && !(lib.hasInfix "[K" thrown)
+    )
+    || throw "renamed missing dependency without id: ${builtins.toJSON result}";
 
   # An inactive optional instance whose required dependency has no active
   # provider does not fail the cluster.

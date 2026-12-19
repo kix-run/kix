@@ -97,7 +97,9 @@ pub fn controller_state(
 
 /// Return how many pods of a Deployment, StatefulSet, or DaemonSet are ready,
 /// or `None` for another kind. Readiness counts a workload scaled to zero as
-/// ready, but a controller with no ready pod removes no finalizer.
+/// ready, but a controller with no ready pod removes no finalizer. A ready
+/// pod can remove finalizers before `minReadySeconds` makes it available,
+/// so this reads the ready count.
 fn ready_pods(obj: &DynamicObject) -> Option<i64> {
     let field = match obj.types.as_ref()?.kind.as_str() {
         "Deployment" | "StatefulSet" => "/status/readyReplicas",

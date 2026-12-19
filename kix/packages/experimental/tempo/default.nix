@@ -423,7 +423,7 @@ in
             if mappedKeys != [ ] then
               scope.fail {
                 option = "objectStorage.credentialKeys";
-                message = "objectStorage.credentialKeys sets ${lib.concatStringsSep ", " mappedKeys}, but deps.storageCredentials is an AWS IAM role, which has no Secret keys to map, so Kix rejected this instance.";
+                message = "objectStorage.credentialKeys sets ${lib.concatStringsSep ", " mappedKeys}, but deps.storageCredentials is an AWS IAM role, which has no Secret keys to map.";
                 fix = "Remove objectStorage.credentialKeys to authenticate with the IAM role, or point deps.storageCredentials = ref.<namespace>.<instance> at a secret or secret-ref instance holding the S3 keys.";
               }
             else

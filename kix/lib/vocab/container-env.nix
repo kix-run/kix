@@ -47,7 +47,7 @@ let
           if ready == null then
             fail {
               id = "K7105";
-              message = "Circular $(NAME) environment variable reference: ${lib.concatStringsSep ", " cycle}. Kubernetes expands $(NAME) only when NAME appears earlier in the container's env list, so a cycle leaves $(NAME) as literal text. Kix stopped the build.";
+              message = "Circular $(NAME) environment variable reference: ${lib.concatStringsSep ", " cycle}. Kubernetes expands $(NAME) only when NAME appears earlier in the container's env list, so a cycle leaves $(NAME) as literal text.";
               fix = "Remove a $(NAME) reference to break the cycle. To keep the literal text $(NAME), write $$(NAME).";
             }
           else

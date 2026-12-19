@@ -49,7 +49,7 @@ kix.buildCluster {
 | [`k8sVersion`](#cluster-capabilities-and-nodes) | `nullOr str` | `null` | Target Kubernetes version checked against package `meta.k8s` constraints. |
 | [`cluster.kubernetes.uid`](#cluster-capabilities-and-nodes) | `nullOr str` | `null` | UID of the target cluster's `kube-system` Namespace. Binds the definition to that one Kubernetes cluster. |
 | [`cluster.recordNamespace`](#clusterrecordnamespace) | `str` | `"kube-system"` | Namespace that holds the `PackageInstance` record of each instance under a `_`-prefixed key such as `instances._cluster`. |
-| [`cluster.domain`](#cluster-network) | `nullOr str` | `null` | Public base domain used by `kix.expose` when an instance omits `ingress.host`. |
+| [`cluster.domain`](#cluster-network) | `nullOr str` | `null` | Public base domain used by `kix.expose` when a route's option set omits `host`. |
 | [`clusterDomain`](#cluster-network) | `str` | `"cluster.local"` | In-cluster DNS suffix used when constructing `out.fqdn`. |
 | [`cluster.network`](#cluster-network) | submodule | `{ }` | Pod CIDR, Service CIDR, and upstream DNS resolvers. |
 | [`cluster.containerd`](#cluster-capabilities-and-nodes) | submodule | standard containerd paths | Node containerd socket, registry config path, content store path, and layer retention setting. |
@@ -243,7 +243,7 @@ A `_cluster` instance and an instance in the record namespace cannot share a nam
 | Option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `clusterDomain` | `str` | `"cluster.local"` | Internal Kubernetes DNS suffix used to build `<name>.<namespace>.svc.<clusterDomain>` on every resource's `out.fqdn`. Change this only if your cluster's kubelet and DNS service use a custom domain. |
-| `cluster.domain` | `nullOr str` | `null` | Public base domain for ingress routes. When set, `kix.expose` derives `<instanceName>.<cluster.domain>` for instances that do not set `config.ingress.host`. |
+| `cluster.domain` | `nullOr str` | `null` | Public base domain for ingress routes. When set, `kix.expose` derives `<name>.<cluster.domain>` for a route whose option set has no `host`. `<name>` is the instance name for the route that reads `config.ingress`, and `<instance>-<route>` for a [named route](/docs/reference/composition-helpers/#publishing-a-second-route) that reads `config.<route>.ingress`. |
 | `cluster.network.podCidr` | `nullOr str` | `null` | Pod network CIDR (`"10.244.0.0/16"` on `kind`; `"10.42.0.0/16"` on `k3s` and `rke2`). Read by the `cilium` package when deploying its chart with `cluster-pool` IPAM. |
 | `cluster.network.serviceCidr` | `nullOr str` | `null` | Service network CIDR (for example, `"10.96.0.0/16"`). On EKS, standard `NetworkPolicy` generation excludes this range from outbound `world` rules and uses its first IPv4 address for API server egress when `cluster.network.apiServer.cidrs` is empty. |
 | `cluster.network.nodeCidrs` | `listOf str` | `[ ]` | IP ranges of the cluster's nodes. Standard `NetworkPolicy` generation uses these ranges for rules targeting nodes (`host`, `remote-node`, `cluster`, and host-network scrape targets), failing the build if a policy targets nodes while this list is empty. Excluded from outbound `world` rules on GKE, and kept on EKS where nodes share VPC subnets with VPC endpoints, load balancers, and databases. Ignored by Cilium. |

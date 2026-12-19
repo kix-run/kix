@@ -283,9 +283,9 @@ let
           if builtins.isAttrs value then
             "${what} has unknown ${if builtins.length unknown == 1 then "attribute" else "attributes"} ${
               lib.concatMapStringsSep ", " (k: "`${k}`") unknown
-            }; only `count` and `reason` are allowed. Kix stopped evaluation."
+            }; only `count` and `reason` are allowed."
           else
-            "${what} must be `{ count; reason; }`, got ${builtins.typeOf value}. Kix stopped evaluation.";
+            "${what} must be `{ count; reason; }`, got ${builtins.typeOf value}.";
         fix = "Set ${what} to `{ count = 2; reason = \"...\"; }`, or remove it to keep the default limit of 1 replica per node or zone.";
       }
     else if !builtins.isInt count || count < 2 then
@@ -293,11 +293,11 @@ let
         id = "K5726";
         message =
           if !(value ? count) then
-            "${what} is missing `count`, which must be an integer of 2 or more. Kix stopped evaluation."
+            "${what} is missing `count`, which must be an integer of 2 or more."
           else
             "`count` in ${what} must be an integer of 2 or more, got ${
               if builtins.isInt count then toString count else builtins.typeOf count
-            }. Kix stopped evaluation.";
+            }.";
         fix = "Set `count` to 2 or more, or remove ${what} to keep the default limit of 1 replica per node or zone.";
       }
     else if !isReason (value.reason or null) then
@@ -305,11 +305,11 @@ let
         id = "K4173";
         message =
           if !(value ? reason) then
-            "${what} is missing `reason`, which must explain why multiple replicas can share a node or zone. Kix stopped evaluation."
+            "${what} is missing `reason`, which must explain why multiple replicas can share a node or zone."
           else if builtins.isString value.reason then
-            "`reason` in ${what} cannot be empty or whitespace; it must explain why multiple replicas can share a node or zone. Kix stopped evaluation."
+            "`reason` in ${what} cannot be empty or whitespace; it must explain why multiple replicas can share a node or zone."
           else
-            "`reason` in ${what} must be a string explaining why multiple replicas can share a node or zone, got ${builtins.typeOf value.reason}. Kix stopped evaluation.";
+            "`reason` in ${what} must be a string explaining why multiple replicas can share a node or zone, got ${builtins.typeOf value.reason}.";
         fix = "Set `reason` to a short explanation, for example `reason = \"Workers scale with queue depth past the node count.\";`.";
       }
     else
@@ -336,17 +336,17 @@ let
           id = "K1335";
           message =
             if !builtins.isAttrs value then
-              "${what} must be `{ reason = \"...\"; }`, got ${builtins.typeOf value}. Kix stopped evaluation."
+              "${what} must be `{ reason = \"...\"; }`, got ${builtins.typeOf value}."
             else if unknown != [ ] then
               "${what} has unknown ${if builtins.length unknown == 1 then "attribute" else "attributes"} ${
                 lib.concatMapStringsSep ", " (k: "`${k}`") unknown
-              }; only `reason` is allowed. Kix stopped evaluation."
+              }; only `reason` is allowed."
             else if !(value ? reason) then
-              "${what} is missing `reason`. Kix stopped evaluation."
+              "${what} is missing `reason`."
             else if builtins.isString value.reason then
-              "`reason` in ${what} cannot be empty or whitespace. Kix stopped evaluation."
+              "`reason` in ${what} cannot be empty or whitespace."
             else
-              "`reason` in ${what} must be a string, got ${builtins.typeOf value.reason}. Kix stopped evaluation.";
+              "`reason` in ${what} must be a string, got ${builtins.typeOf value.reason}.";
           fix = "Set ${what} to `{ reason = \"...\"; }` explaining why this Deployment must start new pods before stopping old ones.";
         }
         // lib.optionalAttrs (object != null) { inherit object; }
@@ -675,7 +675,7 @@ let
     lib.optional (replicas != null && !builtins.isInt replicas) {
       id = "K0523";
       inherit option;
-      message = "${what} requests ${builtins.toJSON replicas} replicas, which is not an integer. Kix stopped evaluation.";
+      message = "${what} requests ${builtins.toJSON replicas} replicas, which is not an integer.";
       fix = "Set the replica count to an integer, such as 3.";
     }
     ++ lib.optional (needsLimit && separation != [ ]) {
@@ -683,8 +683,7 @@ let
       inherit option;
       message =
         "${what} runs at availability \"${level}\", which requires replicas to run on separate ${domain}s, but its pod placement allows replicas to share a ${domain}. "
-        + lib.concatStringsSep " " separation
-        + " Kix stopped evaluation.";
+        + lib.concatStringsSep " " separation;
       fix = "Remove custom placement from `${option}` so the package's derived spread constraints apply, or lower `availability` on this instance to \"${lower}\".";
     }
     ++ lib.optional (needsLimit && strategy != null && strategyCanSurge strategy) {
@@ -692,7 +691,7 @@ let
       inherit option;
       message =
         "${what} limits replicas per ${domain}, but its rollout allows surge pods (maxSurge is unset or greater than 0). "
-        + "Extra rollout pods would either stay Pending or share a ${domain} with running pods. Kix stopped evaluation.";
+        + "Extra rollout pods would either stay Pending or share a ${domain} with running pods.";
       fix = "Set `maxSurge = 0` (or `Recreate`) in `${option}`, remove the rollout strategy override from `${option}` so the package default applies, or lower `availability` on this instance to \"${lower}\".";
     }
     ++ lib.optional (needsLimit && overZones) {
@@ -705,7 +704,7 @@ let
         } (cluster.capabilities.availabilityZones), "
         + "leaving ${toString waiting} ${
           if waiting == 1 then "replica" else "replicas"
-        } permanently Pending. Kix stopped evaluation.";
+        } permanently Pending.";
       fix = "Lower the replica count to ${toString (zoneCount * perZone)} or fewer, declare more zones in `cluster.capabilities.availabilityZones`, or set `availability = \"node\"` on this instance.";
     };
 
@@ -805,7 +804,7 @@ let
                 else
                   "only one"
               )
-              + ". Without at least two declared zones, Kix cannot spread replicas across zones. Kix stopped evaluation.";
+              + ". Without at least two declared zones, Kix cannot spread replicas across zones.";
             fix =
               "Set `cluster.capabilities.availabilityZones` to a list of two or more zone names, "
               + "or lower `${requestedFrom}` to \"node\".";
@@ -813,7 +812,7 @@ let
         else if overSubstrate && sub.certain then
           {
             instance = where;
-            message = "${requestedFrom} is \"${requested}\", which requires ${needs}, but this cluster's capabilities support at most \"${sub.level}\". Kix stopped the build.";
+            message = "${requestedFrom} is \"${requested}\", which requires ${needs}, but this cluster's capabilities support at most \"${sub.level}\".";
             fix =
               "Lower ${requestedFrom} to \"${sub.level}\" (or lower)."
               + "\nIf this cluster has the required nodes or zones, declare ${needs} in your cluster definition.";

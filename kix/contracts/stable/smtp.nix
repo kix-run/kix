@@ -84,33 +84,36 @@ let
     inherit fields;
 
     helpers = {
-      # Validate the `smtp` dependency and return its connection details, or
-      # null when no server is wired. `from` is the server's `out.from` or
-      # null. For an application that keeps its sender elsewhere, such as
-      # Keycloak's realms.
+      # Validate the dependency `smtp`, which the package takes as
+      # `deps.<arg>`, and return its connection details, or null when no
+      # server is wired. `from` is the server's `out.from` or null. For an
+      # application that keeps its sender elsewhere, such as Keycloak's
+      # realms.
       inherit server;
 
-      # Validate the `smtp` dependency and return its settings with a sender,
-      # or null when no server is wired. `from` is the instance's `mail.from`,
-      # which replaces the server's `out.from`.
+      # Validate the dependency `smtp`, which the package takes as
+      # `deps.<arg>`, and return its settings with a sender, or null when no
+      # server is wired. `from` is the instance's `mail.from`, which
+      # replaces the server's `out.from`.
       settings =
         {
           scope ? null,
           smtp,
           from ? null,
+          arg ? "smtp",
         }:
         let
           scopeFail = failOf "contracts.smtp.helpers.settings" scope;
-          found = server { inherit scope smtp; };
+          found = server { inherit scope smtp arg; };
           sender = if from != null then from else found.from;
         in
         if builtins.seq scopeFail found == null then
           null
         else if sender == null then
           scopeFail {
-            dependency = "smtp";
-            message = "No sender email address is set on this instance (`mail.from`) or on its `smtp` dependency (`out.from`), so Kix cannot configure outbound mail.";
-            fix = "Set out.from on the SMTP instance, or mail.from on this instance.";
+            dependency = arg;
+            message = "No sender address is set in `mail.from` on this instance or in `out.from` on deps.${arg}.";
+            fix = "Set `mail.from` on this instance, such as `mail.from = \"noreply@example.org\";`, or set `out.from` on the instance that deps.${arg} points at.";
           }
         else
           found // { from = sender; };
@@ -170,6 +173,7 @@ let
     {
       scope ? null,
       smtp,
+      arg ? "smtp",
     }:
     let
       scopeFail = failOf "contracts.smtp.helpers.server" scope;
@@ -178,14 +182,14 @@ let
       null
     else
       let
-        out = (contract.require scope smtp).out;
+        out = (contract.requireAs arg scope smtp).out;
         external = out.external or true;
       in
       if out.tls == "none" && external then
         scopeFail {
-          dependency = "smtp";
-          message = "deps.smtp uses `tls = \"none\"` without `external = false`, so Kix treats the SMTP server as external and refuses to send mail or credentials over the internet in plain text.";
-          fix = "Set tls to \"starttls\" (usually port 587) or \"implicit\" (usually port 465) on its out. A server inside the cluster sets external = false.";
+          dependency = arg;
+          message = "deps.${arg} has `out.tls = \"none\"`, but a server outside the cluster must use TLS. Kix treats a server as outside the cluster unless its `out` sets `external = false`.";
+          fix = "Set `out.tls` to \"starttls\" (usually port 587) or \"implicit\" (usually port 465) on the instance that deps.${arg} points at. If that server runs in this cluster, set `out.external = false` there instead.";
         }
       else
         {

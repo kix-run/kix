@@ -1,5 +1,7 @@
 //! Terminal workload failure classification and progress fingerprinting.
 
+use std::collections::{HashMap, HashSet};
+
 use kube::{
     api::{Api, DynamicObject},
     client::Client,
@@ -55,100 +57,241 @@ impl TerminalReason {
 /// Kept pure and test-driven so the noisy-event classification logic is
 /// independent of the cluster poll loop.
 pub fn classify_pod_terminal(pod: &Value) -> Option<(TerminalReason, String)> {
-    let pod_name = pod
-        .pointer("/metadata/name")
-        .and_then(Value::as_str)
-        .unwrap_or("?");
+    pod_evidence(pod, None).terminal
+}
 
-    // Check both init and regular container statuses. InitContainer failures
-    // are common for things like "wait-for-db" containers with a bad image.
-    let slots = ["/status/initContainerStatuses", "/status/containerStatuses"];
-    for slot in slots {
-        let Some(statuses) = pod.pointer(slot).and_then(Value::as_array) else {
-            continue;
-        };
-        for cs in statuses {
-            let container = cs.get("name").and_then(Value::as_str).unwrap_or("?");
-            let waiting_reason = cs
-                .pointer("/state/waiting/reason")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let waiting_msg = cs
-                .pointer("/state/waiting/message")
-                .and_then(Value::as_str)
-                .unwrap_or("");
+/// The restart count of each container of a workload's pods, and the
+/// workload's passed progress deadline, when a readiness wait first read
+/// them.
+///
+/// A wait keeps one when this deploy changed something the workload depends
+/// on. The change may have fixed the cause of a crash loop. A crash loop
+/// whose count has not moved since the wait noted it has not run since then,
+/// so it waits for Kubernetes to restart it and does not end the wait. A
+/// progress deadline that had already passed when the wait noted it does not
+/// end the wait either. A pod or container that the wait had not seen yet,
+/// and a deadline that passes during the wait, count as usual.
+#[derive(Debug, Default)]
+pub(super) struct Restarts {
+    noted: bool,
+    /// The count of each container, by [`container_key`].
+    counts: HashMap<(String, bool, String), i64>,
+    /// The containers that the wait has seen waiting for their restart.
+    awaited: HashSet<(String, bool, String)>,
+    /// The `lastTransitionTime` of the passed progress deadline at the first
+    /// read, or `Some(None)` when none had passed.
+    deadline: Option<Option<String>>,
+}
 
-            match waiting_reason {
-                "ImagePullBackOff" | "ErrImagePull"
-                    if classify_pull_error(waiting_msg) == PullError::Transient => {}
-                "ImagePullBackOff" | "ErrImagePull" | "InvalidImageName" | "ImageInspectError" => {
-                    return Some((
-                        TerminalReason::ImagePull,
-                        format!("pod {pod_name}/{container}: {waiting_reason}: {waiting_msg}"),
-                    ));
-                }
-                "CreateContainerConfigError" | "CreateContainerError" | "RunContainerError" => {
-                    return Some((
-                        TerminalReason::ContainerConfig,
-                        format!("pod {pod_name}/{container}: {waiting_reason}: {waiting_msg}"),
-                    ));
-                }
-                "CrashLoopBackOff" => {
-                    let restarts = cs.get("restartCount").and_then(Value::as_i64).unwrap_or(0);
-                    if restarts >= CRASHLOOP_RESTART_THRESHOLD {
-                        // The last-termination reason is usually the real
-                        // story ("Error", "OOMKilled", "StartError").
-                        let last_reason = cs
-                            .pointer("/lastState/terminated/reason")
-                            .and_then(Value::as_str)
-                            .unwrap_or("");
-                        let last_exit = cs
-                            .pointer("/lastState/terminated/exitCode")
-                            .and_then(Value::as_i64);
-                        let detail = match (last_reason, last_exit) {
-                            ("", None) => String::new(),
-                            ("", Some(code)) => format!(" (last exit={code})"),
-                            (r, None) => format!(" (last={r})"),
-                            (r, Some(code)) => format!(" (last={r} exit={code})"),
-                        };
-                        return Some((
-                            TerminalReason::CrashLoop,
-                            format!(
-                                "pod {pod_name}/{container}: CrashLoopBackOff after {restarts} restarts{detail}"
-                            ),
-                        ));
-                    }
-                }
-                _ => {}
-            }
-
-            // Also detect containers currently in a terminated state with a
-            // non-zero exit code and enough restarts. This catches Job pods
-            // between restart attempts; the container shows terminated/Error
-            // rather than waiting/CrashLoopBackOff.
-            let terminated_exit = cs
-                .pointer("/state/terminated/exitCode")
-                .and_then(Value::as_i64);
-            if let Some(exit_code) = terminated_exit
-                && exit_code != 0
-            {
-                let restarts = cs.get("restartCount").and_then(Value::as_i64).unwrap_or(0);
-                if restarts >= CRASHLOOP_RESTART_THRESHOLD {
-                    let term_reason = cs
-                        .pointer("/state/terminated/reason")
-                        .and_then(Value::as_str)
-                        .unwrap_or("Error");
-                    return Some((
-                        TerminalReason::CrashLoop,
-                        format!(
-                            "pod {pod_name}/{container}: terminated with {term_reason} (exit={exit_code}) after {restarts} restarts"
-                        ),
-                    ));
+impl Restarts {
+    /// Note the count of every container of `pods`. Only the first call
+    /// notes anything, so pods that appear later count as new.
+    pub(super) fn note(&mut self, pods: &[Value]) {
+        if self.noted {
+            return;
+        }
+        self.noted = true;
+        for pod in pods {
+            for (init, cs) in statuses(pod) {
+                if let Some(key) = container_key(pod, init, cs) {
+                    self.counts.insert(key, restart_count(cs));
                 }
             }
         }
     }
-    None
+
+    pub(super) fn is_noted(&self) -> bool {
+        self.noted
+    }
+
+    /// Return whether the progress deadline `passed_at` (its condition's
+    /// `lastTransitionTime`) had already passed when the wait first read the
+    /// workload. The first call notes the deadline.
+    pub(super) fn deadline_is_noted(&mut self, passed_at: Option<&str>) -> bool {
+        let noted = self
+            .deadline
+            .get_or_insert_with(|| passed_at.map(str::to_owned));
+        passed_at.is_some() && noted.as_deref() == passed_at
+    }
+}
+
+fn container_key(pod: &Value, init: bool, cs: &Value) -> Option<(String, bool, String)> {
+    let uid = pod.pointer("/metadata/uid").and_then(Value::as_str)?;
+    let name = cs.get("name").and_then(Value::as_str)?;
+    Some((uid.to_string(), init, name.to_string()))
+}
+
+fn statuses(pod: &Value) -> impl Iterator<Item = (bool, &Value)> {
+    // Check both init and regular container statuses. InitContainer failures
+    // are common for things like "wait-for-db" containers with a bad image.
+    [
+        ("/status/initContainerStatuses", true),
+        ("/status/containerStatuses", false),
+    ]
+    .into_iter()
+    .filter_map(|(slot, init)| {
+        pod.pointer(slot)
+            .and_then(Value::as_array)
+            .map(|statuses| statuses.iter().map(move |cs| (init, cs)))
+    })
+    .flatten()
+}
+
+/// What the container statuses of one or more pods say about a terminal
+/// failure.
+#[derive(Debug, Default)]
+pub(super) struct PodEvidence {
+    /// The first failure that counts, which ends the wait.
+    pub terminal: Option<(TerminalReason, String)>,
+    /// The crash loops whose restart count has not moved since [`Restarts`]
+    /// noted it, as `(pod, container)`.
+    pub awaiting_restart: Vec<(String, String)>,
+}
+
+/// Return the first failure of `pod`'s containers that counts, and the
+/// crash loops waiting for a restart.
+///
+/// Without `restarts` every failure counts. With them, a crash loop whose
+/// count equals the noted count waits for its restart, and `restarts`
+/// records that the wait saw it waiting. A crash after the count moved
+/// counts at once, and its message says that Kubernetes restarted the
+/// container during this deploy when the wait saw it waiting. An image pull
+/// or container configuration error always counts.
+pub(super) fn pod_evidence(pod: &Value, mut restarts: Option<&mut Restarts>) -> PodEvidence {
+    let pod_name = pod
+        .pointer("/metadata/name")
+        .and_then(Value::as_str)
+        .unwrap_or("?");
+    let mut evidence = PodEvidence::default();
+    for (init, cs) in statuses(pod) {
+        let Some((reason, mut message)) = container_failure(pod_name, cs) else {
+            continue;
+        };
+        let key = container_key(pod, init, cs);
+        let restarts = match (&reason, restarts.as_deref_mut(), key) {
+            (TerminalReason::CrashLoop, Some(restarts), Some(key)) => Some((restarts, key)),
+            _ => None,
+        };
+        if let Some((restarts, key)) = restarts {
+            if restarts.counts.get(&key) == Some(&restart_count(cs)) {
+                let container = cs.get("name").and_then(Value::as_str).unwrap_or("?");
+                evidence
+                    .awaiting_restart
+                    .push((pod_name.to_string(), container.to_string()));
+                restarts.awaited.insert(key);
+                continue;
+            }
+            if restarts.awaited.contains(&key) {
+                message.push_str(
+                    ". Kubernetes restarted the container during this deploy, and it crashed again",
+                );
+            }
+        }
+        evidence.terminal = Some((reason, message));
+        return evidence;
+    }
+    evidence
+}
+
+/// Return the evidence of the first pod in `pods` with a failure that
+/// counts, or else every crash loop waiting for a restart.
+pub(super) fn pods_evidence(pods: &[Value], mut restarts: Option<&mut Restarts>) -> PodEvidence {
+    let mut awaiting_restart = Vec::new();
+    for pod in pods {
+        let evidence = pod_evidence(pod, restarts.as_deref_mut());
+        if evidence.terminal.is_some() {
+            return evidence;
+        }
+        awaiting_restart.extend(evidence.awaiting_restart);
+    }
+    PodEvidence {
+        terminal: None,
+        awaiting_restart,
+    }
+}
+
+fn restart_count(cs: &Value) -> i64 {
+    cs.get("restartCount").and_then(Value::as_i64).unwrap_or(0)
+}
+
+/// Return the terminal failure one container status reports and its
+/// message.
+fn container_failure(pod_name: &str, cs: &Value) -> Option<(TerminalReason, String)> {
+    let container = cs.get("name").and_then(Value::as_str).unwrap_or("?");
+    let waiting_reason = cs
+        .pointer("/state/waiting/reason")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let waiting_msg = cs
+        .pointer("/state/waiting/message")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+
+    match waiting_reason {
+        "ImagePullBackOff" | "ErrImagePull"
+            if classify_pull_error(waiting_msg) == PullError::Transient => {}
+        "ImagePullBackOff" | "ErrImagePull" | "InvalidImageName" | "ImageInspectError" => {
+            return Some((
+                TerminalReason::ImagePull,
+                format!("pod {pod_name}/{container}: {waiting_reason}: {waiting_msg}"),
+            ));
+        }
+        "CreateContainerConfigError" | "CreateContainerError" | "RunContainerError" => {
+            return Some((
+                TerminalReason::ContainerConfig,
+                format!("pod {pod_name}/{container}: {waiting_reason}: {waiting_msg}"),
+            ));
+        }
+        "CrashLoopBackOff" => {
+            let restarts = restart_count(cs);
+            if restarts >= CRASHLOOP_RESTART_THRESHOLD {
+                // The last-termination reason is usually the real
+                // story ("Error", "OOMKilled", "StartError").
+                let last_reason = cs
+                    .pointer("/lastState/terminated/reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let last_exit = cs
+                    .pointer("/lastState/terminated/exitCode")
+                    .and_then(Value::as_i64);
+                let detail = match (last_reason, last_exit) {
+                    ("", None) => String::new(),
+                    ("", Some(code)) => format!(" (last exit={code})"),
+                    (r, None) => format!(" (last={r})"),
+                    (r, Some(code)) => format!(" (last={r} exit={code})"),
+                };
+                return Some((
+                    TerminalReason::CrashLoop,
+                    format!(
+                        "pod {pod_name}/{container}: CrashLoopBackOff after {restarts} restarts{detail}"
+                    ),
+                ));
+            }
+        }
+        _ => {}
+    }
+
+    // Also detect containers currently in a terminated state with a
+    // non-zero exit code and enough restarts. This catches Job pods
+    // between restart attempts; the container shows terminated/Error
+    // rather than waiting/CrashLoopBackOff.
+    let exit_code = cs
+        .pointer("/state/terminated/exitCode")
+        .and_then(Value::as_i64)?;
+    let restarts = restart_count(cs);
+    if exit_code == 0 || restarts < CRASHLOOP_RESTART_THRESHOLD {
+        return None;
+    }
+    let term_reason = cs
+        .pointer("/state/terminated/reason")
+        .and_then(Value::as_str)
+        .unwrap_or("Error");
+    Some((
+        TerminalReason::CrashLoop,
+        format!(
+            "pod {pod_name}/{container}: terminated with {term_reason} (exit={exit_code}) after {restarts} restarts"
+        ),
+    ))
 }
 
 /// Whether an image pull error can clear up on a later pull of the same image.
@@ -239,6 +382,19 @@ pub fn transient_pull_error(pod: &Value) -> Option<String> {
         })
 }
 
+/// Return the Deployment condition that says its progress deadline passed.
+fn progress_deadline(obj: &Value) -> Option<&Value> {
+    obj.pointer("/status/conditions")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|c| {
+            let field = |name| c.get(name).and_then(Value::as_str);
+            field("type") == Some("Progressing")
+                && field("status") == Some("False")
+                && field("reason") == Some("ProgressDeadlineExceeded")
+        })
+}
+
 /// Classify workload-level terminal failures that don't require pod inspection.
 /// Currently covers Deployment progress deadline and Job backoff limit.
 pub fn classify_workload_terminal(
@@ -247,26 +403,11 @@ pub fn classify_workload_terminal(
 ) -> Option<(TerminalReason, String)> {
     match kind {
         kinds::DEPLOYMENT => {
-            // conditions[?(@.type=='Progressing' && @.status=='False' && @.reason=='ProgressDeadlineExceeded')]
-            let conditions = obj
-                .pointer("/status/conditions")
-                .and_then(Value::as_array)?;
-            for c in conditions {
-                let ctype = c.get("type").and_then(Value::as_str).unwrap_or("");
-                let status = c.get("status").and_then(Value::as_str).unwrap_or("");
-                let reason = c.get("reason").and_then(Value::as_str).unwrap_or("");
-                if ctype == "Progressing"
-                    && status == "False"
-                    && reason == "ProgressDeadlineExceeded"
-                {
-                    let msg = c
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .unwrap_or("progress deadline exceeded");
-                    return Some((TerminalReason::ProgressDeadline, msg.to_string()));
-                }
-            }
-            None
+            let msg = progress_deadline(obj)?
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("progress deadline exceeded");
+            Some((TerminalReason::ProgressDeadline, msg.to_string()))
         }
         kinds::JOB => {
             let failed = obj
@@ -650,6 +791,7 @@ fn has_pods(kind: GroupKind<'_>) -> bool {
 /// Result of a terminal-failure and progress scan against the live cluster.
 /// Retains the fetched pods so the poll loop can reuse them when computing the
 /// progress fingerprint without a second `list pods` request.
+#[derive(Default)]
 pub(super) struct ScanResult {
     pub terminal: Option<(TerminalReason, String)>,
     pub pods: Vec<Value>,
@@ -659,6 +801,9 @@ pub(super) struct ScanResult {
     /// The pods of a rollout workload, when the scan read them. `pods` then
     /// holds the same current-revision pods.
     pub rollout: Option<RolloutPods>,
+    /// The crash loops waiting for a restart, as `(pod, container)`
+    /// ([`Restarts`]).
+    pub awaiting_restart: Vec<(String, String)>,
 }
 
 /// Extract the termination message lines from the most recently started pod.
@@ -728,22 +873,34 @@ pub(crate) const TERMINATION_OUTPUT_LINES: usize = 20;
 ///
 /// A rollout workload whose controller has not yet acted on the current spec
 /// is not judged at all, because every signal it has describes the old spec.
+///
+/// With `restarts`, the first pods the scan reads, and the progress
+/// deadline as the first scan finds it, are noted in it. A crash loop whose restart count has not
+/// moved since then comes back in `awaiting_restart` instead of `terminal`.
+/// A progress deadline that had passed when it was noted does not count. A
+/// failed Job always counts, because it does not run again.
 pub(super) async fn scan_terminal(
     client: &Client,
     obj: &DynamicObject,
     kind: GroupKind<'_>,
     namespace: &str,
+    mut restarts: Option<&mut Restarts>,
 ) -> ScanResult {
-    let nothing = || ScanResult {
-        terminal: None,
-        pods: Vec::new(),
-        pull_retrying: None,
-        rollout: None,
-    };
     if !rollout_observed(obj, kind) {
-        return nothing();
+        return ScanResult::default();
     }
-    if let Some(hit) = classify_workload_terminal(&obj.data, kind) {
+    let deadline_passed_at = progress_deadline(&obj.data).map(|condition| {
+        condition
+            .get("lastTransitionTime")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+    });
+    let noted_deadline = restarts
+        .as_deref_mut()
+        .is_some_and(|restarts| restarts.deadline_is_noted(deadline_passed_at));
+    if let Some(hit) = classify_workload_terminal(&obj.data, kind)
+        && !(hit.0 == TerminalReason::ProgressDeadline && noted_deadline)
+    {
         let pods = match (kind, workload_label_selector(&obj.data)) {
             (kinds::JOB, Some(selector)) => {
                 list_pods_for_workload(client, namespace, &selector).await
@@ -753,13 +910,12 @@ pub(super) async fn scan_terminal(
         return ScanResult {
             terminal: Some(hit),
             pods,
-            pull_retrying: None,
-            rollout: None,
+            ..ScanResult::default()
         };
     }
     if is_rollout(kind) {
         let Some(rollout) = read_rollout_pods(client, obj, kind).await else {
-            return nothing();
+            return ScanResult::default();
         };
         let pods = rollout.current.clone();
         // Only pods known to be of the current revision can show whether the
@@ -778,32 +934,43 @@ pub(super) async fn scan_terminal(
         } else {
             None
         };
+        if let Some(restarts) = restarts.as_deref_mut() {
+            restarts.note(&pods);
+        }
+        let evidence = pods_evidence(&pods, restarts.as_deref_mut());
         return ScanResult {
-            terminal: identity.or_else(|| pods.iter().find_map(classify_pod_terminal)),
+            terminal: identity.or(evidence.terminal),
             pull_retrying: pods.iter().find_map(transient_pull_error),
             pods,
             rollout: Some(rollout),
+            awaiting_restart: evidence.awaiting_restart,
         };
     }
     if !has_pods(kind) {
-        return nothing();
+        return ScanResult::default();
     }
     let Some(selector) = workload_label_selector(&obj.data) else {
-        return nothing();
+        return ScanResult::default();
     };
     let selector = match current_revision_pods(client, obj, kind, namespace, &selector).await {
         RevisionPods::Matching(revision) => format!("{selector},{revision}"),
         RevisionPods::All => selector,
-        RevisionPods::NotCreated => return nothing(),
+        RevisionPods::NotCreated => return ScanResult::default(),
     };
-    let pods = list_pods_for_workload(client, namespace, &selector).await;
-    let terminal = pods.iter().find_map(classify_pod_terminal);
+    let Some(pods) = try_list_pods(client, namespace, &selector).await else {
+        return ScanResult::default();
+    };
+    if let Some(restarts) = restarts.as_deref_mut() {
+        restarts.note(&pods);
+    }
+    let evidence = pods_evidence(&pods, restarts);
     let pull_retrying = pods.iter().find_map(transient_pull_error);
     ScanResult {
-        terminal,
+        terminal: evidence.terminal,
         pods,
         pull_retrying,
         rollout: None,
+        awaiting_restart: evidence.awaiting_restart,
     }
 }
 
@@ -869,6 +1036,8 @@ pub fn rollout_not_ready_reason(
             n => message.push_str(&format!(", {n} old pods still running")),
         }
     }
+    // The note counts pods of every revision, so it follows the old pods.
+    message.push_str(&super::declared::availability_note(&obj.data, kind));
     if let Some(waiting) = current.iter().find_map(|p| pod_not_ready_reason(p)) {
         message.push_str("; ");
         message.push_str(&waiting);
@@ -894,7 +1063,7 @@ pub async fn live_not_ready_reason(
 }
 
 /// Return true when a pod's `Ready` condition is `True`.
-fn pod_ready(pod: &Value) -> bool {
+pub(super) fn pod_ready(pod: &Value) -> bool {
     pod_condition(pod, "Ready").and_then(|c| c.get("status").and_then(Value::as_str))
         == Some("True")
 }

@@ -233,7 +233,7 @@ in
         option = "extraSpec";
         message = "`${block}` sets ${
           lib.concatMapStringsSep " and " (f: "`${f} = true`") unsupported
-        }, which StackGres does not support here. StackGres supports pod credentials only on `s3` (`useIAMRole`) and `gcs` (`fetchCredentialsFromMetadataService`), so Kix rejected this instance.";
+        }, which StackGres does not support here. StackGres supports pod credentials only on `s3` (`useIAMRole`) and `gcs` (`fetchCredentialsFromMetadataService`).";
         fix =
           if t ? ambient then
             "Replace that setting with `${block}.${t.ambient.field} = true` to use pod credentials for `type = \"${config.type}\"`, or remove it and pass a Secret in `deps.storageCredentials`."
@@ -244,7 +244,7 @@ in
         assertion = !(ambient && credentialsGiven);
         id = "K5962";
         dependency = "storageCredentials";
-        message = "`${block}.${t.ambient.field or ""}` is `true`, which tells the database pods to use their own cloud credentials, while `storageCredentials` is also bound. StackGres uses only one credential source, so Kix rejected this instance.";
+        message = "`${block}.${t.ambient.field or ""}` is `true`, which tells the database pods to use their own cloud credentials, while `storageCredentials` is also bound. StackGres uses only one credential source.";
         fix = "To use pod credentials, remove `deps.storageCredentials` (or remove the `storageCredentials` alias from the Secret instance in this namespace), and set `deps.backupIdentity` on each `stackgres-cluster` instance unless the pods use node credentials. To use the Secret instead, remove `${t.ambient.field or ""}` from `extraSpec`.";
       }
       {
@@ -252,7 +252,7 @@ in
         dependency = "storageCredentials";
         message = "No storage credentials are configured: `deps.storageCredentials` is unset${
           lib.optionalString (t ? ambient) ", and `${block}.${t.ambient.field}` is not `true`"
-        }, so Kix rejected this instance.";
+        }.";
         fix =
           "Pass a Secret instance in `deps.storageCredentials`"
           +
@@ -265,7 +265,7 @@ in
         option = "credentialKeys";
         message = "`credentialKeys` sets ${
           lib.concatMapStringsSep ", " (k: "`${k}`") keysSet
-        }, which maps keys in a `storageCredentials` Secret, but `${block}.${t.ambient.field or ""}` is `true` so this instance uses pod credentials instead of a Secret. Kix rejected this instance.";
+        }, which maps keys in a `storageCredentials` Secret, but `${block}.${t.ambient.field or ""}` is `true` so this instance uses pod credentials instead of a Secret.";
         fix = "Remove `credentialKeys` to use pod credentials, or remove `${t.ambient.field or ""}` from `extraSpec` and pass a Secret in `deps.storageCredentials`.";
       }
     ];

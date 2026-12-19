@@ -85,7 +85,7 @@ rec {
             }
           else if channel == "workloadInterceptors" && result ? marks && !(builtins.isAttrs result.marks) then
             fail {
-              message = "hooks.${channel}.${name} returned `marks` of type ${builtins.typeOf result.marks}; `marks` must be an attribute set. Kix stopped evaluation.";
+              message = "hooks.${channel}.${name} returned `marks` of type ${builtins.typeOf result.marks}; `marks` must be an attribute set.";
               fix = "Return `marks` as an attribute set, or omit `marks`.";
             }
           else if
@@ -106,11 +106,11 @@ rec {
             fail {
               message =
                 if !(builtins.isAttrs result.spec) then
-                  "hooks.${channel}.${name} returned `spec` of type ${builtins.typeOf result.spec}; `spec` must be an attribute set. Kix stopped evaluation."
+                  "hooks.${channel}.${name} returned `spec` of type ${builtins.typeOf result.spec}; `spec` must be an attribute set."
                 else
                   "hooks.${channel}.${name} returned disallowed key${
                     lib.optionalString (builtins.length forbidden != 1) "s"
-                  } in `spec`: ${lib.concatMapStringsSep ", " (k: "`${k}`") forbidden}. Kix stopped evaluation.";
+                  } in `spec`: ${lib.concatMapStringsSep ", " (k: "`${k}`") forbidden}.";
               fix = "Return `spec` as an attribute set of workload fields without `selector`, `template`, or `jobTemplate`. Return pod spec fields in `podSpec` instead.";
             }
           else if channel == "workloadInterceptors" && result ? marks then

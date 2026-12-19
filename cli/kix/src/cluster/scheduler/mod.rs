@@ -597,6 +597,7 @@ impl<'a> Run<'a> {
                 if let NodeId::Resource(rid) = &node_id {
                     self.skipped.push(rid.clone());
                 }
+                self.state.pass_on_changes(&node_id, false);
                 self.state.mark_terminal(&node_id, true);
                 self.checkpoints.terminal();
                 continue;
@@ -611,9 +612,10 @@ impl<'a> Run<'a> {
             let ctx = self.ctx.clone();
             let id = node_id.clone();
             let checked = self.state.is_checked(&node_id);
+            let inputs_changed = self.state.inputs_changed(&node_id);
             self.nodes_in_flight += 1;
             let handle = self.tasks.spawn(async move {
-                let out = execute_node(&ctx, &entry, checked).await;
+                let out = execute_node(&ctx, &entry, checked, &inputs_changed).await;
                 Done::Node(id, out)
             });
             self.kinds.insert(handle.id(), TaskKind::Node(node_id));
@@ -795,6 +797,10 @@ impl<'a> Run<'a> {
     /// discovery refresh completes; all other nodes promote their dependents
     /// immediately. An unchanged CRD was served before the run began, so its
     /// kinds are already in the discovery view and it needs no refresh.
+    ///
+    /// A node that changed the cluster, or depends on one that did, marks its
+    /// dependents, so their readiness waits do not count a failure reported
+    /// before the change ([`SchedulerState::pass_on_changes`]).
     fn node_ready(
         &mut self,
         node_id: &NodeId,
@@ -802,6 +808,12 @@ impl<'a> Run<'a> {
         apply_action: &ApplyAction,
         detail: NodeDetail,
     ) {
+        let changed = matches!(apply_action, ApplyAction::Created | ApplyAction::Configured)
+            || matches!(
+                detail,
+                NodeDetail::Rerun { .. } | NodeDetail::Replaced { .. }
+            );
+        self.state.pass_on_changes(node_id, changed);
         self.checkpoints.count(apply_action, &mut self.result);
         self.emit(DeployEvent::NodeStateChanged {
             node: node_id.clone(),
@@ -862,9 +874,10 @@ impl<'a> Run<'a> {
             }
         }
         if is_checked_unchanged(entry) {
+            let dependency_changed = !self.state.inputs_changed(node_id).is_empty();
             full = with_sentence(
                 &full,
-                &next_step_for_unchanged(entry, self.config.names_flags),
+                &next_step_for_unchanged(entry, dependency_changed, self.config.names_flags),
             );
         }
         self.emit(DeployEvent::NodeStateChanged {
@@ -1736,9 +1749,16 @@ fn is_checked_unchanged(entry: &PlanNodeEntry) -> bool {
 }
 
 /// Return the next step after an unchanged object failed its check. An
-/// import marker names its target, since the marker itself is fine.
-/// `names_flags` adds the `--on-error continue` alternative.
-fn next_step_for_unchanged(entry: &PlanNodeEntry, names_flags: bool) -> String {
+/// import marker names its target, since the marker itself is fine. When
+/// this deploy changed something the object depends on
+/// (`dependency_changed`), the failure message names those objects, and the
+/// fix may lie in them. `names_flags` adds the `--on-error continue`
+/// alternative.
+fn next_step_for_unchanged(
+    entry: &PlanNodeEntry,
+    dependency_changed: bool,
+    names_flags: bool,
+) -> String {
     let step = match (&entry.meta.import_target, &entry.id) {
         (Some(target), _) => {
             let ns = target
@@ -1750,6 +1770,9 @@ fn next_step_for_unchanged(entry: &PlanNodeEntry, names_flags: bool) -> String {
                 "Fix {}/{}{ns}, or whatever creates it, and deploy again",
                 target.kind, target.name
             )
+        }
+        (None, id) if dependency_changed => {
+            format!("Fix {id} or the changed objects it depends on, then deploy again")
         }
         (None, id) => format!("Fix {id} and deploy again"),
     };

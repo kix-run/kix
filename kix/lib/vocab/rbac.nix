@@ -120,17 +120,17 @@ rec {
     in
     if !(builtins.isPath file) then
       fail {
-        message = "scope.rbac.vendored expects a file path (such as ./rbac/clusterrole-manager-role.json, without quotes), but got ${builtins.typeOf file}. Kix stopped the build.";
+        message = "scope.rbac.vendored expects a file path (such as ./rbac/clusterrole-manager-role.json, without quotes), but got ${builtins.typeOf file}.";
         inherit fix;
       }
     else if baseNameOf (toString dir) != "rbac" || !(builtins.pathExists sources) then
       fail {
-        message = "scope.rbac.vendored refused ${shown} because it is not in an rbac/ directory next to a sources.txt file. Kix stopped the build. Only upstream roles fetched into rbac/ may use scope.rbac.vendored, because Kix warns instead of failing the build when their rules name unknown resources.";
+        message = "scope.rbac.vendored refused ${shown} because it is not in an rbac/ directory next to a sources.txt file. Only upstream roles fetched into rbac/ may use scope.rbac.vendored, because Kix warns instead of failing the build when their rules name unknown resources.";
         inherit fix;
       }
     else if !(builtins.elem fileName (vendoredFileNames (builtins.readFile sources))) then
       fail {
-        message = "scope.rbac.vendored refused ${shown} because rbac/sources.txt does not list this role. Kix stopped the build. Only upstream roles listed in rbac/sources.txt may use scope.rbac.vendored.";
+        message = "scope.rbac.vendored refused ${shown} because rbac/sources.txt does not list this role. Only upstream roles listed in rbac/sources.txt may use scope.rbac.vendored.";
         inherit fix;
       }
     else

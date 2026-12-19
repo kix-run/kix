@@ -178,7 +178,7 @@ lib.genAttrs removedInternals (
   name:
   kixlib.fail {
     id = "K9152";
-    message = "`kix.${name}` was removed, so Kix stopped evaluation. It was an internal Kix library function with no public replacement.";
+    message = "`kix.${name}` was removed. It was an internal Kix library function with no public replacement.";
     fix = "Remove the reference to `kix.${name}` from your package or cluster definition.";
   }
 )

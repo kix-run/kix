@@ -204,7 +204,7 @@ is a finding from the upstream source, not a default.
 3. If it replicates with configuration, configure it (keycloak's jdbc-ping,
    header 80-87).
 4. A ceiling needs evidence from upstream source, in the comment beside it
-   and in the header's `Limits:` line (grafana:84, 467; tempo:57). A
+   and in the header's `Limits:` line (grafana:84, 464; tempo:57). A
    program-wide limit is `meta.availability.max = "none";`; a limit that
    depends on config, wiring, or one workload is `availability.max` on that
    builder (pattern table, "Ceilings"). Both accept an optional `reason`
@@ -277,7 +277,9 @@ the defaults fails there.
   and maps `kix.contracts.smtp.helpers.settings` onto its own settings (vaultwarden,
   grafana, plausible, immich); one that keeps mail settings elsewhere calls
   `kix.contracts.smtp.helpers.server` for the egress only (keycloak). One that signs users in takes `oidc ? null` and calls
-  `kix.contracts.oidc.helpers.client` (grafana, harbor, immich).
+  `kix.contracts.oidc.helpers.client` (grafana, harbor, immich). If a package
+  takes an `smtp` or `oidc` dependency under another name, pass `arg = "<name>"`
+  to the helper so errors report that dependency name.
   A contract's own functions sit under its `helpers`, and its option schema
   under `options` (`options.oidc = kix.contracts.oidc.options { ... }`,
   `options.mail = kix.contracts.smtp.options`). Consumers hold the
@@ -301,8 +303,11 @@ the defaults fails there.
   (`kix/contracts/stable/redis.nix`).
 - A package that renames a dependency sets `deps.<arg>.renamedFrom = { name
   = "<old name>"; id = "K1234"; }`, with the id of the `error` change
-  record. The error for a missing dependency then carries the id and says
-  what the dependency was called before (`checkDepsKeys` and
+  record; a package outside Kix leaves `id` out. Setting `deps.<old name>` then
+  fails with `[<id>]` (or `[K3646]` when `id` is unset) and names `<arg>`,
+  and when no instance anywhere answers `<arg>`, the "no matching instance"
+  error names `<old name>` and includes `[<id>]` when `id` is set
+  (`checkDepsKeys` and
   `resolveArg` in `kix/lib/eval/resolve.nix`).
 - A consumer that reads an optional field (`username`, `extensions`, `tls`)
   handles its absence on a `kix.mkImport` stand-in
@@ -438,6 +443,9 @@ A refusal for a removed or renamed option starts with its change record's
 id in brackets, such as `[K0001] <pkg>: ...`. Take the id from
 `scripts/change-records.py next-id` (O26). People search CHANGELOG.md
 for the id, and tools match it.
+A package that publishes a second route declares a second `kix.options.ingress`
+set under a route id (such as `options.admin.ingress`) and calls `kix.expose`
+again with `route = "admin";` (package-review Na11).
 
 ### 9. Monitoring and alerts
 

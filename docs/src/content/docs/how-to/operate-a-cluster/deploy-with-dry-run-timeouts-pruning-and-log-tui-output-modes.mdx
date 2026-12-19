@@ -46,6 +46,22 @@ accepts minutes, seconds, or a bare number of seconds:
 The default is three minutes. Increase it for resources whose normal startup
 takes longer, such as a database restore or a large image pull.
 
+A Deployment, StatefulSet, or DaemonSet is ready when Kubernetes counts its
+pods as available. A pod counts as available once it has been ready for the
+workload's `spec.minReadySeconds`. A container with no readiness or startup
+probe is ready as soon as it starts. With no `minReadySeconds`, a container
+that crashes a second later can already count, and `kix deploy` succeeds.
+A readiness probe keeps a pod from counting until the probe passes. To also
+catch a container that starts, passes, and then crashes, set
+`minReadySeconds` on the workload. `kix deploy` then waits until the pods
+have stayed ready that long. A pod that crashes in that time counts only once
+it has been ready for `minReadySeconds` again. While new pods wait out
+`minReadySeconds`, `kix deploy` can show a count such as `2/2 updated pods
+ready, 1 old pod still running, 2 ready pods not yet available
+(minReadySeconds: 30)`. For that
+workload, `--timeout` does not run while ready pods wait out
+`minReadySeconds`, and the 5-minute limit grows by `minReadySeconds`.
+
 Some failures do not wait for the timeout. A pod in `ImagePullBackOff` or
 `CrashLoopBackOff`, a Job that has used up its retries, or a custom resource
 whose controller rejects it (a Cilium policy with `Valid=False`) fails the
@@ -59,6 +75,24 @@ image name is invalid. When the pull fails because of the network or the
 registry, such as a timeout, a reset connection, a 5xx answer, or a rate
 limit, the kubelet pulls again and Kix keeps waiting. If the timeout runs out
 first, the message shows the last pull error.
+
+A deploy can fix the cause of a crash without changing the crashing workload.
+For example, a Deployment's pods crash because a database grant is missing,
+and the deploy reruns a Job that adds the grant and that the Deployment
+depends on. When Kix then checks the Deployment, a container that was already
+crash-looping when Kix began to wait stops the deploy only once Kubernetes has
+restarted it and it has crashed again. Kix waits up to 5 minutes for that restart, the longest
+Kubernetes waits between restarts by default, and then for the normal timeout.
+A progress deadline that the Deployment passed before Kix began to wait does
+not stop the deploy. One that passes while Kix waits does. Kix waits the same
+way for a workload that the deploy changed, when the deploy also changed an
+object that the workload depends on.
+
+If Kubernetes has not restarted the container when the timeout runs out, the
+message says so. For a pod that does not belong to a Job, it also gives the
+`kubectl delete pod` command that replaces the pod with a new one at once.
+Other failures, such as a missing image or a container configuration error,
+still stop the deploy at once.
 
 Kix also checks objects it does not change. Before it deploys an object, it
 reads every unchanged object that the object depends on, directly or through

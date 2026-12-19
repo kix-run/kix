@@ -297,7 +297,7 @@ in
         in
         {
           assertion = controllerParses imageTag;
-          message = "image.tag \"${imageTag}\" is not a version the controller can parse, so Kix rejected it. Kix writes the tag's major.minor version to each runner set's app.kubernetes.io/version label, and the controller deletes any runner set whose label it cannot parse. Set image.tag to a major.minor.patch version without a \"v\" prefix or leading zeros (such as \"${release}\"), or remove image.tag to use the default.";
+          message = "image.tag \"${imageTag}\" is not a version the controller can parse. Kix writes the tag's major.minor version to each runner set's app.kubernetes.io/version label, and the controller deletes any runner set whose label it cannot parse. Set image.tag to a major.minor.patch version without a \"v\" prefix or leading zeros (such as \"${release}\"), or remove image.tag to use the default.";
         }
       )
       (kix.image.checkRelease {

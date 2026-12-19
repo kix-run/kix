@@ -107,7 +107,7 @@ in
         if (args.annotations or { }) ? ${key} || (args.extra.metadata.annotations or { }) ? ${key} then
           fail {
             id = "K9375";
-            message = "${builder} for ${args.kind or "?"} '${args.name or "?"}' sets the `${key}` annotation. Kix reserves this annotation for resources it generates automatically (such as network policies and PodDisruptionBudgets), so Kix rejected this resource.";
+            message = "${builder} for ${args.kind or "?"} '${args.name or "?"}' sets the `${key}` annotation. Kix reserves this annotation for resources it generates automatically (such as network policies and PodDisruptionBudgets).";
             fix = "Remove `${key}` from `annotations` and `extra.metadata.annotations`. If this resource selects pods created at runtime by an operator or controller, set the `${kixKeys.operandOf}` annotation (or use `kix.operandPolicy` with `operandOf`) instead.";
           }
         else
@@ -163,7 +163,7 @@ in
         else
           fail {
             id = "K5421";
-            message = "${builder} for ${args.kind or "?"} '${args.name or "?"}' sets `${first}` automatically and does not accept it as an argument, so Kix rejected this resource.";
+            message = "${builder} for ${args.kind or "?"} '${args.name or "?"}' sets `${first}` automatically and does not accept it as an argument.";
             fix = fixes.${first};
           };
 
@@ -250,13 +250,13 @@ in
         if !(args ? needs) then
           { }
         else if !(workloadKinds.isPodKind args) && !isRbac then
-          refuse "${subject} sets `needs`, which applies only to Kubernetes workloads and Pods (`Deployment`, `StatefulSet`, `DaemonSet`, `Job`, `CronJob`, `Pod`, `ReplicaSet`, and `ReplicationController`; got ${args.kind or "this kind"}). Kix rejected this resource." "Remove `needs` from this resource. Move it to the workload builder whose pods use these settings, or call `scope.createdPods` in `build` for pods an operator creates at runtime."
+          refuse "${subject} sets `needs`, which applies only to Kubernetes workloads and Pods (`Deployment`, `StatefulSet`, `DaemonSet`, `Job`, `CronJob`, `Pod`, `ReplicaSet`, and `ReplicationController`; got ${args.kind or "this kind"})." "Remove `needs` from this resource. Move it to the workload builder whose pods use these settings, or call `scope.createdPods` in `build` for pods an operator creates at runtime."
         else if !(builtins.isAttrs needs) then
-          refuse "${subject}: `needs` must be an attribute set of reasons, got ${builtins.typeOf needs}. Kix rejected this resource." "Set `needs` to an attribute set mapping each pod setting to a reason, such as `needs = { hostPath = \"<reason>\"; };`."
+          refuse "${subject}: `needs` must be an attribute set of reasons, got ${builtins.typeOf needs}." "Set `needs` to an attribute set mapping each pod setting to a reason, such as `needs = { hostPath = \"<reason>\"; };`."
         else if unknown != [ ] then
-          refuse "${subject} sets unknown key `needs.${builtins.head unknown}`. Kix rejected this resource. Allowed keys for this resource: ${builtins.concatStringsSep ", " allowed}." "Use an allowed `needs` key, or remove `needs.${builtins.head unknown}`."
+          refuse "${subject} sets unknown key `needs.${builtins.head unknown}`. Allowed keys for this resource: ${builtins.concatStringsSep ", " allowed}." "Use an allowed `needs` key, or remove `needs.${builtins.head unknown}`."
         else if badValues != [ ] then
-          refuse "${subject}: `needs.${builtins.head badValues}` must be a non-empty reason string (or, for settings with values, a non-empty attribute set of non-empty reason strings). Kix rejected this resource." "Set `needs.${builtins.head badValues}` to a non-empty string explaining why the pods need this setting${lib.optionalString (builtins.elem (builtins.head badValues) podSecurity.keyedControls) ", or map each value to its reason with `{ \"<value>\" = \"<reason>\"; }`"}."
+          refuse "${subject}: `needs.${builtins.head badValues}` must be a non-empty reason string (or, for settings with values, a non-empty attribute set of non-empty reason strings)." "Set `needs.${builtins.head badValues}` to a non-empty string explaining why the pods need this setting${lib.optionalString (builtins.elem (builtins.head badValues) podSecurity.keyedControls) ", or map each value to its reason with `{ \"<value>\" = \"<reason>\"; }`"}."
         else
           needs;
 
@@ -277,7 +277,7 @@ in
           refuse =
             message: fix:
             fail {
-              message = "scope.createdPods: ${message} Kix stopped the build.";
+              message = "scope.createdPods: ${message}";
               inherit fix;
             };
           topKeys = if builtins.isAttrs args then builtins.attrNames args else [ ];
@@ -383,7 +383,7 @@ in
           fail {
             message = "${builder} for ${args.kind or "?"} '${args.name or "?"}' sets `needs` for ${builtins.concatStringsSep ", " stale}, but its pod spec does not use ${
               if builtins.length stale == 1 then "it" else "them"
-            }. Kix rejected this resource.";
+            }.";
             fix = "Remove the unused `needs` entries, or guard them with `lib.optionalAttrs` under the same option condition that enables the pod setting.";
           };
 
@@ -396,7 +396,7 @@ in
           null
         else
           fail {
-            message = "${builder} for ${args.kind or "?"} '${args.name or "?"}' sets `needs.clusterAdmin`, but this resource does not bind `cluster-admin` or grant `*` on `apiGroups`, `resources`, and `verbs`. Kix rejected this resource.";
+            message = "${builder} for ${args.kind or "?"} '${args.name or "?"}' sets `needs.clusterAdmin`, but this resource does not bind `cluster-admin` or grant `*` on `apiGroups`, `resources`, and `verbs`.";
             fix = "Remove `needs.clusterAdmin`.";
           };
 
@@ -591,7 +591,7 @@ in
           fail {
             message = "${subject} sets `serviceAccount` to ${
               if builtins.isString sa then "the string \"${sa}\"" else "a value of type `${builtins.typeOf sa}`"
-            }, but `serviceAccount` expects a built ServiceAccount resource. Kix stopped the build.";
+            }, but `serviceAccount` expects a built ServiceAccount resource.";
             fix = "Pass a ServiceAccount resource as `serviceAccount` (for example, `serviceAccount = self.sa;`), or pass the account name as `serviceAccountName`.";
           };
 
@@ -953,7 +953,7 @@ in
                 object = workloadObject;
                 message = "${builder} for ${subject} sets `${name}`, which is supported only on ${
                   lib.concatStringsSep " and " takenBy.${name}
-                } workloads. Kix stopped evaluation.";
+                } workloads.";
                 fix = "Remove `${name}` from the ${builder} call for ${subject}.";
               }
             else
@@ -1115,7 +1115,7 @@ in
               rawSpec.selector.matchLabels
             else if kindInfo.selectorRequired or false then
               fail {
-                message = "${kind} '${name}' (built with ${builder}) is missing spec.selector.matchLabels, which Kubernetes requires. Kix rejected this workload.";
+                message = "${kind} '${name}' (built with ${builder}) is missing spec.selector.matchLabels, which Kubernetes requires.";
                 fix = "Set `spec.selector.matchLabels = scope.selectorLabels;` in the ${builder} call.";
               }
             else if templateMeta ? labels then
@@ -1124,7 +1124,7 @@ in
               selectorLabels
             else
               fail {
-                message = "${kind} '${name}' (built with ${builder}) sets neither spec.selector.matchLabels nor ${templatePathText}.metadata.labels, so Kix cannot identify its pods and rejected this workload.";
+                message = "${kind} '${name}' (built with ${builder}) sets neither spec.selector.matchLabels nor ${templatePathText}.metadata.labels, so Kix cannot identify its pods.";
                 fix = "Set `${templatePathText}.metadata.labels` (for example, to `scope.selectorLabels`).";
               };
 
@@ -1281,7 +1281,7 @@ in
                 message =
                   "${kind} '${attrs.name or attrs.metadata.name or "?"}' (built with scope.mkHelmWorkload) sets "
                   + (if hasSelector then "neither spec.selector.matchLabels nor " else "no ")
-                  + "${templatePathText}.metadata.labels, so Kix cannot select its pods and rejected this workload.";
+                  + "${templatePathText}.metadata.labels, so Kix cannot select its pods.";
                 fix =
                   "Set `${templatePathText}.metadata.labels`"
                   + lib.optionalString hasSelector " (or `spec.selector.matchLabels`)"

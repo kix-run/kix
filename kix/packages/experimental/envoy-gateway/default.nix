@@ -746,7 +746,7 @@ in
                 "proxySpec.provider.kubernetes.envoyDeployment.patch modifies ${
                   lib.concatMapStringsSep ", " (p: "`${p}`") patchedProblems
                 } on the Envoy proxy Deployment for Gateway `${name}`. "
-                + "At availability \"${availability}\", patching replica count, rollout strategy, or pod placement bypasses Kix's derived spread constraints, PodDisruptionBudget, and replica-separation checks. Kix stopped evaluation.";
+                + "At availability \"${availability}\", patching replica count, rollout strategy, or pod placement bypasses Kix's derived spread constraints, PodDisruptionBudget, and replica-separation checks.";
               fix =
                 "Remove those paths from `proxySpec.provider.kubernetes.envoyDeployment.patch`."
                 + lib.optionalString (lib.any (p: patchedPaths.${p} != null) patchedProblems) (

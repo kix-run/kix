@@ -160,12 +160,12 @@ let
                 extraArgs.spec
               else
                 fail {
-                  message = "Network policy '${name}' gives a Cilium `spec` (with `endpointSelector`), and this cluster's network policy enforcer (${platform.provider}) writes a standard NetworkPolicy, so Kix rejected it.";
+                  message = "Network policy '${name}' gives a Cilium `spec` (with `endpointSelector`), and this cluster's network policy enforcer (${platform.provider}) writes a standard NetworkPolicy.";
                   fix = "Pass `selector`, `ingress`, and `egress` with rules from `scope.networkPolicyEnforcer.netpol` instead of `spec`.";
                 }
             else if extraArgs ? spec then
               fail {
-                message = "Network policy '${name}' sets both `selector` and `extraArgs.spec`, so Kix rejected it.";
+                message = "Network policy '${name}' sets both `selector` and `extraArgs.spec`.";
                 fix = "Remove `extraArgs.spec` and pass rules in `ingress` and `egress` alongside `selector`.";
               }
             else
@@ -250,7 +250,7 @@ let
         else
           fail {
             clusterOption = "cluster.network.apiServer.cidrs";
-            message = "A workload in this cluster needs network policy egress to the API server, and `cluster.network.apiServer.cidrs` is empty. A standard NetworkPolicy (${platform.provider}) can only reach the API server by address, so Kix stopped the build.";
+            message = "A workload in this cluster needs network policy egress to the API server, and `cluster.network.apiServer.cidrs` is empty. A standard NetworkPolicy (${platform.provider}) can only reach the API server by address.";
             fix =
               if seesServiceAddress then
                 "Set `cluster.network.apiServer.cidrs` to the address of the `kubernetes` Service as a /32 (`kubectl get service kubernetes -n default -o jsonpath='{.spec.clusterIP}'`), or set `cluster.network.serviceCidr` and Kix uses its first address."
@@ -302,7 +302,7 @@ let
         else if sources == [ ] then
           fail {
             clusterOption = "cluster.network.apiServer.sources";
-            message = "A workload in this cluster accepts calls from the API server (an admission webhook or an aggregated API), and `cluster.network.apiServer.sources` is empty. A standard NetworkPolicy (${platform.provider}) cannot name the API server, so Kix stopped the build.";
+            message = "A workload in this cluster accepts calls from the API server (an admission webhook or an aggregated API), and `cluster.network.apiServer.sources` is empty. A standard NetworkPolicy (${platform.provider}) cannot name the API server.";
             fix = "Set `cluster.network.apiServer.sources` to where the API server's calls come from: `{ cidr = \"...\"; }` for an address range, such as the control plane's subnets, or `{ namespace = \"...\"; podSelector = { ... }; }` for proxy pods.";
           }
         else
@@ -316,13 +316,13 @@ let
       nodesProblem =
         if !selectsNodes then
           fail {
-            message = "A network policy rule in this cluster names the nodes (`host`, `remote-node`, `cluster`, or a target on the host network), and on ${platform.provider} an ipBlock cannot match node addresses, so Kix stopped the build.";
+            message = "A network policy rule in this cluster names the nodes (`host`, `remote-node`, `cluster`, or a target on the host network), and on ${platform.provider} an ipBlock cannot match node addresses.";
             fix = "Remove the rule that names the nodes, or use a network policy enforcer that can match them, such as Cilium.";
           }
         else if nodeCidrs == [ ] then
           fail {
             clusterOption = "cluster.network.nodeCidrs";
-            message = "A network policy rule in this cluster names the nodes (`host`, `remote-node`, `cluster`, or a target on the host network), and `cluster.network.nodeCidrs` is empty. A standard NetworkPolicy (${platform.provider}) can only match the nodes by address, so Kix stopped the build.";
+            message = "A network policy rule in this cluster names the nodes (`host`, `remote-node`, `cluster`, or a target on the host network), and `cluster.network.nodeCidrs` is empty. A standard NetworkPolicy (${platform.provider}) can only match the nodes by address.";
             fix = "Set `cluster.network.nodeCidrs` to the address ranges of the cluster's nodes, such as the node subnets.";
           }
         else
@@ -666,7 +666,7 @@ let
         if (intent.scope or "namespaced") == "clusterwide" then
           fail {
             clusterOption = "networkPolicy.platformIntents.${intent.name}";
-            message = "Platform intent '${intent.name}' has `scope = \"clusterwide\"`, and this cluster's network policy enforcer (${platform.provider}) writes only namespaced NetworkPolicies, so Kix stopped the build.";
+            message = "Platform intent '${intent.name}' has `scope = \"clusterwide\"`, and this cluster's network policy enforcer (${platform.provider}) writes only namespaced NetworkPolicies.";
             fix = "Set `namespace` on the intent and remove `scope`, with one intent for each namespace the pods run in.";
           }
         else

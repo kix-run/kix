@@ -258,22 +258,24 @@ rec {
             key:
             let
               newName = renamedTo key;
-              renamedFrom = p1.depsEnrichment.${newName}.renamedFrom;
+              renamedId = p1.depsEnrichment.${newName}.renamedFrom.id or null;
             in
             if isImport then
               fail {
                 id = "K3646";
                 instance = instKey nsName instName;
                 dependency = key;
-                message = "${path}.${key} is set on a kix.mkImport instance. Imports describe resources managed outside Kix and take no dependencies, so Kix rejected it.";
+                message = "${path}.${key} is set on a kix.mkImport instance. Imports describe resources managed outside Kix and take no dependencies.";
                 fix = "Remove ${path}.${key}. To deploy this import after another instance, add ref.<namespace>.<instance> to instances.${nsName}.${instName}.extraDeps.";
               }
             else if newName != null then
               fail {
-                id = lib.removeSuffix "]" (lib.removePrefix "[" renamedFrom.id);
+                # Without a change id, the refusal takes K3646, the id for an
+                # unknown deps key.
+                id = if renamedId == null then "K3646" else lib.removeSuffix "]" (lib.removePrefix "[" renamedId);
                 instance = instKey nsName instName;
                 dependency = key;
-                message = "${path}.${key} uses a dependency name that this package renamed to '${newName}', so Kix rejected it.";
+                message = "This package renamed dependency '${key}' to '${newName}', but ${path}.${key} still uses the old name.";
                 fix = "Rename ${path}.${key} to ${path}.${newName}.";
               }
             else
@@ -284,9 +286,9 @@ rec {
                 message =
                   (
                     if taken == [ ] then
-                      "`${path}.${key}` is set, but this package takes no dependencies, so Kix rejected it instead of ignoring the value."
+                      "`${path}.${key}` is set, but this package takes no dependencies."
                     else
-                      "`${path}.${key}` is set, but this package has no `${key}` dependency, so Kix rejected it instead of ignoring the value."
+                      "`${path}.${key}` is set, but this package has no `${key}` dependency."
                   )
                   + (
                     if taken == [ ] then
@@ -337,9 +339,11 @@ rec {
       # The instances whose dependencies made auto-instantiation add the
       # requester, as `<namespace>/<name>`. Empty for a declared instance.
       addedFor ? [ ],
-      # `{ name; id; }` from the package's `deps.<arg>.renamedFrom`, when the
-      # dependency had another name in an earlier release. `id` is the id of
-      # the change record for the rename, such as "K1234".
+      # `{ name; id ? null; }` from the package's `deps.<arg>.renamedFrom`,
+      # when the dependency had another name in an earlier release. `id` is
+      # the id of the change record for the rename, such as "K1234". Without
+      # it, the refusal for a leftover deps key takes K3646, the id for an
+      # unknown deps key, and the missing-dependency error carries no id.
       renamedFrom ? null,
     }:
     let
@@ -399,7 +403,7 @@ rec {
       refuse {
         message = "${consumerPath}.deps.${argName} ${
           if builtins.isList explicitOverride then "includes" else "points to"
-        } ref.${selfRef.namespace}.${selfRef.instanceName}, which is the instance itself. An instance cannot depend on itself, so Kix rejected it.";
+        } ref.${selfRef.namespace}.${selfRef.instanceName}, which is the instance itself. An instance cannot depend on itself.";
         fix =
           if builtins.isList explicitOverride then
             "Remove ref.${selfRef.namespace}.${selfRef.instanceName} from ${consumerPath}.deps.${argName}, or replace it with a ref to another instance."
@@ -545,7 +549,10 @@ rec {
         refuse {
           # Older packages give the id in brackets, as an error printed it.
           id =
-            if renamedFrom == null then null else lib.removeSuffix "]" (lib.removePrefix "[" renamedFrom.id);
+            if (renamedFrom.id or null) == null then
+              null
+            else
+              lib.removeSuffix "]" (lib.removePrefix "[" renamedFrom.id);
           message =
             "dependency '${argName}' has no matching instance in namespace '${requesterNamespace}'."
             +

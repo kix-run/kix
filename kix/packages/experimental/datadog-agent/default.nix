@@ -359,7 +359,7 @@ in
   deps.datadogOperator.assertions = dep: [
     {
       assertion = !(dep.out ? release) || lib.versions.majorMinor dep.out.release == operatorRelease;
-      message = "deps.datadogOperator runs Datadog Operator ${dep.out.release}. This package builds a DatadogAgent resource for Datadog Operator ${operatorRelease}, so Kix rejected this instance.";
+      message = "deps.datadogOperator runs Datadog Operator ${dep.out.release}. This package builds a DatadogAgent resource for Datadog Operator ${operatorRelease}.";
       fix = "Point deps.datadogOperator at a matching Datadog Operator instance, or update kix/packages/experimental/datadog-agent for that operator version.";
     }
   ];
@@ -369,7 +369,7 @@ in
     [
       {
         assertion = registryOf config.image == registryOf config.clusterAgent.image;
-        message = "image.repository uses registry \"${registryOf config.image}\" while clusterAgent.image.repository uses \"${registryOf config.clusterAgent.image}\". The Datadog Operator sets a single registry path (global.registry) for both images, so Kix rejected this instance.";
+        message = "image.repository uses registry \"${registryOf config.image}\" while clusterAgent.image.repository uses \"${registryOf config.clusterAgent.image}\". The Datadog Operator sets a single registry path (global.registry) for both images.";
         fix = "Use the same registry path in both image.repository and clusterAgent.image.repository.";
         option = "clusterAgent.image";
       }
@@ -550,7 +550,7 @@ in
           else
             scope.fail {
               dependency = "datadogOperator";
-              message = "deps.datadogOperator does not expose out.operandSelectors. This package needs the DatadogAgent CRD and pod labels from a managed datadog-operator instance, so Kix stopped the build.";
+              message = "deps.datadogOperator does not expose out.operandSelectors. This package needs the DatadogAgent CRD and pod labels from a managed datadog-operator instance.";
               fix = "Point deps.datadogOperator at a packages.experimental.datadog-operator instance in the same namespace with deps.datadogOperator = ref.<namespace>.<instance>.";
             };
         operatorNamespace = (scope.forService datadogOperator).namespaceName;
@@ -560,7 +560,7 @@ in
           else
             scope.fail {
               dependency = "datadogOperator";
-              message = "deps.datadogOperator runs in namespace \"${operatorNamespace}\", which differs from this instance's namespace. The Datadog Operator watches only its own namespace, so Kix stopped the build.";
+              message = "deps.datadogOperator runs in namespace \"${operatorNamespace}\", which differs from this instance's namespace. The Datadog Operator watches only its own namespace.";
               fix = "Move this instance to namespace \"${operatorNamespace}\", or move the datadog-operator instance to namespace \"${ns}\".";
             };
 
@@ -596,19 +596,19 @@ in
           if extra ? global && extra.global ? localService && extra.global.localService ? nameOverride then
             scope.fail {
               option = "extraSpec";
-              message = "extraSpec sets global.localService.nameOverride. out.dogstatsdHost, out.traceUrl, and generated caller network policies all target the operator's default Service \"${name}-agent\", so Kix stopped the build.";
+              message = "extraSpec sets global.localService.nameOverride. out.dogstatsdHost, out.traceUrl, and generated caller network policies all target the operator's default Service \"${name}-agent\".";
               fix = "Remove global.localService.nameOverride from extraSpec. To change the \"<instance>-agent\" Service name prefix, rename this instance.";
             }
           else if (extra.features.clusterChecks.useClusterChecksRunners or false) == true then
             scope.fail {
               option = "extraSpec";
-              message = "extraSpec sets features.clusterChecks.useClusterChecksRunners = true. This package creates no network policy for separate cluster check runner pods, which would block them from reaching Datadog or the Cluster Agent when network policies are enabled, so Kix stopped the build.";
+              message = "extraSpec sets features.clusterChecks.useClusterChecksRunners = true. This package creates no network policy for separate cluster check runner pods, which would block them from reaching Datadog or the Cluster Agent when network policies are enabled.";
               fix = "Remove features.clusterChecks.useClusterChecksRunners from extraSpec (or set it to false). By default, the node agents run the cluster checks dispatched by the Cluster Agent.";
             }
           else if ownedEnvSet != [ ] then
             scope.fail {
               option = "extraSpec";
-              message = "extraSpec sets ${lib.concatStringsSep ", " ownedEnvSet} in override.nodeAgent.env or override.clusterAgent.env, overriding environment variables managed by this package. Kix stopped the build.";
+              message = "extraSpec sets ${lib.concatStringsSep ", " ownedEnvSet} in override.nodeAgent.env or override.clusterAgent.env, overriding environment variables managed by this package.";
               fix = "Remove DD_USE_DOGSTATSD, DD_API_KEY, and DD_CLUSTER_AGENT_AUTH_TOKEN from extraSpec.override, and configure dogstatsd.enabled, deps.apiKey, or deps.clusterAgentToken instead.";
             }
           else

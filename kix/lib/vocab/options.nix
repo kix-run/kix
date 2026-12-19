@@ -285,7 +285,7 @@ in
       type = lib.types.listOf lib.types.str;
       default = [ ];
       example = [ "www.example.com" ];
-      description = "Additional hostnames added to the Ingress or HTTPRoute alongside `host`. In Gateway mode, a listener must accept each hostname or evaluation fails. The instance's public URL (`self.exposure.url`) still uses `host`.";
+      description = "Additional hostnames added to the Ingress or HTTPRoute alongside `host`. In Gateway mode, a listener must accept each hostname or evaluation fails. The route's public URL (`self.exposure.url`, or `self.<route>Exposure.url` for a named route) still uses `host`.";
     };
     annotations = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;

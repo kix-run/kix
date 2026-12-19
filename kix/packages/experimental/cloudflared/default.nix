@@ -174,7 +174,7 @@ in
                 scope.fail {
                   id = "K1277";
                   option = "replicas";
-                  message = "replicas is ${toString config.replicas}. The connector Deployment needs at least 1 pod to open the tunnel, so Kix stopped the build.";
+                  message = "replicas is ${toString config.replicas}. The connector Deployment needs at least 1 pod to open the tunnel.";
                   fix = "Set replicas to 1 or higher, omit replicas to use the default, or remove this instance to stop the tunnel.";
                 };
             selector.matchLabels = scope.selectorLabels;

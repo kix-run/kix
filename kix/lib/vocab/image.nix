@@ -88,7 +88,7 @@ in
       {
         assertion = builtins.elem tagMinor accepted;
         option = path;
-        message = "${path} \"${tag}\" is not a ${acceptedText} release. Kix rejected it because ${reason}.";
+        message = "${path} \"${tag}\" is not a ${acceptedText} release. It must be one because ${reason}.";
         fix =
           "Set ${path} to a tag from the ${acceptedText} release series, or remove ${path} to use the default."
           + lib.optionalString (fix != null) " ${fix}";

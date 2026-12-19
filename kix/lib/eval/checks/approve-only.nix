@@ -75,7 +75,7 @@ in
       if !((autoInstances.${b.ns} or { }) ? ${b.instName}) then
         fail {
           instance = instKey b.ns b.instName;
-          message = "`instances.${b.ns}.${b.instName}.package` is not set, and Kix did not add '${b.instName}' in namespace '${b.ns}' from `availablePackages`. Kix stopped evaluation.";
+          message = "`instances.${b.ns}.${b.instName}.package` is not set, and Kix did not add '${b.instName}' in namespace '${b.ns}' from `availablePackages`.";
           fix = "Set `instances.${b.ns}.${b.instName}.package`, or remove this block. If you meant to set `approve` for an automatic instance, check its namespace and name.";
         }
       else if b.extra != { } then
@@ -83,7 +83,7 @@ in
           instance = instKey b.ns b.instName;
           message = "`instances.${b.ns}.${b.instName}` sets ${
             lib.concatMapStringsSep ", " (k: "`${k}`") (builtins.attrNames b.extra)
-          } without `package`. An instance block without `package` can set only `approve`. Kix stopped evaluation.";
+          } without `package`. An instance block without `package` can set only `approve`.";
           fix = "Set `instances.${b.ns}.${b.instName}.package` to configure this instance, or keep only `approve`.";
         }
       else

@@ -278,7 +278,7 @@ rec {
     else
       fail {
         id = "K9267";
-        message = "${site} for ${declares} received unknown argument(s): ${list unknown}. Kix rejected this CRD declaration.";
+        message = "${site} for ${declares} received unknown argument(s): ${list unknown}.";
         fix = "Rename or remove the unknown argument(s). Accepted arguments: ${list accepted}.";
       };
 
@@ -305,25 +305,25 @@ rec {
       if required && isCustom && lib.hasSuffix ".k8s.io" group then
         fail {
           id = "K2286";
-          message = "${declaredBy} does not set holdsData for ${group}/${kind}, so Kix rejected this CRD declaration. ${group} is a custom API group, and Kix uses holdsData to flag resources that store data before deleting or replacing them.";
+          message = "${declaredBy} does not set holdsData for ${group}/${kind}. ${group} is a custom API group, and Kix uses holdsData to flag resources that store data before deleting or replacing them.";
           fix = "Add holdsData = true when deleting a ${kind} loses data stored nowhere else, such as a bucket or a snapshot. Add holdsData = false when it does not, such as a policy or a route. If the answer depends on the resource spec, set holdsData to a function (cr: ...) that returns true or false.";
         }
       else if required && isCustom then
         fail {
           id = "K0951";
-          message = "${declaredBy} does not set holdsData for ${group}/${kind}, so Kix rejected this CRD declaration. Kix uses holdsData to flag resources that store data before deleting or replacing them.";
+          message = "${declaredBy} does not set holdsData for ${group}/${kind}. Kix uses holdsData to flag resources that store data before deleting or replacing them.";
           fix = "Add holdsData = true when deleting a ${kind} loses data stored nowhere else, such as a database, volume, storage pool, or message queue. Add holdsData = false when it does not, such as monitoring rules, certificates, policies, routes, or configuration. If the answer depends on the resource spec, set holdsData to a function (cr: ...) that returns true or false.";
         }
       else
         null
     else if !builtins.isBool holdsData && !builtins.isFunction holdsData then
       fail {
-        message = "${declaredBy}: holdsData for ${group}/${kind} must be true, false, or a function, got ${builtins.toJSON holdsData}. Kix rejected this CRD declaration.";
+        message = "${declaredBy}: holdsData for ${group}/${kind} must be true, false, or a function, got ${builtins.toJSON holdsData}.";
         fix = "Set holdsData to true when deleting a ${kind} loses data (such as a database or storage pool), or false when it does not. If the answer depends on the resource spec, set holdsData to a function (cr: ...) that returns true or false.";
       }
     else if !isCustom then
       fail {
-        message = "${declaredBy}: holdsData is not accepted for ${group}/${kind}, so Kix rejected this declaration. Kix already determines whether resources in ${group} hold data.";
+        message = "${declaredBy}: holdsData is not accepted for ${group}/${kind}. Kix already determines whether resources in ${group} hold data.";
         fix = "Remove holdsData from this declaration.";
       }
     else
@@ -363,17 +363,17 @@ rec {
     in
     if !builtins.isList listed then
       fail {
-        message = "${declaredBy}: replaceOnChange for ${group}/${kind} must be a list of field paths, got ${builtins.typeOf listed}. Kix rejected this declaration.";
+        message = "${declaredBy}: replaceOnChange for ${group}/${kind} must be a list of field paths, got ${builtins.typeOf listed}.";
         fix = "Set replaceOnChange to a list of field paths, such as [ \"spec\" ]. When a field or label name contains a dot, write that path as a list of strings, such as [ [ \"metadata\" \"labels\" \"app.kubernetes.io/version\" ] ].";
       }
     else if wrong != [ ] then
       fail {
-        message = "${declaredBy}: replaceOnChange for ${group}/${kind} contains an invalid field path: ${builtins.toJSON (builtins.head wrong)}. Kix rejected this declaration.";
+        message = "${declaredBy}: replaceOnChange for ${group}/${kind} contains an invalid field path: ${builtins.toJSON (builtins.head wrong)}.";
         fix = "Write each path as a non-empty dotted string (such as \"spec.source\", with no leading, trailing, or consecutive dots), or as a non-empty list of strings when a name contains a dot (such as [ \"metadata\" \"labels\" \"app.kubernetes.io/version\" ]).";
       }
     else if listed != [ ] && !(facts.isForeignGroup "${group}/v1") then
       fail {
-        message = "${declaredBy}: replaceOnChange is not accepted for ${group}/${kind}, so Kix rejected this declaration. Kix already tracks immutable fields for kinds in ${group}.";
+        message = "${declaredBy}: replaceOnChange is not accepted for ${group}/${kind}. Kix already tracks immutable fields for kinds in ${group}.";
         fix = "Remove replaceOnChange from this declaration.";
       }
     else
@@ -423,7 +423,7 @@ rec {
     fail: declaredBy: groupKind:
     fail {
       id = "K2788";
-      message = "${declaredBy} does not set controller for ${groupKind}, so Kix rejected this CRD declaration. Kix creates custom resources after their controller is ready and deletes them before it, so the controller can remove their finalizers.";
+      message = "${declaredBy} does not set controller for ${groupKind}. Kix creates custom resources after their controller is ready and deletes them before it, so the controller can remove their finalizers.";
       fix = "Set controller to the Deployment, StatefulSet, or DaemonSet that reconciles or reads ${groupKind} objects (such as controller = self.operator;), a workload imported with kix.mkImport, or a list of them. Set controller = null; when no workload in the cluster handles this kind, or when another package runs the controller and cannot be referenced here.";
     };
 

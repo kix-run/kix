@@ -170,13 +170,13 @@ in
       {
         assertion = stated == [ ];
         option = "extensionVersions";
-        message = "extensionVersions cannot set ${lib.concatStringsSep ", " stated} because extensions on cnpg-cluster already sets the version for this Database. Kix stopped the build.";
+        message = "extensionVersions cannot set ${lib.concatStringsSep ", " stated} because extensions on cnpg-cluster already sets the version for this Database.";
         fix = "Remove ${lib.concatStringsSep ", " stated} from extensionVersions. To change the installed version, update image and provides in extensions on the cnpg-cluster instance.";
       }
       {
         assertion = unrequested == [ ];
         option = "extensionVersions";
-        message = "extensionVersions includes extensions not requested in extensions or by any connected application: ${lib.concatStringsSep ", " unrequested}. Kix stopped the build.";
+        message = "extensionVersions includes extensions not requested in extensions or by any connected application: ${lib.concatStringsSep ", " unrequested}.";
         fix = "Remove ${lib.concatStringsSep ", " unrequested} from extensionVersions, or add the missing extension names to extensions.";
       }
       {

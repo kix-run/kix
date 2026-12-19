@@ -321,10 +321,7 @@ in
               acc: fn:
               helpers.mergeCollide {
                 inherit (scope') fail;
-                error = names: {
-                  message = "Multiple `build` entries define the same part (${names}), and Kix does not allow one `build` entry to overwrite another.";
-                  fix = "Give each part a unique name (for example, set `partName` or `exposurePart` on `kix.expose`, or `monitorPart` or `rulesPart` on `kix.monitor`), or use `partsOverlays` on the instance to modify an existing part.";
-                };
+                error = helpers.duplicatePartsError;
               } acc (callBuildFn self fn)
             ) { } rawBuildEntries;
           in
@@ -451,7 +448,7 @@ in
               instance = instKey namespaceName instanceName;
               message = "PersistentVolumeClaim '${
                 (builtins.head claims).name or "?"
-              }' is built directly by this package, so Kix stopped evaluation. Only a dedicated claim package (whose `root` resource is the PersistentVolumeClaim, such as `packages.persistent-volume-claim`) can build one.";
+              }' is built directly by this package. Only a dedicated claim package (whose `root` resource is the PersistentVolumeClaim, such as `packages.persistent-volume-claim`) can build one.";
               fix =
                 "Take a `storage` dependency in `build` and mount it with "
                 + "`kix.mount.pvc storage { mountPath = ...; }` (disable built-in persistence if importing a Helm chart), "

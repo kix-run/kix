@@ -1,0 +1,3 @@
+# 2026-12-18 · `cli/kix/src/cluster/readiness/terminal.rs` · `RegistryUnavailable` and `SignatureValidationFailed` are not treated as image pull failures.
+
+The kubelet reports a failed pull under one of three waiting reasons: `ErrImagePull`, `RegistryUnavailable`, or `SignatureValidationFailed` (`evalCRIPullErr` in upstream `pkg/kubelet/images/image_manager.go`). `container_failure` in `terminal.rs` recognises only `ErrImagePull`, `ImagePullBackOff`, `InvalidImageName` and `ImageInspectError`, so a pod stuck on an unreachable registry or a failed signature check never fails the wait and runs into the timeout instead.

@@ -111,9 +111,7 @@ let
     in
     (
       r.instance == "appns/app"
-      &&
-        r.message
-        == "${builder} for ${object} does not accept `${argument}`, so Kix rejected this resource."
+      && r.message == "${builder} for ${object} does not accept `${argument}`."
       && lib.hasInfix "`extra.${argument} = ...;`" r.fix
       && lib.hasInfix "Resources and out" r.fix
     )
@@ -221,8 +219,7 @@ in
       );
     in
     (
-      r.message
-      == "scope.mkResource for Service 'web' does not accept `port`, so Kix rejected this resource."
+      r.message == "scope.mkResource for Service 'web' does not accept `port`."
       && lib.hasInfix "only if `port` is a top-level Kubernetes manifest field" r.fix
       && lib.hasInfix "Check the spelling of `port`" r.fix
     )
