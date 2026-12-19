@@ -2799,7 +2799,7 @@ mod tests {
                 Vec::new()
             }
         }
-        let bytes: &[u8] = crate::eval::fixtures::KIX_ENTERPRISE_TEST_JSON;
+        let bytes: &[u8] = crate::eval::fixtures::BUNDLE_TEST_JSON;
         let graph = crate::plan::fixtures::bundle_test();
         let build = crate::build_source::Build::carried(bytes.to_vec(), "bundle-test", |_| {
             Ok((Carried, graph))

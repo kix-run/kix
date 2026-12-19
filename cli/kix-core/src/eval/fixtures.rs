@@ -11,7 +11,7 @@ use crate::eval::store_graph::{PackageNode, ResourceNode, StoreGraph};
 use crate::manifest::keys;
 
 /// The `bundle-test` build as stored, for tests that need its bytes.
-pub const KIX_ENTERPRISE_TEST_JSON: &[u8] = include_bytes!("../../tests/fixtures/bundle-test.json");
+pub const BUNDLE_TEST_JSON: &[u8] = include_bytes!("../../tests/fixtures/bundle-test.json");
 
 /// Load and validate the `bundle-test` fixture graph (26 manifests).
 pub fn bundle_test() -> StoreGraph {
