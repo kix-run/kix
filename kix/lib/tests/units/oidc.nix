@@ -626,9 +626,10 @@ in
       }).credentials.failed.dependency == "studioOidc"
       && (clientOf { oidc = broken; }).credentials.failed.dependency == "oidc"
       && named.endpoints.failed.dependency == "studioOidc"
-      && lib.hasInfix "`studioOidc` dependency" named.endpoints.failed.message
+      && lib.hasPrefix "deps.studioOidc does not set" named.endpoints.failed.message
+      && lib.hasInfix "values from https://login.example.com/.well-known/openid-configuration." named.endpoints.failed.fix
       && default.endpoints.failed.dependency == "oidc"
-      && lib.hasInfix "`oidc` dependency" default.endpoints.failed.message
+      && lib.hasPrefix "deps.oidc does not set" default.endpoints.failed.message
       && !(good.endpoints ? failed)
       && !(good.credentials ? failed)
       && good.issuerUrl == "https://login.example.com"

@@ -389,13 +389,13 @@ in
           from = "app@example.org";
         }).credentials.failed.dependency == "smtp"
       && plainAs.failed.dependency == "alertSmtp"
-      && lib.hasPrefix "deps.alertSmtp uses" plainAs.failed.message
+      && lib.hasPrefix "deps.alertSmtp has" plainAs.failed.message
       && plainDefault.failed.dependency == "smtp"
-      && lib.hasPrefix "deps.smtp uses" plainDefault.failed.message
+      && lib.hasPrefix "deps.smtp has" plainDefault.failed.message
       && noSenderAs.failed.dependency == "alertSmtp"
-      && lib.hasInfix "`alertSmtp` dependency" noSenderAs.failed.message
+      && lib.hasInfix "`out.from` on deps.alertSmtp." noSenderAs.failed.message
       && noSenderDefault.failed.dependency == "smtp"
-      && lib.hasInfix "`smtp` dependency" noSenderDefault.failed.message
+      && lib.hasInfix "`out.from` on deps.smtp." noSenderDefault.failed.message
       &&
         (settingsAs {
           smtp = depOf relayOut;

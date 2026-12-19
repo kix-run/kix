@@ -89,8 +89,8 @@ let
               endpoints =
                 out.endpoints or (scopeFail {
                   dependency = arg;
-                  message = "The `${arg}` dependency does not set `out.endpoints`. This package does not use OIDC discovery, so it needs the endpoints listed.";
-                  fix = "In a `kix.mkImport` provider, set `out.endpoints = { authorizationUrl = \"...\"; tokenUrl = \"...\"; userinfoUrl = \"...\"; };`. For Keycloak, wire a `packages.experimental.oidc-client` instance, which sets `out.endpoints` automatically.";
+                  message = "deps.${arg} does not set `out.endpoints`, and this package needs the provider's authorization, token, and userinfo URLs from it.";
+                  fix = "If deps.${arg} is a kix.mkImport, add `out.endpoints = { authorizationUrl = \"...\"; tokenUrl = \"...\"; userinfoUrl = \"...\"; };` to it, with the `authorization_endpoint`, `token_endpoint`, and `userinfo_endpoint` values from ${lib.removeSuffix "/" out.issuerUrl}/.well-known/openid-configuration. If the provider is a Keycloak instance in this cluster, point deps.${arg} at a `packages.experimental.oidc-client` instance, which sets `out.endpoints` itself.";
                 });
             }
         );
@@ -130,8 +130,8 @@ let
     scopeFail:
     scopeFail {
       id = "K6136";
-      message = "`kix.contracts.oidc.helpers.client` no longer takes an `options` argument. Single sign-on is on whenever the dependency is wired, so the helper does not need the package's options.";
-      fix = "Remove `options` from the `kix.contracts.oidc.helpers.client` call in this package.";
+      message = "`kix.contracts.oidc.helpers.client` no longer takes `options`, but this call passes it.";
+      fix = "Remove the `options` argument, such as `options = config.oidc;`, from this `kix.contracts.oidc.helpers.client` call.";
     };
 in
 contract

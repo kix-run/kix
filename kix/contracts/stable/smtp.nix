@@ -112,8 +112,8 @@ let
         else if sender == null then
           scopeFail {
             dependency = arg;
-            message = "No sender email address is set on this instance (`mail.from`) or on its `${arg}` dependency (`out.from`), so Kix cannot configure outbound mail.";
-            fix = "Set out.from on the SMTP instance, or mail.from on this instance.";
+            message = "No sender address is set in `mail.from` on this instance or in `out.from` on deps.${arg}.";
+            fix = "Set `mail.from` on this instance, such as `mail.from = \"noreply@example.org\";`, or set `out.from` on the instance that deps.${arg} points at.";
           }
         else
           found // { from = sender; };
@@ -188,8 +188,8 @@ let
       if out.tls == "none" && external then
         scopeFail {
           dependency = arg;
-          message = "deps.${arg} uses `tls = \"none\"` but does not set `external = false`. Kix treats the SMTP server as outside the cluster and will not send mail or credentials to it unencrypted.";
-          fix = "Set tls to \"starttls\" (usually port 587) or \"implicit\" (usually port 465) on its out. A server inside the cluster sets external = false.";
+          message = "deps.${arg} has `out.tls = \"none\"`, but a server outside the cluster must use TLS. Kix treats a server as outside the cluster unless its `out` sets `external = false`.";
+          fix = "Set `out.tls` to \"starttls\" (usually port 587) or \"implicit\" (usually port 465) on the instance that deps.${arg} points at. If that server runs in this cluster, set `out.external = false` there instead.";
         }
       else
         {
