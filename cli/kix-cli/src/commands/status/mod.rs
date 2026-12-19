@@ -254,14 +254,17 @@ fn no_deploy(cluster: Option<&str>, deployed: &[String], place: &Place) -> miett
 /// Return the error for saved objects in `paths` that hold no current
 /// deploy of Kix cluster `cluster`, or none of any Kix cluster.
 fn no_saved_deploy(cluster: Option<&str>, deployed: &[String], paths: &str) -> miette::Report {
-    const HOLD: &str = "Next: check that the saved objects hold the cluster's Activation, ActivationHead, \
-                        PackageInstanceRevision, and PackageInstance objects. \
-                        `kubectl get activations.kix.run,activationheads.kix.run,packageinstancerevisions.kix.run,packageinstances.kix.run -A --show-managed-fields -o json` \
-                        lists them.";
+    let group = kix::manifest::keys::GROUP;
+    let hold = format!(
+        "Next: check that the saved objects hold the cluster's Activation, ActivationHead, \
+         PackageInstanceRevision, and PackageInstance objects. \
+         `kubectl get activations.{group},activationheads.{group},packageinstancerevisions.{group},packageinstances.{group} -A --show-managed-fields -o json` \
+         lists them."
+    );
     match cluster {
         Some(cluster) if deployed.is_empty() => miette!(
             "Kix cluster '{cluster}' has no current deploy in the saved objects ({paths}), \
-             and no other Kix cluster has one there.\n{HOLD}"
+             and no other Kix cluster has one there.\n{hold}"
         ),
         Some(cluster) => miette!(
             "Kix cluster '{cluster}' has no current deploy in the saved objects ({paths}). \
@@ -270,7 +273,7 @@ fn no_saved_deploy(cluster: Option<&str>, deployed: &[String], paths: &str) -> m
             deployed.join(", ")
         ),
         None => {
-            miette!("No Kix cluster has a current deploy in the saved objects ({paths}).\n{HOLD}")
+            miette!("No Kix cluster has a current deploy in the saved objects ({paths}).\n{hold}")
         }
     }
 }
