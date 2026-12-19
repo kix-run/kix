@@ -254,6 +254,13 @@ enabled `loki-logs` agent (`settings`, plus `hostAuth.settings` and
 `grafana` instance. Because `X-Scope-OrgID` only identifies a tenant and does
 not authenticate callers, network policies remain the access control.
 
+Choose `tenants.enabled` before Loki stores logs. Changing it later hides
+the logs stored so far, because Loki then reads other tenants. With a
+bucket, the `bucket-guard` init container records the setting on the
+claim and refuses a change: the pod stays in `Init:Error`, then
+`Init:CrashLoopBackOff` as Kubernetes retries it, and the container's log
+says how to go back or go ahead.
+
 Define alerting and recording rule groups for Loki's ruler under
 `rules.<tenant>.<file>` (use the tenant `fake` when `tenants.enabled` is
 `false`). Alerting rules send notifications to an `alertmanager` dependency (or
@@ -379,10 +386,14 @@ rules. In a test this took 1.7 to 2.6 minutes each way, and `loki-logs`
 retried the pushes Loki refused.
 
 The two packages cannot run side by side under one instance name. The
-Services, PodDisruptionBudget, and topology spread of the `loki` package
-select every pod of the instance, so they also select the other
+headless Service, PodDisruptionBudget, and topology spread of the `loki`
+package select every pod of the instance, so they also select the other
 package's pods. The steps stop the old package before the new one
-starts. In this example the instance is `loki` in namespace `logs`.
+starts. The Service named after the instance selects only its own
+package's pods, so it can stay in place. An instance that an older
+version of the `loki` package deployed has a Service that selects every
+pod: deploy it once with this version before the move, which restarts
+its pods. In this example the instance is `loki` in namespace `logs`.
 
 1. Before moving to `loki` with three pods, list the delete requests of
    every tenant with `GET /loki/api/v1/delete`, whatever their status.
@@ -396,12 +407,12 @@ starts. In this example the instance is `loki` in namespace `logs`.
    is 24h. In a test with a period of one minute, the lines of a processed
    request read back on `loki`. After a move back to `loki-microservices`,
    send again every request whose lines still read back.
-2. Delete the old workloads and the Service named after the instance,
-   and wait for their pods to stop. From `loki`:
+2. Delete the old workloads, and wait for their pods to stop. From
+   `loki`:
 
    <Command
      commands={[
-       "kubectl -n logs delete statefulset/loki service/loki",
+       "kubectl -n logs delete statefulset/loki",
        "kubectl -n logs wait --for=delete pod -l app.kubernetes.io/instance=loki,app.kubernetes.io/name=loki --timeout=180s",
      ]}
    />
@@ -411,20 +422,17 @@ starts. In this example the instance is `loki` in namespace `logs`.
    <Command
      commands={[
        "kubectl -n logs delete deployment,statefulset -l app.kubernetes.io/instance=loki,app.kubernetes.io/name=loki",
-       "kubectl -n logs delete service/loki",
        "kubectl -n logs wait --for=delete pod -l app.kubernetes.io/instance=loki,app.kubernetes.io/name=loki --timeout=180s",
      ]}
    />
 
    With `ingester.wal.flush_on_shutdown`, which both packages turn on with
-   a bucket unless `settings` turns it off, each ingester flushes its chunks to the bucket as it stops,
-   while the network policy that lets it reach the bucket still exists.
-   An ingester that has not finished after 120 seconds is killed, and
-   what it had not flushed stays on its claim. The deploy changes the
-   Service last. Until then, the Service of the `loki` package would send
-   pushes to any ready pod of `loki-microservices`, and the components
-   other than the distributors and the gateway answer a push with 404,
-   which `loki-logs` drops without a retry.
+   a bucket unless `settings` turns it off, each ingester flushes its
+   chunks to the bucket as it stops, while the network policy that lets it
+   reach the bucket still exists. An ingester that has not finished after
+   120 seconds is killed, and what it had not flushed stays on its claim.
+   The Service named after the instance has no endpoints until the deploy
+   in step 3 changes it, and `loki-logs` retries the pushes it refuses.
 3. Change `package` and the storage options, and deploy with `--prune`,
    which removes the old package's Services, policies, and monitor.
 
@@ -446,9 +454,9 @@ starts. In this example the instance is `loki` in namespace `logs`.
 
 The rulers' write-ahead logs stay on the old claims, so recorded samples
 that had not yet been sent by remote write are lost. Both packages check a
-change of `bucketFrom` against the day recorded on their claims. The new
-claims are empty, so nothing refuses a changed `bucketFrom` during the
-move. Keep it as it was.
+change of `bucketFrom` or `tenants.enabled` against what their claims
+recorded. The new claims are empty, so nothing refuses a change of either
+during the move. Keep both as they were.
 
 ## Check the stack
 

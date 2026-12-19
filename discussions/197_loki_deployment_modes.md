@@ -457,23 +457,31 @@ Each phase is one pull request, red-teamed before it opens.
   pods.
 - **The move, each way** (monitoring guide; header of
   `loki-microservices`): keep the name, bucket, `bucketFrom`, schema,
-  tenants, retention, and rules. Delete the old workloads and the Service
-  named after the instance, and wait for the pods to stop, so the
-  ingesters flush while their policy to the bucket still exists. Then
-  deploy with `--prune`, check the newest lines, and delete the old
-  StatefulSets' claims by hand.
+  tenants, retention, and rules. Delete the old workloads and wait for
+  the pods to stop, so the ingesters flush while their policy to the
+  bucket still exists. Then deploy with `--prune`, check the newest
+  lines, and delete the old StatefulSets' claims by hand.
 - **The two cannot run side by side under one name.** Both packages put
   the instance's selector labels on every pod, and the `loki` package's
-  Services, PodDisruptionBudget, and spread select by those labels alone.
-  On kind, without the Service delete, the old Service sent pushes to a
-  compactor of the new package until the deploy changed it last, and
-  `loki-logs` dropped 1431 lines on 404 answers. The `loki` package's pods,
-  deployed over `loki-microservices`, stayed Pending, and the scheduler
-  named their spread. Its headless Service listed the other package's
-  pods, and with one memberlist label the two ingester rings merged. With
+  headless Service, PodDisruptionBudget, and spread select by those labels
+  alone, because they follow its StatefulSet's selector, which Kubernetes
+  cannot change. The `loki` package's pods, deployed over
+  `loki-microservices`, stayed Pending, and the scheduler named their
+  spread. With one memberlist label the two ingester rings merged. With
   `loki-microservices` labelling its ring
-  `<namespace>/<name>/loki-microservices`, the rings stayed apart. The selector overlap is a library matter
-  (housekeeping).
+  `<namespace>/<name>/loki-microservices`, the rings stayed apart. The
+  selector overlap is a library matter (housekeeping).
+- **The Service named after the instance stays.** The `loki` package's
+  pods carry `app.kubernetes.io/component: single-binary`, and its
+  Service `<name>` selects by it; `loki-microservices` names its gateway's
+  Service the same and selects the gateway. During a move the old Service
+  therefore has no endpoints until the deploy changes it. Before the
+  label, the old Service sent pushes to a compactor of the new package,
+  and `loki-logs` dropped 1431 lines on 404 answers (Vector's Loki sink
+  retries a 5xx or a refused connection, and drops a 404). With the label,
+  a move each way kept the Service, and `loki-logs` dropped none of 8,393
+  numbered lines. A `loki` instance deployed before the label must be
+  deployed once first, which restarts its pods.
 - **Delete requests** stay in the bucket. Queriers hide the lines of
   every stored request, processed or not, and the compactor deletes only
   what ingesters had flushed, so a request is applied in full only when

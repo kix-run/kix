@@ -34,14 +34,14 @@ let
         option = "lokiDatasource.tenants";
         dependency = "loki";
         message = "lokiDatasource.tenants is empty, but deps.loki requires a tenant ID on every query (out.tenants.enabled = true). Without a tenant ID, Loki rejects all queries from Grafana.";
-        fix = "Set lokiDatasource.tenants to one or more tenant IDs (for example, [ \"team-a\" ]), or set tenants.enabled = false on the Loki instance.";
+        fix = "Set lokiDatasource.tenants to one or more tenant IDs (for example, [ \"team-a\" ]), or set tenants.enabled = false on the Loki instance, which hides the logs it already holds (with a bucket, Loki's bucket-guard init container refuses the change, and its log gives the steps).";
       }
     else if enabled == false && tenants != [ ] then
       fail {
         option = "lokiDatasource.tenants";
         dependency = "loki";
         message = "lokiDatasource.tenants is set, but deps.loki has multi-tenancy disabled (out.tenants.enabled = false). In single-tenant mode, Loki ignores X-Scope-OrgID and serves all logs from the \"fake\" tenant.";
-        fix = "Remove lokiDatasource.tenants (or set it to [ ]), or set tenants.enabled = true on the Loki instance.";
+        fix = "Remove lokiDatasource.tenants (or set it to [ ]), or set tenants.enabled = true on the Loki instance, which hides the logs it already holds (with a bucket, Loki's bucket-guard init container refuses the change, and its log gives the steps).";
       }
     else if builtins.length tenants > 1 && acrossTenants == false then
       fail {

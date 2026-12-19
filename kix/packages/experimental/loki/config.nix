@@ -436,8 +436,8 @@ let
     else if renamed != [ ] then
       scope.fail {
         option = "settings.schema_config.configs";
-        message = "When deps.s3Bucket is set, every entry with object_store = \"filesystem\" in settings.schema_config.configs must set index.prefix = \"index_\" and index.period = \"24h\" so the bucket-guard init container can check existing index tables on the PersistentVolumeClaim. Non-matching entries: ${builtins.toJSON renamed}.";
-        fix = "Set index = { prefix = \"index_\"; period = \"24h\"; } on every entry with object_store = \"filesystem\" in settings.schema_config.configs.";
+        message = "settings.schema_config.configs has periods with object_store = \"filesystem\" whose index.prefix is not \"index_\" or whose index.period is not \"24h\": ${builtins.toJSON renamed}. With deps.s3Bucket, the check that runs before Loki starts (the bucket-guard init container) finds the filesystem index tables on the PersistentVolumeClaim only under that prefix and period.";
+        fix = "Set index = { prefix = \"index_\"; period = \"24h\"; } on every entry with object_store = \"filesystem\" in settings.schema_config.configs. Renaming the index of a period that already holds logs hides them, so do this only for a period that holds none.";
       }
     else if wrong == [ ] && startsOnTime then
       merged
@@ -456,12 +456,14 @@ let
     "retention_stream"
   ];
 
-  # Refuse retention periods Loki refuses at start, or applies wrongly.
-  # A period is a whole number of days, since the compactor deletes whole
-  # 24h index tables (operations/storage/retention.md upstream), and a
-  # stream's period is at least a day (Limits.Validate in
-  # pkg/validation/limits.go). `option` is the path of the retention
-  # option set, and a null `period` is left to the default.
+  # Refuse retention periods Loki refuses at start, and periods that are
+  # not whole days. A stream's period is at least a day (Limits.Validate
+  # in pkg/validation/limits.go). The whole-day rule is this package's:
+  # Loki 3.7.11 expires chunk by chunk (pkg/compactor/retention/
+  # expiration.go), and its docs ask for a multiple of the index period
+  # only for the deprecated Table Manager (housekeeping). `option` is the
+  # path of the retention option set, and a null `period` is left to the
+  # default.
   retentionProblems =
     {
       option,
@@ -478,7 +480,7 @@ let
     in
     lib.optional (period != null && lib.mod (seconds period) day != 0) {
       option = "${option}.period";
-      message = "${option}.period is \"${period}\", which is not a multiple of 24 hours. Loki expires logs in whole 24-hour index tables.";
+      message = "${option}.period is \"${period}\", which is not a whole number of days. This package takes retention periods in whole days.";
       fix = "Set ${option}.period to a whole number of days (such as \"168h\" or \"30d\"), or to \"0s\" to keep logs indefinitely.";
     }
     ++ map (s: {
@@ -488,7 +490,7 @@ let
     }) short
     ++ map (s: {
       option = "${option}.streams";
-      message = "The ${option}.streams entry for ${s.selector} sets period = \"${s.period}\", which is not a multiple of 24 hours. Loki expires logs in whole 24-hour index tables.";
+      message = "The ${option}.streams entry for ${s.selector} sets period = \"${s.period}\", which is not a whole number of days. This package takes retention periods in whole days.";
       fix = "Set period on that entry to a whole number of days (a multiple of 24h, such as \"48h\" or \"8760h\").";
     }) partDays;
 
@@ -538,6 +540,35 @@ let
       "object_store"
     ]
   ];
+
+  # The first Loki release that accepts every key the built-in settings
+  # write: Loki 3.6.23 and older exit at start on
+  # `compactor.deletion_marker_object_store_prefix`, which the bucket
+  # settings set. Without a bucket, 3.4.6 to 3.6.23 accept the config.
+  markerSince = "3.7.0";
+
+  # Refuse an `image.tag` that names a Loki release older than
+  # `markerSince` when `merged` sets the deletion marker prefix. A tag that
+  # names no version, such as `latest` or a build of a branch, passes.
+  checkImage =
+    image: merged:
+    let
+      version = kix.image.version image;
+      # A prerelease of 3.7.0 counts as 3.7.0.
+      release = if version == null then null else builtins.head (lib.splitString "-" version);
+    in
+    if
+      release != null
+      && (merged.compactor or { }) ? deletion_marker_object_store_prefix
+      && kix.versionAtLeast release markerSince == false
+    then
+      scope.fail {
+        option = "image.tag";
+        message = "image.tag is \"${image.tag}\", which names a version before ${markerSince}. Loki releases before ${markerSince} exit at start on `compactor.deletion_marker_object_store_prefix`, which this instance's config.yaml sets.";
+        fix = "Set image.tag to Loki ${markerSince} or later, or remove image.tag to run the package's own release. For an image built from Loki ${markerSince} or later under a version of its own, tag it with the Loki version it was built from, such as \"3.7.11-<suffix>\", or with a tag that names no version.";
+      }
+    else
+      merged;
 
   # Return the rendered config.yaml: `settings` over `builtinConfig`, nulls
   # removed. Each of `parts` (from tenants.nix and rules.nix) adds
@@ -609,24 +640,26 @@ let
         fix = "Remove it from settings. To change the bucket or endpoint, configure the provider bound to deps.s3Bucket.";
       }
     else
-      checkSchema bucket (
-        lib.filterAttrsRecursive (_: v: v != null) (
-          kix.mergeGuarded
-            {
-              inherit scope;
-              option = "settings";
-              locked =
-                lockedPaths {
-                  onBucket = bucket != null;
-                  inherit ring;
-                }
-                ++ partsOf "locked";
-            }
-            (builtinConfig {
-              inherit config bucket ring;
-              extra = map (p: p.settings or { }) parts;
-            })
-            config.settings
+      checkImage config.image (
+        checkSchema bucket (
+          lib.filterAttrsRecursive (_: v: v != null) (
+            kix.mergeGuarded
+              {
+                inherit scope;
+                option = "settings";
+                locked =
+                  lockedPaths {
+                    onBucket = bucket != null;
+                    inherit ring;
+                  }
+                  ++ partsOf "locked";
+              }
+              (builtinConfig {
+                inherit config bucket ring;
+                extra = map (p: p.settings or { }) parts;
+              })
+              config.settings
+          )
         )
       );
 in

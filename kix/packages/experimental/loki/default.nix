@@ -116,13 +116,17 @@
 # a `bucketFrom` on or before a day for which the claim holds filesystem
 # index. It records `bucketFrom` on the claim (`/var/loki/bucket-from`),
 # and later refuses a different date when the recorded one or the new one
-# has begun. Its log names the date to set. A refused pod stays in
-# `Init:Error`, and the StatefulSet does not replace a pod that is not
-# ready: after correcting `bucketFrom` and deploying, delete the pod. A new,
-# empty claim accepts any date, so moving `bucketFrom` at the same time as
-# losing the claim goes unnoticed. On kind, a claim holding today's
-# filesystem index refused yesterday's date and took tomorrow's; a recorded
-# future date moved to a later one, and then to today, which was refused.
+# has begun. Its log names the date to set. It also records
+# `tenants.enabled` (`/var/loki/tenants-enabled`) and refuses a change of
+# it, and its log says how to change it anyway. A refused pod stays in
+# `Init:Error`, then `Init:CrashLoopBackOff` as Kubernetes retries it, and
+# the StatefulSet does not replace a pod that is not
+# ready: after correcting the setting and deploying, delete the pod. A new,
+# empty claim accepts any date and either tenants setting, so changing
+# them at the same time as losing the claim goes unnoticed. On kind, a
+# claim holding today's filesystem index refused yesterday's date and took
+# tomorrow's; a recorded future date moved to a later one, and then to
+# today, which was refused.
 #
 # Never give Loki's bucket a lifecycle rule that expires objects by age,
 # such as garage-bucket's `lifecycle.expireAfterDays`. Such a rule deletes
@@ -187,8 +191,9 @@
 # get the same whole-day checks as `retention`. The first override, and
 # each tenant's first rules below, add a volume to the pod, so that deploy
 # restarts it. The health check names a tenant when tenants are on.
-# Changing `tenants.enabled` on an instance that holds logs hides them,
-# and nothing refuses it. On kind, with tenants on, a line pushed as one
+# Changing `tenants.enabled` on an instance that holds logs hides them.
+# With a bucket, `bucket-guard` refuses the change (above); without one,
+# nothing refuses it. On kind, with tenants on, a line pushed as one
 # tenant could be read as that tenant only, and as both together with
 # `querier.multi_tenant_queries_enabled`. A query without a tenant was
 # refused.
@@ -366,8 +371,8 @@
 # Going back from three pods to one takes the same steps the other way:
 # delete the StatefulSet, declare the `storage` instance, set
 # `availability = "none"`, and deploy. The per-pod claims
-# (`data-<name>-<n>`) are the StatefulSet's, not Kix's, so `kix gc` does
-# not list them; delete them with kubectl. On kind, a pod printed numbered
+# (`data-<name>-<n>`) belong to the StatefulSet, so `kix gc` does not
+# list them; delete them with kubectl. On kind, a pod printed numbered
 # lines while three pods became one, and all 3,682 read back from the one
 # pod on a new claim.
 # On kind (steps 3, 5, 6, 7), the deploy took 80 seconds after the delete,
@@ -378,13 +383,18 @@
 # Moving to loki-microservices, or back from it: both read the same bucket
 # layout, so an instance on a bucket with no filesystem period keeps its
 # logs when only its `package` and storage options change. Delete the
-# StatefulSet and the Service `<name>`, wait for the pods to stop, and
-# deploy with `--prune`. Delete the old pods' claims before any later
-# move: each holds a copy of the delete requests that a pod started on it
-# uploads over the bucket's. Tested with three pods. The two cannot run side
-# by side under one
-# instance name: this package's Services, PodDisruptionBudget, and spread
-# select every pod of the instance, the other package's too. The header of
+# StatefulSet, wait for the pods to stop, and deploy with `--prune`.
+# Delete the old pods' claims before any later move: each holds a copy of
+# the delete requests that a pod started on it uploads over the bucket's.
+# Tested with three pods. The pods carry `app.kubernetes.io/component:
+# single-binary`, and the Service `<name>` selects by it, so until the
+# deploy changes that Service it sends nothing to the other package's
+# pods. An instance last deployed by an older version of this package has
+# a Service without the label: deploy it once first, which restarts its
+# pods. The two cannot run side by side under one instance name: the
+# headless Service, the PodDisruptionBudget, and the spread select every
+# pod of the instance, the other package's too, because they follow the
+# StatefulSet's selector, which Kubernetes cannot change. The header of
 # loki-microservices gives the steps each way and what was tested on kind.
 #
 # Beside a workload whose own `storage` dependency is optional (Grafana),
@@ -512,6 +522,20 @@
 # In a test, 3.7.8 started on a claim that 3.7.10 had written, reported
 # ready, and read its logs. In a test, 3.7.10 did the same with a claim that
 # 3.7.11 had written. To go back, deploy the previous package version.
+# With a bucket, the build refuses an `image.tag` that names a release
+# before 3.7.0: Loki 3.4.6 to 3.6.23 exit at start on
+# `compactor.deletion_marker_object_store_prefix`, which the bucket
+# settings set. Without a bucket they accept the config.
+# The first deploy after the pods gained the label
+# `app.kubernetes.io/component: single-binary` restarts them once, one at a
+# time, and then changes the Service `<name>` to select by it. The policies
+# Kix derives for that Service's callers (`<caller>-to-<name>-ingress` and
+# each caller's egress rule) select by the label too, and wait for the
+# Service. A Prometheus server's scrape policies select by the
+# StatefulSet's selector, so the pods not yet restarted stay scrapeable. On
+# kind, with three pods and a pod printing lines throughout, the deploy
+# needed no flag and no line was lost; with a Prometheus scraping every 5
+# seconds, each pod's `up` dropped only while that pod restarted.
 
 {
   scope,
@@ -547,6 +571,18 @@ let
   tenants = import ./tenants.nix { inherit lib kix; };
   rules = import ./rules.nix { inherit lib kix; };
   ring = import ./ring.nix { inherit lib; };
+
+  # Every pod of this package carries this label, and the Service named
+  # after the instance selects by it. loki-microservices names its gateway
+  # Service the same, and its pods carry other `app.kubernetes.io/component`
+  # values, so during a move between the two packages the old Service never
+  # sends a request to a pod of the other. The StatefulSet's selector stays
+  # without the label, because Kubernetes cannot change it on an existing
+  # StatefulSet. The headless Service does too: Kix applies it before the
+  # StatefulSet, so with the label it would list none of the pods that
+  # have not yet restarted with it, and the first pod to restart would
+  # find no peer through it (`memberlist.join_members`).
+  podLabel."app.kubernetes.io/component" = "single-binary";
 
   # One pod without a bucket: its claim holds every chunk, and a second
   # pod cannot read it. With a bucket, three pods above `none`, so one can
@@ -702,8 +738,8 @@ in
             {
               id = "K9368";
               dependency = "storage";
-              message = "This instance has deps.s3Bucket and availability \"${availability}\", so it runs ${toString replicas} replicas, each on a claim of its own (storage.size and storage.storageClassName), but deps.storage is bound to ${storageName}. One pod at a time can mount that claim.";
-              fix = "Kix binds a claim in namespace ${scope.namespaceName} named or aliased storage even when deps.storage is unset or null. If ${storageName} is Loki's old claim, remove it from the cluster definition and size the new claims with storage.size. If it belongs to another workload, give it another instance name or aliases = [ \"<name>Storage\" ] and wire that workload with deps.storage = ref.${scope.namespaceName}.<claim>. To keep one replica on that claim, set availability = \"none\" on this instance. With kix.modules.experimental.monitoring, wire the bucket through monitoring.loki.s3Bucket. If Loki already runs on that claim, delete its StatefulSet (kubectl delete statefulset ${name} -n ${scope.namespaceName}) just before the deploy: Kubernetes cannot add the new claims to the running pod.";
+              message = "This instance has deps.s3Bucket and availability \"${availability}\", so it runs ${toString replicas} replicas, each on a claim of its own (storage.size and storage.storageClassName), but deps.storage is bound to ${storageName}. The replicas cannot share that one claim.";
+              fix = "If ${storageName} is Loki's old claim, remove it and any deps.storage that names it from the cluster definition, set storage.size for the new claims, and delete Loki's StatefulSet just before the deploy (kubectl delete statefulset ${name} -n ${scope.namespaceName}), because Kubernetes cannot add the new claims to the running pod. If the claim belongs to another workload, set aliases = [ \"<name>Storage\" ] on it and deps.storage = ref.${scope.namespaceName}.<claim> on that workload, so that Kix no longer binds it to Loki. If that claim's instance is named storage, Kix binds it by its name too, and a new name gives the workload a new, empty claim, so copy the data first. If Loki should keep one replica on that claim, set availability = \"none\" on this instance. With kix.modules.experimental.monitoring, name the bucket in monitoring.loki.s3Bucket. That module names Grafana's claim instance storage, so also set monitoring.grafana.persistence.enabled = false, which keeps Grafana's data in an emptyDir that a restart empties, or monitoring.grafana.enabled = false.";
             }
           else if hasFilesystemPeriod then
             {
@@ -715,7 +751,7 @@ in
                 else
                   "in settings.schema_config.configs"
               }). Logs under that period are on one claim, which the other pods cannot read.";
-              fix = "To keep one replica, set availability = \"none\" on this instance. Once retention has deleted every log stored before ${bucket.from}, set bucketFrom to ${filesystemFrom} or earlier, which drops the filesystem period, and remove filesystem periods from settings.schema_config.configs.";
+              fix = "To keep one replica, set availability = \"none\" on this instance and bind a persistent-volume-claim instance as deps.storage. Once retention has deleted every log stored before ${bucket.from}, set bucketFrom to ${filesystemFrom} or earlier, which drops the filesystem period, and remove filesystem periods from settings.schema_config.configs.";
             }
           else
             { };
@@ -934,6 +970,7 @@ in
                 ${if replicated then "podManagementPolicy" else null} = "Parallel";
                 selector.matchLabels = scope.selectorLabels;
                 template = {
+                  metadata.labels = podLabel;
                   metadata.annotations = {
                     "checksum/config" = self.configMap.out.contentHash;
                   }
@@ -975,6 +1012,8 @@ in
                           BUCKET_FROM = bucket.from;
                           DATA_DIR = dataPath;
                           MARKER_FILE = "${dataPath}/bucket-from";
+                          TENANTS_ENABLED = lib.boolToString config.tenants.enabled;
+                          TENANTS_FILE = "${dataPath}/tenants-enabled";
                         }
                         // lib.optionalAttrs (!hasFilesystemPeriod) { NO_FILESYSTEM_PERIOD = "1"; }
                       );
@@ -1133,6 +1172,7 @@ in
           |> kix.service.fromWorkload {
             inherit name;
             labels."app.kubernetes.io/component" = "server";
+            spec.selector = podLabel;
           }
           |> scope.mkResource;
 

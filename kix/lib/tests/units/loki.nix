@@ -763,7 +763,10 @@ in
       onBucket = sts (withBucket { });
       plain = sts { };
       guard = builtins.head onBucket.spec.template.spec.initContainers;
-      guardEnv = builtins.listToAttrs (map (e: lib.nameValuePair e.name (e.value or null)) guard.env);
+      envOf = g: builtins.listToAttrs (map (e: lib.nameValuePair e.name (e.value or null)) g.env);
+      guardEnv = envOf guard;
+      guardEnvOf =
+        args: (envOf (builtins.head (sts args).spec.template.spec.initContainers)).TENANTS_ENABLED;
       cfg = lokiConfig (manifests (lokiCluster (withBucket { })));
       off = lokiConfig (
         manifests (
@@ -777,6 +780,12 @@ in
       guard.name == "bucket-guard"
       && guardEnv.BUCKET_FROM == "2026-01-01"
       && guardEnv.MARKER_FILE == "/var/loki/bucket-from"
+      && guardEnv.TENANTS_ENABLED == "false"
+      && guardEnv.TENANTS_FILE == "/var/loki/tenants-enabled"
+      &&
+        guardEnvOf (withBucket {
+          tenants.enabled = true;
+        }) == "true"
       && builtins.any (m: m.mountPath == "/var/loki") guard.volumeMounts
       && onBucket.spec.template.spec.terminationGracePeriodSeconds == 120
       && cfg.ingester.wal.flush_on_shutdown
@@ -830,6 +839,41 @@ in
       && policy { } == null
     )
     || throw "loki outside egress: ${builtins.toJSON https}";
+
+  # With a bucket, an image.tag older than Loki 3.7.0 is refused: those
+  # releases exit at start on the deletion marker prefix the bucket settings
+  # set. 3.7.0 and its prerelease build, 3.10.0 (compared by number), a tag
+  # that names no version, a build tagged with the Loki version it carries,
+  # and an old tag without a bucket all build. An old version with a suffix is refused.
+  loki-image-before-3-7 =
+    let
+      tagged = tag: {
+        image = {
+          inherit tag;
+          digest = null;
+        };
+      };
+      refused = refusalOf (withBucket (tagged "v3.6.23"));
+    in
+    (
+      lokiFails (withBucket (tagged "3.6.23"))
+      && lokiFails (withBucket (tagged "2.9.4"))
+      && !lokiFails (withBucket (tagged "3.7.0"))
+      && !lokiFails (withBucket (tagged "3.7.0-rc.1"))
+      && !lokiFails (withBucket (tagged "main-1a2b3c4"))
+      && !lokiFails (withBucket (tagged "3.10.0"))
+      && !lokiFails (withBucket (tagged "latest"))
+      && lokiFails (withBucket (tagged "3.6.23-amd64"))
+      && !lokiFails (withBucket (tagged "3.7.11-own-build"))
+      && !lokiFails (withBucket { })
+      && !lokiFails { config = tagged "3.6.23"; }
+      && refused.option == "image.tag"
+      && lib.hasInfix "compactor.deletion_marker_object_store_prefix" refused.message
+      && lib.hasInfix "3.7.0 or later" refused.fix
+      && lib.hasInfix "names a version before 3.7.0" refused.message
+      && lib.hasInfix "the Loki version it was built from" refused.fix
+    )
+    || throw "loki image before 3.7: ${builtins.toJSON refused}";
 
   # Refusals read through their text: K8214 for the old retention keys, and
   # a key in settings pointing at the dependency's credentials.

@@ -133,7 +133,7 @@ in
         option = "${a.option}.sinks.loki.tenant_id";
         dependency = "loki";
         message = "${a.option}.sinks.loki.tenant_id is not set, but deps.loki requires a tenant ID on every log push (out.tenants.enabled = true). Without a tenant ID, Loki rejects all logs from this agent.";
-        fix = "Set ${a.option}.sinks.loki.tenant_id to a Loki tenant ID, or set tenants.enabled = false on the Loki instance.";
+        fix = "Set ${a.option}.sinks.loki.tenant_id to a Loki tenant ID, or set tenants.enabled = false on the Loki instance, which hides the logs it already holds (with a bucket, Loki's bucket-guard init container refuses the change, and its log gives the steps).";
       }) untenanted
     );
 

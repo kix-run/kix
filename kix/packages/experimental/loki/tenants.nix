@@ -32,8 +32,12 @@ in
           enabled, Loki rejects requests without an `X-Scope-OrgID` header and
           stores each tenant's logs separately. When disabled, Loki stores and
           queries all logs under the tenant `fake`. Changing `tenants.enabled`
-          on an existing store hides previously written logs because Loki
-          looks under a different tenant prefix.
+          on a store that holds logs hides them, because Loki then reads
+          other tenants. With an `s3Bucket` dependency, the `bucket-guard`
+          init container records the setting on the claim and refuses a
+          change: the pod stays in `Init:Error`, then
+          `Init:CrashLoopBackOff` as Kubernetes retries it, and the
+          container's log says how to go ahead. Without a bucket, nothing refuses it.
 
           `X-Scope-OrgID` only identifies a tenant and does not authenticate
           callers: any workload that can reach Loki over the network can read
@@ -102,7 +106,7 @@ in
         t:
         map (k: {
           option = "${option t}.limits.${k}";
-          message = "${option t}.limits sets ${k} directly. Configure per-tenant retention through ${option t}.retention instead so Kix can validate the duration.";
+          message = "${option t}.limits sets ${k} directly. Per-tenant retention goes in ${option t}.retention, where the build checks the duration.";
           fix = "Remove ${k} from ${option t}.limits and set ${option t}.retention.${
             if k == "retention_period" then "period" else "streams"
           } instead.";
@@ -134,7 +138,7 @@ in
           message = "tenants.overrides configures ${
             lib.concatMapStringsSep ", " builtins.toJSON notFake
           }, but tenants.enabled is false. In single-tenant mode, Loki stores all logs under the tenant \"fake\" and ignores overrides for other tenants.";
-          fix = "Set tenants.enabled = true, or move those overrides under tenants.overrides.fake.";
+          fix = "Move those overrides under tenants.overrides.fake, or set tenants.enabled = true, which hides the logs Loki already holds (with a bucket, Loki's bucket-guard init container refuses the change, and its log gives the steps).";
         }
         ++ retentionInLimits;
       retentions = map (t: {

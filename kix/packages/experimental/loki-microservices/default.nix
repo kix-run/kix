@@ -116,13 +116,14 @@
 #     the ruler ring shares the rule groups among them
 #     (`ruler.enable_sharding`).
 #   - The `bucket-guard` init container runs on the compactor and records
-#     `bucketFrom` on its claim. It refuses a later `bucketFrom` once the
-#     recorded day has begun. Every other Loki workload requires the
+#     `bucketFrom` and `tenants.enabled` on its claim. It refuses a later
+#     `bucketFrom` once the recorded day has begun, and any change of
+#     `tenants.enabled`. Every other Loki workload requires the
 #     compactor, so Kix applies none of them until the compactor's pods
-#     are ready: a refused `bucketFrom` stops the deploy with the other
+#     are ready: a refused setting stops the deploy with the other
 #     workloads unchanged. The config map they share is updated before
 #     the compactor, though, so a pod of another component that restarts
-#     before the deploy is fixed reads the refused day.
+#     before the deploy is fixed reads the refused setting.
 #
 # Network policy: Kix derives the flows that go through a Service: the
 # gateway to the components above, query frontends to the querier Service
@@ -219,13 +220,12 @@
 #      and lines that delete requests hid but the compactor did not delete
 #      read back (below). List every tenant's requests, of any status,
 #      with `GET /loki/api/v1/delete`, to send again after a move back.
-#   2. Delete the old workloads and the Service `<name>`, and wait for
-#      their pods to stop. From the loki package:
-#        kubectl -n <ns> delete statefulset/<name> service/<name>
+#   2. Delete the old workloads, and wait for their pods to stop. From the
+#      loki package:
+#        kubectl -n <ns> delete statefulset/<name>
 #      From this package:
 #        kubectl -n <ns> delete deployment,statefulset \
 #          -l app.kubernetes.io/instance=<name>,app.kubernetes.io/name=<name>
-#        kubectl -n <ns> delete service/<name>
 #      Then, for either:
 #        kubectl -n <ns> wait --for=delete pod --timeout=180s \
 #          -l app.kubernetes.io/instance=<name>,app.kubernetes.io/name=<name>
@@ -233,7 +233,12 @@
 #      `settings` turns it off), the ingesters flush to the bucket as they
 #      stop, while the policies that let them reach it still exist. An
 #      ingester still flushing at 120 seconds is killed, and what it had
-#      not flushed stays on its claim.
+#      not flushed stays on its claim. The Service `<name>` stays: each
+#      package's selects only its own pods (here the gateway's), so it has
+#      no endpoints until the deploy changes it, and loki-logs retries the
+#      pushes it refuses. A loki instance last deployed by an older
+#      version of that package has a Service that selects every pod of
+#      the instance: deploy it once before the move.
 #   3. Change `package` and the storage options, and `kix deploy --prune`,
 #      which removes the old package's Services, PodDisruptionBudget,
 #      monitor, and policies.
@@ -252,24 +257,21 @@
 # queries, and evaluates no rules: 1.7 to 2.6 minutes on kind. The two
 # packages cannot run side by side under one instance name, and the steps
 # never start one while the other runs:
-#   - The loki package's Services, PodDisruptionBudget, and topology
-#     spread select every pod of the instance, by the labels both packages
-#     put on all their pods. A deploy of this package changes the Service
-#     `<name>` last, once the gateway is ready. Until then the old Service
-#     sent pushes to this package's other components, which answer 404 (a
-#     compactor did on kind). loki-logs drops a push answered 404 and
-#     retries one refused, so the Service goes in step 2. Deployed over
-#     this package, the loki package's pods stayed Pending, and the
-#     scheduler named their spread, which counted this package's pods.
-#   - Its headless Service lists this package's pods too. With one
-#     memberlist label the rings merged: deployed while the loki package's
-#     pods ran, this package's ingester ring held loki-0 to loki-2. This
-#     package's label names it, and with it each ingester ring held only
-#     its own package's pods.
+#   - The loki package's headless Service, PodDisruptionBudget, and
+#     topology spread select every pod of the instance, by the labels both
+#     packages put on all their pods: they follow its StatefulSet's
+#     selector, which Kubernetes cannot change. Deployed over this
+#     package, the loki package's pods stayed Pending, and the scheduler
+#     named their spread, which counted this package's pods.
+#   - With one memberlist label the two ingester rings merged: deployed
+#     while the loki package's pods ran, this package's ingester ring held
+#     loki-0 to loki-2. This package's label names it, and with it each
+#     ingester ring held only its own package's pods.
 # The rulers' write-ahead logs stay on the old claims: recorded samples not
 # yet sent by remote write are lost. Each package checks a change of
-# `bucketFrom` against the day its claims recorded, and the new claims are
-# empty, so nothing refuses a changed `bucketFrom` during the move.
+# `bucketFrom` and `tenants.enabled` against what its claims recorded, and
+# the new claims are empty, so nothing refuses a change of either during
+# the move.
 # Delete requests stay in the bucket. Queriers hide the lines of every
 # stored request, processed or not (the boltdb store returns them all,
 # delete_requests_store_boltdb.go), and the compactor deletes only lines
@@ -289,12 +291,16 @@
 # tenants, a rule): four moves, two each way, with 3000 numbered lines per
 # tenant pushed before each of the first three. After each move every
 # line pushed so far read back for each tenant, none missing or repeated.
-# Steps 2 and 3 took 1.7 to 2.6 minutes. A pod printed numbered lines
-# throughout, shipped by loki-logs. The first move left the Service in
-# place, and 1431 lines (2.4 minutes) were dropped on 404s. The three
-# that deleted it lost no line. Grafana's Loki data source stayed healthy
-# without a restart, and the test rule's alert stayed active in
-# Alertmanager.
+# Steps 2 and 3 took 1.7 to 2.6 minutes. Grafana's Loki data source
+# stayed healthy without a restart, and the test rule's alert stayed active
+# in Alertmanager. Then, on a new cluster: the loki package before its
+# pods carried the label, an upgrade that added it (the pods restarted
+# once), and a move each way with the steps above, keeping the Service
+# `<name>`:
+# while the deploy replaced the package, that Service had no endpoints,
+# loki-logs retried the pushes it refused and dropped none, and all 8,393
+# lines a pod printed throughout read back. Each move took 1.8 to 2.4
+# minutes.
 #
 # Upgrades: a new package, so none yet.
 
@@ -490,7 +496,7 @@ let
           scope.fail {
             option = "settings.schema_config.configs";
             message = "settings.schema_config.configs has periods with object_store = \"filesystem\": ${builtins.toJSON filesystemPeriods}. Each component runs in pods of its own, and the logs under such a period would be on one pod's claim, which the others cannot read.";
-            fix = "Remove the filesystem periods. Every period uses deps.s3Bucket (object_store = \"s3\"), and one starts on bucketFrom. To move a loki instance that still has a filesystem period, wait until retention has emptied it and set its bucketFrom to 2024-04-01 or earlier first.";
+            fix = "Remove the filesystem periods. Every period must use deps.s3Bucket (object_store = \"s3\"), and one must start on bucketFrom. To move a loki instance that still has a filesystem period, wait until retention has emptied it and set its bucketFrom to 2024-04-01 or earlier first.";
           }
         else
           merged;
@@ -542,8 +548,8 @@ in
     lib.optional (availability == "zone" && config.ingester.replicas > zones) {
       rule = "ingestersShareZones";
       option = "ingester.replicas";
-      message = "ingester.replicas is ${toString config.ingester.replicas} at availability `zone`, with ${toString zones} zones declared. Loki ${release} does not place a stream's three copies by zone here, so two copies can be in one zone, and while that zone is down the pushes of such a stream are refused.";
-      fix = "Set ingester.replicas to the number of zones or fewer, one ingester in each zone. To keep more ingesters, accept the risk for this instance with an entry for package.loki-microservices.ingestersShareZones in scorecard.exceptions.";
+      message = "ingester.replicas is ${toString config.ingester.replicas} at availability `zone`, but the cluster declares ${toString zones} zones, so at least one zone holds more than one ingester. Loki keeps each log stream on three ingesters, and this package does not make Loki put them in different zones, so two of them can be in one zone, and while that zone is down Loki refuses pushes for those streams.";
+      fix = "Set ingester.replicas to a number from 3 to the number of zones, and remove any replicasPerDomain entry for this instance's ingester StatefulSet, so that each zone holds one ingester. With fewer than 3 zones, or to keep more ingesters, accept the risk for this instance with an entry for package.loki-microservices.ingestersShareZones in scorecard.exceptions.";
     };
 
   build = [
@@ -1173,6 +1179,8 @@ in
                   DATA_DIR = dataPath;
                   MARKER_FILE = "${dataPath}/bucket-from";
                   NO_FILESYSTEM_PERIOD = "1";
+                  TENANTS_ENABLED = lib.boolToString config.tenants.enabled;
+                  TENANTS_FILE = "${dataPath}/tenants-enabled";
                 }
               );
               resources = {
