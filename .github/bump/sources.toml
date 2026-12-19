@@ -219,7 +219,7 @@ repo = "https://github.com/kubevirt/kubevirt"
 through = "minor"
 
 [loki]
-packages = ["experimental.loki"]
+packages = ["experimental.loki", "experimental.loki-microservices"]
 repo = "https://github.com/grafana/loki"
 
 [mayastor]

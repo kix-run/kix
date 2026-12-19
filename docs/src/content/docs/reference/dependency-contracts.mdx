@@ -36,8 +36,8 @@ Every contract in `kix.contracts.*` defines the default dependency alias, the re
 | [`kix.contracts.gateway`](#gateway-api-kixcontractsgateway) | `"gateway"` | `envoy-gateway`, `traefik`, `kix.mkImport` | `kix.expose` |
 | [`kix.contracts.experimental.otlpEndpoint`](#opentelemetry-kixcontractsexperimentalotlpendpoint) | `"otlp"` | `tempo`, `otel-collector`, `kix.mkImport` | `otel-collector` |
 | [`kix.contracts.experimental.clickhouse`](#clickhouse-kixcontractsexperimentalclickhouse) | `"clickhouse"` | `clickhouse`, `clickhouse-cluster` | `clickhouse-database` |
-| [`kix.contracts.loki`](#loki-kixcontractsloki) | `"loki"` | `loki`, `kix.mkImport` | `grafana`, `loki-logs` |
-| [`kix.contracts.experimental.s3Bucket`](#s3-bucket-kixcontractsexperimentals3bucket) | `"s3Bucket"` | `garage-bucket`, `kix.mkImport` | `loki` |
+| [`kix.contracts.loki`](#loki-kixcontractsloki) | `"loki"` | `loki`, `loki-microservices`, `kix.mkImport` | `grafana`, `loki-logs` |
+| [`kix.contracts.experimental.s3Bucket`](#s3-bucket-kixcontractsexperimentals3bucket) | `"s3Bucket"` | `garage-bucket`, `kix.mkImport` | `loki`, `loki-microservices` |
 | [`kix.contracts.experimental.cluster`](#nested-cluster-kixcontractsexperimentalcluster) | `"cluster"` | `vcluster` | none yet |
 | [`kix.contracts.secret`](#secret-kixcontractssecret) | `"secret"` | `secret`, `secret-ref`, `external-secret`, any Secret from `scope.mkSecret` or `scope.mkSecretRef` | every package that reads a secret value |
 
@@ -188,7 +188,7 @@ Until the pods restart with the new image, PostgreSQL does not have the new upda
 
 ## Loki (`kix.contracts.loki`)
 
-`kix.contracts.loki` (`kix/contracts/stable/loki.nix`) defines the contract for servers exposing the Loki HTTP API. The experimental `loki` package provides it in-cluster, and `kix.mkImport` can declare an external Loki server. Consumers (`grafana` and `loki-logs`) request it as their `loki` dependency.
+`kix.contracts.loki` (`kix/contracts/stable/loki.nix`) defines the contract for servers exposing the Loki HTTP API. The experimental `loki` and `loki-microservices` packages provide it in-cluster, and `kix.mkImport` can declare an external Loki server. Consumers (`grafana` and `loki-logs`) request it as their `loki` dependency.
 
 ### `loki` fields
 
