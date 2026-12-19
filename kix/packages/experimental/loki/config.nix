@@ -564,8 +564,8 @@ let
     then
       scope.fail {
         option = "image.tag";
-        message = "image.tag is \"${image.tag}\", a Loki release before ${markerSince}. Those releases exit at start on `compactor.deletion_marker_object_store_prefix`, which this instance's config.yaml sets.";
-        fix = "Set image.tag to Loki ${markerSince} or later, or remove image.tag to run the package's own release.";
+        message = "image.tag is \"${image.tag}\", which names a version before ${markerSince}. Loki releases before ${markerSince} exit at start on `compactor.deletion_marker_object_store_prefix`, which this instance's config.yaml sets.";
+        fix = "Set image.tag to Loki ${markerSince} or later, or remove image.tag to run the package's own release. For an image built from Loki ${markerSince} or later under a version of its own, tag it with the Loki version it was built from, such as \"3.7.11-<suffix>\", or with a tag that names no version.";
       }
     else
       merged;

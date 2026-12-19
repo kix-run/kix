@@ -842,8 +842,9 @@ in
 
   # With a bucket, an image.tag older than Loki 3.7.0 is refused: those
   # releases exit at start on the deletion marker prefix the bucket settings
-  # set. 3.7.0 and its prerelease build, a tag that names no version, and
-  # an old tag without a bucket all build.
+  # set. 3.7.0 and its prerelease build, 3.10.0 (compared by number), a tag
+  # that names no version, a build tagged with the Loki version it carries,
+  # and an old tag without a bucket all build. An old version with a suffix is refused.
   loki-image-before-3-7 =
     let
       tagged = tag: {
@@ -860,11 +861,17 @@ in
       && !lokiFails (withBucket (tagged "3.7.0"))
       && !lokiFails (withBucket (tagged "3.7.0-rc.1"))
       && !lokiFails (withBucket (tagged "main-1a2b3c4"))
+      && !lokiFails (withBucket (tagged "3.10.0"))
+      && !lokiFails (withBucket (tagged "latest"))
+      && lokiFails (withBucket (tagged "3.6.23-amd64"))
+      && !lokiFails (withBucket (tagged "3.7.11-own-build"))
       && !lokiFails (withBucket { })
       && !lokiFails { config = tagged "3.6.23"; }
       && refused.option == "image.tag"
       && lib.hasInfix "compactor.deletion_marker_object_store_prefix" refused.message
       && lib.hasInfix "3.7.0 or later" refused.fix
+      && lib.hasInfix "names a version before 3.7.0" refused.message
+      && lib.hasInfix "the Loki version it was built from" refused.fix
     )
     || throw "loki image before 3.7: ${builtins.toJSON refused}";
 
