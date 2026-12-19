@@ -389,11 +389,21 @@ in
           from = "app@example.org";
         }).credentials.failed.dependency == "smtp"
       && plainAs.failed.dependency == "alertSmtp"
-      && lib.hasPrefix "deps.alertSmtp has" plainAs.failed.message
+      &&
+        plainAs.failed.message
+        == "deps.alertSmtp has `out.tls = \"none\"`, but a server outside the cluster must use TLS. Kix treats a server as outside the cluster unless its `out` sets `external = false`."
+      &&
+        plainAs.failed.fix
+        == "Set `out.tls` to \"starttls\" (usually port 587) or \"implicit\" (usually port 465) on the instance that deps.alertSmtp points at. If that server runs in this cluster, set `out.external = false` there instead."
       && plainDefault.failed.dependency == "smtp"
       && lib.hasPrefix "deps.smtp has" plainDefault.failed.message
       && noSenderAs.failed.dependency == "alertSmtp"
-      && lib.hasInfix "`out.from` on deps.alertSmtp." noSenderAs.failed.message
+      &&
+        noSenderAs.failed.message
+        == "No sender address is set in `mail.from` on this instance or in `out.from` on deps.alertSmtp."
+      &&
+        noSenderAs.failed.fix
+        == "Set `mail.from` on this instance, such as `mail.from = \"noreply@example.org\";`, or set `out.from` on the instance that deps.alertSmtp points at."
       && noSenderDefault.failed.dependency == "smtp"
       && lib.hasInfix "`out.from` on deps.smtp." noSenderDefault.failed.message
       &&

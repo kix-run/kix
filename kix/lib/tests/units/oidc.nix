@@ -610,6 +610,16 @@ in
         arg = "studioOidc";
       };
       default = clientOf { oidc = noEndpoints; };
+      # The discovery URL in the fix drops one trailing slash from the
+      # issuer and keeps its path.
+      fixFor =
+        issuerUrl:
+        (clientOf {
+          oidc = depOf {
+            inherit issuerUrl;
+            credentials = clientCredentials;
+          };
+        }).endpoints.failed.fix;
       good = clientOf {
         oidc = depOf {
           issuerUrl = "https://login.example.com";
@@ -627,7 +637,21 @@ in
       && (clientOf { oidc = broken; }).credentials.failed.dependency == "oidc"
       && named.endpoints.failed.dependency == "studioOidc"
       && lib.hasPrefix "deps.studioOidc does not set" named.endpoints.failed.message
-      && lib.hasInfix "values from https://login.example.com/.well-known/openid-configuration." named.endpoints.failed.fix
+      &&
+        named.endpoints.failed.message
+        == "deps.studioOidc does not set `out.endpoints`, and this package needs the provider's authorization, token, and userinfo URLs from it."
+      &&
+        named.endpoints.failed.fix
+        == "If deps.studioOidc is a kix.mkImport, add `out.endpoints = { authorizationUrl = \"...\"; tokenUrl = \"...\"; userinfoUrl = \"...\"; };` to it, with the `authorization_endpoint`, `token_endpoint`, and `userinfo_endpoint` values from https://login.example.com/.well-known/openid-configuration. If the provider is a Keycloak instance in this cluster, point deps.studioOidc at a `packages.experimental.oidc-client` instance, which sets `out.endpoints` itself."
+      && lib.hasInfix "values from https://login.example.com/.well-known/openid-configuration." (
+        fixFor "https://login.example.com/"
+      )
+      && lib.hasInfix "values from https://login.example.com/realms/main/.well-known/openid-configuration." (
+        fixFor "https://login.example.com/realms/main"
+      )
+      && lib.hasInfix "values from https://login.example.com/realms/main/.well-known/openid-configuration." (
+        fixFor "https://login.example.com/realms/main/"
+      )
       && default.endpoints.failed.dependency == "oidc"
       && lib.hasPrefix "deps.oidc does not set" default.endpoints.failed.message
       && !(good.endpoints ? failed)
@@ -637,7 +661,7 @@ in
     || throw "oidc client helper: ${builtins.toJSON named.endpoints.failed}";
 
   # helpers.client refuses the `options` argument with the change record
-  # id. The same call without it is the control.
+  # id and says what to delete. The same call without it is the control.
   oidc-client-helper-refuses-options =
     let
       refused = clientOf {
@@ -645,7 +669,16 @@ in
         options = { };
       };
     in
-    (refused.failed.id == "K6136" && clientOf { oidc = null; } == null)
+    (
+      refused.failed.id == "K6136"
+      &&
+        refused.failed.message
+        == "`kix.contracts.oidc.helpers.client` no longer takes `options`, but this call passes it."
+      &&
+        refused.failed.fix
+        == "Remove the `options` argument, such as `options = config.oidc;`, from this `kix.contracts.oidc.helpers.client` call."
+      && clientOf { oidc = null; } == null
+    )
     || throw "oidc client options: ${builtins.toJSON refused}";
 
   # The removed oidc.enabled and oidc.realm are unknown options, with or
