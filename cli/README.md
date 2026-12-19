@@ -230,7 +230,7 @@ fixture, and no entry in `REQUIRED_STOPS`. `stops.rs` treats a prerelease of a
 required stop as older than the stop, so a cluster deployed with a nightly
 still has to be deployed with the release.
 
-The `prune` job deletes nightlies in kix-run/kix-nightly older than 30 days
+The `prune` job deletes nightlies in kix-run/kix-nightly older than 90 days
 (`KEEP_DAYS`), and the next index leaves them out. Their tags stay here, since
 the "Protect release tags" ruleset forbids deleting a `v*` tag. A project
 pinned to a deleted nightly still evaluates, but Kix can no longer download

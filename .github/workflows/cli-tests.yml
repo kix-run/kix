@@ -253,7 +253,7 @@ jobs:
               # The backticks are Markdown for the release page.
               # shellcheck disable=SC2016
               if [ "$nightly" = true ]; then
-                printf 'Nightly build of Kix from main at kix-run/kix@%s. It is not a release: it may break, and it is deleted after 30 days. Install it by name: `kix self install %s`, or `curl -fsSL https://kix.run/install | KIX_VERSION=%s sh`. Changes since the last release:\n\n' \
+                printf 'Nightly build of Kix from main at kix-run/kix@%s. It is not a release: it may break, and it is deleted after 90 days. Install it by name: `kix self install %s`, or `curl -fsSL https://kix.run/install | KIX_VERSION=%s sh`. Changes since the last release:\n\n' \
                   "$(git rev-parse HEAD^)" "$base" "$base" > release-notes.md
               else
                 printf 'Prerelease of Kix %s. Install it by name: `kix self install %s`, or `curl -fsSL https://kix.run/install | KIX_VERSION=%s sh`.\n\n' \

@@ -42,7 +42,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  KEEP_DAYS: 30
+  KEEP_DAYS: 90
 
 jobs:
   test:
