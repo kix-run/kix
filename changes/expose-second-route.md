@@ -2,4 +2,4 @@
 kind = "added"
 library = ["kix.expose"]
 +++
-`kix.expose` takes a new argument, `route`, so one instance can publish a second route. With `route = "admin";`, the route is named `<instance>-admin` and reads its settings from `config.admin.ingress`, which the package declares with `options.admin.ingress = kix.options.ingress;`. The route's TLS Secret, network policies, and derived host also include `admin`, and its parts are `adminRoute` and `adminExposure`. Calls without `route` build the same resources as before.
+`kix.expose` now publishes a second route from the same instance when the call sets `route`, for example an admin console on its own hostname. Add `options.admin.ingress = kix.options.ingress;` to the package and call `kix.expose` again with `route = "admin";`. That route is named `<instance>-admin`, reads its host and other settings from `config.admin.ingress`, and its URL is `self.adminExposure.url`. Calls without `route` build the same resources as before.

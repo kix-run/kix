@@ -340,7 +340,7 @@ when a check fails or the path is not evaluated by default.
 - Na8. Are names legal (RFC 1035 Services, DNS-1123, 63-character limits, CronJob 52)? Fix: shorten or derive.
 - Na9. Do external names depend on the instance name without saying so? Fix: comment it.
 - Na10. Do two instances that resolve to one shared dependency collide inside it (a fixed Redis DB index, key prefix, queue namespace, schema, bucket path)? Fix: derive from the instance, or say in the header that each instance needs its own dependency.
-- Na11. Does a second `kix.expose` call on one instance set `route` (such as `route = "admin";`)? Detect: two `kix.expose` calls in one package where the second has no `route`. Without `route`, both calls build a route named after the instance and read `config.ingress`, so the build fails with a duplicate part or resource, or both routes claim one host. Fix: set `route` on the second call and declare `options.<route>.ingress = kix.options.ingress;` (`docs/src/content/docs/reference/composition-helpers.mdx` `#publishing-a-second-route`).
+- Na11. Does a second `kix.expose` call on one instance set `route` (such as `route = "admin";`)? Detect: two `kix.expose` calls in one package where the second has no `route`, or a package that wraps `kix.expose` with a changed `scope` or `config` to get a second route. Two calls without `route` both define the parts `route` and `exposure`, so the build fails. Fix: set `route` on the second call and declare `options.<route>.ingress = kix.options.ingress;` (`docs/src/content/docs/reference/composition-helpers.mdx` `#publishing-a-second-route`).
 
 ### Site leakage (L)
 

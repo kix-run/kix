@@ -715,6 +715,10 @@ in
           inherit lib;
         };
       partName = refusalFor { partName = "web"; };
+      withRoute = refusalFor {
+        partName = "web";
+        route = "admin";
+      };
       exposurePart = refusalFor { exposurePart = null; };
       both = refusalFor {
         partName = "web";
@@ -729,12 +733,15 @@ in
     in
     (
       partName.id == "K4565"
-      && lib.hasInfix "no longer takes `partName`," partName.message
-      && lib.hasInfix "Remove `partName` from" partName.fix
-      && lib.hasInfix "set `route`" partName.fix
+      && lib.hasInfix "no longer takes `partName`, but this call passes `partName = \"web\"`." partName.message
+      && lib.hasInfix "remove `partName` and change `self.web` to `self.route`." partName.fix
+      && lib.hasInfix "replace `partName` with a route id such as `route = \"admin\";`, change `self.web` to `self.adminRoute`, and add `options.admin.ingress = kix.options.ingress;` to the package." partName.fix
+      && lib.hasInfix "replace `exposurePart` with a route id such as `route = \"admin\";` and add" exposurePart.fix
+      && withRoute.fix == "Remove `partName` from this call and change `self.web` to `self.adminRoute`."
       && exposurePart.id == "K4565"
-      && lib.hasInfix "no longer takes `exposurePart`," exposurePart.message
-      && lib.hasInfix "`partName` or `exposurePart`" both.message
+      && lib.hasInfix "no longer takes `exposurePart`" exposurePart.message
+      && lib.hasInfix "`partName` or `exposurePart`, but this call passes `partName = \"web\"` and `exposurePart = \"webExposure\"`." both.message
+      && lib.hasInfix "change `self.web` to `self.route` and `self.webExposure` to `self.exposure`." both.fix
       && evalFails (clusterWith {
         partName = "web";
       })
