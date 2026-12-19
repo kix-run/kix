@@ -102,8 +102,8 @@ in
       problems = lib.optionals replicated (
         map (t: {
           option = "tenants.overrides";
-          message = "tenants.overrides.${builtins.toJSON t}.limits sets deletion_mode, but this instance runs several replicas. With several replicas each pod keeps its own copy of the delete requests, so a delete request reaches only the pod that took it, and the pod that compacts never applies it.";
-          fix = "Remove deletion_mode from tenants.overrides.${builtins.toJSON t}.limits. To delete logs through the API, run one replica (availability = \"none\" on this instance).";
+          message = "tenants.overrides.${builtins.toJSON t}.limits sets deletion_mode, but this instance runs several replicas. With several replicas each pod keeps its own copy of the delete requests, so a delete request reaches only the pod that took it, and the compactor never applies it unless it runs on that pod.";
+          fix = "Remove deletion_mode from tenants.overrides.${builtins.toJSON t}.limits. To delete logs through the API, run one replica: set availability = \"none\" on this instance, bind a persistent-volume-claim instance as deps.storage, and delete the StatefulSet just before the deploy.";
         }) deletionOverrides
       );
       flags = lib.optionals replicated [

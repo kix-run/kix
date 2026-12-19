@@ -89,6 +89,41 @@ def tables_under(root_dir: str) -> dict[int, str]:
     return tables
 
 
+# How to reach the claim while Loki's pod is stuck: the claim is
+# ReadWriteOnce, so only a pod on the same node can mount it beside this one.
+from_claim = (
+    "from a temporary pod on this pod's node that mounts this pod's "
+    "PersistentVolumeClaim"
+)
+
+
+def file_on_claim(path: str) -> str:
+    """Name a file under DATA_DIR by its place on the claim."""
+    rel = os.path.relpath(path, os.environ["DATA_DIR"])
+    return f"the file {rel} at the claim's root ({path} in this pod)"
+
+
+def bucket_from_choice(
+    after: datetime.date,
+    recorded: datetime.date | None,
+    today: datetime.date,
+    filesystem: dict[int, str],
+) -> str:
+    """The days bucketFrom may take after the newest filesystem table, `after`,
+    that check 2 accepts too."""
+    if recorded is not None and recorded > today:
+        return f"{max(after, today + datetime.timedelta(days=1))} or later"
+    if (
+        recorded is not None
+        and after <= recorded
+        and not any(d >= day_number(recorded) for d in filesystem)
+    ):
+        return (
+            str(recorded) if after == recorded else f"a day from {after} to {recorded}"
+        )
+    return f"{after} or later"
+
+
 def refuse(message: str) -> int:
     print(f"bucket-guard: {message}", file=sys.stderr)
     return 1
@@ -112,16 +147,17 @@ def tenants_problem(enabled: str, tenants_file: str) -> str | None:
     if recorded not in ("true", "false"):
         return (
             f"{tenants_file} should hold the tenants.enabled this claim last ran "
-            f"with, true or false, but holds {recorded!r}. Fix: from a pod that "
-            f"mounts the claim, delete {tenants_file}, and deploy with the "
-            "tenants.enabled the instance ran with."
+            f"with, true or false, but holds {recorded!r}. Fix: {from_claim}, delete "
+            f"{file_on_claim(tenants_file)}, deploy with the tenants.enabled the "
+            "instance ran with, and delete this pod."
         )
     if recorded == enabled:
         return None
     if recorded == "false":
         stored = (
-            'Loki stored the logs so far under the tenant "fake". With tenants '
-            'on, a query finds them only when it names the tenant "fake".'
+            'Loki stored the logs so far under the tenant "fake", which it uses '
+            "while tenants are off. With tenants on, a query finds them only when "
+            'it names the tenant "fake".'
         )
     else:
         stored = (
@@ -131,8 +167,10 @@ def tenants_problem(enabled: str, tenants_file: str) -> str | None:
         )
     return (
         f"tenants.enabled changed from {recorded} to {enabled}. {stored} Fix: set "
-        f"tenants.enabled back to {recorded}. To change it anyway, delete "
-        f"{tenants_file} from a pod that mounts the claim, then delete this pod."
+        f"tenants.enabled back to {recorded}, deploy, and delete this pod. To change "
+        f"it anyway, {from_claim}, "
+        f"delete {file_on_claim(tenants_file)}, then delete this pod. With several "
+        "pods, do the same for each pod that stops here."
     )
 
 
@@ -161,8 +199,10 @@ def main(today: datetime.date | None = None) -> int:
         except ValueError:
             return refuse(
                 f"{marker_file} should hold the bucketFrom this claim last ran with, "
-                f"but holds {text!r}. Fix: from a pod that mounts the claim, delete "
-                f"{marker_file}, and deploy with the bucketFrom the instance ran with."
+                f"but holds {text!r}. Fix: {from_claim}, write the bucketFrom this "
+                "instance ran with (YYYY-MM-DD, its value in the cluster definition "
+                f"before this deploy) into {file_on_claim(marker_file)}, and delete "
+                "this pod."
             )
         print(f"bucket-guard: the claim records bucketFrom {recorded}")
 
@@ -174,12 +214,17 @@ def main(today: datetime.date | None = None) -> int:
     # Check 3: without a filesystem period, no filesystem logs at all.
     if os.environ.get("NO_FILESYSTEM_PERIOD") and filesystem:
         oldest = min(filesystem)
+        after = EPOCH + datetime.timedelta(days=max(filesystem) + 1)
+        choice = bucket_from_choice(after, recorded, today, filesystem)
         return refuse(
             f"the claim holds filesystem index from "
             f"{EPOCH + datetime.timedelta(days=oldest)} ({filesystem[oldest]}), and "
             "the schema has no filesystem period, so Loki would read every day from "
-            "the bucket and miss those logs. Fix: restate the package's filesystem "
-            "period in settings.schema_config.configs, before the bucket's periods."
+            "the bucket and miss those logs. Fix: to keep reading them with the loki "
+            'package, run one replica (availability = "none") and set bucketFrom to '
+            f"{choice}, so that the schema keeps the package's filesystem period. If "
+            "settings.schema_config.configs lists the periods, restate that period "
+            "there too. Deploy, and delete this pod."
         )
 
     # Check 1: no filesystem logs on or after the new date.
@@ -187,12 +232,13 @@ def main(today: datetime.date | None = None) -> int:
     if late:
         newest = max(late)
         after = EPOCH + datetime.timedelta(days=newest + 1)
+        choice = bucket_from_choice(after, recorded, today, filesystem)
         return refuse(
             f"the claim holds filesystem index for "
             f"{EPOCH + datetime.timedelta(days=newest)} ({filesystem[newest]}), on or "
             f"after bucketFrom {bucket_from}. Loki would read that day from the bucket "
-            f"and miss those logs. Fix: set bucketFrom to {after} or later, the day "
-            "after the newest filesystem table."
+            f"and miss those logs. Fix: set bucketFrom to {choice}, so that the bucket "
+            "starts after the newest filesystem table. Deploy, and delete this pod."
         )
 
     # Check 2: a changed date moves no logs out of reach.
@@ -201,18 +247,21 @@ def main(today: datetime.date | None = None) -> int:
         new_begun = bucket_from <= today
         if not recorded_begun and new_begun:
             return refuse(
-                f"bucketFrom changed from {recorded} to {bucket_from}, which has begun, "
-                "while Loki still writes today's logs to the claim. Fix: set bucketFrom "
-                f"back to {recorded}, or to a later day."
+                f"bucketFrom changed from {recorded}, which has not begun, to "
+                f"{bucket_from}, which has. Loki stored the logs since {bucket_from} "
+                f"in the schema period before {recorded}, and would look for them in "
+                f"the bucket and miss them. Fix: set bucketFrom back to {recorded}, or "
+                "to another day after today. Deploy, and delete this pod."
             )
         if recorded_begun and bucket_from > recorded:
             rewritten = any(d >= day_number(recorded) for d in filesystem)
             if not rewritten:
                 return refuse(
                     f"bucketFrom changed from {recorded} to {bucket_from}. The bucket holds "
-                    f"the logs from {recorded} on, and Loki would read the days before "
-                    f"{bucket_from} from the claim and miss them. Fix: set bucketFrom back "
-                    f"to {recorded}."
+                    f"the logs from {recorded} on, and Loki would look for the days before "
+                    f"{bucket_from} in the schema period before the bucket's and miss "
+                    f"them. Fix: set bucketFrom back to {recorded}. Deploy, and delete "
+                    "this pod."
                 )
             print(
                 f"bucket-guard: the claim holds filesystem index from {recorded} on, so "

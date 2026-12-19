@@ -86,6 +86,7 @@ class BucketGuard(unittest.TestCase):
         code, err = self.run_guard(TODAY - DAY, filesystem_period=False)
         self.assertEqual(code, 1)
         self.assertIn("no filesystem period", err)
+        self.assertIn(f"set bucketFrom to {TODAY - 29 * DAY} or later", err)
         self.assertFalse(os.path.exists(self.marker))
         # The same claim with the filesystem period restated starts.
         self.assertEqual(self.run_guard(TODAY - DAY)[0], 0)
@@ -118,7 +119,17 @@ class BucketGuard(unittest.TestCase):
             self.record(text)
             code, err = self.run_guard(TODAY - DAY)
             self.assertEqual(code, 1)
-            self.assertIn(f"delete {self.marker}", err)
+            self.assertIn(
+                f"into the file bucket-from at the claim's root ({self.marker} in this pod)",
+                err,
+            )
+        # The fix: write the date the instance ran with. With the bucket's
+        # tables on the claim, deleting the record instead would be refused.
+        self.table(TODAY, where=("tsdb-shipper-active", "multitenant"))
+        os.remove(self.marker)
+        self.assertEqual(self.run_guard(TODAY - DAY)[0], 1)
+        self.record(f"{TODAY - DAY}\n")
+        self.assertEqual(self.run_guard(TODAY - DAY)[0], 0)
 
     # The bucket was wired with bucketFrom 2026-12-12, removed the same day,
     # and Loki then wrote to the claim until 2026-12-15, when the bucket is
@@ -150,6 +161,29 @@ class BucketGuard(unittest.TestCase):
         )
         self.assertEqual(code, 1)
         self.assertIn("set bucketFrom to 2026-12-16 or later", err)
+
+    def test_a_date_inside_the_claims_logs_names_days_up_to_the_recorded_one(self):
+        # The claim took logs before the bucket's date, 2026-12-10.
+        self.record("2026-12-10\n")
+        for day in range(5, 8):
+            self.table(datetime.date(2026, 12, day))
+        today = datetime.date(2026, 12, 15)
+        code, err = self.run_guard(datetime.date(2026, 12, 6), today)
+        self.assertEqual(code, 1)
+        self.assertIn("set bucketFrom to a day from 2026-12-08 to 2026-12-10", err)
+        # A day after the recorded one would be refused by the next check.
+        self.assertEqual(self.run_guard(datetime.date(2026, 12, 12), today)[0], 1)
+        self.assertEqual(self.run_guard(datetime.date(2026, 12, 9), today)[0], 0)
+
+    def test_a_begun_date_under_a_future_record_names_days_after_today(self):
+        self.record("2026-12-20\n")
+        for day in range(13, 16):
+            self.table(datetime.date(2026, 12, day))
+        today = datetime.date(2026, 12, 15)
+        code, err = self.run_guard(datetime.date(2026, 12, 14), today)
+        self.assertEqual(code, 1)
+        self.assertIn("set bucketFrom to 2026-12-16 or later", err)
+        self.assertEqual(self.run_guard(datetime.date(2026, 12, 16), today)[0], 0)
 
     def test_moving_a_past_date_earlier_with_no_claim_logs_is_accepted(self):
         self.record("2026-12-10\n")
@@ -195,7 +229,10 @@ class BucketGuard(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("changed from true to false", err)
         self.assertIn("set tenants.enabled back to true", err)
-        self.assertIn(f"delete {self.tenants}", err)
+        self.assertIn(
+            f"delete the file tenants-enabled at the claim's root ({self.tenants} in this pod)",
+            err,
+        )
         self.assertEqual(self.recorded_tenants(), "true")
 
     def test_a_corrupt_tenants_record_names_the_fix(self):
@@ -203,7 +240,7 @@ class BucketGuard(unittest.TestCase):
             f.write("yes\n")
         code, err = self.run_guard(TODAY - DAY)
         self.assertEqual(code, 1)
-        self.assertIn(f"delete {self.tenants}", err)
+        self.assertIn("delete the file tenants-enabled at the claim's root", err)
 
     def test_a_refused_start_records_no_tenants_setting(self):
         self.table(TODAY)

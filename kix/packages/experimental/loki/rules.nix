@@ -267,7 +267,7 @@ in
           message = "rules defines rules for tenant ${
             lib.concatMapStringsSep ", " builtins.toJSON (builtins.filter (t: t != "fake") tenants)
           }, but tenants.enabled is false. In single-tenant mode, Loki stores all logs under the tenant \"fake\", so rules for other tenants never match any logs.";
-          fix = "Set tenants.enabled = true, or move those rule files under rules.fake.";
+          fix = "Move those rule files under rules.fake, or set tenants.enabled = true, which hides the logs Loki already holds (with a bucket, Loki's bucket-guard init container refuses the change, and its log gives the steps).";
         };
 
       inSettings = path: lib.hasAttrByPath path config.settings;
@@ -318,7 +318,7 @@ in
             )
             {
               option = "rules";
-              message = "rules defines at least one alerting rule, but no Alertmanager destination is configured: deps.alertmanager is not wired and settings.ruler.alertmanager_url is not set.";
+              message = "rules defines at least one alerting rule, but no Alertmanager destination is configured: deps.alertmanager is not set and settings.ruler.alertmanager_url is not set.";
               fix = "Connect deps.alertmanager = ref.<namespace>.<instance>, or set settings.ruler.alertmanager_url.";
             }
         ++
@@ -336,7 +336,7 @@ in
               option = "rules";
               message = "rules defines at least one recording rule, but no remote-write destination is configured: ${
                 if prometheusServer == null then
-                  "deps.prometheusServer is not wired"
+                  "deps.prometheusServer is not set"
                 else
                   "deps.prometheusServer resolved to an instance without out.remoteWriteUrl (for example, the prometheus package does not accept remote write)"
               }, and settings.ruler.remote_write.clients is not set.";

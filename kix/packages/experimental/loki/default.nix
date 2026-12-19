@@ -370,8 +370,8 @@
 # Going back from three pods to one takes the same steps the other way:
 # delete the StatefulSet, declare the `storage` instance, set
 # `availability = "none"`, and deploy. The per-pod claims
-# (`data-<name>-<n>`) are the StatefulSet's, not Kix's, so `kix gc` does
-# not list them; delete them with kubectl. On kind, a pod printed numbered
+# (`data-<name>-<n>`) belong to the StatefulSet, so `kix gc` does not
+# list them; delete them with kubectl. On kind, a pod printed numbered
 # lines while three pods became one, and all 3,682 read back from the one
 # pod on a new claim.
 # On kind (steps 3, 5, 6, 7), the deploy took 80 seconds after the delete,
@@ -732,8 +732,8 @@ in
             {
               id = "K9368";
               dependency = "storage";
-              message = "This instance has deps.s3Bucket and availability \"${availability}\", so it runs ${toString replicas} replicas, each on a claim of its own (storage.size and storage.storageClassName), but deps.storage is bound to ${storageName}. One pod at a time can mount that claim.";
-              fix = "Kix binds a claim in namespace ${scope.namespaceName} named or aliased storage even when deps.storage is unset or null. If ${storageName} is Loki's old claim, remove it from the cluster definition and size the new claims with storage.size. If it belongs to another workload, give it another instance name or aliases = [ \"<name>Storage\" ] and wire that workload with deps.storage = ref.${scope.namespaceName}.<claim>. To keep one replica on that claim, set availability = \"none\" on this instance. With kix.modules.experimental.monitoring, wire the bucket through monitoring.loki.s3Bucket. If Loki already runs on that claim, delete its StatefulSet (kubectl delete statefulset ${name} -n ${scope.namespaceName}) just before the deploy: Kubernetes cannot add the new claims to the running pod.";
+              message = "This instance has deps.s3Bucket and availability \"${availability}\", so it runs ${toString replicas} replicas, each on a claim of its own (storage.size and storage.storageClassName), but deps.storage is bound to ${storageName}. The replicas cannot share that one claim.";
+              fix = "If ${storageName} is Loki's old claim, remove it and any deps.storage that names it from the cluster definition, set storage.size for the new claims, and delete Loki's StatefulSet just before the deploy (kubectl delete statefulset ${name} -n ${scope.namespaceName}), because Kubernetes cannot add the new claims to the running pod. If the claim belongs to another workload, set aliases = [ \"<name>Storage\" ] on it and deps.storage = ref.${scope.namespaceName}.<claim> on that workload, so that Kix no longer binds it to Loki. If that claim's instance is named storage, Kix binds it by its name too, and a new name gives the workload a new, empty claim, so copy the data first. If Loki should keep one replica on that claim, set availability = \"none\" on this instance. With kix.modules.experimental.monitoring, name the bucket in monitoring.loki.s3Bucket. That module names Grafana's claim instance storage, so also set monitoring.grafana.persistence.enabled = false, which keeps Grafana's data in an emptyDir that a restart empties, or monitoring.grafana.enabled = false.";
             }
           else if hasFilesystemPeriod then
             {
@@ -745,7 +745,7 @@ in
                 else
                   "in settings.schema_config.configs"
               }). Logs under that period are on one claim, which the other pods cannot read.";
-              fix = "To keep one replica, set availability = \"none\" on this instance. Once retention has deleted every log stored before ${bucket.from}, set bucketFrom to ${filesystemFrom} or earlier, which drops the filesystem period, and remove filesystem periods from settings.schema_config.configs.";
+              fix = "To keep one replica, set availability = \"none\" on this instance and bind a persistent-volume-claim instance as deps.storage. Once retention has deleted every log stored before ${bucket.from}, set bucketFrom to ${filesystemFrom} or earlier, which drops the filesystem period, and remove filesystem periods from settings.schema_config.configs.";
             }
           else
             { };

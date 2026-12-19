@@ -496,7 +496,7 @@ let
           scope.fail {
             option = "settings.schema_config.configs";
             message = "settings.schema_config.configs has periods with object_store = \"filesystem\": ${builtins.toJSON filesystemPeriods}. Each component runs in pods of its own, and the logs under such a period would be on one pod's claim, which the others cannot read.";
-            fix = "Remove the filesystem periods. Every period uses deps.s3Bucket (object_store = \"s3\"), and one starts on bucketFrom. To move a loki instance that still has a filesystem period, wait until retention has emptied it and set its bucketFrom to 2024-04-01 or earlier first.";
+            fix = "Remove the filesystem periods. Every period must use deps.s3Bucket (object_store = \"s3\"), and one must start on bucketFrom. To move a loki instance that still has a filesystem period, wait until retention has emptied it and set its bucketFrom to 2024-04-01 or earlier first.";
           }
         else
           merged;
@@ -548,8 +548,8 @@ in
     lib.optional (availability == "zone" && config.ingester.replicas > zones) {
       rule = "ingestersShareZones";
       option = "ingester.replicas";
-      message = "ingester.replicas is ${toString config.ingester.replicas} at availability `zone`, with ${toString zones} zones declared. Loki ${release} does not place a stream's three copies by zone here, so two copies can be in one zone, and while that zone is down the pushes of such a stream are refused.";
-      fix = "Set ingester.replicas to the number of zones or fewer, one ingester in each zone. To keep more ingesters, accept the risk for this instance with an entry for package.loki-microservices.ingestersShareZones in scorecard.exceptions.";
+      message = "ingester.replicas is ${toString config.ingester.replicas} at availability `zone`, but the cluster declares ${toString zones} zones, so at least one zone holds more than one ingester. Loki keeps each log stream on three ingesters, and this package does not make Loki put them in different zones, so two of them can be in one zone, and while that zone is down Loki refuses pushes for those streams.";
+      fix = "Set ingester.replicas to a number from 3 to the number of zones, and remove any replicasPerDomain entry for this instance's ingester StatefulSet, so that each zone holds one ingester. With fewer than 3 zones, or to keep more ingesters, accept the risk for this instance with an entry for package.loki-microservices.ingestersShareZones in scorecard.exceptions.";
     };
 
   build = [

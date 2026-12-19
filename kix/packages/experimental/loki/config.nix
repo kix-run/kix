@@ -436,8 +436,8 @@ let
     else if renamed != [ ] then
       scope.fail {
         option = "settings.schema_config.configs";
-        message = "When deps.s3Bucket is set, every entry with object_store = \"filesystem\" in settings.schema_config.configs must set index.prefix = \"index_\" and index.period = \"24h\" so the bucket-guard init container can check existing index tables on the PersistentVolumeClaim. Non-matching entries: ${builtins.toJSON renamed}.";
-        fix = "Set index = { prefix = \"index_\"; period = \"24h\"; } on every entry with object_store = \"filesystem\" in settings.schema_config.configs.";
+        message = "settings.schema_config.configs has periods with object_store = \"filesystem\" whose index.prefix is not \"index_\" or whose index.period is not \"24h\": ${builtins.toJSON renamed}. With deps.s3Bucket, the check that runs before Loki starts (the bucket-guard init container) finds the filesystem index tables on the PersistentVolumeClaim only under that prefix and period.";
+        fix = "Set index = { prefix = \"index_\"; period = \"24h\"; } on every entry with object_store = \"filesystem\" in settings.schema_config.configs. Renaming the index of a period that already holds logs hides them, so do this only for a period that holds none.";
       }
     else if wrong == [ ] && startsOnTime then
       merged
@@ -478,7 +478,7 @@ let
     in
     lib.optional (period != null && lib.mod (seconds period) day != 0) {
       option = "${option}.period";
-      message = "${option}.period is \"${period}\", which is not a multiple of 24 hours. Loki expires logs in whole 24-hour index tables.";
+      message = "${option}.period is \"${period}\", which is not a whole number of days. This package takes retention periods in whole days.";
       fix = "Set ${option}.period to a whole number of days (such as \"168h\" or \"30d\"), or to \"0s\" to keep logs indefinitely.";
     }
     ++ map (s: {
@@ -488,7 +488,7 @@ let
     }) short
     ++ map (s: {
       option = "${option}.streams";
-      message = "The ${option}.streams entry for ${s.selector} sets period = \"${s.period}\", which is not a multiple of 24 hours. Loki expires logs in whole 24-hour index tables.";
+      message = "The ${option}.streams entry for ${s.selector} sets period = \"${s.period}\", which is not a whole number of days. This package takes retention periods in whole days.";
       fix = "Set period on that entry to a whole number of days (a multiple of 24h, such as \"48h\" or \"8760h\").";
     }) partDays;
 
@@ -562,7 +562,7 @@ let
     then
       scope.fail {
         option = "image.tag";
-        message = "image.tag is \"${image.tag}\", a Loki release before ${markerSince}. Those releases exit at start on `compactor.deletion_marker_object_store_prefix`, which this package sets because the instance stores its logs in deps.s3Bucket.";
+        message = "image.tag is \"${image.tag}\", a Loki release before ${markerSince}. Those releases exit at start on `compactor.deletion_marker_object_store_prefix`, which this instance's config.yaml sets.";
         fix = "Set image.tag to Loki ${markerSince} or later, or remove image.tag to run the package's own release.";
       }
     else
