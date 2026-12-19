@@ -1,5 +1,7 @@
 //! Terminal workload failure classification and progress fingerprinting.
 
+use std::collections::HashMap;
+
 use kube::{
     api::{Api, DynamicObject},
     client::Client,
@@ -9,7 +11,6 @@ use serde_json::Value;
 
 use super::declared::{readiness_message, status_observed_generation};
 use super::identity::{classify_pod_identity, identity_env};
-use super::snapshot::Snapshot;
 use crate::manifest::kinds::{self, GroupKind};
 
 /// Number of container restarts required before CrashLoopBackOff is treated
@@ -59,13 +60,69 @@ pub fn classify_pod_terminal(pod: &Value) -> Option<(TerminalReason, String)> {
     pod_evidence(pod, None).terminal
 }
 
-/// A failure of a container that a readiness wait does not count, because
-/// the container has not run again since its [`Snapshot`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct StaleFailure {
-    pub pod: String,
-    pub container: String,
-    pub reason: TerminalReason,
+/// The restart count of each container of a workload's pods when a
+/// readiness wait first read them.
+///
+/// A wait keeps one when this deploy changed something the workload depends
+/// on. The change may have fixed the cause of a crash loop, and Kubernetes
+/// runs the container again only when its back-off ends. A crash loop whose
+/// count has not moved since then is waiting for that restart, so it does
+/// not end the wait. A pod or container that the wait had not seen yet
+/// counts as usual.
+#[derive(Debug, Default)]
+pub(super) struct Restarts {
+    noted: bool,
+    /// The count of each container, by pod uid, whether it is an init
+    /// container, and container name.
+    counts: HashMap<(String, bool, String), i64>,
+}
+
+impl Restarts {
+    /// Note the count of every container of `pods`. Only the first call
+    /// notes anything, so pods that appear later count as new.
+    pub(super) fn note(&mut self, pods: &[Value]) {
+        if self.noted {
+            return;
+        }
+        self.noted = true;
+        for pod in pods {
+            for (init, cs) in statuses(pod) {
+                if let Some(key) = container_key(pod, init, cs) {
+                    self.counts.insert(key, restart_count(cs));
+                }
+            }
+        }
+    }
+
+    pub(super) fn is_noted(&self) -> bool {
+        self.noted
+    }
+
+    fn noted(&self, pod: &Value, init: bool, cs: &Value) -> Option<i64> {
+        self.counts.get(&container_key(pod, init, cs)?).copied()
+    }
+}
+
+fn container_key(pod: &Value, init: bool, cs: &Value) -> Option<(String, bool, String)> {
+    let uid = pod.pointer("/metadata/uid").and_then(Value::as_str)?;
+    let name = cs.get("name").and_then(Value::as_str)?;
+    Some((uid.to_string(), init, name.to_string()))
+}
+
+fn statuses(pod: &Value) -> impl Iterator<Item = (bool, &Value)> {
+    // Check both init and regular container statuses. InitContainer failures
+    // are common for things like "wait-for-db" containers with a bad image.
+    [
+        ("/status/initContainerStatuses", true),
+        ("/status/containerStatuses", false),
+    ]
+    .into_iter()
+    .filter_map(|(slot, init)| {
+        pod.pointer(slot)
+            .and_then(Value::as_array)
+            .map(|statuses| statuses.iter().map(move |cs| (init, cs)))
+    })
+    .flatten()
 }
 
 /// What the container statuses of one or more pods say about a terminal
@@ -74,71 +131,71 @@ pub(super) struct StaleFailure {
 pub(super) struct PodEvidence {
     /// The first failure that counts, which ends the wait.
     pub terminal: Option<(TerminalReason, String)>,
-    /// Every failure the snapshot shows to be older than the change.
-    pub stale: Vec<StaleFailure>,
+    /// The crash loops whose restart count has not moved since [`Restarts`]
+    /// noted it, as `(pod, container)`.
+    pub awaiting_restart: Vec<(String, String)>,
 }
 
-/// Sort the failures of `pod`'s containers into those that count and those
-/// that are stale.
+/// Return the first failure of `pod`'s containers that counts, and the
+/// crash loops waiting for a restart.
 ///
-/// Without a `snapshot` every failure counts. With one, a failure counts
-/// only when [`Snapshot::is_current`] says it happened after the snapshot.
-pub(super) fn pod_evidence(pod: &Value, snapshot: Option<&Snapshot>) -> PodEvidence {
+/// Without `restarts` every failure counts. With them, a crash loop whose
+/// count equals the noted count waits for its restart. A crash after the
+/// count moved counts at once. An image pull or container configuration
+/// error always counts.
+pub(super) fn pod_evidence(pod: &Value, restarts: Option<&Restarts>) -> PodEvidence {
     let pod_name = pod
         .pointer("/metadata/name")
         .and_then(Value::as_str)
         .unwrap_or("?");
     let mut evidence = PodEvidence::default();
-
-    // Check both init and regular container statuses. InitContainer failures
-    // are common for things like "wait-for-db" containers with a bad image.
-    for (slot, init) in [
-        ("/status/initContainerStatuses", true),
-        ("/status/containerStatuses", false),
-    ] {
-        let Some(statuses) = pod.pointer(slot).and_then(Value::as_array) else {
+    for (init, cs) in statuses(pod) {
+        let Some((reason, mut message)) = container_failure(pod_name, cs) else {
             continue;
         };
-        for cs in statuses {
-            let Some((reason, message)) = container_failure(pod_name, cs) else {
-                continue;
-            };
-            if snapshot.is_none_or(|s| s.is_current(pod, init, cs, &reason)) {
+        let noted = match &reason {
+            TerminalReason::CrashLoop => restarts.and_then(|r| r.noted(pod, init, cs)),
+            _ => None,
+        };
+        match noted {
+            Some(count) if count == restart_count(cs) => {
+                let container = cs.get("name").and_then(Value::as_str).unwrap_or("?");
+                evidence
+                    .awaiting_restart
+                    .push((pod_name.to_string(), container.to_string()));
+            }
+            noted => {
+                if noted.is_some_and(|count| count >= CRASHLOOP_RESTART_THRESHOLD) {
+                    message.push_str(
+                        ". Kubernetes restarted the container during this deploy, and it crashed again",
+                    );
+                }
                 evidence.terminal = Some((reason, message));
                 return evidence;
             }
-            evidence.stale.push(StaleFailure {
-                pod: pod_name.to_string(),
-                container: cs
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("?")
-                    .to_string(),
-                reason,
-            });
         }
     }
     evidence
 }
 
 /// Return the evidence of the first pod in `pods` with a failure that
-/// counts, or else every stale failure they report.
-pub(super) fn pods_evidence(pods: &[Value], snapshot: Option<&Snapshot>) -> PodEvidence {
-    let mut stale = Vec::new();
+/// counts, or else every crash loop waiting for a restart.
+pub(super) fn pods_evidence(pods: &[Value], restarts: Option<&Restarts>) -> PodEvidence {
+    let mut awaiting_restart = Vec::new();
     for pod in pods {
-        let evidence = pod_evidence(pod, snapshot);
+        let evidence = pod_evidence(pod, restarts);
         if evidence.terminal.is_some() {
             return evidence;
         }
-        stale.extend(evidence.stale);
+        awaiting_restart.extend(evidence.awaiting_restart);
     }
     PodEvidence {
         terminal: None,
-        stale,
+        awaiting_restart,
     }
 }
 
-pub(super) fn restart_count(cs: &Value) -> i64 {
+fn restart_count(cs: &Value) -> i64 {
     cs.get("restartCount").and_then(Value::as_i64).unwrap_or(0)
 }
 
@@ -581,7 +638,7 @@ async fn current_revision_pods(
 
 /// List pods matching a workload's label selector, or `None` when the API
 /// refuses or fails the request.
-pub(super) async fn try_list_pods(
+async fn try_list_pods(
     client: &Client,
     namespace: &str,
     label_selector: &str,
@@ -707,7 +764,7 @@ pub(super) async fn read_rollout_pods(
 
 /// Return true if `kind` creates pods that can be inspected for terminal
 /// container failures.
-pub(super) fn has_pods(kind: GroupKind<'_>) -> bool {
+fn has_pods(kind: GroupKind<'_>) -> bool {
     matches!(
         kind,
         kinds::DEPLOYMENT
@@ -731,12 +788,12 @@ pub(super) struct ScanResult {
     /// The pods of a rollout workload, when the scan read them. `pods` then
     /// holds the same current-revision pods.
     pub rollout: Option<RolloutPods>,
-    /// The pod failures the scan did not count, because the snapshot shows
-    /// them to be older than this deploy's change.
-    pub stale: Vec<StaleFailure>,
-    /// The message of a progress deadline the Deployment had passed at the
-    /// snapshot, which the scan did not count.
-    pub stale_deadline: Option<String>,
+    /// The crash loops waiting for a restart, as `(pod, container)`
+    /// ([`Restarts`]).
+    pub awaiting_restart: Vec<(String, String)>,
+    /// A passed progress deadline that the scan did not count, because the
+    /// wait keeps [`Restarts`]. The caller decides whether it counts.
+    pub deadline: Option<(TerminalReason, String)>,
 }
 
 /// Extract the termination message lines from the most recently started pod.
@@ -807,26 +864,25 @@ pub(crate) const TERMINATION_OUTPUT_LINES: usize = 20;
 /// A rollout workload whose controller has not yet acted on the current spec
 /// is not judged at all, because every signal it has describes the old spec.
 ///
-/// With a `snapshot`, a failure the snapshot shows to be older than this
-/// deploy's change does not count and comes back in `stale` or
-/// `stale_deadline`. A failed Job always counts, because it does not run
-/// again.
+/// With `restarts`, the first pods the scan reads are noted in it, and a
+/// crash loop whose restart count has not moved since comes back in
+/// `awaiting_restart` instead of `terminal`. A passed progress deadline then
+/// comes back in `deadline`, so that the caller can let it wait for those
+/// restarts. A failed Job always counts, because it does not run again.
 pub(super) async fn scan_terminal(
     client: &Client,
     obj: &DynamicObject,
     kind: GroupKind<'_>,
     namespace: &str,
-    snapshot: Option<&Snapshot>,
+    mut restarts: Option<&mut Restarts>,
 ) -> ScanResult {
     if !rollout_observed(obj, kind) {
         return ScanResult::default();
     }
-    let mut stale_deadline = None;
+    let mut deadline = None;
     if let Some(hit) = classify_workload_terminal(&obj.data, kind) {
-        if hit.0 == TerminalReason::ProgressDeadline
-            && snapshot.is_some_and(|s| s.deadline_is_stale(&obj.data))
-        {
-            stale_deadline = Some(hit.1);
+        if hit.0 == TerminalReason::ProgressDeadline && restarts.is_some() {
+            deadline = Some(hit);
         } else {
             let pods = match (kind, workload_label_selector(&obj.data)) {
                 (kinds::JOB, Some(selector)) => {
@@ -842,7 +898,7 @@ pub(super) async fn scan_terminal(
         }
     }
     let nothing = || ScanResult {
-        stale_deadline: stale_deadline.clone(),
+        deadline: deadline.clone(),
         ..ScanResult::default()
     };
     if is_rollout(kind) {
@@ -866,14 +922,17 @@ pub(super) async fn scan_terminal(
         } else {
             None
         };
-        let evidence = pods_evidence(&pods, snapshot);
+        if let Some(restarts) = restarts.as_deref_mut() {
+            restarts.note(&pods);
+        }
+        let evidence = pods_evidence(&pods, restarts.as_deref());
         return ScanResult {
             terminal: identity.or(evidence.terminal),
             pull_retrying: pods.iter().find_map(transient_pull_error),
             pods,
             rollout: Some(rollout),
-            stale: evidence.stale,
-            stale_deadline,
+            awaiting_restart: evidence.awaiting_restart,
+            deadline,
         };
     }
     if !has_pods(kind) {
@@ -890,15 +949,18 @@ pub(super) async fn scan_terminal(
     let Some(pods) = try_list_pods(client, namespace, &selector).await else {
         return nothing();
     };
-    let evidence = pods_evidence(&pods, snapshot);
+    if let Some(restarts) = restarts.as_deref_mut() {
+        restarts.note(&pods);
+    }
+    let evidence = pods_evidence(&pods, restarts.as_deref());
     let pull_retrying = pods.iter().find_map(transient_pull_error);
     ScanResult {
         terminal: evidence.terminal,
         pods,
         pull_retrying,
         rollout: None,
-        stale: evidence.stale,
-        stale_deadline,
+        awaiting_restart: evidence.awaiting_restart,
+        deadline,
     }
 }
 

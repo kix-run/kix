@@ -615,7 +615,7 @@ impl<'a> Run<'a> {
             let inputs_changed = self.state.inputs_changed(&node_id);
             self.nodes_in_flight += 1;
             let handle = self.tasks.spawn(async move {
-                let out = execute_node(&ctx, &entry, checked, inputs_changed).await;
+                let out = execute_node(&ctx, &entry, checked, &inputs_changed).await;
                 Done::Node(id, out)
             });
             self.kinds.insert(handle.id(), TaskKind::Node(node_id));
@@ -874,9 +874,10 @@ impl<'a> Run<'a> {
             }
         }
         if is_checked_unchanged(entry) {
+            let dependency_changed = !self.state.inputs_changed(node_id).is_empty();
             full = with_sentence(
                 &full,
-                &next_step_for_unchanged(entry, self.config.names_flags),
+                &next_step_for_unchanged(entry, dependency_changed, self.config.names_flags),
             );
         }
         self.emit(DeployEvent::NodeStateChanged {
@@ -1748,9 +1749,16 @@ fn is_checked_unchanged(entry: &PlanNodeEntry) -> bool {
 }
 
 /// Return the next step after an unchanged object failed its check. An
-/// import marker names its target, since the marker itself is fine.
-/// `names_flags` adds the `--on-error continue` alternative.
-fn next_step_for_unchanged(entry: &PlanNodeEntry, names_flags: bool) -> String {
+/// import marker names its target, since the marker itself is fine. When
+/// this deploy changed something the object depends on
+/// (`dependency_changed`), the failure message names those objects, and the
+/// fix may lie in them. `names_flags` adds the `--on-error continue`
+/// alternative.
+fn next_step_for_unchanged(
+    entry: &PlanNodeEntry,
+    dependency_changed: bool,
+    names_flags: bool,
+) -> String {
     let step = match (&entry.meta.import_target, &entry.id) {
         (Some(target), _) => {
             let ns = target
@@ -1762,6 +1770,9 @@ fn next_step_for_unchanged(entry: &PlanNodeEntry, names_flags: bool) -> String {
                 "Fix {}/{}{ns}, or whatever creates it, and deploy again",
                 target.kind, target.name
             )
+        }
+        (None, id) if dependency_changed => {
+            format!("Fix {id} or the changed objects it depends on, then deploy again")
         }
         (None, id) => format!("Fix {id} and deploy again"),
     };

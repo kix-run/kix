@@ -17,9 +17,7 @@ use super::super::preview::{
     DeleteWait, DryRunAnswer, DryRunOutcome, Journal, PruneAnswer, Refusal,
 };
 use super::super::prune_guard::Pruned;
-use super::super::readiness::{
-    Changes, Deletion, ImportTarget, ReadinessError, ReadinessResult, Snapshot,
-};
+use super::super::readiness::{Changes, Deletion, ImportTarget, ReadinessError, ReadinessResult};
 use super::super::secrets::{HydrationResult, SecretError};
 use super::{
     DeleteError, KubeResources, OnStatus, ReadError, ReplaceError, ResourceIo, SecretHydrator,
@@ -171,10 +169,6 @@ impl ResourceIo for DryRun {
                 Err(ReplaceError::Checked { rid, source })
             }
         }
-    }
-
-    async fn snapshot(&self, rid: &ResourceId) -> Snapshot {
-        self.resources.snapshot(rid).await
     }
 
     async fn wait_ready(

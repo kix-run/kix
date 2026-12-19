@@ -60,20 +60,18 @@ registry, such as a timeout, a reset connection, a 5xx answer, or a rate
 limit, the kubelet pulls again and Kix keeps waiting. If the timeout runs out
 first, the message shows the last pull error.
 
-A deploy can fix the cause of a pod failure without changing the workload
-itself. For example, a Deployment's pods are in `CrashLoopBackOff` because a
-database permission is missing, and the deploy applies a Job that grants it.
-When a deploy changes something a workload depends on, Kix records the state
-of the workload's pods first. Kix then treats a pod failure as final only when
-it happened after the change: in a new pod, in a container that has run again
-since, or as an error the container did not report before. Kubernetes waits up
-to 5 minutes before it restarts a crashed container. Kix allows that time once,
-before the timeout starts. If the timeout still runs out, the message says that
-the pod failed before the change. Wait for the container to restart and deploy
-again, or run `kubectl delete pod` to replace the pod now. For a Job's pod,
-wait for the restart, because deleting the pod can count against the Job's
-`backoffLimit`. Kix treats a Deployment that passed its progress deadline
-before the change the same way.
+A deploy can fix the cause of a crash without changing the crashing workload.
+For example, a Deployment's pods crash because a database grant is missing,
+and the deploy reruns a Job that adds the grant and that the Deployment
+depends on. When Kix then checks the Deployment, a crash-looping container
+stops the deploy only once Kubernetes has restarted it during the deploy and
+it has crashed again. Kix waits up to 5 minutes for that restart, the longest
+Kubernetes waits between restarts by default, and then for the normal timeout.
+If Kubernetes has not restarted the container when the timeout runs out, the
+message says so. For a pod that does not belong to a Job, it also gives the
+`kubectl delete pod` command that replaces the pod with a new one at once. Other failures, such
+as a missing image or a container configuration error, still stop the deploy
+at once.
 
 Kix also checks objects it does not change. Before it deploys an object, it
 reads every unchanged object that the object depends on, directly or through

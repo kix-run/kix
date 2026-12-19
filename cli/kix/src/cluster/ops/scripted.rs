@@ -31,7 +31,7 @@ use super::super::errors::FetchError;
 use super::super::kept::NotKeptField;
 use super::super::prune_guard::Pruned;
 use super::super::readiness::{
-    Changes, Deletion, ImportTarget, ReadinessError, ReadinessResult, Snapshot, Stuck,
+    Changes, Deletion, ImportTarget, ReadinessError, ReadinessResult, Stuck,
 };
 use super::super::secrets::{HydrationResult, SecretError};
 pub use super::Finalized;
@@ -189,7 +189,6 @@ pub enum Call {
     ApplyEnd(ResourceId),
     GetLive(ResourceId),
     ReplaceStart(ResourceId, Owned),
-    Snapshot(ResourceId),
     ReadyStart(ResourceId),
     ReadyEnd(ResourceId),
     RediscoverStart,
@@ -552,11 +551,6 @@ impl ResourceIo for ScriptedOps {
                     ReplaceError::Scripted("scripted immutable conflict".into())
                 }
             })
-    }
-
-    async fn snapshot(&self, rid: &ResourceId) -> Snapshot {
-        self.record(Call::Snapshot(rid.clone()));
-        Snapshot::default()
     }
 
     async fn wait_ready(

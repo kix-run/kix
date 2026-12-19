@@ -334,9 +334,10 @@ pub(super) struct SchedulerState {
     /// before their dependents run; every other unchanged node is ready
     /// without a task.
     checked: HashSet<NodeId>,
-    /// The nodes that depend on something this deploy changed, directly or
-    /// through other nodes.
-    inputs_changed: HashSet<NodeId>,
+    /// For each node that depends on something this deploy changed, the
+    /// objects it changed, reached directly or through other nodes. Each list
+    /// is sorted by kind, namespace, and name.
+    inputs_changed: HashMap<NodeId, Vec<ResourceId>>,
 }
 
 impl SchedulerState {
@@ -379,27 +380,44 @@ impl SchedulerState {
             enqueued: HashSet::new(),
             terminal: HashSet::new(),
             checked,
-            inputs_changed: HashSet::new(),
+            inputs_changed: HashMap::new(),
         }
     }
 
-    /// Return whether this deploy changed something `id` depends on,
-    /// directly or through other nodes. The answer is complete once every
-    /// predecessor of `id` has passed its changes on
-    /// ([`SchedulerState::pass_on_changes`]).
-    pub(super) fn inputs_changed(&self, id: &NodeId) -> bool {
-        self.inputs_changed.contains(id)
+    /// Return the objects this deploy changed that `id` depends on,
+    /// directly or through other nodes, sorted by kind, namespace, and name.
+    /// The list is complete once every predecessor of `id` has passed its
+    /// changes on ([`SchedulerState::pass_on_changes`]).
+    pub(super) fn inputs_changed(&self, id: &NodeId) -> Vec<ResourceId> {
+        self.inputs_changed.get(id).cloned().unwrap_or_default()
     }
 
-    /// Mark every dependent of `id` as depending on a change when this
-    /// deploy changed `id` (`changed`) or something `id` depends on. Call
-    /// it when `id` finishes ready, before its dependents run.
+    /// Pass on to every dependent of `id` the changes `id` depends on, and
+    /// `id` itself when this deploy changed it (`changed`). Call it when
+    /// `id` finishes ready, before its dependents run.
     pub(super) fn pass_on_changes(&mut self, id: &NodeId, changed: bool) {
-        if !changed && !self.inputs_changed(id) {
+        let mut passed = self.inputs_changed(id);
+        if changed && let NodeId::Resource(rid) = id {
+            passed.push(rid.clone());
+        }
+        if passed.is_empty() {
             return;
         }
-        if let Some(dependents) = self.dependents.get(id) {
-            self.inputs_changed.extend(dependents.iter().cloned());
+        let Some(dependents) = self.dependents.get(id) else {
+            return;
+        };
+        for dependent in dependents {
+            let list = self.inputs_changed.entry(dependent.clone()).or_default();
+            list.extend(passed.iter().cloned());
+            list.sort_by(|a, b| {
+                (&a.kind, &a.namespace, &a.name, &a.group).cmp(&(
+                    &b.kind,
+                    &b.namespace,
+                    &b.name,
+                    &b.group,
+                ))
+            });
+            list.dedup();
         }
     }
 
