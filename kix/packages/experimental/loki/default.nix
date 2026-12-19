@@ -119,7 +119,8 @@
 # has begun. Its log names the date to set. It also records
 # `tenants.enabled` (`/var/loki/tenants-enabled`) and refuses a change of
 # it, and its log says how to change it anyway. A refused pod stays in
-# `Init:Error`, and the StatefulSet does not replace a pod that is not
+# `Init:Error`, then `Init:CrashLoopBackOff` as Kubernetes retries it, and
+# the StatefulSet does not replace a pod that is not
 # ready: after correcting the setting and deploying, delete the pod. A new,
 # empty claim accepts any date and either tenants setting, so changing
 # them at the same time as losing the claim goes unnoticed. On kind, a

@@ -257,8 +257,9 @@ not authenticate callers, network policies remain the access control.
 Choose `tenants.enabled` before Loki stores logs. Changing it later hides
 the logs stored so far, because Loki then reads other tenants. With a
 bucket, the `bucket-guard` init container records the setting on the
-claim and refuses a change: the pod stays in `Init:Error`, and the
-container's log says how to go back or go ahead.
+claim and refuses a change: the pod stays in `Init:Error`, then
+`Init:CrashLoopBackOff` as Kubernetes retries it, and the container's log
+says how to go back or go ahead.
 
 Define alerting and recording rule groups for Loki's ruler under
 `rules.<tenant>.<file>` (use the tenant `fake` when `tenants.enabled` is
