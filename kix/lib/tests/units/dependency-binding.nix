@@ -246,7 +246,7 @@ in
       };
     in
     lib.hasInfix
-      "[K0001] a/app: instances.a.app.deps.valkey uses a dependency name that this package renamed to 'redis', so Kix rejected it."
+      "[K0001] a/app: This package renamed dependency 'valkey' to 'redis', but instances.a.app.deps.valkey still uses the old name."
       (result.thrown or "")
     || throw "renamed deps key: ${builtins.toJSON result}";
 
@@ -266,7 +266,7 @@ in
       };
     in
     lib.hasPrefix
-      "[K3646] a/app: instances.a.app.deps.valkey uses a dependency name that this package renamed to 'redis', so Kix rejected it."
+      "[K3646] a/app: This package renamed dependency 'valkey' to 'redis', but instances.a.app.deps.valkey still uses the old name."
       (result.thrown or "")
     || throw "renamed deps key without id: ${builtins.toJSON result}";
 

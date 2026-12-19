@@ -275,7 +275,7 @@ rec {
                 id = if renamedId == null then "K3646" else lib.removeSuffix "]" (lib.removePrefix "[" renamedId);
                 instance = instKey nsName instName;
                 dependency = key;
-                message = "${path}.${key} uses a dependency name that this package renamed to '${newName}', so Kix rejected it.";
+                message = "This package renamed dependency '${key}' to '${newName}', but ${path}.${key} still uses the old name.";
                 fix = "Rename ${path}.${key} to ${path}.${newName}.";
               }
             else
