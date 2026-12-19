@@ -166,17 +166,6 @@ def decide(stamp: str) -> dict:
     if version is None:
         return {"skip": release}
 
-    due = subprocess.run(
-        [*records, "check", "--release", release],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-    )
-    if due.returncode != 0:
-        return {
-            "skip": f"A change record is due for removal in {release}: {due.stdout}{due.stderr}".strip()
-        }
-
     return {"version": version, "release": release, "main": head}
 
 

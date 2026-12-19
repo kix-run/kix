@@ -203,9 +203,8 @@ at 03:17 UTC, and whenever someone starts it by hand
 (`gh workflow run nightly.yml`). `scripts/nightly.py decide` publishes
 nothing, and says why in the log, when main has not changed since the last
 nightly, the last nightly is still being built, `changes/` holds no
-unreleased records, a release is being published, or a record is due for
-removal (`change-records.py check --release`). It does not wait for main's
-checks.
+unreleased records, or a release is being published. It does not wait for
+main's checks, and records due for removal hold back only the release.
 
 A nightly is a prerelease named `X.Y.Z-nightly.YYYYMMDD.HHMM`, where `X.Y.Z`
 is the next release by `change-records.py bump` and the stamp is the UTC time
