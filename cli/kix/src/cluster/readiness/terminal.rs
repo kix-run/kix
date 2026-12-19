@@ -852,6 +852,12 @@ pub fn rollout_not_ready_reason(
         .collect();
     let ready = current.iter().filter(|p| pod_ready(p)).count();
     let mut message = format!("{ready}/{desired} updated pods ready");
+    message.push_str(&super::declared::availability_note(
+        &obj.data,
+        kind,
+        ready as i64,
+        desired,
+    ));
     if kind == kinds::DEPLOYMENT {
         let total = obj
             .data

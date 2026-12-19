@@ -46,6 +46,20 @@ accepts minutes, seconds, or a bare number of seconds:
 The default is three minutes. Increase it for resources whose normal startup
 takes longer, such as a database restore or a large image pull.
 
+A Deployment, StatefulSet, or DaemonSet is ready when Kubernetes counts its
+pods as available. A pod counts as available once it has been ready for the
+workload's `spec.minReadySeconds`. A container with no readiness or startup
+probe is ready as soon as it starts. With no `minReadySeconds`, a container
+that crashes a second later can already count, and `kix deploy` succeeds.
+A readiness probe keeps a pod from counting until the probe passes. To also
+catch a container that starts, passes, and then crashes, set
+`minReadySeconds` on the workload. `kix deploy` then waits until the pods
+have stayed ready that long. A pod that crashes in that time counts only once
+it has been ready for `minReadySeconds` again. While new pods wait out
+`minReadySeconds`, `kix deploy` can show a count such as `2/2 updated pods
+ready, 1/2 available (minReadySeconds: 30)`. Kix adds `minReadySeconds` to
+`--timeout` for that workload.
+
 Some failures do not wait for the timeout. A pod in `ImagePullBackOff` or
 `CrashLoopBackOff`, a Job that has used up its retries, or a custom resource
 whose controller rejects it (a Cilium policy with `Valid=False`) fails the

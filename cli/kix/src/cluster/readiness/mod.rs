@@ -200,6 +200,23 @@ fn load_balancer_advice(service: &DynamicObject) -> String {
 /// out.
 const HARD_CEILING: Duration = Duration::from_secs(5 * 60);
 
+/// Return `spec.minReadySeconds` of a Deployment, StatefulSet, or DaemonSet,
+/// or zero for another kind.
+fn min_ready_duration(obj: &DynamicObject, kind: kinds::GroupKind<'_>) -> Duration {
+    if !matches!(
+        kind,
+        kinds::DEPLOYMENT | kinds::STATEFUL_SET | kinds::DAEMON_SET
+    ) {
+        return Duration::ZERO;
+    }
+    let seconds = obj
+        .data
+        .pointer("/spec/minReadySeconds")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    Duration::from_secs(seconds)
+}
+
 /// Wait for a resource to become ready, polling every 2 seconds.
 ///
 /// Uses a two-tier timeout model:
@@ -213,6 +230,10 @@ const HARD_CEILING: Duration = Duration::from_secs(5 * 60);
 /// * **Hard ceiling** ([`HARD_CEILING`], 5 minutes): an absolute upper bound
 ///   enforced regardless of progress, catching resources whose fingerprint
 ///   changes continuously without reaching Ready.
+///
+/// A Deployment, StatefulSet, or DaemonSet that sets `spec.minReadySeconds`
+/// adds it to both budgets. Its pods count as available only once they have
+/// stayed ready that long, and its status does not change while they wait.
 ///
 /// An object being deleted fails at once ([`deletion_reason`]): it will be
 /// gone soon, so it never becomes ready.
@@ -259,9 +280,6 @@ pub(crate) async fn wait_for_ready(
     }
 
     let api: Api<DynamicObject> = discovery::api_for(client, ar, scope, rid);
-
-    let idle_budget = timeout;
-    let hard_ceiling = HARD_CEILING;
 
     let start = Instant::now();
     let mut last_progress_at = start;
@@ -359,6 +377,12 @@ pub(crate) async fn wait_for_ready(
             }
             message = CRD_AWAITING_DISCOVERY.to_string();
         }
+
+        // A pod counts as available only after it has stayed ready for
+        // `minReadySeconds`, and nothing in the status changes meanwhile.
+        let min_ready = min_ready_duration(&obj, kind);
+        let idle_budget = timeout + min_ready;
+        let hard_ceiling = HARD_CEILING + min_ready;
 
         // Compute progress fingerprint and reset the idle timer on any change.
         let fingerprint = progress_fingerprint(&obj, kind, &scan.pods);

@@ -422,7 +422,7 @@ fn an_object_being_deleted_is_not_ready() {
         1,
         json!({
             "spec": {"replicas": 1},
-            "status": {"observedGeneration": 1, "readyReplicas": 1, "updatedReplicas": 1},
+            "status": {"observedGeneration": 1, "readyReplicas": 1, "availableReplicas": 1, "updatedReplicas": 1},
         }),
     );
     assert!(check_readiness(&ready, gk("Deployment")));
@@ -499,6 +499,7 @@ fn deployment_ready() {
             "status": {
                 "observedGeneration": 2,
                 "readyReplicas": 3,
+                "availableReplicas": 3,
                 "updatedReplicas": 3,
             }
         }),
@@ -518,6 +519,7 @@ fn a_custom_kind_named_deployment_reads_its_conditions() {
             "status": {
                 "observedGeneration": 1,
                 "readyReplicas": 3,
+                "availableReplicas": 3,
                 "updatedReplicas": 3,
                 "conditions": [{"type": "Ready", "status": "False"}],
             }
@@ -537,6 +539,7 @@ fn deployment_not_ready_replicas() {
             "status": {
                 "observedGeneration": 1,
                 "readyReplicas": 2,
+                "availableReplicas": 2,
                 "updatedReplicas": 3,
             }
         }),
@@ -545,7 +548,7 @@ fn deployment_not_ready_replicas() {
 }
 
 /// A stuck rollout: the old pod is still ready and the updated pod never
-/// starts. `readyReplicas` and `updatedReplicas` both reach one, but the
+/// starts. `availableReplicas` and `updatedReplicas` both reach one, but the
 /// Deployment still runs a pod of the old revision.
 #[test]
 fn deployment_with_a_stuck_rollout_is_not_ready() {
@@ -557,6 +560,7 @@ fn deployment_with_a_stuck_rollout_is_not_ready() {
                 "observedGeneration": 8,
                 "replicas": 2,
                 "readyReplicas": 1,
+                "availableReplicas": 1,
                 "updatedReplicas": 1,
                 "unavailableReplicas": 1,
             }
@@ -571,6 +575,7 @@ fn deployment_with_a_stuck_rollout_is_not_ready() {
                 "observedGeneration": 8,
                 "replicas": 1,
                 "readyReplicas": 1,
+                "availableReplicas": 1,
                 "updatedReplicas": 1,
             }
         }),
@@ -590,6 +595,7 @@ fn a_rollout_with_old_pods_does_not_claim_the_updated_pods_are_ready() {
                 "observedGeneration": 3,
                 "replicas": 3,
                 "readyReplicas": 2,
+                "availableReplicas": 2,
                 "updatedReplicas": 2,
             }
         }),
@@ -606,6 +612,7 @@ fn a_rollout_with_old_pods_does_not_claim_the_updated_pods_are_ready() {
                 "observedGeneration": 3,
                 "replicas": 2,
                 "readyReplicas": 1,
+                "availableReplicas": 1,
                 "updatedReplicas": 2,
             }
         }),
@@ -629,6 +636,7 @@ fn statefulset_with_a_terminating_pod_is_ready() {
                 "observedGeneration": 4,
                 "replicas": 3,
                 "readyReplicas": 2,
+                "availableReplicas": 2,
                 "updatedReplicas": 2,
             }
         }),
@@ -647,6 +655,7 @@ fn deployment_stale_status_not_ready() {
             "status": {
                 "observedGeneration": 1,
                 "readyReplicas": 3,
+                "availableReplicas": 3,
                 "updatedReplicas": 3,
             }
         }),
@@ -659,6 +668,7 @@ fn deployment_stale_status_not_ready() {
                 "observedGeneration": 1,
                 "desiredNumberScheduled": 3,
                 "numberReady": 3,
+                "numberAvailable": 3,
                 "updatedNumberScheduled": 3,
             }
         }),
@@ -675,6 +685,7 @@ fn on_delete_ds(desired: i64, ready: i64, updated: i64) -> DynamicObject {
                 "observedGeneration": 2,
                 "desiredNumberScheduled": desired,
                 "numberReady": ready,
+                "numberAvailable": ready,
                 "updatedNumberScheduled": updated,
             }
         }),
@@ -718,6 +729,7 @@ fn rolling_update_daemonset_waits_for_updated_pods() {
                 "observedGeneration": 2,
                 "desiredNumberScheduled": 3,
                 "numberReady": 3,
+                "numberAvailable": 3,
                 "updatedNumberScheduled": 1,
             }
         }),
@@ -737,6 +749,7 @@ fn daemonset_matching_no_node_is_ready_once_observed() {
                 "observedGeneration": 1,
                 "desiredNumberScheduled": 0,
                 "numberReady": 0,
+                "numberAvailable": 0,
                 "updatedNumberScheduled": 0,
             }
         }),
@@ -756,6 +769,7 @@ fn statefulset_ready() {
             "status": {
                 "observedGeneration": 1,
                 "readyReplicas": 2,
+                "availableReplicas": 2,
                 "updatedReplicas": 2,
             }
         }),
@@ -763,12 +777,111 @@ fn statefulset_ready() {
     assert!(check_readiness(&obj, gk("StatefulSet")));
 }
 
+/// A pod with no readiness probe is ready as soon as its containers start.
+/// With `minReadySeconds`, the workload waits until its pods have stayed
+/// ready that long, which the controller reports as available. The reason
+/// shows the available count, because the ready count alone is already met.
+#[test]
+fn a_workload_with_min_ready_seconds_waits_for_available_pods() {
+    let workload = |ready: i64, available: i64| {
+        make_obj_gen(
+            2,
+            json!({
+                "spec": {"replicas": 2, "minReadySeconds": 30},
+                "status": {
+                    "observedGeneration": 2,
+                    "replicas": 2,
+                    "readyReplicas": ready,
+                    "availableReplicas": available,
+                    "updatedReplicas": 2,
+                }
+            }),
+        )
+    };
+    for kind in ["Deployment", "StatefulSet"] {
+        let waiting = workload(2, 1);
+        assert!(!check_readiness(&waiting, gk(kind)), "{kind}");
+        assert_eq!(
+            not_ready_reason(&waiting, gk(kind)),
+            "2/2 ready, 1/2 available (minReadySeconds: 30), 2/2 updated",
+            "{kind}"
+        );
+        // A pod that is not ready yet is not waiting out minReadySeconds.
+        assert_eq!(
+            not_ready_reason(&workload(1, 1), gk(kind)),
+            "1/2 ready, 2/2 updated",
+            "{kind}"
+        );
+        assert!(check_readiness(&workload(2, 2), gk(kind)), "{kind}");
+    }
+}
+
+/// A Deployment or StatefulSet without `minReadySeconds` also waits for its
+/// available count, which can trail the ready count for a moment. The reason
+/// shows only the ready count, because the two do not differ for long.
+#[test]
+fn a_workload_without_min_ready_seconds_waits_for_available_pods() {
+    for kind in ["Deployment", "StatefulSet"] {
+        let obj = make_obj_gen(
+            1,
+            json!({
+                "spec": {"replicas": 1},
+                "status": {
+                    "observedGeneration": 1,
+                    "replicas": 1,
+                    "readyReplicas": 1,
+                    "updatedReplicas": 1,
+                }
+            }),
+        );
+        assert!(!check_readiness(&obj, gk(kind)), "{kind}");
+        assert_eq!(
+            not_ready_reason(&obj, gk(kind)),
+            "1/1 ready, 1/1 updated",
+            "{kind}"
+        );
+    }
+}
+
+/// A DaemonSet waits for `numberAvailable`, with either update strategy.
+#[test]
+fn a_daemonset_with_min_ready_seconds_waits_for_available_pods() {
+    let daemonset = |strategy: &str, available: i64| {
+        make_obj_gen(
+            2,
+            json!({
+                "spec": {"minReadySeconds": 10, "updateStrategy": {"type": strategy}},
+                "status": {
+                    "observedGeneration": 2,
+                    "desiredNumberScheduled": 3,
+                    "numberReady": 3,
+                    "numberAvailable": available,
+                    "updatedNumberScheduled": 3,
+                }
+            }),
+        )
+    };
+    for strategy in ["RollingUpdate", "OnDelete"] {
+        let waiting = daemonset(strategy, 2);
+        assert!(!check_readiness(&waiting, gk("DaemonSet")), "{strategy}");
+        assert_eq!(
+            not_ready_reason(&waiting, gk("DaemonSet")),
+            "3/3 ready, 2/3 available (minReadySeconds: 10)",
+            "{strategy}"
+        );
+        assert!(
+            check_readiness(&daemonset(strategy, 3), gk("DaemonSet")),
+            "{strategy}"
+        );
+    }
+}
+
 #[test]
 fn a_rule_an_operator_copied_does_not_judge_the_copy() {
     let rule = r#"{"path":"/status/status","equals":"Completed"}"#;
     let status = json!({
         "spec": {"replicas": 1},
-        "status": {"observedGeneration": 1, "readyReplicas": 1, "updatedReplicas": 1}
+        "status": {"observedGeneration": 1, "readyReplicas": 1, "availableReplicas": 1, "updatedReplicas": 1}
     });
     let mut copy = written_by("operator", make_copied_obj(rule, status.clone()));
     copy.metadata.generation = Some(1);
@@ -1662,12 +1775,12 @@ fn fingerprint_changes_when_replicas_progress() {
     let before = make_obj(json!({
         "metadata": {"name": "app", "generation": 1},
         "spec": {"replicas": 3},
-        "status": {"observedGeneration": 1, "readyReplicas": 0, "updatedReplicas": 1}
+        "status": {"observedGeneration": 1, "readyReplicas": 0, "availableReplicas": 0, "updatedReplicas": 1}
     }));
     let after = make_obj(json!({
         "metadata": {"name": "app", "generation": 1},
         "spec": {"replicas": 3},
-        "status": {"observedGeneration": 1, "readyReplicas": 1, "updatedReplicas": 2}
+        "status": {"observedGeneration": 1, "readyReplicas": 1, "availableReplicas": 1, "updatedReplicas": 2}
     }));
     let fp1 = progress_fingerprint(&before, gk("Deployment"), &[]);
     let fp2 = progress_fingerprint(&after, gk("Deployment"), &[]);
@@ -1682,7 +1795,7 @@ fn fingerprint_stable_when_nothing_moves() {
     let obj = make_obj(json!({
         "metadata": {"name": "app", "generation": 1},
         "spec": {"replicas": 3},
-        "status": {"observedGeneration": 1, "readyReplicas": 0, "updatedReplicas": 0}
+        "status": {"observedGeneration": 1, "readyReplicas": 0, "availableReplicas": 0, "updatedReplicas": 0}
     }));
     let fp1 = progress_fingerprint(&obj, gk("Deployment"), &[]);
     let fp2 = progress_fingerprint(&obj, gk("Deployment"), &[]);
@@ -1694,7 +1807,7 @@ fn fingerprint_changes_on_pod_phase_transition() {
     let obj = make_obj(json!({
         "metadata": {"name": "app", "generation": 1},
         "spec": {"replicas": 1},
-        "status": {"observedGeneration": 1, "readyReplicas": 0, "updatedReplicas": 1}
+        "status": {"observedGeneration": 1, "readyReplicas": 0, "availableReplicas": 0, "updatedReplicas": 1}
     }));
     let pods_pending = vec![json!({
         "status": {
@@ -2215,7 +2328,7 @@ fn a_retried_pull_moving_between_its_two_states_is_not_progress() {
     let obj = make_obj(json!({
         "metadata": {"name": "app", "generation": 1},
         "spec": {"replicas": 1},
-        "status": {"observedGeneration": 1, "readyReplicas": 0, "updatedReplicas": 1}
+        "status": {"observedGeneration": 1, "readyReplicas": 0, "availableReplicas": 0, "updatedReplicas": 1}
     }));
     let err = progress_fingerprint(
         &obj,
@@ -2896,6 +3009,7 @@ fn a_rollout_description_counts_updated_pods_and_quotes_the_scheduler() {
                 "observedGeneration": 3,
                 "replicas": 3,
                 "readyReplicas": 2,
+                "availableReplicas": 2,
                 "updatedReplicas": 2,
             }
         }),
@@ -2931,6 +3045,37 @@ fn a_rollout_description_counts_updated_pods_and_quotes_the_scheduler() {
     assert_eq!(
         describe(Some(&rollout_pods(&pods, None)), "Job"),
         not_ready_reason(&deployment, gk("Job"))
+    );
+}
+
+/// When every updated pod is ready and the workload still waits for
+/// `minReadySeconds`, the description gives the available count.
+#[test]
+fn a_rollout_description_shows_pods_waiting_for_min_ready_seconds() {
+    let deployment = make_obj_gen(
+        3,
+        json!({
+            "spec": {"replicas": 2, "minReadySeconds": 30},
+            "status": {
+                "observedGeneration": 3,
+                "replicas": 2,
+                "readyReplicas": 2,
+                "availableReplicas": 0,
+                "updatedReplicas": 2,
+            }
+        }),
+    );
+    let pods = [
+        pod("hello-new-a", "new", ready_pod_status()),
+        pod("hello-new-b", "new", ready_pod_status()),
+    ];
+    assert_eq!(
+        terminal::rollout_not_ready_reason(
+            &deployment,
+            gk("Deployment"),
+            Some(&rollout_pods(&pods, None))
+        ),
+        "2/2 updated pods ready, 0/2 available (minReadySeconds: 30)"
     );
 }
 
@@ -3007,6 +3152,7 @@ fn statefulset(spec_extra: Value, update_revision: &str) -> DynamicObject {
                 "observedGeneration": 5,
                 "replicas": 1,
                 "readyReplicas": 0,
+                "availableReplicas": 0,
                 "updatedReplicas": 0,
                 "currentRevision": update_revision,
                 "updateRevision": update_revision,
@@ -3151,6 +3297,39 @@ mod workload_waits {
         assert_eq!(result, ReadinessResult::Ready);
     }
 
+    /// A workload's `minReadySeconds` adds to the idle budget, because its
+    /// status does not change while its pods stay ready that long.
+    #[tokio::test(start_paused = true)]
+    async fn min_ready_seconds_adds_to_the_idle_budget() {
+        let daemonset = json!({
+            "apiVersion": "apps/v1",
+            "kind": "DaemonSet",
+            "metadata": {"name": "agent", "namespace": "demo", "generation": 1},
+            "spec": {"minReadySeconds": 400},
+            "status": {
+                "observedGeneration": 1,
+                "desiredNumberScheduled": 1,
+                "numberReady": 1,
+                "numberAvailable": 0,
+                "updatedNumberScheduled": 1,
+            },
+        });
+        let api = FakeApi::new([daemonset]);
+        let result = wait(&api, "apps", "DaemonSet", "daemonsets", "agent").await;
+        let ReadinessResult::TimedOut { message, .. } = result else {
+            panic!("expected a timeout, got {result:?}");
+        };
+        let budget = DEFAULT_TIMEOUT.as_secs() + 400;
+        assert!(
+            message.contains(&format!("(idle budget {budget}s)")),
+            "{message}"
+        );
+        assert!(
+            message.ends_with("DaemonSet/agent: 1/1 ready, 0/1 available (minReadySeconds: 400)"),
+            "{message}"
+        );
+    }
+
     /// The first waiting line already names the pod that holds the
     /// StatefulSet back.
     #[tokio::test(start_paused = true)]
@@ -3259,6 +3438,7 @@ mod identity_rollout {
                 "observedGeneration": 2,
                 "replicas": 2,
                 "readyReplicas": 1,
+                "availableReplicas": 1,
                 "updatedReplicas": 1,
                 "updateRevision": "rev-2",
             }
