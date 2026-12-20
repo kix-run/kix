@@ -114,14 +114,14 @@ It has not been through the release process, so use it to try a change before
 it is released, and keep it off clusters you depend on.
 
 A nightly build's version names the release it leads to and the UTC time it
-was built, such as `0.14.0-nightly.20261219.0317`. Kix and the install script
+was built, such as `0.14.0-nightly.202612190317`. Kix and the install script
 verify it like a release. They install it only when you name it in full, and
 never choose it as the latest release. The newest nightly build is the latest
 release of [kix-run/kix-nightly](https://github.com/kix-run/kix-nightly/releases/latest),
 and its notes list the changes since the last release.
 
-To install one, run `kix self install 0.14.0-nightly.20261219.0317`. To move a
-project onto one, run `kix upgrade --to 0.14.0-nightly.20261219.0317`.
+To install one, run `kix self install 0.14.0-nightly.202612190317`. To move a
+project onto one, run `kix upgrade --to 0.14.0-nightly.202612190317`.
 
 Nightly builds are kept for 90 days. After that, Kix can no longer download
 that build, but a machine that has already installed it can still run it.

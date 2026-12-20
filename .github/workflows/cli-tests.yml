@@ -178,8 +178,9 @@ jobs:
         run: |
           # A version with a `-` suffix, such as 0.8.0-rc.1, is a prerelease.
           # A nightly is a prerelease whose last identifiers are
-          # nightly.YYYYMMDD.HHMM (scripts/nightly.py).
-          nightly_re='[-.]nightly\.[0-9]{8}\.[0-9]{4}$'
+          # nightly.YYYYMMDDHHMM (scripts/nightly.py). The pattern also
+          # matches the earlier form nightly.YYYYMMDD.HHMM.
+          nightly_re='[-.]nightly\.[0-9]'
           version_re='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
           # Sort versions oldest first, with a prerelease before its release.
           # sort -V puts `~` before the end of the text, as semver puts a
@@ -218,7 +219,7 @@ jobs:
               exit 1
             fi
             if ! printf '%s\n' "$base" | grep -Eq "$nightly_re"; then
-              echo "cli/Cargo.toml on the branch nightly has version $base, which is not a nightly such as 0.14.0-nightly.20261219.0317."
+              echo "cli/Cargo.toml on the branch nightly has version $base, which is not a nightly such as 0.14.0-nightly.202612190317."
               exit 1
             fi
             nightly=true

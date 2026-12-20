@@ -206,10 +206,10 @@ nightly, the last nightly is still being built, `changes/` holds no
 unreleased records, or a release is being published. It does not wait for
 main's checks, and records due for removal hold back only the release.
 
-A nightly is a prerelease named `X.Y.Z-nightly.YYYYMMDD.HHMM`, where `X.Y.Z`
+A nightly is a prerelease named `X.Y.Z-nightly.YYYYMMDDHHMM`, where `X.Y.Z`
 is the next release by `change-records.py bump` and the stamp is the UTC time
 of the run. While a release candidate is the workspace version, the name is
-`X.Y.Z-rc.N.nightly.YYYYMMDD.HHMM`, so it sorts after that candidate.
+`X.Y.Z-rc.N.nightly.YYYYMMDDHHMM`, so it sorts after that candidate.
 `scripts/nightly.py set-version` writes the version into `cli/Cargo.toml`
 and the lockfiles in a commit on top of main, which the workflow force-pushes
 to the branch `nightly`. Main gets no commit. The library reports the version
@@ -238,7 +238,7 @@ pinned to a deleted nightly still evaluates, but Kix can no longer download
 that version. A machine that installed it still runs it.
 
 A rehearsal with a nightly version
-(`gh workflow run cli-tests.yml --ref main -f rehearse=0.0.1-nightly.20261219.0317`)
+(`gh workflow run cli-tests.yml --ref main -f rehearse=0.0.1-nightly.202612190317`)
 uploads its draft to kix-run/kix-nightly, which checks the app's access.
 `gh workflow run nightly.yml -f dry-run=true` decides and publishes nothing.
 

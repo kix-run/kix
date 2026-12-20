@@ -271,9 +271,9 @@ mod tests {
 
     #[test]
     fn a_nightly_is_named_in_full_and_never_matches_a_minor() {
-        let nightly = v("0.14.0-nightly.20261219.0317");
+        let nightly = v("0.14.0-nightly.202612190317");
         assert_eq!(
-            "0.14.0-nightly.20261219.0317".parse(),
+            "0.14.0-nightly.202612190317".parse(),
             Ok(Requirement::Exact(nightly.clone()))
         );
         assert!(!satisfies(&Requirement::Minor(0, 14), &nightly));

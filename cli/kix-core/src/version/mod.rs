@@ -233,14 +233,17 @@ mod tests {
     #[test]
     fn a_nightly_sorts_between_the_last_release_and_the_next() {
         // scripts/nightly.py names nightly builds this way.
-        assert!(v("0.13.0") < v("0.14.0-nightly.20261219.0317"));
-        assert!(v("0.14.0-nightly.20261219.0317") < v("0.14.0-nightly.20261219.1442"));
-        assert!(v("0.14.0-nightly.20261219.1442") < v("0.14.0-nightly.20261220.0317"));
-        assert!(v("0.14.0-nightly.20261220.0317") < v("0.14.0-rc.1"));
-        assert!(v("0.14.0-rc.1") < v("0.14.0-rc.1.nightly.20261221.0317"));
-        assert!(v("0.14.0-rc.1.nightly.20261221.0317") < v("0.14.0-rc.2"));
-        assert!(v("0.14.0-rc.1.nightly.20261221.0317") < v("0.14.0"));
-        assert!(v("0.14.0-nightly.20261219.0317").is_prerelease());
+        assert!(v("0.13.0") < v("0.14.0-nightly.202612190317"));
+        assert!(v("0.14.0-nightly.202612190317") < v("0.14.0-nightly.202612191442"));
+        assert!(v("0.14.0-nightly.202612191442") < v("0.14.0-nightly.202612200317"));
+        assert!(v("0.14.0-nightly.202612200317") < v("0.14.0-rc.1"));
+        assert!(v("0.14.0-rc.1") < v("0.14.0-rc.1.nightly.202612210317"));
+        assert!(v("0.14.0-rc.1.nightly.202612210317") < v("0.14.0-rc.2"));
+        assert!(v("0.14.0-rc.1.nightly.202612210317") < v("0.14.0"));
+        assert!(v("0.14.0-nightly.202612190317").is_prerelease());
+        // Nightlies were once named YYYYMMDD.HHMM, which gave 0830 a leading
+        // zero that Cargo refuses. The one published that way sorts first.
+        assert!(v("0.14.0-nightly.20261219.1051") < v("0.14.0-nightly.202612200830"));
     }
 
     #[test]
