@@ -486,9 +486,18 @@ pins.
   `install`), and checks the file's SHA-256. `Ok(None)` means `SHA256SUMS`
   lists no such file, which is true of every release made before change
   records. `fetch_index` reads the index, whose releases carry `date`.
-- **`kix self`** (`kix-cli/src/commands/self_cmd.rs`): `install <version>`,
-  `list`, `prune` (keeps the newest two, the running one, and the first
-  `kix` on `PATH`), and `update` (installs the newest release for this
+- **Install records**: an install keeps the release's `SHA256SUMS`, its
+  signature, and the archive in `<version>/.kix-release/`
+  (`release::record`, and the install script). `record::check` verifies the
+  signature with the built-in keys, the archive against the sums, the
+  archive's top directory against the version, and every installed file
+  against the archive. `release::install` runs it when the version is
+  installed already, which `kix self install` and `kix self upgrade` reach,
+  and refuses a version that differs unless `reinstall` is set. Selection
+  and `kix upgrade` run installed versions without the check.
+- **`kix self`** (`kix-cli/src/commands/self_cmd.rs`): `install <version>`
+  (`--reinstall`), `verify [<version>...]`, `list`, `prune` (keeps the
+  newest two, the running one, and the first `kix` on `PATH`), and `update` (installs the newest release for this
   system and moves the receipt's `link` when the receipt says the install
   script installed the running Kix, and exits 1 otherwise).
 
