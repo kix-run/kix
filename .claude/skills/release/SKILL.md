@@ -260,7 +260,7 @@ on the branch `nightly` and give the person the release URL in
 kix-run/kix-nightly.
 
 Before the first nightly, or after changing the `kix-run-bump` app's access to kix-run/kix-nightly, rehearse:
-`gh workflow run cli-tests.yml --ref main -f rehearse=0.0.1-nightly.20261219.0317`.
+`gh workflow run cli-tests.yml --ref main -f rehearse=0.0.1-nightly.202612190317`.
 Its `rehearse-release` job uploads a draft to kix-run/kix-nightly and deletes
 it. If `publish` fails for a nightly, run its failed jobs again. The run skips a
 nightly that kix-run/kix-nightly already has, and pushes the tag last.

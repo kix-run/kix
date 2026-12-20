@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Decide whether to publish a nightly build of Kix, and give a commit its version.
 
-    nightly.py decide --stamp YYYYMMDD.HHMM
+    nightly.py decide --stamp YYYYMMDDHHMM
     nightly.py set-version VERSION
 
 `decide` reads the checkout, its tags, and the nightly builds still running,
@@ -15,11 +15,12 @@ Kix's own crates in `cli/Cargo.lock` and `cli/fuzz/Cargo.lock`. The Kix
 library reports the version in `cli/Cargo.toml`, and Kix compares it with the
 tag a project pins, so the tagged commit must hold the nightly's version.
 
-A nightly is a prerelease of the next release, `X.Y.Z-nightly.YYYYMMDD.HHMM`,
+A nightly is a prerelease of the next release, `X.Y.Z-nightly.YYYYMMDDHHMM`,
 stamped with the UTC time it was decided, so builds started by hand on the
 same day get their own versions. While a release candidate is the current
-version, it is `X.Y.Z-rc.N.nightly.YYYYMMDD.HHMM`, which semver puts after
-`rc.N` and before `rc.N+1` and `X.Y.Z`.
+version, it is `X.Y.Z-rc.N.nightly.YYYYMMDDHHMM`, which semver puts after
+`rc.N` and before `rc.N+1` and `X.Y.Z`. The time is one identifier, because
+semver refuses a numeric identifier with a leading zero, such as `0830`.
 """
 
 from __future__ import annotations
@@ -37,8 +38,10 @@ ROOT = Path(__file__).resolve().parent.parent
 VERSION = re.compile(
     r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$"
 )
-NIGHTLY = re.compile(r"[-.]nightly\.\d{8}\.\d{4}$")
-STAMP = re.compile(r"^\d{8}\.\d{4}$")
+# Matches nightlies of the earlier form `nightly.YYYYMMDD.HHMM` too, so the
+# ones published that way stay out of the release list.
+NIGHTLY = re.compile(r"[-.]nightly\.\d")
+STAMP = re.compile(r"^\d{12}$")
 
 
 def is_nightly(version: str) -> bool:
@@ -77,7 +80,7 @@ def next_version(
     `change-records.py bump` prints for the unreleased records.
     """
     if not STAMP.match(stamp):
-        raise ValueError(f"{stamp!r} is not a UTC time written YYYYMMDD.HHMM")
+        raise ValueError(f"{stamp!r} is not a UTC time written YYYYMMDDHHMM")
     if cargo not in tags:
         return None, (
             f"cli/Cargo.toml names Kix {cargo}, which has no tag v{cargo} yet. "
@@ -217,7 +220,7 @@ def main(argv: list[str]) -> int:
         "decide", help="print the nightly version to publish, or why there is none"
     )
     d.add_argument(
-        "--stamp", required=True, help="the UTC time of the build, YYYYMMDD.HHMM"
+        "--stamp", required=True, help="the UTC time of the build, YYYYMMDDHHMM"
     )
     s = sub.add_parser(
         "set-version", help="write a version into cli/Cargo.toml and the lockfiles"

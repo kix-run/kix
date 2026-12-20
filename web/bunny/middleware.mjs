@@ -21,10 +21,10 @@ const ACME_CHALLENGE = '/.well-known/acme-challenge/';
 const ANALYTICS_PATHS = new Set(['/p/script.js', '/p/event']);
 
 const DOWNLOAD_ORIGIN = 'https://github.com/kix-run/kix/releases/download/';
-// Nightly builds, such as 0.14.0-nightly.20261219.0317, are stored in another
+// Nightly builds, such as 0.14.0-nightly.202612190317, are stored in another
 // repository, so they stay out of the release list of kix-run/kix.
 const NIGHTLY_DOWNLOAD_ORIGIN = 'https://github.com/kix-run/kix-nightly/releases/download/';
-const NIGHTLY_VERSION = /[-.]nightly\.\d{8}\.\d{4}$/;
+const NIGHTLY_VERSION = /[-.]nightly\.\d/;
 const DOWNLOAD_PATH = /^\/download\/(\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)\/([A-Za-z0-9_-][A-Za-z0-9._-]*)$/;
 
 const VERSION_ROOT = /^\/docs(?:\/(?:main|v\d+\.\d+))?(?=\/|$)/;

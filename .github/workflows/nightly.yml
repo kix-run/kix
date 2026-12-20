@@ -5,7 +5,7 @@ name: Nightly
 # during the day, start it by hand: `gh workflow run nightly.yml`.
 # scripts/nightly.py decides and says in the log why a run publishes nothing.
 #
-# A nightly is a prerelease, such as 0.14.0-nightly.20261219.0317, with its version
+# A nightly is a prerelease, such as 0.14.0-nightly.202612190317, with its version
 # in a commit made on top of main and pushed to the branch `nightly`. Main
 # gets no commit. This workflow then starts cli-tests.yml on that branch with
 # the `nightly` input, and its `publish` job signs the build, publishes it
@@ -76,7 +76,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DRY_RUN: ${{ inputs.dry-run }}
         run: |
-          python3 scripts/nightly.py decide --stamp "$(date -u +%Y%m%d.%H%M)" > decision.json
+          python3 scripts/nightly.py decide --stamp "$(date -u +%Y%m%d%H%M)" > decision.json
           cat decision.json
           skip=$(jq -r '.skip // empty' decision.json)
           if [ -z "$skip" ] && [ "$GITHUB_REF" != refs/heads/main ] && [ "$DRY_RUN" != true ]; then
