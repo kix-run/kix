@@ -85,6 +85,7 @@ impl Run {
             &Requirement::Exact(version.clone()),
             &system,
             &self.source,
+            false,
             &|_| {},
         );
         let installed = match installed {

@@ -1048,3 +1048,138 @@ fn self_upgrade_moves_the_link_the_receipt_names() {
     assert_eq!(receipt["link"], serde_json::json!(link));
     assert_eq!(receipt["version"], "9.9.1");
 }
+
+/// Run `kix self verify` with `signer`'s key trusted and return its exit
+/// code, stdout and stderr.
+fn self_verify(s: &Setup, signer: &Signer, versions: &[&str]) -> (i32, String, String) {
+    let out = s
+        .kix()
+        .env("KIX_RELEASE_TEST_KEY", signer.public_hex())
+        .args(["self", "verify"])
+        .args(versions)
+        .output()
+        .unwrap();
+    (
+        out.status.code().unwrap(),
+        String::from_utf8(out.stdout).unwrap(),
+        String::from_utf8(out.stderr).unwrap(),
+    )
+}
+
+#[test]
+fn self_verify_names_a_changed_binary_and_reinstall_restores_it() {
+    let s = Setup::new("9.9.1");
+    let signer = Signer::new();
+    publish(&s, &signer, "9.9.1", Signed::Yes);
+    self_install(&s, &signer, "9.9.1").success();
+
+    let (code, out, _) = self_verify(&s, &signer, &[]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out, "Kix 9.9.1 matches its signed release\n");
+
+    let kix = s.data.join("9.9.1/bin/kix");
+    common::write_executable(&kix, "#!/bin/sh\necho swapped\n");
+    std::fs::write(s.data.join("9.9.1/bin/extra"), "planted").unwrap();
+    let (code, out, err) = self_verify(&s, &signer, &["9.9.1"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("Kix 9.9.1 in"), "{out}");
+    assert!(out.contains("does not match its signed release"), "{out}");
+    assert!(out.contains("  changed  bin/kix\n"), "{out}");
+    assert!(out.contains("  added    bin/extra\n"), "{out}");
+    assert!(
+        err.contains("1 of 1 version of Kix failed the check"),
+        "{err}"
+    );
+
+    // Installing it again checks it rather than trusting the directory.
+    self_install(&s, &signer, "9.9.1")
+        .code(1)
+        .stderr(predicate::str::contains("changed  bin/kix"))
+        .stderr(predicate::str::contains(
+            "Run `kix self install --reinstall 9.9.1` to replace it with the signed release",
+        ));
+    assert_eq!(
+        std::fs::read_to_string(&kix).unwrap(),
+        "#!/bin/sh\necho swapped\n"
+    );
+
+    s.kix()
+        .env("KIX_RELEASE_TEST_KEY", signer.public_hex())
+        .args(["self", "install", "--reinstall", "9.9.1"])
+        .assert()
+        .success();
+    assert_eq!(std::fs::read_to_string(&kix).unwrap(), FAKE);
+    assert!(!s.data.join("9.9.1/bin/extra").exists());
+    assert!(leftovers(&s.data).is_empty());
+    let (code, out, _) = self_verify(&s, &signer, &[]);
+    assert_eq!(code, 0, "{out}");
+}
+
+#[test]
+fn self_verify_refuses_a_changed_record() {
+    let s = Setup::new("9.9.1");
+    let signer = Signer::new();
+    publish(&s, &signer, "9.9.1", Signed::Yes);
+    self_install(&s, &signer, "9.9.1").success();
+    let record = s.data.join("9.9.1/.kix-release");
+    let system = kix::release::system().unwrap();
+    let archive = record.join(format!("kix-{system}.tar.gz"));
+
+    // A swapped binary with a record rebuilt to match it: the new
+    // SHA256SUMS no longer matches its signature.
+    let good_sums = std::fs::read(record.join("SHA256SUMS")).unwrap();
+    std::fs::write(record.join("SHA256SUMS"), b"0000  other\n").unwrap();
+    let (code, out, _) = self_verify(&s, &signer, &[]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("the signature of .kix-release/SHA256SUMS does not verify"),
+        "{out}"
+    );
+
+    // A changed archive no longer matches the signed SHA256SUMS.
+    std::fs::write(record.join("SHA256SUMS"), &good_sums).unwrap();
+    let good_archive = std::fs::read(&archive).unwrap();
+    std::fs::write(&archive, b"not the release").unwrap();
+    let (code, out, _) = self_verify(&s, &signer, &[]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("does not match SHA256SUMS"), "{out}");
+    std::fs::write(&archive, &good_archive).unwrap();
+
+    // The signed record of another version does not pass for this one.
+    publish(&s, &signer, "9.9.2", Signed::Yes);
+    self_install(&s, &signer, "9.9.2").success();
+    std::fs::remove_dir_all(&record).unwrap();
+    copy_dir(&s.data.join("9.9.2/.kix-release"), &record);
+    let (code, out, _) = self_verify(&s, &signer, &["9.9.1"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("it is not a release of this version"), "{out}");
+}
+
+#[test]
+fn self_verify_says_a_version_without_a_record_cannot_be_checked() {
+    let s = Setup::new("9.9.1");
+    let signer = Signer::new();
+    s.fake("9.8.0");
+    let (code, out, _) = self_verify(&s, &signer, &[]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("Kix 9.8.0 in")
+            && out.contains("has no copy of its signed release to check against"),
+        "{out}"
+    );
+    assert!(out.contains("kix self install --reinstall 9.8.0"), "{out}");
+
+    s.kix()
+        .args(["self", "verify", "9.7.0"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("Kix 9.7.0 is not installed"));
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        std::fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+    }
+}

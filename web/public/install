@@ -5,8 +5,8 @@
 #
 # The script reads kix.run's signed release index, downloads the release
 # archive for this machine from kix.run, checks it against the release's
-# signed SHA256SUMS, unpacks it to
-# ~/.local/share/kix/<version>/, links ~/.local/bin/kix to it, and writes
+# signed SHA256SUMS, unpacks it to ~/.local/share/kix/<version>/ with the
+# files `kix self verify` reads, links ~/.local/bin/kix to it, and writes
 # ~/.local/share/kix/receipt.json, which `kix self update` reads. It never
 # edits a shell startup file.
 #
@@ -319,6 +319,10 @@ main() {
     tar -xzf "$work/$archive" -C "$work/unpack"
     top=$work/unpack/kix-$version-$system
     [ -x "$top/bin/kix" ] || fail "$archive does not contain kix-$version-$system/bin/kix"
+    # Keep the signed sums and the archive, which `kix self verify` checks
+    # this install against.
+    mkdir "$top/.kix-release"
+    mv "$work/SHA256SUMS" "$work/SHA256SUMS.sig" "$work/$archive" "$top/.kix-release/"
     rm -rf "$dest"
     mv "$top" "$dest"
   fi
