@@ -331,11 +331,27 @@ in
     || throw "betterdb sentinel env: ${builtins.toJSON env}";
 
   # An import without credentials sets no password and still refuses one in
-  # env.
+  # env. Behind a Sentinel import without credentials, the data nodes get an
+  # empty password, which turns on BetterDB's per-node reads.
   betterdb-imported-valkey =
     let
       cluster = clusterWith { valkey = importedValkey; };
       env = envOf cluster;
+      sentinelEnv = envOf (clusterWith {
+        valkey = {
+          instances.cache.redis.package = eval.mkImport {
+            from = valkeyPackage;
+            out = {
+              host = "valkey.example.net";
+              port = "6379";
+              sentinel = {
+                port = "26379";
+                primarySet = "mymaster";
+              };
+            };
+          };
+        };
+      });
     in
     (
       env.DB_HOST == "valkey.example.net"
@@ -344,8 +360,11 @@ in
         valkey = importedValkey;
         config.env.DB_PASSWORD = "x";
       })
+      && sentinelEnv.DB_NODE_PASSWORD == ""
+      && !(sentinelEnv ? DB_PASSWORD)
+      && sentinelEnv.DB_PORT == "26379"
     )
-    || throw "betterdb imported valkey env: ${builtins.toJSON env}";
+    || throw "betterdb imported valkey env: ${builtins.toJSON sentinelEnv}";
 
   # The default storageType reads the database. The login travels in
   # PGUSER and PGPASSWORD, so STORAGE_URL carries no password.
@@ -509,6 +528,25 @@ in
           "password"
         ];
         config.env.AUTH_BOOTSTRAP_PASSWORD_FILE = "/elsewhere";
+      })
+      && evalFails (clusterWith {
+        admin = [
+          "email"
+          "password"
+        ];
+        config.env.AUTH_BOOTSTRAP_PASSWORD = {
+          valueFrom.secretKeyRef = {
+            name = kixlib.untrackedRef "owner";
+            key = "password";
+          };
+        };
+      })
+      && evalFails (clusterWith {
+        admin = [
+          "email"
+          "password"
+        ];
+        config.env.AUTH_BOOTSTRAP_EMAIL = "owner@example.com";
       })
       && evalFails (clusterWith {
         admin = [

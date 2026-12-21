@@ -90,8 +90,9 @@
 #     };
 #   };
 #
-# clusters/test-betterdb.nix evaluates the same instances with `stringData`
-# secrets.
+# clusters/test-betterdb.nix evaluates the same instances, with SOPS files
+# for the database password and bootstrapAdmin in one namespace and
+# `stringData` secrets for the rest.
 #
 # The workspace owner: with `bootstrapAdmin`, the package mounts its two
 # keys read-only at /run/secrets/betterdb-bootstrap and sets
@@ -104,6 +105,8 @@
 # The package refuses the other AUTH_BOOTSTRAP_* variables in `env`, so the
 # password cannot land in the rendered Deployment. `env.AUTH_BOOTSTRAP_NAME`
 # sets the owner's display name (default: the part of the email before @).
+# With `bootstrapAdmin`, the package also refuses WORKSPACE_DISABLED, with
+# which BetterDB does not start.
 #
 # Without `bootstrapAdmin`, the first person to register in the UI becomes
 # its owner. The package then routes the UI only when the instance sets
@@ -157,8 +160,9 @@
 # package refuses that variable while a prometheus provider scrapes.
 #
 # BetterDB reads its secrets once at start. A changed `secret` restarts the
-# pod through a checksum annotation; a `secret-ref` has no content hash, so
-# rotating one needs a manual restart.
+# pod through a checksum annotation, except bootstrapAdmin (see "The
+# workspace owner"); a `secret-ref` has no content hash, so rotating one
+# needs a manual restart.
 #
 # BetterDB saves the Valkey from its environment at start when it has no
 # saved connection (always with storageType = "memory"). A Valkey that is
@@ -536,7 +540,7 @@ in
                       "AUTH_BOOTSTRAP_EMAIL_FILE"
                       "AUTH_BOOTSTRAP_PASSWORD_FILE"
                     ];
-                    reason = "the owner's email and password come only from deps.bootstrapAdmin, so the password stays out of the Deployment";
+                    reason = "the owner's email and password come only from deps.bootstrapAdmin, which takes a secret or a secret-ref";
                     fix = "Remove them from env, and wire a secret with keys email and password through deps.bootstrapAdmin.";
                   }
               )
@@ -605,7 +609,9 @@ in
                 # BetterDB reads its secrets once at start. The
                 # bootstrapAdmin secret has no checksum: BetterDB uses it only
                 # while it has no users, so on PostgreSQL a change would
-                # restart the pod for nothing.
+                # restart the pod for nothing, and with storageType =
+                # "memory" the restart would erase every user, connection,
+                # and metric to change the owner's password.
                 template.metadata.annotations = lib.filterAttrs (_: v: v != null) {
                   "checksum/auth-secret" = auth.out.contentHash or null;
                   "checksum/encryption-key" = ek.out.contentHash or null;
