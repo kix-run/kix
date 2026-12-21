@@ -13,7 +13,8 @@
 # `cluster.roles.storageClasses.binding`. If k3s is started with
 # `--disable servicelb`, set `cluster.roles.loadBalancer.binding` to match
 # what replaces ServiceLB, or set
-# `cluster.network.loadBalancerForwardsFromPods = false`.
+# `cluster.network.loadBalancerForwardsFromPods = false`. If k3s is started
+# with `--disable coredns`, set `cluster.roles.dns.binding = "absent"`.
 #
 # When `networkPolicy.enable = true`, this flavor declares platform network
 # policy intents for the components k3s installs in `kube-system`, so
@@ -32,6 +33,7 @@ let
   };
 
   intents = import ./k3s-family-intents.nix { inherit lib; };
+  corednsIntents = import ./coredns-intents.nix { inherit lib config; };
   inherit (intents) apiserver inKubeSystem;
   platformStorage = import ./platform-storage.nix { inherit kix; };
 in
@@ -97,10 +99,12 @@ in
   # Under Cilium's `always` enforcement every pod without an allow rule loses
   # its traffic, including the components k3s installs in `kube-system`.
   # The selectors and ports follow the manifests k3s ships
-  # (`manifests/` in `k3s-io/k3s`). An intent for a component that k3s
-  # was told to `--disable` selects no pods.
+  # (`manifests/` in `k3s-io/k3s`). The CoreDNS intents follow
+  # `cluster.roles.dns.binding`. The others stay when k3s is started with
+  # `--disable` for their component, and then select any pod in
+  # `kube-system` that carries the component's labels.
   networkPolicy.platformIntents = lib.mkIf config.networkPolicy.enable (
-    intents.coredns "k3s"
+    corednsIntents "k3s"
     // {
       k3s-local-path-provisioner-egress = inKubeSystem { app = "local-path-provisioner"; } {
         egress = [ apiserver ];

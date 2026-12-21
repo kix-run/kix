@@ -944,6 +944,107 @@ in
     )
     || throw "rke2 platform intents, missing ${builtins.toJSON missing}: ${builtins.toJSON cnps}";
 
+  # Each flavour whose platform installs CoreDNS in kube-system lets it reach
+  # the API server and resolvers on port 53, and lets the cluster query it.
+  # With the dns binding "absent" the platform runs no CoreDNS, and the
+  # coredns package's own policies are the only ones that allow its traffic.
+  cilium-flavour-coredns-intents =
+    let
+      cluster =
+        flavor: extra:
+        manifests (
+          stubEval.buildCluster {
+            name = "test";
+            modules = [
+              (import (../../flavors + "/${flavor}.nix"))
+              {
+                cluster.roles.cni = {
+                  binding = lib.mkForce "absent";
+                  provider = lib.mkForce null;
+                };
+                cluster.network.podCidr = lib.mkForce "10.42.0.0/16";
+                networkPolicy.enable = true;
+                instances.kube-system.cilium.package = ciliumPackage;
+              }
+              extra
+            ];
+          }
+        );
+      managed = {
+        cluster.roles.dns.binding = "absent";
+        instances.kube-system.kube-dns = {
+          package = import ../../../packages/experimental/coredns;
+          config.clusterIP = "10.43.0.10";
+        };
+      };
+      dns53 = [
+        {
+          ports = [
+            {
+              port = "53";
+              protocol = "UDP";
+            }
+            {
+              port = "53";
+              protocol = "TCP";
+            }
+          ];
+        }
+      ];
+      policiesFor =
+        flavor: ms:
+        builtins.filter (lib.hasPrefix "${flavor}-coredns-") (namesOf (ofKind "CiliumNetworkPolicy" ms));
+      wrong =
+        flavor:
+        let
+          bundled = cluster flavor { };
+          replaced = cluster flavor managed;
+          egress = byName "${flavor}-coredns-egress" bundled;
+          ingress = byName "${flavor}-coredns-ingress" bundled;
+          own = byName "kube-dns-deployment-kube-dns-egress" replaced;
+        in
+        !(
+          lib.sort lib.lessThan (
+            builtins.filter (n: n != "rke2-coredns-autoscaler-egress") (policiesFor flavor bundled)
+          ) == [
+            "${flavor}-coredns-egress"
+            "${flavor}-coredns-ingress"
+          ]
+          && egress.spec.endpointSelector.matchLabels == { "k8s-app" = "kube-dns"; }
+          &&
+            egress.spec.egress == [
+              {
+                toEntities = [
+                  "kube-apiserver"
+                  "remote-node"
+                  "host"
+                ];
+              }
+              {
+                toEntities = [ "world" ];
+                toPorts = dns53;
+              }
+            ]
+          &&
+            ingress.spec.ingress == [
+              {
+                fromEntities = [ "cluster" ];
+                toPorts = dns53;
+              }
+            ]
+          && policiesFor flavor replaced == [ ]
+          && own != null
+        );
+      failing = builtins.filter wrong [
+        "k3s"
+        "kind"
+        "kubeadm"
+        "rke2"
+        "talos"
+      ];
+    in
+    failing == [ ] || throw "CoreDNS intents wrong on: ${builtins.toJSON failing}";
+
   # With network policy on, the k3s flavour declares an intent for each
   # component k3s installs in kube-system, so Cilium's default deny leaves
   # them working. Without network policy it declares none.

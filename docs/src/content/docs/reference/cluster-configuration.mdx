@@ -305,6 +305,17 @@ cluster.roles.cni = {
 instances.kube-system.cilium.package = packages.experimental.cilium;
 ```
 
+To run Kix's `coredns` package in place of the CoreDNS that `k3s`, `rke2`, `kind`, `kubeadm`, or `talos` installs, disable that CoreDNS and set the `dns` binding to `"absent"`. The flavor then leaves out its network policy rules for CoreDNS, and the `coredns` package supplies its own:
+
+```nix
+# k3s started with --disable coredns
+cluster.roles.dns.binding = "absent";
+instances.kube-system.kube-dns = {
+  package = packages.experimental.coredns;
+  config.clusterIP = "10.43.0.10"; # the kubelet's clusterDNS
+};
+```
+
 ## Cluster factBehavior
 
 `cluster.factBehavior` overrides how custom resources handle Service endpoint facts during network policy derivation.
