@@ -1,0 +1,79 @@
+# promtool unit tests for the BetterDB alert rules test-betterdb.nix renders
+# for betterdb/betterdb, scraped through its Service. The rules-cluster-betterdb
+# check runs them from the rendered rules, so the rule_files entry is
+# <namespace>/<file> in the cluster's manifests.
+rule_files:
+  - betterdb/betterdb-alerts-prometheusrule.yaml
+evaluation_interval: 1m
+tests:
+  # A healthy BetterDB that polls its Valkey fires nothing.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="betterdb",service="betterdb",job="betterdb",pod="betterdb-0",instance="10.0.0.1:3001"}'
+        values: '1x30'
+      - series: 'betterdb_poll_stale{namespace="betterdb",service="betterdb",job="betterdb",pod="betterdb-0",instance="10.0.0.1:3001",connection="valkey.betterdb.svc:6379"}'
+        values: '0x30'
+    alert_rule_test:
+      - { eval_time: 20m, alertname: BetterDBDown, exp_alerts: [] }
+      - { eval_time: 20m, alertname: BetterDBPollStale, exp_alerts: [] }
+      - { eval_time: 20m, alertname: BetterDBNeverPolled, exp_alerts: [] }
+
+  # The target is down, then gone: both fire with the namespace and service.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="betterdb",service="betterdb",job="betterdb",pod="betterdb-0",instance="10.0.0.1:3001"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: BetterDBDown
+        exp_alerts:
+          - exp_labels: { severity: warning, namespace: betterdb, service: betterdb }
+            exp_annotations:
+              summary: "BetterDB is down."
+              description: "Prometheus has scraped no BetterDB betterdb/betterdb target for 5 minutes, so the Valkey it monitors has no BetterDB history or anomaly detection. Check the pod and its logs."
+      - eval_time: 25m
+        alertname: BetterDBDown
+        exp_alerts:
+          - exp_labels: { severity: warning, namespace: betterdb, service: betterdb }
+            exp_annotations:
+              summary: "BetterDB is down."
+              description: "Prometheus has scraped no BetterDB betterdb/betterdb target for 5 minutes, so the Valkey it monitors has no BetterDB history or anomaly detection. Check the pod and its logs."
+
+  # A connection that stopped polling fires BetterDBPollStale for that
+  # connection only.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="betterdb",service="betterdb",job="betterdb",pod="betterdb-0",instance="10.0.0.1:3001"}'
+        values: '1x30'
+      - series: 'betterdb_poll_stale{namespace="betterdb",service="betterdb",job="betterdb",pod="betterdb-0",instance="10.0.0.1:3001",connection="valkey-0:6379"}'
+        values: '0x5 1x25'
+      - series: 'betterdb_poll_stale{namespace="betterdb",service="betterdb",job="betterdb",pod="betterdb-0",instance="10.0.0.1:3001",connection="valkey-1:6379"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: BetterDBPollStale
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: BetterDBPollStale
+        exp_alerts:
+          - exp_labels: { severity: warning, namespace: betterdb, service: betterdb, connection: "valkey-0:6379" }
+            exp_annotations:
+              summary: "BetterDB cannot poll a monitored connection."
+              description: "BetterDB betterdb/betterdb has had no successful poll of connection valkey-0:6379 for 5 minutes. Check that the Valkey is up and that its password matches."
+      - { eval_time: 15m, alertname: BetterDBNeverPolled, exp_alerts: [] }
+
+  # BetterDB is up but no connection ever polled: no poll_stale series.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="betterdb",service="betterdb",job="betterdb",pod="betterdb-0",instance="10.0.0.1:3001"}'
+        values: '1x30'
+    alert_rule_test:
+      - { eval_time: 8m, alertname: BetterDBNeverPolled, exp_alerts: [] }
+      - eval_time: 15m
+        alertname: BetterDBNeverPolled
+        exp_alerts:
+          - exp_labels: { severity: warning, namespace: betterdb, service: betterdb }
+            exp_annotations:
+              summary: "BetterDB has not polled any connection."
+              description: "BetterDB betterdb/betterdb is up, but has not polled any connection for 10 minutes: the Valkey has been unreachable since BetterDB started, or refused its password. Check the pod logs. BetterDB reconnects to an unreachable Valkey on its own; after a refused password, fix the password and restart the pod."
+      - { eval_time: 15m, alertname: BetterDBDown, exp_alerts: [] }

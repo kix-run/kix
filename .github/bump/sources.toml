@@ -102,6 +102,10 @@ tags = '^gha-runner-scale-set-(\d+\.\d+\.\d+)$'
 packages = ["experimental.arc-runner-set"]
 repo = "https://github.com/actions/runner"
 
+[betterdb]
+packages = ["experimental.betterdb"]
+repo = "https://github.com/BetterDB-inc/monitor"
+
 [caddy]
 packages = ["experimental.caddy"]
 repo = "https://github.com/caddyserver/caddy"
