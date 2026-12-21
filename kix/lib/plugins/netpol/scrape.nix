@@ -23,7 +23,11 @@
 # resolved against rendered Services, ServiceRef markers, and workloads. A
 # Service backed by pods outside Kix still gets a selector egress rule on
 # the pod network, while a scrape object targeting an unrendered Service
-# without a ServiceRef marker gets no rule.
+# without a ServiceRef marker gets no rule. When one workload backs a
+# target, the target selects by that workload's selector plus more labels,
+# and no other workload in the build matches the workload's selector, the
+# policies select by the workload's selector, so a roll that adds a label
+# to the pods and to the Service keeps every pod scrapeable.
 #
 # Unresolvable scrape paths include scrapers without a `podSelector`, pod
 # scrape selectors that use `matchExpressions`, and named target ports that
@@ -112,6 +116,10 @@ in
       # another namespace gets scrape ingress only when another policy
       # already isolates all its pods, as when default deny is off.
       defaultDenyNamespaces ? realNsNames,
+      # Whether Kix writes policy for the pods in a namespace. A scraper
+      # outside it gets no egress policy and a target outside it no ingress
+      # policy, and the warnings and errors about them are left out too.
+      inScope ? _: true,
       extraPolicies ? [ ],
     }:
     let
@@ -166,6 +174,13 @@ in
         in
         {
           namespace = nsOfRaw w.rawManifest;
+          # The selector only when it is labels alone: a workload with
+          # matchExpressions selects fewer pods than its matchLabels say.
+          selector =
+            if (w.rawManifest.spec.selector.matchExpressions or [ ]) == [ ] then
+              w.rawManifest.spec.selector.matchLabels or null
+            else
+              null;
           podLabels = (podTemplateOf w.rawManifest).metadata.labels or { };
           hostNetwork = podSpec.hostNetwork or false;
           namedPorts = builtins.listToAttrs (
@@ -234,6 +249,32 @@ in
           # with an empty `podLabelSets`.
           hostNetwork = backing != [ ] && builtins.all (w: w.hostNetwork) backing;
           podLabelSets = map (w: w.podLabels) backing;
+          # The policies select the pods by `policySelector`. When one
+          # workload backs the target, its selector is part of the
+          # target's, and no other workload in the build has pods it
+          # matches, they select by the workload's selector. Kubernetes
+          # cannot change a workload's selector, so every pod of it matches
+          # through a roll that adds a label to the pods and to the
+          # Service's selector, and pods not yet replaced stay scrapeable.
+          # A wider selector would put an ingress policy on sibling pods
+          # that nothing else isolates, so it is used only when it matches
+          # that workload alone; pods Kix did not build can still match it.
+          policySelector =
+            let
+              selectors = lib.unique (map (w: w.selector) backing);
+              sel = builtins.head selectors;
+            in
+            if
+              builtins.length selectors == 1
+              && sel != null
+              && sel != { }
+              && sel != podSelector
+              && builtins.all (k: (podSelector.${k} or null) == sel.${k}) (builtins.attrNames sel)
+              && podsOf namespace sel == backing
+            then
+              sel
+            else
+              podSelector;
         };
 
       podPortOf = sp: sp.targetPort or sp.port;
@@ -572,13 +613,16 @@ in
       ) scraperKinds;
       hasPodSelector = s: (s.r._build.kind.factBehavior.podSelector or null) != null;
       scrapers = builtins.filter hasPodSelector scraperResources;
+      unnamedScrapers = builtins.filter (
+        s: !hasPodSelector s && inScope (plain (nsOfRaw s.r.rawManifest))
+      ) scraperResources;
       unnamedScraperBreakages = map (
         s:
         let
           inherit (s.sk) group kind;
         in
         "${kind} ${plain (nsOfRaw s.r.rawManifest)}/${plain s.r.rawManifest.metadata.name}: the ${kind} CRD declares no factBehavior.podSelector, so Kix cannot name the server pods and derives no scrape policy for them. Under default deny the server reaches no target. Set cluster.factBehavior.\"${group}/${kind}\" to { endpoint = \"terminate\"; podSelector = <the server pods' labels>; }."
-      ) (builtins.filter (s: !hasPodSelector s) scraperResources);
+      ) unnamedScrapers;
       # Return true when a policy isolates its selected pods for ingress. This
       # includes enforcer policies with `ingress` or `ingressDeny` rules and
       # Kubernetes NetworkPolicies whose `policyTypes` include `Ingress` (the
@@ -664,6 +708,7 @@ in
           promNs = plain (nsOfRaw prom);
           promName = plain prom.metadata.name;
           who = "${sk.kind} ${promNs}/${promName}";
+          scraperInScope = inScope promNs;
           # Return a warning about this scraper as a record whose `object` and
           # `instance` name the scraper and the instance that built it.
           aboutScraper = rule: message: {
@@ -734,7 +779,7 @@ in
                 else
                   [
                     (enforcerApi.mkServiceEgressRule {
-                      selector = t.podSelector;
+                      selector = t.policySelector;
                       namespace = t.namespace;
                       sourceNamespace = promNs;
                       ports = numericPorts t;
@@ -773,7 +818,7 @@ in
           # Host-network pods are outside Cilium's endpoint policy, so they
           # get no ingress rule.
           ingressCandidates = builtins.filter (
-            t: !t.hostNetwork && nsResources ? ${plain t.namespace}
+            t: !t.hostNetwork && nsResources ? ${plain t.namespace} && inScope (plain t.namespace)
           ) targets;
           deniedIn = t: defaultDeny && builtins.elem (plain t.namespace) defaultDenyNamespaces;
           ingressTargets = builtins.filter (t: deniedIn t || isolationOf t == "all") ingressCandidates;
@@ -797,7 +842,7 @@ in
             t:
             enforcerApi.mkPolicy {
               inherit mkResource;
-              selector = t.podSelector;
+              selector = t.policySelector;
               ingress = [
                 (enforcerApi.mkCallerIngressRule {
                   callerSelector = scraperSelector;
@@ -816,7 +861,9 @@ in
             };
         in
         {
-          egressPolicies = lib.optional (enforced.egress && egressRules != [ ]) egressPolicy;
+          egressPolicies = lib.optional (
+            scraperInScope && enforced.egress && egressRules != [ ]
+          ) egressPolicy;
           ingressPolicies = lib.optionals enforced.ingress (map ingressPolicy ingressTargets);
           warnings = lib.optionals enforced.ingress (
             map (
@@ -834,10 +881,12 @@ in
               }."
             ) partlyIsolatedTargets
           );
-          inherit unreadWarnings;
+          unreadWarnings = lib.optionals scraperInScope unreadWarnings;
           breakages =
-            builtins.concatMap (o: o.breakages) selected
-            ++ lib.optionals enforced.egress (
+            builtins.concatMap (o: o.breakages) (
+              builtins.filter (o: scraperInScope || inScope o.namespace) selected
+            )
+            ++ lib.optionals (scraperInScope && enforced.egress) (
               map namedPortBreakage (builtins.filter (t: namedPorts t != [ ]) targets)
             );
         };

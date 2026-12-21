@@ -27,7 +27,7 @@ let
   secretPackage = import ../../../packages/stable/secret;
   inherit (import ../../vocab { inherit lib; }) untrackedRef providedLoadBalancerClass;
 
-  nameserverDigest = "sha256:59c03000e275959119e5e5b115bee9cc7e3519b0af8d3d987e9612fd8a3cd01d";
+  nameserverDigest = "sha256:c88338bf6c0720d60d601e54d1dd9c37acd9dccc2bcccf4e869cc6058354258d";
 
   # A backend Deployment with two Services on the tailnet: one behind
   # out.mkIngress and one LoadBalancer with out.loadBalancerClass. Also a
@@ -604,7 +604,7 @@ in
         ]
       &&
         env.PROXY_IMAGE
-        == "docker.io/tailscale/tailscale:v1.106.4@sha256:f35eb2bb8142b452a8f3bd04b163406200c3a28cb11437b539efdec9bad23a9c"
+        == "docker.io/tailscale/tailscale:v1.106.6@sha256:b6f00ab1c0a8423591e587847c58ac21f64c043fc644a161a7f85791dbd94f45"
       && env.OPERATOR_INGRESS_CLASS_NAME == "tailscale"
       && !(env ? PROXY_DEFAULT_CLASS)
       && find "IngressClass" "tailscale" != null
@@ -659,7 +659,7 @@ in
     (
       imageOf cluster == {
         repo = "docker.io/tailscale/k8s-nameserver";
-        tag = "v1.106.4@${nameserverDigest}";
+        tag = "v1.106.6@${nameserverDigest}";
       }
       &&
         imageOf moved == {
@@ -863,7 +863,7 @@ in
     in
     (
       untracked.spec.statefulSet.pod.container == {
-        image = "docker.io/tailscale/tsrecorder:v1.106.4@sha256:0654f03133e7baba2d1cc8f0e0ea1c9c1c2708f990fa91ec24b2a35067f75975";
+        image = "docker.io/tailscale/tsrecorder:v1.106.6@sha256:23ec0e1497f353ea85d8c76aa243ac18048517b3ebc313dee3d01351cbb778f0";
         imagePullPolicy = "IfNotPresent";
       }
       && untracked.spec.storage.s3.credentials.secret.name == "s3"

@@ -26,6 +26,7 @@ let
   normalize = import ../core/normalize.nix { inherit lib; };
   validateCrds = import ./validate-crds.nix { inherit lib; };
   validateKeys = import ./validate-keys.nix { inherit lib; };
+  validateRbac = import ./validate-rbac.nix { inherit lib; };
   kixKeys = kixAnnotations.keys;
   labelSelector = import ../core/label-selector.nix { inherit lib; };
   inherit (import ../core/util.nix { inherit lib; })
@@ -48,6 +49,25 @@ let
   policyKindIds = (import ../core/resource.nix { inherit lib; }).networkPolicyKindIds;
 in
 rec {
+  # Return what `crossResourceFailures` takes as `rbacSources` for one
+  # resource's manifest, read before its string context is stripped.
+  rbacSourcesOf = validateRbac.sourcesOf;
+
+  # Return the warnings about unknown resource names in roles that come
+  # from upstream (`eval/validate-rbac.nix`), for the arguments
+  # `crossResourceFailures` takes.
+  rbacWarnings =
+    {
+      manifests,
+      owners,
+      rbacSources,
+      ...
+    }:
+    (validateRbac.findings {
+      inherit manifests owners;
+      sources = rbacSources;
+    }).warnings;
+
   # Return a failure of `crossResourceFailures` as one text, for tests.
   failureText =
     f:
@@ -68,6 +88,10 @@ rec {
       owners,
       externalNames ? { },
       createdPods ? [ ],
+      # What `rbacSourcesOf` returns for each manifest, aligned with
+      # `manifests`. Null treats every role's rules as written in the
+      # build.
+      rbacSources ? null,
     }:
     let
       resources = manifests;
@@ -369,7 +393,7 @@ rec {
         in
         if status == "malformed" then
           {
-            message = "${who} sets ${operandOfAnnotation}=${decl}, which is not in the form <group>/<Kind>/<name> or <group>/<Kind>/<namespace>/<name>. Kix stopped the build.";
+            message = "${who} sets ${operandOfAnnotation}=${decl}, which is not in the form <group>/<Kind>/<name> or <group>/<Kind>/<namespace>/<name>.";
             fix = "Set ${operandOfAnnotation} to \"<group>/<Kind>/<name>\" for a resource in namespace '${ns}' (such as \"postgresql.cnpg.io/Cluster/db\" or \"apps/Deployment/runner\"), or \"<group>/<Kind>/<namespace>/<name>\" for a resource in another namespace.";
           }
         else if status == "policy-kind" then
@@ -378,7 +402,7 @@ rec {
             # releases accepted a network policy kind that is a custom
             # resource here.
             id = "K7410";
-            message = "${who} sets ${operandOfAnnotation}=${decl}, but ${kind} is a network policy and does not create pods. Kix stopped the build.";
+            message = "${who} sets ${operandOfAnnotation}=${decl}, but ${kind} is a network policy and does not create pods.";
             fix = "Set ${operandOfAnnotation} to the custom resource, built-in workload, or Ingress these pods run for (such as \"postgresql.cnpg.io/Cluster/db\" or \"apps/Deployment/runner\"), or remove ${operandOfAnnotation} if the policy selects a workload in this build.";
           }
         else if status == "wrong-kind" then
@@ -388,12 +412,12 @@ rec {
             id = "K9077";
             message = "${who} sets ${operandOfAnnotation}=${decl}, but ${kind} in ${
               if group == "" then "the core API group" else "API group '${group}'"
-            } is not a custom resource, a built-in workload, or an Ingress. Kix stopped the build.";
+            } is not a custom resource, a built-in workload, or an Ingress.";
             fix = "Set ${operandOfAnnotation} to the custom resource, built-in workload (${builtins.concatStringsSep ", " workloadKinds.podKinds}), or Ingress these pods run for, including its API group (such as \"postgresql.cnpg.io/Cluster/db\", \"apps/Deployment/runner\", or \"networking.k8s.io/Ingress/web\").";
           }
         else
           {
-            message = "${who} sets ${operandOfAnnotation}=${decl}, but that resource is not in namespace '${t.namespace}' in this build. Kix stopped the build.";
+            message = "${who} sets ${operandOfAnnotation}=${decl}, but that resource is not in namespace '${t.namespace}' in this build.";
             fix = "Check ${operandOfAnnotation} for a typo in the API group, kind, namespace, or name, or add that resource to namespace '${t.namespace}'. If the resource is in another namespace, write \"<group>/<Kind>/<namespace>/<name>\".";
           };
 
@@ -584,7 +608,7 @@ rec {
         in
         {
           id = "K9704";
-          message = "${builtins.concatStringsSep " and " names} target the same workload (${target}). Multiple autoscalers on one workload overwrite each other's replica count, so Kix stopped the build.";
+          message = "${builtins.concatStringsSep " and " names} target the same workload (${target}). Multiple autoscalers on one workload overwrite each other's replica count.";
           fix = "Keep only one autoscaler for ${target}. If you use a KEDA ScaledObject, KEDA creates its own HorizontalPodAutoscaler at runtime, so put any CPU or memory rules into cpu or memory triggers on the ScaledObject instead of adding a separate HorizontalPodAutoscaler.";
         }
       ) (lib.filterAttrs (_: rs: builtins.length rs > 1) (builtins.groupBy autoscalerTarget autoscalers));
@@ -680,7 +704,7 @@ rec {
         else
           [
             {
-              message = "${w.kind} ${ns}/${w.metadata.name} spec.selector ${builtins.toJSON selector} does not match pod template labels ${builtins.toJSON templateLabels}. Kubernetes rejects a ${w.kind} whose selector does not match its pod template, so Kix stopped the build.";
+              message = "${w.kind} ${ns}/${w.metadata.name} spec.selector ${builtins.toJSON selector} does not match pod template labels ${builtins.toJSON templateLabels}. Kubernetes rejects a ${w.kind} whose selector does not match its pod template.";
               fix = "Update spec.template.metadata.labels or spec.selector on ${w.kind} ${ns}/${w.metadata.name} so spec.selector matches the pod template labels.";
             }
           ]
@@ -890,7 +914,7 @@ rec {
               # policy that carries the `kix.run/derived` label. Earlier
               # releases skipped both.
               id = "K7410";
-              message = "${np.kind} ${ns}/${np.metadata.name}${instanceClause e.owner} ${selectorField} ${builtins.toJSON selector} matches no workload pod template in namespace '${ns}'. Kix stopped the build.";
+              message = "${np.kind} ${ns}/${np.metadata.name}${instanceClause e.owner} ${selectorField} ${builtins.toJSON selector} matches no workload pod template in namespace '${ns}'.";
               fix =
                 "Update spec.${selectorField} to match the target workload's pod labels."
                 + "\n${operandHint ns} For a resource in another namespace, use \"<group>/<Kind>/<namespace>/<name>\". In a package, build the policy with kix.operandPolicy and set `operandOf`.";
@@ -971,7 +995,7 @@ rec {
         else
           [
             {
-              message = "PodDisruptionBudget ${ns}/${pdb.metadata.name} selector ${builtins.toJSON selector} matches no workload pod template in namespace '${ns}'. Kix stopped the build.";
+              message = "PodDisruptionBudget ${ns}/${pdb.metadata.name} selector ${builtins.toJSON selector} matches no workload pod template in namespace '${ns}'.";
               fix = "Update spec.selector to match the target workload's pod labels.\n${operandHint ns}";
             }
           ]
@@ -1268,7 +1292,7 @@ rec {
           ns = r.metadata.namespace or "cluster-scoped";
         in
         map (problem: {
-          message = "${r.kind} ${ns}/${r.metadata.name or "unnamed"} has an invalid label selector in spec.${field}, so Kix stopped the build: ${problem}";
+          message = "${r.kind} ${ns}/${r.metadata.name or "unnamed"} has an invalid label selector in spec.${field}: ${problem}";
         }) (labelSelector.problems (r.spec.${field} or { }))
       ) (builtins.filter (r: selectorPaths ? ${r.kind or ""}) resources);
 
@@ -1285,7 +1309,7 @@ rec {
         in
         map
           (v: {
-            message = "${w.kind} ${ns}/${w.metadata.name} has volume '${v.name or "unnamed"}' with no source. The Kubernetes API server rejects volumes without a source, so Kix stopped the build.";
+            message = "${w.kind} ${ns}/${w.metadata.name} has volume '${v.name or "unnamed"}' with no source. The Kubernetes API server rejects volumes without a source.";
             fix =
               "Give the volume a source such as `emptyDir`, `configMap`, `secret`, or `persistentVolumeClaim`. "
               + "If you set a source whose fields were all `null`, Kix collapsed it to unset: "
@@ -1297,6 +1321,15 @@ rec {
             )
           )
       ) workloads;
+
+      # --- 28. Every resource a role grants exists ---
+      # `eval/validate-rbac.nix` owns the check and its warnings.
+
+      rbacFailures =
+        (validateRbac.findings {
+          inherit manifests owners;
+          sources = if rbacSources == null then map (_: { }) manifests else rbacSources;
+        }).failures;
 
       # Return the failures of one check, each with the check's name.
       named =
@@ -1336,7 +1369,8 @@ rec {
         ++ named "singleDefaultClass" defaultFailures
         ++ named "noJobTtl" jobTtlFailures
         ++ named "validLabelSelector" selectorProblemFailures
-        ++ named "volumeHasSource" sourcelessVolumeFailures;
+        ++ named "volumeHasSource" sourcelessVolumeFailures
+        ++ named "rbacResourceExists" rbacFailures;
     in
     allFailures;
 }

@@ -26,7 +26,7 @@ To install a specific version, set `KIX_VERSION` to an exact version:
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `KIX_VERSION` | the latest release | The exact version to install, such as `0.8.3`, or a prerelease such as `0.9.0-rc.1`. A minor such as `0.8` matches no release. The latest release is never a prerelease. |
+| `KIX_VERSION` | the latest release | The exact version to install, such as `0.8.3`, a prerelease such as `0.9.0-rc.1`, or a [nightly build](#try-a-nightly-build). A minor such as `0.8` matches no release. The latest release is never a prerelease or a nightly build. |
 | `KIX_INSTALL_DIR` | `~/.local/bin` | The directory for the `kix` link. |
 | `XDG_DATA_HOME` | `~/.local/share` | Kix versions are installed under `$XDG_DATA_HOME/kix/`. |
 
@@ -105,6 +105,31 @@ adds one line about the project: the Kix that started this one, the project's
 version when it is not installed, or that the project uses a development Kix
 library. [`kix doctor`](/docs/reference/cli/doctor/) reports the project's
 version of Kix too.
+
+## Try a nightly build
+
+Kix publishes a nightly build from main most days, and sometimes during the
+day as well. A nightly build has every change merged since the last release.
+It has not been through the release process, so use it to try a change before
+it is released, and keep it off clusters you depend on.
+
+A nightly build's version names the release it leads to and the UTC time it
+was built, such as `0.14.0-nightly.202612190317`. Kix and the install script
+verify it like a release. They install it only when you name it in full, and
+never choose it as the latest release. The newest nightly build is the latest
+release of [kix-run/kix-nightly](https://github.com/kix-run/kix-nightly/releases/latest),
+and its notes list the changes since the last release.
+
+To install one, run `kix self install 0.14.0-nightly.202612190317`. To move a
+project onto one, run `kix upgrade --to 0.14.0-nightly.202612190317`.
+
+Nightly builds are kept for 90 days. After that, Kix can no longer download
+that build, but a machine that has already installed it can still run it.
+Move the project to a newer nightly build or a release with `kix upgrade --to`.
+
+A cluster deployed with a nightly build of 0.14.0 counts as deployed with Kix
+0.14. Kix 0.13 then refuses to deploy that cluster, as it would after a deploy
+with Kix 0.14.0.
 
 ## Manage installed versions
 

@@ -484,7 +484,7 @@ let
     who: lines:
     fail {
       message =
-        "Kix rejected `options` in ${who}. Package options must be valid declarations whose defaults survive when an instance sets part of an option:\n"
+        "`options` in ${who} is invalid. Package options must be valid declarations whose defaults survive when an instance sets part of an option:\n"
         + lib.concatMapStringsSep "\n" (line: "  - ${line}") lines;
       fix = "Update `options` as described in each item above. For the rules on package option defaults, see ${docsUrl "reference/package-anatomy/#the-option-default-contract"}.";
     };

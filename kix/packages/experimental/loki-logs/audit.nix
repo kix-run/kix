@@ -145,19 +145,19 @@ in
           scope.fail {
             option = "apiServerAudit.enabled";
             clusterOption = "cluster.capabilities.managedControlPlane";
-            message = "apiServerAudit.enabled is true while cluster.capabilities.managedControlPlane is true. On a managed control plane, the provider runs kube-apiserver outside the cluster, so DaemonSet \"${agentName}\" has no control-plane nodes to read an audit log file from. Kix stopped the build.";
+            message = "apiServerAudit.enabled is true while cluster.capabilities.managedControlPlane is true. On a managed control plane, the provider runs kube-apiserver outside the cluster, so DaemonSet \"${agentName}\" has no control-plane nodes to read an audit log file from.";
             fix = "Set apiServerAudit.enabled = false (or remove it) and collect API server audit logs through your Kubernetes provider instead. If this cluster runs its own control-plane nodes, set cluster.capabilities.managedControlPlane = false.";
           }
         else if audit.path == null then
           scope.fail {
             option = "apiServerAudit.path";
-            message = "apiServerAudit.enabled is true, so DaemonSet \"${agentName}\" needs apiServerAudit.path, which is unset. Kix stopped the build.";
+            message = "apiServerAudit.enabled is true, so DaemonSet \"${agentName}\" needs apiServerAudit.path, which is unset.";
             fix = "Enable kube-apiserver audit logging with --audit-policy-file and --audit-log-path, then set apiServerAudit.path to that file path (such as \"/var/log/kubernetes/audit/audit.log\"), or set apiServerAudit.enabled = false.";
           }
         else if !(pathIsSafe audit.path) then
           scope.fail {
             option = "apiServerAudit.path";
-            message = "apiServerAudit.path \"${audit.path}\" is not in a dedicated log directory. DaemonSet \"${agentName}\" mounts the parent directory of apiServerAudit.path read-only, so the path cannot contain \".\", \"..\", or empty segments, and its parent directory must be named \"log\", \"logs\", or \"audit\", or live under /var/log. Kix stopped the build.";
+            message = "apiServerAudit.path \"${audit.path}\" is not in a dedicated log directory. DaemonSet \"${agentName}\" mounts the parent directory of apiServerAudit.path read-only, so the path cannot contain \".\", \"..\", or empty segments, and its parent directory must be named \"log\", \"logs\", or \"audit\", or live under /var/log.";
             fix = "Write the audit log to a dedicated log directory: point kube-apiserver's --audit-log-path and apiServerAudit.path to a path such as \"/var/log/kubernetes/audit/audit.log\".";
           }
         else

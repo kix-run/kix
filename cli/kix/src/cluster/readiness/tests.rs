@@ -422,7 +422,7 @@ fn an_object_being_deleted_is_not_ready() {
         1,
         json!({
             "spec": {"replicas": 1},
-            "status": {"observedGeneration": 1, "readyReplicas": 1, "updatedReplicas": 1},
+            "status": {"observedGeneration": 1, "readyReplicas": 1, "availableReplicas": 1, "updatedReplicas": 1},
         }),
     );
     assert!(check_readiness(&ready, gk("Deployment")));
@@ -499,6 +499,7 @@ fn deployment_ready() {
             "status": {
                 "observedGeneration": 2,
                 "readyReplicas": 3,
+                "availableReplicas": 3,
                 "updatedReplicas": 3,
             }
         }),
@@ -518,6 +519,7 @@ fn a_custom_kind_named_deployment_reads_its_conditions() {
             "status": {
                 "observedGeneration": 1,
                 "readyReplicas": 3,
+                "availableReplicas": 3,
                 "updatedReplicas": 3,
                 "conditions": [{"type": "Ready", "status": "False"}],
             }
@@ -537,6 +539,7 @@ fn deployment_not_ready_replicas() {
             "status": {
                 "observedGeneration": 1,
                 "readyReplicas": 2,
+                "availableReplicas": 2,
                 "updatedReplicas": 3,
             }
         }),
@@ -545,7 +548,7 @@ fn deployment_not_ready_replicas() {
 }
 
 /// A stuck rollout: the old pod is still ready and the updated pod never
-/// starts. `readyReplicas` and `updatedReplicas` both reach one, but the
+/// starts. `availableReplicas` and `updatedReplicas` both reach one, but the
 /// Deployment still runs a pod of the old revision.
 #[test]
 fn deployment_with_a_stuck_rollout_is_not_ready() {
@@ -557,6 +560,7 @@ fn deployment_with_a_stuck_rollout_is_not_ready() {
                 "observedGeneration": 8,
                 "replicas": 2,
                 "readyReplicas": 1,
+                "availableReplicas": 1,
                 "updatedReplicas": 1,
                 "unavailableReplicas": 1,
             }
@@ -571,6 +575,7 @@ fn deployment_with_a_stuck_rollout_is_not_ready() {
                 "observedGeneration": 8,
                 "replicas": 1,
                 "readyReplicas": 1,
+                "availableReplicas": 1,
                 "updatedReplicas": 1,
             }
         }),
@@ -590,6 +595,7 @@ fn a_rollout_with_old_pods_does_not_claim_the_updated_pods_are_ready() {
                 "observedGeneration": 3,
                 "replicas": 3,
                 "readyReplicas": 2,
+                "availableReplicas": 2,
                 "updatedReplicas": 2,
             }
         }),
@@ -606,6 +612,7 @@ fn a_rollout_with_old_pods_does_not_claim_the_updated_pods_are_ready() {
                 "observedGeneration": 3,
                 "replicas": 2,
                 "readyReplicas": 1,
+                "availableReplicas": 1,
                 "updatedReplicas": 2,
             }
         }),
@@ -629,6 +636,7 @@ fn statefulset_with_a_terminating_pod_is_ready() {
                 "observedGeneration": 4,
                 "replicas": 3,
                 "readyReplicas": 2,
+                "availableReplicas": 2,
                 "updatedReplicas": 2,
             }
         }),
@@ -647,6 +655,7 @@ fn deployment_stale_status_not_ready() {
             "status": {
                 "observedGeneration": 1,
                 "readyReplicas": 3,
+                "availableReplicas": 3,
                 "updatedReplicas": 3,
             }
         }),
@@ -659,6 +668,7 @@ fn deployment_stale_status_not_ready() {
                 "observedGeneration": 1,
                 "desiredNumberScheduled": 3,
                 "numberReady": 3,
+                "numberAvailable": 3,
                 "updatedNumberScheduled": 3,
             }
         }),
@@ -675,6 +685,7 @@ fn on_delete_ds(desired: i64, ready: i64, updated: i64) -> DynamicObject {
                 "observedGeneration": 2,
                 "desiredNumberScheduled": desired,
                 "numberReady": ready,
+                "numberAvailable": ready,
                 "updatedNumberScheduled": updated,
             }
         }),
@@ -718,6 +729,7 @@ fn rolling_update_daemonset_waits_for_updated_pods() {
                 "observedGeneration": 2,
                 "desiredNumberScheduled": 3,
                 "numberReady": 3,
+                "numberAvailable": 3,
                 "updatedNumberScheduled": 1,
             }
         }),
@@ -737,6 +749,7 @@ fn daemonset_matching_no_node_is_ready_once_observed() {
                 "observedGeneration": 1,
                 "desiredNumberScheduled": 0,
                 "numberReady": 0,
+                "numberAvailable": 0,
                 "updatedNumberScheduled": 0,
             }
         }),
@@ -756,6 +769,7 @@ fn statefulset_ready() {
             "status": {
                 "observedGeneration": 1,
                 "readyReplicas": 2,
+                "availableReplicas": 2,
                 "updatedReplicas": 2,
             }
         }),
@@ -763,12 +777,111 @@ fn statefulset_ready() {
     assert!(check_readiness(&obj, gk("StatefulSet")));
 }
 
+/// A pod with no readiness probe is ready as soon as its containers start.
+/// With `minReadySeconds`, the workload waits until its pods have stayed
+/// ready that long, which the controller reports as available. The reason
+/// shows the available count, because the ready count alone is already met.
+#[test]
+fn a_workload_with_min_ready_seconds_waits_for_available_pods() {
+    let workload = |ready: i64, available: i64| {
+        make_obj_gen(
+            2,
+            json!({
+                "spec": {"replicas": 2, "minReadySeconds": 30},
+                "status": {
+                    "observedGeneration": 2,
+                    "replicas": 2,
+                    "readyReplicas": ready,
+                    "availableReplicas": available,
+                    "updatedReplicas": 2,
+                }
+            }),
+        )
+    };
+    for kind in ["Deployment", "StatefulSet"] {
+        let waiting = workload(2, 1);
+        assert!(!check_readiness(&waiting, gk(kind)), "{kind}");
+        assert_eq!(
+            not_ready_reason(&waiting, gk(kind)),
+            "2/2 ready, 1 ready pod not yet available (minReadySeconds: 30), 2/2 updated",
+            "{kind}"
+        );
+        // A pod that is not ready yet is not waiting out minReadySeconds.
+        assert_eq!(
+            not_ready_reason(&workload(1, 1), gk(kind)),
+            "1/2 ready, 2/2 updated",
+            "{kind}"
+        );
+        assert!(check_readiness(&workload(2, 2), gk(kind)), "{kind}");
+    }
+}
+
+/// A Deployment or StatefulSet without `minReadySeconds` also waits for its
+/// available count, which can trail the ready count for a moment. The reason
+/// shows only the ready count, because the two do not differ for long.
+#[test]
+fn a_workload_without_min_ready_seconds_waits_for_available_pods() {
+    for kind in ["Deployment", "StatefulSet"] {
+        let obj = make_obj_gen(
+            1,
+            json!({
+                "spec": {"replicas": 1},
+                "status": {
+                    "observedGeneration": 1,
+                    "replicas": 1,
+                    "readyReplicas": 1,
+                    "updatedReplicas": 1,
+                }
+            }),
+        );
+        assert!(!check_readiness(&obj, gk(kind)), "{kind}");
+        assert_eq!(
+            not_ready_reason(&obj, gk(kind)),
+            "1/1 ready, 1/1 updated",
+            "{kind}"
+        );
+    }
+}
+
+/// A DaemonSet waits for `numberAvailable`, with either update strategy.
+#[test]
+fn a_daemonset_with_min_ready_seconds_waits_for_available_pods() {
+    let daemonset = |strategy: &str, available: i64| {
+        make_obj_gen(
+            2,
+            json!({
+                "spec": {"minReadySeconds": 10, "updateStrategy": {"type": strategy}},
+                "status": {
+                    "observedGeneration": 2,
+                    "desiredNumberScheduled": 3,
+                    "numberReady": 3,
+                    "numberAvailable": available,
+                    "updatedNumberScheduled": 3,
+                }
+            }),
+        )
+    };
+    for strategy in ["RollingUpdate", "OnDelete"] {
+        let waiting = daemonset(strategy, 2);
+        assert!(!check_readiness(&waiting, gk("DaemonSet")), "{strategy}");
+        assert_eq!(
+            not_ready_reason(&waiting, gk("DaemonSet")),
+            "3/3 ready, 1 ready pod not yet available (minReadySeconds: 10)",
+            "{strategy}"
+        );
+        assert!(
+            check_readiness(&daemonset(strategy, 3), gk("DaemonSet")),
+            "{strategy}"
+        );
+    }
+}
+
 #[test]
 fn a_rule_an_operator_copied_does_not_judge_the_copy() {
     let rule = r#"{"path":"/status/status","equals":"Completed"}"#;
     let status = json!({
         "spec": {"replicas": 1},
-        "status": {"observedGeneration": 1, "readyReplicas": 1, "updatedReplicas": 1}
+        "status": {"observedGeneration": 1, "readyReplicas": 1, "availableReplicas": 1, "updatedReplicas": 1}
     });
     let mut copy = written_by("operator", make_copied_obj(rule, status.clone()));
     copy.metadata.generation = Some(1);
@@ -1662,12 +1775,12 @@ fn fingerprint_changes_when_replicas_progress() {
     let before = make_obj(json!({
         "metadata": {"name": "app", "generation": 1},
         "spec": {"replicas": 3},
-        "status": {"observedGeneration": 1, "readyReplicas": 0, "updatedReplicas": 1}
+        "status": {"observedGeneration": 1, "readyReplicas": 0, "availableReplicas": 0, "updatedReplicas": 1}
     }));
     let after = make_obj(json!({
         "metadata": {"name": "app", "generation": 1},
         "spec": {"replicas": 3},
-        "status": {"observedGeneration": 1, "readyReplicas": 1, "updatedReplicas": 2}
+        "status": {"observedGeneration": 1, "readyReplicas": 1, "availableReplicas": 1, "updatedReplicas": 2}
     }));
     let fp1 = progress_fingerprint(&before, gk("Deployment"), &[]);
     let fp2 = progress_fingerprint(&after, gk("Deployment"), &[]);
@@ -1682,7 +1795,7 @@ fn fingerprint_stable_when_nothing_moves() {
     let obj = make_obj(json!({
         "metadata": {"name": "app", "generation": 1},
         "spec": {"replicas": 3},
-        "status": {"observedGeneration": 1, "readyReplicas": 0, "updatedReplicas": 0}
+        "status": {"observedGeneration": 1, "readyReplicas": 0, "availableReplicas": 0, "updatedReplicas": 0}
     }));
     let fp1 = progress_fingerprint(&obj, gk("Deployment"), &[]);
     let fp2 = progress_fingerprint(&obj, gk("Deployment"), &[]);
@@ -1694,7 +1807,7 @@ fn fingerprint_changes_on_pod_phase_transition() {
     let obj = make_obj(json!({
         "metadata": {"name": "app", "generation": 1},
         "spec": {"replicas": 1},
-        "status": {"observedGeneration": 1, "readyReplicas": 0, "updatedReplicas": 1}
+        "status": {"observedGeneration": 1, "readyReplicas": 0, "availableReplicas": 0, "updatedReplicas": 1}
     }));
     let pods_pending = vec![json!({
         "status": {
@@ -2215,7 +2328,7 @@ fn a_retried_pull_moving_between_its_two_states_is_not_progress() {
     let obj = make_obj(json!({
         "metadata": {"name": "app", "generation": 1},
         "spec": {"replicas": 1},
-        "status": {"observedGeneration": 1, "readyReplicas": 0, "updatedReplicas": 1}
+        "status": {"observedGeneration": 1, "readyReplicas": 0, "availableReplicas": 0, "updatedReplicas": 1}
     }));
     let err = progress_fingerprint(
         &obj,
@@ -2321,7 +2434,7 @@ mod discovery_waits {
             &ar,
             &Scope::Cluster,
             &rid,
-            None,
+            Changes::default(),
             TIMEOUT,
             &CancelToken::new(),
             |_| {},
@@ -2703,7 +2816,7 @@ mod pending_restart_waits {
             &ar,
             &Scope::Namespaced,
             &rid,
-            None,
+            Changes::default(),
             DEFAULT_TIMEOUT,
             &CancelToken::new(),
             |_| {},
@@ -2896,6 +3009,7 @@ fn a_rollout_description_counts_updated_pods_and_quotes_the_scheduler() {
                 "observedGeneration": 3,
                 "replicas": 3,
                 "readyReplicas": 2,
+                "availableReplicas": 2,
                 "updatedReplicas": 2,
             }
         }),
@@ -2932,6 +3046,79 @@ fn a_rollout_description_counts_updated_pods_and_quotes_the_scheduler() {
         describe(Some(&rollout_pods(&pods, None)), "Job"),
         not_ready_reason(&deployment, gk("Job"))
     );
+}
+
+/// When every updated pod is ready and the workload still waits for
+/// `minReadySeconds`, the description gives the available count.
+#[test]
+fn a_rollout_description_shows_pods_waiting_for_min_ready_seconds() {
+    let deployment = make_obj_gen(
+        3,
+        json!({
+            "spec": {"replicas": 2, "minReadySeconds": 30},
+            "status": {
+                "observedGeneration": 3,
+                "replicas": 2,
+                "readyReplicas": 2,
+                "availableReplicas": 0,
+                "updatedReplicas": 2,
+            }
+        }),
+    );
+    let pods = [
+        pod("hello-new-a", "new", ready_pod_status()),
+        pod("hello-new-b", "new", ready_pod_status()),
+    ];
+    assert_eq!(
+        terminal::rollout_not_ready_reason(
+            &deployment,
+            gk("Deployment"),
+            Some(&rollout_pods(&pods, None))
+        ),
+        "2/2 updated pods ready, 2 ready pods not yet available (minReadySeconds: 30)"
+    );
+}
+
+/// A Deployment mid-rollout with `maxSurge: 2`: both old pods are still
+/// available, and both updated pods are ready but still wait out
+/// `minReadySeconds`. `availableReplicas` and `updatedReplicas` both reach
+/// the desired count, but the Deployment is not ready while it still runs old
+/// pods. The description counts the ready pods that are not yet available
+/// without saying which revision they belong to.
+#[test]
+fn a_rollout_whose_available_pods_are_old_is_not_ready() {
+    let deployment = |total: i64, ready: i64, available: i64| {
+        make_obj_gen(
+            3,
+            json!({
+                "spec": {"replicas": 2, "minReadySeconds": 30},
+                "status": {
+                    "observedGeneration": 3,
+                    "replicas": total,
+                    "readyReplicas": ready,
+                    "availableReplicas": available,
+                    "updatedReplicas": 2,
+                }
+            }),
+        )
+    };
+    let mid_rollout = deployment(4, 4, 2);
+    assert!(!check_readiness(&mid_rollout, gk("Deployment")));
+    let pods = [
+        pod("hello-new-a", "new", ready_pod_status()),
+        pod("hello-new-b", "new", ready_pod_status()),
+    ];
+    assert_eq!(
+        terminal::rollout_not_ready_reason(
+            &mid_rollout,
+            gk("Deployment"),
+            Some(&rollout_pods(&pods, None))
+        ),
+        "2/2 updated pods ready, 2 old pods still running, 2 ready pods not yet available (minReadySeconds: 30)"
+    );
+    // Once the updated pods are available, the controller removes the old
+    // ones, and the Deployment is ready.
+    assert!(check_readiness(&deployment(2, 2, 2), gk("Deployment")));
 }
 
 /// A StatefulSet held back by a pod of another revision says so while the
@@ -3007,6 +3194,7 @@ fn statefulset(spec_extra: Value, update_revision: &str) -> DynamicObject {
                 "observedGeneration": 5,
                 "replicas": 1,
                 "readyReplicas": 0,
+                "availableReplicas": 0,
                 "updatedReplicas": 0,
                 "currentRevision": update_revision,
                 "updateRevision": update_revision,
@@ -3101,7 +3289,7 @@ mod workload_waits {
             &ar,
             &Scope::Namespaced,
             &rid,
-            None,
+            Changes::default(),
             DEFAULT_TIMEOUT,
             &CancelToken::new(),
             |_| {},
@@ -3151,6 +3339,134 @@ mod workload_waits {
         assert_eq!(result, ReadinessResult::Ready);
     }
 
+    /// A StatefulSet named `hello` with `minReadySeconds` and one pod,
+    /// `hello-0`, of its current revision.
+    fn min_ready_statefulset(min_ready: u64, available: i64, pod_status: Value) -> [Value; 2] {
+        let mut sts = serde_json::to_value(statefulset(
+            json!({"minReadySeconds": min_ready}),
+            "hello-good",
+        ))
+        .unwrap();
+        sts["metadata"]["name"] = json!("hello");
+        sts["metadata"]["generation"] = json!(5);
+        sts["metadata"]["uid"] = json!("sts-uid");
+        let ready = i64::from(pod_ready(&json!({"status": pod_status.clone()})));
+        sts["status"]["readyReplicas"] = json!(ready);
+        sts["status"]["availableReplicas"] = json!(available);
+        sts["status"]["updatedReplicas"] = json!(1);
+        let mut pod = pod("hello-0", "hello-good", pod_status);
+        pod["metadata"]["ownerReferences"] = json!([{"uid": "sts-uid"}]);
+        [sts, pod]
+    }
+
+    /// A pod that is ready and waits out `minReadySeconds` is not idle. The
+    /// idle budget starts once the pod is due to become available, and the
+    /// timeout still names `--timeout`.
+    #[tokio::test(start_paused = true)]
+    async fn the_idle_budget_starts_once_ready_pods_are_due_to_be_available() {
+        let api = FakeApi::new(min_ready_statefulset(400, 0, ready_pod_status()));
+        let result = wait(&api, "apps", "StatefulSet", "statefulsets", "hello").await;
+        let ReadinessResult::TimedOut { elapsed, message } = &result else {
+            panic!("expected a timeout, got {result:?}");
+        };
+        let due = 400 + DEFAULT_TIMEOUT.as_secs();
+        assert!(
+            (Duration::from_secs(due)..Duration::from_secs(due + 3)).contains(elapsed),
+            "{elapsed:?}"
+        );
+        let budget = DEFAULT_TIMEOUT.as_secs();
+        assert!(
+            message.contains(&format!(
+                "(timeout {budget}s, after the pods had been ready for minReadySeconds, 400s): "
+            )),
+            "{message}"
+        );
+        assert!(
+            message.ends_with(
+                "StatefulSet/hello: 1/1 updated pods ready, 1 ready pod not yet available (minReadySeconds: 400). \
+                 The pods have been ready for longer than minReadySeconds, but StatefulSet/hello still does not count them as available"
+            ),
+            "{message}"
+        );
+    }
+
+    /// A pod that never becomes ready gets no extra time from
+    /// `minReadySeconds`: the wait times out after `--timeout`.
+    #[tokio::test(start_paused = true)]
+    async fn min_ready_seconds_does_not_extend_the_wait_for_a_pod_that_is_not_ready() {
+        let api = FakeApi::new(min_ready_statefulset(600, 0, unschedulable_pod_status()));
+        let result = wait(&api, "apps", "StatefulSet", "statefulsets", "hello").await;
+        let ReadinessResult::TimedOut { elapsed, message } = &result else {
+            panic!("expected a timeout, got {result:?}");
+        };
+        let budget = DEFAULT_TIMEOUT.as_secs();
+        assert!(
+            (Duration::from_secs(budget)..Duration::from_secs(budget + 3)).contains(elapsed),
+            "{elapsed:?}"
+        );
+        assert!(
+            message.contains(&format!("(timeout {budget}s): ")),
+            "{message}"
+        );
+    }
+
+    /// Once the controller counts the pod as available, the StatefulSet is
+    /// ready.
+    #[tokio::test(start_paused = true)]
+    async fn a_statefulset_is_ready_once_its_pods_are_available() {
+        let api = FakeApi::new(min_ready_statefulset(30, 0, ready_pod_status()));
+        let later = api.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            later.patch_object("StatefulSet", "hello", |sts| {
+                sts["status"]["availableReplicas"] = json!(1);
+            });
+        });
+        let started = tokio::time::Instant::now();
+        let result = wait(&api, "apps", "StatefulSet", "statefulsets", "hello").await;
+        assert_eq!(result, ReadinessResult::Ready);
+        assert!(started.elapsed() < Duration::from_secs(35));
+    }
+
+    /// The hard ceiling rises by `minReadySeconds`, so a rollout that keeps
+    /// moving still has time to wait it out once.
+    #[tokio::test(start_paused = true)]
+    async fn min_ready_seconds_raises_the_hard_ceiling() {
+        let not_ready = json!({
+            "phase": "Running",
+            "conditions": [{"type": "Ready", "status": "False"}],
+            "containerStatuses": [{
+                "name": "app",
+                "ready": false,
+                "restartCount": 0,
+                "state": {"running": {}},
+            }],
+        });
+        let api = FakeApi::new(min_ready_statefulset(120, 0, not_ready));
+        let moving = api.clone();
+        tokio::spawn(async move {
+            for restarts in 1..100 {
+                tokio::time::sleep(Duration::from_secs(20)).await;
+                moving.patch_object("Pod", "hello-0", |pod| {
+                    pod["status"]["containerStatuses"][0]["restartCount"] = json!(restarts);
+                });
+            }
+        });
+        let result = wait(&api, "apps", "StatefulSet", "statefulsets", "hello").await;
+        let ReadinessResult::TimedOut { elapsed, message } = &result else {
+            panic!("expected a timeout, got {result:?}");
+        };
+        let ceiling = HARD_CEILING.as_secs() + 120;
+        assert!(
+            (Duration::from_secs(ceiling)..Duration::from_secs(ceiling + 3)).contains(elapsed),
+            "{elapsed:?}"
+        );
+        assert!(
+            message.starts_with(&format!("hard ceiling {ceiling}s exceeded: ")),
+            "{message}"
+        );
+    }
+
     /// The first waiting line already names the pod that holds the
     /// StatefulSet back.
     #[tokio::test(start_paused = true)]
@@ -3181,7 +3497,7 @@ mod workload_waits {
             &ar,
             &Scope::Namespaced,
             &rid,
-            None,
+            Changes::default(),
             DEFAULT_TIMEOUT,
             &CancelToken::new(),
             |status| seen.lock().unwrap().push(status.to_string()),
@@ -3259,6 +3575,7 @@ mod identity_rollout {
                 "observedGeneration": 2,
                 "replicas": 2,
                 "readyReplicas": 1,
+                "availableReplicas": 1,
                 "updatedReplicas": 1,
                 "updateRevision": "rev-2",
             }
@@ -3308,7 +3625,7 @@ mod identity_rollout {
             &ar,
             &Scope::Namespaced,
             &rid,
-            None,
+            Changes::default(),
             DEFAULT_TIMEOUT,
             &CancelToken::new(),
             |_| {},
@@ -3343,6 +3660,596 @@ mod identity_rollout {
         };
         assert!(
             message.starts_with("CloudIdentityNotApplied: pod worker-0"),
+            "{message}"
+        );
+    }
+}
+
+// Crash loops when this deploy changed something the workload depends on.
+
+/// Build pod `api-0` with uid `uid` whose container `main` is in
+/// CrashLoopBackOff after `restarts` restarts.
+fn crashing_pod(uid: &str, restarts: i64) -> Value {
+    json!({
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {
+            "name": "api-0",
+            "namespace": "default",
+            "uid": uid,
+            "labels": {"app": "api", "controller-revision-hash": "rev-1"}
+        },
+        "status": {
+            "phase": "Running",
+            "containerStatuses": [crashing_container("main", restarts)]
+        }
+    })
+}
+
+fn crashing_container(name: &str, restarts: i64) -> Value {
+    json!({
+        "name": name,
+        "state": {"waiting": {"reason": "CrashLoopBackOff"}},
+        "restartCount": restarts,
+        "lastState": {"terminated": {"reason": "Error", "exitCode": 1}}
+    })
+}
+
+fn noted(pods: &[Value]) -> terminal::Restarts {
+    let mut restarts = terminal::Restarts::default();
+    restarts.note(pods);
+    restarts
+}
+
+#[test]
+fn a_crash_loop_with_the_noted_count_waits_for_its_restart() {
+    let mut restarts = noted(&[crashing_pod("u1", 5)]);
+    let evidence = terminal::pod_evidence(&crashing_pod("u1", 5), Some(&mut restarts));
+    assert_eq!(evidence.terminal, None);
+    assert_eq!(
+        evidence.awaiting_restart,
+        [("api-0".to_string(), "main".to_string())]
+    );
+}
+
+#[test]
+fn a_crash_after_the_count_moved_fails_and_says_so() {
+    let mut restarts = noted(&[crashing_pod("u1", 5)]);
+    terminal::pod_evidence(&crashing_pod("u1", 5), Some(&mut restarts));
+    let (reason, message) = terminal::pod_evidence(&crashing_pod("u1", 6), Some(&mut restarts))
+        .terminal
+        .expect("terminal");
+    assert_eq!(reason, TerminalReason::CrashLoop);
+    assert_eq!(
+        message,
+        "pod api-0/main: CrashLoopBackOff after 6 restarts (last=Error exit=1). Kubernetes \
+         restarted the container during this deploy, and it crashed again"
+    );
+
+    // After a node restarts, its container runtime can lose the old
+    // containers, and the kubelet counts restarts from 0 again.
+    let mut restarts = noted(&[crashing_pod("u1", 40)]);
+    terminal::pod_evidence(&crashing_pod("u1", 40), Some(&mut restarts));
+    assert!(
+        terminal::pod_evidence(&crashing_pod("u1", 5), Some(&mut restarts))
+            .terminal
+            .is_some()
+    );
+}
+
+/// The sentence about a restart appears only for a container the wait saw
+/// waiting for its restart.
+#[test]
+fn only_a_container_the_wait_waited_for_says_it_restarted() {
+    let running = |restarts: i64| {
+        let mut pod = crashing_pod("u1", restarts);
+        pod["status"]["containerStatuses"][0]["state"] = json!({"running": {}});
+        pod
+    };
+    let message = |restarts: &mut terminal::Restarts, count: i64| {
+        terminal::pod_evidence(&crashing_pod("u1", count), Some(restarts))
+            .terminal
+            .expect("terminal")
+            .1
+    };
+
+    let mut restarts = noted(&[running(0)]);
+    assert_eq!(
+        message(&mut restarts, 3),
+        "pod api-0/main: CrashLoopBackOff after 3 restarts (last=Error exit=1)"
+    );
+
+    // Old restarts, then two crashes the wait never saw waiting.
+    let mut restarts = noted(&[running(5)]);
+    assert_eq!(
+        message(&mut restarts, 7),
+        "pod api-0/main: CrashLoopBackOff after 7 restarts (last=Error exit=1)"
+    );
+
+    // A container that crashes during the wait waits for its restart too.
+    let mut restarts = noted(&[running(5)]);
+    let waiting = terminal::pod_evidence(&crashing_pod("u1", 5), Some(&mut restarts));
+    assert_eq!(waiting.terminal, None);
+    assert!(
+        message(&mut restarts, 6).ends_with("during this deploy, and it crashed again"),
+        "restarted container"
+    );
+}
+
+#[test]
+fn a_pod_the_wait_had_not_seen_counts_at_once() {
+    let mut restarts = noted(&[crashing_pod("u1", 5)]);
+    assert!(
+        terminal::pod_evidence(&crashing_pod("u2", 5), Some(&mut restarts))
+            .terminal
+            .is_some()
+    );
+    // Only the first read is noted.
+    let mut restarts = noted(&[]);
+    restarts.note(&[crashing_pod("u1", 5)]);
+    assert!(
+        terminal::pod_evidence(&crashing_pod("u1", 5), Some(&mut restarts))
+            .terminal
+            .is_some()
+    );
+}
+
+#[test]
+fn an_image_pull_or_config_error_counts_at_once() {
+    let mut pod = pulling_pod("ImagePullBackOff", "manifest unknown");
+    pod["metadata"]["uid"] = json!("u1");
+    let mut restarts = noted(std::slice::from_ref(&pod));
+    let (reason, _) = terminal::pod_evidence(&pod, Some(&mut restarts))
+        .terminal
+        .expect("terminal");
+    assert_eq!(reason, TerminalReason::ImagePull);
+
+    let mut pod = crashing_pod("u1", 0);
+    pod["status"]["containerStatuses"][0] = json!({
+        "name": "main",
+        "state": {"waiting": {
+            "reason": "CreateContainerConfigError",
+            "message": "secret \"creds\" not found"
+        }},
+        "restartCount": 0
+    });
+    let mut restarts = noted(std::slice::from_ref(&pod));
+    let (reason, _) = terminal::pod_evidence(&pod, Some(&mut restarts))
+        .terminal
+        .expect("terminal");
+    assert_eq!(reason, TerminalReason::ContainerConfig);
+}
+
+#[test]
+fn a_waiting_container_does_not_hide_a_crash_in_the_same_pod() {
+    let pod = |second: i64| {
+        let mut pod = crashing_pod("u1", 5);
+        pod["status"]["containerStatuses"] = json!([
+            crashing_container("first", 5),
+            crashing_container("second", second)
+        ]);
+        pod
+    };
+    let mut restarts = noted(&[pod(3)]);
+    let (_, message) = terminal::pod_evidence(&pod(4), Some(&mut restarts))
+        .terminal
+        .expect("terminal");
+    assert!(message.starts_with("pod api-0/second:"), "{message}");
+}
+
+#[test]
+fn an_init_container_crash_loop_waits_for_its_restart() {
+    let pod = |restarts: i64| {
+        let mut pod = crashing_pod("u1", 0);
+        pod["status"]["containerStatuses"] = json!([]);
+        pod["status"]["initContainerStatuses"] =
+            json!([crashing_container("wait-for-db", restarts)]);
+        pod
+    };
+    let mut restarts = noted(&[pod(3)]);
+    let waiting = terminal::pod_evidence(&pod(3), Some(&mut restarts));
+    assert_eq!(waiting.terminal, None);
+    assert_eq!(waiting.awaiting_restart[0].1, "wait-for-db");
+    let (_, message) = terminal::pod_evidence(&pod(4), Some(&mut restarts))
+        .terminal
+        .expect("terminal");
+    assert!(message.starts_with("pod api-0/wait-for-db:"), "{message}");
+}
+
+#[test]
+fn without_noted_counts_every_failure_counts() {
+    let pod = crashing_pod("u1", 5);
+    assert!(classify_pod_terminal(&pod).is_some());
+    let evidence = terminal::pods_evidence(&[pod], None);
+    assert!(evidence.terminal.is_some());
+    assert!(evidence.awaiting_restart.is_empty());
+}
+
+fn deadline_passed() -> Value {
+    json!({
+        "status": {"conditions": [{
+            "type": "Progressing",
+            "status": "False",
+            "reason": "ProgressDeadlineExceeded",
+            "message": "ReplicaSet \"api-1\" has timed out progressing.",
+            "lastUpdateTime": "2026-01-01T00:05:00Z",
+            "lastTransitionTime": "2026-01-01T00:05:00Z"
+        }]}
+    })
+}
+
+mod restart_waits {
+    use super::*;
+    use crate::cluster::fake_api::FakeApi;
+
+    /// A StatefulSet whose one pod is not ready.
+    fn statefulset() -> Value {
+        json!({
+            "apiVersion": "apps/v1",
+            "kind": "StatefulSet",
+            "metadata": {"name": "api", "namespace": "default", "generation": 1},
+            "spec": {"replicas": 1, "selector": {"matchLabels": {"app": "api"}}},
+            "status": {
+                "observedGeneration": 1,
+                "replicas": 1,
+                "readyReplicas": 0,
+                "updatedReplicas": 1,
+                "currentRevision": "rev-1",
+                "updateRevision": "rev-1"
+            }
+        })
+    }
+
+    /// A Job still running, whose one pod has crashed five times.
+    fn job_and_pod() -> [Value; 2] {
+        let job = json!({
+            "apiVersion": "batch/v1",
+            "kind": "Job",
+            "metadata": {"name": "migrate", "namespace": "default"},
+            "spec": {"selector": {"matchLabels": {"job-name": "migrate"}}},
+            "status": {"active": 1}
+        });
+        let mut pod = crashing_pod("u1", 5);
+        pod["metadata"]["name"] = json!("migrate-x");
+        pod["metadata"]["labels"] = json!({"job-name": "migrate"});
+        [job, pod]
+    }
+
+    /// A Deployment that is not ready, whose pods the wait reads by its
+    /// selector, with `status` merged into its status.
+    fn deployment(status: Value) -> Value {
+        let mut deployment = json!({
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": {"name": "api", "namespace": "default", "generation": 1},
+            "spec": {
+                "replicas": 1,
+                "selector": {"matchLabels": {"app": "api"}},
+                "template": {
+                    "metadata": {"labels": {"app": "api"}},
+                    "spec": {"containers": [{"name": "main", "image": "api:1"}]}
+                }
+            },
+            "status": {"observedGeneration": 1, "replicas": 1, "updatedReplicas": 1}
+        });
+        if let (Some(target), Some(extra)) = (
+            deployment["status"].as_object_mut(),
+            status.get("status").and_then(Value::as_object),
+        ) {
+            target.extend(extra.clone());
+        }
+        deployment
+    }
+
+    type Target = (&'static str, &'static str, &'static str, &'static str);
+
+    fn resource((group, kind, plural, name): Target) -> (ApiResource, ResourceId) {
+        let ar = ApiResource {
+            group: group.into(),
+            version: "v1".into(),
+            api_version: format!("{group}/v1"),
+            kind: kind.into(),
+            plural: plural.into(),
+        };
+        let rid = ResourceId {
+            group: group.into(),
+            kind: kind.into(),
+            namespace: "default".into(),
+            name: name.into(),
+        };
+        (ar, rid)
+    }
+
+    /// The changes of a deploy that changed a ConfigMap the workload
+    /// depends on.
+    fn upstream_changed() -> Changes {
+        Changes {
+            applied_at: None,
+            changed: vec![ResourceId::new("", "ConfigMap", "default", "api-config")],
+        }
+    }
+
+    async fn wait(
+        api: &FakeApi,
+        target: Target,
+        changes: Changes,
+        timeout: Duration,
+    ) -> ReadinessResult {
+        let (ar, rid) = resource(target);
+        wait_for_ready(
+            &api.client(),
+            &ar,
+            &Scope::Namespaced,
+            &rid,
+            changes,
+            timeout,
+            &CancelToken::new(),
+            |_| {},
+        )
+        .await
+        .unwrap()
+    }
+
+    const STATEFULSET: Target = ("apps", "StatefulSet", "statefulsets", "api");
+    const JOB: Target = ("batch", "Job", "jobs", "migrate");
+    const DEPLOYMENT: Target = ("apps", "Deployment", "deployments", "api");
+    const IDLE: Duration = Duration::from_secs(10);
+
+    /// Change pod `name` after `delay`, as the kubelet does.
+    fn later(
+        api: &FakeApi,
+        delay: u64,
+        name: &'static str,
+        f: impl FnOnce(&mut Value) + Send + 'static,
+    ) {
+        let api = api.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(delay)).await;
+            api.patch_object("Pod", name, f);
+        });
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_crash_loop_waits_for_its_restart_then_the_idle_budget() {
+        let api = FakeApi::new([statefulset(), crashing_pod("u1", 5)]);
+        let result = wait(&api, STATEFULSET, upstream_changed(), IDLE).await;
+        let ReadinessResult::TimedOut { elapsed, message } = &result else {
+            panic!("expected a timeout, got {result:?}");
+        };
+        assert!(
+            (Duration::from_secs(310)..Duration::from_secs(315)).contains(elapsed),
+            "{elapsed:?}"
+        );
+        let waited = elapsed.as_secs();
+        assert!(
+            message.starts_with(&format!(
+                "no readiness progress for {waited}s (timeout 10s, after a 5-minute wait \
+                 for the container to restart): "
+            )),
+            "{message}"
+        );
+        assert!(
+            message.ends_with(&format!(
+                "Kubernetes has not restarted container main of pod api-0 in the last \
+                 {waited}s. Deleting the pod starts a new one at once: `kubectl delete pod -n \
+                 default api-0`."
+            )),
+            "{message}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn after_the_restart_the_idle_budget_runs_as_usual() {
+        let api = FakeApi::new([statefulset(), crashing_pod("u1", 5)]);
+        later(&api, 200, "api-0", |pod| {
+            pod["status"]["containerStatuses"][0] = json!({
+                "name": "main",
+                "state": {"running": {}},
+                "restartCount": 6,
+                "ready": false
+            });
+        });
+        let result = wait(&api, STATEFULSET, upstream_changed(), IDLE).await;
+        let ReadinessResult::TimedOut { elapsed, message } = &result else {
+            panic!("expected a timeout, got {result:?}");
+        };
+        assert!(
+            (Duration::from_secs(210)..Duration::from_secs(215)).contains(elapsed),
+            "{elapsed:?}"
+        );
+        assert!(!message.contains("has not restarted"), "{message}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_crash_after_the_restart_fails_the_wait_at_once() {
+        let api = FakeApi::new([statefulset(), crashing_pod("u1", 5)]);
+        later(&api, 60, "api-0", |pod| {
+            pod["status"]["containerStatuses"][0]["restartCount"] = json!(6);
+        });
+        let started = tokio::time::Instant::now();
+        let result = wait(&api, STATEFULSET, upstream_changed(), IDLE).await;
+        let ReadinessResult::Failed { message, .. } = &result else {
+            panic!("expected a failure, got {result:?}");
+        };
+        assert_eq!(
+            message,
+            "CrashLoopBackOff: pod api-0/main: CrashLoopBackOff after 6 restarts \
+             (last=Error exit=1). Kubernetes restarted the container during this deploy, and \
+             it crashed again"
+        );
+        let elapsed = started.elapsed();
+        assert!(
+            (Duration::from_secs(60)..Duration::from_secs(63)).contains(&elapsed),
+            "{elapsed:?}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_job_pod_is_not_deleted_to_restart_it() {
+        let api = FakeApi::new(job_and_pod());
+        let result = wait(&api, JOB, upstream_changed(), IDLE).await;
+        let ReadinessResult::TimedOut { elapsed, message } = &result else {
+            panic!("expected a timeout, got {result:?}");
+        };
+        assert!(
+            message.ends_with(&format!(
+                "Kubernetes has not restarted container main of pod migrate-x in the last {}s.",
+                elapsed.as_secs()
+            )),
+            "{message}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn without_a_change_upstream_a_crash_loop_fails_at_once() {
+        let api = FakeApi::new(job_and_pod());
+        let result = wait(&api, JOB, Changes::default(), IDLE).await;
+        assert!(
+            matches!(&result, ReadinessResult::Failed { message, .. } if message.starts_with("CrashLoopBackOff")),
+            "{result:?}"
+        );
+        let api = FakeApi::new([statefulset(), crashing_pod("u1", 5)]);
+        let started = tokio::time::Instant::now();
+        let result = wait(&api, STATEFULSET, Changes::default(), IDLE).await;
+        assert!(
+            matches!(&result, ReadinessResult::Failed { .. }),
+            "{result:?}"
+        );
+        assert_eq!(started.elapsed(), Duration::ZERO);
+    }
+
+    fn pulling(uid: &str) -> Value {
+        let mut pod = pulling_pod("ImagePullBackOff", "manifest unknown");
+        pod["apiVersion"] = json!("v1");
+        pod["kind"] = json!("Pod");
+        pod["metadata"]["namespace"] = json!("default");
+        pod["metadata"]["uid"] = json!(uid);
+        pod["metadata"]["labels"] = json!({"app": "api"});
+        pod
+    }
+
+    /// An image pull error found at the first read fails at once, as it does
+    /// without a change upstream.
+    #[tokio::test(start_paused = true)]
+    async fn an_image_pull_error_fails_at_once() {
+        let api = FakeApi::new([deployment(json!({})), pulling("p1")]);
+        let started = tokio::time::Instant::now();
+        let result = wait(&api, DEPLOYMENT, upstream_changed(), IDLE).await;
+        assert!(
+            matches!(&result, ReadinessResult::Failed { message, .. } if message.starts_with("ImagePullBackOff")),
+            "{result:?}"
+        );
+        assert_eq!(started.elapsed(), Duration::ZERO);
+    }
+
+    /// A pod whose container runs but is not ready.
+    fn running_pod() -> Value {
+        let mut pod = crashing_pod("u1", 5);
+        pod["status"]["containerStatuses"][0] = json!({
+            "name": "main",
+            "state": {"running": {}},
+            "restartCount": 5,
+            "ready": false
+        });
+        pod
+    }
+
+    /// A progress deadline that had passed when the wait first read the
+    /// Deployment does not count, whatever state its pods are in.
+    #[tokio::test(start_paused = true)]
+    async fn a_progress_deadline_from_before_the_wait_does_not_count() {
+        let api = FakeApi::new([deployment(deadline_passed()), crashing_pod("u1", 5)]);
+        let result = wait(&api, DEPLOYMENT, upstream_changed(), IDLE).await;
+        let ReadinessResult::TimedOut { elapsed, .. } = &result else {
+            panic!("expected a timeout, got {result:?}");
+        };
+        assert!(*elapsed >= Duration::from_secs(310), "{elapsed:?}");
+
+        // The crash loop restarts and its container runs but is not ready.
+        let api = FakeApi::new([deployment(deadline_passed()), crashing_pod("u1", 5)]);
+        later(&api, 30, "api-0", |pod| {
+            pod["status"]["containerStatuses"][0] = json!({
+                "name": "main",
+                "state": {"running": {}},
+                "restartCount": 6,
+                "ready": false
+            });
+        });
+        let result = wait(&api, DEPLOYMENT, upstream_changed(), IDLE).await;
+        assert!(
+            matches!(&result, ReadinessResult::TimedOut { .. }),
+            "{result:?}"
+        );
+
+        // A running container, and a Deployment with no pods.
+        for objects in [
+            vec![deployment(deadline_passed()), running_pod()],
+            vec![deployment(deadline_passed())],
+        ] {
+            let api = FakeApi::new(objects);
+            let result = wait(&api, DEPLOYMENT, upstream_changed(), IDLE).await;
+            let ReadinessResult::TimedOut { elapsed, .. } = &result else {
+                panic!("expected a timeout, got {result:?}");
+            };
+            assert!(*elapsed >= IDLE, "{elapsed:?}");
+        }
+
+        let api = FakeApi::new([deployment(deadline_passed()), crashing_pod("u1", 5)]);
+        let result = wait(&api, DEPLOYMENT, Changes::default(), IDLE).await;
+        assert!(
+            matches!(&result, ReadinessResult::Failed { message, .. } if message.starts_with("ProgressDeadlineExceeded")),
+            "{result:?}"
+        );
+    }
+
+    /// A progress deadline that passes during the wait fails it, also when
+    /// the Deployment passed one before the wait.
+    #[tokio::test(start_paused = true)]
+    async fn a_progress_deadline_that_passes_during_the_wait_counts() {
+        let pass_deadline = |deployment: &mut Value| {
+            let mut condition = deadline_passed()["status"]["conditions"][0].clone();
+            condition["lastTransitionTime"] = json!("2026-01-01T01:00:00Z");
+            deployment["status"]["conditions"] = json!([condition]);
+        };
+        for status in [json!({}), deadline_passed()] {
+            let api = FakeApi::new([deployment(status), running_pod()]);
+            let patched = api.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                patched.patch_object("Deployment", "api", pass_deadline);
+            });
+            let started = tokio::time::Instant::now();
+            let result = wait(&api, DEPLOYMENT, upstream_changed(), IDLE).await;
+            assert!(
+                matches!(&result, ReadinessResult::Failed { message, .. } if message.starts_with("ProgressDeadlineExceeded")),
+                "{result:?}"
+            );
+            assert!(started.elapsed() < IDLE, "{:?}", started.elapsed());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_timeout_names_three_containers_and_counts_the_rest() {
+        let pods = ["api-0", "api-1", "api-2", "api-3", "api-4"].map(|name| {
+            let mut pod = crashing_pod(name, 5);
+            pod["metadata"]["name"] = json!(name);
+            pod
+        });
+        let mut objects = vec![statefulset()];
+        objects.extend(pods);
+        let api = FakeApi::new(objects);
+        let result = wait(&api, STATEFULSET, upstream_changed(), IDLE).await;
+        let ReadinessResult::TimedOut { elapsed, message } = &result else {
+            panic!("expected a timeout, got {result:?}");
+        };
+        assert!(
+            message.ends_with(&format!(
+                "Kubernetes has not restarted container main of pod api-0, container main of \
+                 pod api-1, container main of pod api-2, or 2 other containers in the last {}s. \
+                 Deleting the pods starts new ones at once, for example: `kubectl delete pod -n \
+                 default api-0 api-1 api-2`.",
+                elapsed.as_secs()
+            )),
             "{message}"
         );
     }

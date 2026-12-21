@@ -59,18 +59,18 @@
 # operator not ready. Its TargetDown covers the operator not answering a
 # scrape, so the operator's alerts need that package.
 #
-# Upgrades: v0.95.2 takes over directly from v0.92.1. It reconciles the
+# Upgrades: v0.96.0 takes over directly from v0.95.2. It reconciles the
 # Prometheus and Alertmanager resources the old operator left, and they stay
 # Available. Both get the new config-reloader image, so the operator restarts
 # every Prometheus and Alertmanager pod once. Data on their claims survives
-# the restart. Going back works too. `kix rollback`, or deploying the v0.92.1
+# the restart. Going back works too. `kix rollback`, or deploying the v0.95.2
 # package, puts the old operator and CRDs back. The old operator reconciles
 # the same resources and restarts the pods once more. Upstream gives no
 # upgrade or downgrade policy beyond the CHANGE entries in its release notes.
-# From v0.93.0 the CRDs refuse negative values in fields such as
-# `sampleLimit`, `labelLimit`, and `modulus`. From v0.93.0 a Thanos sidecar
-# that uploads to object storage no longer turns off local compaction
-# (`spec.disableCompaction: true` restores that).
+# From v0.96.0 the operator writes a status on ServiceMonitors, PodMonitors,
+# Probes, ScrapeConfigs, PrometheusRules, and AlertmanagerConfigs (the
+# `StatusForConfigurationResources` feature gate is on by default), and it
+# parses rules with the PromQL parser of Prometheus v3.16.0.
 #
 # Limits: one replica (`meta.availability.max = "none"`); the operator has no
 # leader election. The operator watches every namespace; `--namespaces` in
@@ -86,7 +86,7 @@
 let
   # The operator, its config-reloader, and the vendored CRDs and ClusterRole
   # come from one upstream release.
-  release = "v0.95.2";
+  release = "v0.96.0";
 
   # The labels the operator puts on the pods it creates for a resource,
   # by the resource's name.
@@ -129,11 +129,18 @@ in
     # find it by name.
     scope = "cluster";
     # Upstream's compatibility page (Documentation/getting-started/compatibility.md)
-    # requires 1.25, because the CRDs use CEL validation rules. It states no
-    # newest version, so the package sets no upper bound.
+    # states Kubernetes 1.25 or later and no newest version. From v0.96.0 the
+    # Alertmanager CRD has a CEL rule on `autoGomemlimit.ratio` that calls
+    # `quantity()`. An apiserver compiles the rules of a new CRD with the CEL
+    # library of the release before its own, and the quantity library arrives
+    # there in Kubernetes 1.29, so 1.28 and older refuse the CRD.
     k8s = {
-      minVersion = "1.25";
-      reason = "prometheus-operator ${release} requires Kubernetes 1.25 or later";
+      minVersion = "1.29";
+      reason = "[K5992] prometheus-operator ${release} requires Kubernetes 1.29 or later, because its Alertmanager CRD has a validation rule that uses the CEL quantity library, which older apiservers refuse. Move the cluster to Kubernetes 1.29 or later first, or deploy a Kix release with an older prometheus-operator package";
+      supported = {
+        minVersion = "1.25";
+        source = "the Kubernetes section of upstream's compatibility page (Documentation/getting-started/compatibility.md)";
+      };
     };
     # This package owns the operator.prometheus.io annotation domain (it
     # stamps its CRDs with it); declared for the
@@ -160,13 +167,13 @@ in
     image = kix.options.image {
       repository = "quay.io/prometheus-operator/prometheus-operator";
       tag = release;
-      digest = "sha256:7986c2afa118c9dea07d01c5e1a29555824582e92f6ee8607591d1a7178acf29";
+      digest = "sha256:a723905fc35f36f63aad2cfbf2487d284fc0f5250ab64995581798a4750aabb0";
     };
     operandImages.prometheus-config-reloader = kix.options.image {
       repository = "quay.io/prometheus-operator/prometheus-config-reloader";
       tag = release;
       tagText = "config.image.tag";
-      digest = "sha256:cc74ddedad4ab1c49446971f6d51302ad4303d8660a2018af925c7f62c114304";
+      digest = "sha256:02d6d5a3370df886addab82bc6c117c7b103899964e886d919a12bdd3a775a2d";
       pullPolicy = null;
       description = "Image the operator injects as the config-reloader sidecar into Prometheus and Alertmanager pods. Its pull policy comes from the Prometheus or Alertmanager resource, so `pullPolicy` must stay null.";
     };

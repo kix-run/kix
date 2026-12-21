@@ -234,13 +234,13 @@ mod tests {
         assert_ne!(base, path_for(Method::Source, b"a", &[], "n"));
     }
 
-    /// Files and references from a `kix-enterprise-test` build: the
+    /// Files and references from a `bundle-test` build: the
     /// Activation record, `kix-packages.json`, and three manifests. Each must
     /// recompute to its store path.
     #[test]
     fn real_build_paths_recompute_to_themselves() {
         let fixture: serde_json::Value = serde_json::from_str(include_str!(
-            "../../tests/fixtures/store_paths/kix-enterprise-test.json"
+            "../../tests/fixtures/store_paths/bundle-test.json"
         ))
         .unwrap();
         for file in fixture.as_array().unwrap() {
@@ -279,7 +279,7 @@ mod tests {
     #[test]
     fn reference_order_does_not_matter() {
         let a = "/nix/store/0h5dy43cxa771fiz9dsx14c0vf32sn67-a".to_string();
-        let b = "/nix/store/jicid73ajxhrjk89v9y0lb01wbf9bh2m-b".to_string();
+        let b = "/nix/store/07vx5zick2rdwy9hspx5qzbjsd5d65ag-b".to_string();
         assert_eq!(
             path_for(Method::Text, b"x", &[a.clone(), b.clone()], "n"),
             path_for(Method::Text, b"x", &[b, a], "n")

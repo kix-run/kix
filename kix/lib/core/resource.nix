@@ -348,29 +348,29 @@ rec {
             answer
           else
             fail {
-              message = "${kind} '${name}': the holdsData function on ${_crd.declaredBy} returned ${builtins.toJSON answer} instead of true or false, so Kix rejected this resource.";
+              message = "${kind} '${name}': the holdsData function on ${_crd.declaredBy} returned ${builtins.toJSON answer} instead of true or false.";
               fix = "Change the holdsData function to return true when deleting the resource loses data, or false when it does not.";
             };
       cede = ownership.cede or [ ];
       _removalAndOwnershipCheck =
         if whenRemoved != null && whenRemoved != "keep" then
           fail {
-            message = "${kind} '${name}' sets `whenRemoved` to ${builtins.toJSON whenRemoved}; `whenRemoved` must be `\"keep\"` or `null`. Kix rejected this resource.";
+            message = "${kind} '${name}' sets `whenRemoved` to ${builtins.toJSON whenRemoved}; `whenRemoved` must be `\"keep\"` or `null`.";
             fix = "Set `whenRemoved = \"keep\";` to keep this resource on the cluster if it is removed from the build, or remove `whenRemoved` so `kix deploy --prune` and `kix gc` can delete it.";
           }
         else if builtins.attrNames ownership != (if ownership == { } then [ ] else [ "cede" ]) then
           fail {
-            message = "${kind} '${name}' sets `ownership` keys ${builtins.toJSON (builtins.attrNames ownership)}; `ownership` accepts only `cede`. Kix rejected this resource.";
+            message = "${kind} '${name}' sets `ownership` keys ${builtins.toJSON (builtins.attrNames ownership)}; `ownership` accepts only `cede`.";
             fix = "Use only `cede` inside `ownership` (for example, `ownership.cede = [ \"spec.replicas\" ];`), and remove any other keys.";
           }
         else if !(builtins.isList cede) || !(builtins.all builtins.isString cede) then
           fail {
-            message = "${kind} '${name}' sets `ownership.cede` to a value other than a list of strings. Kix rejected this resource.";
+            message = "${kind} '${name}' sets `ownership.cede` to a value other than a list of strings.";
             fix = "Set `ownership.cede` to a list of field path strings, such as `[ \"spec.versions\" ]`.";
           }
         else if kindHoldsData != null && !(facts.isForeignGroup apiVersion) then
           fail {
-            message = "${kind} '${name}': ${_crd.declaredBy} sets holdsData for ${apiVersion}, which is not accepted, so Kix rejected this resource. Kix already determines whether these resources hold data.";
+            message = "${kind} '${name}': ${_crd.declaredBy} sets holdsData for ${apiVersion}, which is not accepted. Kix already determines whether these resources hold data.";
             fix = "Remove holdsData from that declaration.";
           }
         else
@@ -660,9 +660,14 @@ rec {
         else
           null;
 
-      manifestJsonSealed = builtins.appendContext (builtins.unsafeDiscardStringContext manifestJsonWithDeps) (facts.partitionCtx (
-        builtins.getContext manifestJsonWithDeps
-      )).rest;
+      # RBAC source markers only tell the cluster check where a rule came
+      # from (`eval/validate-rbac.nix`), so they stay out of the identity.
+      manifestJsonSealed =
+        builtins.appendContext (builtins.unsafeDiscardStringContext manifestJsonWithDeps)
+          (
+            lib.filterAttrs (p: _: !markers.isRbacSourcePath p)
+              (facts.partitionCtx (builtins.getContext manifestJsonWithDeps)).rest
+          );
 
       # toFile requires a context-free filename. Retain dependency context in
       # the file content, and replace colons that Nix store names cannot contain.
@@ -898,7 +903,7 @@ rec {
       mkResource args
     else
       fail {
-        message = "${builder} for ${args.kind or "?"} '${args.name or "?"}' does not accept ${quoted}, so Kix rejected this resource.";
+        message = "${builder} for ${args.kind or "?"} '${args.name or "?"}' does not accept ${quoted}.";
         fix = "Check the spelling of ${quoted} against the arguments on the \"Resources and out\" reference page. Put fields of the manifest `spec` under `spec`. Use `extra.${builtins.head unknown} = ...;` only if `${builtins.head unknown}` is a top-level Kubernetes manifest field.";
       };
 

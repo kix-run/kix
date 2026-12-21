@@ -426,7 +426,7 @@ in
           checkCapability (
             {
               cap = "privilegedContainers";
-              message = "Pods in this workload ${broken.what}. This cluster does not allow ${broken.rule} (cluster.capabilities.privilegedContainers = false), so Kix stopped the build.";
+              message = "Pods in this workload ${broken.what}. This cluster does not allow ${broken.rule} (cluster.capabilities.privilegedContainers = false).";
               fix = "${broken.fix}, or deploy this workload to a cluster that allows host access and privileged containers. If your cluster does allow them, set cluster.capabilities.privilegedContainers = true in the cluster definition.";
             }
             # A refusal caused by hostIPC alone carries its own error id.
@@ -483,7 +483,7 @@ in
             message =
               "Pods in namespace \"${namespaceName}\" set priorityClassName \"${class}\", "
               + "which this cluster ${where} (cluster.capabilities.criticalPriorityNamespaces). "
-              + "Kubernetes would reject every pod this workload creates, so Kix stopped the build.";
+              + "Kubernetes would reject every pod this workload creates.";
             fix =
               firstFix
               + "\nIf \"${namespaceName}\" has a ResourceQuota whose scopeSelector includes both \"system-node-critical\" and \"system-cluster-critical\", add \"${namespaceName}\" to cluster.capabilities.criticalPriorityNamespaces. Kix allows both classes in every listed namespace, so the quota must allow both too.";
@@ -569,14 +569,14 @@ in
                 // (
                   if ref.kind == "ServiceAccount" then
                     {
-                      message = "spec.template.spec.serviceAccountName uses a plain string (\"${plainName}\"), so Kix cannot deploy the ServiceAccount before this workload or check its namespace. Kix rejected this workload.";
+                      message = "spec.template.spec.serviceAccountName uses a plain string (\"${plainName}\"), so Kix cannot deploy the ServiceAccount before this workload or check its namespace.";
                       fix =
                         "Pass the ServiceAccount resource as serviceAccount = self.<part>; in spec.template.spec (or set serviceAccountName = self.<part>.out.name;)."
                         + "\nIf \"${plainName}\" is created outside Kix, set serviceAccountName = kix.untrackedRef \"${plainName}\";.";
                     }
                   else
                     {
-                      message = "The pod's ${ref.where} uses a plain string (\"${plainName}\") for the ${ref.kind} name, so Kix cannot deploy the ${ref.kind} before this workload or check that it exists. Kix rejected this workload.";
+                      message = "The pod's ${ref.where} uses a plain string (\"${plainName}\") for the ${ref.kind} name, so Kix cannot deploy the ${ref.kind} before this workload or check that it exists.";
                       fix =
                         "Reference the ${ref.kind} resource's .out.name (or use ${mountHelper.${ref.kind}} / .out.keyRef)."
                         + "\nIf \"${plainName}\" is created outside Kix, wrap it in kix.untrackedRef \"${plainName}\".";
@@ -589,12 +589,12 @@ in
                 // (
                   if ref.kind == "ServiceAccount" then
                     {
-                      message = "spec.template.spec.serviceAccount references ServiceAccount \"${plainName}\" in namespace \"${ref.namespace}\", while this workload is in namespace \"${namespaceName}\". Kubernetes requires a pod's ServiceAccount to be in the same namespace, so Kix rejected this workload.";
+                      message = "spec.template.spec.serviceAccount references ServiceAccount \"${plainName}\" in namespace \"${ref.namespace}\", while this workload is in namespace \"${namespaceName}\". Kubernetes requires a pod's ServiceAccount to be in the same namespace.";
                       fix = "Define a ServiceAccount part in this package with `serviceAccount = scope.mkResource { apiVersion = \"v1\"; kind = \"ServiceAccount\"; ... };` and set `serviceAccount = self.serviceAccount;` in spec.template.spec.";
                     }
                   else
                     {
-                      message = "The pod's ${ref.where} references ${ref.kind} \"${plainName}\" in namespace \"${ref.namespace}\", while this workload is in namespace \"${namespaceName}\". Kubernetes requires a pod's ${ref.kind} to be in the same namespace, so Kix rejected this workload.";
+                      message = "The pod's ${ref.where} references ${ref.kind} \"${plainName}\" in namespace \"${ref.namespace}\", while this workload is in namespace \"${namespaceName}\". Kubernetes requires a pod's ${ref.kind} to be in the same namespace.";
                       fix =
                         "Create the ${ref.kind} in namespace \"${namespaceName}\" (or in a dependency instance in \"${namespaceName}\")."
                         + "\nIf this is a Secret replicated across namespaces by a controller such as Reflector, set reflect = true on its scope.mkSecretRef call.";

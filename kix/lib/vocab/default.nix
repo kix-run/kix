@@ -35,7 +35,7 @@ let
   removed = {
     mkEnv = errors.fail {
       id = "K0603";
-      message = "`kix.mkEnv` was removed from packages, so Kix stopped the build. `kix.mkEnv` is now available only in cluster definitions, where it creates instances for an environment.";
+      message = "`kix.mkEnv` was removed from packages. `kix.mkEnv` is now available only in cluster definitions, where it creates instances for an environment.";
       fix = "To build a container's `env` list, replace `kix.mkEnv attrs list` with `kix.mkEnvVars attrs ++ list`.";
     };
   }
@@ -43,7 +43,7 @@ let
     name:
     errors.fail {
       id = "K0603";
-      message = "`kix.${name}` was removed, so Kix stopped the build. It was an internal Kix library function with no public replacement.";
+      message = "`kix.${name}` was removed. It was an internal Kix library function with no public replacement.";
       fix = "Remove the reference to `kix.${name}` from your package.";
     }
   );
@@ -146,6 +146,7 @@ let
         atLeast
         rank
         spreadConstraints
+        operandProblems
         ;
     };
     # Return the level at which this cluster reports a finding of a scorecard
@@ -175,7 +176,7 @@ let
       if registry.renamed ? ${rule} then
         errors.fail {
           id = "K7580";
-          message = "`kix.scorecard.effectiveSeverity` received `rule = \"${rule}\"`, which is now `${registry.renamed.${rule}}`. Kix stopped the build.";
+          message = "`kix.scorecard.effectiveSeverity` received `rule = \"${rule}\"`, which is now `${registry.renamed.${rule}}`.";
           fix = "Set `rule = \"${registry.renamed.${rule}}\";` in the `kix.scorecard.effectiveSeverity` call.";
         }
       else if !(scorecard.enabled sc) || ruleDef == null then

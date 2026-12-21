@@ -2,10 +2,18 @@
 #
 # One ClickHouseKeeperInstallation CR, built through the operator package's
 # builder. The operator turns it into one StatefulSet per replica, the
-# Services between them, and a PodDisruptionBudget. Three replicas is the
-# default and the smallest quorum that survives losing one; the scorecard
-# cannot see operator-created pods, so high availability has to be the
-# default here and not something a rule reminds you of.
+# Services between them, and a PodDisruptionBudget that lets one replica go
+# at a time. Three replicas is the default and the smallest quorum that
+# survives losing one; the scorecard cannot see operator-created pods, so
+# high availability has to be the default here and not something a rule
+# reminds you of.
+#
+# Kix derives spread only for workloads it renders, so the pod template
+# carries `kix.availability.spreadConstraints` for the instance's
+# availability level. At `node` each node holds at most one replica, and a
+# replica with no free node waits Pending, because two replicas on one node
+# would take the quorum with that node. At `zone` the same holds per zone,
+# so three replicas need three zones.
 #
 # The Service the operator creates (`keeper-<name>`) is described with a
 # ServiceRef, not rendered a second time, so `out.host` carries dependency
@@ -80,10 +88,11 @@
   scope,
   lib,
   kix,
+  availability,
 }:
 let
   # ClickHouse versions have four parts, and the image tag is the version.
-  release = "26.8.65.19";
+  release = "26.8.67.13";
 
   name = scope.instanceName;
   clientPort = 2181;
@@ -104,7 +113,7 @@ in
     image = kix.options.image {
       repository = "docker.io/clickhouse/clickhouse-keeper";
       tag = release;
-      digest = "sha256:594b5c60f64f097db20c1cd54befd66cd2d80b38574a93e15ffa61e1ae447755";
+      digest = "sha256:f2580faac63f7053a00dae29773f10c66f83a245a10462634914d88b43b8e236";
     };
 
     replicas = lib.mkOption {
@@ -144,7 +153,7 @@ in
     extraSpec = lib.mkOption {
       type = lib.types.attrsOf lib.types.anything;
       default = { };
-      description = "Merged over the ClickHouseKeeperInstallation spec the package builds. The metrics endpoint's `prometheus/port` and `prometheus/endpoint` settings are the package's.";
+      description = "Extra fields merged into the generated `ClickHouseKeeperInstallation` spec. Cannot override the metrics endpoint's `prometheus/port` and `prometheus/endpoint` settings, `templates.podTemplates`, or fields that select another template (`defaults.templates.podTemplate`, `defaults.templates.hostTemplate`, `templates.hostTemplates`, and `useTemplates`), because the package's pod template enforces availability spread constraints.";
     };
 
     metrics = kix.options.monitor;
@@ -157,6 +166,7 @@ in
         config,
         scope,
         kix,
+        clusterConfig,
         clickhouseOperator,
         storageClasses ? null,
         prometheus ? null,
@@ -179,6 +189,9 @@ in
             {
               name = "keeper";
               layout.replicasCount = config.replicas;
+              # The operator's default, stated so the quorum's budget does
+              # not depend on it.
+              pdbMaxUnavailable = 1;
             }
           ];
           # The operator's default Keeper config has no metrics endpoint.
@@ -204,17 +217,6 @@ in
               {
                 name = "keeper";
                 spec = {
-                  # One replica per node where there are nodes to spread
-                  # over; still schedulable on a single-node cluster.
-                  affinity.podAntiAffinity.preferredDuringSchedulingIgnoredDuringExecution = [
-                    {
-                      weight = 100;
-                      podAffinityTerm = {
-                        topologyKey = "kubernetes.io/hostname";
-                        labelSelector.matchLabels = podSelector;
-                      };
-                    }
-                  ];
                   containers = [
                     {
                       name = "clickhouse-keeper";
@@ -223,6 +225,13 @@ in
                       inherit (config) resources;
                     }
                   ];
+                }
+                // lib.optionalAttrs (config.replicas > 1) {
+                  topologySpreadConstraints = kix.availability.spreadConstraints {
+                    level = availability;
+                    selector = podSelector;
+                    topology = clusterConfig.cluster.topology;
+                  };
                 };
               }
             ];
@@ -237,6 +246,20 @@ in
               }
             ];
           };
+        };
+
+        # The pod template is locked against extraSpec, so its spread is
+        # final here.
+        placementProblems = kix.availability.operandProblems {
+          level = availability;
+          what = "The ClickHouseKeeperInstallation `${name}`";
+          option = "replicas";
+          inherit (config) replicas;
+          podSpec = (builtins.head baseSpec.templates.podTemplates).spec;
+          podLabels = podSelector;
+          namespace = scope.namespaceName;
+          topology = clusterConfig.cluster.topology;
+          zones = clusterConfig.cluster.capabilities.availabilityZones or null;
         };
 
         netpol = if scope.networkPolicyEnforcer == null then null else scope.networkPolicyEnforcer.netpol;
@@ -261,6 +284,8 @@ in
           message = "replicas is ${toString config.replicas}. A Keeper quorum needs a majority, so an even count survives no more losses than one fewer replica.";
           fix = "Set config.replicas to 1 or an odd number (3 survives the loss of one).";
         }
+      else if placementProblems != [ ] then
+        scope.fail placementProblems
       else
         {
           keeper = clickhouseOperator.out.mkKeeperInstallation scope {
@@ -278,6 +303,24 @@ in
                   "templates"
                   "podTemplates"
                 ]
+                # A pod template named elsewhere, a host template, or a
+                # ClickHouseInstallationTemplate could give the pods a
+                # template without the spread.
+                [
+                  "defaults"
+                  "templates"
+                  "podTemplate"
+                ]
+                [
+                  "defaults"
+                  "templates"
+                  "hostTemplate"
+                ]
+                [
+                  "templates"
+                  "hostTemplates"
+                ]
+                [ "useTemplates" ]
                 [
                   "templates"
                   "volumeClaimTemplates"

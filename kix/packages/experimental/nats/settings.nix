@@ -1,6 +1,6 @@
 # The nats.conf keys that `settings` may not set, with the reason for each.
 #
-# Each entry is one setting as server/opts.go reads it at v2.15.3, with
+# Each entry is one setting as server/opts.go reads it at v2.15.4, with
 # every spelling its parser accepts (the `case` lines of
 # processConfigFileLine, parseCluster, and parseJetStream). An entry with
 # `set` is a key the package writes, and one with `unsupported` is a feature

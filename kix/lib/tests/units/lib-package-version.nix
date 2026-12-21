@@ -315,17 +315,17 @@ in
       && minor.option == "image.tag"
       &&
         minor.message
-        == ''image.tag "v1.11.0" is not a v1.10 release. Kix rejected it because the CRDs are vendored from v1.10.0.''
+        == ''image.tag "v1.11.0" is not a v1.10 release. It must be one because the CRDs are vendored from v1.10.0.''
       &&
         minor.fix
         == "Set image.tag to a tag from the v1.10 release series, or remove image.tag to use the default."
       && other.option == "webhook.image.tag"
       &&
         other.message
-        == ''webhook.image.tag "0.16.0" is not a 0.15 release. Kix rejected it because the CRDs are vendored from 0.15.1.''
+        == ''webhook.image.tag "0.16.0" is not a 0.15 release. It must be one because the CRDs are vendored from 0.15.1.''
       &&
         older.message
-        == ''image.tag "v1.4.0" is not a v1.8, v1.9, or v1.10 release. Kix rejected it because the CRDs are vendored from v1.10.0.''
+        == ''image.tag "v1.4.0" is not a v1.8, v1.9, or v1.10 release. It must be one because the CRDs are vendored from v1.10.0.''
       &&
         older.fix
         == "Set image.tag to a tag from the v1.8, v1.9, or v1.10 release series, or remove image.tag to use the default. Run the script."

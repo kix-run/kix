@@ -1,0 +1,8 @@
++++
+kind = "security"
+packages = ["experimental/otel-collector"]
+cve = ["GHSA-3q63-grjx-m99c", "GHSA-jvhw-69x8-wj4r", "GHSA-9w8q-9fgj-7659", "GHSA-4433-phf5-j396"]
++++
+If you set `auth` on `extensions.health_check` in an `otel-collector` instance's `settings`, remove that `auth` before upgrading. `otel-collector` now runs OpenTelemetry Collector Contrib 0.167.0 (was 0.166.0), which enforces `auth` on `health_check`, and the pod's liveness and readiness probes send no credentials.
+
+Version 0.167.0 fixes four security advisories (upstream names no CVE IDs). None of them affect the package's default configuration. The package always runs the `health_check` extension on port 13133 on every pod address, with no `auth` by default. Before 0.167.0, `health_check` ignored `auth` set in `settings`, so anyone who could reach port 13133 on such an instance could read the collector's readiness and uptime without credentials (GHSA-3q63-grjx-m99c). The other three advisories affect receivers that run only when added in `settings`. An empty UDP packet sent to a `jaeger` receiver using the `thrift_binary` or `thrift_compact` protocol stopped the collector (GHSA-jvhw-69x8-wj4r). A TCP frame with a very large length sent to a `syslog` receiver over `tcp` with `enable_octet_counting: true` also stopped the collector (GHSA-9w8q-9fgj-7659). In the `gitlab`, `github`, `cloudflare`, and `awsfirehose` receivers, the time taken to check the shared secret in a request header depended on the secret, which in principle could let a client deduce it and send forged data (GHSA-4433-phf5-j396). Upstream rates that attack as hard to carry out over a network.

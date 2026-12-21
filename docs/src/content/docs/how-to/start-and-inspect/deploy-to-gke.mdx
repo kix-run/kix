@@ -233,7 +233,7 @@ Velero's GCP plugin also signs download and log URLs using `backupStorageLocatio
 - **Host-network pods refused at `kix check` (`[K2669]`).** Workload Identity Federation for GKE does not grant cloud identities to pods with `hostNetwork: true`, which GKE runs with the node pool's service account instead. If a host-network workload uses a ServiceAccount that carries a cloud identity, `kix check` rejects it with `[K2669]`:
 
   ```text
-  <workload> sets `hostNetwork: true` and uses ServiceAccount `<sa>`, which has a cloud identity from `deps.<dep>`. GKE Workload Identity Federation does not grant cloud identities to host-network pods, so they would run with the node's credentials. Kix rejected <workload>.
+  <workload> sets `hostNetwork: true` and uses ServiceAccount `<sa>`, which has a cloud identity from `deps.<dep>`. GKE Workload Identity Federation does not grant cloud identities to host-network pods, so they would run with the node's credentials.
   ```
 
   Use a separate ServiceAccount without a cloud identity, or remove `hostNetwork: true`.

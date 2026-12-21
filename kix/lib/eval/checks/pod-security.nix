@@ -88,7 +88,7 @@ let
       fail {
         instance = instKey nsName mostPermissive.instName;
         clusterOption = "namespaces.${nsName}.podSecurity";
-        message = "`approve` requires Pod Security level \"${mostPermissive.level}\", but namespace '${nsName}' allows at most \"${declared}\". Kubernetes would reject this instance's pods, so Kix stopped evaluation.";
+        message = "`approve` requires Pod Security level \"${mostPermissive.level}\", but namespace '${nsName}' allows at most \"${declared}\". Kubernetes would reject this instance's pods.";
         fix = "Remove `namespaces.${nsName}.podSecurity`, set it to `\"${mostPermissive.level}\"`, or move '${mostPermissive.instName}' to a namespace that allows `\"${mostPermissive.level}\"`.";
       }
     else if declared != null then
@@ -164,7 +164,7 @@ let
             rule = "podSecurity.approve";
             instance = owner;
             message =
-              "`approve` lists settings that this instance does not use or that `cluster.podSecurity` already allows. Kix stopped evaluation:"
+              "`approve` lists settings that this instance does not use or that `cluster.podSecurity` already allows:"
               + lib.concatMapStrings (
                 e:
                 "\n  ${lib.optionalString e.created "createdPods."}${e.control}${
@@ -203,9 +203,9 @@ let
                 "${plain m.kind} ${plain m.metadata.name} violates Pod Security level \"${level}\", "
                 + (
                   if byNamespace then
-                    "which namespace '${ns}' enforces (${sourceOf ns}). Kubernetes would reject its pods, so Kix stopped evaluation."
+                    "which namespace '${ns}' enforces (${sourceOf ns}). Kubernetes would reject its pods."
                   else
-                    "which applies to this instance's pods (cluster.podSecurity, relaxed only by this instance's `approve`). Kix stopped evaluation."
+                    "which applies to this instance's pods (cluster.podSecurity, relaxed only by this instance's `approve`)."
                 )
                 + " Fix these fields:"
                 + lib.concatMapStrings (v: "\n      ${v.where}: ${v.problem}") found;

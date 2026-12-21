@@ -1,13 +1,14 @@
 //! The versions of Kix installed under the data directory.
 //!
 //! The install script and `kix self install` unpack each version's release
-//! archive to `<data dir>/<version>/`, which holds `bin/kix` and the Kix
-//! runtime in `libexec/kix`. The data directory also holds `receipt.json`,
-//! which records how this tree was installed and which `kix` link the
-//! install script made, so `kix self upgrade` knows whether it may move that
-//! link. Unpacking happens in a
-//! `tmp-*` directory beside the versions, so a version directory either holds
-//! a whole release or does not exist.
+//! archive to `<data dir>/<version>/`, which holds `bin/kix`, the Kix
+//! runtime in `libexec/kix`, and the record that `kix self verify` checks
+//! the install against ([`crate::release::record`]). The data directory also
+//! holds `receipt.json`, which records how this tree was installed and which
+//! `kix` link the install script made, so `kix self upgrade` knows whether it
+//! may move that link. Unpacking happens in a `tmp-*` directory beside the
+//! versions, so a version directory either holds a whole release or does
+//! not exist.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};

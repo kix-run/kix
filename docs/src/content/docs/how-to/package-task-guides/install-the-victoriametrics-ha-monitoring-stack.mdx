@@ -42,9 +42,12 @@ alerting component (at `none` availability they run one replica, and at `pod`
 availability vmstorage, VMAgent, and VMAlert remain at one replica while
 vmselect and vminsert run two). Each multi-replica component gets a
 `PodDisruptionBudget` that allows one unavailable pod. On multi-node clusters,
-it also gets `topologySpreadConstraints` (`maxSkew = 1`): spreading is required
-across nodes at `node` availability, required across zones at `zone`
-availability, and best-effort otherwise.
+it also gets `topologySpreadConstraints`: at `node` availability each node runs
+at most one replica of a component, at `zone` availability each zone and each
+node runs at most one, and other levels or domains use best-effort spread. Any
+replica without a free node or zone stays `Pending`. At `node` and `zone`,
+`extraSpec` overrides that allow replicas to share a node or zone (`[K3077]`)
+or allow surge pods during a rollout (`[K1335]`) fail the build.
 
 ## Set retention and storage
 

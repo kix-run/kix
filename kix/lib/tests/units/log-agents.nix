@@ -436,6 +436,88 @@ in
       }
     }";
 
+  # A Loki with tenants on refuses a push without a tenant, so each agent
+  # that is on must name one in its sink. A provider that does not say
+  # whether tenants are on, such as an import with only serviceUrl, is
+  # accepted either way, and the agents push to `out.pushUrl` when the
+  # provider gives one. The contract checks the import's fields.
+  log-agents-loki-logs-tenants =
+    let
+      lokiPkg = import ../../../packages/experimental/loki;
+      tenantsOn = {
+        loki = {
+          package = lokiPkg;
+          config.tenants.enabled = true;
+        };
+      };
+      imported = out: {
+        loki.package = eval.mkImport { inherit out; };
+      };
+      tenant = t: { sinks.loki.tenant_id = t; };
+      endpointOf =
+        extra:
+        (vectorConfigOf "loki-logs" (lokiLogsCluster {
+          inherit extra;
+        })).sinks.loki.endpoint;
+    in
+    (
+      evalFails (lokiLogsCluster {
+        extra = tenantsOn;
+      })
+      && !evalFails (lokiLogsCluster {
+        extra = tenantsOn;
+        config.settings = tenant "team-a";
+      })
+      && evalFails (lokiLogsCluster {
+        extra = tenantsOn;
+        config = {
+          settings = tenant "team-a";
+          hostAuth.enabled = true;
+        };
+      })
+      && !evalFails (lokiLogsCluster {
+        extra = tenantsOn;
+        config = {
+          settings = tenant "team-a";
+          hostAuth = {
+            enabled = true;
+            settings = tenant "hosts";
+          };
+        };
+      })
+      && !evalFails (lokiLogsCluster {
+        config.settings = tenant "team-a";
+      })
+      &&
+        endpointOf (imported {
+          serviceUrl = "http://loki.example.net:3100";
+        }) == "http://loki.example.net:3100"
+      &&
+        endpointOf (imported {
+          serviceUrl = "http://loki.example.net:3100";
+          pushUrl = "http://push.example.net:3100";
+        }) == "http://push.example.net:3100"
+      && evalFails (lokiLogsCluster {
+        extra = imported {
+          serviceUrl = "http://loki.example.net:3100";
+          tenants.enabled = true;
+        };
+      })
+      && evalFails (lokiLogsCluster {
+        extra = imported {
+          serviceUrl = "http://loki.example.net:3100";
+          pushUrl = "loki.example.net:3100";
+        };
+      })
+    )
+    || throw "loki-logs tenants: ${
+      builtins.toJSON (
+        endpointOf (imported {
+          serviceUrl = "http://loki.example.net:3100";
+        })
+      )
+    }";
+
   # A loki dependency without out.serviceUrl has no push address, and the
   # package says so instead of rendering an empty endpoint.
   log-agents-loki-logs-loki-without-service-url =
@@ -835,6 +917,94 @@ in
         saSpec = sa;
       }
     }";
+
+  # The health Job checks the host agents too, through VECTOR_QUIET_AGENTS,
+  # only for the host agents that are on, and runs again when the pod log
+  # DaemonSet or one of theirs changes. Without them its env is the pod log
+  # agents' alone. clickhouse-logs' Job runs again when its DaemonSet
+  # changes too.
+  log-agents-loki-logs-health-host-agents =
+    let
+      jobOf =
+        config:
+        byName "loki-logs-health" (
+          ofKind "Job" (
+            manifests (lokiLogsCluster {
+              config = config // {
+                healthCheck.enabled = true;
+              };
+            })
+          )
+        );
+      checksumsOf =
+        config:
+        builtins.filter (lib.hasPrefix "checksum/daemonset") (
+          builtins.attrNames (jobOf config).spec.template.metadata.annotations
+        );
+      envOf =
+        config:
+        let
+          job = byName "loki-logs-health" (
+            ofKind "Job" (
+              manifests (lokiLogsCluster {
+                config = config // {
+                  healthCheck.enabled = true;
+                };
+              })
+            )
+          );
+        in
+        builtins.listToAttrs (
+          map (
+            e: lib.nameValuePair e.name (e.value or null)
+          ) (builtins.head job.spec.template.spec.containers).env
+        );
+      path = "/var/log/kubernetes/audit/audit.log";
+      urlOf = service: "http://${service}.logs.svc.cluster.local:9598/metrics";
+      none = envOf { };
+      hostAuthOnly = envOf { hostAuth.enabled = true; };
+      both = envOf {
+        hostAuth.enabled = true;
+        apiServerAudit = {
+          enabled = true;
+          inherit path;
+        };
+      };
+    in
+    (
+      !(none ? VECTOR_QUIET_AGENTS)
+      && none.VECTOR_SINK == "loki"
+      && hostAuthOnly.VECTOR_QUIET_AGENTS == "loki@${urlOf "loki-logs-host-auth-metrics"}"
+      &&
+        both.VECTOR_QUIET_AGENTS
+        == "loki@${urlOf "loki-logs-host-auth-metrics"} loki@${urlOf "loki-logs-audit-metrics"}"
+      && both.VECTOR_METRICS_URL == none.VECTOR_METRICS_URL
+      && checksumsOf { } == [ "checksum/daemonset-loki-logs" ]
+      &&
+        checksumsOf {
+          hostAuth.enabled = true;
+          apiServerAudit = {
+            enabled = true;
+            inherit path;
+          };
+        } == [
+          "checksum/daemonset-loki-logs"
+          "checksum/daemonset-loki-logs-audit"
+          "checksum/daemonset-loki-logs-host-auth"
+        ]
+      &&
+        builtins.filter (lib.hasPrefix "checksum/daemonset") (
+          builtins.attrNames
+            (byName "clickhouse-logs-health" (
+              ofKind "Job" (
+                manifests (clickhouseLogsCluster {
+                  config.healthCheck.enabled = true;
+                })
+              )
+            )).spec.template.metadata.annotations
+        ) == [ "checksum/daemonset-clickhouse-logs" ]
+    )
+    || throw "loki-logs health host agents: ${builtins.toJSON { inherit none hostAuthOnly both; }}";
 
   # With a prometheus, each agent set gets its own ServiceMonitor, and each
   # selects only its own metrics Service. The host agents get alert rules.

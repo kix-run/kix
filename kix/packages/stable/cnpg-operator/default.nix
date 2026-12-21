@@ -107,16 +107,24 @@
 # kix-lib test cnpg-operator-sources-match-release and
 # every-package-evaluates.
 #
-# Upgrades: a patch release such as 1.30.2 upgrades directly from the
-# previous patch. The deploy restarts the operator, then the operator rolls
-# each PostgreSQL cluster to the new instance manager, updating the primary
-# last. With the default `primaryUpdateMethod` (`restart`), the primary
-# restarts in place and the database is briefly unavailable. A cluster with
-# replicas can set `primaryUpdateMethod: switchover` to promote a replica
-# first. With `primaryUpdateStrategy: supervised`, the operator waits for
-# someone to update the primary by hand. Going back needs no data step:
-# deploy the old package over the new one. Upstream documents neither path. The operator from 1.30.1 to 1.30.2 and back was
-# tested on kind with a one-instance and a two-instance cluster.
+# Upgrades: 1.31.0 upgrades directly from 1.30. Upstream asks users to
+# read the release notes and recommends not skipping versions, and it names
+# no version that cannot upgrade directly. The deploy restarts the
+# operator, then the operator rolls each PostgreSQL cluster to the new
+# instance manager, updating the primary last. From 1.30 to 1.31 the
+# instance pods also change (automountServiceAccountToken off, a shorter
+# liveness probe grace period), so every cluster rolls once. With the
+# default `primaryUpdateMethod` (`restart`), the primary restarts in place
+# and the database is briefly unavailable. A cluster with replicas can set
+# `primaryUpdateMethod: switchover` to promote a replica first. With
+# `primaryUpdateStrategy: supervised`, the operator waits for someone to
+# update the primary by hand. Upstream does not document going back. 1.31
+# sets automountServiceAccountToken false on the ServiceAccount it creates
+# for each Cluster, and 1.30 leaves it there and mounts no token, so after
+# a deploy of the 1.30 package every instance pod fails to start. Set
+# automountServiceAccountToken true on each of those ServiceAccounts and
+# delete the failing pods. This was tested on kind from 1.30.2 to 1.31.0
+# and back, with a one-instance and a two-instance cluster.
 
 {
   scope,
@@ -128,7 +136,7 @@
 let
   # meta.version, the default image.tag, and the tag in crds/sources.txt and
   # rbac/sources.txt.
-  release = "1.30.2";
+  release = "1.31.0";
 
   name = scope.instanceName;
   ns = scope.namespaceName;
@@ -177,15 +185,16 @@ let
     "scheduledbackup"
   ];
 
-  # The instance pods carry cnpg.io/podRole=instance as well; this selects
-  # the initdb and join Job pods of the Cluster too.
+  # The instance pods carry cnpg.io/podRole=instance as well. This also
+  # selects the pods of the Jobs the operator runs for a Cluster, such as a
+  # major version upgrade.
   operandSelectors.cluster = crName: { "cnpg.io/cluster" = crName; };
 
   fieldRef = path: { valueFrom.fieldRef.fieldPath = path; };
 
-  # CloudNativePG writes no observedGeneration on the Cluster's Ready
-  # condition (SetClusterReadyCondition in pkg/resources/status), so right
-  # after a spec change the deploy can read the previous Ready=True.
+  # CloudNativePG writes observedGeneration on the Cluster's Ready
+  # condition, so after a spec change the deploy waits until the operator
+  # has acted on the new generation.
   ready.condition = {
     type = "Ready";
     status = "True";
@@ -207,17 +216,17 @@ in
     # The operator reads cnpg.io annotations on Clusters and their objects,
     # and on the Services that register plugins.
     annotationDomains = [ "cnpg.io" ];
-    # The Kubernetes versions upstream supports for the 1.30.x series, from
+    # The Kubernetes versions upstream supports for the 1.31.x series, from
     # the support status table on its supported releases page
-    # (https://cloudnative-pg.io/docs/1.30/supported_releases/). Upstream
-    # also tests 1.33 and 1.37, and no version from 1.31 is known to fail,
+    # (https://cloudnative-pg.io/docs/1.31/supported_releases/). Upstream
+    # also tests 1.33 and 1.34, and no version from 1.31 is known to fail,
     # so the minimum stays where it was. Move `supported` with `release`.
     k8s = {
       minVersion = "1.31";
       supported = {
-        minVersion = "1.34";
-        maxVersion = "1.36";
-        source = "the support status table at cloudnative-pg.io/docs/1.30/supported_releases";
+        minVersion = "1.35";
+        maxVersion = "1.37";
+        source = "the support status table at cloudnative-pg.io/docs/1.31/supported_releases";
       };
     };
     network.intents.webhooks.ingress = [
@@ -248,7 +257,7 @@ in
     image = kix.options.image {
       repository = "ghcr.io/cloudnative-pg/cloudnative-pg";
       tag = release;
-      digest = "sha256:f96f6be3d81ec93819b443c665c575c609342fca840df90d4d87dae314a5b913";
+      digest = "sha256:6ed63fb1eabc68487e1abdc5ca70973ccb8caced885f887a8953f0260ca9293e";
       description = "Operator image. Its major.minor must be the package's release. The operator also runs it as the init container of every PostgreSQL pod (OPERATOR_IMAGE_NAME).";
     };
 
@@ -419,7 +428,7 @@ in
 
         clusterRole = mkClusterRoleSet scope {
           inherit subjects;
-          roles.${name} = (readJSON ./rbac/clusterrole-cnpg-manager.json).rules;
+          roles.${name} = (scope.rbac.vendored ./rbac/clusterrole-cnpg-manager.json).rules;
         };
 
         # The operator watches every kind, so every definition is applied,
@@ -489,8 +498,8 @@ in
             # `spec.walStorage` when set, and one per tablespace. A claim
             # counts only when its size is known. The rw, ro, and r Services
             # count unless `spec.managed.services` disables them, plus each
-            # additional managed Service. Short-lived init and join Jobs are
-            # excluded.
+            # additional managed Service. Short-lived Jobs, such as a major
+            # version upgrade, are excluded.
             usesAtLeast =
               cr:
               let

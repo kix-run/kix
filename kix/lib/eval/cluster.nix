@@ -970,6 +970,7 @@ in
           ++ map (named "library.hookWarning") clusterHookWarnings
           ++ dnsWarnings
           ++ kubernetesVersionCheck.warnings
+          ++ validate.rbacWarnings crossResourceInputs
         );
 
       # Return a warning about the whole cluster as a record.
@@ -1063,7 +1064,12 @@ in
       # its `clusters` key because the definition set no `name`. The CLI
       # reads a missing field as `false`. Other builds leave the field out,
       # so their index and Activation record stay as they were.
-      // lib.optionalAttrs _nameFromFlakeKey { nameFromFlakeKey = true; };
+      // lib.optionalAttrs _nameFromFlakeKey { nameFromFlakeKey = true; }
+      # `multiNodeUnset = true` says the definition does not declare
+      # `cluster.capabilities.multiNode`, so the build assumes several nodes.
+      # `kix deploy` refuses such a build on a cluster with one node. Builds
+      # that declare it leave the field out.
+      // lib.optionalAttrs (cfg.cluster.capabilities.multiNode == null) { multiNodeUnset = true; };
 
       # Fail the build on the error findings of namespace and cluster rules
       # here, because no instance owns them. Every finding also reaches the
@@ -1074,24 +1080,24 @@ in
 
       # Run cross-resource checks on the finished manifest list and convert
       # each failure into a build assertion.
-      crossResourceAssertions =
-        map
-          (
-            f:
-            {
-              assertion = false;
-            }
-            // (if builtins.isString f then { message = f; } else f)
-          )
-          (
-            validate.crossResourceFailures {
-              manifests = rawManifestList;
-              identityHashes = map (r: if r ? outPath then k8s.extractStoreHash r.outPath else null) allResources;
-              owners = map (r: resourceOwners.${outPathKey r} or null) allResources;
-              externalNames = externalRefNames;
-              createdPods = builtins.concatMap (inst: inst._createdPodLabels or [ ]) allInstancesList;
-            }
-          );
+      crossResourceAssertions = map (
+        f:
+        {
+          assertion = false;
+        }
+        // (if builtins.isString f then { message = f; } else f)
+      ) (validate.crossResourceFailures crossResourceInputs);
+
+      crossResourceInputs = {
+        manifests = rawManifestList;
+        identityHashes = map (r: if r ? outPath then k8s.extractStoreHash r.outPath else null) allResources;
+        owners = map (r: resourceOwners.${outPathKey r} or null) allResources;
+        externalNames = externalRefNames;
+        createdPods = builtins.concatMap (inst: inst._createdPodLabels or [ ]) allInstancesList;
+        # Read where each role's rules came from while the manifests still
+        # carry string context.
+        rbacSources = map (r: validate.rbacSourcesOf r.rawManifest) allResources;
+      };
 
       outPathKey = r: if r ? outPath then pathKey r else "";
 
@@ -1121,6 +1127,15 @@ in
       raisedWarningAssertions = map (w: { assertion = false; } // w) resolvedWarnings.errors;
 
       holdsDataAssertions = clusterChecks.holdsData allInstancesList;
+
+      # Placement checks that read objects of several instances in one
+      # namespace, such as an autoscaler beside the workload it scales.
+      availabilityAssertions = map (problem: { assertion = false; } // problem) (
+        availabilityChecks.clusterChecks {
+          resources = builtins.concatMap collectResources allInstancesList;
+          ownerOf = r: resourceOwners.${outPathKey r} or null;
+        }
+      );
 
       sharedClusterObjectAssertions = clusterChecks.sharedObjects {
         inherit allInstancesList collectResources mergedInstances;
@@ -1159,6 +1174,7 @@ in
           ++ scorecardSettingAssertions
           ++ raisedWarningAssertions
           ++ holdsDataAssertions
+          ++ availabilityAssertions
           ++ crossResourceAssertions
           ++ (if consumerSide == null then [ ] else consumerSide.assertionsFor rawManifestList);
       };

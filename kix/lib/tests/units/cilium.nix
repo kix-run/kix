@@ -69,6 +69,7 @@ let
     {
       podCidr ? "10.244.0.0/16",
       netpol ? false,
+      netpolNamespaces ? null,
       binding ? "absent",
       multiNode ? null,
       config ? { },
@@ -84,6 +85,7 @@ let
           };
           cluster.network.podCidr = podCidr;
           networkPolicy.enable = netpol;
+          networkPolicy.namespaces = netpolNamespaces;
           instances.kube-system.cilium = {
             package = ciliumPackage;
             inherit config;
@@ -414,6 +416,146 @@ in
     )
     || throw "helmChartConfig values merge: ${builtins.toJSON values}";
 
+  # In the helmChartConfig delivery the environment renders the operator,
+  # so the values carry its spread for the availability level and a budget
+  # of one pod: at `zone` a hard spread across zones and across nodes. The
+  # operator's final values are checked as Kix checks the Deployments it
+  # renders: a surging rollout, or a placement that lets replicas share a
+  # node, is refused at `node`.
+  cilium-helmchartconfig-operator-placement =
+    let
+      at =
+        level: config:
+        rke2CiliumCluster {
+          inherit config;
+          extra = {
+            cluster.availability.default = level;
+            cluster.capabilities.multiNode = true;
+            cluster.capabilities.availabilityZones = [
+              "a"
+              "b"
+              "c"
+            ];
+          };
+        };
+      zone = (valuesOf (at "zone" { })).operator;
+      limitOn =
+        key:
+        builtins.any (c: c.topologyKey == key && c.whenUnsatisfiable == "DoNotSchedule") (
+          zone.topologySpreadConstraints or [ ]
+        );
+    in
+    (
+      limitOn "topology.kubernetes.io/zone"
+      && limitOn "kubernetes.io/hostname"
+      &&
+        zone.podDisruptionBudget == {
+          enabled = true;
+          maxUnavailable = 1;
+        }
+      && zone.updateStrategy.rollingUpdate.maxSurge == 0
+      && !evalFails (at "node" { })
+      && evalFails (
+        at "node" {
+          values.operator = {
+            replicas = 3;
+            affinity = null;
+            updateStrategy.rollingUpdate.maxSurge = 1;
+          };
+        }
+      )
+      && evalFails (
+        at "node" {
+          values.operator = {
+            affinity = null;
+            topologySpreadConstraints = [ ];
+          };
+        }
+      )
+      && !evalFails (at "node" { values.operator.replicas = 3; })
+      && !evalFails (
+        at "pod" {
+          values.operator.updateStrategy.rollingUpdate.maxSurge = 1;
+        }
+      )
+    )
+    || throw "cilium operator placement: ${builtins.toJSON zone}";
+
+  # Hubble Relay and the clustermesh-apiserver get the same placement as
+  # the operator in the helmChartConfig delivery when they run more than
+  # one replica: a hard spread at `zone`, a budget of one pod, and no surge.
+  # Their final values are checked too, and one replica gets nothing.
+  cilium-helmchartconfig-relay-clustermesh-placement =
+    let
+      at =
+        level: values:
+        rke2CiliumCluster {
+          config.values = values;
+          extra = {
+            cluster.availability.default = level;
+            cluster.capabilities.multiNode = true;
+            cluster.capabilities.availabilityZones = [
+              "a"
+              "b"
+              "c"
+            ];
+          };
+        };
+      relay = replicas: extra: {
+        hubble = {
+          enabled = true;
+          relay = {
+            enabled = true;
+            inherit replicas;
+          }
+          // extra;
+        };
+      };
+      mesh = replicas: extra: {
+        clustermesh = {
+          useAPIServer = true;
+          apiserver = {
+            inherit replicas;
+          }
+          // extra;
+        };
+      };
+      placed =
+        component:
+        let
+          limitOn =
+            key:
+            builtins.any (c: c.topologyKey == key && c.whenUnsatisfiable == "DoNotSchedule") (
+              component.topologySpreadConstraints or [ ]
+            );
+        in
+        limitOn "topology.kubernetes.io/zone"
+        && limitOn "kubernetes.io/hostname"
+        && component.podDisruptionBudget.enabled
+        && component.updateStrategy.rollingUpdate.maxSurge == 0;
+      relayZone = (valuesOf (at "zone" (relay 3 { }))).hubble.relay;
+      meshZone = (valuesOf (at "zone" (mesh 3 { }))).clustermesh.apiserver;
+      relayOne = (valuesOf (at "zone" (relay 1 { }))).hubble.relay;
+      emptied = {
+        topologySpreadConstraints = [ ];
+      };
+      surging.updateStrategy.rollingUpdate.maxSurge = 1;
+    in
+    (
+      placed relayZone
+      && placed meshZone
+      && !(relayOne ? topologySpreadConstraints)
+      && evalFails (at "node" (relay 3 emptied))
+      && evalFails (at "node" (mesh 3 emptied))
+      && evalFails (at "node" (relay 3 surging))
+      && evalFails (at "node" (mesh 3 surging))
+      && !evalFails (at "pod" (mesh 3 surging))
+      && !evalFails (at "node" ((relay 3 { }) // (mesh 3 { })))
+    )
+    || throw "cilium relay and clustermesh placement: ${
+      builtins.toJSON { inherit relayZone meshZone; }
+    }";
+
   # The HelmChartConfig carries spec.failurePolicy only when the instance
   # sets the option, so the environment's own policy applies otherwise.
   # Evaluation fails for a value outside the three helm-controller knows,
@@ -579,7 +721,8 @@ in
 
   # The chart delivery's defaults: enforcement follows networkPolicy.enable,
   # audit is off, the operator's metrics port and Hubble are off, and the
-  # operator runs one replica on a single-node cluster.
+  # operator runs one replica on a single-node cluster, and two that roll
+  # out without a surge pod at `node`.
   cilium-chart-delivery-values =
     let
       off = chartValuesOf (chartCluster { });
@@ -596,6 +739,12 @@ in
       && on.hubble.enabled == false
       && on.operator.replicas == 1
       && off.operator.replicas == 2
+      &&
+        off.operator.updateStrategy.rollingUpdate == {
+          maxSurge = 0;
+          maxUnavailable = 1;
+        }
+      && !(on.operator ? updateStrategy)
       && !(on ? kubeProxyReplacement)
     )
     || throw "chart values: ${builtins.toJSON { inherit off on; }}";
@@ -664,6 +813,21 @@ in
         off = named off;
       }
     }";
+
+  # When `networkPolicy.namespaces` limits generated policy, pods in other
+  # namespaces have no allow rules, so Cilium stays in "default" mode and
+  # the instance writes no clusterwide policy.
+  cilium-scoped-netpol-keeps-default-enforcement =
+    let
+      cluster = chartCluster {
+        netpol = true;
+        netpolNamespaces = [ "kube-system" ];
+      };
+      mode = (chartValuesOf cluster).policyEnforcementMode;
+      clusterwide = namesOf (ofKind "CiliumClusterwideNetworkPolicy" (manifests cluster));
+    in
+    (mode == "default" && clusterwide == [ ])
+    || throw "scoped netpol: ${builtins.toJSON { inherit mode clusterwide; }}";
 
   # The build branches on values.policyEnforcementMode, so a value Cilium's
   # agent rejects fails evaluation. Control: "never" builds.

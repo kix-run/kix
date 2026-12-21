@@ -15,14 +15,14 @@
 # directory: `kubernetes_logs/checkpoints.json` for pod log files, and in
 # loki-logs a journal cursor and the audit log's position. Upstream says
 # nothing about upgrading or going back between releases. In a test of the
-# pod log positions, 0.63.0 took over the read positions 0.62.0
+# pod log positions, 0.64.0 took over the read positions 0.63.0
 # had written and shipped every line once, with none lost or repeated, and
-# 0.62.0 did the same with the positions 0.63.0 wrote. To go back, deploy
+# 0.63.0 did the same with the positions 0.64.0 wrote. To go back, deploy
 # the previous package version.
 
 { lib, kix }:
 let
-  version = "0.63.0";
+  version = "0.64.0";
   metricsPort = 9598;
   # Vector 0.59 moved `kubernetes_logs` to the Kubernetes 1.32 API bindings
   # and dropped 1.31, and names no upper bound. Move it with `version`.
@@ -88,7 +88,7 @@ in
     image = kix.options.image {
       repository = "docker.io/timberio/vector";
       tag = "${version}-distroless-libc";
-      digest = "sha256:5f46b23416108245581f8b87550ca1c1b23be78fb7dac9c4f51207ad03afc904";
+      digest = "sha256:f75f686abdee401e65ea3c09f8d7cb404ee26b06716ff205b83c2835ceba1ad3";
     };
 
     resources = kix.options.resources {
@@ -350,16 +350,36 @@ in
     };
 
   # Post-deploy probe over the agents behind `self.root.out.metricsUrl`
-  # (health-check.py). `sink` is the component id it watches.
+  # (health-check.py). `sink` is the component id it watches. `quietAgents`
+  # returns more agent sets to check, as `{ sink; service; workload; }`:
+  # the agents' headless metrics Service and their DaemonSet. Their sink
+  # must not report errors, but need not send anything, because their
+  # source may be quiet. kix.healthCheck runs one Job per instance, so every
+  # agent set is checked from it. The Job runs again when the package's
+  # `self.daemonSet` or one of those DaemonSets changes.
   healthCheck =
-    { sink }:
+    {
+      sink,
+      quietAgents ? (_: [ ]),
+    }:
     kix.healthCheck {
       env =
-        { self, ... }:
+        args@{ self, ... }:
+        let
+          quiet = quietAgents args;
+        in
         {
           VECTOR_METRICS_URL = self.root.out.metricsUrl;
           VECTOR_SINK = sink;
+        }
+        // lib.optionalAttrs (quiet != [ ]) {
+          VECTOR_QUIET_AGENTS = lib.concatMapStringsSep " " (
+            a: "${a.sink}@${a.service.out.url { }}/metrics"
+          ) quiet;
         };
+      # The root is the metrics Service, whose content does not change with
+      # the agents, so the DaemonSets make the Job run again after a change.
+      requires = args@{ self, ... }: [ self.daemonSet ] ++ map (a: a.workload) (quietAgents args);
       script = builtins.readFile ./health-check.py;
     };
 }

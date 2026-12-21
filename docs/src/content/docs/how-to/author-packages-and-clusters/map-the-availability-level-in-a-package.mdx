@@ -139,14 +139,31 @@ has no such escape, which is why it is reserved for limits of the program.
 
 ## Leave placement to Kix
 
-Kix derives topology spread and a PodDisruptionBudget for multi-replica
-Deployments and StatefulSets. Set `topologySpreadConstraints` directly only
-when the package needs a rule the availability model cannot express. Once a
-workload supplies its own constraints, the package must also supply a PDB that
-selects it.
+Kix derives topology spread constraints and a `PodDisruptionBudget` for
+multi-replica Deployments and StatefulSets (and for autoscaled ones at `node`
+and `zone`). At `node` and `zone`, each node or zone holds at most 1 replica
+of a workload, and Deployments roll out without surge pods. Leave
+`spec.replicas` unset on autoscaled workloads; at `node` and `zone`, setting
+`spec.replicas` below 2 on a workload targeted by a `HorizontalPodAutoscaler`
+or KEDA `ScaledObject` (or `HTTPScaledObject`) fails the build with `[K4298]`.
+
+If a workload scales with load and may need more replicas than the cluster has
+nodes or zones, pass `replicasPerDomain = { count; reason; }` to its workload
+builder. If a Deployment must start new pods before stopping old ones, pass
+`surge = { reason; }` and configure `spec.strategy`. Write
+`topologySpreadConstraints` directly only when the package needs placement rules
+that Kix's availability model cannot express. At `node` and `zone`, custom
+placement must enforce the same per-node or per-zone limit (`[K3077]`), so
+generate the base rules with `kix.availability.spreadConstraints`. Below `node`,
+also add a `PodDisruptionBudget` that selects the workload's pods.
+
+When an operator creates pods from a custom resource, pass
+`kix.availability.spreadConstraints` in the custom resource and validate the
+final values (after user overrides) with `kix.availability.operandProblems`.
 
 :::note[Reference]
-See [`kix.availability`](/docs/reference/composition-helpers/#availability) and
-[`meta.availability`](/docs/reference/package-anatomy/#meta) for the exact helper
-and ceiling contracts.
+See [`kix.availability`](/docs/reference/composition-helpers/#availability),
+[`meta.availability`](/docs/reference/package-anatomy/#meta), and the
+[`replicasPerDomain` and `surge` builder arguments](/docs/reference/resources-and-out/#replicas-per-node-or-zone-and-rollout-surge)
+for the full helper, ceiling, and placement options.
 :::

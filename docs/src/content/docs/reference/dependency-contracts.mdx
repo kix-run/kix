@@ -36,7 +36,8 @@ Every contract in `kix.contracts.*` defines the default dependency alias, the re
 | [`kix.contracts.gateway`](#gateway-api-kixcontractsgateway) | `"gateway"` | `envoy-gateway`, `traefik`, `kix.mkImport` | `kix.expose` |
 | [`kix.contracts.experimental.otlpEndpoint`](#opentelemetry-kixcontractsexperimentalotlpendpoint) | `"otlp"` | `tempo`, `otel-collector`, `kix.mkImport` | `otel-collector` |
 | [`kix.contracts.experimental.clickhouse`](#clickhouse-kixcontractsexperimentalclickhouse) | `"clickhouse"` | `clickhouse`, `clickhouse-cluster` | `clickhouse-database` |
-| [`kix.contracts.experimental.s3Bucket`](#s3-bucket-kixcontractsexperimentals3bucket) | `"s3Bucket"` | `garage-bucket`, `kix.mkImport` | `loki` |
+| [`kix.contracts.loki`](#loki-kixcontractsloki) | `"loki"` | `loki`, `loki-microservices`, `kix.mkImport` | `grafana`, `loki-logs` |
+| [`kix.contracts.experimental.s3Bucket`](#s3-bucket-kixcontractsexperimentals3bucket) | `"s3Bucket"` | `garage-bucket`, `kix.mkImport` | `loki`, `loki-microservices` |
 | [`kix.contracts.experimental.cluster`](#nested-cluster-kixcontractsexperimentalcluster) | `"cluster"` | `vcluster` | none yet |
 | [`kix.contracts.secret`](#secret-kixcontractssecret) | `"secret"` | `secret`, `secret-ref`, `external-secret`, any Secret from `scope.mkSecret` or `scope.mkSecretRef` | every package that reads a secret value |
 
@@ -48,12 +49,12 @@ Each stable contract is one file in `kix/contracts/stable/`, and the file name i
 | --- | --- | --- |
 | `name` | `string` | The contract's name in error messages, such as `"Redis"`. |
 | `alias` | `string` | Default dependency argument name (`"database"`, `"redis"`, `"smtp"`, `"oidc"`, `"oidcProvider"`, `"gateway"`, `"otlp"`, `"clickhouse"`, `"s3Bucket"`, `"cluster"`, or `"secret"`). |
-| `fields` | `attrset` | Map of field names to `{ required; shape; test; }` definitions. A `credentials` field also lists its Secret key names in `fields.credentials.keys`. |
-| `check` | `scope -> out -> out` | Provider-side validator. Verifies that `root.out` defines **every** field in `fields` (both required and optional) with a valid shape and returns `out`, or fails through `scope.fail` listing the missing or invalid fields. |
+| `fields` | `attrset` | Map of field names to `{ required; shape; test; providerMayOmit ? false; }` definitions. When an optional field (`required = false`) sets `providerMayOmit = true`, a provider may omit it from `root.out` if the provider cannot determine its value; consumers treat an omitted field as unknown, distinct from `null`. A `credentials` field also lists its Secret key names in `fields.credentials.keys`. |
+| `check` | `scope -> out -> out` | Provider-side validator. Verifies that `root.out` defines **every** field in `fields` (both required and optional, except optional fields with `providerMayOmit = true`) with a valid shape and returns `out`, or fails through `scope.fail` listing the missing or invalid fields. |
 | `problems` | `out -> [ string ]` | Consumer-side problem finder. Checks that all `required = true` fields are present and valid, and validates the shape of any `required = false` fields that are present on `out`. |
 | `assertions` | `dep -> [ { assertion; message; } ]` | Consumer-side assertion builder for `deps.<alias>.assertions`, such as `deps.database.assertions = kix.contracts.postgresDatabase.assertions;`. Kix attaches `instance`, `package`, and `dependency` to each assertion automatically. Because `kix.mkImport` instances are checked on the consumer side, they only need to define `required = true` fields (plus any optional fields the consumer reads). |
-| `require` | `scope -> dep -> dep` | Eager consumer-side validator (used by `kix.expose` for `kix.contracts.gateway`, and called by `kix.contracts.smtp.helpers.server` and `kix.contracts.oidc.helpers.client`). Validates `dep.out` with `problems` and returns `dep`, or fails through `scope.fail` with `dependency` set to `alias`. |
-| `requireAs` | `dependency -> scope -> dep -> dep` | Like `require`, for a consumer whose dependency argument is not named `alias`. Sets `dependency` on the error to the given name. |
+| `require` | `scope -> dep -> dep` | Eager consumer-side validator (used by `kix.expose` for `kix.contracts.gateway`). Validates `dep.out` with `problems` and returns `dep`, or fails through `scope.fail` with `dependency` set to `alias`. |
+| `requireAs` | `dependency -> scope -> dep -> dep` | Like `require`, for a consumer that takes the dependency under a name other than `alias` (used by `kix.contracts.smtp.helpers.server` and `kix.contracts.oidc.helpers.client` with `arg`). Sets `dependency` on the error to the given name. |
 | `helpers` | `attrset` | The contract's own functions and values for its consumers, such as `kix.contracts.redis.helpers.usesSentinel`. An empty attribute set when the contract has none. |
 | `options` | option attrset, a function that returns one, or `null` | The option set a consumer package adds to its own `options`, such as `kix.contracts.smtp.options`. `null` when the contract has none. |
 
@@ -138,7 +139,7 @@ When Kix checks version ranges depends on the database provider:
 
 | Provider | Installed version source | Range check |
 | --- | --- | --- |
-| `cnpg-database` | Cluster image default, `version` in `extensions` on `cnpg-cluster`, or `extensionVersions` on `cnpg-database` | Build time, when `extensions` on `cnpg-cluster` or `extensionVersions` sets a version |
+| `cnpg-database` | Cluster image default, `provides` in `extensions` on `cnpg-cluster`, or `extensionVersions` on `cnpg-database` | Build time, when `provides` in `extensions` on `cnpg-cluster` or `extensionVersions` sets a version |
 | `stackgres-database` | StackGres operator default, or `version` in `extensions` on `stackgres-cluster` | Deploy time, in the bootstrap `Job` (fails without retrying if out of range) |
 | `db-operator-database` | PostgreSQL server default | Not checked by Kix |
 | `kix.mkImport` | External PostgreSQL server | Build time, for `{ name; version; }` entries in `out.extensions` |
@@ -147,7 +148,7 @@ Database provider packages use `helpers.extensionRequest` as the element type of
 
 #### Upgrading a CloudNativePG extension image
 
-To upgrade an extension configured in `extensions` on `cnpg-cluster`, update its `image` and `version` together. CloudNativePG restarts the PostgreSQL pods one at a time to mount the new image, then runs `ALTER EXTENSION ... UPDATE TO` in each database. You do not need to run any SQL yourself.
+To upgrade an extension configured in `extensions` on `cnpg-cluster`, update the entry's `image` and the extension's version in `provides` together. CloudNativePG restarts the PostgreSQL pods one at a time to mount the new image, then runs `ALTER EXTENSION ... UPDATE TO` in each database. You do not need to run any SQL yourself.
 
 Until the pods restart with the new image, PostgreSQL does not have the new update script, so the `Database` resource reports `status.applied: false` for a few minutes. In CloudNativePG 1.30.2, the `Cluster` still reports `Ready` right after a spec change, before the pod restart begins. As a result, the first `kix deploy` can apply the updated `Database` early, time out waiting for it with `no readiness progress`, and skip the resources that depend on it. CloudNativePG finishes the upgrade in the background. Run `kix deploy` again once the pods have restarted.
 
@@ -185,6 +186,30 @@ Until the pods restart with the new image, PostgreSQL does not have the new upda
 
 ---
 
+## Loki (`kix.contracts.loki`)
+
+`kix.contracts.loki` (`kix/contracts/stable/loki.nix`) defines the contract for servers exposing the Loki HTTP API. The experimental `loki` and `loki-microservices` packages provide it in-cluster, and `kix.mkImport` can declare an external Loki server. Consumers (`grafana` and `loki-logs`) request it as their `loki` dependency.
+
+### `loki` fields
+
+| Field | Required | Type / shape | Description |
+| --- | --- | --- | --- |
+| `serviceUrl` | Yes | non-empty `str` | Base URL of the Loki HTTP API (for example, `http://loki.logs.svc.cluster.local:3100`), serving push, query, ruler, delete, and tail endpoints. |
+| `pushUrl` | No (required on provider `check`) | `http://` or `https://` URL | Base URL for log ingestion. Log shippers append `/loki/api/v1/push`, falling back to `serviceUrl` when `pushUrl` is omitted. |
+| `version` | No (required on provider `check`) | `str` or `null` | Running Loki version string, or `null` when the image tag does not include a version. |
+| `tenants` | No (required on provider `check`) | `{ enabled = bool; multiTenantQueries ? bool; }` | Multi-tenancy settings. When `enabled` (`auth_enabled` in Loki) is `true`, Loki rejects requests without an `X-Scope-OrgID` header. Optional `multiTenantQueries` (`querier.multi_tenant_queries_enabled` in Loki) indicates whether Loki accepts queries across multiple tenants (`X-Scope-OrgID: a\|b`). |
+
+A `kix.mkImport` only needs to set `serviceUrl`. When `tenants` is omitted, consumers do not know whether the server requires a tenant header: `loki-logs` sends `sinks.loki.tenant_id` only if configured, and `grafana` sends `lokiDatasource.tenants` only if non-empty. When `tenants.enabled` is `true`, `loki-logs` requires `sinks.loki.tenant_id` on every enabled agent, and `grafana` requires `lokiDatasource.tenants` (refusing multiple tenants if `tenants.multiTenantQueries` is `false`). When `tenants.enabled` is `false`, `grafana` rejects `lokiDatasource.tenants`. Because `X-Scope-OrgID` only identifies a tenant and does not authenticate requests, network policies remain the access control.
+
+### `loki` helper functions
+
+| Helper | Signature | Behavior |
+| --- | --- | --- |
+| `kix.contracts.loki.helpers.tenantsEnabled` | `dep -> bool or null` | Returns `dep.out.tenants.enabled`, or `null` when `dep` is `null` or `dep.out` omits `tenants`. |
+| `kix.contracts.loki.helpers.validTenant` | `str -> bool` | Returns `true` when the string is a valid Loki tenant ID: 1 to 150 ASCII letters, digits, or `!-_.*'()`, excluding `.` and `..`. |
+
+---
+
 ## Mail (`kix.contracts.smtp`)
 
 `kix.contracts.smtp` (`kix/contracts/stable/smtp.nix`) defines the contract for the optional `smtp ? null` dependency taken by packages that send email (`grafana`, `immich`, `keycloak`, `plausible`, and `vaultwarden`).
@@ -204,8 +229,8 @@ Until the pods restart with the new image, PostgreSQL does not have the new upda
 
 | Helper | Signature | Behavior |
 | --- | --- | --- |
-| `kix.contracts.smtp.helpers.settings` | `{ scope, smtp, from ? null } -> attrset or null` | Returns `null` when `smtp` is `null`. Otherwise validates `smtp` and returns `{ host; port; portNumber; tls; external; from; credentials; }`, where `port` is a string, `portNumber` is an integer, `from` is the `from` argument (if non-null) or `smtp.out.from`, and `credentials` is `smtp.out.credentials` or `null`. Fails through `scope.fail` if `external` is `true` with `tls = "none"`, or if both `from` and `smtp.out.from` are `null`. |
-| `kix.contracts.smtp.helpers.server` | `{ scope, smtp } -> attrset or null` | Validates `smtp` with the same rules and return shape as `settings`, except `from` may be `null`. Used by packages such as `keycloak` that configure sender addresses inside application realms rather than at the container level. |
+| `kix.contracts.smtp.helpers.settings` | `{ scope, smtp, from ? null, arg ? "smtp" } -> attrset or null` | Returns `null` when `smtp` is `null`. Otherwise validates `smtp` and returns `{ host; port; portNumber; tls; external; from; credentials; }`, where `port` is a string, `portNumber` is an integer, `from` is the `from` argument (if non-null) or `smtp.out.from`, and `credentials` is `smtp.out.credentials` or `null`. Fails through `scope.fail` if `external` is `true` with `tls = "none"`, or if both `from` and `smtp.out.from` are `null`. If the package takes the dependency under another name, pass that name as `arg` so errors name it. |
+| `kix.contracts.smtp.helpers.server` | `{ scope, smtp, arg ? "smtp" } -> attrset or null` | Validates `smtp` with the same rules, `arg` handling, and return shape as `settings`, except `from` may be `null`. Used by packages such as `keycloak` that configure sender addresses inside application realms rather than at the container level. |
 | `kix.contracts.smtp.helpers.egressPolicy` | `{ scope, name, selector, smtp } -> resource or null` | Returns a network policy opening TCP egress on `smtp.portNumber` to `"world"` for pods matching `selector`, or `null` when `smtp` is `null` or `smtp.external` is `false`. |
 | `kix.contracts.smtp.fields.credentials.keys` | `[ "username" "password" ]` | Required key names when `out.credentials` is present. |
 | `kix.contracts.smtp.options` | option attrset | Declares `from` (`nullOr str` containing `@`, default `null`) for `options.mail = kix.contracts.smtp.options;`. |
@@ -248,7 +273,7 @@ Two kinds of instance satisfy `oidc`, both placed in the application's namespace
 
 | Helper | Signature | Behavior |
 | --- | --- | --- |
-| `kix.contracts.oidc.helpers.client` | `{ scope, oidc, options } -> attrset or null` | Validates `options` (`config.oidc`), failing through `scope.fail` if the removed `enabled` or `realm` options are set. Returns `null` when `oidc` is `null`, or `{ issuerUrl; endpoints; credentials; }` when bound (reading `.endpoints` fails through `scope.fail` if the provider omits `out.endpoints`). |
+| `kix.contracts.oidc.helpers.client` | `{ scope, oidc, arg ? "oidc" } -> attrset or null` | Returns `null` when `oidc` is `null`, or validates `oidc` and returns `{ issuerUrl; endpoints; credentials; }` when bound (reading `.endpoints` fails through `scope.fail` if the provider omits `out.endpoints`). If the package takes the dependency under another name, pass that name as `arg` so errors name it. Passing the removed `options` argument fails with `[K6136]`. |
 | `kix.contracts.oidc.options` | `{ scopes, autoLogin ? null } -> option attrset` | Declares `scopes` (`listOf str` that must include `"openid"`, defaulting to `scopes`) and, when `autoLogin != null`, `autoLogin` (`bool`, default `false`). |
 | `kix.contracts.oidc.fields.credentials.keys` | `[ "clientId" "clientSecret" ]` | Required key names on `out.credentials`. |
 | `kix.contracts.oidc.helpers.endpointKeys` | `[ "authorizationUrl" "tokenUrl" "userinfoUrl" ]` | Required attribute names when `out.endpoints` is set. |
@@ -326,6 +351,8 @@ When the external identity provider has a single issuer URL, declare a `kix.mkIm
 | `region` | Yes | `str` | S3 signing region (such as `"us-east-1"`, or `"garage"` on `garage-bucket`). |
 | `credentials` | Yes | secret (`accessKeyId`, `secretAccessKey`) | Secret or secret instance in the consumer's namespace exposing `out.keyRef "accessKeyId"` and `out.keyRef "secretAccessKey"`. |
 | `pathStyle` | No (required on provider `check`) | `bool` | `true` when clients must put the bucket name in the URL path (`<url>/<bucket>`) instead of the hostname (`<bucket>.<host>`). |
+| `expireAfterDays` | No (optional on provider `check`) | `null` or positive `int` | Days after writing before the store deletes every object in the bucket, or `null` when objects do not expire automatically. Omit when unknown, such as on a `kix.mkImport` or a read-only `garage-bucket` instance (where the writing instance owns lifecycle rules). `loki` rejects non-null values because whole-bucket expiry deletes its index files. |
+| `permissions` | No (optional on provider `check`) | `{ read ? bool; write ? bool; owner ? bool; }` | Access key permissions on the bucket: `read` allows listing and reading objects, `write` allows writing and deleting objects, and `owner` allows changing bucket settings. Omit the field or individual keys when unknown. `garage-bucket` sets all three; `loki` rejects `read = false` or `write = false`. |
 
 ---
 

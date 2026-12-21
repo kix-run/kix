@@ -706,16 +706,21 @@ pub fn check_readiness(obj: &DynamicObject, kind: GroupKind<'_>) -> bool {
 }
 
 /// Return `true` if a Deployment or StatefulSet has `observedGeneration >=
-/// generation`, both `readyReplicas` and `updatedReplicas` have reached
+/// generation`, both `availableReplicas` and `updatedReplicas` have reached
 /// `spec.replicas`, and, for a Deployment (`no_old_pods`), no pod of an
 /// older revision is left.
 ///
-/// `readyReplicas` counts pods of every revision. While a rollout is stuck,
-/// a pod of the old revision can still be ready next to an updated pod that
-/// never starts, and the first two counts are then both met. A Deployment's
-/// `status.replicas` leaves out terminating pods, so the extra rule cannot
-/// hold it back during a scale-down. A StatefulSet counts terminating pods
-/// there, so the rule does not apply to it.
+/// A pod is available once it has been ready for `spec.minReadySeconds`.
+/// With no `minReadySeconds`, a pod with no readiness or startup probe is
+/// available as soon as its containers start, so a container that crashes a
+/// moment later can still be counted.
+///
+/// `availableReplicas` counts pods of every revision. While a rollout is
+/// stuck, a pod of the old revision can still be available next to an
+/// updated pod that never starts, and the first two counts are then both
+/// met. A Deployment's `status.replicas` leaves out terminating pods, so the
+/// extra rule cannot hold it back during a scale-down. A StatefulSet counts
+/// terminating pods there, so the rule does not apply to it.
 fn check_deployment_ready(generation: Option<i64>, data: &Value, no_old_pods: bool) -> bool {
     // kube-rs stores generation in DynamicObject.metadata outside `data`.
     // Compare observedGeneration with this typed metadata field to reject
@@ -734,8 +739,8 @@ fn check_deployment_ready(generation: Option<i64>, data: &Value, no_old_pods: bo
         .pointer("/spec/replicas")
         .and_then(Value::as_i64)
         .unwrap_or(1);
-    let ready = data
-        .pointer("/status/readyReplicas")
+    let available = data
+        .pointer("/status/availableReplicas")
         .and_then(Value::as_i64)
         .unwrap_or(0);
     let updated = data
@@ -748,11 +753,12 @@ fn check_deployment_ready(generation: Option<i64>, data: &Value, no_old_pods: bo
         .and_then(Value::as_i64)
         .unwrap_or(0);
 
-    ready >= desired && updated >= desired && (!no_old_pods || total <= updated)
+    available >= desired && updated >= desired && (!no_old_pods || total <= updated)
 }
 
 /// Return `true` if a DaemonSet has `observedGeneration >= generation` and its
-/// scheduled pods are ready and updated.
+/// scheduled pods are available and updated. A pod is available once it has
+/// been ready for `spec.minReadySeconds`, as for [`check_deployment_ready`].
 ///
 /// For an `OnDelete` DaemonSet, `updatedNumberScheduled` is not required
 /// because the controller replaces pods only when they are deleted manually;
@@ -778,12 +784,12 @@ fn check_daemonset_ready(generation: Option<i64>, data: &Value) -> bool {
         .pointer("/status/desiredNumberScheduled")
         .and_then(Value::as_i64)
         .unwrap_or(0);
-    let ready = data
-        .pointer("/status/numberReady")
+    let available = data
+        .pointer("/status/numberAvailable")
         .and_then(Value::as_i64)
         .unwrap_or(0);
     if is_on_delete(data) {
-        return ready >= desired;
+        return available >= desired;
     }
 
     let updated = data
@@ -791,7 +797,49 @@ fn check_daemonset_ready(generation: Option<i64>, data: &Value) -> bool {
         .and_then(Value::as_i64)
         .unwrap_or(0);
 
-    ready >= desired && updated >= desired
+    available >= desired && updated >= desired
+}
+
+/// Return how many pods of a Deployment, StatefulSet, or DaemonSet its
+/// controller counts as available.
+fn available_pods(data: &Value, kind: GroupKind<'_>) -> i64 {
+    let field = if kind == kinds::DAEMON_SET {
+        "/status/numberAvailable"
+    } else {
+        "/status/availableReplicas"
+    };
+    data.pointer(field).and_then(Value::as_i64).unwrap_or(0)
+}
+
+/// Return how many pods of a Deployment, StatefulSet, or DaemonSet are ready
+/// but not yet available. Both counts include pods of every revision.
+pub(super) fn pods_awaiting_availability(data: &Value, kind: GroupKind<'_>) -> i64 {
+    let ready_field = if kind == kinds::DAEMON_SET {
+        "/status/numberReady"
+    } else {
+        "/status/readyReplicas"
+    };
+    let ready = data
+        .pointer(ready_field)
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    (ready - available_pods(data, kind)).max(0)
+}
+
+/// Return `, <n> ready pods not yet available (minReadySeconds: <s>)` for a
+/// workload that sets `spec.minReadySeconds` and has pods that are ready but
+/// not yet available, and an empty string otherwise. The ready count alone
+/// would not explain why such a workload still waits.
+pub(super) fn availability_note(data: &Value, kind: GroupKind<'_>) -> String {
+    let min_ready = data
+        .pointer("/spec/minReadySeconds")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    match pods_awaiting_availability(data, kind) {
+        n if min_ready <= 0 || n <= 0 => String::new(),
+        1 => format!(", 1 ready pod not yet available (minReadySeconds: {min_ready})"),
+        n => format!(", {n} ready pods not yet available (minReadySeconds: {min_ready})"),
+    }
 }
 
 fn is_on_delete(data: &Value) -> bool {
@@ -1084,7 +1132,10 @@ pub fn not_ready_reason(obj: &DynamicObject, kind: GroupKind<'_>) -> String {
                 n if n > 1 && kind == kinds::DEPLOYMENT => format!(
                     "{updated}/{desired} updated, {n} old pods still running, {ready} ready including the old pods"
                 ),
-                _ => format!("{ready}/{desired} ready, {updated}/{desired} updated"),
+                _ => format!(
+                    "{ready}/{desired} ready{}, {updated}/{desired} updated",
+                    availability_note(&obj.data, kind)
+                ),
             }
         }
         kinds::DAEMON_SET => {
@@ -1098,7 +1149,10 @@ pub fn not_ready_reason(obj: &DynamicObject, kind: GroupKind<'_>) -> String {
                 .pointer("/status/numberReady")
                 .and_then(Value::as_i64)
                 .unwrap_or(0);
-            format!("{ready}/{desired} ready")
+            format!(
+                "{ready}/{desired} ready{}",
+                availability_note(&obj.data, kind)
+            )
         }
         kinds::JOB => {
             let succeeded = obj

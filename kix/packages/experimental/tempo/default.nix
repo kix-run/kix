@@ -57,12 +57,12 @@
 # Limits: single replica (`meta.availability.max = "none"`) and single tenant.
 #
 # Upgrades: upstream's upgrade guide has a section for each minor release and
-# none for patch releases, so 3.1.0 to 3.1.1 is one step. The 3.1.1 image is
-# built with a newer Go toolchain, and Tempo's own code is unchanged. In a
-# test on kind, 3.1.1 served the traces that 3.1.0 wrote, and 3.1.0 read the
-# traces that 3.1.1 wrote after the going-back deploy. Upstream documents no
-# way back to an older 3.1 release. To go back to 3.1.0, deploy the previous
-# package version.
+# none for patch releases, so 3.1.1 to 3.1.2 is one step. Tempo 3.1.2 is
+# built with Go 1.27.4 and newer dependencies, and fixes a race in reading
+# user-configurable overrides. In a test on kind, 3.1.2 served the traces
+# that 3.1.1 wrote, and 3.1.1 read the traces that 3.1.2 wrote after the
+# going-back deploy. Upstream documents no way back to an older 3.1 release.
+# To go back to 3.1.1, deploy the previous package version.
 
 {
   scope,
@@ -71,7 +71,7 @@
 }:
 let
   name = scope.instanceName;
-  release = "3.1.1";
+  release = "3.1.2";
 
   httpPort = 3200;
   otlpGrpcPort = 4317;
@@ -322,6 +322,10 @@ in
     # and states no upper bound. Move the lower bound with `release`.
     k8s = {
       minVersion = "1.25";
+      supported = {
+        minVersion = "1.25";
+        source = "the Software requirements on the get-started page of Tempo's tempo-distributed Helm chart documentation";
+      };
       reason = "[K2763] Tempo ${release} requires Kubernetes 1.25 or later. Deploy a Kix release with an older tempo package, or move the cluster to Kubernetes 1.25 or later first";
     };
   };
@@ -419,7 +423,7 @@ in
             if mappedKeys != [ ] then
               scope.fail {
                 option = "objectStorage.credentialKeys";
-                message = "objectStorage.credentialKeys sets ${lib.concatStringsSep ", " mappedKeys}, but deps.storageCredentials is an AWS IAM role, which has no Secret keys to map, so Kix rejected this instance.";
+                message = "objectStorage.credentialKeys sets ${lib.concatStringsSep ", " mappedKeys}, but deps.storageCredentials is an AWS IAM role, which has no Secret keys to map.";
                 fix = "Remove objectStorage.credentialKeys to authenticate with the IAM role, or point deps.storageCredentials = ref.<namespace>.<instance> at a secret or secret-ref instance holding the S3 keys.";
               }
             else

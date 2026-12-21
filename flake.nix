@@ -77,6 +77,10 @@
             postgres-swap-cnpg = ./clusters/test-postgres-swap/cnpg.nix;
             gateway-swap-envoy = ./clusters/test-gateway-swap/envoy.nix;
             gateway-swap-traefik = ./clusters/test-gateway-swap/traefik.nix;
+            loki-swap-monolithic = ./clusters/test-loki-swap/monolithic.nix;
+            loki-swap-microservices = ./clusters/test-loki-swap/microservices.nix;
+            loki-swap-kind-monolithic = ./clusters/test-loki-swap/kind-monolithic.nix;
+            loki-swap-kind-microservices = ./clusters/test-loki-swap/kind-microservices.nix;
 
             # One external-dns definition shared by two clusters, with the
             # credential given in each cluster file.
@@ -86,6 +90,16 @@
             # Package tests kept in a directory with their fixtures.
             reloader = ./clusters/test-reloader/kind.nix;
             tailscale = ./clusters/test-tailscale/cluster.nix;
+            loki-takeover-writer = ./clusters/test-loki-takeover/writer.nix;
+            loki-takeover = ./clusters/test-loki-takeover/reader.nix;
+            loki-takeover-retention = ./clusters/test-loki-takeover/reader-retention.nix;
+            loki-takeover-writer-single-tenant = ./clusters/test-loki-takeover/writer-single-tenant.nix;
+            loki-takeover-single-tenant = ./clusters/test-loki-takeover/reader-single-tenant.nix;
+            loki-takeover-single-tenant-retention = ./clusters/test-loki-takeover/reader-single-tenant-retention.nix;
+            loki-replicas = ./clusters/test-loki-replicas/three.nix;
+            loki-replicas-one = ./clusters/test-loki-replicas/one.nix;
+            loki-microservices = ./clusters/test-loki-microservices/main.nix;
+            loki-microservices-oom = ./clusters/test-loki-microservices/oom.nix;
           };
 
         # region:pinFile
@@ -356,6 +370,44 @@
             touch $out
           '';
       });
+
+      # Build one cluster once with Loki from the loki package and once from
+      # loki-microservices, under the same instance name, bucket, and
+      # settings (clusters/test-loki-swap). Its two consumers, loki-logs and
+      # Grafana with a Loki data source, must render the same manifests:
+      # both packages publish the same `out.serviceUrl` and `out.pushUrl`.
+      # Kix's dependency bookkeeping is stripped first. Network policy is
+      # off in both builds: the policy that admits a consumer names the
+      # pods behind the URL, the gateway's with loki-microservices.
+      lokiSwap = lib.genAttrs systems (system: {
+        loki-swap =
+          let
+            pkgs = inputs.nixpkgs.legacyPackages.${system};
+            built = name: clusterOutputs.packages.${system}."cluster-loki-swap-${name}";
+          in
+          pkgs.runCommand "loki-swap" { } ''
+            normalise() {
+              mkdir -p "$2"
+              for f in "$1"/grafana/*.yaml "$1"/logs/loki-logs-*.yaml; do
+                sed -E \
+                  -e '/kix\.run\/(depends-on|identity-hash|closure-hash)/d' \
+                  "$f" > "$2/$(basename "$f")"
+              done
+            }
+            normalise ${built "monolithic"} monolithic
+            normalise ${built "microservices"} microservices
+            if ! diff -ru monolithic microservices; then
+              echo "the consumers' manifests changed with the package that answers loki" >&2
+              exit 1
+            fi
+            for f in grafana-datasources-configmap.yaml loki-logs-config-configmap.yaml; do
+              grep -q 'http://loki\.logs\.svc\.cluster\.local:3100' "monolithic/$f" \
+                || { echo "no Loki address reached $f" >&2; exit 1; }
+            done
+            echo "$(ls monolithic | wc -l) consumer manifests identical across both packages"
+            touch $out
+          '';
+      });
     in
     clusterOutputs
     // {
@@ -373,6 +425,7 @@
         // (clickhouseSwap.${system} or { })
         // (postgresSwap.${system} or { })
         // (gatewaySwap.${system} or { })
+        // (lokiSwap.${system} or { })
         // (packageEval.${system} or { })
       ) clusterOutputs.checks;
 

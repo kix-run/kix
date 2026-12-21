@@ -1155,6 +1155,24 @@ impl Tenancy {
         (!own.is_empty()).then(|| own.iter().all(|c| c.kept))
     }
 
+    /// Return the names of the records, of any Kix cluster this read covers,
+    /// whose revisions name the object `rid` other than as a kept orphan,
+    /// sorted.
+    pub fn records_holding(&self, rid: &ResourceId) -> Vec<String> {
+        let mut records: Vec<String> = self
+            .claims
+            .by_object
+            .get(rid)
+            .into_iter()
+            .flatten()
+            .filter(|c| !c.kept)
+            .map(|c| c.record.clone())
+            .collect();
+        records.sort();
+        records.dedup();
+        records
+    }
+
     /// Return the identity hashes of this cluster's records that deploy
     /// `obj`: the records with a map whose revisions other than the kept
     /// orphans name it, and the records without one whose hash

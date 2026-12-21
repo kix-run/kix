@@ -1,0 +1,6 @@
++++
+kind = "security"
+packages = ["experimental/n8n"]
+cve = ["CVE-2026-154447", "CVE-2026-154448"]
++++
+`n8n` (`packages.experimental.n8n`) moves from n8n 3.4.5 to 3.6.6, and the task-runner sidecar moves with it. The new release fixes five security advisories that affect 3.4.5. A member could run code on the host through prototype pollution in item data paths (GHSA-wmc2-39vm-5q69). An expression in a credential field could run script in the editor (GHSA-crff-57pm-j5ph, CVE-2026-154447). A padding oracle in the OAuth credential callback exposed data encrypted with the instance's key (GHSA-3jgj-pgcx-f7g2, CVE-2026-154448). The node icon endpoint served files that are not icons (GHSA-fjj8-gr6h-jqvj). The Assistant's browser tools could run script (GHSA-892g-7hjg-m9qv). n8n 3.6.6 adds 22 database migrations, which run when the first pod starts. Some delete rows that 3.4.5 kept: type availability policies set on personal projects, the execution ledger backlog, and data of the opt-in apps and execution limits modules. To keep those rows, back up the database before you upgrade. Upstream says nothing about going back from 3.6.6. In our test, n8n 3.4.5 started on a database that 3.6.6 had migrated, ran its workflows, and decrypted credentials that 3.6.6 had written, so going back was deploying the previous package.

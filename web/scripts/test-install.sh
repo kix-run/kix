@@ -160,6 +160,9 @@ data=$h/.local/share/kix
 if [ "$status" -eq 0 ] && [ -L "$h/.local/bin/kix" ] &&
   [ "$(readlink "$h/.local/bin/kix")" = "$data/1.2.3/bin/kix" ] &&
   [ "$("$h/.local/bin/kix")" = "kix 1.2.3" ] &&
+  [ -f "$data/1.2.3/.kix-release/SHA256SUMS" ] &&
+  [ -f "$data/1.2.3/.kix-release/SHA256SUMS.sig" ] &&
+  [ -n "$(find "$data/1.2.3/.kix-release" -name 'kix-*.tar.gz')" ] &&
   has 'Installed Kix 1.2.3 to ~/.local/share/kix/1.2.3' &&
   has 'Add ~/.local/bin to your PATH: export PATH="$HOME/.local/bin:$PATH"'; then
   pass 'installs a named version and links it'

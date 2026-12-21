@@ -115,10 +115,10 @@ in
   monitoring-stack-operator-tag-minor-refused =
     (
       !(evalFails (clusterWith {
-        instances.prometheus-operator.config.image.tag = "v0.95.9";
+        instances.prometheus-operator.config.image.tag = "v0.96.9";
       }))
       && evalFails (clusterWith {
-        instances.prometheus-operator.config.image.tag = "v0.96.0";
+        instances.prometheus-operator.config.image.tag = "v0.97.0";
       })
     )
     || throw "the image.tag minor refusal did not fire";
@@ -287,6 +287,74 @@ in
       })
     )
     || throw "prometheus extraSpec: ${show spec}";
+
+  # Another scheduler may not apply the spread, so at `node` a Prometheus
+  # or Alertmanager with several replicas may not name one in extraSpec.
+  monitoring-stack-operand-scheduler-checked =
+    let
+      atNode = instances: {
+        inherit instances;
+        extra = {
+          cluster.capabilities.multiNode = true;
+          cluster.availability.default = "node";
+        };
+      };
+      other.extraSpec.schedulerName = "other";
+    in
+    (
+      evalFails (clusterWith (atNode (server other)))
+      && evalFails (clusterWith (atNode (server { } // one "alertmanager" other)))
+      && !evalFails (clusterWith (atNode (server { } // one "alertmanager" { })))
+      && !evalFails (
+        clusterWith (
+          atNode (server {
+            extraSpec.schedulerName = "default-scheduler";
+          })
+        )
+      )
+    )
+    || throw "prometheus or alertmanager with another scheduler built at node";
+
+  # With shards, each shard's replicas stay apart: the spread asks the
+  # operator to add the shard label to its selector. The two replicas fit
+  # two zones at `zone`.
+  monitoring-stack-prometheus-shards =
+    let
+      zoned = {
+        cluster.capabilities.multiNode = true;
+        cluster.capabilities.availabilityZones = [
+          "a"
+          "b"
+          "c"
+        ];
+      };
+      specOf =
+        config:
+        (prometheusCr (clusterWith {
+          instances = server config;
+          extra = zoned;
+        })).spec;
+      sharded = specOf { extraSpec.shards = 2; };
+      plain = specOf { };
+      oneZone = {
+        cluster.capabilities.multiNode = true;
+        cluster.capabilities.availabilityZones = [
+          "a"
+          "b"
+        ];
+        cluster.availability.default = "zone";
+      };
+    in
+    (
+      builtins.all (c: c.additionalLabelSelectors == "OnShard") sharded.topologySpreadConstraints
+      && builtins.all (c: !(c ? additionalLabelSelectors)) plain.topologySpreadConstraints
+      && sharded.shards == 2
+      && !evalFails (clusterWith {
+        instances = server { };
+        extra = oneZone;
+      })
+    )
+    || throw "prometheus shards: ${show sharded.topologySpreadConstraints}";
 
   # storage.size gives a claim template, in the storageClasses
   # dependency's class when there is one.
@@ -596,6 +664,86 @@ in
     )
     || throw "the imported datasource checks did not fire";
 
+  # The Loki datasource sends lokiDatasource.tenants as X-Scope-OrgID, one
+  # tenant or several joined with `|`. It is required when the provider has
+  # tenants on, refused when it has them off, and refused for several when
+  # the provider has queries across tenants off. A provider that leaves
+  # `tenants` out, such as an import with only serviceUrl, takes any.
+  monitoring-stack-grafana-loki-tenants =
+    let
+      withLoki =
+        out: tenants:
+        clusterWith {
+          instances =
+            one "grafana" { lokiDatasource.tenants = tenants; }
+            // grafanaAdmin [
+              "admin-user"
+              "admin-password"
+            ]
+            // {
+              loki.package = eval.mkImport { inherit out; };
+            };
+        };
+      url = "http://loki.example.net:3100";
+      on = across: {
+        serviceUrl = url;
+        tenants = {
+          enabled = true;
+          multiTenantQueries = across;
+        };
+      };
+      off = {
+        serviceUrl = url;
+        tenants.enabled = false;
+      };
+      lokiDs =
+        cluster:
+        lib.findFirst (d: d.type == "loki") null
+          (builtins.fromJSON
+            (byName "grafana-datasources" (kindIn "ConfigMap" cluster)).data."datasources.yaml"
+          ).datasources;
+      one' = lokiDs (withLoki (on false) [ "team-a" ]);
+      both = lokiDs (
+        withLoki (on true) [
+          "team-a"
+          "team-b"
+        ]
+      );
+      plain = lokiDs (withLoki { serviceUrl = url; } [ ]);
+    in
+    (
+      one'.jsonData.httpHeaderName1 == "X-Scope-OrgID"
+      && one'.secureJsonData.httpHeaderValue1 == "team-a"
+      && both.secureJsonData.httpHeaderValue1 == "team-a|team-b"
+      && !(plain ? jsonData)
+      && !(plain ? secureJsonData)
+      && plain.url == url
+      && evalFails (withLoki (on false) [ ])
+      && evalFails (withLoki off [ "team-a" ])
+      && !(evalFails (withLoki off [ ]))
+      && evalFails (
+        withLoki (on false) [
+          "team-a"
+          "team-b"
+        ]
+      )
+      && !(evalFails (
+        withLoki { serviceUrl = url; } [
+          "team-a"
+          "team-b"
+        ]
+      ))
+      && evalFails (withLoki { serviceUrl = url; } [ "a|b" ])
+      && evalFails (withLoki { serviceUrl = ""; } [ ])
+    )
+    || throw "grafana loki tenants: ${
+      builtins.toJSON [
+        one'
+        both
+        plain
+      ]
+    }";
+
   # The sidecars need a source to read.
   monitoring-stack-grafana-sidecar-sources =
     let
@@ -800,6 +948,141 @@ in
     )
     || throw "default-rules monitors off: ${show (names "PrometheusRule" off)}";
 
+  # The monitoring module gives Loki the claim `loki-storage` while Loki
+  # runs one replica: without a bucket, or with one at availability
+  # `none`. With `monitoring.loki.s3Bucket` above `none`, Loki runs three
+  # replicas on claims of `storageSize`, and the module adds no claim.
+  monitoring-stack-module-loki-shapes =
+    let
+      packages = import ../../../packages { inherit lib; };
+      withLoki =
+        {
+          bucket,
+          level ? "node",
+          # The loki instance's own level, which overrides the cluster's.
+          lokiLevel ? null,
+        }:
+        manifests (mkCluster [
+          ../../../modules/experimental/monitoring.nix
+          (
+            { ref, ... }:
+            {
+              _module.args.packages = packages;
+              cluster.availability.default = level;
+              monitoring = {
+                enabled = true;
+                grafana.enabled = false;
+                loki = {
+                  enabled = true;
+                  storageSize = "4Gi";
+                }
+                // lib.optionalAttrs bucket { s3Bucket = "logs-bucket"; };
+                lokiLogs.enabled = false;
+              };
+              cluster.roles.storageClasses.binding = "shadowable";
+              instances.kube-system.platform-storage.package = eval.mkImport {
+                kind = "StorageClass";
+                apiVersion = "storage.k8s.io/v1";
+                roles = [ "storageClasses" ];
+                out = {
+                  name = "standard";
+                  storageClassName = "standard";
+                };
+              };
+              instances.monitoring-system = {
+                node-exporter.approve = nodeExporterApproval;
+              }
+              // lib.optionalAttrs bucket {
+                loki = {
+                  config.bucketFrom = "2024-01-01";
+                }
+                // lib.optionalAttrs (lokiLevel != null) { availability = lokiLevel; };
+                logs-bucket-key = {
+                  package = pkg "secret";
+                  config.stringData = {
+                    accessKeyId = "test-only";
+                    secretAccessKey = "test-only";
+                  };
+                };
+                logs-bucket.package = eval.mkImport {
+                  scope = "namespace";
+                  out = {
+                    url = "https://s3.example.net";
+                    bucket = "logs";
+                    region = "eu-west-1";
+                    credentials = ref.monitoring-system.logs-bucket-key;
+                  };
+                };
+              };
+            }
+          )
+        ]);
+      shape =
+        ms:
+        let
+          sts = byName "loki" (ofKind "StatefulSet" ms);
+        in
+        {
+          inherit (sts.spec) replicas;
+          claim = (byName "loki-storage" (ofKind "PersistentVolumeClaim" ms)) != null;
+          templateSize =
+            (builtins.head (sts.spec.volumeClaimTemplates or [ { spec.resources.requests.storage = null; } ]))
+            .spec.resources.requests.storage;
+        };
+      got = {
+        plain = shape (withLoki {
+          bucket = false;
+        });
+        bucket = shape (withLoki {
+          bucket = true;
+        });
+        bucketAtNone = shape (withLoki {
+          bucket = true;
+          level = "none";
+        });
+        # The instance held at one pod, as for the delete API, on a cluster
+        # at `node`.
+        bucketInstanceAtNone = shape (withLoki {
+          bucket = true;
+          lokiLevel = "none";
+        });
+        # The instance raised above a cluster at `none`.
+        bucketInstanceAtPod = shape (withLoki {
+          bucket = true;
+          level = "none";
+          lokiLevel = "pod";
+        });
+      };
+    in
+    got == {
+      plain = {
+        replicas = 1;
+        claim = true;
+        templateSize = null;
+      };
+      bucket = {
+        replicas = 3;
+        claim = false;
+        templateSize = "4Gi";
+      };
+      bucketAtNone = {
+        replicas = 1;
+        claim = true;
+        templateSize = null;
+      };
+      bucketInstanceAtNone = {
+        replicas = 1;
+        claim = true;
+        templateSize = null;
+      };
+      bucketInstanceAtPod = {
+        replicas = 3;
+        claim = false;
+        templateSize = "4Gi";
+      };
+    }
+    || throw "monitoring module loki shapes: ${show got}";
+
   # The monitoring module turns off the monitors whose targets kind and a
   # managed control plane hide.
   monitoring-stack-module-unreachable-monitors =
@@ -915,8 +1198,8 @@ in
     )
     || throw "the node-exporter flag refusal did not fire";
 
-  # A cluster that declares a Kubernetes version older than
-  # prometheus-operator supports is refused, and upstream states no newest
+  # A cluster that declares a Kubernetes version older than the
+  # prometheus-operator CRDs accept is refused, and upstream states no newest
   # version, so a newer one is accepted. The meta check is
   # called directly, because a failed meta assertion fails the cluster
   # before its messages can be read.
@@ -946,8 +1229,8 @@ in
             }).assertions
           )
         );
-      refused = v: builtins.any (lib.hasInfix "requires Kubernetes 1.25 or later") (refusals v);
+      refused = v: builtins.any (lib.hasInfix "requires Kubernetes 1.29 or later") (refusals v);
     in
-    (refused "1.24" && refusals "1.38.0" == [ ] && refusals "1.25" == [ ] && refusals null == [ ])
-    || throw "prometheus-operator k8s range: 1.24 ${show (refusals "1.24")}, 1.38.0 ${show (refusals "1.38.0")}, 1.37.2 ${show (refusals "1.37.2")}";
+    (refused "1.28" && refusals "1.38.0" == [ ] && refusals "1.29" == [ ] && refusals null == [ ])
+    || throw "prometheus-operator k8s range: 1.28 ${show (refusals "1.28")}, 1.29 ${show (refusals "1.29")}, 1.38.0 ${show (refusals "1.38.0")}";
 }

@@ -163,7 +163,7 @@ let
         );
       in
       lib.optional (builtins.length versions > 1)
-        "extensions lists conflicting versions (${lib.concatStringsSep " and " versions}) for extension ${n}, so Kix stopped the build. Set at most one version per extension."
+        "extensions lists conflicting versions (${lib.concatStringsSep " and " versions}) for extension ${n}. Set at most one version per extension."
     ) (lib.unique (map (e: e.name) config.extensions));
 
   quantity = q: if builtins.isString q then q else toString q;
@@ -236,7 +236,7 @@ in
       {
         assertion = config.backups != null || (deps.backupIdentity or null) == null;
         dependency = "backupIdentity";
-        message = "`deps.backupIdentity` is set while `backups` is `null` (backups are disabled), so Kix rejected this instance.";
+        message = "`deps.backupIdentity` is set while `backups` is `null` (backups are disabled).";
         fix = "Set `backups` (for example, `config.backups = [ { } ];`) to enable backups with this identity, or remove `deps.backupIdentity`.";
       }
       {
@@ -329,7 +329,7 @@ in
           cloud =
             sgObjectStorage.out.ambientCloud or (scope.fail {
               dependency = "sgObjectStorage";
-              message = "`deps.backupIdentity` is set, but the `sgObjectStorage` dependency does not report which cloud it uses (`out.ambientCloud` is missing), so Kix cannot verify that the cloud identity matches the backup storage. Kix rejected this instance.";
+              message = "`deps.backupIdentity` is set, but the `sgObjectStorage` dependency does not report which cloud it uses (`out.ambientCloud` is missing), so Kix cannot verify that the cloud identity matches the backup storage.";
               fix = "Point `deps.sgObjectStorage` to a `packages.experimental.stackgres-object-storage` instance, or remove `deps.backupIdentity`.";
             });
           secretGoesTo = "`deps.storageCredentials` on the `stackgres-object-storage` instance";
@@ -442,8 +442,35 @@ in
               }) with ${toString config.instances} instances at availability ${availability}, which needs the instances on different nodes.";
               fix = "Use the production profile or set nonProductionOptions.disableClusterPodAntiAffinity = false, or lower the instance's availability.";
             }
+          else if placementProblems != [ ] then
+            scope.fail placementProblems
           else
             null;
+
+        # The instances' final placement after extraSpec, checked as Kix
+        # checks the StatefulSets it renders. With its anti-affinity on,
+        # StackGres keeps the instances on separate nodes.
+        placementProblems = kix.availability.operandProblems {
+          level = availability;
+          what = "The SGCluster `${name}`";
+          option = "extraSpec";
+          replicas = spec.instances;
+          podSpec = {
+            topologySpreadConstraints = spec.pods.scheduling.topologySpreadConstraints or [ ];
+          }
+          // lib.optionalAttrs (!antiAffinityOff) {
+            affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution = [
+              {
+                topologyKey = clusterConfig.cluster.topology.hostKey;
+                labelSelector.matchLabels = operandSelector;
+              }
+            ];
+          };
+          podLabels = operandSelector;
+          namespace = scope.namespaceName;
+          topology = clusterConfig.cluster.topology;
+          zones = clusterConfig.cluster.capabilities.availabilityZones or null;
+        };
 
         exporterOn = exporterOnFor config;
 

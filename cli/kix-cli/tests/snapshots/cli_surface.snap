@@ -98,6 +98,7 @@ kix status
 kix status <cluster>
 kix status --check <value> [presence|drift|readiness]
 kix status --package <value>
+kix status --from-objects <value>
 kix status --output -o <value> [text|json|yaml]
 kix status --verbose -v
 kix status --quiet -q
@@ -395,9 +396,15 @@ kix self --verbose -v
 kix self --quiet -q
 kix self --no-color
 kix self install
+kix self install --reinstall
 kix self install --verbose -v
 kix self install --quiet -q
 kix self install --no-color
+kix self verify
+kix self verify <versions>
+kix self verify --verbose -v
+kix self verify --quiet -q
+kix self verify --no-color
 kix self list
 kix self list --verbose -v
 kix self list --quiet -q

@@ -1,0 +1,3 @@
+# 2026-12-17 · `kix/packages/experimental/cnpg-pooler` · The ghcr tag `1.26.1` now points at a rebuilt image, not the digest the package pins.
+
+The package pins `sha256:6c91fd73…` for `ghcr.io/cloudnative-pg/pgbouncer:1.26.1`, built 2026-11-12. The tag now resolves to index `sha256:9f648625…`, built 2026-11-25 on a newer base image. The pinned digest still resolves, so pinned deploys are unaffected, but a tag lookup in the bump workflow returns a different digest than the one the package pins. Check how `.github/bump` compares digests with tags, and whether the image publisher moves tags on rebuilds.

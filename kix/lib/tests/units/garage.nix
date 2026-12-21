@@ -411,13 +411,13 @@ in
       && consumer.S3_BUCKET.value == "apps-media"
       && consumer.S3_REGION.value == "garage"
       && consumer.AWS_ACCESS_KEY_ID.valueFrom.secretKeyRef.name == "media-key"
-      && ingressPorts "consumer-apps-deployment-consumer-apps-to-" == [ 3900 ]
+      && ingressPorts "apps-consumer-apps-deployment-consumer-apps-to-" == [ 3900 ]
       && ingressPorts "media-job-media-apps-bucket-to-" == [ 3903 ]
     )
     || throw "garage-bucket: ${
       builtins.toJSON {
         inherit appsJob consumer;
-        consumerPorts = ingressPorts "consumer-apps-deployment-consumer-apps-to-";
+        consumerPorts = ingressPorts "apps-consumer-apps-deployment-consumer-apps-to-";
       }
     }";
 
@@ -450,12 +450,32 @@ in
     )
     || throw "garage-bucket key sources: ${builtins.toJSON job}";
 
-  # The bucket's out passes the s3Bucket contract, path style included.
+  # The bucket's out passes the s3Bucket contract, path style included. A
+  # writer publishes its expiry, null without one; a read-only instance
+  # cannot see the writer's rule and leaves `expireAfterDays` out.
   garage-bucket-contract =
     let
-      out = (withBuckets { }).instances.apps.media.out;
+      outWith = config: (withBuckets { inherit config; }).instances.apps.media.out;
+      out = outWith { };
+      expiring = outWith { lifecycle.expireAfterDays = 7; };
+      reader = outWith { permissions.write = false; };
     in
-    contract.problems out == [ ] && out.pathStyle;
+    (
+      contract.problems out == [ ]
+      && out.pathStyle
+      && out ? expireAfterDays
+      && out.expireAfterDays == null
+      && expiring.expireAfterDays == 7
+      && !(reader ? expireAfterDays)
+      && contract.problems reader == [ ]
+    )
+    || throw "garage-bucket out: ${
+      builtins.toJSON {
+        out = out.expireAfterDays or "absent";
+        expiring = expiring.expireAfterDays or "absent";
+        reader = reader.expireAfterDays or "absent";
+      }
+    }";
 
   # Instances may share a bucket: one writer and any number of readers
   # evaluate. `lifecycle` on a reader fails the build, beside readers

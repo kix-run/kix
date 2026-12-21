@@ -4393,3 +4393,173 @@ async fn a_fresh_deploy_under_network_policy_finishes() {
     );
     assert!(applied(&policy) < applied(&webhook));
 }
+
+// Whether a change passes on to what depends on it.
+
+/// Return whether the readiness wait of Deployment `name` was told that
+/// this deploy changed something it depends on.
+fn inputs_changed(ops: &ScriptedOps, name: &str) -> bool {
+    !ops.changes_received(&rid("Deployment", name))
+        .expect("a readiness wait")
+        .changed
+        .is_empty()
+}
+
+/// Return the objects the readiness wait of Deployment `name` was told
+/// this deploy changed, as `Kind/name`.
+fn changed_names(ops: &ScriptedOps, name: &str) -> Vec<String> {
+    ops.changes_received(&rid("Deployment", name))
+        .expect("a readiness wait")
+        .changed
+        .iter()
+        .map(|r| format!("{}/{}", r.kind, r.name))
+        .collect()
+}
+
+/// An unchanged object below changed ones knows that something it depends
+/// on changed, so a crash it reported before the change does not fail it.
+#[tokio::test(start_paused = true)]
+async fn an_unchanged_node_below_two_changed_nodes_is_told_of_the_change() {
+    let manifests = vec![
+        m("Deployment", "grant", &[]),
+        m("Deployment", "schema", &[]),
+        m("Deployment", "db", &["grant", "schema"]),
+        m("Deployment", "api", &["db"]),
+    ];
+    let ops = Arc::new(ScriptedOps::new());
+    run(
+        &ops,
+        plan_with_skips(&manifests, &["db"]),
+        &config(quiet_watchdog()),
+        Arc::new(Recorder::default()),
+    )
+    .await
+    .unwrap();
+    assert!(!inputs_changed(&ops, "grant"));
+    assert!(!inputs_changed(&ops, "schema"));
+    assert!(inputs_changed(&ops, "db"));
+    assert_eq!(
+        changed_names(&ops, "db"),
+        ["Deployment/grant", "Deployment/schema"]
+    );
+    assert_eq!(
+        ops.changes_received(&rid("Deployment", "db"))
+            .unwrap()
+            .applied_at,
+        None
+    );
+    assert!(inputs_changed(&ops, "api"));
+}
+
+/// An unchanged object that depends on nothing this deploy changed is
+/// judged as before.
+#[tokio::test(start_paused = true)]
+async fn an_unchanged_node_with_no_change_above_it_is_not_told_of_one() {
+    let manifests = vec![m("Deployment", "db", &[]), m("Deployment", "api", &["db"])];
+    let ops = Arc::new(ScriptedOps::new());
+    run(
+        &ops,
+        plan_with_skips(&manifests, &["db"]),
+        &config(quiet_watchdog()),
+        Arc::new(Recorder::default()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        ops.changes_received(&rid("Deployment", "db")),
+        Some(Default::default())
+    );
+    assert!(!inputs_changed(&ops, "api"));
+}
+
+/// A change passes through an unchanged node to the nodes below it.
+#[tokio::test(start_paused = true)]
+async fn a_change_passes_through_an_unchanged_middle_node() {
+    let manifests = vec![
+        m("Deployment", "grant", &[]),
+        m("Deployment", "middle", &["grant"]),
+        m("Deployment", "db", &["middle"]),
+        m("Deployment", "api", &["db"]),
+    ];
+    let ops = Arc::new(ScriptedOps::new());
+    run(
+        &ops,
+        plan_with_skips(&manifests, &["middle", "db"]),
+        &config(quiet_watchdog()),
+        Arc::new(Recorder::default()),
+    )
+    .await
+    .unwrap();
+    assert!(inputs_changed(&ops, "middle"));
+    assert!(inputs_changed(&ops, "db"));
+    assert!(inputs_changed(&ops, "api"));
+    for node in ["middle", "db", "api"] {
+        assert_eq!(changed_names(&ops, node), ["Deployment/grant"], "{node}");
+    }
+}
+
+/// A node changed below a change passes on both, and the list is sorted by
+/// kind and name whatever order the changes finished in.
+#[tokio::test(start_paused = true)]
+async fn changed_objects_add_up_and_are_sorted() {
+    let manifests = vec![
+        m("Job", "alpha", &[]),
+        m("Service", "zeta", &[]),
+        m("Deployment", "db", &["alpha", "zeta"]),
+        m("Deployment", "api", &["db"]),
+    ];
+    let ops = Arc::new(ScriptedOps::new());
+    run(
+        &ops,
+        plan_with_skips(&manifests, &[]),
+        &config(quiet_watchdog()),
+        Arc::new(Recorder::default()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(changed_names(&ops, "db"), ["Job/alpha", "Service/zeta"]);
+    assert_eq!(
+        changed_names(&ops, "api"),
+        ["Deployment/db", "Job/alpha", "Service/zeta"]
+    );
+}
+
+/// An unchanged object that fails after this deploy changed something it
+/// depends on names that change instead of blaming an earlier deploy.
+#[tokio::test(start_paused = true)]
+async fn an_unchanged_failure_names_the_change_it_depends_on() {
+    let manifests = vec![
+        m("Job", "grant", &[]),
+        m("Deployment", "db", &["grant"]),
+        m("Deployment", "api", &["db"]),
+    ];
+    let ops = Arc::new(ScriptedOps::new());
+    ops.script(
+        rid("Deployment", "db"),
+        NodeScript::default().ready(Behaviour::Now(Ready::Failed(
+            "CrashLoopBackOff: pod db-0/main: CrashLoopBackOff after 6 restarts".into(),
+        ))),
+    );
+    let rec = Arc::new(Recorder::default());
+    let result = run(
+        &ops,
+        plan_with_skips(&manifests, &["db"]),
+        &config(quiet_watchdog()),
+        rec.clone(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.failed, 1);
+    let failed = failures(&rec);
+    assert_eq!(failed.len(), 1);
+    let (node, message) = &failed[0];
+    assert_eq!(*node, NodeId::Resource(rid("Deployment", "db")));
+    assert_eq!(
+        message,
+        "CrashLoopBackOff: pod db-0/main: CrashLoopBackOff after 6 restarts. This deploy did \
+         not change Deployment db. It changed Job grant, which Deployment db depends on. Kix \
+         did not deploy the object that depends on it. Fix Deployment/db@default or the \
+         changed objects it depends on, then deploy again, or pass --on-error continue to \
+         deploy the objects that do not depend on it."
+    );
+}

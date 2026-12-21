@@ -98,7 +98,6 @@ let
   ns = scope.namespaceName;
 
   vendored = file: (builtins.fromJSON (builtins.readFile ./crds/${file})).spec;
-  readJSON = file: builtins.fromJSON (builtins.readFile file);
 
   podLabels = scope.selectorLabels;
 
@@ -252,12 +251,12 @@ in
 
         clusterRole = mkClusterRoleSet scope {
           inherit subjects;
-          roles.${name} = (readJSON ./rbac/clusterrole-manager-role.json).rules;
+          roles.${name} = (scope.rbac.vendored ./rbac/clusterrole-manager-role.json).rules;
         };
 
         leaderElectionRole = mkRoleSet scope {
           inherit subjects;
-          roles."${name}-leader-election" = (readJSON ./rbac/role-leader-election-role.json).rules;
+          roles."${name}-leader-election" = (scope.rbac.vendored ./rbac/role-leader-election-role.json).rules;
         };
 
         # The operator watches both kinds, so both are applied. Deleting a

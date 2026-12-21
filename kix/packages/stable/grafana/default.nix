@@ -18,7 +18,10 @@
 #                                and plugins). Defaults to an emptyDir.
 #   prometheusServer (optional)  Default Prometheus datasource (`out.serviceUrl`).
 #   alertmanager (optional)      Alertmanager datasource (`out.serviceUrl`).
-#   loki (optional)              Loki datasource (`out.serviceUrl`).
+#   loki (optional)              Loki datasource (`out.serviceUrl`), held to
+#                                kix.contracts.loki. With tenants on there
+#                                (`out.tenants.enabled`), the datasource sends
+#                                `lokiDatasource.tenants` as X-Scope-OrgID.
 #   tempo (optional)             Tempo datasource (`out.queryUrl`). Links spans
 #                                to pod logs when `loki` is wired, and queries
 #                                Tempo's service graph series when
@@ -84,13 +87,13 @@
 # Limits: single replica (`availability.max = "none"` on the Deployment).
 #
 # Upgrades: Grafana migrates its database when the new version starts, so
-# an upgrade restarts the pod and keeps the data. Grafana 13.3.2 started on
-# the SQLite database that 13.3.1 left, ran no schema migrations, and kept
-# dashboards, folders, users, and annotations intact. Grafana 13.3.1 then
-# started on that database after 13.3.2 had written to it and served all of
-# it. Upstream says upgrades are backward compatible and says nothing about
-# going back. Grafana 13.1.8 started on a copy of a database that 13.3.1 had
-# migrated and served all of it. To go back, copy
+# an upgrade restarts the pod and keeps the data. Grafana 13.4.0 adds an
+# `alert_uid` column to the annotation table and fills it in for existing
+# alert annotations. It started on the SQLite database that 13.3.2 left and
+# kept dashboards, folders, users, alert rules, and annotations intact.
+# Grafana 13.3.2 then started on that database after 13.4.0 had written to
+# it, ran no migrations, and served all of it. Upstream says upgrades are
+# backward compatible and says nothing about going back. To go back, copy
 # `grafana.db` from the claim before the upgrade, deploy the old package
 # version, and restore the copy if the old version refuses the database.
 # For PostgreSQL or MySQL, use that database's own backup tool.
@@ -101,7 +104,7 @@
   kix,
 }:
 let
-  release = "13.3.2";
+  release = "13.4.0";
   name = scope.instanceName;
   ns = scope.namespaceName;
 
@@ -138,6 +141,8 @@ in
   options = import ./options.nix {
     inherit lib kix release;
   };
+
+  deps.loki.assertions = kix.contracts.loki.assertions;
 
   build = [
     (
@@ -181,7 +186,6 @@ in
 
         oidcProviderInfo = kix.contracts.oidc.helpers.client {
           inherit scope oidc;
-          options = config.oidc;
         };
         oidcOn = oidcProviderInfo != null;
         oidcCredentials = oidcProviderInfo.credentials;

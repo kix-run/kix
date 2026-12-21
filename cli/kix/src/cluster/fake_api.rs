@@ -100,6 +100,7 @@ const KINDS: &[(&str, &str, &str, &str, bool)] = &[
     ("batch", "v1", "Job", "jobs", true),
     ("apps", "v1", "Deployment", "deployments", true),
     ("apps", "v1", "StatefulSet", "statefulsets", true),
+    ("apps", "v1", "DaemonSet", "daemonsets", true),
     (
         "rbac.authorization.k8s.io",
         "v1",
@@ -497,6 +498,11 @@ impl FakeApi {
             .collect();
         v.sort();
         v
+    }
+
+    /// Return a copy of every held object, in the order they were added.
+    pub fn objects(&self) -> Vec<Value> {
+        self.state.lock().unwrap().objects.clone()
     }
 
     /// Return a copy of the held object of `kind` named `name`, in any group.

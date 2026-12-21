@@ -1,0 +1,5 @@
++++
+kind = "added"
+library = ["kix.rules.reliability.replicasSeparated"]
++++
+No configuration changes are needed. The new scorecard rule `reliability.replicasSeparated` checks multi-replica and autoscaled Deployments and StatefulSets at availability `node` and `zone`, reporting pod placement that allows replicas to share a node or zone (such as `ScheduleAnyway` spread, preferred pod anti-affinity, `DoNotSchedule` spread with `minDomains` unset or below `2147483647`, `maxSkew` above the allowed count, `matchLabelKeys` without a declared `surge`, a zone limit that excludes tainted or unmatched nodes, or required anti-affinity restricted to other namespaces). Managed instances already fail the build on these placements (`[K3077]`); the scorecard rule checks manifests evaluated outside managed instances and logs `info` findings with the count and reason for workloads that set `replicasPerDomain`. Its declared severity is `error` (capped to `warning` under the default `scorecard.maxDefaultLevel`). Custom `manifest`-level scorecard rules now also receive `availability`, `replicasPerDomain`, `surge`, and `topology` in their check context.

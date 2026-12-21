@@ -29,21 +29,21 @@ pub const FORMAT: u32 = 1;
 #[derive(Debug, Error)]
 pub enum SnapshotError {
     #[error(
-        "cannot read snapshot state file {path}: {source}. Kix stopped without running the diff. Check that the file is readable, or save a fresh snapshot with `kix snapshot <cluster> --out <dir>`."
+        "cannot read snapshot state file {path}: {source}. Check that the file is readable, or save a fresh snapshot with `kix snapshot <cluster> --out <dir>`."
     )]
     Read {
         path: String,
         source: std::io::Error,
     },
     #[error(
-        "{path} is not a valid Kix snapshot state file: {source}. Kix stopped without running the diff. Save a fresh snapshot with `kix snapshot <cluster> --out <dir>`."
+        "{path} is not a valid Kix snapshot state file: {source}. Save a fresh snapshot with `kix snapshot <cluster> --out <dir>`."
     )]
     Invalid {
         path: String,
         source: serde_json::Error,
     },
     #[error(
-        "snapshot state file {path} uses format {format}, which was written by a newer version of Kix (this version reads format {FORMAT}). Kix stopped without running the diff. Upgrade this project with `kix upgrade` (or upgrade Kix with `kix self upgrade`), or save the snapshot again with `kix snapshot <cluster> --out <dir>`."
+        "snapshot state file {path} uses format {format}, which was written by a newer version of Kix (this version reads format {FORMAT}). Upgrade this project with `kix upgrade` (or upgrade Kix with `kix self upgrade`), or save the snapshot again with `kix snapshot <cluster> --out <dir>`."
     )]
     Newer { path: String, format: u32 },
 }

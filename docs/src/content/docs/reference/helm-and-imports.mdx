@@ -246,7 +246,7 @@ build =
   rendered.mkParts { root = rendered.get "Service" "web"; };
 ```
 
-If a chart renders its own `NetworkPolicy` templates, Kix applies them alongside its generated `CiliumNetworkPolicy` objects, and Cilium enforces both. Disable the chart's built-in policies in either of two ways:
+With `networkPolicy.enable = true`, Kix generates `CiliumNetworkPolicy` objects for Cilium, or standard `NetworkPolicy` (`networking.k8s.io/v1`) objects on GKE with Dataplane V2 and on EKS with Amazon VPC CNI network policy (`cluster.flavor.eks.networkPolicy = "vpc-cni"`; default `"none"`). If a chart renders its own `NetworkPolicy` resources, Kix applies them alongside the generated policies and the cluster enforces both (see [Network policy](/docs/concepts/network-policy/) and [Enable generated network policy](/docs/how-to/platform-capabilities/enable-generated-network-policy/)). Disable the chart's built-in policies in either of two ways:
 
 - **Chart `values`:** Turn them off through the chart's own option when available, such as `values.networkPolicy.enabled = false` (check the chart's `values.yaml` for the exact key).
 - **`patchResources`:** Filter them out after rendering with `patchResources = builtins.filter (r: r.kind != "NetworkPolicy");` on `scope.helm.importChart` or `kix.helmChart`.

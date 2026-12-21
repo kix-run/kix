@@ -30,6 +30,12 @@ pub struct KixPackageIndex {
     /// build made before the field existed, which reads as `false`.
     #[serde(default, rename = "nameFromFlakeKey")]
     pub name_from_flake_key: bool,
+    /// Whether the definition leaves `cluster.capabilities.multiNode`
+    /// unset, so the build assumes several nodes. Absent from the index of a
+    /// build that declares it, or of one made before the field existed,
+    /// which reads as `false`.
+    #[serde(default, rename = "multiNodeUnset")]
+    pub multi_node_unset: bool,
     /// The Kubernetes cluster the build is bound to. Absent from the index
     /// of a build made before the field existed, which reads as unbound.
     #[serde(default)]
@@ -84,6 +90,9 @@ pub struct StoreGraph {
     /// Whether `kix.lib.mkFlake` supplied `cluster_name` from the cluster's
     /// `clusters` key, so the definition does not write it.
     pub name_from_flake_key: bool,
+    /// Whether the definition leaves `cluster.capabilities.multiNode`
+    /// unset ([`KixPackageIndex::multi_node_unset`]).
+    pub multi_node_unset: bool,
     /// `cluster.kubernetes.uid` of the definition: the one Kubernetes
     /// cluster this build may deploy to, or `None` when unbound.
     pub kubernetes_uid: Option<String>,
@@ -402,6 +411,7 @@ impl StoreGraph {
         Self {
             cluster_name: cluster_name.to_string(),
             name_from_flake_key: false,
+            multi_node_unset: false,
             kubernetes_uid: None,
             kubernetes_version: None,
             kubernetes_version_from: None,
@@ -593,6 +603,7 @@ impl StoreGraph {
         Ok(StoreGraph {
             cluster_name: index.cluster,
             name_from_flake_key: index.name_from_flake_key,
+            multi_node_unset: index.multi_node_unset,
             kubernetes_uid: index.kubernetes.uid,
             kubernetes_version: index.kubernetes.version,
             kubernetes_version_from: index.kubernetes.version_from,

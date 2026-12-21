@@ -190,7 +190,7 @@ in
       bslHash = builtins.unsafeDiscardStringContext veleroCluster.instances.velero.velero.raw.backupStorageLocation.out.identityHash;
       cnps = ofKind "CiliumNetworkPolicy" ms;
       egress = byName "velero-backupstoragelocation-default-egress" cnps;
-      ingress = byName "velero-backupstoragelocation-default-to-db-ingress" cnps;
+      ingress = byName "velero-velero-backupstoragelocation-default-to-db-ingress" cnps;
       dependsOn = m: m.metadata.annotations.${kixKeys.dependsOn} or "";
     in
     (

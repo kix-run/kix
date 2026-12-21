@@ -86,6 +86,13 @@
 # collection stay on; process discovery sends the command line of every
 # process on each host to Datadog.
 #
+# The Cluster Agent runs two replicas from availability `node` up. Its
+# override carries the spread for the availability level, the operator's
+# PodDisruptionBudget, and at `node` and `zone` a rollout that starts no
+# surge pod, as Kix derives for the Deployments it renders. An
+# `extraSpec.override.clusterAgent` that lets the replicas share a node or
+# zone, or that starts surge pods there, stops the build.
+#
 # Applications send to `out.dogstatsdHost` and `out.traceUrl`. A package
 # that reads them gets the network policy that lets its pods reach the
 # node agents. DogStatsD over UDP carries no client identity, so a client
@@ -158,7 +165,7 @@
   availability,
 }:
 let
-  release = "7.86.1";
+  release = "7.86.2";
   name = scope.instanceName;
   ns = scope.namespaceName;
 
@@ -352,7 +359,7 @@ in
   deps.datadogOperator.assertions = dep: [
     {
       assertion = !(dep.out ? release) || lib.versions.majorMinor dep.out.release == operatorRelease;
-      message = "deps.datadogOperator runs Datadog Operator ${dep.out.release}. This package builds a DatadogAgent resource for Datadog Operator ${operatorRelease}, so Kix rejected this instance.";
+      message = "deps.datadogOperator runs Datadog Operator ${dep.out.release}. This package builds a DatadogAgent resource for Datadog Operator ${operatorRelease}.";
       fix = "Point deps.datadogOperator at a matching Datadog Operator instance, or update kix/packages/experimental/datadog-agent for that operator version.";
     }
   ];
@@ -362,7 +369,7 @@ in
     [
       {
         assertion = registryOf config.image == registryOf config.clusterAgent.image;
-        message = "image.repository uses registry \"${registryOf config.image}\" while clusterAgent.image.repository uses \"${registryOf config.clusterAgent.image}\". The Datadog Operator sets a single registry path (global.registry) for both images, so Kix rejected this instance.";
+        message = "image.repository uses registry \"${registryOf config.image}\" while clusterAgent.image.repository uses \"${registryOf config.clusterAgent.image}\". The Datadog Operator sets a single registry path (global.registry) for both images.";
         fix = "Use the same registry path in both image.repository and clusterAgent.image.repository.";
         option = "clusterAgent.image";
       }
@@ -384,7 +391,7 @@ in
     image = kix.options.image {
       repository = "registry.datadoghq.com/agent";
       tag = release;
-      digest = "sha256:a5f6622e5414351d36e23ee42ec9ffec40903c6425425e438bfac0d4986bd94b";
+      digest = "sha256:592dee31a58f0812bf82980cc229ed4b52459bae251a4b2e950ffc0f30a8d2ab";
       description = "Container image for the Datadog Agent pods that run on each node.";
     };
 
@@ -392,7 +399,7 @@ in
       image = kix.options.image {
         repository = "registry.datadoghq.com/cluster-agent";
         tag = release;
-        digest = "sha256:259f62af01f2e89ad5f4bddfb80bd2985fc1c678c1dc6495a99159423051794f";
+        digest = "sha256:52455f0ce9863c1961f30526636b3a4c40aa67e6eb38c60bbe8befd8a5be3123";
         tagText = "config.image.tag";
         description = "Container image for the Datadog Cluster Agent. `tag` defaults to `image.tag`, and `repository` must use the same registry path as `image.repository`.";
       };
@@ -529,6 +536,7 @@ in
       {
         self,
         config,
+        clusterConfig,
         datadogOperator,
         apiKey,
         clusterAgentToken,
@@ -542,7 +550,7 @@ in
           else
             scope.fail {
               dependency = "datadogOperator";
-              message = "deps.datadogOperator does not expose out.operandSelectors. This package needs the DatadogAgent CRD and pod labels from a managed datadog-operator instance, so Kix stopped the build.";
+              message = "deps.datadogOperator does not expose out.operandSelectors. This package needs the DatadogAgent CRD and pod labels from a managed datadog-operator instance.";
               fix = "Point deps.datadogOperator at a packages.experimental.datadog-operator instance in the same namespace with deps.datadogOperator = ref.<namespace>.<instance>.";
             };
         operatorNamespace = (scope.forService datadogOperator).namespaceName;
@@ -552,7 +560,7 @@ in
           else
             scope.fail {
               dependency = "datadogOperator";
-              message = "deps.datadogOperator runs in namespace \"${operatorNamespace}\", which differs from this instance's namespace. The Datadog Operator watches only its own namespace, so Kix stopped the build.";
+              message = "deps.datadogOperator runs in namespace \"${operatorNamespace}\", which differs from this instance's namespace. The Datadog Operator watches only its own namespace.";
               fix = "Move this instance to namespace \"${operatorNamespace}\", or move the datadog-operator instance to namespace \"${ns}\".";
             };
 
@@ -588,19 +596,19 @@ in
           if extra ? global && extra.global ? localService && extra.global.localService ? nameOverride then
             scope.fail {
               option = "extraSpec";
-              message = "extraSpec sets global.localService.nameOverride. out.dogstatsdHost, out.traceUrl, and generated caller network policies all target the operator's default Service \"${name}-agent\", so Kix stopped the build.";
+              message = "extraSpec sets global.localService.nameOverride. out.dogstatsdHost, out.traceUrl, and generated caller network policies all target the operator's default Service \"${name}-agent\".";
               fix = "Remove global.localService.nameOverride from extraSpec. To change the \"<instance>-agent\" Service name prefix, rename this instance.";
             }
           else if (extra.features.clusterChecks.useClusterChecksRunners or false) == true then
             scope.fail {
               option = "extraSpec";
-              message = "extraSpec sets features.clusterChecks.useClusterChecksRunners = true. This package creates no network policy for separate cluster check runner pods, which would block them from reaching Datadog or the Cluster Agent when network policies are enabled, so Kix stopped the build.";
+              message = "extraSpec sets features.clusterChecks.useClusterChecksRunners = true. This package creates no network policy for separate cluster check runner pods, which would block them from reaching Datadog or the Cluster Agent when network policies are enabled.";
               fix = "Remove features.clusterChecks.useClusterChecksRunners from extraSpec (or set it to false). By default, the node agents run the cluster checks dispatched by the Cluster Agent.";
             }
           else if ownedEnvSet != [ ] then
             scope.fail {
               option = "extraSpec";
-              message = "extraSpec sets ${lib.concatStringsSep ", " ownedEnvSet} in override.nodeAgent.env or override.clusterAgent.env, overriding environment variables managed by this package. Kix stopped the build.";
+              message = "extraSpec sets ${lib.concatStringsSep ", " ownedEnvSet} in override.nodeAgent.env or override.clusterAgent.env, overriding environment variables managed by this package.";
               fix = "Remove DD_USE_DOGSTATSD, DD_API_KEY, and DD_CLUSTER_AGENT_AUTH_TOKEN from extraSpec.override, and configure dogstatsd.enabled, deps.apiKey, or deps.clusterAgentToken instead.";
             }
           else
@@ -615,6 +623,32 @@ in
           node = 2;
           zone = 2;
         };
+
+        # Kix derives spread, a budget, and a rollout strategy only for
+        # workloads it renders, so the Cluster Agent's override carries what
+        # the derivation would give: the spread for the availability level, a
+        # budget of one pod, and at `node` and `zone` a rollout that starts
+        # no surge pod, which the hard spread would leave nowhere to run.
+        clusterAgentPlacement = lib.optionalAttrs (clusterAgentReplicas > 1) (
+          {
+            topologySpreadConstraints = kix.availability.spreadConstraints {
+              level = availability;
+              selector = clusterAgentSelector;
+              topology = clusterConfig.cluster.topology;
+              kind = "Deployment";
+            };
+            createPodDisruptionBudget = true;
+          }
+          // lib.optionalAttrs (kix.availability.atLeast "node" availability) {
+            updateStrategy = {
+              type = "RollingUpdate";
+              rollingUpdate = {
+                maxSurge = 0;
+                maxUnavailable = 1;
+              };
+            };
+          }
+        );
 
         receiverPorts =
           lib.optional config.dogstatsd.enabled {
@@ -692,13 +726,36 @@ in
               hostNetwork = false;
               replicas = clusterAgentReplicas;
               containers.cluster-agent.resources = config.clusterAgent.resources;
-            };
+            }
+            // clusterAgentPlacement;
           };
         };
 
         spec = kix.mergeGuarded {
           inherit scope locked;
         } baseSpec config.extraSpec;
+
+        # The Cluster Agent's final placement and rollout after extraSpec,
+        # checked as Kix checks the Deployments it renders.
+        clusterAgentOverride = spec.override.clusterAgent or { };
+        placementProblems = kix.availability.operandProblems {
+          level = availability;
+          what = "The Cluster Agent Deployment of DatadogAgent `${name}`";
+          option = "extraSpec.override.clusterAgent";
+          replicas = clusterAgentOverride.replicas or 1;
+          podSpec = lib.filterAttrs (
+            n: _:
+            builtins.elem n [
+              "topologySpreadConstraints"
+              "affinity"
+            ]
+          ) clusterAgentOverride;
+          podLabels = clusterAgentSelector;
+          namespace = ns;
+          topology = clusterConfig.cluster.topology;
+          zones = clusterConfig.cluster.capabilities.availabilityZones or null;
+          strategy = clusterAgentOverride.updateStrategy or { };
+        };
 
         netpol = scope.networkPolicyEnforcer.netpol;
         intentEgress =
@@ -732,9 +789,13 @@ in
       in
       builtins.seq _sameNamespace (
         builtins.seq _extraChecks {
-          agent = scope.mkCR operator.crds.DatadogAgent {
-            inherit name spec;
-          };
+          agent =
+            if placementProblems != [ ] then
+              scope.fail placementProblems
+            else
+              scope.mkCR operator.crds.DatadogAgent {
+                inherit name spec;
+              };
 
           # The operator's local Service for the receivers. Kix derives a
           # caller's egress, and the node agents' ingress, from a reference

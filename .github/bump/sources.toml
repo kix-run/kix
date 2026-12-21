@@ -39,6 +39,8 @@
 
 [cnpg-operator]
 packages = ["cnpg-operator"]
+# cnpg-cluster and cnpg-pooler refuse an operator minor release they do not list.
+also = ["cnpg-cluster", "experimental.cnpg-pooler"]
 repo = "https://github.com/cloudnative-pg/cloudnative-pg"
 
 [cnpg-cluster-postgres]
@@ -51,6 +53,8 @@ pinned = { file = "kix/packages/stable/cnpg-cluster/options.nix", match = 'tag =
 
 [echo-server]
 packages = ["echo-server"]
+# loki-microservices runs its gateway on the same nginx image.
+also = ["experimental.loki-microservices"]
 repo = "https://github.com/nginx/nginx"
 tags = '^release-(\d+\.\d+\.\d+)$'
 # nginx's even minor versions are its stable line, and odd ones mainline.
@@ -126,6 +130,9 @@ tags = '^v(\d+\.\d+\.\d+\.\d+)-lts$'
 
 [clickhouse-operator]
 packages = ["experimental.clickhouse-operator"]
+# clickhouse-cluster computes the Service names the operator gives each
+# replica, so an operator bump may need to update it.
+also = ["experimental.clickhouse-cluster"]
 repo = "https://github.com/Altinity/clickhouse-operator"
 tags = '^release-(\d+\.\d+\.\d+)$'
 
@@ -218,7 +225,7 @@ repo = "https://github.com/kubevirt/kubevirt"
 through = "minor"
 
 [loki]
-packages = ["experimental.loki"]
+packages = ["experimental.loki", "experimental.loki-microservices"]
 repo = "https://github.com/grafana/loki"
 
 [mayastor]

@@ -99,6 +99,13 @@ rec {
       }
     );
 
+  # Return the error for two `build` entries that define the same parts,
+  # given their names as text.
+  duplicatePartsError = names: {
+    message = "Multiple `build` entries define the same part (${names}), and Kix does not allow one `build` entry to overwrite another.";
+    fix = "If two `kix.expose` calls build these parts, set `route` on the second one, such as `route = \"admin\";`. If two `kix.monitor` calls build them, set `monitorPart`, `rulesPart`, and `name` on one. Otherwise, rename one of the parts. To change an existing part instead, use `partsOverlays` on the instance.";
+  };
+
   # Return `a // b`, or report the names both sets define through `fail`.
   # `error` takes those names as text and returns the record `fail` takes,
   # so the caller's `fail` names the instance and its package.

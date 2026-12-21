@@ -518,7 +518,7 @@ in
             namespace = ns;
           }
         ];
-        roles."${name}-operator" = (readJSON ./rbac/clusterrole-kubevirt-operator.json).rules;
+        roles."${name}-operator" = (scope.rbac.vendored ./rbac/clusterrole-kubevirt-operator.json).rules;
       };
 
       operatorRbac = scope.rbac.mkRoleSet scope {
@@ -529,14 +529,14 @@ in
             namespace = ns;
           }
         ];
-        roles."${name}-operator" = (readJSON ./rbac/role-kubevirt-operator.json).rules;
+        roles."${name}-operator" = (scope.rbac.vendored ./rbac/role-kubevirt-operator.json).rules;
       };
 
       # Aggregates into the built-in admin role, so namespace admins can
       # manage KubeVirt resources. Nothing binds it.
       adminClusterRole =
         let
-          upstream = readJSON ./rbac/clusterrole-kubevirt.io_operator.json;
+          upstream = scope.rbac.vendored ./rbac/clusterrole-kubevirt.io_operator.json;
         in
         scope.mkClusterResource {
           apiVersion = "rbac.authorization.k8s.io/v1";
@@ -578,7 +578,6 @@ in
             zone = 2;
           };
           selector.matchLabels = scope.selectorLabels;
-          strategy.type = "RollingUpdate";
           template = {
             # Upstream's pod labels. The webhook Service virt-operator
             # creates selects kubevirt.io, and its metrics Service selects

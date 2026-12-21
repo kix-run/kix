@@ -1,3 +1,0 @@
-# 2026-12-15 · `kix/packages/experimental/garage-bucket` · A consumer cannot see the bucket's lifecycle rules, so Loki cannot refuse an expiry rule that breaks it.
-
-garage-bucket applies `lifecycle.expireAfterDays` to every object in the bucket, and the `s3Bucket` contract has no field for it. Loki keeps index files and `loki_cluster_seed.json` in its bucket for as long as the store lives, and upstream says a whole-bucket age rule corrupts the store (docs/sources/operations/storage/retention.md at v3.7.11). Today the loki header only warns against it. A `lifecycle` field on the contract, published by garage-bucket and null on a `kix.mkImport`, would let Loki refuse the combination at build time.

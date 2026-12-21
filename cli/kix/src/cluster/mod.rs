@@ -32,6 +32,7 @@ pub mod prune_guard;
 pub mod readiness;
 pub mod recorded;
 pub mod revision;
+pub mod saved;
 pub mod scheduler;
 pub mod session;
 pub mod snapshot;

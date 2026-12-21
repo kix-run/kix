@@ -80,6 +80,12 @@
 #   out.credentials               the accessKey dependency, with keys
 #                                 accessKeyId and secretAccessKey
 #   out.permissions               what the key may do on the bucket
+#   out.expireAfterDays           `lifecycle.expireAfterDays`: null when
+#                                 Garage keeps objects until a client
+#                                 deletes them. A read-only instance
+#                                 (`permissions.write = false`) leaves it
+#                                 out, since the instance that writes the
+#                                 bucket sets its rules.
 #
 # root = the Job.
 #
@@ -349,13 +355,20 @@ in
 
       root = {
         resource = self.job;
-        out = contract.check scope {
-          inherit (self.s3) url host port;
-          inherit (server) region;
-          inherit (config) bucket permissions;
-          pathStyle = true;
-          credentials = key;
-        };
+        out = contract.check scope (
+          {
+            inherit (self.s3) url host port;
+            inherit (server) region;
+            inherit (config) bucket permissions;
+            pathStyle = true;
+            credentials = key;
+          }
+          # The writer sets the bucket's rules, so only the writer knows
+          # them. A read-only instance leaves the field out: unknown.
+          // lib.optionalAttrs config.permissions.write {
+            inherit (config.lifecycle) expireAfterDays;
+          }
+        );
       };
     };
 }

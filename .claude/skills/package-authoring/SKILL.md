@@ -144,7 +144,7 @@ named decision; record the fact and its upstream path in the pull request.
 | Monitoring material and failure reports | shipped rules or mixins, outage threads | alerts (step 9) |
 | Admission webhook configurations (chart templates, `config/webhook/`, the controller's startup code) | whether the controller reads or patches its own configuration at startup (certificate injection into `caBundle`), and whether it fails to start without it | which object requires which, and whether CRD handles need a check Job (C21, C26) |
 | CRDs (chart `crds/`, `config/crd/bases/`, release bundle) | public URL at the tag, conversion webhooks, condition types and which of them the controller sets for a spec it rejects and does not revisit, which status field holds the generation the controller has acted on and whether `status.observedGeneration` means that, whether a spec change can wait for a restart of the running workload, what the operator deletes with each custom resource (its volumes, its backup files) | `crds/sources.txt`, readiness (C5), its `failed` list (C6a), its `observedGeneration` and `pendingRestart` (C6b), `holdsData` (C24) |
-| Kubernetes client calls, for a program that calls the API with RBAC not vendored from upstream (crd-vendoring covers vendored roles) | every call (list, get, watch, create, update, patch, delete, deletecollection) on every resource and subresource (`pods/log`, `<kind>/status`), at startup and in every code path | the Role: one rule per call, nothing extra (C10, C23) |
+| Kubernetes client calls, for a program that calls the API with RBAC not vendored from upstream (crd-vendoring covers vendored roles) | every call (list, get, watch, create, update, patch, delete, deletecollection) on every resource and subresource (`pods/log`, `<kind>/status`), at startup and in every code path | the Role, built with `scope.rbac`: one rule per call, nothing extra (C10, C23); Kix rejects unknown built-in resource and subresource names in every `Role` and `ClusterRole` with `[K5209]`; load vendored roles with `scope.rbac.vendored` |
 
 "Does it run replicated, and what does it need for that?" is a mandatory
 question, answered from source, not from the chart's default.
@@ -189,7 +189,9 @@ is a finding from the upstream source, not a default.
    `node`; a quorum (Keeper, etcd, RabbitMQ) is the exception, with three,
    one per zone at `zone`. At `zone`, check that the replicas really are
    spread across zones (item 6 for operator-placed pods); the count does
-   not spread them.
+   not spread them. At `node` and `zone`, an evicted replica stays `Pending`
+   until a node or zone with no other replica of that workload has room,
+   rather than doubling up on a surviving node or zone.
 2. Check in source: shared in-memory state and whether a dependency (Postgres,
    Valkey) replaces it; leader election or an HA flag; migrations that are not
    concurrent-safe (then Recreate, keycloak:89-94, 455); session affinity (a
@@ -202,7 +204,7 @@ is a finding from the upstream source, not a default.
 3. If it replicates with configuration, configure it (keycloak's jdbc-ping,
    header 80-87).
 4. A ceiling needs evidence from upstream source, in the comment beside it
-   and in the header's `Limits:` line (grafana:84, 467; tempo:57). A
+   and in the header's `Limits:` line (grafana:84, 464; tempo:57). A
    program-wide limit is `meta.availability.max = "none";`; a limit that
    depends on config, wiring, or one workload is `availability.max` on that
    builder (pattern table, "Ceilings"). Both accept an optional `reason`
@@ -211,24 +213,52 @@ is a finding from the upstream source, not a default.
    more than one replica under `"none"`. W4 and W5 cover the
    singleton form: a literal `replicas = 1` under the `none` ceiling.
 5. Load-serving workloads: O19 (the option form is the pattern table's
-   "`pick`" row). Strategy: W8.
+   "`pick`" row). Strategy: W8. Deployments at `node` or `zone` must not
+   surge: leave `spec.strategy` unset (so Kix sets `maxSurge = 0`) or use
+   `Recreate`. Set `surge = { reason; }` only when new pods must start before
+   old pods stop. Workloads that scale with load past the node or zone count
+   set `replicasPerDomain = { count; reason; }` (W24).
 6. Operator-placed operands map the level into the CR (`instances`,
    `podDistribution`) and use `kix.availability.spreadConstraints` where the
-   CR takes a spread list (cnpg-cluster:318); never raw anti-affinity (W2).
+   CR takes a spread list (cnpg-cluster:416); never write raw anti-affinity (W2).
+   Never use soft spread (`ScheduleAnyway`) or preferred anti-affinity on a
+   quorum workload: rely on Kix's derived spread, or pass
+   `kix.availability.spreadConstraints` in the operand's pod template (with
+   `kind = "Deployment"` when the operator creates a Deployment). Then validate
+   the CR's final values (after `extraSpec` and other overrides) with
+   `kix.availability.operandProblems` and pass any returned errors to `scope.fail`,
+   so overrides that loosen spread constraints, enable surge rollouts, or exceed
+   zone capacity fail the build just as Kix-rendered workloads do.
+   At `node` and `zone`, custom placement on a Kix-rendered workload must enforce
+   the same per-domain limit (`[K3077]`), and autoscaled workloads must leave
+   `spec.replicas` unset (`[K4298]`). Spread selectors may match only labels
+   guaranteed by the workload's `spec.selector`; pass the operator's pod selector
+   labels as `podLabels` to `operandProblems`. Multiple replicas at `node` or
+   `zone` cannot share a single-node PersistentVolumeClaim (`[K3658]`): use
+   `ReadWriteMany` (or `ReadOnlyMany`), run 1 replica with `availability.max = "none"`
+   and `reason`, or use `volumeClaimTemplates`. Any ceiling below `node` or `zone`
+   on a multi-replica workload requires `reason` (`[K6847]`), workloads with a
+   `none` ceiling cannot be autoscaled (`[K7504]`), and standalone multi-pod
+   ReplicaSets or ReplicationControllers fail at `node` and `zone` (`[K9137]`).
 7. Dependencies resolve their own level from the cluster default
-   (`kix/lib/eval/instance.nix:95-110`); no consumer channel raises a
+   (`kix/lib/eval/instance.nix:86-98`); no consumer channel raises a
    provider's level. So check the mapping of each provider the package can
    run on. A provider that caps at `none` without evidence, or a new provider
    with no mapping, is fixed in the same change (step 4); a provider the
    package refuses goes to housekeeping instead. A consumer whose
    availability depends on the provider's says so in its header.
 
-Lib: levels and `pick` in `kix/lib/core/availability.nix:17, 60`; `resolve`
-caps at the package ceiling with a warning (`:213`); builder ceilings in
-`kix/lib/scope/builders.nix:688-880, 881-928` (`sealWorkload`, `workloadCeilingOf`). Instance evaluation
-warns on a one-replica root workload at `node` and above, and throws on
-`replicas > 1` when the workload's ceiling is `none` (`kix/lib/eval/availability.nix:48-63, 78-110`).
-The plugin derives spread and PDB from `replicas > 1`
+Lib: levels and `pick` in `kix/lib/core/availability.nix:26, 69`; `resolve`
+caps at the package ceiling with a warning (`:739, 853`); the per-node or
+per-zone limit is `spreadConstraints` (`:390`), the placement check
+`separationProblems` (`:492`), and its operator form `operandProblems`
+(`:628`); builder ceilings in
+`kix/lib/scope/builders.nix:653-876, 879-924` (`sealWorkload`, `workloadCeilingOf`). Instance and cluster evaluation
+warn on a one-replica root workload at `node` and above, fail on
+`replicas > 1` when the workload's ceiling is `none`, and reject invalid
+`replicasPerDomain`, placement, autoscaled-count, shared-claim, zone-fit, and surge settings (`kix/lib/eval/availability.nix:92-350, 351-366, 380-410, 444-615`).
+The plugin derives spread constraints, a no-surge Deployment strategy, and a PDB for workloads with
+`replicas > 1` (or unset `spec.replicas` at `node` and `zone`)
 (`kix/lib/plugins/availability/module.nix`). `every-package-evaluates`
 runs each package's defaults at `none` and `zone`, so a level-dependent bug in
 the defaults fails there.
@@ -247,7 +277,9 @@ the defaults fails there.
   and maps `kix.contracts.smtp.helpers.settings` onto its own settings (vaultwarden,
   grafana, plausible, immich); one that keeps mail settings elsewhere calls
   `kix.contracts.smtp.helpers.server` for the egress only (keycloak). One that signs users in takes `oidc ? null` and calls
-  `kix.contracts.oidc.helpers.client` (grafana, harbor, immich).
+  `kix.contracts.oidc.helpers.client` (grafana, harbor, immich). If a package
+  takes an `smtp` or `oidc` dependency under another name, pass `arg = "<name>"`
+  to the helper so errors report that dependency name.
   A contract's own functions sit under its `helpers`, and its option schema
   under `options` (`options.oidc = kix.contracts.oidc.options { ... }`,
   `options.mail = kix.contracts.smtp.options`). Consumers hold the
@@ -263,13 +295,19 @@ the defaults fails there.
   result of `mkContract { name; alias; fields; remedyNoun ? ; extraProblems ? ;
   helpers ? { }; options ? null; }`. Every contract then has the same parts:
   `name`, `alias`, `fields`, `problems`, `check`, `assertions`, `require`,
-  `requireAs`, `helpers`, and `options`. A field without `required` is required. The
+  `requireAs`, `helpers`, and `options`. A field without `required` is required. Set
+  `required = false` and `providerMayOmit = true` when a provider may not know a
+  field's value and may omit it from `root.out`; omitting the field means
+  "unknown", which is distinct from `null`. The
   contract's own functions go under `helpers`
   (`kix/contracts/stable/redis.nix`).
 - A package that renames a dependency sets `deps.<arg>.renamedFrom = { name
   = "<old name>"; id = "K1234"; }`, with the id of the `error` change
-  record. The error for a missing dependency then carries the id and says
-  what the dependency was called before (`checkDepsKeys` and
+  record; a package outside Kix leaves `id` out. Setting `deps.<old name>` then
+  fails with `[<id>]` (or `[K3646]` when `id` is unset) and names `<arg>`,
+  and when no instance anywhere answers `<arg>`, the "no matching instance"
+  error names `<old name>` and includes `[<id>]` when `id` is set
+  (`checkDepsKeys` and
   `resolveArg` in `kix/lib/eval/resolve.nix`).
 - A consumer that reads an optional field (`username`, `extensions`, `tls`)
   handles its absence on a `kix.mkImport` stand-in
@@ -308,8 +346,9 @@ the defaults fails there.
   are new, so a new consumer finding gaps in them is expected.
 - Test a contract change three ways: `every-package-evaluates` (every provider
   and consumer re-evaluates); the contract's swap check (`clickhouse-swap`,
-  `postgres-swap`, `gateway-swap`; `flake.nix:240, 276, 318`, fixtures under
-  `clusters/test-*-swap/`); a lib unit test when a vocab file changed. A new
+  `postgres-swap`, `gateway-swap`, `loki-swap`; `flake.nix:268, 303, 345,
+  382`, fixtures under `clusters/test-*-swap/`); a lib unit test when a vocab
+  file changed. A new
   consumer that reads fields which differ between implementations gets a swap
   fixture (`clusters/test-clickhouse-swap/consumer.nix`).
 
@@ -405,6 +444,9 @@ A refusal for a removed or renamed option starts with its change record's
 id in brackets, such as `[K0001] <pkg>: ...`. Take the id from
 `scripts/change-records.py next-id` (O26). People search CHANGELOG.md
 for the id, and tools match it.
+A package that publishes a second route declares a second `kix.options.ingress`
+set under a route id (such as `options.admin.ingress`) and calls `kix.expose`
+again with `route = "admin";` (package-review Na11).
 
 ### 9. Monitoring and alerts
 
@@ -680,7 +722,7 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | `mergeArgs`, owned flags stated once with their values | `cert-manager/controller.nix`:397-416 |
 | `mergeArgs`, refused flags from owned env groups | keycloak:404-429 |
 | `mergeArgs` with `defaults` that `extraArgs` can override | node-exporter:115-150; a default kept first, `victoria-metrics-operator/operator.nix`:303-317 |
-| `mergeArgs` with `parser = "go"`, `parser = "paerser"`, and `families` | loki:983, conditional `families` 541-558; traefik:442, 506-509 |
+| `mergeArgs` with `parser = "go"`, `parser = "paerser"`, and `families` | loki:694, conditional `families` `loki/config.nix`:366-384 and `loki/rules.nix`:428-449; traefik:442, 506-509 |
 | `mergeArgs` with `parser = "component-base"` | descheduler:269-272 |
 | `mergeArgs` with a flag and its value as two words, written as a list item of `flags` | `clickhouse-logs/vector-agent.nix`:223-239; several values, spegel:307-309 |
 | `mergeArgs` on an attribute set of flags | victoria-metrics-agent:189-210 |
@@ -828,7 +870,10 @@ Conditional:
     files such as `health-check.py`, `release.nix`, and `alerts.nix`.
 12. `clusters/test-<contract>-swap/` for a second implementation of an alias,
     and `flake.nix` to add both clusters to `clusters` and a `<contract>-swap`
-    check to `checks`.
+    check to `checks`. The check builds its clusters with Nix alone, so they
+    render no Helm chart. When the move between the implementations needs
+    a kind run under Cilium, give it builds of its own with Cilium
+    (`clusters/test-loki-swap/kind-*.nix`).
 13. `docs/src/content/docs/reference/` and `docs/src/content/docs/concepts/`,
     and the kix-migration, package-review, and crd-vendoring skills and this
     one, when a lib API, role, `meta` key, or convention changes (T6).
@@ -850,7 +895,7 @@ nix build .#cluster-<cluster> $F $P                                      # 1. th
 nix build .#checks.x86_64-linux.kix-lib-tests $F $P                      # 2. unit tests, negative tests with controls
 nix develop -c bash -c 'cd cli && cargo test -p kix-cli --test commands_test -- --ignored flake_checks_evaluate_with_helm'  # 3. every-package-evaluates (defaults at none and zone, default limits off, option contract, settings entry, no unused `accept` entry at availability none) and each cluster's PackageInstance wiring, with Helm charts rendered. Builds Kix and evaluates every cluster (about 10 minutes on 8 cores)
 nix build .#checks.x86_64-linux.rules-cluster-<cluster> $F $P            # 4. promtool check and the .rules-test.yaml (alerts only; use ./scripts/cluster-checks.sh if the cluster uses Helm)
-nix build .#checks.x86_64-linux.{clickhouse,postgres,gateway}-swap $F $P # 5. the contract's swap check (contract changes only)
+nix build .#checks.x86_64-linux.{clickhouse,postgres,gateway,loki}-swap $F $P # 5. the contract's swap check (contract changes only)
 nix shell nixpkgs#uv -c uv run --frozen scripts/vendor-crds.py --check   # 6. CRDs only
 nix run .#kix -- check homelab-kind                                       # 7. smoke over the full package set
 scripts/check-clusters.sh -j 4 /tmp/checks-<pkg> <cluster>...            # 8. run kix check on every cluster that uses the package (omit <cluster>... to check all clusters). Writes one log per cluster.

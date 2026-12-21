@@ -1,0 +1,5 @@
++++
+kind = "changed"
+packages = ["experimental/loki"]
++++
+No configuration changes are required. `loki` can now take over an S3 bucket written by another Loki installation. To adopt an existing bucket, connect `deps.s3Bucket`, copy the old installation's TSDB schema periods into `settings.schema_config.configs` (leaving out any `filesystem` period), set `bucketFrom` to the start date of the first period, set `tenants.enabled` to match the old installation's `auth_enabled` setting, and start with `retention.period = "0s"` until you confirm that queries return the existing logs. When `deps.s3Bucket` is set and `settings.schema_config.configs` has no `filesystem` period, `loki` now permits TSDB bucket periods before `bucketFrom` and accepts custom `index.prefix` and `index.period` values on bucket periods (requiring `index.prefix = "index_"` and `index.period = "24h"` only on `filesystem` periods). To avoid hiding local logs, the `bucket-guard` init container refuses startup if the PersistentVolumeClaim already contains filesystem index tables when no `filesystem` schema period is configured.

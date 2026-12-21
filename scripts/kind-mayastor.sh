@@ -26,6 +26,9 @@ NAME=kix-mayastor
 CTX="kind-$NAME"
 NS=mayastor
 WORKERS=(worker worker2 worker3)
+# One zone per worker, so the two-replica class spreads its replicas across
+# the two pool workers' zones.
+declare -A ZONES=([worker]=a [worker2]=b [worker3]=c)
 NIX="nix --extra-experimental-features nix-command --extra-experimental-features flakes --extra-experimental-features pipe-operators"
 H=${KIX_MAYASTOR_HOST_DIR:-}
 
@@ -98,11 +101,12 @@ EOF
       - { hostPath: /run/udev, containerPath: /run/udev, propagation: HostToContainer }
       - { hostPath: $H/$w, containerPath: /var/local/mayastor }
 EOF
-      if [ "$w" != worker3 ]; then
-        cat <<EOF
+      cat <<EOF
     labels:
-      openebs.io/engine: mayastor
+      topology.kubernetes.io/zone: ${ZONES[$w]}
 EOF
+      if [ "$w" != worker3 ]; then
+        echo "      openebs.io/engine: mayastor"
       fi
     done
   } >"$H/kind-config.yaml"
@@ -164,6 +168,10 @@ run_check() {
     check "DiskPool $pool is PoolReady" test "$(k -n "$NS" get diskpool "$pool" -o jsonpath='{.status.conditions[?(@.type=="PoolReady")].status}')" = True
     echo "      $pool pool_status: $(k -n "$NS" get diskpool "$pool" -o jsonpath='{.status.pool_status}')"
   done
+
+  # 3b. The node-labels Job copied each pool node's zone to Mayastor.
+  check "Mayastor node $NAME-worker is in zone a" test "$(rest "nodes/$NAME-worker" | jq -r '.spec.labels["topology.kubernetes.io/zone"]')" = a
+  check "Mayastor node $NAME-worker2 is in zone b" test "$(rest "nodes/$NAME-worker2" | jq -r '.spec.labels["topology.kubernetes.io/zone"]')" = b
 
   # 4. etcd.
   local etcd_nodes

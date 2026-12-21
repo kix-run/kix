@@ -71,7 +71,7 @@ in
 
   wrapHelmResource = fail {
     id = "K5369";
-    message = "`wrapHelmResource` was removed, so Kix stopped evaluation. Wrapping a single chart object bypassed the chart-wide settings and resource wiring that `importChart` applies.";
+    message = "`wrapHelmResource` was removed. Wrapping a single chart object bypassed the chart-wide settings and resource wiring that `importChart` applies.";
     fix = "Render the chart with `scope.helm.importChart` (or `scope.helm.importChartCrds` for CustomResourceDefinitions only) and select the resource from the returned collection.";
   };
 

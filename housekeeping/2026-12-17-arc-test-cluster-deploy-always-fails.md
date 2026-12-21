@@ -1,0 +1,3 @@
+# 2026-12-17 · `clusters/test-arc.nix` · Every deploy of the arc test cluster exits 1 and leaves no runner-set PackageInstance.
+
+The runner set never registers without GitHub credentials, so Kix marks it failed after 300 seconds. Under `--on-error continue`, Kix still skips the runner set's PackageInstance and Activation ("never attempted"). The deploy record is `Failed`, and the cluster has no Active record. An upgrade test therefore cannot read the old version from the PackageInstance. Found while upgrading `arc-runner-set` to 2.339.1. The test cluster's comment says the deploy ends not ready, but not that it exits 1 or skips the PackageInstance.

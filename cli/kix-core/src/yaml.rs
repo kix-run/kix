@@ -60,6 +60,11 @@ pub fn from_str<T: DeserializeOwned>(text: &str) -> Result<T, DeserializeError> 
     serde_saphyr::from_str_with_options(text, read_options())
 }
 
+/// Parse every YAML document of `text`, in order.
+pub fn from_multiple<T: DeserializeOwned>(text: &str) -> Result<Vec<T>, DeserializeError> {
+    serde_saphyr::from_multiple_with_options(text, read_options())
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};

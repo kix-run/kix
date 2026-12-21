@@ -33,7 +33,7 @@ kix deploy <CLUSTER> [-y] [--dry-run] [--plan <FILE>] [--prune | --prune-first |
 | `--prune` | Delete orphans: resources the previous activation had and this build does not, including orphans earlier deploys kept. Without it, orphans are listed and kept, and the new Activation records where they came from so a later `kix deploy --prune` or `kix gc` deletes them. |
 | `--prune-first` | Delete orphans before applying any changes (implies `--prune`). Use this on a full cluster when new workloads cannot start until removed ones free CPU, memory, or ports. Removed resources stop before new ones start, so a renamed Deployment or Service is unavailable until the new resource is ready. The plan lists the objects that will be deleted first. Cannot be combined with `--skip-orphan-check`, `--only`, or `--operator`. |
 | `--skip-orphan-check` | Do not look for orphans at all in this run, and prune nothing. The orphans stay on the cluster for `kix gc` to find. Not with `--prune`. |
-| `--timeout <DURATION>` | How long to wait without progress for each resource to become ready or for each deleted object to be removed (capped at `5m` total per object). Accepts `5m`, `300s`, or a bare number of seconds. Default `180s`. Not with `--operator`. |
+| `--timeout <DURATION>` | How long to wait without progress for each resource to become ready or for each deleted object to be removed (capped at `5m` total per object). For a Deployment, StatefulSet, or DaemonSet with `spec.minReadySeconds`, the timeout does not run while its ready pods wait out `minReadySeconds`, and the `5m` cap grows by `minReadySeconds`. Accepts `5m`, `300s`, or a bare number of seconds. Default `180s`. Not with `--operator`. |
 | `--on-error <MODE>` | `stop` (default) stops before applying anything when the plan shows a refused write, and halts the run at the first failure and cancels what has not started. `continue` applies the plan even when it shows refused writes, cancels only the dependents of a failed resource, and carries on with the rest. Either way, a run in which any resource failed exits `1`. |
 | `--reconcile` | Re-apply every resource, including unchanged resources that still match what Kix last applied. Use it to put back fields that were changed on the cluster. |
 | `--force-conflicts` | Take ownership of fields another field manager owns. Fields listed in `ownership.cede` that another manager holds are left to that manager. Without the flag, a conflict is a refused write in the plan, naming the fields and their current owner, and under `--on-error stop` the deploy stops before applying anything. |
@@ -85,10 +85,42 @@ Set `KIX_TUI_HEIGHT` to a number of rows to cap the live view of
    result: the changed resources (with field changes under `-v`), the
    writes the cluster would refuse, prune fates, drift, and the objects the
    dry run could not check. The dry run is skipped when there is nothing to
-   apply or prune. It also prints
-   warnings for node labels that `DoNotSchedule` spread or affinity rules
-   need but no schedulable node carries, and whether the working tree has
-   uncommitted changes. Under `--on-error stop`, a plan with a refused write
+   apply or prune. Before prompting for confirmation, `kix deploy` also checks
+   the live cluster and working tree:
+   - **Single-node refusal (`[K0073]`):** If `cluster.capabilities.multiNode`
+     is unset and the cluster has only one usable node (cordoned nodes and
+     nodes with `node.kubernetes.io/` taints count; nodes with other
+     `NoSchedule` or `NoExecute` taints do not), `kix deploy` stops before
+     applying any resources because multi-node spread constraints would leave
+     extra replicas `Pending`. Set `cluster.capabilities.multiNode = false;` on
+     a single-node cluster. If the account lacks permission to list nodes, Kix
+     prints a note and continues.
+   - **Missing topology labels:** Warns when `DoNotSchedule` spread constraints
+     or required affinity rules reference node labels that no schedulable node
+     carries.
+   - **Replica fit:** Warns when a Deployment or StatefulSet requests more
+     replicas (or when an autoscaler in the same namespace sets a higher
+     maximum via `maxReplicas`, `maxReplicaCount`, or `replicas.max`) than its
+     `DoNotSchedule` spread constraints can fit across usable nodes or zones
+     (combining per-zone and per-node limits when both apply).
+   - **Shared nodes with node-bound storage:** Warns when live or `Pending`
+     pods of a Deployment or StatefulSet already exceed a `DoNotSchedule`
+     spread limit on a node or zone and at least one pod uses node-bound
+     storage (`hostPath` volumes, `local` or `hostPath` PersistentVolumes, or
+     PersistentVolumes whose required node affinity pins a single node via
+     `kubernetes.io/hostname`, `metadata.name`, or another unique per-node
+     label such as `openebs.io/nodeid`; zone-only affinity such as cloud block
+     storage is excluded because its pods can move to another node in that
+     zone). Because a node-bound volume forces its recreated pod back onto the
+     same node while a sibling pod still runs there, the rollout would stall;
+     the warning names the affected pods and explains how to relocate them for
+     a StatefulSet or Deployment. Spread constraints with a missing or empty
+     `labelSelector` match no pods and are ignored by both replica-fit and
+     shared-node checks.
+   - **Uncommitted changes:** Warns if the Git working tree has uncommitted
+     changes.
+
+   Under `--on-error stop`, a plan with a refused write
    or a refused prune delete stops the deploy here, before anything is
    applied. With `--offline` the plan is not sent to the cluster. When
    pruning will delete or may delete stored data, the plan starts with a

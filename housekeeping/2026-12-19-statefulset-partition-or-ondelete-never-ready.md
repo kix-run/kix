@@ -1,0 +1,3 @@
+# 2026-12-19 · `cli/kix/src/cluster/readiness/declared.rs` · A StatefulSet with a `partition` or the `OnDelete` strategy never counts as ready after a template change.
+
+`check_deployment_ready` waits until `status.updatedReplicas` reaches `spec.replicas`. With `updateStrategy.rollingUpdate.partition` above zero, the controller updates only the pods at or above the partition, and with `OnDelete` it updates a pod only when someone deletes it. So `kix deploy` times out on such a StatefulSet. `check_daemonset_ready` handles `OnDelete` for a DaemonSet (`is_on_delete`, then `ReadyPendingRestart`); the StatefulSet has no such case.

@@ -70,25 +70,25 @@ let
       scopeFail {
         # The change record for the required argument.
         id = "K3334";
-        message = "${caller} \"${name}\" is missing `operandOf`, which names the resource these pods run for. Kix stopped the build.";
+        message = "${caller} \"${name}\" is missing `operandOf`, which names the resource these pods run for.";
         fix = "Pass `operandOf` with the resource these pods run for (such as `operandOf = self.cluster;`), \"<group>/<Kind>/<name>\" for a resource in the same namespace, or \"<group>/<Kind>/<namespace>/<name>\" for one in another namespace. If `selector` matches a pod template in this build, set `operandOf = null`.";
       }
     else if operandOf != null && !(builtins.isString operandOf) && !operandIsResource then
       scopeFail {
-        message = "${caller} \"${name}\" sets `operandOf` to a value that is not a built resource, a string, or `null`. Kix stopped the build.";
+        message = "${caller} \"${name}\" sets `operandOf` to a value that is not a built resource, a string, or `null`.";
         fix = "Set `operandOf` to a built resource (such as `self.cluster`), \"<group>/<Kind>/<name>\", \"<group>/<Kind>/<namespace>/<name>\", or `null`.";
       }
     else if spec != null then
       scopeFail {
         id = "K9152";
-        message = "${caller} \"${name}\" sets `spec`, which was removed. Kix stopped the build.";
+        message = "${caller} \"${name}\" sets `spec`, which was removed.";
         fix = "Remove `spec`. Set `selector` to the target pods' label set (`matchLabels`), and pass `ingress` or `egress` rules built with `scope.networkPolicyEnforcer.netpol`.";
       }
     else if scope.networkPolicyEnforcer == null then
       null
     else if selector == null then
       scopeFail {
-        message = "${caller} \"${name}\" is missing `selector`, which chooses the pods this network policy applies to. Kix stopped the build.";
+        message = "${caller} \"${name}\" is missing `selector`, which chooses the pods this network policy applies to.";
         fix = "Set `selector` to the pod label set (`matchLabels`) for the target pods.";
       }
     else if enforcedIngress == [ ] && enforcedEgress == [ ] then

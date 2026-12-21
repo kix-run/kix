@@ -41,7 +41,7 @@ one. Run `kix upgrade --to` with the version the project uses now:
 
 With no version to compare against, `kix upgrade` builds nothing. It writes
 the tag into `flake.nix`, creates or updates `flake.lock`, and names the files
-to commit. To try a prerelease, name it in full, such as `--to 0.11.0-rc.1`.
+to commit. To try a prerelease or a [nightly build](/docs/how-to/start-and-inspect/install-and-run-the-kix-cli/#try-a-nightly-build), name it in full, such as `--to 0.11.0-rc.1`.
 Pin the version the project uses now rather than a newer one. A later
 `kix upgrade` then builds the project with both versions and shows what the
 newer one changes.

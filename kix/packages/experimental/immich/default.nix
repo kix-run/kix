@@ -325,7 +325,6 @@ in
 
         oidcProviderInfo = kix.contracts.oidc.helpers.client {
           inherit scope oidc;
-          options = config.oidc;
         };
         oidcOn = oidcProviderInfo != null;
         oidcCredentials = oidcProviderInfo.credentials;

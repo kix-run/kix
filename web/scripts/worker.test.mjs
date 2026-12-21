@@ -45,6 +45,17 @@ test('redirects a prerelease download', async () => {
   );
 });
 
+test('redirects a nightly download to the nightly repository', async () => {
+  for (const version of ['0.14.0-nightly.202612190317', '0.14.0-rc.1.nightly.202612191442']) {
+    const { response } = await get(`/download/${version}/kix-x86_64-linux.tar.gz`);
+    assert.equal(response.status, 302);
+    assert.equal(
+      response.headers.get('location'),
+      `https://github.com/kix-run/kix-nightly/releases/download/v${version}/kix-x86_64-linux.tar.gz`,
+    );
+  }
+});
+
 test('passes other download paths to the assets', async () => {
   for (const path of [
     '/download/../x',
@@ -80,6 +91,15 @@ test('leaves other paths to the assets', async () => {
 test('still serves the Markdown twin of a docs page', async () => {
   const { seen } = await get('/docs/how-to/', { headers: { accept: 'text/markdown' } });
   assert.deepEqual(seen, ['/docs/how-to.md', '/docs/how-to/']);
+});
+
+test('serves a docs file as it is to a client that asks for Markdown', async () => {
+  for (const path of ['/docs/llms.txt', '/docs/v0.11/llms.txt', '/docs/_astro/x.css']) {
+    const { seen } = await get(path, { headers: { accept: 'text/markdown' } });
+    assert.deepEqual(seen, [path], path);
+  }
+  const { seen } = await get('/docs/v0.11', { headers: { accept: 'text/markdown' } });
+  assert.equal(seen[0], '/docs/v0.11/index.md');
 });
 
 test('serves the install script as text, release files with a short cache, and the index revalidated', async () => {

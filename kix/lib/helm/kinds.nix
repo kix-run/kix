@@ -84,7 +84,7 @@ in
           keyGroup = lib.concatStringsSep "/" (lib.init parts);
           label = keyLabel attr key;
           notInChart = failChart {
-            message = "${label} on ${chartLabel}: the chart has no CustomResourceDefinition or rendered resource matching `${key}`, so Kix stopped the build.";
+            message = "${label} on ${chartLabel}: the chart has no CustomResourceDefinition or rendered resource matching `${key}`.";
             fix = "Check the spelling, capitalization, and API group of `${key}`, or remove `${label}`. Built-in Kubernetes kinds do not use `${attr}`.";
           };
           group =
@@ -95,7 +95,7 @@ in
             else if builtins.length groups > 1 then
               failChart {
                 id = "K6655";
-                message = "${label} on ${chartLabel}: the chart has kind ${kind} in more than one API group (${builtins.concatStringsSep ", " groups}), so Kix cannot tell which group `${label}` refers to and stopped the build.";
+                message = "${label} on ${chartLabel}: the chart has kind ${kind} in more than one API group (${builtins.concatStringsSep ", " groups}), so Kix cannot tell which group `${label}` refers to.";
                 fix = "Use ${
                   builtins.concatStringsSep " or " (map (g: "`${keyLabel attr (kindKey g kind)}`") groups)
                 } instead of `${label}`.";
@@ -112,7 +112,7 @@ in
       kindDeclarations =
         if !builtins.isAttrs kinds then
           failChart {
-            message = "${chartLabel}: `kinds` must be an attribute set keyed by resource kind, got ${builtins.typeOf kinds}. Kix stopped the build.";
+            message = "${chartLabel}: `kinds` must be an attribute set keyed by resource kind, got ${builtins.typeOf kinds}.";
             fix = "Set `kinds` to an attribute set such as `kinds.<Kind> = { holdsData = true; };`.";
           }
         else
@@ -139,14 +139,14 @@ in
               in
               if !builtins.isAttrs declaration then
                 failChart {
-                  message = "${declaredBy} must be an attribute set, got ${builtins.typeOf declaration}. Kix stopped the build.";
+                  message = "${declaredBy} must be an attribute set, got ${builtins.typeOf declaration}.";
                   fix = "Set `${label}` to an attribute set with `holdsData` or `replaceOnChange`, such as `${label} = { holdsData = true; };`.";
                 }
               else if unknown != [ ] then
                 failChart {
                   message = "${declaredBy} sets ${
                     if builtins.length unknown == 1 then "an unknown attribute" else "unknown attributes"
-                  }: ${builtins.concatStringsSep ", " unknown}. Kix stopped the build.";
+                  }: ${builtins.concatStringsSep ", " unknown}.";
                   fix = "Check the spelling or remove ${builtins.concatStringsSep ", " unknown}. `${label}` accepts only `holdsData` and `replaceOnChange`.";
                 }
               else
@@ -175,7 +175,7 @@ in
               keys = map (e: "`${e.label}`") duplicates.${target};
             in
             failChart {
-              message = "${chartLabel}: ${builtins.concatStringsSep " and " keys} both describe ${target}, so Kix stopped the build.";
+              message = "${chartLabel}: ${builtins.concatStringsSep " and " keys} both describe ${target}.";
               fix = "Keep only one of ${builtins.concatStringsSep " and " keys} (merge their settings if needed).";
             }
           else

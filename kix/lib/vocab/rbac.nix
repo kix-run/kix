@@ -1,13 +1,42 @@
 # Build Roles and ClusterRoles with their bindings from intents (`watch`,
-# `reconcile`, `own`, and the rest), as `scope.rbac.*` exposes them.
+# `reconcile`, `own`, and the rest), and read the roles a package vendors
+# from upstream, as `scope.rbac.*` exposes them. The cluster check in
+# `eval/validate-rbac.nix` checks the resource names of every role.
 
 { lib }:
 
 let
+  inherit (import ../core/error.nix { inherit lib; }) fail;
+  markers = import ../core/markers.nix { inherit lib; };
+
   mkRef = apiGroup: resource: {
     inherit apiGroup resource;
     resourceNames = null;
   };
+
+  # Return the file names `scripts/vendor-crds.py` writes for the roles a
+  # `sources.txt` names as `Kind/name`: `<kind>-<name>.json`, lowercase
+  # kind, with `:` written as `_`.
+  vendoredFileNames =
+    sourcesText:
+    lib.concatMap (
+      line:
+      let
+        words = builtins.filter (w: builtins.isString w && w != "") (builtins.split "[ \t]+" line);
+      in
+      if words == [ ] || lib.hasPrefix "#" (builtins.head words) then
+        [ ]
+      else
+        map (
+          selector:
+          let
+            parts = lib.splitString "/" selector;
+          in
+          "${lib.toLower (builtins.head parts)}-${
+            builtins.replaceStrings [ ":" ] [ "_" ] (lib.concatStringsSep "/" (builtins.tail parts))
+          }.json"
+        ) (builtins.tail words)
+    ) (lib.splitString "\n" sourcesText);
 
   rule =
     ref: verbs:
@@ -73,6 +102,43 @@ let
 in
 rec {
 
+  # Return the Role or ClusterRole that `file` holds, with every resource
+  # name in its rules marked as upstream's. `file` must be a role that
+  # `scripts/vendor-crds.py` wrote: a JSON file in a directory named
+  # `rbac`, which the `sources.txt` beside it names. The cluster check
+  # warns about an unknown resource name in these rules and leaves the rules
+  # unchanged, because the package cannot correct upstream's file.
+  vendored =
+    file:
+    let
+      dir = dirOf file;
+      fileName = baseNameOf (toString file);
+      sources = dir + "/sources.txt";
+      shown = "${baseNameOf (toString (dirOf dir))}/${baseNameOf (toString dir)}/${fileName}";
+      fix = "Pass a role file written by scripts/vendor-crds.py, such as ./rbac/clusterrole-manager-role.json. To vendor an upstream role, list it in rbac/sources.txt as <url> Kind/name and run uv run scripts/vendor-crds.py <package>. To define custom RBAC rules, use scope.rbac helpers such as scope.rbac.group and scope.rbac.watch instead.";
+      role = builtins.fromJSON (builtins.readFile file);
+    in
+    if !(builtins.isPath file) then
+      fail {
+        message = "scope.rbac.vendored expects a file path (such as ./rbac/clusterrole-manager-role.json, without quotes), but got ${builtins.typeOf file}.";
+        inherit fix;
+      }
+    else if baseNameOf (toString dir) != "rbac" || !(builtins.pathExists sources) then
+      fail {
+        message = "scope.rbac.vendored refused ${shown} because it is not in an rbac/ directory next to a sources.txt file. Only upstream roles fetched into rbac/ may use scope.rbac.vendored, because Kix warns instead of failing the build when their rules name unknown resources.";
+        inherit fix;
+      }
+    else if !(builtins.elem fileName (vendoredFileNames (builtins.readFile sources))) then
+      fail {
+        message = "scope.rbac.vendored refused ${shown} because rbac/sources.txt does not list this role. Only upstream roles listed in rbac/sources.txt may use scope.rbac.vendored.";
+        inherit fix;
+      }
+    else
+      role
+      // lib.optionalAttrs (role ? rules) {
+        rules = markers.markRbacSource { file = shown; } role.rules;
+      };
+
   group =
     apiGroup: resources:
     lib.genAttrs resources (r: mkRef apiGroup r) // { __functor = _: r: mkRef apiGroup r; };
@@ -93,13 +159,7 @@ rec {
 
   restrictTo = names: ref: ref // { resourceNames = names; };
 
-  sub =
-    suffix: ref:
-    ref
-    // {
-      resource = "${ref.resource}/${suffix}";
-      resourceNames = null;
-    };
+  sub = suffix: ref: mkRef ref.apiGroup "${ref.resource}/${suffix}";
 
   watch = mkIntent (ref: [
     (rule ref [

@@ -103,6 +103,10 @@ let
   name = scope.instanceName;
   ns = scope.namespaceName;
 
+  # The Lease the controller's leader election holds. Both the
+  # --leader-election-id flag and the leader-election Role use it.
+  leaseName = name;
+
   metricsPort = 8080;
   healthPort = 8081;
 
@@ -163,6 +167,7 @@ let
     grant
     full
     allow
+    restrictTo
     sub
     ;
   actions = group "actions.github.com" [
@@ -248,8 +253,20 @@ let
       ]
     )
   ];
+  # client-go's LeaseLock gets, creates, and updates the Lease, and records
+  # Events on it through the core Events API. A create request carries no
+  # object name, so only create stays unrestricted. The controller records no
+  # other Events.
   leaderElectionRules = grant [
-    (coordination.leases |> full)
+    (coordination.leases |> allow [ "create" ])
+    (
+      coordination.leases
+      |> restrictTo [ leaseName ]
+      |> allow [
+        "get"
+        "update"
+      ]
+    )
     (
       core.events
       |> allow [
@@ -280,7 +297,7 @@ in
         in
         {
           assertion = controllerParses imageTag;
-          message = "image.tag \"${imageTag}\" is not a version the controller can parse, so Kix rejected it. Kix writes the tag's major.minor version to each runner set's app.kubernetes.io/version label, and the controller deletes any runner set whose label it cannot parse. Set image.tag to a major.minor.patch version without a \"v\" prefix or leading zeros (such as \"${release}\"), or remove image.tag to use the default.";
+          message = "image.tag \"${imageTag}\" is not a version the controller can parse. Kix writes the tag's major.minor version to each runner set's app.kubernetes.io/version label, and the controller deletes any runner set whose label it cannot parse. Set image.tag to a major.minor.patch version without a \"v\" prefix or leading zeros (such as \"${release}\"), or remove image.tag to use the default.";
         }
       )
       (kix.image.checkRelease {
@@ -369,8 +386,8 @@ in
               reason = "leader election keeps one controller active when multiple replicas run.";
             }
             {
-              flags = [ "--leader-election-id=${name}" ];
-              reason = "the leader-election Role in namespace \"${ns}\" grants access to Lease \"${name}\" only.";
+              flags = [ "--leader-election-id=${leaseName}" ];
+              reason = "the leader-election Role in namespace \"${ns}\" grants access to Lease \"${leaseName}\" only.";
             }
             "--log-level=info"
             "--log-format=text"

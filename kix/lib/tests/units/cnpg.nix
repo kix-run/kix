@@ -440,15 +440,15 @@ in
       got = failedMessages {
         package = operatorPackage;
         instanceName = "cnpg-operator";
-        config.image.tag = "1.29.3";
+        config.image.tag = "1.30.2";
       };
       fine = failedMessages {
         package = operatorPackage;
         instanceName = "cnpg-operator";
-        config.image.tag = "1.30.0";
+        config.image.tag = "1.31.0";
       };
     in
-    (says ''image.tag "1.29.3" is not a 1.30 release'' got && fine == [ ])
+    (says ''image.tag "1.30.2" is not a 1.31 release'' got && fine == [ ])
     || throw "cnpg-operator image refusal: ${builtins.toJSON { inherit got fine; }}";
 
   # Operator variables the package owns or refuses fail the build; another
@@ -538,6 +538,74 @@ in
     )
     || throw "Cluster spec: ${builtins.toJSON { inherit one two; }}";
 
+  # The instances' placement after extraSpec is checked as Kix checks the
+  # StatefulSets it renders: at `zone` an extraSpec that empties the spread
+  # is refused ([K3077]), and three instances on two zones too ([K1040]).
+  # At `node` the required anti-affinity still keeps them apart.
+  cnpg-cluster-placement-checked =
+    let
+      zones = names: {
+        cluster.capabilities.multiNode = true;
+        cluster.capabilities.availabilityZones = names;
+      };
+      three = zones [
+        "a"
+        "b"
+        "c"
+      ];
+      two = zones [
+        "a"
+        "b"
+      ];
+      with' =
+        extra: clusterConfig:
+        cnpg {
+          database = null;
+          inherit extra clusterConfig;
+        };
+      emptied = {
+        instances = 3;
+        extraSpec.topologySpreadConstraints = [ ];
+      };
+    in
+    (
+      !evalFails (with' three { instances = 3; })
+      && evalFails (with' three emptied)
+      && evalFails (with' two { instances = 3; })
+      && !evalFails (with' (two // { cluster.availability.default = "node"; }) emptied)
+    )
+    || throw "cnpg-cluster placement: a loosened spread or an over-full zone built";
+
+  # Another scheduler may not apply the spread, so at `node` three
+  # instances may not name one in extraSpec.
+  cnpg-cluster-scheduler-checked =
+    let
+      atNode =
+        clusterConfig:
+        cnpg {
+          database = null;
+          extra = {
+            cluster.capabilities.multiNode = true;
+            cluster.availability.default = "node";
+          };
+          inherit clusterConfig;
+        };
+    in
+    (
+      evalFails (atNode {
+        instances = 3;
+        extraSpec.schedulerName = "other";
+      })
+      && !evalFails (atNode {
+        instances = 3;
+      })
+      && !evalFails (atNode {
+        instances = 1;
+        extraSpec.schedulerName = "other";
+      })
+    )
+    || throw "cnpg-cluster with another scheduler built at node";
+
   # The operator requests 100m CPU and may burst to one core.
   cnpg-operator-cpu-bursts =
     let
@@ -555,8 +623,7 @@ in
     || throw "cnpg-operator resources: ${builtins.toJSON container.resources}";
 
   # At `node`, two or more instances get required anti-affinity on the
-  # instance labels per host, which CloudNativePG also gives its join job.
-  # One instance, and the `pod` and `zone` levels, get none.
+  # instance labels per host. One instance, and the `pod` and `zone` levels, get none.
   cnpg-cluster-node-level-separates-instances =
     let
       at =
@@ -569,6 +636,7 @@ in
             cluster.capabilities.availabilityZones = [
               "a"
               "b"
+              "c"
             ];
             instances.data.postgres.availability = level;
           };
@@ -947,13 +1015,13 @@ in
   cnpg-cluster-extension-images =
     let
       pgvector = {
-        name = "vector";
+        name = "pgvector";
         image = {
           repository = "ghcr.io/cloudnative-pg/pgvector";
           tag = "0.8.5-18-trixie";
           digest = "sha256:dcf7f7ebc7f11a5c21cdbad66dfc52b91c6beed8287ae18ff683fdca53729aa2";
         };
-        version = "0.8.5";
+        provides.vector = "0.8.5";
       };
       cluster = cnpg {
         clusterConfig.extensions = [ pgvector ];
@@ -990,7 +1058,7 @@ in
     (
       spec.postgresql.extensions == [
         {
-          name = "vector";
+          name = "pgvector";
           image = {
             reference = "ghcr.io/cloudnative-pg/pgvector:0.8.5-18-trixie@sha256:dcf7f7ebc7f11a5c21cdbad66dfc52b91c6beed8287ae18ff683fdca53729aa2";
             pullPolicy = "IfNotPresent";
@@ -1054,12 +1122,12 @@ in
   cnpg-cluster-extension-images-refusals =
     let
       extension = {
-        name = "vector";
+        name = "pgvector";
         image = {
           repository = "ghcr.io/cloudnative-pg/pgvector";
           tag = "0.8.5-18-trixie";
         };
-        version = "0.8.5";
+        provides.vector = "0.8.5";
       };
       with18 = {
         extensions = [ extension ];
@@ -1077,6 +1145,21 @@ in
         );
       refusals = diagnostics "assertions";
       warnings = diagnostics "warnings";
+      # A definition written before provides replaced version.
+      removed = lib.head (
+        builtins.filter (a: !(a.assertion or false)) (
+          failedOf "assertions" {
+            package = clusterPackage;
+            config.extensions = [
+              {
+                name = "vector";
+                inherit (extension) image;
+                version = "0.8.5";
+              }
+            ];
+          }
+        )
+      );
       pg17 = refusals (
         with18
         // {
@@ -1097,7 +1180,7 @@ in
       && warnings with18 null == [ ]
       && refusals with18 null == [ ]
       && refusals { } "1.30" == [ ]
-      && says "extensions lists vector more than once" (
+      && says "extensions uses name pgvector on more than one entry" (
         refusals {
           extensions = [
             extension
@@ -1105,6 +1188,27 @@ in
           ];
         } null
       )
+      && says "More than one entry in extensions lists vector in provides." (
+        refusals {
+          extensions = [
+            extension
+            (extension // { name = "pgvector-copy"; })
+          ];
+        } null
+      )
+      && says "pgvector.ld_library_path" (
+        refusals {
+          extensions = [ (extension // { ld_library_path = [ "../lib" ]; }) ];
+        } null
+      )
+      && says "at most 59 characters" (
+        refusals {
+          extensions = [ (extension // { name = lib.fixedWidthString 60 "a" ""; }) ];
+        } null
+      )
+      && removed.id == "K6279"
+      && lib.hasInfix "extensions entry vector sets version, which was removed." removed.message
+      && lib.hasInfix "provides = { vector = \"0.8.5\"; }" removed.fix
       && evalFails (cnpg {
         database = null;
         clusterConfig = with18 // {
@@ -1112,7 +1216,62 @@ in
         };
       })
     )
-    || throw "cnpg-cluster extension image refusals: ${builtins.toJSON { inherit pg17; }}";
+    || throw "cnpg-cluster extension image refusals: ${builtins.toJSON { inherit pg17 removed; }}";
+
+  # One image can provide several extensions, and the CloudNativePG path
+  # fields and env pass through to the Cluster unchanged.
+  cnpg-cluster-extension-image-provides =
+    let
+      cluster = cnpg {
+        database = null;
+        clusterConfig.extensions = [
+          {
+            name = "bundle";
+            image = {
+              repository = "example.com/bundle";
+              tag = "1-18";
+            };
+            provides = {
+              pg_graphql = "1.5.11";
+              pg_net = "0.14.0";
+            };
+            ld_library_path = [ "lib" ];
+            env = [
+              {
+                name = "BUNDLE_HOME";
+                value = "\${image_root}/share";
+              }
+            ];
+          }
+        ];
+      };
+      rendered = lib.head (clusterSpec cluster).postgresql.extensions;
+      clusterOut = cluster.instances.data.postgres.raw.root.out;
+    in
+    (
+      rendered.ld_library_path == [ "lib" ]
+      &&
+        rendered.env == [
+          {
+            name = "BUNDLE_HOME";
+            value = "\${image_root}/share";
+          }
+        ]
+      && !(rendered ? dynamic_library_path)
+      && !(rendered ? provides)
+      &&
+        clusterOut.extensions == [
+          {
+            name = "pg_graphql";
+            version = "1.5.11";
+          }
+          {
+            name = "pg_net";
+            version = "0.14.0";
+          }
+        ]
+    )
+    || throw "cnpg-cluster extension image provides: ${builtins.toJSON { inherit rendered; }}";
 
   # The password checks of cnpg-database, and the reserved role and
   # database names.
@@ -2027,6 +2186,46 @@ in
       }
     }";
 
+  # At `node` two pooler pods spread hard over nodes and roll out without a
+  # surge pod, so a new pod counts the old revision's pods. One pod gets
+  # neither.
+  cnpg-pooler-placement =
+    let
+      poolerOf = cluster: (byName "pooler" (ofKind "Pooler" (ms cluster))).spec;
+      two = poolerOf (pooled { });
+      one = poolerOf (pooled {
+        poolerConfig.instances = 1;
+      });
+      spread = two.template.spec.topologySpreadConstraints;
+    in
+    (
+      two.instances == 2
+      && builtins.any (
+        c: c.topologyKey == "kubernetes.io/hostname" && c.whenUnsatisfiable == "DoNotSchedule"
+      ) spread
+      && builtins.all (c: !(c ? matchLabelKeys)) spread
+      &&
+        two.deploymentStrategy.rollingUpdate == {
+          maxSurge = 0;
+          maxUnavailable = 1;
+        }
+      && !(one ? deploymentStrategy)
+      && !(one.template.spec ? topologySpreadConstraints)
+      # A rollout in extraSpec that starts surge pods is refused at `node`
+      # ([K1335]); one that does not is kept.
+      && evalFails (pooled {
+        poolerConfig.extraSpec.deploymentStrategy = {
+          type = "RollingUpdate";
+          rollingUpdate.maxSurge = 1;
+        };
+      })
+      &&
+        (poolerOf (pooled {
+          poolerConfig.extraSpec.deploymentStrategy.type = "Recreate";
+        })).deploymentStrategy.type == "Recreate"
+    )
+    || throw "pooler placement: ${builtins.toJSON { inherit one two; }}";
+
   # The pooler's refusals: an instance name that is not a DNS-1035 label,
   # monitoring.enablePodMonitor, a locked extraSpec path, a pooler in
   # another namespace than its cluster, and a pooler on a stackgres-cluster;
@@ -2199,8 +2398,8 @@ in
       }
     }";
 
-  # Under default deny, the Cluster's pods, the import Job's among them, get
-  # egress to the source's pods on the port they listen on, and the source's
+  # Under default deny, the Cluster's pods, which run the import in an init
+  # container, get egress to the source's pods on the port they listen on, and the source's
   # pods admit them. Without import, no policy names the source.
   cnpg-cluster-import-network-policy =
     let
@@ -2209,7 +2408,7 @@ in
         modules = [ netpolOn ];
       });
       egress = byName "postgres-cluster-postgres-egress" withImport;
-      ingress = byName "postgres-cluster-postgres-to-old-db-ingress" withImport;
+      ingress = byName "data-postgres-cluster-postgres-to-old-db-ingress" withImport;
       toSource = builtins.filter (r: (r.stubRule or "") == "service-egress") egress.spec.egress;
       plain = policies (cnpg {
         database = null;
