@@ -1,7 +1,7 @@
 # Network policy intents that the k3s and rke2 flavours share. RKE2 is built
-# from k3s and ships CoreDNS, metrics-server, Traefik, and the helm-controller
-# with the same ports, so both flavours call these functions and pass their own
-# intent names and pod selectors.
+# from k3s and ships metrics-server, Traefik, and the helm-controller with the
+# same ports, so both flavours call these functions and pass their own intent
+# names and pod selectors. `coredns-intents.nix` holds the CoreDNS intents.
 
 { lib }:
 rec {
@@ -19,50 +19,6 @@ rec {
       inherit podSelector;
     }
     // intent;
-
-  # Return the CoreDNS intents. The flavour declares them itself rather than
-  # on `platform-dns`, because `platform-dns` is optional and may stay
-  # inactive while `kube-system` default-deny is active.
-  coredns =
-    prefix:
-    let
-      selector = {
-        "k8s-app" = "kube-dns";
-      };
-      udp53 = {
-        port = 53;
-        protocol = "UDP";
-      };
-    in
-    {
-      "${prefix}-coredns-egress" = inKubeSystem selector {
-        egress = [
-          apiserver
-          {
-            to = "world";
-            ports = [
-              udp53
-              (tcp 53)
-              (tcp 443)
-            ];
-          }
-        ];
-      };
-      # Pods and node resolvers query CoreDNS. The `cluster` entity names the
-      # nodes as well as the pods.
-      "${prefix}-coredns-ingress" = inKubeSystem selector {
-        ingress = [
-          {
-            from = "world";
-            entities = [ "cluster" ];
-            ports = [
-              udp53
-              (tcp 53)
-            ];
-          }
-        ];
-      };
-    };
 
   # Return the metrics-server intents.
   metricsServer =

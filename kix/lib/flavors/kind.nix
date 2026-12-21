@@ -22,7 +22,7 @@ let
     inherit (config) clusterDomain;
   };
   platformStorage = import ./platform-storage.nix { inherit kix; };
-  intents = import ./k3s-family-intents.nix { inherit lib; };
+  corednsIntents = import ./coredns-intents.nix { inherit lib config; };
 in
 {
   cluster.provider = lib.mkDefault "kind";
@@ -35,6 +35,8 @@ in
       binding = lib.mkDefault "exclusive";
       provider = lib.mkDefault "kindnet";
     };
+    # Override to "absent" when the kind config skips the kubeadm phase
+    # `addon/coredns`.
     dns.binding = lib.mkDefault "shadowable";
     storageClasses.binding = lib.mkDefault "shadowable";
     loadBalancer.binding = lib.mkDefault "absent";
@@ -75,7 +77,7 @@ in
   # and nodes. `local-path-provisioner` pods in `local-path-storage` reach the
   # API server and DNS.
   networkPolicy.platformIntents = lib.mkIf config.networkPolicy.enable (
-    intents.coredns "kind"
+    corednsIntents "kind"
     // {
       local-path-provisioner-egress = {
         scope = "clusterwide";
