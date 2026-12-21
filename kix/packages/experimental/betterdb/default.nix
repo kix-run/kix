@@ -15,7 +15,10 @@
 #                             the Sentinel port and registers the primary and
 #                             each replica as its own connection
 #                             (SENTINEL_AUTO_REGISTER_NODES), with the
-#                             valkey's password. With `out.tls`, BetterDB
+#                             valkey's password, which it also sends to the
+#                             data nodes for the per-node reads of anomaly
+#                             detection, a licensed feature
+#                             (DB_NODE_PASSWORD). With `out.tls`, BetterDB
 #                             connects over TLS and verifies the server's
 #                             certificate against Node.js's built-in CA
 #                             list.
@@ -39,6 +42,12 @@
 #                             With storageType = "memory" BetterDB keeps
 #                             everything in memory, the package takes no
 #                             database, and it warns (`memoryStorage`).
+#   bootstrapAdmin (optional) a `secret` or `secret-ref` with keys `email`
+#                             and `password` (8 to 128 characters). BetterDB
+#                             creates the workspace owner from it at start,
+#                             before it listens, when it has no users yet,
+#                             so sign-up is closed from the first request.
+#                             See "The workspace owner" below.
 #   prometheus (optional)     a ServiceMonitor and the alerts below when
 #                             `metrics.enabled` is true.
 #   ingressNginx or gateway (optional)
@@ -74,19 +83,38 @@
 #       aliases = [ "encryptionKey" ];
 #       config = { source = ./secrets/betterdb-key.yaml; keys = [ "key" ]; };
 #     };
+#     betterdb-admin = {
+#       package = packages.secret;
+#       aliases = [ "bootstrapAdmin" ];
+#       config = { source = ./secrets/betterdb-admin.yaml; keys = [ "email" "password" ]; };
+#     };
 #   };
 #
 # clusters/test-betterdb.nix evaluates the same instances with `stringData`
 # secrets.
 #
-# The first person to register in the UI becomes its owner; BetterDB has
-# no bootstrap token. So the package routes the UI only when the instance
-# sets `ingress.host` (`kix.expose` with `deriveHost = false`). Register the
-# owner through `kubectl port-forward` before setting `ingress.host`. With
-# storageType = "memory" every restart empties the user list, so the
-# package refuses `ingress.host` with it. It also refuses WORKSPACE_DISABLED
-# while routed, which turns sign-in off, and CLOUD_MODE, which is for
-# BetterDB's hosted service.
+# The workspace owner: with `bootstrapAdmin`, the package mounts its two
+# keys read-only at /run/secrets/betterdb-bootstrap and sets
+# AUTH_BOOTSTRAP_EMAIL_FILE and AUTH_BOOTSTRAP_PASSWORD_FILE. BetterDB
+# creates the owner only when it has no users, so on PostgreSQL changing the
+# secret later changes no password, and the pod carries no checksum of it
+# (with storageType = "memory" the next start uses the new values). When
+# BetterDB creates the owner, a password outside 8 to 128 characters or an
+# invalid email stops it at start.
+# The package refuses the other AUTH_BOOTSTRAP_* variables in `env`, so the
+# password cannot land in the rendered Deployment. `env.AUTH_BOOTSTRAP_NAME`
+# sets the owner's display name (default: the part of the email before @).
+#
+# Without `bootstrapAdmin`, the first person to register in the UI becomes
+# its owner. The package then routes the UI only when the instance sets
+# `ingress.host` (`kix.expose` with `deriveHost = false`) and warns
+# (`openRegistration`) while it does: register the owner through
+# `kubectl port-forward` before setting `ingress.host`. With
+# storageType = "memory" every restart empties the user list, so without
+# `bootstrapAdmin` the package refuses `ingress.host` with it; with it, each
+# start creates the owner again. The package also refuses
+# WORKSPACE_DISABLED while routed, which turns sign-in off, and CLOUD_MODE,
+# which is for BetterDB's hosted service.
 #
 # Outbound calls and open endpoints: the package sets
 # BETTERDB_TELEMETRY = "false" (no usage telemetry), CVE_ENABLED = "false"
@@ -132,20 +160,21 @@
 # pod through a checksum annotation; a `secret-ref` has no content hash, so
 # rotating one needs a manual restart.
 #
-# BetterDB connects to the Valkey from its environment once, at start,
-# when it has no saved connection (always with storageType = "memory").
-# If the Valkey is unreachable then, it logs the error and does not retry
-# (connection-registry.service.ts upstream). Kix deploys the Valkey first,
-# because DB_HOST comes from its `out`; after an outage that took both
-# down, restart the BetterDB pod once the Valkey is up.
+# BetterDB saves the Valkey from its environment at start when it has no
+# saved connection (always with storageType = "memory"). A Valkey that is
+# unreachable then is saved anyway, and BetterDB's health checks reconnect
+# it every 10 seconds. A Valkey that refuses the password at that first
+# start is not saved: fix the password and restart the pod
+# (connection-registry.service.ts upstream).
 #
 # Alerts, with `metrics.enabled` and a prometheus provider:
 #   BetterDBDown              no BetterDB target is up for 5 minutes.
 #   BetterDBPollStale         a monitored connection has had no successful
 #                             poll for 5 minutes (betterdb_poll_stale).
-#   BetterDBNeverPolled       BetterDB is up but has never polled any
-#                             connection for 10 minutes, for example when the
-#                             Valkey was unreachable at BetterDB's start.
+#   BetterDBNeverPolled       BetterDB is up but has not polled any
+#                             connection for 10 minutes: the Valkey has been
+#                             unreachable since BetterDB started, or refused
+#                             its password.
 # The Valkey's own health (memory, replication, and rejected connections) is
 # the valkey package's alerts; BetterDB's anomaly and incident metrics are
 # dashboard material.
@@ -158,7 +187,8 @@
 #
 # Upgrades: BetterDB migrates its PostgreSQL schema when it starts. On
 # kind, 0.60.0 started on the database 0.59.0 left and kept its users, and a
-# plain deploy of 0.59.0 then went back to it the same way.
+# plain deploy of 0.59.0 then went back to it the same way; 0.62.0 started
+# on the database 0.60.0 left and kept its users.
 #
 # `out`: the Service's `name`, `fqdn`, and `port` (3001), and `version`, the
 # BetterDB version `image.tag` names.
@@ -168,16 +198,14 @@
 #
 # Limits: one replica (`meta.availability.max`); a restart drops MONITOR
 # captures and anomaly baselines, and with storageType = "memory" every
-# user, connection, and metric. An unreachable Valkey at start leaves
-# BetterDB without its connection until a restart (above). With a database
+# user, connection, and metric. A Valkey that refuses the password at start
+# leaves BetterDB without its connection until a restart (above). With a database
 # whose `out.tls` is true (stackgres-database), BetterDB connects over TLS
 # without verifying the server's certificate (STORAGE_SSL_NO_VERIFY). To
 # verify it, mount a CA file through `partsOverlays` and set
 # `env.STORAGE_SSL_CA` to its path; an HTTPS CA URL needs egress the
 # package does not open. A Valkey with TLS
 # signed by a private CA is not supported (DB_TLS_CA_FILE is not wired).
-# Behind a Sentinel seed, BetterDB's anomaly node fan-out needs data-node
-# credentials, which only the UI sets.
 
 {
   scope,
@@ -186,12 +214,13 @@
 }:
 
 let
-  release = "0.60.0";
+  release = "0.62.0";
   name = scope.instanceName;
 
   httpPort = 3001;
   metricsPath = "/api/prometheus/metrics";
   dataDir = "/app/data";
+  bootstrapDir = "/run/secrets/betterdb-bootstrap";
 
   # The upstream chart gives the first start, which creates the PostgreSQL
   # schema, 10 minutes (charts/betterdb-monitor/values.yaml startupProbe).
@@ -225,7 +254,10 @@ in
       max = "none";
       reason = "BetterDB runs its pollers, anomaly baselines, and MONITOR captures in each pod without leader election, so a second replica would poll the same server again and keep separate history.";
     };
-    warnings.memoryStorage.description = "`storageType` is \"memory\", so BetterDB keeps users, connections, and metric history in memory and loses them on every restart";
+    warnings = {
+      memoryStorage.description = "`storageType` is \"memory\", so BetterDB keeps users, connections, and metric history in memory and loses them on every restart";
+      openRegistration.description = "`ingress.host` routes the UI without `bootstrapAdmin`, so the first visitor to register becomes the workspace owner";
+    };
   };
 
   deps.database.assertions = kix.contracts.postgresDatabase.assertions;
@@ -233,19 +265,32 @@ in
   deps.redis.assertions = kix.contracts.redis.assertions;
 
   warnings =
-    { config, ... }:
+    { config, deps, ... }:
+    let
+      seeded = (deps.bootstrapAdmin or null) != null;
+    in
     lib.optional (config.storageType == "memory") {
       rule = "memoryStorage";
       option = "storageType";
-      message = "storageType is \"memory\": every restart erases BetterDB's users, connections, and metric history, and the next visitor can register as the owner.";
+      message =
+        if seeded then
+          "storageType is \"memory\": every restart erases BetterDB's users, connections, and metric history; only the bootstrapAdmin owner is created again."
+        else
+          "storageType is \"memory\": every restart erases BetterDB's users, connections, and metric history, and the next visitor can register as the owner.";
       fix = "Set storageType = \"postgres\" and add a PostgreSQL database (such as a stackgres-database instance) in this namespace, or connect one with deps.database.";
+    }
+    ++ lib.optional (config.ingress.host != null && !seeded) {
+      rule = "openRegistration";
+      option = "ingress.host";
+      message = "ingress.host routes the UI, and no bootstrapAdmin creates the owner: if no one has registered yet, the first visitor to register through the route becomes the workspace owner.";
+      fix = "Wire a secret with keys email and password through deps.bootstrapAdmin. If the owner already registered through kubectl port-forward, accept this warning in scorecard.exceptions.";
     };
 
   options = {
     image = kix.options.image {
       repository = "docker.io/betterdb/monitor";
       tag = "${release}-no-ai";
-      digest = "sha256:281c36d42fbc6e988077d1764f730b384b654ba52e9f0761acf30209ae5ebbc1";
+      digest = "sha256:98dd6b16387b4a572d9615c96c50c8ac94bf4ead18ff667a343ef9057852cc01";
       description = "The BetterDB Monitor image. The `-no-ai` variant has no AI assistant and no local model.";
     };
     # The upstream chart's defaults (charts/betterdb-monitor/values.yaml).
@@ -284,6 +329,7 @@ in
         redis,
         authSecret,
         encryptionKey,
+        bootstrapAdmin ? null,
         database ? null,
         prometheus ? null,
         ...
@@ -301,6 +347,17 @@ in
           dep = encryptionKey;
           keys = [ "key" ];
         };
+        # Null when the instance has no bootstrapAdmin.
+        admin = kix.contracts.secret.helpers.use {
+          inherit scope;
+          arg = "bootstrapAdmin";
+          dep = bootstrapAdmin;
+          keys = [
+            "email"
+            "password"
+          ];
+        };
+        seeded = admin != null;
 
         # Only `storageType` decides whether the database is read, so a
         # `database` that happens to be in the namespace is not picked up.
@@ -311,11 +368,11 @@ in
         # does not change when a provider appears.
         scraped = config.metrics.enabled && prometheus != null;
         storageCheck =
-          if !postgres && routed then
+          if !postgres && routed && !seeded then
             scope.fail {
               option = "ingress.host";
-              message = "ingress.host cannot route the UI when storageType is \"memory\": every restart erases BetterDB's user list, and the next visitor could register as the owner.";
-              fix = "Set storageType = \"postgres\" and connect a database, or remove ingress.host and open the UI with kubectl port-forward.";
+              message = "ingress.host cannot route the UI when storageType is \"memory\" and no bootstrapAdmin creates the owner: every restart erases BetterDB's user list, and the next visitor could register as the owner.";
+              fix = "Wire a secret with keys email and password through deps.bootstrapAdmin, set storageType = \"postgres\" and connect a database, or remove ingress.host and open the UI with kubectl port-forward.";
             }
           else if postgres && database == null then
             scope.fail {
@@ -381,20 +438,30 @@ in
                   DB_TLS = if redis.out.tls or false then "true" else "false";
                 }
                 // lib.optionalAttrs sentinel { SENTINEL_AUTO_REGISTER_NODES = "true"; }
-                // lib.optionalAttrs valkeyAuth { DB_PASSWORD = redis.out.credentials.out.keyRef "password"; };
+                // lib.optionalAttrs valkeyAuth { DB_PASSWORD = redis.out.credentials.out.keyRef "password"; }
+                # The data nodes behind the Sentinel take the same password
+                # (an empty one when the Valkey has none). The per-node reads
+                # of anomaly detection (licensed) use DB_NODE_* and never
+                # DB_PASSWORD, so without this they stay off.
+                // lib.optionalAttrs sentinel {
+                  DB_NODE_PASSWORD = if valkeyAuth then redis.out.credentials.out.keyRef "password" else "";
+                };
                 # DB_USERNAME, DB_AUTH_MODE, and the TLS files change how
                 # BetterDB uses the password and TLS setting above; the
                 # contract names no user and no CA.
-                names = [
-                  "DB_PASSWORD"
-                  "DB_USERNAME"
-                  "DB_AUTH_MODE"
-                  "DB_TLS_CA_FILE"
-                  "DB_TLS_CERT_FILE"
-                  "DB_TLS_KEY_FILE"
-                  "DB_TLS_KEY_PASSPHRASE"
-                ]
-                ++ lib.optional (!sentinel) "SENTINEL_AUTO_REGISTER_NODES";
+                names =
+                  lib.optional (!valkeyAuth) "DB_PASSWORD"
+                  ++ lib.optional (!sentinel) "DB_NODE_PASSWORD"
+                  ++ [
+                    "DB_USERNAME"
+                    "DB_NODE_USERNAME"
+                    "DB_AUTH_MODE"
+                    "DB_TLS_CA_FILE"
+                    "DB_TLS_CERT_FILE"
+                    "DB_TLS_KEY_FILE"
+                    "DB_TLS_KEY_PASSPHRASE"
+                  ]
+                  ++ lib.optional (!sentinel) "SENTINEL_AUTO_REGISTER_NODES";
                 from = "the redis dependency";
                 fix = "Connect a different Valkey or Redis server with deps.redis instead.";
               }
@@ -445,6 +512,39 @@ in
                 from = "the encryptionKey dependency";
                 fix = "Connect a different secret with deps.encryptionKey instead.";
               }
+              # BetterDB refuses a variable and its _FILE together, and a
+              # plain value would put the password in the Deployment.
+              (
+                if seeded then
+                  {
+                    vars = {
+                      AUTH_BOOTSTRAP_EMAIL_FILE = "${bootstrapDir}/email";
+                      AUTH_BOOTSTRAP_PASSWORD_FILE = "${bootstrapDir}/password";
+                    };
+                    names = [
+                      "AUTH_BOOTSTRAP_EMAIL"
+                      "AUTH_BOOTSTRAP_PASSWORD"
+                    ];
+                    from = "the bootstrapAdmin dependency";
+                    fix = "Remove them from env, and change the owner's email or password in the bootstrapAdmin secret.";
+                  }
+                else
+                  {
+                    names = [
+                      "AUTH_BOOTSTRAP_EMAIL"
+                      "AUTH_BOOTSTRAP_PASSWORD"
+                      "AUTH_BOOTSTRAP_EMAIL_FILE"
+                      "AUTH_BOOTSTRAP_PASSWORD_FILE"
+                    ];
+                    reason = "the owner's email and password come only from deps.bootstrapAdmin, so the password stays out of the Deployment";
+                    fix = "Remove them from env, and wire a secret with keys email and password through deps.bootstrapAdmin.";
+                  }
+              )
+              {
+                names = lib.optional (!seeded) "AUTH_BOOTSTRAP_NAME";
+                reason = "it names the owner that deps.bootstrapAdmin creates, this instance has no bootstrapAdmin, and BetterDB does not start with a name and no email";
+                fix = "Wire a secret with keys email and password through deps.bootstrapAdmin, or remove AUTH_BOOTSTRAP_NAME from env.";
+              }
               {
                 vars = {
                   PORT = toString httpPort;
@@ -458,11 +558,20 @@ in
                 names = [ "CLOUD_MODE" ];
                 reason = "it switches BetterDB to its hosted-service authentication";
               }
-              {
-                names = lib.optional routed "WORKSPACE_DISABLED";
-                reason = "ingress.host routes the UI publicly, and WORKSPACE_DISABLED disables sign-in";
-                fix = "Remove WORKSPACE_DISABLED from env, or remove ingress.host.";
-              }
+              (
+                if routed then
+                  {
+                    names = [ "WORKSPACE_DISABLED" ];
+                    reason = "ingress.host routes the UI publicly, and WORKSPACE_DISABLED disables sign-in";
+                    fix = "Remove WORKSPACE_DISABLED from env, or remove ingress.host.";
+                  }
+                else
+                  {
+                    names = lib.optional seeded "WORKSPACE_DISABLED";
+                    reason = "it turns off users, and BetterDB does not start with WORKSPACE_DISABLED and a bootstrapAdmin owner";
+                    fix = "Remove WORKSPACE_DISABLED from env, or remove deps.bootstrapAdmin.";
+                  }
+              )
               {
                 names = lib.optional scraped "PROMETHEUS_METRICS_TOKEN";
                 reason = "the ServiceMonitor scrapes without a token, so BetterDB would reject every scrape";
@@ -493,7 +602,10 @@ in
                 strategy.type = "Recreate";
                 progressDeadlineSeconds = startupSeconds + 60;
                 selector.matchLabels = scope.selectorLabels;
-                # BetterDB reads its secrets once at start.
+                # BetterDB reads its secrets once at start. The
+                # bootstrapAdmin secret has no checksum: BetterDB uses it only
+                # while it has no users, so on PostgreSQL a change would
+                # restart the pod for nothing.
                 template.metadata.annotations = lib.filterAttrs (_: v: v != null) {
                   "checksum/auth-secret" = auth.out.contentHash or null;
                   "checksum/encryption-key" = ek.out.contentHash or null;
@@ -559,6 +671,24 @@ in
                 mountPath = dataDir;
                 sizeLimit = "64Mi";
               })
+              # Readable by owner and group only (0440); fsGroup gives the
+              # files the image's group, 1001.
+              (kix.mount.secret admin {
+                name = "bootstrap-admin";
+                mountPath = bootstrapDir;
+                readOnly = true;
+                items =
+                  map
+                    (key: {
+                      inherit key;
+                      path = key;
+                    })
+                    [
+                      "email"
+                      "password"
+                    ];
+                defaultMode = 288;
+              })
             ]
             |> scope.mkDeployment;
 
@@ -583,8 +713,8 @@ in
         }
     )
 
-    # The route exists only when `ingress.host` is set: the first visitor
-    # can register as the owner.
+    # The route exists only when `ingress.host` is set: without
+    # bootstrapAdmin the first visitor can register as the owner.
     (kix.expose {
       service = "service";
       deriveHost = false;
@@ -627,16 +757,16 @@ in
               summary = "BetterDB cannot poll a monitored connection.";
               description = "${instance} has had no successful poll of connection {{ $labels.connection }} for 5 minutes. Check that the Valkey is up and that its password matches.";
             };
-            # Every registered connection has a betterdb_poll_stale series.
-            # The connection from the environment is registered only when
-            # BetterDB reached the Valkey at start, so a Valkey that was
-            # unreachable then shows as no series while BetterDB is up.
+            # A connection gets a betterdb_poll_stale series at its first
+            # poll after BetterDB connects. A Valkey unreachable since
+            # BetterDB started, or one that refuses the password, shows as
+            # no series while BetterDB is up.
             BetterDBNeverPolled = {
               expr = "(sum by (${by}) (up{${sel}}) > 0) unless on (${by}) count by (${by}) (betterdb_poll_stale{${sel}})";
               "for" = "10m";
               severity = "warning";
               summary = "BetterDB has not polled any connection.";
-              description = "${instance} is up, but has not polled any connection for 10 minutes. BetterDB only connects to its configured Valkey at startup: check the pod logs for connection errors, and restart the pod once the Valkey is reachable.";
+              description = "${instance} is up, but has not polled any connection for 10 minutes: the Valkey has been unreachable since BetterDB started, or refused its password. Check the pod logs. BetterDB reconnects to an unreachable Valkey on its own; after a refused password, fix the password and restart the pod.";
             };
           };
       } args

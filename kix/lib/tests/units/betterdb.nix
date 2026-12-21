@@ -2,8 +2,8 @@
 # owns or refuses, literal credentials in env, a license through env, the
 # Valkey wiring in standalone and Sentinel mode and from an import, the
 # storageType option, the database and its TLS setting, the memoryStorage
-# warning, the route and the refusals it brings, the alert rules, and two
-# instances in two namespaces.
+# and openRegistration warnings, the bootstrapAdmin owner, the route and the
+# refusals it brings, the alert rules, and two instances in two namespaces.
 #
 # tryEval drops the message of a throw, so each refusal test also checks
 # that the same cluster builds without the bad value.
@@ -117,12 +117,25 @@ let
     };
   };
 
+  # The bootstrapAdmin secret, with the keys the package reads by default.
+  adminIn = ns: keys: {
+    instances.${ns}.betterdb-admin = {
+      package = secretPackage;
+      aliases = [ "bootstrapAdmin" ];
+      config.stringData = lib.getAttrs keys {
+        email = "owner@example.com";
+        password = "correct horse battery";
+      };
+    };
+  };
+
   clusterWith =
     {
       config ? { },
       valkey ? managedValkey { },
       database ? { },
       prometheus ? false,
+      admin ? null,
     }:
     mkCluster [
       {
@@ -142,6 +155,7 @@ let
       (lib.optionalAttrs prometheus {
         instances.metrics.prometheus.package = prometheusStub;
       })
+      (lib.optionalAttrs (admin != null) (adminIn "monitoring" admin))
     ];
 
   builds = cluster: !(evalFails cluster);
@@ -159,6 +173,12 @@ let
     );
 
   base = clusterWith { };
+  seeded = clusterWith {
+    admin = [
+      "email"
+      "password"
+    ];
+  };
   memory = clusterWith {
     database = null;
     config.storageType = "memory";
@@ -196,6 +216,13 @@ in
         NODE_ENV = "development";
         BETTERDB_DATA_DIR = "/data";
         PROMETHEUS_METRICS_ENABLED = "false";
+        DB_NODE_USERNAME = "admin";
+        DB_NODE_PASSWORD = "x";
+        AUTH_BOOTSTRAP_EMAIL = "owner@example.com";
+        AUTH_BOOTSTRAP_PASSWORD = "correct horse battery";
+        AUTH_BOOTSTRAP_NAME = "Owner";
+        AUTH_BOOTSTRAP_EMAIL_FILE = "/x";
+        AUTH_BOOTSTRAP_PASSWORD_FILE = "/x";
       };
       accepted = lib.filter (
         n:
@@ -283,19 +310,24 @@ in
       && env.DB_PASSWORD.secretKeyRef.key == "password"
       && env.DB_TLS == "false"
       && !(env ? SENTINEL_AUTO_REGISTER_NODES)
+      && !(env ? DB_NODE_PASSWORD)
       && !(env ? AUTH_PUBLIC_URL)
     )
     || throw "betterdb standalone env: ${builtins.toJSON env}";
 
-  # Sentinel: BetterDB connects to the Sentinel port and registers the data
-  # nodes behind it.
+  # Sentinel: BetterDB connects to the Sentinel port, registers the data
+  # nodes behind it, and gives them the valkey's password.
   betterdb-sentinel-valkey =
     let
       env = envOf (clusterWith {
         valkey = managedValkey { sentinel = true; };
       });
     in
-    (env.DB_PORT == "26379" && env.SENTINEL_AUTO_REGISTER_NODES == "true")
+    (
+      env.DB_PORT == "26379"
+      && env.SENTINEL_AUTO_REGISTER_NODES == "true"
+      && env.DB_NODE_PASSWORD.secretKeyRef == env.DB_PASSWORD.secretKeyRef
+    )
     || throw "betterdb sentinel env: ${builtins.toJSON env}";
 
   # An import without credentials sets no password and still refuses one in
@@ -371,8 +403,10 @@ in
     )
     || throw "betterdb storageType: ${builtins.toJSON (envOf memory)}";
 
-  # The memoryStorage warning fires with storageType = "memory" only.
-  betterdb-memory-storage-warning =
+  # The memoryStorage warning fires with storageType = "memory" only, and
+  # says whether the next visitor or bootstrapAdmin makes the owner.
+  # openRegistration fires for a route without bootstrapAdmin only.
+  betterdb-warnings =
     let
       attrs = betterdbPackage {
         scope = {
@@ -382,11 +416,109 @@ in
         inherit lib;
         kix = kixlib;
       };
-      inMemory = attrs.warnings { config.storageType = "memory"; };
-      inPostgres = attrs.warnings { config.storageType = "postgres"; };
+      warn =
+        {
+          storageType ? "postgres",
+          host ? null,
+          deps ? { },
+        }:
+        attrs.warnings {
+          config = {
+            inherit storageType;
+            ingress.host = host;
+          };
+          inherit deps;
+        };
+      rules = ws: map (w: w.rule) ws;
+      admin.bootstrapAdmin = { };
+      inMemory = warn { storageType = "memory"; };
+      inMemorySeeded = warn {
+        storageType = "memory";
+        deps = admin;
+      };
+      host = "betterdb.example.com";
     in
-    (map (w: w.rule) inMemory == [ "memoryStorage" ] && inPostgres == [ ])
-    || throw "betterdb memoryStorage warnings: ${builtins.toJSON inMemory}";
+    (
+      rules inMemory == [ "memoryStorage" ]
+      && lib.hasInfix "next visitor" (builtins.head inMemory).message
+      && lib.hasInfix "bootstrapAdmin owner" (builtins.head inMemorySeeded).message
+      && warn { } == [ ]
+      &&
+        rules (warn {
+          inherit host;
+        }) == [ "openRegistration" ]
+      &&
+        warn {
+          inherit host;
+          deps = admin;
+        } == [ ]
+      &&
+        rules (warn {
+          inherit host;
+          storageType = "memory";
+          deps = admin;
+        }) == [ "memoryStorage" ]
+    )
+    || throw "betterdb warnings: ${builtins.toJSON inMemory}";
+
+  # bootstrapAdmin reaches BetterDB as two files on a read-only mount, never
+  # as values in env, and without a checksum: BetterDB reads it only while it
+  # has no users. env can name the owner. A secret without the password key
+  # is refused, and so is WORKSPACE_DISABLED, with which BetterDB does not
+  # start.
+  betterdb-bootstrap-admin =
+    let
+      dep = deploymentOf seeded;
+      c = containerOf seeded;
+      env = envOf seeded;
+      volume = lib.findFirst (v: v.name == "bootstrap-admin") null dep.spec.template.spec.volumes;
+      volumeMount = lib.findFirst (m: m.name == "bootstrap-admin") null c.volumeMounts;
+      baseVolumes = map (v: v.name) (deploymentOf base).spec.template.spec.volumes;
+    in
+    (
+      env.AUTH_BOOTSTRAP_EMAIL_FILE == "/run/secrets/betterdb-bootstrap/email"
+      && env.AUTH_BOOTSTRAP_PASSWORD_FILE == "/run/secrets/betterdb-bootstrap/password"
+      && !(env ? AUTH_BOOTSTRAP_EMAIL)
+      && !(env ? AUTH_BOOTSTRAP_PASSWORD)
+      && volume.secret.secretName == "betterdb-admin"
+      && volume.secret.defaultMode == 288
+      &&
+        map (i: i.key) volume.secret.items == [
+          "email"
+          "password"
+        ]
+      && volumeMount.mountPath == "/run/secrets/betterdb-bootstrap"
+      && volumeMount.readOnly
+      && dep.spec.template.metadata.annotations == (deploymentOf base).spec.template.metadata.annotations
+      && !(lib.elem "bootstrap-admin" baseVolumes)
+      && !((envOf base) ? AUTH_BOOTSTRAP_EMAIL_FILE)
+      &&
+        (envOf (clusterWith {
+          admin = [
+            "email"
+            "password"
+          ];
+          config.env.AUTH_BOOTSTRAP_NAME = "Ops";
+        })).AUTH_BOOTSTRAP_NAME == "Ops"
+      && evalFails (clusterWith {
+        admin = [ "email" ];
+      })
+      && evalFails (clusterWith {
+        admin = [
+          "email"
+          "password"
+        ];
+        config.env.AUTH_BOOTSTRAP_PASSWORD_FILE = "/elsewhere";
+      })
+      && evalFails (clusterWith {
+        admin = [
+          "email"
+          "password"
+        ];
+        config.env.WORKSPACE_DISABLED = "true";
+      })
+    )
+    || throw "betterdb bootstrapAdmin: ${builtins.toJSON env}";
 
   # TRUST_PROXY is set only when the UI is routed, and env can override it.
   betterdb-trust-proxy-when-routed =
@@ -437,9 +569,10 @@ in
     )
     || throw "betterdb routes without ingress.host";
 
-  # A route refuses in-memory storage and WORKSPACE_DISABLED; without a
-  # route both build. A scraping prometheus refuses PROMETHEUS_METRICS_TOKEN,
-  # which the cluster without one accepts.
+  # A route refuses in-memory storage unless bootstrapAdmin creates the
+  # owner, and refuses WORKSPACE_DISABLED; without a route both build. A
+  # scraping prometheus refuses PROMETHEUS_METRICS_TOKEN, which the cluster
+  # without one accepts.
   betterdb-route-and-scrape-refusals =
     let
       host = "betterdb.example.com";
@@ -459,6 +592,17 @@ in
         };
       })
       && builds memory
+      && builds (clusterWith {
+        database = null;
+        admin = [
+          "email"
+          "password"
+        ];
+        config = {
+          storageType = "memory";
+          ingress.host = host;
+        };
+      })
       && builds (clusterWith {
         config.ingress.host = host;
       })

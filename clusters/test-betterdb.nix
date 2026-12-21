@@ -7,11 +7,15 @@
 # server in `monitoring` scrapes and evaluates, and an
 # ingress-nginx route on betterdb.localtest.me, a name that resolves to
 # 127.0.0.1. The route serves plain http, so AUTH_PUBLIC_URL is an http URL
-# and session cookies are not marked Secure.
+# and session cookies are not marked Secure. Its owner comes from a SOPS
+# bootstrapAdmin secret (owner@betterdb.localtest.me), so the route opens
+# with sign-up closed.
 #
 # The betterdb-sentinel namespace runs a valkey with Sentinel (three pods)
 # and a BetterDB with storageType = "memory" and no database, which raises
-# the `memoryStorage` warning. BetterDB connects to the Sentinel port
+# the `memoryStorage` warning. A plain-text bootstrapAdmin creates its owner
+# on every start, which lets it take the route on
+# betterdb-sentinel.localtest.me. BetterDB connects to the Sentinel port
 # there and registers the primary and both replicas.
 #
 # Build:   kix build betterdb
@@ -98,6 +102,17 @@ kix.buildCluster {
             optional = true;
           };
           database.package = packages.experimental.stackgres-database;
+          betterdb-admin = {
+            package = packages.secret;
+            aliases = [ "bootstrapAdmin" ];
+            config = {
+              source = ./dev-secrets/betterdb-admin.sops.yaml;
+              keys = [
+                "email"
+                "password"
+              ];
+            };
+          };
           # A SOPS source lets stackgres-database render the role's password
           # in the cluster's namespace for its bootstrap Job too.
           database-password = {
@@ -113,8 +128,19 @@ kix.buildCluster {
         instances.betterdb-sentinel = secrets // {
           betterdb = {
             package = packages.experimental.betterdb;
-            config.storageType = "memory";
+            config = {
+              storageType = "memory";
+              ingress.host = "betterdb-sentinel.localtest.me";
+            };
             deps.prometheus = operator;
+          };
+          betterdb-admin = {
+            package = packages.secret;
+            aliases = [ "bootstrapAdmin" ];
+            config.stringData = {
+              email = "owner@betterdb-sentinel.localtest.me";
+              password = "betterdb-test-sentinel-owner";
+            };
           };
           valkey = {
             package = packages.valkey;
