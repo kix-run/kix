@@ -79,7 +79,7 @@
 # of each PostgreSQL cluster to stackgres-cluster's alerts.
 #
 # Escape hatches: `sgConfig` (SGConfig spec), `env` (operator variables such
-# as OPERATOR_LOG_LEVEL or JAVA_OPTS), `webhookCheck.image`, and the
+# as OPERATOR_LOG_LEVEL or APP_OPTS), `webhookCheck.image`, and the
 # instance's `partsOverlays`.
 #
 # `out`:
@@ -301,7 +301,7 @@ in
     metrics = kix.options.monitor;
 
     env = kix.options.env // {
-      description = "Extra operator environment variables, such as OPERATOR_LOG_LEVEL or JAVA_OPTS. A value is a string, a `fieldRef`, or `kix.untrackedRef`. The variables the package sets are refused with the option that sets them.";
+      description = "Extra operator environment variables, such as OPERATOR_LOG_LEVEL or APP_OPTS (extra `-D` flags for the operator). A value is a string, a `fieldRef`, or `kix.untrackedRef`. The variables the package sets are refused with the option that sets them.";
     };
   };
 
