@@ -321,6 +321,14 @@ pinned = { file = "kix/packages/experimental/stackgres-database/default.nix", ma
 packages = ["experimental.stackgres-operator"]
 repo = "https://gitlab.com/ongresinc/stackgres.git"
 
+# A Strimzi release adds and drops Kafka versions, so a bump also updates
+# kafka-versions.nix, the versions that kafka-cluster's header and
+# clusters/test-kafka.nix name, and the image in clusters/kafka-probe.nix.
+[strimzi-kafka-operator]
+packages = ["experimental.strimzi-kafka-operator"]
+repo = "https://github.com/strimzi/strimzi-kafka-operator"
+also = ["experimental.kafka-cluster"]
+
 [tailscale]
 packages = ["experimental.tailscale"]
 repo = "https://github.com/tailscale/tailscale"
