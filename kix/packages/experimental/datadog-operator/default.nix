@@ -326,7 +326,8 @@ in
               metadata.labels = podLabels;
               spec = {
                 serviceAccount = self.serviceAccount;
-                # Long enough to release the Lease.
+                # Upstream's manifest sets 10. The operator does not release its
+                # Lease when it stops, so the next leader waits for it to expire.
                 terminationGracePeriodSeconds = 10;
                 securityContext = {
                   runAsNonRoot = true;
