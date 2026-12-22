@@ -6,3 +6,4 @@ Decision required from Adam:
 - (a) Recommended. Treat `ErrImagePull` and `ImagePullBackOff` as not final, and show the last pull message when the readiness wait times out. A bad image name then costs the full timeout.
 - (b) Count only `InvalidImageName` as final at once, and also an error that persists through N back-off cycles.
 - (c) Keep the phrase lists.
+- Hit again 2026-12-22 while deploying `test-openbao` on kind: ghcr.io answered one pull of the external-secrets image with "not found", the deploy failed and skipped 7 dependents, and the kubelet pulled the same digest seconds later.
