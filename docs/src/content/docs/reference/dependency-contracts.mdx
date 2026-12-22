@@ -38,6 +38,7 @@ Every contract in `kix.contracts.*` defines the default dependency alias, the re
 | [`kix.contracts.experimental.clickhouse`](#clickhouse-kixcontractsexperimentalclickhouse) | `"clickhouse"` | `clickhouse`, `clickhouse-cluster` | `clickhouse-database` |
 | [`kix.contracts.loki`](#loki-kixcontractsloki) | `"loki"` | `loki`, `loki-microservices`, `kix.mkImport` | `grafana`, `loki-logs` |
 | [`kix.contracts.experimental.s3Bucket`](#s3-bucket-kixcontractsexperimentals3bucket) | `"s3Bucket"` | `garage-bucket`, `kix.mkImport` | `loki`, `loki-microservices` |
+| [`kix.contracts.experimental.kafka`](#kafka-kixcontractsexperimentalkafka) | `"kafka"` | `kafka-user`, `kix.mkImport` | none yet |
 | [`kix.contracts.experimental.cluster`](#nested-cluster-kixcontractsexperimentalcluster) | `"cluster"` | `vcluster` | none yet |
 | [`kix.contracts.secret`](#secret-kixcontractssecret) | `"secret"` | `secret`, `secret-ref`, `external-secret`, any Secret from `scope.mkSecret` or `scope.mkSecretRef` | every package that reads a secret value |
 
@@ -48,7 +49,7 @@ Each stable contract is one file in `kix/contracts/stable/`, and the file name i
 | Attribute / method | Signature | Behavior |
 | --- | --- | --- |
 | `name` | `string` | The contract's name in error messages, such as `"Redis"`. |
-| `alias` | `string` | Default dependency argument name (`"database"`, `"redis"`, `"smtp"`, `"oidc"`, `"oidcProvider"`, `"gateway"`, `"otlp"`, `"clickhouse"`, `"s3Bucket"`, `"cluster"`, or `"secret"`). |
+| `alias` | `string` | Default dependency argument name (`"database"`, `"redis"`, `"smtp"`, `"oidc"`, `"oidcProvider"`, `"gateway"`, `"otlp"`, `"clickhouse"`, `"s3Bucket"`, `"kafka"`, `"cluster"`, or `"secret"`). |
 | `fields` | `attrset` | Map of field names to `{ required; shape; test; providerMayOmit ? false; }` definitions. When an optional field (`required = false`) sets `providerMayOmit = true`, a provider may omit it from `root.out` if the provider cannot determine its value; consumers treat an omitted field as unknown, distinct from `null`. A `credentials` field also lists its Secret key names in `fields.credentials.keys`. |
 | `check` | `scope -> out -> out` | Provider-side validator. Verifies that `root.out` defines **every** field in `fields` (both required and optional, except optional fields with `providerMayOmit = true`) with a valid shape and returns `out`, or fails through `scope.fail` listing the missing or invalid fields. |
 | `problems` | `out -> [ string ]` | Consumer-side problem finder. Checks that all `required = true` fields are present and valid, and validates the shape of any `required = false` fields that are present on `out`. |
@@ -58,7 +59,7 @@ Each stable contract is one file in `kix/contracts/stable/`, and the file name i
 | `helpers` | `attrset` | The contract's own functions and values for its consumers, such as `kix.contracts.redis.helpers.usesSentinel`. An empty attribute set when the contract has none. |
 | `options` | option attrset, a function that returns one, or `null` | The option set a consumer package adds to its own `options`, such as `kix.contracts.smtp.options`. `null` when the contract has none. |
 
-A stable contract breaks only in a minor release. An experimental contract is a file in `kix/contracts/experimental/` and is read as `kix.contracts.experimental.<name>`. It may break in any release, including a patch release. A stable package reads only stable contracts, and an experimental package may read both. `oidcProvider`, `otlpEndpoint`, `clickhouse`, `s3Bucket`, and `cluster` are experimental. The other contracts on this page are stable. See [Stable and experimental packages](/docs/reference/instances-and-composition/#stable-and-experimental-packages) for the two levels.
+A stable contract breaks only in a minor release. An experimental contract is a file in `kix/contracts/experimental/` and is read as `kix.contracts.experimental.<name>`. It may break in any release, including a patch release. A stable package reads only stable contracts, and an experimental package may read both. `oidcProvider`, `otlpEndpoint`, `clickhouse`, `s3Bucket`, `kafka`, and `cluster` are experimental. The other contracts on this page are stable. See [Stable and experimental packages](/docs/reference/instances-and-composition/#stable-and-experimental-packages) for the two levels.
 
 In a provider package, pass `root.out` through `check` so Kix validates every required and optional field:
 
@@ -353,6 +354,44 @@ When the external identity provider has a single issuer URL, declare a `kix.mkIm
 | `pathStyle` | No (required on provider `check`) | `bool` | `true` when clients must put the bucket name in the URL path (`<url>/<bucket>`) instead of the hostname (`<bucket>.<host>`). |
 | `expireAfterDays` | No (optional on provider `check`) | `null` or positive `int` | Days after writing before the store deletes every object in the bucket, or `null` when objects do not expire automatically. Omit when unknown, such as on a `kix.mkImport` or a read-only `garage-bucket` instance (where the writing instance owns lifecycle rules). `loki` rejects non-null values because whole-bucket expiry deletes its index files. |
 | `permissions` | No (optional on provider `check`) | `{ read ? bool; write ? bool; owner ? bool; }` | Access key permissions on the bucket: `read` allows listing and reading objects, `write` allows writing and deleting objects, and `owner` allows changing bucket settings. Omit the field or individual keys when unknown. `garage-bucket` sets all three; `loki` rejects `read = false` or `write = false`. |
+
+---
+
+## Kafka (`kix.contracts.experimental.kafka`)
+
+`kix.contracts.experimental.kafka` (`kix/contracts/experimental/kafka.nix`) defines the contract for one application's login on an Apache Kafka cluster, taken as the `kafka` dependency. `kafka-user` provides it for a Kafka that `kafka-cluster` runs. No built-in package consumes this contract yet. The fields have the names and values of Kafka's own client settings, so a package passes them to its application unchanged.
+
+### `kafka` fields
+
+| Field | Required | Type / shape | Description |
+| --- | --- | --- | --- |
+| `bootstrapServers` | Yes | non-empty list of `host:port` | Addresses a client connects to first. The client learns the addresses of the other brokers from them. |
+| `securityProtocol` | Yes | `"SASL_SSL"`, `"SASL_PLAINTEXT"`, `"SSL"`, or `"PLAINTEXT"` | Kafka's `security.protocol`. |
+| `saslMechanism` | With a `SASL_` protocol (always on provider `check`) | `"SCRAM-SHA-512"`, `"SCRAM-SHA-256"`, `"PLAIN"`, or `null` | Kafka's `sasl.mechanism`. |
+| `credentials` | With a `SASL_` protocol (always on provider `check`) | secret (`username`, `password`) or `null` | Secret or secret instance in the consumer's namespace exposing `out.keyRef "username"` and `out.keyRef "password"`. |
+| `caCertificate` | No (required on provider `check`) | PEM text or `null` | Certificates of the CA that signed the brokers' certificates, or `null` when a public CA signed them. The text can hold several certificates while a CA is being replaced. |
+| `version` | No (required on provider `check`) | `str` or `null` | Kafka version (such as `"4.4.0"`), or `null` when the provider does not know it. |
+
+`kix.contracts.experimental.kafka.helpers.jaasConfig { dep; usernameVar; passwordVar; }` returns the `sasl.jaas.config` setting of a Java client, or `null` when clients do not log in. The container reads the username and password from the two named environment variables. Kubernetes inserts both values without escaping them, so neither can contain a quote or a backslash.
+
+### Connecting a Kafka outside the cluster
+
+Declare a `kix.mkImport` in the consumer's namespace with `scope = "namespace"`:
+
+```nix
+instances.shop.kafka.package = kix.mkImport {
+  scope = "namespace";
+  out = {
+    bootstrapServers = [
+      "broker-1.example.com:9096"
+      "broker-2.example.com:9096"
+    ];
+    securityProtocol = "SASL_SSL";
+    saslMechanism = "SCRAM-SHA-512";
+    credentials = ref.shop.shop-kafka-login;
+  };
+};
+```
 
 ---
 

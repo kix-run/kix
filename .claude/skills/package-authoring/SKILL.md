@@ -268,7 +268,7 @@ the defaults fails there.
 - Choose by alias and contract, never by package (P10, P13). Contracts
   (`kix/contracts/stable/`, one file per name under `kix.contracts`):
   `kix.contracts.postgresDatabase`, `oidc`, `oidcProvider`, `otlpEndpoint`,
-  `redis` (taken as the `redis` dependency), `clickhouse`, `s3Bucket`, and `smtp`; `gateway` is held by `kix.expose`, not by
+  `redis` (taken as the `redis` dependency), `clickhouse`, `s3Bucket`, `kafka`, and `smtp`; `gateway` is held by `kix.expose`, not by
   the package. A login always travels in the provider's `out.credentials`
   (`credentialsField` in `kix/lib/vocab/contract.nix`), never in a second dependency: a
   provider Kix runs publishes its own Secret, and an outside service is a
