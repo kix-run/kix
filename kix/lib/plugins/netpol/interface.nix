@@ -25,7 +25,7 @@ let
 
     mkExternalIngressRule = "{ entities, ports ? [ ] } -> rule. ingress from external sources on these pod ports (Service ports, whose `targetPort` is read), or on every port when `ports` is empty";
 
-    mkServiceEgressRule = "{ selector, namespace, sourceNamespace, ports } -> rule. egress to a Service's pods";
+    mkServiceEgressRule = "{ selector, namespace, sourceNamespace, ports } -> rule. egress to a Service's pods. As in every `ports` list here, `{ port, endPort }` with numbers allows a range";
 
     mkHostNetworkEgressRule = "{ ports } -> rule. egress to pods on the host network of any node, on these pod ports";
 
