@@ -290,12 +290,6 @@
             default = [ ];
             description = "Environment variables to set in the PostgreSQL process for this image. Changing `env` does not trigger a pod restart, so changes take effect only after the PostgreSQL pods restart.";
           };
-          version = lib.mkOption {
-            type = lib.types.unspecified;
-            default = null;
-            visible = false;
-            description = "Removed. Set `provides` instead.";
-          };
         };
       }
     );

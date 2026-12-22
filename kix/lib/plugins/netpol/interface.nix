@@ -55,17 +55,12 @@ let
     if missing == [ ] then
       null
     else
-      fail (
-        {
-          message =
-            "network-policy enforcer '${enforcerName}' is missing required `out.netpol` attributes:\n"
-            + builtins.concatStringsSep "\n" descriptions;
-          fix = "Add them to the enforcer's `out.netpol`. See kix/lib/plugins/netpol/interface.nix for the full contract.";
-        }
-        # Change K4799 added `mkNamespaceIngressRule`, so name it when an
-        # enforcer lacks that member.
-        // lib.optionalAttrs (builtins.elem "mkNamespaceIngressRule" missing) { id = "K4799"; }
-      );
+      fail {
+        message =
+          "network-policy enforcer '${enforcerName}' is missing required `out.netpol` attributes:\n"
+          + builtins.concatStringsSep "\n" descriptions;
+        fix = "Add them to the enforcer's `out.netpol`. See kix/lib/plugins/netpol/interface.nix for the full contract.";
+      };
 
   # The entities an intent rule (`entities` on `meta.network.intents` or a
   # platform intent) and `meta.network.externalIngressEntities` may name.

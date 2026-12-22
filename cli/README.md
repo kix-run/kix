@@ -378,21 +378,16 @@ pins.
   Otherwise it
   returns a `LockError` whose message names one fix: `Missing` (no lock),
   `Input(InputError)` for a lock without the input `kix`, and `NoVersion`
-  (no ref, or a commit). `kix_input(lock)` finds the root's direct input
-  `kix` and returns its `original`, or an `InputError`: `Missing`,
-  `OldName` (the input is still `kixpkgs`, `[K9179]`), `Follows` (the input
-  follows another flake), or `Malformed`, which `project_kix` turns into
-  `Unreadable` with the lock's path. `pin_library` uses the same function,
-  and `bare_ref` is the one place that strips `refs/tags/` and
-  `refs/heads/`. A lock that names no version cannot say which version the
-  project is on, so `NoVersion` and an untagged `OldName` ask for
-  `kix upgrade --to <version>` with the version in use, then `kix upgrade`
-  (`pin_then_upgrade`), since pinning a project that has no version builds
-  nothing to compare. When the lock gives an error, `project_kix` first
-  refuses a `kix` key in `kix.toml` (`project::kix_setting`, `[K4476]`):
-  that key marks a project set up for Kix 0.9, and its message names the
-  version the key held in the same two steps. A project on a release hands
-  over to that release, which reads `kix.toml` itself. Selection, the
+  (no ref, or a commit). `input(lock, name)` finds the root's direct input
+  `name` and returns its `original`, or an `InputError`: `Missing`,
+  `Follows` (the input follows another flake), or `Malformed`, which
+  `project_kix` turns into `Unreadable` with the lock's path. `pin_library`
+  uses the same function, and `bare_ref` is the one place that strips
+  `refs/tags/` and `refs/heads/`. A lock that names no version cannot say which version the
+  project is on, so `NoVersion` asks for `kix upgrade --to <version>` with
+  the version in use, then `kix upgrade`, since pinning a project that has
+  no version builds nothing to compare. A project on a release hands over to
+  that release, which reads `kix.toml` itself. Selection, the
   library check, `kix upgrade`, and `kix doctor` all read the version here.
 - **Policy** (`kix-core/src/version/policy.rs`): the only code that compares Kix
   with a library. `LibraryVersion` is what Kix knows about a library's
@@ -2132,7 +2127,7 @@ a record line need regenerating.
 
 #### project (`kix-core/src/project.rs`)
 
-- `project.rs`: reads `kix.toml` beside `flake.nix` in the `--flake` directory (`ProjectConfig::load`). Its keys are `builder`, `library` (`Library::Input` for `"input"`, the default, where the flake input named `kix` holds the Kix library; `Library::OwnFlake` for `"self"`, a flake that provides the Kix library itself; `library_setting` reads it leniently for selection, and any other value is `BadLibrary`, which names both), and the `[upgrade]` table (`min-age = "7d"`, `upgrade_min_age` in days, read only by `kix upgrade`). A `kix` key is refused with `[K4476]` (`KixSettingRemoved`), since the project's version comes from `flake.lock` (`flake_lock.rs`). `builder` is `kix` (the default when the file or key is missing), `nix`, or `remote` (`BuilderKind`); `builder_source` records where the choice came from (`BuilderSource`). Unknown keys, unknown values, and invalid TOML are errors that name the file. `ProjectConfig::check_supported` is the one place that refuses `remote`. `check_agreement` compares the builder with `legacyPackages.<system>.kixConfig.builder`, which the library reads from the same file through Nix and so misses while git does not track `kix.toml`; `eval::nix::eval_activation_index` runs it once per run before it evaluates a cluster (skipped for `KIX_TEST_BUILDER`), and its `ProjectMismatch` names the fix (`git add kix.toml`, `kix upgrade --to <kix>` or merging `mkFlake` for a flake without `kixConfig`, or both values). `KIX_TEST_BUILDER` overrides the file, for Kix's own tests only. A remote flake reference gets the default.
+- `project.rs`: reads `kix.toml` beside `flake.nix` in the `--flake` directory (`ProjectConfig::load`). Its keys are `builder`, `library` (`Library::Input` for `"input"`, the default, where the flake input named `kix` holds the Kix library; `Library::OwnFlake` for `"self"`, a flake that provides the Kix library itself; `library_setting` reads it leniently for selection, and any other value is `BadLibrary`, which names both), and the `[upgrade]` table (`min-age = "7d"`, `upgrade_min_age` in days, read only by `kix upgrade`). `builder` is `kix` (the default when the file or key is missing), `nix`, or `remote` (`BuilderKind`); `builder_source` records where the choice came from (`BuilderSource`). Unknown keys, unknown values, and invalid TOML are errors that name the file. `ProjectConfig::check_supported` is the one place that refuses `remote`. `check_agreement` compares the builder with `legacyPackages.<system>.kixConfig.builder`, which the library reads from the same file through Nix and so misses while git does not track `kix.toml`; `eval::nix::eval_activation_index` runs it once per run before it evaluates a cluster (skipped for `KIX_TEST_BUILDER`), and its `ProjectMismatch` names the fix (`git add kix.toml`, `kix upgrade --to <kix>` or merging `mkFlake` for a flake without `kixConfig`, or both values). `KIX_TEST_BUILDER` overrides the file, for Kix's own tests only. A remote flake reference gets the default.
 - `flake_lock.rs`: `project_kix` reads the version of Kix a project uses from the release tag of its `kix` input in `flake.lock`; see "Versions, selection, and installs".
 
 #### system_nix (`kix-core/src/system_nix.rs`)
@@ -2142,7 +2137,7 @@ a record line need regenerating.
 #### pin_library (`kix-core/src/pin_library.rs`)
 
 - `versions.rs`: the `[versions]` table of `kix.toml`; see "Several versions of Kix in one project".
-- `pin_library.rs`: `plan(dir, input, version)` pins the input `input` (`kix`, or another input `[versions]` names). `owner_of` reads which input a url in `flake.nix` belongs to (`inputs.<name>.url = "..."`, or `url = "..."` inside `<name> = { ... }`), so a second input on the same url, such as a second version of Kix, is left alone. Then `Plan::apply`, which `kix upgrade` calls for each step and for a project that pins no version. `plan` runs `nix flake metadata --json --no-write-lock-file` once and never reads `flake.lock` on disk, so a project with no lock, or one behind `flake.nix`, can be pinned. The library is the root input named `kix`, found by `flake_lock::kix_input`, whose `InputError` (`OldName`, `[K9179]`; `Follows`; `Missing`) comes back as `PinLibraryError::Input`. A `path` input is `Folder`, and an input type other than Git, GitHub, GitLab, or SourceHut is `Unsupported`. Unless the input's `original` already names the tag, `retag_flake` rewrites the one string literal in `flake.nix` that names the input's repository and pins what the input pins (no ref, a branch, a commit, or a tag) to the release tag `v<version>`, else `UrlNotFound` or `Edit` with the lines. `apply` writes `flake.nix`, runs `nix flake lock`, evaluates the library version once (`eval::nix::library_version`), and requires it to be the version. On a failed lock or check it puts `flake.nix` and `flake.lock` back.
+- `pin_library.rs`: `plan(dir, input, version)` pins the input `input` (`kix`, or another input `[versions]` names). `owner_of` reads which input a url in `flake.nix` belongs to (`inputs.<name>.url = "..."`, or `url = "..."` inside `<name> = { ... }`), so a second input on the same url, such as a second version of Kix, is left alone. Then `Plan::apply`, which `kix upgrade` calls for each step and for a project that pins no version. `plan` runs `nix flake metadata --json --no-write-lock-file` once and never reads `flake.lock` on disk, so a project with no lock, or one behind `flake.nix`, can be pinned. The library is the root input named `kix`, found by `flake_lock::input`, whose `InputError` (`Follows`, `Missing`) comes back as `PinLibraryError::Input`. A `path` input is `Folder`, and an input type other than Git, GitHub, GitLab, or SourceHut is `Unsupported`. Unless the input's `original` already names the tag, `retag_flake` rewrites the one string literal in `flake.nix` that names the input's repository and pins what the input pins (no ref, a branch, a commit, or a tag) to the release tag `v<version>`, else `UrlNotFound` or `Edit` with the lines. `apply` writes `flake.nix`, runs `nix flake lock`, evaluates the library version once (`eval::nix::library_version`), and requires it to be the version. On a failed lock or check it puts `flake.nix` and `flake.lock` back.
 
 #### version, installs, and release (`kix-core/src/version/`, `kix/src/installs.rs`, `kix/src/release/`)
 

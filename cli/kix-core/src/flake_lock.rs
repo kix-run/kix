@@ -24,13 +24,6 @@ pub const FILE: &str = "flake.lock";
 /// The name of the flake input that holds the Kix library.
 pub const INPUT: &str = "kix";
 
-/// The input name Kix 0.9 also accepted. Kix refuses it with
-/// [`OLD_NAME_ID`], so a project renames it.
-pub const OLD_NAME: &str = "kixpkgs";
-
-/// The id of the change record that renamed the library input.
-pub const OLD_NAME_ID: &str = "K9179";
-
 /// Which Kix a project uses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectKix {
@@ -86,9 +79,6 @@ pub enum InputError {
     Malformed(&'static str),
     /// The root of the lock has no input named `kix`.
     Missing,
-    /// The library input has the name Kix 0.9 also accepted. `version` is
-    /// the release tag it pins, when it pins one.
-    OldName { version: Option<Version> },
     /// The `kix` input follows an input of another flake.
     Follows(String),
 }
@@ -108,7 +98,7 @@ impl InputError {
                 InputError::Malformed(message) => {
                     format!("Kix could not read flake.lock: {message}")
                 }
-                InputError::Missing | InputError::OldName { .. } => format!(
+                InputError::Missing => format!(
                     "Input `{input}` in kix.toml [versions] is missing from flake.nix or flake.lock. Make sure `inputs.{input}.url = \"github:kix-run/kix/v{version}\";` is set in flake.nix"
                 ),
                 InputError::Follows(path) => format!(
@@ -122,9 +112,6 @@ impl InputError {
             }
             InputError::Missing => format!(
                 "flake.nix has no input named {INPUT}, so Kix cannot tell which Kix library this project uses. Add `inputs.kix.url = \"github:kix-run/kix/v{version}\";` to flake.nix"
-            ),
-            InputError::OldName { .. } => format!(
-                "[{OLD_NAME_ID}] flake.nix names the Kix library input {OLD_NAME}, and Kix now reads only an input named {INPUT}. Rename the input to {INPUT} in flake.nix"
             ),
             InputError::Follows(path) => format!(
                 "The input {INPUT} in flake.nix follows {path}, so the Kix library comes from another flake. Set `inputs.kix.url = \"github:kix-run/kix/v{version}\";` in flake.nix"
@@ -170,23 +157,15 @@ impl fmt::Display for LockError {
             LockError::Unreadable { path, message } => {
                 write!(f, "Kix could not read {}: {message}", path.display())
             }
-            LockError::Input(e @ InputError::OldName { version }) => {
-                let current = version.as_ref().map(Version::release);
-                write!(
-                    f,
-                    "{}, then {}",
-                    e.change(&v),
-                    pin_then_upgrade(current.as_deref())
-                )
-            }
             LockError::Input(e @ InputError::Malformed(_)) => write!(f, "{}.", e.change(&v)),
             LockError::Input(e) => {
                 write!(f, "{}, then run `kix upgrade --to {v}`.", e.change(&v))
             }
-            LockError::NoVersion => write!(
-                f,
-                "flake.nix uses the Kix library without a version, so Kix cannot tell which version this project uses. To pin it, {}",
-                pin_then_upgrade(None)
+            // Pinning a project that has no version builds nothing, so the
+            // second command is the one that compares the project before and
+            // after.
+            LockError::NoVersion => f.write_str(
+                "flake.nix uses the Kix library without a version, so Kix cannot tell which version this project uses. To pin it, run `kix upgrade --to <version>` with the version of Kix this project uses now, then run `kix upgrade` to move to a newer version and review what changes.",
             ),
             LockError::OtherInput {
                 input,
@@ -225,24 +204,6 @@ impl fmt::Display for LockError {
 }
 
 impl std::error::Error for LockError {}
-
-/// Return the steps that pin a project with no version to the one it uses
-/// now, then upgrade it with a review of what changes. `current` is that
-/// version when Kix knows it. The text starts with a lower-case verb so it
-/// can follow another step.
-///
-/// Pinning a project that has no version builds nothing, so the second step
-/// is the one that compares the project before and after.
-pub fn pin_then_upgrade(current: Option<&str>) -> String {
-    let pin = match current {
-        Some(v) => {
-            format!("run `kix upgrade --to {v}` to record the version this project uses now")
-        }
-        None => "run `kix upgrade --to <version>` with the version of Kix this project uses now"
-            .to_string(),
-    };
-    format!("{pin}, then run `kix upgrade` to move to a newer version and review what changes.")
-}
 
 /// Return what to do when `flake.nix` asks for Kix `asked` but `flake.lock`
 /// pins Kix `locked`. `kix upgrade` only moves a project to a newer version,
@@ -286,23 +247,7 @@ pub fn project_kix(dir: &Path, overrides: &[(String, String)]) -> Result<Project
     if library == crate::project::Library::OwnFlake {
         return Ok(ProjectKix::Development(Development::OwnLibrary));
     }
-    let kix = locked_kix(dir, input);
-    // When the lock names no release, this Kix judges the project, and it
-    // reads kix.toml before flake.lock. A project on a release hands over to
-    // that release, which judges kix.toml itself. A moved tag names releases,
-    // so its own advice comes first.
-    let no_release = matches!(
-        kix,
-        Err(LockError::Missing
-            | LockError::Unreadable { .. }
-            | LockError::Input(_)
-            | LockError::OtherInput { .. }
-            | LockError::NoVersion)
-    );
-    if no_release {
-        crate::project::kix_setting(dir).map_err(|e| LockError::Setting(e.to_string()))?;
-    }
-    kix
+    locked_kix(dir, input)
 }
 
 /// Return which Kix the project in `dir` uses for a cluster on the input
@@ -388,12 +333,6 @@ pub fn locked_inputs(
         .filter_map(|(name, node)| Some((name.as_str(), node["locked"].as_object()?)))
 }
 
-/// Return the `original` of the root's `kix` input in `lock`: the input as
-/// `flake.nix` gave it when Nix wrote the lock.
-pub fn kix_input(lock: &Value) -> Result<&Value, InputError> {
-    input(lock, INPUT)
-}
-
 /// Return the `original` of the root's input `name` in `lock`: the input as
 /// `flake.nix` gave it when Nix wrote the lock.
 pub fn input<'a>(lock: &'a Value, name: &str) -> Result<&'a Value, InputError> {
@@ -412,15 +351,7 @@ pub fn input<'a>(lock: &'a Value, name: &str) -> Result<&'a Value, InputError> {
         Some(_) => Err(InputError::Malformed(
             "the input kix is neither a node nor a follows path",
         )),
-        None => match inputs.and_then(|i| i.get(OLD_NAME)) {
-            Some(Value::String(key)) if name == INPUT => Err(InputError::OldName {
-                version: match pinned(&lock["nodes"][key]["original"]) {
-                    Pinned::Tag(v) => Some(v),
-                    _ => None,
-                },
-            }),
-            _ => Err(InputError::Missing),
-        },
+        None => Err(InputError::Missing),
     }
 }
 
@@ -531,7 +462,7 @@ mod tests {
     }
 
     fn from_lock(lock: &Value) -> Result<ProjectKix, LockError> {
-        kix_input(lock)
+        input(lock, INPUT)
             .map_err(LockError::Input)
             .and_then(from_original)
     }
@@ -610,17 +541,6 @@ mod tests {
         assert_eq!(
             from_lock(&follows),
             Err(LockError::Input(InputError::Follows("platform/kix".into())))
-        );
-
-        let old = lock(
-            json!({ "kixpkgs": "kixpkgs" }),
-            json!({ "kixpkgs": { "original": { "type": "github", "owner": "kix-run", "repo": "kix", "ref": "v0.9.2" } } }),
-        );
-        assert_eq!(
-            from_lock(&old),
-            Err(LockError::Input(InputError::OldName {
-                version: Some(v("0.9.2"))
-            }))
         );
     }
 
@@ -726,13 +646,6 @@ mod tests {
             "flake.nix uses the Kix library without a version, so Kix cannot tell which version this project uses. To pin it, run `kix upgrade --to <version>` with the version of Kix this project uses now, then run `kix upgrade` to move to a newer version and review what changes."
         );
         assert_eq!(
-            LockError::Input(InputError::OldName {
-                version: Some("0.9.2".parse().unwrap())
-            })
-            .to_string(),
-            "[K9179] flake.nix names the Kix library input kixpkgs, and Kix now reads only an input named kix. Rename the input to kix in flake.nix, then run `kix upgrade --to 0.9.2` to record the version this project uses now, then run `kix upgrade` to move to a newer version and review what changes."
-        );
-        assert_eq!(
             LockError::Input(InputError::Missing).to_string(),
             format!(
                 "flake.nix has no input named kix, so Kix cannot tell which Kix library this project uses. Add `inputs.kix.url = \"github:kix-run/kix/v{v}\";` to flake.nix, then run `kix upgrade --to {v}`."
@@ -759,34 +672,5 @@ mod tests {
         assert_eq!(bare_ref("refs/tags/v0.10.0"), "v0.10.0");
         assert_eq!(bare_ref("refs/heads/main"), "main");
         assert_eq!(bare_ref("main"), "main");
-    }
-
-    #[test]
-    fn the_kix_setting_comes_before_the_lock() {
-        let dir = tempfile::tempdir().unwrap();
-        let original = json!({ "type": "github", "owner": "kix-run", "repo": "kix" });
-        std::fs::write(dir.path().join(FILE), with_kix(original).to_string()).unwrap();
-        assert_eq!(project_kix(dir.path(), &[]), Err(LockError::NoVersion));
-        std::fs::write(dir.path().join("kix.toml"), "kix = \"0.10.0-rc.3\"\n").unwrap();
-        let err = project_kix(dir.path(), &[]).unwrap_err().to_string();
-        assert!(err.starts_with("[K4476] "), "{err}");
-        // A project on a release goes to that release, which reads kix.toml.
-        let original =
-            json!({ "type": "github", "owner": "kix-run", "repo": "kix", "ref": "v0.9.2" });
-        std::fs::write(dir.path().join(FILE), with_kix(original).to_string()).unwrap();
-        assert_eq!(
-            project_kix(dir.path(), &[]),
-            Ok(ProjectKix::Release(v("0.9.2")))
-        );
-        // A tag moved in flake.nix names a release, so its advice comes first.
-        std::fs::write(
-            dir.path().join("flake.nix"),
-            "{ inputs.kix.url = \"github:kix-run/kix/v0.10.0\"; }",
-        )
-        .unwrap();
-        assert!(matches!(
-            project_kix(dir.path(), &[]),
-            Err(LockError::TagMoved { .. })
-        ));
     }
 }

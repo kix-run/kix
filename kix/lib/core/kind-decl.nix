@@ -300,15 +300,7 @@ rec {
       isCustom = facts.isForeignGroup "${group}/v1";
     in
     if holdsData == null then
-      # A custom `*.k8s.io` group refuses with its own change id, because
-      # earlier releases accepted it without `holdsData` (remove in 0.14).
-      if required && isCustom && lib.hasSuffix ".k8s.io" group then
-        fail {
-          id = "K2286";
-          message = "${declaredBy} does not set holdsData for ${group}/${kind}. ${group} is a custom API group, and Kix uses holdsData to flag resources that store data before deleting or replacing them.";
-          fix = "Add holdsData = true when deleting a ${kind} loses data stored nowhere else, such as a bucket or a snapshot. Add holdsData = false when it does not, such as a policy or a route. If the answer depends on the resource spec, set holdsData to a function (cr: ...) that returns true or false.";
-        }
-      else if required && isCustom then
+      if required && isCustom then
         fail {
           id = "K0951";
           message = "${declaredBy} does not set holdsData for ${group}/${kind}. Kix uses holdsData to flag resources that store data before deleting or replacing them.";

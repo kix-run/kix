@@ -114,7 +114,6 @@ let
     rbac = clusters;
     resolveArg = clusters;
     rules = clusters;
-    wrapHelmResource = clusters;
   };
 in
 {

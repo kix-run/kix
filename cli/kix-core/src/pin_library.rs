@@ -1025,14 +1025,6 @@ mod tests {
     #[test]
     fn the_input_must_be_a_direct_input_named_kix_that_kix_can_tag() {
         let mut locks = lock_with(github(None));
-        locks["nodes"]["root"]["inputs"] = json!({ "kixpkgs": "kix" });
-        assert!(matches!(
-            plan_for(&locks, ""),
-            Err(PinLibraryError::Input {
-                error: InputError::OldName { version: None },
-                ..
-            })
-        ));
         locks["nodes"]["root"]["inputs"] = json!({ "nixpkgs": "nixpkgs" });
         assert_eq!(
             plan_for(&locks, "").unwrap_err().to_string(),

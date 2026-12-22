@@ -128,16 +128,6 @@ let
       provider = enforcerProviderOf cluster;
     in
     [ "NetworkPolicy" ] ++ (if provider == null then [ ] else provider.out.netpol.policyKinds or [ ]);
-
-  # The instances that set the removed `platformIntents` option.
-  instancesWithIntents = lib.concatLists (
-    lib.mapAttrsToList (
-      ns: insts:
-      lib.mapAttrsToList (inst: _: "instances.${ns}.${inst}") (
-        lib.filterAttrs (_: i: (i.platformIntents or { }) != { }) insts
-      )
-    ) config.instances
-  );
 in
 {
   options.networkPolicy = lib.mkOption {
@@ -271,45 +261,11 @@ in
     '';
   };
 
-  # Refuse `instances.<ns>.<inst>.platformIntents`. The option stays declared,
-  # hidden, so the refusal can name its replacement.
-  options.instances = lib.mkOption {
-    type = lib.types.attrsOf (
-      lib.types.attrsOf (
-        lib.types.submodule {
-          options.platformIntents = lib.mkOption {
-            type = lib.types.attrsOf lib.types.anything;
-            default = { };
-            visible = false;
-            description = "Removed. Use `networkPolicy.platformIntents`.";
-          };
-        }
-      )
-    );
-  };
-
   config = lib.mkMerge [
     {
       networkPolicyEnforcer = {
         outFor = packageEnforcerFor;
         inherit policyKindsFor;
-      };
-
-      hooks.clusterProcessors.netpol-removed = _: {
-        checks = [
-          (
-            if instancesWithIntents == [ ] then
-              null
-            else
-              fail {
-                id = "K4799";
-                message = "${lib.concatStringsSep ", " instancesWithIntents} ${
-                  if builtins.length instancesWithIntents == 1 then "sets" else "set"
-                } `platformIntents`, which was removed from instances.";
-                fix = "Move each entry to `networkPolicy.platformIntents` under a cluster-unique name, and set `namespace` on namespaced entries.";
-              }
-          )
-        ];
       };
     }
     (lib.mkIf cfg.enable {

@@ -1,0 +1,3 @@
+# 2026-12-22 · `kix/lib/meta.nix` · Kix ignores a `meta` key it does not know, so a misspelt or removed key has no effect and gives no error.
+
+A package that sets `meta.podSecurity = "privileged"` would build with its namespace at `baseline` if the `[K5880]` refusal in `checkMetaStatic` went away, and the API server would then reject the pods its operator creates. Every other removed form fails as an unknown option, argument, or attribute once its refusal is gone. A removed `meta` key does not, so its refusal can never be dropped on schedule. That moved K5880 from 0.14 to 0.15, and 0.15 meets the same problem.

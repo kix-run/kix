@@ -43,7 +43,7 @@ env = kix.mkEnvVars {
 ];
 ```
 
-Packages cannot call `kix.mkEnv` (`[K0603]`). That function is available only in cluster definitions, where it creates instances for an environment (see [`kix.mkEnv`](/docs/reference/instances-and-composition/#kixmkenv)).
+Packages cannot call `kix.mkEnv`. That function is available only in cluster definitions, where it creates instances for an environment (see [`kix.mkEnv`](/docs/reference/instances-and-composition/#kixmkenv)).
 
 When merging user-supplied environment variables from `kix.options.env` (`config.env`), use [`kix.mergeEnv`](/docs/reference/package-anatomy/#escape-hatches-and-guard-helpers) so operators cannot overwrite environment variables owned by typed package options.
 
@@ -532,7 +532,7 @@ build = { self, scope, kix, ... }: {
 
 Passing a resource in `operandOf` does not add a deploy-order dependency. `kix deploy` can apply the policy before that resource so the new pods have network access as soon as they start.
 
-Omitting `selector` fails evaluation when the cluster has a network policy enforcer. Passing the removed `spec` argument fails evaluation with `[K9152]`; use `selector`, `ingress`, and `egress` instead.
+Omitting `selector` fails evaluation when the cluster has a network policy enforcer.
 
 ## endpoints
 

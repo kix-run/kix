@@ -25,7 +25,6 @@ let
     availability = null;
     replicasPerDomain = { };
     surge = { };
-    platformIntents = { };
     aliases = null;
     deps = { };
     partsOverlays = [ ];
