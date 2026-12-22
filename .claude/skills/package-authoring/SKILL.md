@@ -197,7 +197,7 @@ is a finding from the upstream source, not a default.
    concurrent-safe (then Recreate, keycloak:89-94, 455); session affinity (a
    Service setting, not a ceiling); cron or queue singletons (a ceiling on that
    workload only, or upstream's "run the scheduler in one pod" flag); one RWO
-   volume as the state (immich:173-175); one owner of an OS resource,
+   volume as the state (immich:202-205); one owner of an OS resource,
    such as a network interface. For each piece of in-memory state, also note what a
    restart loses (sessions, buffered events), since Recreate and a singleton
    make every deploy a restart; the header's `Limits:` says it.
@@ -711,7 +711,7 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | Pattern | Reference |
 |---|---|
 | Release binding, digest, `startupSeconds` in one `let` | metabase:108-118, 136-140 |
-| Shared release file for a release group | `immich/release.nix`, immich:120 |
+| Shared release file for a release group | `immich/release.nix`, immich:125 |
 | Running version published from the image (`out.version`) | echo-server:247; among several images, valkey:667 |
 | Image tag checked against the vendored release (`kix.image.checkRelease`) | cnpg-operator:236-245 |
 | Follower image tag with `tagText` and `mkDefault` | n8n:312-318, 351 |
@@ -731,7 +731,7 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | `mergeGuarded` on `settings` or `extraSpec` | tempo:494; cnpg-cluster:410, 557, 672 |
 | Migrations at start: Recreate, deadline from `startupSeconds`, probes | metabase:112-115, 271-275, 303-308 |
 | Config injection into a dependency | metabase:128-132; stackgres-database:123-131; cnpg-database:388-399 |
-| PostgreSQL extension requests with version ranges (`requestExtensions`) | immich:128-140, 199 |
+| PostgreSQL extension requests with version ranges (`requestExtensions`) | immich:133-145, 222 |
 | Contracts: consumer `assertions`, provider `check` | metabase:131; stackgres-database:547; keycloak:213; tempo:792 |
 | `pick` as an option default with `defaultText` | `cnpg-cluster/options.nix`:12-18 |
 | `pick` inline, header names the instance override (O19) | keycloak:269, header 80-81 |

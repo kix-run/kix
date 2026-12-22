@@ -3,7 +3,7 @@
 # and the server calls machine-learning endpoints of its own release, so a
 # bump changes `version` and both digests together.
 let
-  version = "3.4.3";
+  version = "4.0.1";
 in
 {
   inherit version;
@@ -11,7 +11,7 @@ in
 
   # Multi-arch index digests of `tag` (`crane digest <repository>:<tag>`).
   digests = {
-    server = "sha256:28d427a66d98fd2812211fb596639eab213d3450472b458601cf8de8d2e81440";
-    machineLearning = "sha256:a8a8c972335745250e80b45d4bbaa5f011c3d66f17729f4ecb0ce9147d07525d";
+    server = "sha256:f77527b0defb6cb2a031913d654664096258383d80888cae77c15661b9593907";
+    machineLearning = "sha256:0d8d2f2fcb6da353f4b1ed033300f96748b4a22153bea0d7c47f95053637ccc5";
   };
 }

@@ -1,0 +1,5 @@
++++
+kind = "silent"
+packages = ["experimental/immich"]
++++
+Settings that an administrator saved in Immich's admin UI can take effect again when you upgrade `immich` to Immich 4.0.1. While you used the `settings` option, an `oidc` dependency, or an `smtp` dependency, Immich 3.4.3 ignored every saved setting. Immich 4.0.1 uses a saved setting unless your cluster definition sets the same one. If you use any of the three, run `SELECT value FROM system_metadata WHERE key = 'system-config';` in the Immich database before you upgrade. The result lists the saved settings that differ from Immich's defaults, and no row means that there are none. For each one you do not want, set the value you want in `settings`. Machine learning is now on when `immich` has a `machineLearning` dependency and off when it has none, and it uses only the worker of that dependency. Immich 4.0.1 ignores what the admin UI saved for the machine learning URLs and for turning machine learning on or off. To use a worker outside the namespace, add a `kix.mkImport` with the alias `machineLearning` whose `out` sets `fqdn` and `port`.
