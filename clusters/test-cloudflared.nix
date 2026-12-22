@@ -16,6 +16,8 @@
 # After the deploy (scripts/kind-for-test.sh cloudflared):
 #   kubectl -n tunnel logs deploy/quick | grep trycloudflare.com
 #   curl https://<name>.trycloudflare.com/
+# Cloudflare can take more than 15 minutes to publish the name in DNS. Until
+# then the name does not resolve, although the pod is ready.
 #
 # Build:  kix build cloudflared
 
