@@ -1,5 +1,5 @@
-"""Shared routines for vendoring upstream CRDs and operator RBAC into kix
-packages.
+"""Shared routines for vendoring upstream CRDs, operator RBAC, and cloud IAM
+policies into kix packages.
 
 `scripts/vendor-crds.py` is the driver. A package's `crds/update.py` (the
 escape hatch for an upstream that is not a public URL) imports from here so
@@ -131,6 +131,17 @@ def roles_in(
     return [by_selector[s] for s in sorted(selectors)]
 
 
+def policy_in(text: bytes | str, *, source: str = "<input>") -> dict:
+    """The IAM policy document in a JSON file."""
+    try:
+        policy = json.loads(text)
+    except ValueError as error:
+        raise VendorError(f"{source}: not JSON: {error}") from error
+    if not isinstance(policy, dict) or not policy.get("Statement"):
+        raise VendorError(f"{source}: not an IAM policy: it has no Statement")
+    return policy
+
+
 def render(crd: dict) -> str:
     """What gets committed: the whole upstream object, sorted, so a refresh
     diff reads as what moved upstream."""
@@ -151,8 +162,8 @@ def file_name(obj: dict) -> str:
 def parse_sources(path: pathlib.Path) -> list[tuple[str, set[str]]]:
     """`sources.txt`: one public URL per line, optionally followed by the
     names of the objects to take from it (CRD names under `crds/`,
-    `Kind/name` under `rbac/`). Blank lines and `#` comments are ignored. A
-    URL with no names contributes every CRD it holds."""
+    `Kind/name` under `rbac/`, none under `iam/`). Blank lines and `#`
+    comments are ignored. A URL with no names contributes every CRD it holds."""
     entries: list[tuple[str, set[str]]] = []
     for line_number, raw in enumerate(path.read_text().splitlines(), start=1):
         line = raw.split("#", 1)[0].strip()
