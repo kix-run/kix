@@ -46,14 +46,14 @@
 # port (2000) serves the probes; the package renders no ServiceMonitor.
 #
 # Upgrades: cloudflared keeps no state, so a pod on 2026.12.2 starts from
-# nothing that 2026.12.1 left, and each pod is replaced once. All versions
-# take the flags and the token the package passes. From 2026.12.0, a
-# connection the edge rejects at the tunnel's connection limit stops instead
-# of retrying, and a connector whose connections have all stopped exits.
-# From 2026.12.1, a named tunnel whose account Cloudflare has enrolled in
-# tunnel bootstrap fetches its edge settings from api.cftunnel.com on TCP
-# 443 (or api.fed.cftunnel.com for FedRAMP) before it connects, and retries
-# while that request fails. From 2026.12.2, `--post-quantum`, which the
+# nothing that 2026.12.1 left, and each pod is replaced once. Both take the
+# same flags and the same token. From 2026.12.0, a connection the edge
+# rejects at the tunnel's connection limit stops instead of retrying, and a
+# connector whose connections have all stopped exits. From 2026.12.1, a
+# named tunnel whose account Cloudflare has enrolled in tunnel bootstrap
+# fetches its edge settings from api.cftunnel.com on TCP 443 (or
+# api.fed.cftunnel.com for FedRAMP) before it connects, and retries while
+# that request fails. From 2026.12.2, `--post-quantum`, which the
 # package does not pass, turns tunnel bootstrap on for any account, and
 # connections to the edge require TLS 1.3. Cloudflare publishes no rule on
 # which versions can upgrade to which. To go back, set `image.tag` and
