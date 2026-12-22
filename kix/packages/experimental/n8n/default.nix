@@ -120,24 +120,25 @@
 # Upgrades: n8n migrates its database when a pod starts, and every pod
 # takes a lock in the database first, so only one pod migrates. The
 # Recreate strategy stops the old main pod before the new one starts.
+# Back up the database before an upgrade and keep the encryption key with
+# the backup, because some migrations delete rows. Upstream's way back is to
+# stop both Deployments, restore that backup (or run `n8n db:revert` from
+# the newer image once for each migration), and deploy the previous package.
+#
 # n8n 3 removes some nodes and settings and changes defaults. Before moving
 # from 2.x, fix what Settings > Migration Report lists on the 2.x instance.
-# n8n 3.4.4 adds 21 database migrations to 2.49.9 and turns on encryption
-# key rotation, which encrypts new credentials with a data key kept in the
-# database. Upstream's n8n Helm chart calls the move from 2.x one way and
-# says to go back by restoring a database backup taken before the upgrade,
-# together with the encryption key. Going back is: stop both Deployments,
-# restore the backup, and deploy the previous package. In our test, n8n
-# 2.49.9 also started on a database that 3.4.4 had migrated, ran its
-# workflows, and decrypted credentials that 3.4.4 had written, but upstream
-# does not support that path. n8n 3.6.6 adds 22 database migrations to
-# 3.4.5. Some delete rows that 3.4.5 kept: type availability policies on
-# personal projects, the execution ledger backlog, and data of the opt-in
-# apps and execution limits modules. Upstream says nothing about going back
-# from 3.6.6. In our test, 3.4.5 started on a database that 3.6.6 had
-# migrated, ran its workflows, and decrypted credentials that 3.6.6 had
-# written, so going back was deploying the previous package. To keep the
-# deleted rows, back up the database before the upgrade.
+# Upstream's n8n Helm chart calls the move from 2.x one way: only restoring
+# the backup leads back.
+#
+# n8n 3.7.4 adds 11 database migrations to 3.6.6. In our test, 3.6.6 started
+# on a database that 3.7.4 had migrated, ran its workflows, resumed waiting
+# executions, and decrypted credentials that 3.7.4 had written. An instance
+# that turned on the `execution-limits` module in 3.6.6 is the exception.
+# The migrations move its instance limit to another table and delete its
+# default project limit and the audit rows of its limits, and 3.6.6 cannot
+# write to the new audit table. `n8n db:revert` does not bring back the
+# deleted values, so that instance needs the backup to go back.
+# The MongoDB nodes of 3.7.4 need MongoDB 4.4 or later.
 
 {
   scope,
@@ -147,7 +148,7 @@
 }:
 
 let
-  release = "3.6.6";
+  release = "3.7.4";
 
   name = scope.instanceName;
 
@@ -254,7 +255,7 @@ in
     image = kix.options.image {
       repository = "docker.io/n8nio/n8n";
       tag = release;
-      digest = "sha256:fa684c10c77035ade488097fb854fbe172685c4274471f10226b28ee46a6c2ec";
+      digest = "sha256:4081c664e5529bf7c67ef82a95c843a3d2ab7e338f710e8ce6c69d4719e0105c";
       description = "The n8n image, for the main instance, the workers, and the init container that writes the task-runner token.";
     };
 
@@ -311,7 +312,7 @@ in
       image = kix.options.image {
         repository = "docker.io/n8nio/runners";
         tag = release;
-        digest = "sha256:4dd30d1b26f4239f719c1d8f4ef9ae5a7d7b70ff69564c9b1ebdd70845c30d38";
+        digest = "sha256:a77de73df46ee329a28f91cc59b6955e885a0b157314b98cb8ee17ea4df04137";
         tagText = "config.image.tag";
         description = "The task-runner sidecar image. Its version must match the n8n image's, so its tag follows `image.tag`.";
       };
