@@ -806,11 +806,15 @@ in
             null;
       in
       {
+        # The gateways of every ceph-object-store in this namespace share
+        # `rgw` (pkg/operator/ceph/object/spec.go upstream), so it is here
+        # and not in ceph-object-store.
         serviceAccounts = lib.genAttrs [
           "cmd-reporter"
           "default"
           "mgr"
           "osd"
+          "rgw"
         ] (suffix: mkServiceAccount "rook-ceph-${suffix}");
 
         # Rook's operator manages this namespace through the first role; the

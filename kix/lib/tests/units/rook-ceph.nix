@@ -845,6 +845,31 @@ in
         && (class "archive").clusterID == "ceph-archive";
     };
 
+  # Rook starts its pods with ServiceAccounts of fixed names in the
+  # cluster's namespace, and does not create them. Without its account a
+  # pod is never created.
+  rook-ceph-service-accounts =
+    let
+      accounts = map (a: a.metadata.name) (
+        inNs "ceph" (
+          ofKind "ServiceAccount" (
+            manifests (rook {
+              others = withStore;
+            })
+          )
+        )
+      );
+    in
+    allTrue "ServiceAccounts" (
+      lib.genAttrs [
+        "rook-ceph-cmd-reporter"
+        "rook-ceph-default"
+        "rook-ceph-mgr"
+        "rook-ceph-osd"
+        "rook-ceph-rgw"
+      ] (name: builtins.elem name accounts)
+    );
+
   # The StorageClasses name the drivers, the pool, and the Secrets Rook
   # makes, and take the driver's own settings.
   rook-ceph-storage-classes =
