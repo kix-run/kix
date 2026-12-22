@@ -543,7 +543,7 @@ in
           // {
             admissionReviewVersions = [ "v1" ];
             clientConfig.service = {
-              name = webhookServiceName;
+              name = self.webhookService.out.name;
               namespace = ns;
               inherit path;
               port = 443;
@@ -638,6 +638,15 @@ in
             targetGroupBindings = mkCRD "targetgroupbindings.elbv2.k8s.aws" (
               checked
               // {
+                # The webhook refuses a change to these fields
+                # (checkImmutableFields in
+                # webhooks/elbv2/targetgroupbinding_validator.go).
+                replaceOnChange = [
+                  "spec.targetGroupARN"
+                  "spec.targetType"
+                  "spec.ipAddressType"
+                  "spec.vpcID"
+                ];
                 # updateTargetGroupBindingStatusCondition in
                 # controllers/elbv2/targetgroupbinding_controller.go.
                 readiness.condition = {

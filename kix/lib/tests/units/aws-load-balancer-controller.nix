@@ -275,6 +275,24 @@ in
     )
     || throw "${name} webhooks: ${builtins.toJSON all}";
 
+  # The API server calls a webhook as soon as its configuration exists, so
+  # the configurations wait for the Service and the pods behind it.
+  aws-load-balancer-controller-webhooks-wait-for-controller =
+    let
+      cluster = clusterWith { };
+      ms = manifests cluster;
+      service = hashOf (controllerOf cluster).raw.webhookService;
+      deployment = hashOf (controllerOf cluster).raw.deployment;
+      ours = kind: builtins.filter (c: lib.hasPrefix name c.metadata.name) (ofKind kind ms);
+      configs = ours "MutatingWebhookConfiguration" ++ ours "ValidatingWebhookConfiguration";
+    in
+    (
+      builtins.length configs == 2
+      && lib.all (c: lib.hasInfix service (dependsOn c)) configs
+      && lib.hasInfix deployment (dependsOn (byName "${name}-webhook" (ofKind "Service" ms)))
+    )
+    || throw "${name} webhook order: ${builtins.toJSON (map dependsOn configs)}";
+
   # An Ingress that reads the class waits for the webhook check, because the
   # API server refuses it until the webhook answers.
   aws-load-balancer-controller-ingress-class-order =
