@@ -17,4 +17,6 @@ Cilium drops the worker's connections to Hugging Face and the CLIP download
 never finishes. To test OCR on kind on such a host, set the Cilium MTU to
 the uplink's.
 
+- Hit again 2026-12-22 while testing Immich 4.0.1: the OCR models downloaded only after the test cluster set the Cilium value `MTU = 1400`.
+
 Cannot be tested on kind: the cause is the host's uplink MTU, not Kix, so the result depends on the machine that runs kind. The entry records the workaround.
