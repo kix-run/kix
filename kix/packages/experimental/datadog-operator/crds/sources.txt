@@ -3,5 +3,5 @@
 # so the package applies these: DatadogAgent, which a datadog-agent instance
 # writes, and DatadogAgentInternal, which the operator writes for each
 # DatadogAgent and reconciles into the agents' DaemonSet and Deployment.
-https://raw.githubusercontent.com/DataDog/datadog-operator/v1.32.0/config/crd/bases/v1/datadoghq.com_datadogagents.yaml
-https://raw.githubusercontent.com/DataDog/datadog-operator/v1.32.0/config/crd/bases/v1/datadoghq.com_datadogagentinternals.yaml
+https://raw.githubusercontent.com/DataDog/datadog-operator/v1.33.0/config/crd/bases/v1/datadoghq.com_datadogagents.yaml
+https://raw.githubusercontent.com/DataDog/datadog-operator/v1.33.0/config/crd/bases/v1/datadoghq.com_datadogagentinternals.yaml

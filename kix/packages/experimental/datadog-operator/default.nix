@@ -22,6 +22,8 @@
 #     APIServices;
 #   - create, update, and delete on ClusterRoles, ClusterRoleBindings,
 #     Roles, and RoleBindings;
+#   - delete on Jobs, and patch on CronJobs, HorizontalPodAutoscalers, and
+#     WatermarkPodAutoscalers;
 #   - create, update, and delete on every karpenter.sh kind.
 # The operator writes the agents' ClusterRoles, and the API server lets a
 # role's author grant only permissions it holds, so the role cannot simply
@@ -92,7 +94,7 @@
 let
   # meta.version, the default image.tag, and the tag in crds/sources.txt and
   # rbac/sources.txt.
-  release = "1.32.0";
+  release = "1.33.0";
 
   name = scope.instanceName;
   ns = scope.namespaceName;
@@ -128,6 +130,14 @@ in
     description = "Datadog Operator: deploys and manages the Datadog Agent and Cluster Agent from DatadogAgent resources";
     owner = "platform";
     defaultAliases = [ "datadogOperator" ];
+    # Upstream supports each release on the Kubernetes versions its
+    # end-to-end tests run on, from the lowest to the highest. No version
+    # outside them is known to fail. Move `supported` with `release`.
+    k8s.supported = {
+      minVersion = "1.19";
+      maxVersion = "1.36";
+      source = "the Datadog Operator's installation page (docs/installation.md), which points to the versions in .gitlab/ci/e2e-kubernetes-versions.yml";
+    };
     conflictsWith = [
       {
         key = "cluster:datadogOperator";
@@ -151,7 +161,7 @@ in
     image = kix.options.image {
       repository = "registry.datadoghq.com/operator";
       tag = release;
-      digest = "sha256:20e54617bbc599fadf08ded288829f854c999d4f996698c1246d00ecac59a879";
+      digest = "sha256:75604ab3033a744e9bd4754a03a906721c2c103b7d3b483856be0f743382a630";
       description = "Container image for the Datadog Operator. Its major and minor version must match the CRDs and RBAC roles bundled in this package.";
     };
 

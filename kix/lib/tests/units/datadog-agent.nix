@@ -504,9 +504,9 @@ in
     })
     || throw "datadog-agent: a DatadogAgent outside the operator's namespace was accepted";
 
-  # The DatadogAgent fields are those of operator 1.32.
+  # The DatadogAgent fields are those of operator 1.33.
   datadog-agent-operator-release =
-    (releaseAccepted "1.32.0" && releaseAccepted "1.32.4" && !(releaseAccepted "1.31.2"))
+    (releaseAccepted "1.33.0" && releaseAccepted "1.33.4" && !(releaseAccepted "1.32.4"))
     || throw "datadog-agent: the operator release check is wrong";
 
   # Under an enforcer: what each operand policy allows, and the Cluster
