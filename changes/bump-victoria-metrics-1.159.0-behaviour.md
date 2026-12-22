@@ -1,0 +1,5 @@
++++
+kind = "silent"
+packages = ["victoria-metrics-agent", "victoria-metrics-cluster"]
++++
+VictoriaMetrics 1.159.0 can stop an alert rule you wrote from firing, and can end a slow query that finished before. After a vmagent, vmselect, or vmstorage process shuts down uncleanly, for example when it runs out of memory, its `vm_app_start_timestamp` metric now has the label `prev_shutdown_unclean="true"`. If you copied VictoriaMetrics' `UncleanShutdown` alert from an earlier release, change its expression to `time() - vm_app_start_timestamp{prev_shutdown_unclean="true"} < 600`, because the old expression no longer matches. The alerts in Kix's packages do not use this metric. vmselect now also stops a query with a subquery, such as `max_over_time(rate(requests_total[5m])[1d:1m])`, and returns an error when the query runs longer than `-search.maxQueryDuration` (30 seconds by default). If a dashboard or rule needs more time, set `vmselect.extraArgs."search.maxQueryDuration"` on the `victoria-metrics-cluster` instance, for example to `"60s"`.
