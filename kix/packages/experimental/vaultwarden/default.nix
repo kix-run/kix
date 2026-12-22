@@ -53,8 +53,8 @@
 # Upstream says nothing about which versions upgrade directly to which. Its
 # 1.38.0 migrations drop the `sends.organization_uuid` column that 1.37.5
 # reads, so 1.37.5 on a migrated database becomes ready but fails every vault
-# sync. Going back means restoring a database backup taken before the
-# upgrade, then deploying the older package. Since 1.38.0, ENFORCE_SINGLE_ORG_WITH_RESET_PW_POLICY
+# sync. Going back means restoring a backup of the database and the data
+# volume taken before the upgrade, then deploying the older package. Since 1.38.0, ENFORCE_SINGLE_ORG_WITH_RESET_PW_POLICY
 # defaults to true. Since 1.37.0, Vaultwarden trusts the client IP header
 # (IP_HEADER, default X-Real-IP) only from private addresses. Set
 # IP_HEADER_TRUSTED_PROXIES in `env` when a proxy reaches it from a public
