@@ -16,7 +16,10 @@
 #
 # Gateways: 1 at availability "none" and 2 above it, on separate nodes
 # ("node") or zones ("zone"). Rook creates their PodDisruptionBudget and
-# replaces one at a time.
+# replaces one at a time. Before the first start, Rook runs a Job with the
+# Ceph image and creates the pools. On a slow cluster that can pass the five
+# minutes that `kix deploy` waits for the CephObjectStore, so pass
+# `--timeout 30m` there.
 #
 # Copies: as in ceph-block-pool, for objects and metadata alike.
 #

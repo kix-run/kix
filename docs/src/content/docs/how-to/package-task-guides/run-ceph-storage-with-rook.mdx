@@ -76,6 +76,14 @@ instances.ceph.ceph = {
 };
 ```
 
+Rook starts the Ceph daemons one at a time, which can take longer than the
+five minutes that `kix deploy` waits by default. Give the first deploy more
+time:
+
+<Command commands={["kix deploy <cluster> --timeout 30m"]} />
+
+If the deploy still stops waiting, Rook carries on. Run the same command again.
+
 After the first deploy, check that Ceph uses every disk. Rook reports the
 cluster as ready even when it skipped a disk that holds a file system:
 
@@ -159,6 +167,10 @@ An application takes the bucket as its `s3Bucket` dependency. See the
 Deploy a new `rook-ceph-operator` first and wait until every Ceph cluster is
 healthy. Then move `image` on `ceph-cluster`. Rook supports one minor release
 at a time.
+
+Rook replaces the daemons one at a time and waits for the data to have all its
+copies again, so pass a `--timeout` that fits the size of the cluster, such as
+`--timeout 30m` for a small one.
 
 Ceph cannot go back to an older version. After a Ceph upgrade, do not use
 `kix rollback` to return to a deployment with the older image. Rook would

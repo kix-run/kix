@@ -91,6 +91,13 @@
 # older image. After `image` moved to a newer Ceph release, do not use `kix
 # rollback` to a deploy with the older one; fix forward.
 #
+# Slow deploys: `kix deploy` waits three minutes without progress for the
+# CephCluster to become Ready, and five in total. Rook starts and replaces the
+# daemons one at a time, so pass `--timeout 30m` for the first deploy and for
+# a deploy that changes `image` or the resources of the daemons. Each OSD can hold an upgrade until its data has full
+# redundancy again, so a large cluster needs more. A deploy that stops waiting
+# does not stop Rook, and running it again continues to wait.
+#
 # Network policy: Ceph pods reach each other, DNS, and, where Rook's code
 # calls it, the API server. The Rook operator, the CSI driver controllers,
 # and the cluster's nodes reach the monitors, managers, OSDs, and metadata

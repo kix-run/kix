@@ -16,6 +16,10 @@
 # or in another zone ("zone"). While a standby takes over, reads and writes
 # wait. Rook creates their PodDisruptionBudget.
 #
+# Before the first start, Rook runs a Job with the Ceph image and creates the
+# pools. On a slow cluster that can pass the five minutes that `kix deploy`
+# waits for the CephFilesystem, so pass `--timeout 30m` there.
+#
 # Copies: as in ceph-block-pool, for file data and metadata alike.
 #
 # What deleting destroys: a claim's volume, when the claim is deleted and its
