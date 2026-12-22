@@ -2,14 +2,15 @@
 #
 # EKS provides a managed control plane, `aws-vpc-cni` (exclusive), CoreDNS,
 # and cloud load balancing (shadowable). The EKS-run service controller builds
-# a classic load balancer for a `LoadBalancer` Service. The AWS Load Balancer
-# Controller is not an EKS add-on (only EKS Auto Mode includes it), so a
-# cluster that wants it installs it with Helm.
+# a classic load balancer for a `LoadBalancer` Service. The package
+# `aws-load-balancer-controller` shadows this role and creates Network and
+# Application Load Balancers.
 #
 # EKS creates a `gp2` StorageClass (`kubernetes.io/aws-ebs`,
 # `WaitForFirstConsumer`) but marks no class as the default, and it has no
 # `gp3` class. With the EBS CSI driver add-on installed, a claim on `gp2`
-# binds. `storageClasses` is `absent`, so clusters create their own class, or
+# binds. Kix has no package for that driver, because AWS runs and updates the
+# add-on for each EKS version. `storageClasses` is `absent`, so clusters create their own class, or
 # import `gp2` and name it in the claim.
 #
 # The platform also has an `efs.csi.aws.com` CSIDriver object without an EFS
