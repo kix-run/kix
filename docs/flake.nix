@@ -141,7 +141,7 @@
 
           # To regenerate after dep changes: set to lib.fakeHash, rebuild,
           # paste the "got: sha256-…" hash from the error.
-          npmDepsHash = "sha256-Dyp2eMT8QVHnb2asLVq9sJgH9xSdu7dGNjHnFmg4HYQ=";
+          npmDepsHash = "sha256-01FKHAgfMp6AQMF3BWGN/zrmEzuPKno6JVB0meXDruo=";
 
           # Astro/Starlight have no install scripts we care about; keep
           # the build hermetic.
