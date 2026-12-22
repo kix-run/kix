@@ -396,7 +396,7 @@ beside the rendered Secret, which is classified `configuration` (S15;
 alertmanager, victoria-metrics-alert). Discrete variables take
 `keyRef` values; a URL-shaped credential takes `credentials.out.mkEnv` for the
 parts and `$(VAR)` expansion in an owned variable. That leaves the password
-unescaped inside the URL, so it is a `Limits:` line (vaultwarden:62-64).
+unescaped inside the URL, so it is a `Limits:` line (vaultwarden:67-69).
 Rollout through `"checksum/<name>" = <res>.out.contentHash` or `reloader.out.withReloadOn` (S10). The
 pattern table has each form.
 
@@ -718,7 +718,7 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | `kix.contracts.secret.helpers.use`, read through the binding | metabase:178-183, 228, 283 |
 | `mergeEnv` defaults and owned groups | metabase:188-251 |
 | Discrete database variables through `keyRef`, owned `_FILE` twins | metabase:205-226 |
-| URL-shaped credential through `$(VAR)` | vaultwarden:183-187, 262-284 |
+| URL-shaped credential through `$(VAR)` | vaultwarden:243-247, 321-342 |
 | `mergeArgs`, owned flags stated once with their values | `cert-manager/controller.nix`:397-416 |
 | `mergeArgs`, refused flags from owned env groups | keycloak:404-429 |
 | `mergeArgs` with `defaults` that `extraArgs` can override | node-exporter:115-150; a default kept first, `victoria-metrics-operator/operator.nix`:303-317 |
@@ -751,7 +751,7 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | Facade resources in the server's namespace named with the consumer's namespace | clickhouse-database:318 (`serverSideName`) |
 | Job whose inputs can change: fixed name with no content hash, `scope.mkJob` (sets `kix.run/rerun` automatically), and `checksum/*` only for resources reached over the network or the Kubernetes API | stackgres-database:415-430; clickhouse-database:467-484, 538 |
 | Privileges injected into a facade, with the upstream file for each, and asserted on `out` | plausible:193-216, 241-288 |
-| Migrations in an init container sharing the server's env and mounts (`kix.withMountsOn [ "migrate" "plausible" ]`) | plausible:685-690, 759; optional init container sharing only a mount, vaultwarden:227, 356 |
+| Migrations in an init container sharing the server's env and mounts (`kix.withMountsOn [ "migrate" "plausible" ]`) | plausible:685-690, 759; optional init container sharing only a mount, vaultwarden:287, 416 |
 | One volume written by an init container and read by the main containers (two mount records, one `readOnly`) | n8n:540-551, 720-721 |
 | Literal credentials refused in `env` | plausible:363-386 |
 | Config-derived egress (a port read from config) through `kix.operandPolicy`, setting `operandOf` to the resource that creates the pods (or `null` when a pod template in the build matches `selector`) | cnpg-cluster:466-482, 751-769 |

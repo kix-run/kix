@@ -103,15 +103,14 @@ in
     # second APIService v1beta1.metrics.k8s.io out.
     roles = [ "metricsApi" ];
     # The Kubernetes versions metrics-server 0.9.x supports, from the
-    # compatibility matrix in its README ("0.9.x ... 1.34+"). The matrix
-    # states no upper bound. Move the lower bound with `release`.
-    k8s = {
+    # compatibility matrix in its README ("0.9.x ... 1.34+"), which states no
+    # upper bound. Upstream's end-to-end tests run on 1.34 to 1.36. No
+    # version is known to fail: metrics-server checks no Kubernetes version
+    # when it starts, and the APIs it calls are older than 1.30, the oldest
+    # version Kix accepts. Move `supported` with `release`.
+    k8s.supported = {
       minVersion = "1.34";
-      reason = "metrics-server ${release} supports Kubernetes 1.34 and later. Deploy a Kix release with an older metrics-server package, or move the cluster to a supported Kubernetes version first";
-      supported = {
-        minVersion = "1.34";
-        source = "the Compatibility Matrix in metrics-server's README at v${release}";
-      };
+      source = "the Compatibility Matrix in metrics-server's README at v${release}";
     };
     network.intents = {
       # The API server proxies metrics.k8s.io requests to the pods.
