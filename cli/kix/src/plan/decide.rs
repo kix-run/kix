@@ -200,12 +200,16 @@ pub(crate) struct Decided {
     pub adopts: Vec<Adopted>,
 }
 
-/// A live object of the new build that no Kix cluster deploys: no record of
-/// any Kix cluster on the Kubernetes cluster names it, and it has no `Apply`
-/// entry under this Kix cluster's field manager
-/// ([`inventory::Attribution::Unattributed`]). A person or another tool
-/// made it, or a Kix cluster whose records are gone. The deploy applies the
-/// build to it, and from then on this Kix cluster deploys it.
+/// A live object of the new build that this deploy takes over: a person or
+/// another tool made it. It carries Kix's label and no record of any Kix
+/// cluster on the Kubernetes cluster names it, or it lacks Kix's label,
+/// which every object Kix applies carries, and no other Kix cluster's
+/// record names it. The deploy applies the build to it, and from then on
+/// this Kix cluster deploys it.
+///
+/// Nothing on the object itself makes it Kix's: whoever made it chose its
+/// field managers and annotations, so an `Apply` entry under this Kix
+/// cluster's field manager does not count.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Adopted {
     pub id: ResourceId,
@@ -218,7 +222,7 @@ pub(crate) struct Adopted {
 
 impl Adopted {
     /// Return the adoption of `obj`, the live object `id` of the new build,
-    /// when no Kix cluster deploys it. Kix's own definitions and records
+    /// when this deploy takes it over. Kix's own definitions and records
     /// are never adopted: every Kix cluster shares them, and no revision
     /// names them.
     fn of(
@@ -230,7 +234,13 @@ impl Adopted {
         if lifecycle::is_record(manifest) || lifecycle::is_kix_crd(manifest) {
             return None;
         }
-        if inventory::attribute(obj, tenancy) != inventory::Attribution::Unattributed {
+        let owners = tenancy.owners_of(obj);
+        let adopted = if inventory::is_labelled(obj) {
+            owners.is_empty()
+        } else {
+            owners.iter().all(|o| tenancy.is_own(o))
+        };
+        if !adopted {
             return None;
         }
         let mut managers: Vec<String> = obj

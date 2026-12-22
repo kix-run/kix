@@ -675,6 +675,11 @@ pub(crate) struct LiveObjects {
     /// GET ([`LiveObjects::read_unlabelled`]). [`LiveObjects::get`] reads
     /// them as absent: Kix did not make them.
     unlabelled: HashMap<ResourceId, DynamicObject>,
+    /// The objects [`LiveObjects::read_unlabelled`] could not GET (403),
+    /// with their resource name. [`LiveObjects::get`] reads them as unread:
+    /// one may exist without the label, and a deploy would take it over
+    /// unseen.
+    unread_gets: HashMap<ResourceId, String>,
 }
 
 /// How many objects [`LiveObjects::list`] reads at once when it reads them
@@ -819,13 +824,17 @@ impl LiveObjects {
         if self.forbidden.contains_key(&key) && !self.got.contains(rid) {
             return Live::Unread;
         }
+        if self.unread_gets.contains_key(rid) {
+            return Live::Unread;
+        }
         self.objects.get(rid).map_or(Live::Absent, Live::Present)
     }
 
     /// Read with a GET each of `ids` that [`LiveObjects::get`] reads as
-    /// absent, and hold the ones that exist without the `managed-by=kix`
-    /// label: something other than Kix made them, so a deploy would take
-    /// them over. A GET this account may not make leaves its object unread.
+    /// absent and no earlier GET answered, and hold the ones that exist
+    /// without the `managed-by=kix` label: something other than Kix made
+    /// them, so a deploy would take them over. An object this account may
+    /// not GET reads as unread from then on, which stops a plan.
     pub(crate) async fn read_unlabelled<'a>(
         &mut self,
         client: &Client,
@@ -836,20 +845,28 @@ impl LiveObjects {
 
         let mut gets = Vec::new();
         for rid in ids {
-            if !matches!(self.get(rid), Live::Absent) || self.unlabelled.contains_key(rid) {
+            if !matches!(self.get(rid), Live::Absent)
+                || self.unlabelled.contains_key(rid)
+                || self.got.contains(rid)
+            {
                 continue;
             }
             if let Some((ar, scope)) = super::discovery::find(discovery, &rid.group, &rid.kind) {
-                gets.push((rid.clone(), api_for(client, ar, scope, rid)));
+                gets.push((
+                    rid.clone(),
+                    resource_fqn(ar),
+                    api_for(client, ar, scope, rid),
+                ));
             }
         }
         gets.sort_by(|a, b| a.0.cmp(&b.0));
         gets.dedup_by(|a, b| a.0 == b.0);
-        let read: Vec<(ResourceId, Option<DynamicObject>)> =
-            futures::stream::iter(gets.into_iter().map(|(rid, api)| async move {
+        type Got = (ResourceId, String, Result<Option<DynamicObject>, ()>);
+        let read: Vec<Got> =
+            futures::stream::iter(gets.into_iter().map(|(rid, fqn, api)| async move {
                 match api.get_opt(&rid.name).await {
-                    Ok(found) => Ok((rid, found)),
-                    Err(e) if classify(&e) == FailureClass::Forbidden => Ok((rid, None)),
+                    Ok(found) => Ok((rid, fqn, Ok(found))),
+                    Err(e) if classify(&e) == FailureClass::Forbidden => Ok((rid, fqn, Err(()))),
                     Err(source) => Err(FetchError::GetError {
                         resource: rid.display_id(),
                         source,
@@ -859,9 +876,15 @@ impl LiveObjects {
             .buffer_unordered(GETS_AT_ONCE)
             .try_collect()
             .await?;
-        for (rid, found) in read {
-            if let Some(obj) = found.filter(|o| !is_labelled(o)) {
-                self.unlabelled.insert(rid, obj);
+        for (rid, fqn, found) in read {
+            match found {
+                Ok(Some(obj)) if !is_labelled(&obj) => {
+                    self.unlabelled.insert(rid, obj);
+                }
+                Ok(_) => {}
+                Err(()) => {
+                    self.unread_gets.insert(rid, fqn);
+                }
             }
         }
         Ok(())
@@ -892,13 +915,14 @@ impl LiveObjects {
     pub(crate) fn forbidden_resource(&self, rid: &ResourceId) -> Option<&str> {
         self.forbidden
             .get(&(rid.group.clone(), rid.kind.clone()))
+            .or_else(|| self.unread_gets.get(rid))
             .map(String::as_str)
     }
 }
 
 /// Return whether `obj` carries the label [`MANAGED_BY_LABEL`] names, which
 /// every listing of [`LiveObjects`] selects by.
-fn is_labelled(obj: &DynamicObject) -> bool {
+pub(crate) fn is_labelled(obj: &DynamicObject) -> bool {
     let (key, value) = MANAGED_BY_LABEL
         .split_once('=')
         .expect("the label selector names a value");

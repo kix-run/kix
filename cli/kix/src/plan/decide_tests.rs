@@ -1432,21 +1432,14 @@ fn a_first_deploy_adopts_what_was_made_before_it() {
     assert_eq!(adopted(&decided), ["made u1 kubectl-create"]);
 }
 
-/// An object a record of this Kix cluster names, or that this Kix cluster
-/// applied, is its own, and an object another Kix cluster's record names
-/// is that cluster's: neither is adopted.
+/// An object a record of this Kix cluster names is its own, and an object
+/// another Kix cluster's record names is that cluster's: neither is
+/// adopted.
 #[test]
 fn an_object_a_kix_cluster_deploys_is_not_adopted() {
     let ours = ledger(&[Rec::new("cur", PHASE_ACTIVE, true).applied("web", "1")]);
     let decided = decide_cli(&[manifest("web", "2")], vec![live("web", "1")], &ours);
     assert!(decided.adopts.is_empty());
-
-    let none = ledger(&[Rec::new("cur", PHASE_ACTIVE, true)]);
-    let applied_here = decide_cli(&[manifest("web", "2")], vec![live("web", "1")], &none);
-    assert!(
-        applied_here.adopts.is_empty(),
-        "it has this cluster's Apply entry"
-    );
 
     let theirs = Ledger::of(
         &tenancy_with(
@@ -1495,4 +1488,27 @@ fn kix_own_definitions_are_not_adopted() {
     .unwrap();
     let decided = decide_cli(&[crd], vec![live], &ledger);
     assert!(decided.adopts.is_empty());
+}
+
+/// Whoever makes an object chooses its field managers, so an `Apply` entry
+/// under this Kix cluster's manager does not make an object no record
+/// names its own, with Kix's label or without it.
+#[test]
+fn a_forged_kix_entry_does_not_hide_an_adoption() {
+    let ledger = ledger(&[Rec::new("cur", PHASE_ACTIVE, true)]);
+    let mut labelled = live("labelled", "1");
+    labelled.metadata.uid = Some("u-labelled".into());
+    let mut bare = live("bare", "1");
+    bare.metadata.labels = None;
+    bare.metadata.uid = Some("u-bare".into());
+    let decided = decide_cli(
+        &[manifest("labelled", "1"), manifest("bare", "1")],
+        vec![labelled, bare],
+        &ledger,
+    );
+    let shown: Vec<String> = adopted(&decided)
+        .into_iter()
+        .map(|a| a.split(' ').take(2).collect::<Vec<_>>().join(" "))
+        .collect();
+    assert_eq!(shown, ["bare u-bare", "labelled u-labelled"]);
 }

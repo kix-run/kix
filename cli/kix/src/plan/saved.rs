@@ -93,13 +93,13 @@ pub fn unusable(reviewed: &Plan, file: &str, cluster: &str) -> Option<String> {
                 && matches!(reviewed.conflicts, Checked::Checked { .. })
                 && matches!(reviewed.admission, Checked::Checked { .. })
                 && matches!(reviewed.prune, Checked::Checked { .. })
-                && matches!(
-                    reviewed.adopts,
-                    Checked::Checked { .. }
-                        | Checked::NotChecked {
-                            reason: NotCheckedReason::OlderKix
-                        }
-                )
+                && match reviewed.adopts {
+                    Checked::Checked { .. } => true,
+                    Checked::NotChecked {
+                        reason: NotCheckedReason::OlderKix,
+                    } => made_before_adoptions(reviewed),
+                    Checked::NotChecked { .. } => false,
+                }
         }
         MadeBy::LiveRead => reviewed.flags.is_none(),
         MadeBy::Builds => true,
@@ -141,6 +141,21 @@ pub fn unusable(reviewed: &Plan, file: &str, cluster: &str) -> Option<String> {
         ));
     }
     None
+}
+
+/// The last Kix release whose plans list no adoptions.
+const LAST_WITHOUT_ADOPTIONS: (u64, u64, u64) = (0, 14, 0);
+
+/// Return whether the Kix that made `reviewed` predates the `adopts`
+/// section, so a plan file without it is one that Kix wrote. A plan of a
+/// later Kix without it was edited.
+fn made_before_adoptions(reviewed: &Plan) -> bool {
+    let (major, minor, patch) = LAST_WITHOUT_ADOPTIONS;
+    reviewed
+        .kix
+        .version
+        .parse::<crate::version::Version>()
+        .is_ok_and(|v| v <= crate::version::Version::new(major, minor, patch))
 }
 
 /// Return the planning flags for a deploy of `cluster` gated by `reviewed`,
@@ -1285,12 +1300,22 @@ mod tests {
     }
 
     /// A dry-run plan whose adoptions read as not checked for any other
-    /// reason was edited to loosen the deploy.
+    /// reason, or whose Kix lists adoptions, was edited to loosen the
+    /// deploy.
     #[test]
     fn a_dry_run_plan_with_adoptions_marked_unchecked_is_unusable() {
         let mut edited = plan();
         edited.adopts = Checked::not_checked(NotCheckedReason::BuildsOnly);
         assert!(unusable(&edited, "p.kixplan", "c").is_some());
+
+        let mut removed = plan();
+        removed.kix.version = "0.14.1-nightly.202612230000".into();
+        removed.adopts = Checked::by_older_kix();
+        assert!(unusable(&removed, "p.kixplan", "c").is_some());
+        removed.kix.version = "0.14.0".into();
+        assert!(unusable(&removed, "p.kixplan", "c").is_none());
+        removed.kix.version = "not a version".into();
+        assert!(unusable(&removed, "p.kixplan", "c").is_some());
     }
 
     #[test]

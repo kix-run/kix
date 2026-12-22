@@ -505,6 +505,9 @@ fn write_stops(out: &mut String, plan: &Plan) -> fmt::Result {
     Ok(())
 }
 
+/// How many field managers an adopted object names.
+const MANAGERS_SHOWN: usize = 5;
+
 /// Write the objects the deploy takes over, which no Kix cluster deploys.
 /// Writes nothing when there are none.
 fn write_adopts(out: &mut String, plan: &Plan, markdown: bool) -> fmt::Result {
@@ -522,17 +525,26 @@ fn write_adopts(out: &mut String, plan: &Plan, markdown: bool) -> fmt::Result {
         "This deploy adopts {objects} made outside Kix. No Kix cluster deploys {them} now, and this deploy takes {them} over. Fields the build does not set keep their values."
     );
     // A field manager's name is whatever the tool that wrote the object
-    // chose, so it is shown as printable text.
-    let by = |a: &Adoption| match a.managers.as_slice() {
-        [] => String::new(),
-        managers => format!(
-            "made by {}",
-            managers
-                .iter()
-                .map(|m| kix::text::printable(m))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
+    // chose: shown as printable text, in a code span in Markdown, and only
+    // the first few.
+    let by = |a: &Adoption, markdown: bool| {
+        let shown = a.managers.iter().take(MANAGERS_SHOWN).map(|m| {
+            let m = kix::text::printable(m);
+            if markdown {
+                format!("`{}`", m.replace('`', "'"))
+            } else {
+                m
+            }
+        });
+        let mut names: Vec<String> = shown.collect();
+        if a.managers.len() > MANAGERS_SHOWN {
+            names.push(format!("and {} more", a.managers.len() - MANAGERS_SHOWN));
+        }
+        if names.is_empty() {
+            String::new()
+        } else {
+            format!("made by {}", names.join(", "))
+        }
     };
     if markdown {
         writeln!(out, "#### :inbox_tray: Adopted objects")?;
@@ -540,7 +552,7 @@ fn write_adopts(out: &mut String, plan: &Plan, markdown: bool) -> fmt::Result {
         writeln!(out, "{line}")?;
         writeln!(out)?;
         for a in adopts {
-            let by = by(a);
+            let by = by(a, true);
             let by = if by.is_empty() { by } else { format!(": {by}") };
             writeln!(out, "- `{}`{by}", a.resource_id())?;
         }
@@ -554,7 +566,7 @@ fn write_adopts(out: &mut String, plan: &Plan, markdown: bool) -> fmt::Result {
             "  {} {} {}",
             output::yellow("<"),
             a.resource_id(),
-            output::dim(&by(a)),
+            output::dim(&by(a, false)),
         )?;
     }
     Ok(())
@@ -1854,7 +1866,14 @@ mod tests {
             name: "builds".into(),
             group: String::new(),
             uid: "u1".into(),
-            managers: vec!["kubectl-create".into(), "evil\u{1b}[31m".into()],
+            managers: vec![
+                "kubectl-create".into(),
+                "evil\u{1b}[31m".into(),
+                "[ok](https://x) `x`".into(),
+                "d".into(),
+                "e".into(),
+                "f".into(),
+            ],
         }]);
         let text = render_text(&plan);
         assert!(
@@ -1872,7 +1891,9 @@ mod tests {
             "{markdown}"
         );
         assert!(
-            markdown.contains("- `Namespace/builds`: made by kubectl-create"),
+            markdown.contains(
+                "- `Namespace/builds`: made by `kubectl-create`, `evil⟨U+001B⟩[31m`, `[ok](https://x) 'x'`, `d`, `e`, and 1 more"
+            ),
             "{markdown}"
         );
         plan.adopts = Checked::found(Vec::new());

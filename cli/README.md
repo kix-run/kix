@@ -1436,16 +1436,21 @@ deploy` both refuse, naming the objects, a build whose plan leaves one out:
   kept orphans and `kix status` would report them missing.
 
 - **Adoptions.** `decide::decide` lists as `Adopted` each object of the
-  new build that is on the cluster, not being deleted, and attributed to no
-  Kix cluster (`inventory::attribute` gives `Unattributed`): labelled and
-  named by no record, or held apart by `read_unlabelled`. Activation
+  new build that is on the cluster, not being deleted, and that no record
+  claims (`Tenancy::owners_of`): labelled and named by no record, or held
+  apart by `read_unlabelled` and named by no other Kix cluster's record.
+  The object's own field managers do not count, since whoever made it chose
+  them. An object `read_unlabelled` may not GET reads as unread, which
+  stops the plan (K9557). Activation
   records and Kix's own CRDs are never adopted. `CheckedPlan::adopts` keeps
   the ones the engine plan writes (a deploy with `--only` adopts only its
   instances), and the document carries them as `adopts`, with each live
   `uid`. `saved::compare` refuses (`Rule::NewAdoption`) a deploy that would
   adopt an object the reviewed plan did not list with the same uid. A plan
   file without the section reads as `not_checked` with reason `older_kix`,
-  and the rule is skipped.
+  and the rule is skipped; `saved::unusable` accepts that only from a Kix
+  of 0.14.0 or earlier, so removing the section from a newer plan does not
+  turn the rule off.
 
 The result is `CheckedPlan::objects`, which the document carries as
 `objects` (`writes[]`: `kind`, `namespace`, `name`, `store_hash`,

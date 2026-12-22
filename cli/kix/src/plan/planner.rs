@@ -1248,7 +1248,12 @@ impl<'a> Planner<'a> {
         let baseline = Baseline::of_cluster(&client, build, self.report).await?;
         let ledger = ledger_for(&client, &baseline, graph, new_manifests).await?;
         let head = read_head(&client, cluster).await?;
-        let live = read_live(&client, &listed_ids(new_manifests, Some(&ledger))).await?;
+        let live = read_live(
+            &client,
+            &listed_ids(new_manifests, Some(&ledger)),
+            &made_ids(new_manifests),
+        )
+        .await?;
         let mut checked = self
             .check(
                 graph,
@@ -1443,7 +1448,12 @@ impl<'a> Planner<'a> {
         let read = match client {
             Some((client, connection)) => {
                 let head = read_head(&client, &new_graph.cluster_name).await?;
-                let live = read_live(&client, &listed_ids(&new_manifests, ledger.as_ref())).await?;
+                let live = read_live(
+                    &client,
+                    &listed_ids(&new_manifests, ledger.as_ref()),
+                    &made_ids(&new_manifests),
+                )
+                .await?;
                 Some((client, connection, live, head))
             }
             None => None,
@@ -1498,9 +1508,14 @@ impl<'a> Planner<'a> {
             None => None,
         };
         let live = match client {
-            Some(client) => {
-                Some(read_live(client, &listed_ids(&new_manifests, ledger.as_ref())).await?)
-            }
+            Some(client) => Some(
+                read_live(
+                    client,
+                    &listed_ids(&new_manifests, ledger.as_ref()),
+                    &made_ids(&new_manifests),
+                )
+                .await?,
+            ),
             None => None,
         };
         self.check(
@@ -1933,6 +1948,11 @@ pub(crate) async fn refuse_older_operator(client: &Client, cluster: &str) -> Res
 
 /// Return the objects a plan lists on the cluster: those `new_manifests`
 /// make, and those `ledger` names that the build does not make.
+/// Return the objects the build makes ([`lifecycle::made_by`]).
+fn made_ids(new_manifests: &[Value]) -> Vec<ResourceId> {
+    lifecycle::made_by(new_manifests).collect()
+}
+
 fn listed_ids(new_manifests: &[Value], ledger: Option<&Ledger>) -> Vec<ResourceId> {
     let made: HashSet<ResourceId> = lifecycle::made_by(new_manifests).collect();
     let candidates: Vec<ResourceId> = ledger
@@ -2078,7 +2098,11 @@ fn select_only(
 }
 
 /// List each kind of `ids` on the cluster behind `client`, once.
-async fn read_live(client: &Client, ids: &[ResourceId]) -> Result<LiveObjects, PlanError> {
+async fn read_live(
+    client: &Client,
+    ids: &[ResourceId],
+    made: &[ResourceId],
+) -> Result<LiveObjects, PlanError> {
     let discovery = discovery::discover_available(client)
         .await
         .map_err(|e| PlanError::Discovery(Box::new(e)))?;
@@ -2086,8 +2110,8 @@ async fn read_live(client: &Client, ids: &[ResourceId]) -> Result<LiveObjects, P
         .await
         .map_err(|e| PlanError::ReadLive(Box::new(e)))?;
     // An object made without Kix's label is not in the listing. The plan
-    // reads it, so it shows the deploy taking it over.
-    live.read_unlabelled(client, &discovery, ids)
+    // reads each one the build makes, so it shows the deploy taking it over.
+    live.read_unlabelled(client, &discovery, made)
         .await
         .map_err(|e| PlanError::ReadLive(Box::new(e)))?;
     Ok(live)
@@ -2365,6 +2389,28 @@ mod tests {
         ResourceId::new("", kind, ns, name)
     }
 
+    /// An object of the build this account may not GET may exist without
+    /// Kix's label, so it reads as unread, which stops a plan, and names
+    /// its resource.
+    #[tokio::test]
+    async fn an_object_the_plan_may_not_get_is_unread() {
+        let api = FakeApi::new([]);
+        api.fail_next("/api/v1/namespaces/app/configmaps/hidden", 1, 403);
+        let hidden = rid("ConfigMap", "app", "hidden");
+        let live = read_live(
+            &api.client(),
+            std::slice::from_ref(&hidden),
+            std::slice::from_ref(&hidden),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            live.get(&hidden),
+            crate::cluster::inventory::Live::Unread
+        ));
+        assert_eq!(live.forbidden_resource(&hidden), Some("configmaps"));
+    }
+
     /// An add-on API that does not answer stops the plan only when the plan
     /// must read an object of its group. Objects of every other kind are
     /// read as usual.
@@ -2375,7 +2421,7 @@ mod tests {
         let config_map = rid("ConfigMap", "app", "c");
         let job = ResourceId::new("batch", "Job", "app", "j");
 
-        let live = read_live(&api.client(), std::slice::from_ref(&config_map))
+        let live = read_live(&api.client(), std::slice::from_ref(&config_map), &[])
             .await
             .unwrap();
         assert!(matches!(
@@ -2383,7 +2429,7 @@ mod tests {
             crate::cluster::inventory::Live::Absent
         ));
 
-        let err = read_live(&api.client(), &[config_map, job])
+        let err = read_live(&api.client(), &[config_map, job], &[])
             .await
             .unwrap_err()
             .to_string();
