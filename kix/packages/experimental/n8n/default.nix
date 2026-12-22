@@ -147,7 +147,7 @@
 }:
 
 let
-  release = "3.6.6";
+  release = "3.7.4";
 
   name = scope.instanceName;
 
@@ -254,7 +254,7 @@ in
     image = kix.options.image {
       repository = "docker.io/n8nio/n8n";
       tag = release;
-      digest = "sha256:fa684c10c77035ade488097fb854fbe172685c4274471f10226b28ee46a6c2ec";
+      digest = "sha256:4081c664e5529bf7c67ef82a95c843a3d2ab7e338f710e8ce6c69d4719e0105c";
       description = "The n8n image, for the main instance, the workers, and the init container that writes the task-runner token.";
     };
 
@@ -311,7 +311,7 @@ in
       image = kix.options.image {
         repository = "docker.io/n8nio/runners";
         tag = release;
-        digest = "sha256:4dd30d1b26f4239f719c1d8f4ef9ae5a7d7b70ff69564c9b1ebdd70845c30d38";
+        digest = "sha256:a77de73df46ee329a28f91cc59b6955e885a0b157314b98cb8ee17ea4df04137";
         tagText = "config.image.tag";
         description = "The task-runner sidecar image. Its version must match the n8n image's, so its tag follows `image.tag`.";
       };
