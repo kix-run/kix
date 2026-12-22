@@ -82,7 +82,7 @@
   availability,
 }:
 let
-  release = "v1.158.0";
+  release = "v1.159.0";
   name = scope.instanceName;
   inherit (import ../victoria-metrics-operator/operand-placement.nix { inherit lib kix; })
     operandPlacement
