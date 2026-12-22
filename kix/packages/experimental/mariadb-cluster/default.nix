@@ -1,0 +1,1434 @@
+# mariadb-cluster: one MariaDB server, or a primary with replicas, run by
+# mariadb-operator as one k8s.mariadb.com MariaDB.
+#
+# The operator creates the StatefulSet, the volume claims, and the Services.
+# Applications should depend on a `mariadb-database` instance (alias
+# `mysqlDatabase`) instead of this package, whose only login is root.
+#
+# Dependencies:
+#   mariadbOperator (required)  a managed `mariadb-operator` instance.
+#   systemPasswords (required)  a secret in this namespace. Its keys are:
+#                                 root-password         always
+#                                 replication-password  with more than one
+#                                                       server
+#                                 metrics-password      with metrics
+#                               The operator writes these into SQL without
+#                               escaping them, so use no single quote and no
+#                               backslash.
+#   storageClasses (optional)   the class of the data volumes when
+#                               `storage.storageClass` is null.
+#   prometheus (optional)       a metrics exporter, its ServiceMonitor, and
+#                               alerts while `metrics.enabled`.
+#   s3Bucket (optional)         the bucket for backups
+#                               (kix.contracts.experimental.s3Bucket). With
+#                               it, backups run on `backup.schedule`, and a
+#                               replica that cannot continue is filled again.
+#                               Its Secret must be in this namespace.
+#   restoreBucket (optional)    the bucket `restore` reads, when it is not
+#                               `s3Bucket`.
+#
+# Minimal instance:
+#
+#   instances.data = {
+#     mariadb = {
+#       package = packages.experimental.mariadb-cluster;
+#       deps.systemPasswords = ref.data.mariadb-passwords;
+#       deps.s3Bucket = ref.data.mariadb-backups;
+#     };
+#     mariadb-passwords = {
+#       package = packages.secret;
+#       config = {
+#         source = ./secrets/mariadb-passwords.sops.yaml;
+#         keys = [ "root-password" "replication-password" "metrics-password" ];
+#       };
+#     };
+#   };
+#
+# Replication: with more than one server, the replicas follow the primary with
+# semi-synchronous replication. A commit returns to the client after one
+# replica has the transaction on disk, and the primary shows it to other
+# clients only then (rpl_semi_sync_master_wait_point = AFTER_SYNC). When the
+# primary's pod stops being ready, the operator promotes the ready replica
+# that has applied the most, and moves the Service `<instance>-primary` to it.
+# A client loses its connections and must connect again. When no replica
+# confirms within `replication.acknowledgementTimeout`, the primary carries on
+# without a confirmation, and a primary that is lost in that state loses the
+# transactions no replica has.
+#
+# A server starts read-only (semiSyncBootAsReplica), and the operator makes the
+# primary writable. An old primary that comes back therefore takes no writes
+# beside the new one. It also means that a primary that restarts while no
+# operator runs stays read-only until the operator is back.
+#
+# Galera is refused: the operator archives no binary logs for it, so it has no
+# point-in-time recovery. MaxScale is refused: it is under the Business Source
+# License, and the operator fails over without it.
+#
+# Changing the number of servers:
+#   - From several to more: the operator fills each new replica from a new
+#     backup, so `s3Bucket` is needed. A volume claim left by an earlier,
+#     larger number stops it. Delete the claim first.
+#   - From several to fewer (two or more): the operator removes the last pods
+#     and leaves their claims. It refuses when one of them is the primary.
+#   - Between one and several: mariadb-operator refuses it
+#     (`<operator>-topology`), because new servers would start empty and never
+#     get the data that is there. Create a second instance with `restore` and
+#     move the applications to it.
+#
+# Switching the primary by hand: the operator owns the field that names it.
+#   kubectl patch mariadb <instance> -n <namespace> --type merge \
+#     -p '{"spec":{"replication":{"primary":{"podIndex":1}}}}'
+#
+# Passwords: the operator sets a changed root password once the servers are
+# ready. A changed replication password takes effect at the next switch of
+# the primary, so switch it by hand after the change. With a secret whose value
+# Kix cannot see (packages.secret-ref), the operator notices a change only
+# at its next look at the object, up to 11 hours later for the metrics user,
+# unless the Secret has the label `k8s.mariadb.com/watch`.
+#
+# TLS: the operator runs a certificate authority for each MariaDB. The CA is
+# valid for three years and a server certificate for three months. Each renewal
+# restarts the servers one at a time, about every 60 days. Clients find the CA
+# in the Secret `<instance>-ca-bundle`, key `ca.crt`, in this namespace. To
+# use certificates of your own, set `extraSpec.tls` (docs/tls.md upstream).
+#
+# Backups: a PhysicalBackup `<instance>-backup` copies the data files with
+# mariadb-backup, from a replica when one is ready. To take one now:
+#   kubectl patch physicalbackup <instance>-backup -n <namespace> \
+#     --type merge -p '{"spec":{"schedule":{"onDemand":"1"}}}'
+# with a new value each time.
+#
+# Point-in-time recovery: an agent beside the primary uploads each finished
+# binary log, and looks for them every ten minutes. The log in use is not
+# uploaded, so losing every server loses the writes since the last upload. A
+# binary log is finished at `max_binlog_size` (256 MiB here) or when the
+# server restarts. To bound the loss on a quiet server, run FLUSH BINARY
+# LOGS on a schedule, or lower `settings.max_binlog_size`. The operator never
+# deletes archived logs. Delete them with an expiry rule on the bucket that is
+# at least as long as `backup.retention`.
+#
+# Restore: create a new instance with `restore.prefix` set to the
+# `backup.prefix` of the old one, and `restore.targetTime` for a moment in the
+# past. The root password must be the one the old instance had at the time of
+# the backup. Users and grants come back from the backup too. The new instance
+# writes its own backups under its own prefix, which must be empty.
+#
+# Upgrades: a new patch or minor version of the image restarts the replicas
+# first, then switches the primary and restarts the old one. mariadb-upgrade
+# runs on the first start with a new version
+# (updateStrategy.mariadbAutoUpgradeEnabled). MariaDB does not start with an
+# older major.minor version on data a newer one has used, so take a backup
+# before the change. The way back is a restore into a new instance.
+#
+# Deleting the instance: Kubernetes deletes the servers, and the volume claims
+# `storage-<instance>-<n>` stay. A new instance of the same name uses them
+# again. Backups stay in the bucket.
+#
+# Network policy: with an enforcer, the package opens MariaDB (TCP 3306)
+# between the pods of this instance and from the operator, the agent (TCP
+# 5555) from the operator, and egress to the Kubernetes API and to the bucket.
+# Consumers get egress to the servers through the Service reference.
+#
+# `out`:
+#   out.host           the Service that always leads to the primary.
+#   out.readOnlyHost   the Service of the ready replicas, or null with one
+#                      server. A replica can be up to `replication.maxLag`
+#                      behind.
+#   out.port           3306, as a string.
+#   out.clusterName    the MariaDB's name, for mariadb-database.
+#   out.tls            `required` or `offered`.
+#   out.version        the MariaDB version `image.tag` names.
+#   out.extraImages    the images the operator runs in the pods.
+#
+# Alerts, with a prometheus dependency and `metrics.enabled`:
+#   MariaDBDown (critical)                 no server answers.
+#   MariaDBExporterDown (warning)          the metrics are missing.
+#   MariaDBConnectionsHigh (warning)       a server is near max_connections.
+# With several servers:
+#   MariaDBNoWritablePrimary (critical)    every server is read-only.
+#   MariaDBServerDown (warning)            one server does not answer.
+#   MariaDBReplicationBroken (warning)     a replica has stopped.
+#   MariaDBReplicationLagHigh (warning)    a replica is behind by more than
+#                                          `metrics.maxReplicationLag`.
+#   MariaDBSemiSyncOff (warning)           commits wait for no replica.
+# With `s3Bucket`, from the series of kube-state-metrics:
+#   MariaDBBackupMissing (warning)         the last backup is older than
+#                                          `metrics.maxBackupAge`.
+#   MariaDBBackupNeverCompleted (warning)  there is no completed backup.
+# KubePersistentVolumeFillingUp and KubeJobFailed in prometheus-default-rules
+# cover a full volume and a failed backup Job. No metric shows that the upload
+# of binary logs has stopped. The MariaDB's condition says so
+# (reason ArchiveBinlogsError).
+#
+# Escape hatches: `settings`, server variables. `extraSpec`, merged over the
+# MariaDB spec. `backup.extraStorage` and `restore.extraStorage`, merged over
+# the S3 settings. The fields each refuses are listed on it.
+#
+# Limits: no access from outside the cluster is covered by the network policy.
+# Backups take access keys only. Without `s3Bucket` nothing repairs a replica
+# whose data has split from the primary's: delete its claim and pod by hand
+# only after you have a backup.
+#
+# root = the MariaDB.
+
+{
+  scope,
+  lib,
+  kix,
+  availability,
+}:
+
+let
+  name = scope.instanceName;
+  ns = scope.namespaceName;
+
+  # The operator names a backup for a replica "<name>-pb-recovery", and its
+  # Job adds a dash and a 14-digit time. Kubernetes copies the Job's name into
+  # a pod label of at most 63 characters.
+  maxNameLength = 63 - builtins.stringLength "-pb-recovery-20260102150405";
+
+  mariadbPort = 3306;
+  agentPort = 5555;
+  exporterPort = 9104;
+  exporterName = "${name}-exporter";
+  exporterUser = "metrics_exporter";
+
+  # The mysql user and group of the MariaDB image, and the operator's default.
+  uid = 999;
+
+  tcp = port: {
+    inherit port;
+    protocol = "TCP";
+  };
+
+  podSecurity = {
+    runAsNonRoot = true;
+    runAsUser = uid;
+    runAsGroup = uid;
+    fsGroup = uid;
+    fsGroupChangePolicy = "OnRootMismatch";
+    seccompProfile.type = "RuntimeDefault";
+  };
+  # MariaDB writes its socket and temporary files to the root filesystem.
+  containerSecurity = {
+    allowPrivilegeEscalation = false;
+    capabilities.drop = [ "ALL" ];
+  };
+
+  # Convert a Prometheus duration to one Go parses.
+  goDuration = d: kix.durations.fromSeconds (kix.durations.toSeconds d);
+
+  scheduleOk =
+    schedule:
+    if lib.hasPrefix "@" schedule then
+      builtins.match "@(yearly|annually|monthly|weekly|daily|midnight|hourly)" schedule != null
+    else
+      builtins.length (
+        builtins.filter builtins.isString (builtins.split "[[:space:]]+" (lib.trim schedule))
+      ) == 5;
+
+  # MariaDB reads "-" and "_" alike in a variable's name, and ignores an
+  # unknown variable that starts with "loose_".
+  canonical =
+    key: lib.removePrefix "loose_" (lib.toLower (builtins.replaceStrings [ "-" ] [ "_" ] key));
+
+  # The operator writes these to its own configuration files or sets them
+  # while the servers run (pkg/controller/replication/config.go and
+  # internal/controller/mariadb_controller_tls.go upstream). A second value
+  # would point the servers away from the port, the files, or the role that
+  # the operator expects.
+  ownedSettings = [
+    "bind_address"
+    "binlog_storage_engine"
+    "datadir"
+    "gtid_domain_id"
+    "gtid_strict_mode"
+    "log_basename"
+    "log_bin"
+    "log_slave_updates"
+    "port"
+    "read_only"
+    "require_secure_transport"
+    "server_id"
+    "skip_log_bin"
+    "skip_networking"
+    "socket"
+    "sync_binlog"
+    "tls_version"
+  ];
+  ownedPrefixes = [
+    "rpl_semi_sync_"
+    "ssl"
+  ];
+  isOwned =
+    key: builtins.elem key ownedSettings || builtins.any (p: lib.hasPrefix p key) ownedPrefixes;
+
+  isReplicated = config: config.replicas > 1;
+
+  # The major.minor version of the image, such as "12.3", or null.
+  minorOf =
+    version:
+    let
+      found = if version == null then null else builtins.match "([0-9]+\\.[0-9]+).*" version;
+    in
+    if found == null then null else builtins.head found;
+in
+{
+  meta = {
+    name = "mariadb-cluster";
+    description = "MariaDB server, or a primary with replicas, run by mariadb-operator (MariaDB)";
+    owner = "platform";
+    defaultAliases = [ "mariadb" ];
+    lifecycle = "stateful";
+  };
+
+  assertions =
+    { config, ... }:
+    let
+      keys = builtins.attrNames config.settings;
+      owned = builtins.filter (k: isOwned (canonical k)) keys;
+      multiline = builtins.filter (
+        k:
+        let
+          v = config.settings.${k};
+        in
+        builtins.isString v && lib.hasInfix "\n" v
+      ) keys;
+      misnamed = builtins.filter (k: builtins.match "[A-Za-z0-9_-]+" k == null) keys;
+      list = lib.concatStringsSep ", ";
+    in
+    [
+      {
+        assertion = builtins.stringLength name <= maxNameLength;
+        message = "The instance name \"${name}\" is ${toString (builtins.stringLength name)} characters. mariadb-operator adds to it when it names backup Jobs, and leaves ${toString maxNameLength} characters for the instance name.";
+        fix = "Shorten the instance name to at most ${toString maxNameLength} characters.";
+      }
+      {
+        assertion = builtins.match "[a-z]([-a-z0-9]*[a-z0-9])?" name != null;
+        message = "mariadb-operator names a Service \"${name}\" after this instance, and Kubernetes does not accept that name for a Service.";
+        fix = "Rename the instance. Use lowercase letters, digits, and dashes, and start with a letter.";
+      }
+      {
+        assertion = minorOf (kix.image.version config.image) != null;
+        option = "image.tag";
+        message = "image.tag \"${builtins.unsafeDiscardStringContext config.image.tag}\" names no MariaDB version that Kix can read, so mariadb-operator cannot pick the right startup script, and applications cannot check that they support the server.";
+        fix = "Use a tag that names the version, such as \"12.3.4\".";
+      }
+      {
+        assertion = scheduleOk config.backup.schedule;
+        option = "backup.schedule";
+        message = "backup.schedule is \"${config.backup.schedule}\", which is not five cron fields or a name such as \"@daily\".";
+        fix = "Write minute, hour, day of month, month, and day of week, such as \"0 2 * * *\" for 02:00 UTC every day.";
+      }
+      {
+        assertion = owned == [ ];
+        option = "settings";
+        message = "settings sets ${list owned}, which mariadb-operator or this package sets.";
+        fix = "Remove ${list owned} from settings. For TLS use tls.required, and for replication use the replication options.";
+      }
+      {
+        assertion = multiline == [ ] && misnamed == [ ];
+        option = "settings";
+        message = "settings has an entry that does not fit on one line of my.cnf: ${
+          list (lib.unique (misnamed ++ multiline))
+        }.";
+        fix = "Use only letters, digits, dashes, and underscores in the name, and no line break in the value.";
+      }
+    ]
+    ++
+      map
+        (entry: {
+          assertion = isReplicated config || entry.value != true;
+          option = entry.option;
+          message = "${entry.option} is true and replicas is 1. mariadb-operator archives and replays binary logs only for an instance with replicas.";
+          fix = "Remove ${entry.option}, or set replicas to 2 or more. An instance that already runs cannot change from one server to several.";
+        })
+        [
+          {
+            option = "backup.pointInTimeRecovery";
+            value = config.backup.pointInTimeRecovery;
+          }
+          {
+            option = "restore.binaryLogs";
+            value = if config.restore == null then null else config.restore.binaryLogs;
+          }
+        ];
+
+  options = import ./options.nix { inherit lib kix availability; };
+
+  deps.s3Bucket.assertions = kix.contracts.experimental.s3Bucket.assertions;
+  deps.restoreBucket.assertions = kix.contracts.experimental.s3Bucket.assertions;
+
+  build = [
+    (
+      {
+        self,
+        config,
+        clusterConfig,
+        mariadbOperator,
+        systemPasswords,
+        storageClasses ? null,
+        prometheus ? null,
+        s3Bucket ? null,
+        restoreBucket ? null,
+        ...
+      }:
+      let
+        operator =
+          if mariadbOperator.out ? operandSelectors then
+            mariadbOperator.out
+          else
+            scope.fail {
+              dependency = "mariadbOperator";
+              message = "The mariadbOperator dependency is not a mariadb-operator instance (for example, because it uses kix.mkImport), so Kix cannot create the MariaDB resource.";
+              fix = "Set deps.mariadbOperator = ref.<namespace>.<instance> to a packages.experimental.mariadb-operator instance.";
+            };
+        operatorScope = scope.forService mariadbOperator;
+        instanceOf = dep: "${dep._meta.namespaceName or "?"}/${dep._meta.instanceName or "?"}";
+
+        replicated = isReplicated config;
+        metricsOn = config.metrics.enabled && prometheus != null;
+
+        serverSelector = operator.operandSelectors.cluster name;
+        # Every pod the operator runs for this instance has these labels: the
+        # servers, and the Jobs that back up, restore, and replay. The Jobs do
+        # not all have the servers' own labels, which the Services select.
+        dataLabels = {
+          "app.kubernetes.io/part-of" = name;
+          "app.kubernetes.io/component" = "mariadb";
+        };
+
+        passwords = kix.contracts.secret.helpers.use {
+          inherit scope;
+          arg = "systemPasswords";
+          dep = systemPasswords;
+          keys = [
+            "root-password"
+          ]
+          ++ lib.optional replicated "replication-password"
+          ++ lib.optional metricsOn "metrics-password";
+        };
+        passwordRef = key: {
+          inherit (passwords.out) name;
+          inherit key;
+        };
+        # A changed annotation makes the operator read the passwords again.
+        passwordAnnotations = lib.filterAttrs (_: v: v != null) {
+          "checksum/system-passwords" = passwords.out.contentHash or null;
+        };
+
+        version = kix.image.version config.image;
+        minor = minorOf version;
+        image =
+          if builtins.elem minor operator.serverVersions then
+            kix.image.ref config.image
+          else
+            scope.fail {
+              option = "image.tag";
+              message = "image.tag \"${builtins.unsafeDiscardStringContext config.image.tag}\" is MariaDB ${minor}. The mariadb-operator instance ${instanceOf mariadbOperator} (${operator.release}) supports only ${lib.concatStringsSep ", " operator.serverVersions}. It would start this server with the startup script of another version.";
+              fix = "Set image.tag and image.digest to a release of one of those versions.";
+            };
+
+        storageClass =
+          if config.storage.storageClass != null then
+            config.storage.storageClass
+          else if storageClasses != null then
+            storageClasses.out.storageClassName
+          else
+            null;
+
+        bk = config.backup;
+        backupOn = s3Bucket != null;
+        prefix = if bk.prefix != null then bk.prefix else "${ns}/${name}";
+        archiveOn =
+          backupOn && (if bk.pointInTimeRecovery != null then bk.pointInTimeRecovery else replicated);
+        recoverOn = backupOn && replicated && config.replication.recoverReplicas;
+
+        rs = config.restore;
+        restoreOn = rs != null;
+        restoreFrom = if restoreBucket != null then restoreBucket else s3Bucket;
+        replayOn = restoreOn && (if rs.binaryLogs != null then rs.binaryLogs else replicated);
+        sameBucket =
+          restoreOn
+          && backupOn
+          && restoreFrom.out.url == s3Bucket.out.url
+          && restoreFrom.out.bucket == s3Bucket.out.bucket;
+
+        _restoreCheck =
+          if restoreOn && restoreFrom == null then
+            scope.fail {
+              option = "restore";
+              message = "restore is set, and this instance has neither a restoreBucket nor an s3Bucket dependency, so there is no bucket to restore from.";
+              fix = "Set deps.restoreBucket = ref.<namespace>.<instance> to the bucket that holds the backups. If the new instance keeps its own backups in the same bucket, set deps.s3Bucket instead.";
+            }
+          else if sameBucket && rs.prefix == prefix then
+            scope.fail {
+              option = "restore.prefix";
+              message = "restore.prefix is \"${rs.prefix}\", which is also where this instance writes its own backups. The operator refuses to archive binary logs next to those of another MariaDB.";
+              fix = "Set backup.prefix to a new path, such as \"${prefix}-2\".";
+            }
+          else if !restoreOn && restoreBucket != null then
+            scope.fail {
+              option = "restore";
+              message = "The restoreBucket dependency is the instance ${instanceOf restoreBucket}, and restore is null, so nothing reads that bucket.";
+              fix = "To restore from it, set restore.prefix. Otherwise remove deps.restoreBucket.";
+            }
+          else
+            null;
+
+        _bucketCheck =
+          let
+            out = s3Bucket.out;
+            allowed = out.permissions or { };
+            denied = builtins.filter (p: !(allowed.${p} or true)) [
+              "read"
+              "write"
+            ];
+            expiry = out.expireAfterDays or null;
+          in
+          if !backupOn then
+            null
+          else if denied != [ ] then
+            scope.fail {
+              dependency = "s3Bucket";
+              message = "The key of the bucket ${instanceOf s3Bucket} may not ${lib.concatStringsSep " or " denied} objects. MariaDB backups are written, listed, and deleted in this bucket.";
+              fix = "Give the key read and write permission on the bucket, or set deps.s3Bucket to a bucket whose key has both.";
+            }
+          else if expiry != null && expiry * 86400 < kix.durations.toSeconds bk.retention then
+            scope.fail {
+              dependency = "s3Bucket";
+              message = "The bucket ${instanceOf s3Bucket} deletes every object after ${toString expiry} days, and backup.retention is ${bk.retention}. The bucket would delete backups, and the binary logs that belong to them, before their time.";
+              fix = "Set backup.retention to ${toString expiry}d or less, or let the bucket keep objects for longer.";
+            }
+          else
+            null;
+
+        # The replay passes a GTID to mariadb-binlog --start-position, which
+        # MariaDB 10.8 added (docs/pitr.md upstream).
+        _binaryLogCheck =
+          if (archiveOn || replayOn) && lib.versionOlder minor "10.8" then
+            let
+              option = if archiveOn then "backup.pointInTimeRecovery" else "restore.binaryLogs";
+            in
+            scope.fail {
+              inherit option;
+              message = "image.tag \"${builtins.unsafeDiscardStringContext config.image.tag}\" is MariaDB ${minor}, and ${option} is on. MariaDB can replay archived binary logs from version 10.8, so a restore of this instance to a moment between two backups would fail.";
+              fix = "Use an image of MariaDB 10.11 or later, or set ${option} to false.";
+            }
+          else
+            null;
+
+        # Return what the operator and the network policy need to know about
+        # the bucket "dep", taken as the dependency "arg".
+        storeOf =
+          arg: option: extra: dep:
+          let
+            inherit (dep.out) url credentials;
+            parsed = kix.endpoints.parseUrl url;
+            secretNamespace =
+              credentials.rawManifest.metadata.namespace or credentials._meta.namespaceName or ns;
+            secretName =
+              if builtins.unsafeDiscardStringContext secretNamespace == ns then
+                credentials.out.name
+              else
+                scope.fail {
+                  dependency = arg;
+                  message = "The key of the bucket ${instanceOf dep} is in the Secret ${credentials.out.name} in namespace ${secretNamespace}. MariaDB's backup Jobs run in namespace ${ns} and can read only Secrets there.";
+                  fix = "Set deps.${arg} to a bucket instance in namespace ${ns}. For a kix.mkImport, set out.credentials to a secret or secret-ref instance in namespace ${ns}.";
+                };
+          in
+          {
+            # The port of a store outside the cluster. Null for one inside,
+            # whose policies Kix derives from the address in the objects.
+            worldPort =
+              if !kix.endpoints.isClusterHost clusterConfig.clusterDomain parsed.host then
+                parsed.port
+              else if builtins.hasContext url || !kix.endpoints.egressEnforced scope then
+                null
+              else
+                scope.fail {
+                  dependency = arg;
+                  message = "deps.${arg} has url \"${url}\", a host inside the cluster that no Kix instance provides. This cluster blocks outgoing traffic that no network policy allows, and Kix cannot write a policy for a host it does not run.";
+                  fix = "Set deps.${arg} to a bucket instance that Kix manages, such as a packages.experimental.garage-bucket instance. For a store outside the cluster, set out.url of the kix.mkImport to its address there.";
+                };
+            # Return "storage.s3" for the objects below "path".
+            s3 =
+              path:
+              kix.mergeGuarded
+                {
+                  inherit scope option;
+                  locked =
+                    map
+                      (path: {
+                        inherit path;
+                        use = "deps.${arg}";
+                      })
+                      [
+                        [ "bucket" ]
+                        [ "endpoint" ]
+                        [ "region" ]
+                        [ "accessKeyIdSecretKeyRef" ]
+                        [ "secretAccessKeySecretKeyRef" ]
+                        [
+                          "tls"
+                          "enabled"
+                        ]
+                      ]
+                    ++ [
+                      {
+                        path = [ "prefix" ];
+                        use =
+                          if arg == "s3Bucket" && option == "backup.extraStorage" then "backup.prefix" else "restore.prefix";
+                      }
+                    ];
+                }
+                {
+                  inherit (dep.out) bucket region;
+                  prefix = path;
+                  # The operator takes host:port here, and the scheme in
+                  # "tls.enabled".
+                  endpoint = lib.removePrefix "http://" (lib.removePrefix "https://" url);
+                  accessKeyIdSecretKeyRef = {
+                    name = secretName;
+                    key = "accessKeyId";
+                  };
+                  secretAccessKeySecretKeyRef = {
+                    name = secretName;
+                    key = "secretAccessKey";
+                  };
+                  tls.enabled = parsed.scheme == "https";
+                }
+                extra;
+          };
+        backupStore = storeOf "s3Bucket" "backup.extraStorage" bk.extraStorage s3Bucket;
+        restoreStore = storeOf (
+          if restoreBucket != null then "restoreBucket" else "s3Bucket"
+        ) "restore.extraStorage" rs.extraStorage restoreFrom;
+
+        # What every PhysicalBackup of this instance has in common.
+        backupSpec = {
+          # Without its context: the MariaDB names these objects too, and the
+          # ones it names are applied before it.
+          mariaDbRef = {
+            inherit name;
+            # Backups run while a replica is missing.
+            waitForIt = false;
+          };
+          target = "PreferReplica";
+          podMetadata.labels = dataLabels;
+          inherit (bk) resources;
+          securityContext = containerSecurity;
+          podSecurityContext = podSecurity;
+          timeout = goDuration bk.timeout;
+          backoffLimit = 5;
+        };
+        # A schedule has no state to wait for. The alerts report a backup that
+        # fails or does not run.
+        mkBackup =
+          args:
+          scope.mkCR operator.crds.PhysicalBackup (
+            {
+              readiness = null;
+            }
+            // args
+          );
+
+        halfOfMemory =
+          let
+            memory = config.resources.limits.memory or config.resources.requests.memory or null;
+          in
+          if memory == null then null else kix.parseQuantity "memory" memory / 2;
+
+        settings =
+          lib.optionalAttrs (halfOfMemory != null) { innodb_buffer_pool_size = halfOfMemory; }
+          // lib.optionalAttrs replicated {
+            # MariaDB keeps binary logs forever by default. A replica that is
+            # down for longer than this must be filled again.
+            binlog_expire_logs_seconds = 604800;
+            max_binlog_size = 268435456;
+          }
+          // lib.mapAttrs' (k: v: lib.nameValuePair (canonical k) v) config.settings;
+        settingText =
+          v:
+          if v == true then
+            "ON"
+          else if v == false then
+            "OFF"
+          else
+            toString v;
+        myCnf =
+          "[mariadb]\n" + lib.concatStrings (lib.mapAttrsToList (k: v: "${k}=${settingText v}\n") settings);
+
+        spread = lib.optionals replicated (
+          kix.availability.spreadConstraints {
+            level = availability;
+            selector = serverSelector;
+            topology = clusterConfig.cluster.topology;
+          }
+        );
+
+        spec =
+          kix.mergeGuarded
+            {
+              inherit scope;
+              locked = [
+                {
+                  path = [ "replicas" ];
+                  use = "replicas";
+                }
+                {
+                  path = [ "image" ];
+                  use = "image";
+                }
+                {
+                  path = [ "resources" ];
+                  use = "resources";
+                }
+                {
+                  path = [ "myCnf" ];
+                  use = "settings";
+                }
+                {
+                  path = [ "myCnfConfigMapKeyRef" ];
+                  use = "settings";
+                }
+                {
+                  path = [
+                    "storage"
+                    "size"
+                  ];
+                  use = "storage.size";
+                }
+                {
+                  path = [
+                    "storage"
+                    "storageClassName"
+                  ];
+                  use = "storage.storageClass";
+                }
+                [
+                  "storage"
+                  "volumeClaimTemplate"
+                ]
+                [
+                  "storage"
+                  "ephemeral"
+                ]
+                # Its Delete values remove the volumes with the MariaDB.
+                [
+                  "storage"
+                  "pvcRetentionPolicy"
+                ]
+                {
+                  path = [ "rootPasswordSecretKeyRef" ];
+                  use = "deps.systemPasswords";
+                }
+                [ "rootEmptyPassword" ]
+                {
+                  path = [
+                    "tls"
+                    "required"
+                  ];
+                  use = "tls.required";
+                }
+                [
+                  "tls"
+                  "enabled"
+                ]
+                {
+                  path = [
+                    "replication"
+                    "enabled"
+                  ];
+                  use = "replicas";
+                }
+                # The operator moves this to the server it promotes. A value
+                # from Kix would switch the primary back at every deploy.
+                [
+                  "replication"
+                  "primary"
+                  "podIndex"
+                ]
+                {
+                  path = [
+                    "replication"
+                    "replica"
+                    "replPasswordSecretKeyRef"
+                  ];
+                  use = "deps.systemPasswords";
+                }
+                {
+                  path = [
+                    "replication"
+                    "replica"
+                    "maxLagSeconds"
+                  ];
+                  use = "replication.maxLag";
+                }
+                {
+                  path = [
+                    "replication"
+                    "replica"
+                    "recovery"
+                  ];
+                  use = "replication.recoverReplicas";
+                }
+                [
+                  "replication"
+                  "replica"
+                  "bootstrapFrom"
+                ]
+                {
+                  path = [
+                    "replication"
+                    "semiSyncAckTimeout"
+                  ];
+                  use = "replication.acknowledgementTimeout";
+                }
+                # The network policy opens the operator's default ports.
+                [
+                  "replication"
+                  "agent"
+                  "port"
+                ]
+                [
+                  "replication"
+                  "agent"
+                  "image"
+                ]
+                [
+                  "replication"
+                  "initContainer"
+                  "image"
+                ]
+                [ "port" ]
+                [
+                  "podMetadata"
+                  "labels"
+                ]
+                {
+                  path = [ "bootstrapFrom" ];
+                  use = "restore";
+                }
+                {
+                  path = [ "pointInTimeRecoveryRef" ];
+                  use = "backup.pointInTimeRecovery";
+                }
+                {
+                  path = [ "metrics" ];
+                  use = "metrics";
+                }
+                [ "galera" ]
+                [ "maxScaleRef" ]
+                [ "multiCluster" ]
+                [ "suspend" ]
+                [ "database" ]
+                [ "username" ]
+                [ "passwordSecretKeyRef" ]
+                [ "passwordHashSecretKeyRef" ]
+                [ "passwordPlugin" ]
+              ];
+            }
+            (
+              {
+                inherit image myCnf;
+                inherit (config) replicas resources;
+                rootPasswordSecretKeyRef = passwordRef "root-password";
+                port = mariadbPort;
+                storage = {
+                  size = toString config.storage.size;
+                }
+                // lib.optionalAttrs (storageClass != null) { storageClassName = storageClass; };
+                tls = {
+                  enabled = true;
+                  inherit (config.tls) required;
+                };
+                podMetadata.labels = dataLabels;
+                podSecurityContext = podSecurity;
+                securityContext = containerSecurity;
+                updateStrategy = {
+                  # The operator fills in this default only when the whole
+                  # struct is empty.
+                  type = "ReplicasFirstPrimaryLast";
+                  mariadbAutoUpgradeEnabled = true;
+                  # The package names the images of the agent and the init
+                  # container itself.
+                  autoUpdateDataPlane = false;
+                };
+              }
+              // lib.optionalAttrs (config.image.pullPolicy != null) {
+                imagePullPolicy = config.image.pullPolicy;
+              }
+              // lib.optionalAttrs replicated {
+                podDisruptionBudget.maxUnavailable = 1;
+                replication = {
+                  enabled = true;
+                  primary.autoFailover = true;
+                  semiSyncEnabled = true;
+                  semiSyncWaitPoint = "AfterSync";
+                  semiSyncAckTimeout = goDuration config.replication.acknowledgementTimeout;
+                  semiSyncBootAsReplica = true;
+                  # MariaDB's default of 0 leaves the write to the operating
+                  # system. After a power loss, the primary could then lack
+                  # transactions that its replicas have.
+                  syncBinlog = 1;
+                  replica = {
+                    replPasswordSecretKeyRef = passwordRef "replication-password";
+                    maxLagSeconds = kix.durations.toSeconds config.replication.maxLag;
+                  }
+                  // lib.optionalAttrs backupOn {
+                    bootstrapFrom.physicalBackupTemplateRef.name = self.replicaSeed.out.name;
+                  }
+                  // lib.optionalAttrs recoverOn { recovery.enabled = true; };
+                  agent = {
+                    inherit (operator) image;
+                    port = agentPort;
+                    resources = {
+                      requests = {
+                        cpu = "20m";
+                        memory = "64Mi";
+                      };
+                      limits = {
+                        cpu = "1";
+                        memory = "256Mi";
+                      };
+                    };
+                    securityContext = containerSecurity;
+                  };
+                  initContainer = {
+                    inherit (operator) image;
+                    resources = {
+                      requests = {
+                        cpu = "20m";
+                        memory = "32Mi";
+                      };
+                      limits = {
+                        cpu = "500m";
+                        memory = "128Mi";
+                      };
+                    };
+                    securityContext = containerSecurity;
+                  };
+                };
+              }
+              // lib.optionalAttrs (spread != [ ]) { topologySpreadConstraints = spread; }
+              // lib.optionalAttrs archiveOn { pointInTimeRecoveryRef.name = self.archive.out.name; }
+              // lib.optionalAttrs restoreOn {
+                bootstrapFrom =
+                  (
+                    if replayOn then
+                      { pointInTimeRecoveryRef.name = self.restoreArchive.out.name; }
+                    else
+                      {
+                        s3 = restoreStore.s3 "${rs.prefix}/backups";
+                        backupContentType = "Physical";
+                      }
+                  )
+                  // {
+                    restoreJob = { inherit (bk) resources; };
+                  }
+                  // lib.optionalAttrs (rs.targetTime != null) { targetRecoveryTime = rs.targetTime; };
+              }
+            )
+            config.extraSpec;
+
+        placementProblems = kix.availability.operandProblems {
+          level = availability;
+          what = "The MariaDB \"${name}\"";
+          option = "extraSpec";
+          inherit (config) replicas;
+          podSpec = {
+            topologySpreadConstraints = spec.topologySpreadConstraints or [ ];
+          }
+          // lib.optionalAttrs (spec ? affinity) { inherit (spec) affinity; };
+          podLabels = serverSelector;
+          namespace = ns;
+          topology = clusterConfig.cluster.topology;
+          zones = clusterConfig.cluster.capabilities.availabilityZones or null;
+        };
+
+        # Read only when the scope has an enforcer (kix.operandPolicy).
+        netpol = scope.networkPolicyEnforcer.netpol;
+        mariadbPorts = [ (tcp mariadbPort) ];
+        operatorPorts = mariadbPorts ++ lib.optional replicated (tcp agentPort);
+        worldRules =
+          ports:
+          (netpol.translateIntentRules {
+            intents.store.egress = [
+              {
+                to = "world";
+                ports = map tcp (lib.unique ports);
+              }
+            ];
+          }).egressRules;
+        notNull = builtins.filter (v: v != null);
+        # The replay of binary logs reads the bucket's index from the operator's
+        # own pod (internal/controller/mariadb_controller_pitr.go upstream).
+        operatorStorePorts = notNull (lib.optional replayOn restoreStore.worldPort);
+        serverStorePorts = notNull (
+          lib.optional backupOn backupStore.worldPort ++ lib.optional restoreOn restoreStore.worldPort
+        );
+
+        writeService = if replicated then "${name}-primary" else name;
+        serverHost = i: "${name}-${toString i}.${self.internalService.out.fqdn}:${toString mariadbPort}";
+
+        exporterLabels = scope.selectorLabels // {
+          "app.kubernetes.io/component" = "exporter";
+        };
+        caMountPath = "/etc/mysqld-exporter/ca";
+      in
+      {
+        # Fills new and broken replicas. The operator copies it to an object
+        # of its own each time, and the schedule of this one never runs.
+        replicaSeed =
+          if backupOn && replicated then
+            mkBackup {
+              name = "${name}-replica-seed";
+              spec = backupSpec // {
+                schedule.suspend = true;
+                compression = "gzip";
+                # A copy is used once. The operator deletes older ones after
+                # the next.
+                maxRetention = "24h";
+                storage.s3 = backupStore.s3 "${prefix}/replicas";
+              };
+            }
+          else
+            null;
+
+        archive =
+          if archiveOn then
+            scope.mkCR operator.crds.PointInTimeRecovery {
+              name = "${name}-binlogs";
+              # The agent beside the primary uploads the logs.
+              factBehavior = {
+                endpoint = "terminate";
+                podSelector = dataLabels;
+              };
+              spec = {
+                # Without its context: the backup is applied after the MariaDB,
+                # which waits for this object.
+                physicalBackupRef.name = "${name}-backup";
+                compression = "gzip";
+                storage.s3 = backupStore.s3 "${prefix}/binlogs";
+              };
+            }
+          else
+            null;
+
+        # The operator reads the backups to restore through these two objects.
+        # The backup's schedule never runs.
+        restoreBackup =
+          if replayOn then
+            mkBackup {
+              name = "${name}-restore-backup";
+              spec = backupSpec // {
+                schedule.suspend = true;
+                storage.s3 = restoreStore.s3 "${rs.prefix}/backups";
+              };
+            }
+          else
+            null;
+        restoreArchive =
+          if replayOn then
+            scope.mkCR operator.crds.PointInTimeRecovery {
+              name = "${name}-restore-binlogs";
+              # The operator reads the index. The Job that replays the logs has
+              # the same address from restoreBackup.
+              factBehavior = {
+                endpoint = "terminate";
+                podSelector = operator.podSelector;
+                podNamespace = operatorScope.namespaceName;
+              };
+              spec = {
+                physicalBackupRef.name = self.restoreBackup.out.name;
+                compression = "gzip";
+                # With a target time, stop when the logs do not reach it. The
+                # operator would otherwise restore less and report success.
+                strictMode = rs.targetTime != null;
+                storage.s3 = restoreStore.s3 "${rs.prefix}/binlogs";
+              };
+            }
+          else
+            null;
+
+        cluster = builtins.seq _restoreCheck (
+          builtins.seq (builtins.seq _bucketCheck _binaryLogCheck) (
+            if placementProblems != [ ] then
+              scope.fail placementProblems
+            else
+              scope.mkCR operator.crds.MariaDB {
+                inherit name spec;
+                factBehavior = {
+                  endpoint = "terminate";
+                  podSelector = dataLabels;
+                };
+                annotations = passwordAnnotations;
+              }
+          )
+        );
+
+        # Applied after the MariaDB, so that the first backup, which starts at
+        # once, finds it running.
+        backup =
+          if backupOn then
+            mkBackup {
+              name = "${name}-backup";
+              requires = [ self.cluster ];
+              spec = backupSpec // {
+                schedule = {
+                  cron = bk.schedule;
+                  suspend = false;
+                  immediate = true;
+                };
+                inherit (bk) compression;
+                maxRetention = goDuration bk.retention;
+                storage.s3 = backupStore.s3 "${prefix}/backups";
+              };
+            }
+          else
+            null;
+
+        # The operator moves the primary Service to the server it promotes.
+        service = scope.mkServiceRef {
+          name = writeService;
+          selector = serverSelector;
+          ports = mariadbPorts;
+          requires = [ self.cluster ];
+        };
+        replicaService =
+          if replicated then
+            scope.mkServiceRef {
+              name = "${name}-secondary";
+              selector = serverSelector;
+              ports = mariadbPorts;
+              requires = [ self.cluster ];
+            }
+          else
+            null;
+        # Gives each server a DNS name.
+        internalService = scope.mkServiceRef {
+          name = "${name}-internal";
+          selector = serverSelector;
+          ports = mariadbPorts;
+          requires = [ self.cluster ];
+        };
+
+        operandEgress = kix.operandPolicy {
+          inherit scope;
+          name = "${name}-operand-egress";
+          operandOf = self.cluster;
+          selector = dataLabels;
+          egress = [
+            netpol.dnsEgressRule
+            (netpol.mkServiceEgressRule {
+              selector = serverSelector;
+              namespace = ns;
+              sourceNamespace = ns;
+              ports = mariadbPorts;
+            })
+          ]
+          # The agent asks the API server who calls it, and records the archived
+          # logs on the MariaDB. A backup Job records its position on the
+          # PhysicalBackup.
+          ++ lib.optional replicated netpol.apiServerEgressRule
+          ++ lib.optionals (serverStorePorts != [ ]) (worldRules serverStorePorts);
+        };
+        operandIngress = kix.operandPolicy {
+          inherit scope;
+          name = "${name}-operand-ingress";
+          operandOf = self.cluster;
+          selector = dataLabels;
+          ingress = [
+            (netpol.mkCallerIngressRule {
+              callerSelector = dataLabels;
+              callerNamespace = ns;
+              ports = mariadbPorts;
+            })
+            (netpol.mkCallerIngressRule {
+              callerSelector = operator.podSelector;
+              callerNamespace = operatorScope.namespaceName;
+              ports = operatorPorts;
+            })
+          ]
+          ++ lib.optional metricsOn (
+            netpol.mkCallerIngressRule {
+              callerSelector = exporterLabels;
+              callerNamespace = ns;
+              ports = mariadbPorts;
+            }
+          );
+        };
+        # Prometheus names the server to scrape in its request, so no address in
+        # the exporter's pod tells Kix about this connection.
+        exporterEgress =
+          if metricsOn then
+            kix.operandPolicy {
+              inherit scope;
+              name = "${exporterName}-egress";
+              operandOf = null;
+              selector = exporterLabels;
+              egress = [
+                netpol.dnsEgressRule
+                (netpol.mkServiceEgressRule {
+                  selector = serverSelector;
+                  namespace = ns;
+                  sourceNamespace = ns;
+                  ports = mariadbPorts;
+                })
+              ];
+            }
+          else
+            null;
+        # The operator sets up replication and users over MariaDB's own
+        # protocol, and asks the agent for the position of each server.
+        operatorEgress = kix.operandPolicy {
+          scope = operatorScope;
+          name = "${ns}-${name}-operator-egress";
+          operandOf = null;
+          selector = operator.podSelector;
+          egress = [
+            (netpol.mkServiceEgressRule {
+              selector = serverSelector;
+              namespace = ns;
+              sourceNamespace = operatorScope.namespaceName;
+              ports = operatorPorts;
+            })
+          ]
+          ++ lib.optionals (operatorStorePorts != [ ]) (worldRules operatorStorePorts);
+        };
+
+        metricsUser =
+          if metricsOn then
+            scope.mkCR operator.crds.User {
+              name = exporterName;
+              annotations = passwordAnnotations;
+              spec = {
+                mariaDbRef.name = self.cluster.out.name;
+                name = exporterUser;
+                host = "%";
+                passwordSecretKeyRef = passwordRef "metrics-password";
+                # The exporter opens one connection to a server for each
+                # scrape.
+                maxUserConnections = 3;
+              };
+            }
+          else
+            null;
+        # The exporter's default collectors read the server's status and
+        # variables, SHOW ALL SLAVES STATUS, and InnoDB's compression tables.
+        # Upstream's own exporter also gets SELECT on every table, which would
+        # let the metrics password read all application data.
+        metricsGrant =
+          if metricsOn then
+            scope.mkCR operator.crds.Grant {
+              name = exporterName;
+              requires = [ self.metricsUser ];
+              spec = {
+                mariaDbRef.name = self.cluster.out.name;
+                username = exporterUser;
+                host = "%";
+                database = "*";
+                table = "*";
+                privileges = [
+                  "PROCESS"
+                  "SLAVE MONITOR"
+                ];
+              };
+            }
+          else
+            null;
+
+        exporterConfig =
+          if metricsOn then
+            scope.mkResource {
+              apiVersion = "v1";
+              kind = "ConfigMap";
+              name = exporterName;
+              # The exporter takes the password from its environment.
+              data."my.cnf" = ''
+                [client]
+                user=${exporterUser}
+                ssl-ca=${caMountPath}/ca.crt
+              '';
+            }
+          else
+            null;
+
+        exporter =
+          if metricsOn then
+            {
+              name = exporterName;
+              # Prometheus scrapes each server through the exporter, so a
+              # second replica would report every series twice.
+              availability = {
+                max = "none";
+                reason = "each scrape of a MariaDB server goes through the exporter, so a second replica would only repeat every series";
+              };
+              requires = [ self.metricsGrant ];
+              spec = {
+                replicas = 1;
+                selector.matchLabels = exporterLabels;
+                template = {
+                  metadata = {
+                    labels = exporterLabels;
+                    annotations = passwordAnnotations // {
+                      "checksum/config" = self.exporterConfig.out.contentHash;
+                    };
+                  };
+                  spec = {
+                    automountServiceAccountToken = false;
+                    enableServiceLinks = false;
+                    terminationGracePeriodSeconds = 30;
+                    securityContext = {
+                      runAsNonRoot = true;
+                      runAsUser = 65534;
+                      runAsGroup = 65534;
+                      seccompProfile.type = "RuntimeDefault";
+                    };
+                    containers = [
+                      (
+                        {
+                          name = "exporter";
+                          image = kix.image.ref config.metrics.image;
+                          args = [
+                            "--config.my-cnf=/etc/mysqld-exporter/my.cnf"
+                            "--web.listen-address=:${toString exporterPort}"
+                          ];
+                          env = kix.mkEnvVars {
+                            MYSQLD_EXPORTER_PASSWORD = passwords.out.keyRef "metrics-password";
+                          };
+                          ports = [ (kix.port "metrics" exporterPort) ];
+                          # "/" answers without asking MariaDB, so a MariaDB
+                          # outage does not restart the exporter.
+                          livenessProbe.httpGet = {
+                            path = "/";
+                            port = exporterPort;
+                          };
+                          readinessProbe.httpGet = {
+                            path = "/";
+                            port = exporterPort;
+                          };
+                          inherit (config.metrics) resources;
+                          securityContext = containerSecurity // {
+                            readOnlyRootFilesystem = true;
+                          };
+                          # The exporter reads the CA at every scrape, so a
+                          # renewed CA needs no restart.
+                          volumeMounts = [
+                            {
+                              name = "ca";
+                              mountPath = caMountPath;
+                              readOnly = true;
+                            }
+                          ];
+                        }
+                        // lib.optionalAttrs (config.metrics.image.pullPolicy != null) {
+                          imagePullPolicy = config.metrics.image.pullPolicy;
+                        }
+                      )
+                    ];
+                    volumes = [
+                      {
+                        name = "ca";
+                        secret.secretName = kix.untrackedRef {
+                          name = "${name}-ca-bundle";
+                          by = self.cluster;
+                        };
+                      }
+                    ];
+                  };
+                };
+              };
+            }
+            |> kix.withMounts [
+              (kix.mount.configMap self.exporterConfig {
+                name = "config";
+                mountPath = "/etc/mysqld-exporter/my.cnf";
+                subPath = "my.cnf";
+                readOnly = true;
+              })
+            ]
+            |> scope.mkDeployment
+          else
+            null;
+
+        exporterService =
+          if metricsOn then
+            self.exporter
+            |> kix.service.fromWorkload {
+              name = exporterName;
+              labels."app.kubernetes.io/component" = "exporter";
+              ports = [
+                {
+                  name = "metrics";
+                  port = exporterPort;
+                  targetPort = "metrics";
+                  protocol = "TCP";
+                }
+              ];
+            }
+            |> scope.mkResource
+          else
+            null;
+
+        serviceMonitor =
+          if metricsOn then
+            prometheus.out.mkServiceMonitor scope {
+              inherit name;
+              spec = {
+                namespaceSelector.matchNames = [ ns ];
+                selector.matchLabels = self.exporterService.out.selector;
+                endpoints = map (
+                  i:
+                  let
+                    host = builtins.unsafeDiscardStringContext (serverHost i);
+                  in
+                  {
+                    port = "metrics";
+                    path = "/probe";
+                    params.target = [ host ];
+                    # Name the server, since the scraped address is the
+                    # exporter's.
+                    relabelings = [
+                      {
+                        targetLabel = "instance";
+                        replacement = "${name}-${toString i}";
+                      }
+                    ];
+                  }
+                  // lib.optionalAttrs (config.metrics.interval != null) { inherit (config.metrics) interval; }
+                ) (lib.range 0 (config.replicas - 1));
+              };
+            }
+          else
+            null;
+
+        root = {
+          resource = self.cluster;
+          requires = [
+            self.service
+          ]
+          ++ notNull [
+            self.replicaService
+            self.operandEgress
+            self.operandIngress
+            self.operatorEgress
+            self.exporterEgress
+          ];
+          out = {
+            host = self.service.out.fqdn;
+            readOnlyHost = if replicated then self.replicaService.out.fqdn else null;
+            port = toString mariadbPort;
+            clusterName = self.cluster.out.name;
+            tls = if config.tls.required then "required" else "offered";
+            extraImages = [ image ];
+            inherit version;
+          };
+        };
+      }
+    )
+
+    ./alerts.nix
+  ];
+}
