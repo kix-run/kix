@@ -281,6 +281,11 @@ in
                   initialDelaySeconds = 20;
                   periodSeconds = 5;
                 };
+                # A terminating pod keeps serving until the API server stops
+                # sending it admission requests, which it would otherwise
+                # refuse with failurePolicy Fail. Upstream's chart sets the
+                # same delay.
+                lifecycle.preStop.sleep.seconds = 10;
                 resources = config.webhook.resources;
                 securityContext = containerSecurityContext;
               }
