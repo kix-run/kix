@@ -1,3 +1,0 @@
-# 2026-12-17 · `kix/packages/experimental/external-secrets/` · A namespace that stops matching a ClusterExternalSecret keeps its finalizer.
-
-Found on kind with external-secrets v2.15.0. When a namespace's labels change so that a ClusterExternalSecret no longer selects it, `deleteOutdatedExternalSecrets` (`pkg/controllers/clusterexternalsecret/clusterexternalsecret_controller.go:499-512`) deletes the ExternalSecret but never removes the namespace finalizer, and the namespace has already left `provisionedNamespaces`. The finalizer stays even after the ClusterExternalSecret is deleted, so deleting that namespace hangs. It is upstream's bug, not a permission problem. Report it upstream with these steps.
