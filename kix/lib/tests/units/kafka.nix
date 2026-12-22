@@ -245,6 +245,74 @@ let
       instanceName = "shop-kafka";
     };
   };
+  # What the API server would refuse in `value`: a missing required field, a
+  # field the schema does not have, a value of another type, or one outside an
+  # enum.
+  schemaFaults =
+    path: schema: value:
+    let
+      properties = schema.properties or { };
+      additional = schema.additionalProperties or null;
+      type = schema.type or null;
+      open = schema.x-kubernetes-preserve-unknown-fields or false;
+      types = {
+        object = builtins.isAttrs value;
+        array = builtins.isList value;
+        string = builtins.isString value;
+        boolean = builtins.isBool value;
+        integer = builtins.isInt value;
+        number = builtins.isInt value || builtins.isFloat value;
+      };
+      wrongType =
+        !(schema.x-kubernetes-int-or-string or false) && type != null && !(types.${type} or true);
+    in
+    if wrongType then
+      [ "${path}: not of type ${type}" ]
+    else if builtins.isAttrs value then
+      map (field: "${path}.${field}: missing") (
+        builtins.filter (field: !(value ? ${field})) (schema.required or [ ])
+      )
+      ++ lib.concatLists (
+        lib.mapAttrsToList (
+          field: fieldValue:
+          if properties ? ${field} then
+            schemaFaults "${path}.${field}" properties.${field} fieldValue
+          else if builtins.isAttrs additional then
+            schemaFaults "${path}.${field}" additional fieldValue
+          else if open || additional == true || (properties == { } && type == "object") then
+            [ ]
+          else
+            [ "${path}.${field}: unknown" ]
+        ) value
+      )
+    else if builtins.isList value then
+      lib.concatLists (
+        lib.imap0 (
+          i:
+          schemaFaults "${path}[${toString i}]" (
+            schema.items or { x-kubernetes-preserve-unknown-fields = true; }
+          )
+        ) value
+      )
+    else
+      lib.optional (
+        schema ? enum && !(builtins.elem value schema.enum)
+      ) "${path}: ${builtins.toJSON value} is not one of ${builtins.toJSON schema.enum}";
+  # The faults of every object of a Strimzi kind in `objects`.
+  strimziFaults =
+    objects:
+    lib.concatMap (
+      object:
+      let
+        crd = builtins.fromJSON (
+          builtins.readFile (operatorFolder + "/crds/${lib.toLower object.kind}s.kafka.strimzi.io.json")
+        );
+        version = lib.last (lib.splitString "/" object.apiVersion);
+        schema =
+          (builtins.head (builtins.filter (v: v.name == version) crd.spec.versions)).schema.openAPIV3Schema;
+      in
+      schemaFaults object.kind schema.properties.spec object.spec
+    ) (builtins.filter (o: lib.hasPrefix "kafka.strimzi.io/" (o.apiVersion or "")) objects);
   contractMessages =
     out: map (a: a.message) (builtins.filter (a: !a.assertion) (contract.assertions (depOf out)));
 in
@@ -315,6 +383,59 @@ in
     in
     (builtins.length all == 17 && stray == [ ])
     || throw "sources.txt URLs not at ${release}: ${builtins.toJSON stray}";
+
+  # The API server accepts every Kafka, node pool, topic, and user, with the
+  # optional parts on and off.
+  kafka-objects-match-schemas =
+    let
+      objects =
+        modules: config:
+        manifests (kafka {
+          inherit config;
+          modules = modules ++ [ (userIn { consumer = true; }) ];
+        });
+      off = objects [ (at "none" singleNode) ] {
+        metrics.enabled = false;
+        rebalancing.enabled = false;
+      };
+      on =
+        objects
+          [
+            zone
+            withPrometheus
+          ]
+          {
+            maintenanceWindows = [ "* * 1-4 ? * SUN *" ];
+            paused = true;
+          };
+      kinds = lib.unique (map (o: o.kind) (builtins.filter (o: strimziKind o) on));
+      strimziKind = o: lib.hasPrefix "kafka.strimzi.io/" (o.apiVersion or "");
+      faults = strimziFaults off ++ strimziFaults on;
+      # The check itself reports a missing, an unknown, and a mistyped field.
+      control = strimziFaults [
+        {
+          apiVersion = "kafka.strimzi.io/v1";
+          kind = "Kafka";
+          spec = {
+            extraMetrics = { };
+            entityOperator.nope = 1;
+            cruiseControl = "on";
+          };
+        }
+      ];
+    in
+    (
+      faults == [ ]
+      && builtins.length kinds == 4
+      && builtins.all (fault: builtins.elem fault control) [
+        "Kafka.extraMetrics.prometheusEndpoint: missing"
+        "Kafka.entityOperator.nope: unknown"
+        "Kafka.cruiseControl: not of type object"
+      ]
+    )
+    || throw "Strimzi objects against their schemas: ${
+      builtins.toJSON { inherit faults kinds control; }
+    }";
 
   # At availability none: one controller and one broker, one copy, no rack, and
   # no Cruise Control. At zone: three of each, three copies with two in sync,

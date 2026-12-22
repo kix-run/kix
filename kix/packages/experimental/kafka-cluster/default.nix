@@ -858,7 +858,10 @@ in
                   };
                 }
                 // lib.optionalAttrs metricsOn {
-                  extraMetrics = withHeap "metrics.resources" config.metrics.resources;
+                  extraMetrics = withHeap "metrics.resources" config.metrics.resources // {
+                    # Required, and it has no fields yet.
+                    prometheusEndpoint = { };
+                  };
                 }
               )
               config.extraSpec;
