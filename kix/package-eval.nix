@@ -77,8 +77,9 @@ let
   # Auto-instantiation refuses a key that two shelf packages answer, so the
   # shelf keeps one implementation per contested required key: the
   # single-node clickhouse for `clickhouse`, the loki package for `loki`,
-  # and StackGres for `postgres` and `database`. The packages left out
-  # are still evaluated as their own instances.
+  # StackGres for `postgres` and `database`, and garage-bucket for
+  # `s3Bucket`. The packages left out are still evaluated as their own
+  # instances.
   #
   # Kix refuses to add a package that runs once per cluster, such as an
   # operator, beside its only consumer, so those entries name a namespace of
@@ -104,6 +105,7 @@ let
       )
       (
         removeAttrs packages [
+          "ceph-object-bucket"
           "clickhouse-cluster"
           "cnpg-cluster"
           "cnpg-database"
@@ -202,8 +204,12 @@ let
         datadog-agent
         kubevirt
         tailscale
+        rook-ceph-operator
         velero
         ;
+      ceph-cluster = instance: shared.ceph-cluster (instance // { encrypted = true; });
+      ceph-filesystem = shared.ceph-daemons;
+      ceph-object-store = shared.ceph-daemons;
       # The node options `settings.zfs-localpv` sets.
       zfs-localpv =
         instance:
@@ -217,6 +223,40 @@ let
       loki-logs = shared.vectorAgent;
       clickhouse-logs = shared.vectorAgent;
     };
+
+  # A Rook operator in its own namespace, with the approvals of its pods.
+  rookOperator =
+    let
+      instance = {
+        namespace = "rook-ceph";
+        name = "rook-ceph-operator";
+      };
+    in
+    {
+      imports = [ ((import ../clusters/approvals.nix).rook-ceph-operator instance) ];
+      namespaces.rook-ceph = { };
+      instances.rook-ceph.rook-ceph-operator.package = packages.rook-ceph-operator;
+    };
+
+  # Disks on three nodes.
+  cephDisks = lib.genAttrs [ "node-a" "node-b" "node-c" ] (node: {
+    devices = [ "/dev/disk/by-id/virtio-${node}" ];
+  });
+
+  # A module with a ceph-cluster instance in `namespace` and its operator.
+  cephCluster = namespace: {
+    imports = [
+      rookOperator
+      ((import ../clusters/approvals.nix).ceph-cluster {
+        inherit namespace;
+        name = "storage";
+      })
+    ];
+    instances.${namespace}.storage = {
+      package = packages.ceph-cluster;
+      config.storage.nodes = cephDisks;
+    };
+  };
 
   # What a package needs beyond its defaults. `config` is the instance
   # config, `instances` are added to the package's namespace, and `module`
@@ -271,6 +311,54 @@ let
         };
       };
     };
+    ceph-block-pool = {
+      config.volumeSnapshotClasses.ceph-block = { };
+      module = namespace: {
+        imports = [ (cephCluster namespace) ];
+        instances.${namespace}.snapshot-controller.package = packages.snapshot-controller;
+      };
+    };
+    # Both kinds of storage, encrypted, so every host access is declared.
+    ceph-cluster = {
+      config.storage = {
+        nodes = cephDisks;
+        volumeSets.data = {
+          count = 3;
+          size = "10Gi";
+          storageClass = "standard";
+        };
+        encrypted = true;
+      };
+      module = _: rookOperator;
+    };
+    ceph-filesystem = {
+      config.volumeSnapshotClasses.shared = { };
+      module = namespace: {
+        imports = [ (cephCluster namespace) ];
+        instances.${namespace}.snapshot-controller.package = packages.snapshot-controller;
+      };
+    };
+    ceph-object-bucket = {
+      instances.access-key = {
+        package = packages.secret;
+        aliases = [ "accessKey" ];
+        config.stringData = {
+          accessKeyId = "id";
+          secretAccessKey = "key";
+        };
+      };
+      module = namespace: {
+        imports = [
+          (cephCluster namespace)
+          ((import ../clusters/approvals.nix).ceph-daemons {
+            inherit namespace;
+            name = "objects";
+          })
+        ];
+        instances.${namespace}.objects.package = packages.ceph-object-store;
+      };
+    };
+    ceph-object-store.module = cephCluster;
     cilium.module = _: {
       cluster.roles.cni = {
         binding = "absent";
