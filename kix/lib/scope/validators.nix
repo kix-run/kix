@@ -72,8 +72,18 @@ in
       fail,
       capabilities,
       roleStatus ? (_: "unknown"),
+      # Return the instance that provides a cluster role, or null.
+      roleProvider ? (_: null),
     }:
     let
+      # The class for which the cluster's load balancer provider creates load
+      # balancers (`out.loadBalancerClass`), or null when it names none.
+      servedClass =
+        let
+          provider = roleProvider "loadBalancer";
+          class = if provider == null then null else provider.out.loadBalancerClass or null;
+        in
+        if class == null then null else builtins.unsafeDiscardStringContext class;
 
       # Validate a required cluster capability. Throw when the capability is
       # false, return a warning when it is null, and skip checks when
@@ -303,6 +313,7 @@ in
         let
           specType = args.spec.type or (args.extra.spec.type or null);
           status = roleStatus "loadBalancer";
+          class = args.spec.loadBalancerClass or (args.extra.spec.loadBalancerClass or null);
           serviceDesc = "Service '${args.name or "unknown"}' sets type = \"LoadBalancer\", and";
         in
         if
@@ -334,10 +345,45 @@ in
                 fix = "Set `cluster.roles.loadBalancer.binding = \"shadowable\";` in the cluster definition if the cluster provides a load balancer (such as a cloud controller or MetalLB), or `\"absent\";` if it does not.";
               }
             ]
+          else if class == null && servedClass != null then
+            let
+              provider = roleProvider "loadBalancer";
+            in
+            [
+              {
+                object = {
+                  kind = "Service";
+                  name = builtins.unsafeDiscardStringContext (args.name or "unknown");
+                };
+                rule = "library.loadBalancerClassMissing";
+                message = "Service '${args.name or "unknown"}' sets type = \"LoadBalancer\" without `spec.loadBalancerClass`. ${provider.ns}/${provider.inst} creates load balancers for class \"${servedClass}\", so another controller of this cluster may create this one.";
+                fix = "Set `spec.loadBalancerClass = \"${servedClass}\";` on the Service. Kubernetes accepts the class only when it creates the Service, so delete an existing Service first, which also removes its load balancer.";
+              }
+            ]
           else
             [ ]
         else
           [ ];
+
+      # Return the load balancer provider when `args` is a LoadBalancer
+      # Service of the class it serves, or null.
+      loadBalancerClassProvider =
+        args:
+        let
+          spec = args.spec or (args.extra.spec or { });
+          class = spec.loadBalancerClass or null;
+        in
+        if
+          (args.kind or "") == "Service"
+          && (spec.type or null) == "LoadBalancer"
+          && class != null
+          && !(hasProviderClass spec)
+          && servedClass != null
+          && builtins.unsafeDiscardStringContext class == servedClass
+        then
+          roleProvider "loadBalancer"
+        else
+          null;
 
       # Check that `metrics.k8s.io` is available when a HorizontalPodAutoscaler
       # uses CPU defaults or `Resource`/`ContainerResource` metrics, or when a

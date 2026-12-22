@@ -70,6 +70,7 @@ let
     (warning "spreadMayNotSchedule" "A multi-replica workload uses required pod anti-affinity or a `DoNotSchedule` spread constraint while `cluster.capabilities.multiNode` is unset")
     (warning "metricsApiUnverified" "A workload requires `metrics.k8s.io` while `cluster.roles.metricsApi.binding` is unset")
     (warning "loadBalancerUnverified" "A Service sets `type = \"LoadBalancer\"` while `cluster.roles.loadBalancer.binding` is unset")
+    (warning "loadBalancerClassMissing" "A Service sets `type = \"LoadBalancer\"` without the `loadBalancerClass` that the cluster's load balancer provider serves")
     (warning "hostNetworkUnfiltered" "A workload uses `hostNetwork`, so network policies do not filter its traffic")
     (warning "scrapeTargetsUnread" "A Prometheus or VictoriaMetrics scraper selects targets Kix does not read")
     (warning "scrapeTargetPartlyIsolated" "Another ingress policy isolates only a subset of pods in a scrape target")

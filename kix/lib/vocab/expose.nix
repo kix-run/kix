@@ -21,6 +21,15 @@ let
         fix = "Specify port explicitly.";
       };
 
+  # Return `out.externalRouter` of an `ingressNginx` dependency, or null. An
+  # ingress controller sets it to `{ scheme = "http" | "https"; }` when the
+  # proxy for its Ingresses is a load balancer outside the cluster, such as
+  # an AWS Application Load Balancer. Requests then come from addresses
+  # outside the cluster, and the load balancer, not a certificate Secret,
+  # decides whether the host serves HTTPS.
+  externalRouterOf =
+    ingressNginx: if ingressNginx == null then null else ingressNginx.out.externalRouter or null;
+
   # Select the Gateway listener that an HTTPRoute for `host` in `scope` attaches
   # to, returning `{ scheme; port; }` or null when the gateway does not publish
   # `out.listeners`.
@@ -250,7 +259,12 @@ let
 
       scheme =
         if via == "ingress" then
-          if clusterIssuer != null then "https" else "http"
+          if externalRouterOf ingressNginx != null then
+            (externalRouterOf ingressNginx).scheme
+          else if clusterIssuer != null then
+            "https"
+          else
+            "http"
         else if listener != null then
           listener.scheme
         else
@@ -626,7 +640,8 @@ rec {
       hasExposure = info.via != null;
       useGateway = info.via == "gateway";
       useIngress = info.via == "ingress";
-      hasTls = useIngress && clusterIssuer != null;
+      outsideRouter = useIngress && externalRouterOf ingressNginx != null;
+      hasTls = useIngress && clusterIssuer != null && !outsideRouter;
       tlsSecretName = "${name}-tls";
 
       ingressClassName =
@@ -758,7 +773,7 @@ rec {
         hasExposure && scope.networkPolicyEnforcer != null && scope.networkPolicyEnforced.ingress;
 
       controllerEdgeWarnings =
-        if wantsControllerEdge && useIngress && controllerSelector == null then
+        if wantsControllerEdge && useIngress && controllerSelector == null && !outsideRouter then
           [
             {
               rule = "library.routePolicyMissing";
@@ -879,12 +894,22 @@ rec {
         scope.networkPolicyEnforcer.netpol.mkPolicy {
           mkResource = scope.mkResource;
           selector = selectorOf b;
+          # A load balancer outside the cluster connects from its own
+          # addresses, which Kix does not know, as for a LoadBalancer Service.
           ingress = [
-            (scope.networkPolicyEnforcer.netpol.mkCallerIngressRule {
-              callerSelector = controllerSelector;
-              callerNamespace = controllerNamespace;
-              ports = podPortsFor b;
-            })
+            (
+              if outsideRouter then
+                scope.networkPolicyEnforcer.netpol.mkExternalIngressRule {
+                  entities = [ "world" ];
+                  ports = podPortsFor b;
+                }
+              else
+                scope.networkPolicyEnforcer.netpol.mkCallerIngressRule {
+                  callerSelector = controllerSelector;
+                  callerNamespace = controllerNamespace;
+                  ports = podPortsFor b;
+                }
+            )
           ];
           extraArgs = {
             # Use the Kubernetes Service name rather than the Nix part key,
@@ -940,7 +965,7 @@ rec {
       };
 
       controllerEdgeParts =
-        if !(wantsControllerEdge && controllerSelector != null) then
+        if !(wantsControllerEdge && (controllerSelector != null || outsideRouter)) then
           { }
         else
           builtins.listToAttrs (
