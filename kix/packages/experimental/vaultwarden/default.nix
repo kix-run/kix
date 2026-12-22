@@ -48,13 +48,14 @@
 # ADMIN_TOKEN), `ingress` for the route, and the instance's `partsOverlays`.
 #
 # Upgrades: Vaultwarden runs its pending database migrations when it starts.
-# 1.37.5 takes over the database and the data folder that 1.36.0 left behind,
-# and adds three nullable or defaulted columns. The image's user, port,
-# health path, and start script are unchanged. Upstream says nothing about
-# which versions upgrade directly to which, or about going back. 1.36.0
-# starts on a database that 1.37.5 migrated, ignores the new columns, and
-# reads and writes the vault, so going back is a deploy of the older
-# package. Since 1.37.0, Vaultwarden trusts the client IP header
+# 1.38.0 takes over the database and the data folder that 1.37.5 left behind.
+# The image's user, port, health path, and start script are unchanged.
+# Upstream says nothing about which versions upgrade directly to which. Its
+# 1.38.0 migrations drop the `sends.organization_uuid` column that 1.37.5
+# reads, so 1.37.5 on a migrated database fails every vault sync. Going back
+# means restoring a database backup taken before the upgrade, then deploying
+# the older package. Since 1.38.0, ENFORCE_SINGLE_ORG_WITH_RESET_PW_POLICY
+# defaults to true. Since 1.37.0, Vaultwarden trusts the client IP header
 # (IP_HEADER, default X-Real-IP) only from private addresses. Set
 # IP_HEADER_TRUSTED_PROXIES in `env` when a proxy reaches it from a public
 # address. Since 1.37.5, an invalid setting in `env` stops startup.
@@ -70,7 +71,7 @@
 }:
 
 let
-  release = "1.37.5";
+  release = "1.38.0";
   name = scope.instanceName;
 
   # init-chown-data runs as root. When security.nonRoot would fail the
@@ -112,7 +113,7 @@ in
     image = kix.options.image {
       repository = "docker.io/vaultwarden/server";
       tag = "${release}-alpine";
-      digest = "sha256:bbe684a02d6b0db54256ff88eac9754f4519284a7b26314afc241fd7d0918191";
+      digest = "sha256:2a74f1a9c84a5c51a516e506628b0ceadc4b86d59612857a724f4a0f91aa9707";
       pullPolicy = null;
     };
     init.image = kix.options.image {
