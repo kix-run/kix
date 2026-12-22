@@ -130,9 +130,12 @@
 # installed External Secrets before v0.16.0. `kix deploy` then stops in its
 # dry run and applies nothing. Rewrite the stored objects first, as upstream's
 # docs/guides/migration-3.0.md describes. The new controller reconciles the
-# objects v2.15.0 left behind and keeps the Secrets they wrote. It sets no
-# finalizers on namespaces or ClusterExternalSecrets and removes those v2.15.0
-# set. It does not start with `--tls-min-version=1.0` or `1.1` in
+# objects v2.15.0 left behind and keeps the Secrets they wrote. It refuses
+# some settings of the Kubernetes, BeyondTrust, Akeyless, and Doppler
+# providers and of the MFA generator that v2.15.0 accepted or ignored. The
+# Secrets of a refused store stay and are no longer refreshed. The controller
+# sets no finalizers on namespaces or ClusterExternalSecrets and removes those
+# v2.15.0 set. It does not start with `--tls-min-version=1.0` or `1.1` in
 # `extraArgs`. Going back works. Deploying the v2.15.0 package restores the
 # old CRDs and controller, which read the objects v3.0.0 left behind and set
 # the finalizers again. The API server then drops fields that only the v3.0.0
