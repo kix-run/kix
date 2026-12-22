@@ -736,7 +736,7 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | `pick` as an option default with `defaultText` | `cnpg-cluster/options.nix`:12-18 |
 | `pick` inline, header names the instance override (O19) | keycloak:269, header 80-81 |
 | `atLeast` | valkey:124 |
-| `accept` on a builder call, per container, with pinned version in `reason` | `cert-manager/cainjector.nix`:175-181; multiple containers, `mayastor/node.nix`:80-91 |
+| `accept` on a builder call, per container, with pinned version in `reason` | `cert-manager/cainjector.nix`:172-178; multiple containers, `mayastor/node.nix`:80-91 |
 | `accept` on `importChart` (`"<Kind>/<name>"`), guarded so it covers only the expected finding | cilium:439-457, 463-473 |
 | `accept` matching an upstream manifest, naming both the pinned version and that manifest | coredns:470-476 |
 | Ceilings: package-wide, per builder | tempo:318; valkey:569, `harbor/registry.nix`:248, `harbor/jobservice.nix`:337 |
