@@ -6628,11 +6628,11 @@ let
           follows =
             jobImage {
               image = {
-                tag = "v1.21.2";
+                tag = "v1.22.1";
                 pullPolicy = "Always";
               };
             } == {
-              image = "quay.io/jetstack/cert-manager-startupapicheck:v1.21.2";
+              image = "quay.io/jetstack/cert-manager-startupapicheck:v1.22.1";
               imagePullPolicy = "Always";
             };
           own =

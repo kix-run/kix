@@ -83,12 +83,12 @@ let
     };
     "experimental/cert-manager" = {
       warns = [
-        "1.32"
-        "1.37"
+        "1.33"
+        "1.39"
       ];
       accepts = [
-        "1.33"
-        "1.36"
+        "1.34"
+        "1.38"
       ];
     };
     "experimental/cilium" = {

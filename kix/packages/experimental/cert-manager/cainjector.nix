@@ -109,7 +109,7 @@ let
     };
   };
 
-  # The binary fixes these lease names, whatever the instance is called.
+  # The binary fixes this lease name, whatever the instance is called.
   cainjectorLeaderElection = mkRoleSet scope {
     subjects = mkCainjectorSubject;
     inherit labels;
@@ -117,10 +117,7 @@ let
       "${name}-cainjector:leaderelection" = grant [
         (
           coord.leases
-          |> restrictTo [
-            "cert-manager-cainjector-leader-election"
-            "cert-manager-cainjector-leader-election-core"
-          ]
+          |> restrictTo [ "cert-manager-cainjector-leader-election" ]
           |> allow [
             "get"
             "update"
@@ -176,12 +173,12 @@ in
         {
           rule = "reliability.hasLivenessProbe";
           container = "cert-manager-cainjector";
-          reason = "cainjector v1.21.3 serves metrics only and has no health endpoint.";
+          reason = "cainjector v1.22.0 serves metrics only and has no health endpoint.";
         }
         {
           rule = "reliability.hasReadinessProbe";
           container = "cert-manager-cainjector";
-          reason = "cainjector v1.21.3 serves metrics only and has no health endpoint.";
+          reason = "cainjector v1.22.0 serves metrics only and has no health endpoint.";
         }
       ];
       spec = {
