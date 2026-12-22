@@ -518,6 +518,25 @@
       ]
     },
     {
+      "page": "package-task-guides/add-nodes-with-karpenter",
+      "scenario": "package-stacks",
+      "status": "implemented",
+      "snippets": [
+        "karpenter"
+      ]
+    },
+    {
+      "page": "package-task-guides/create-aws-load-balancers",
+      "scenario": "package-stacks",
+      "status": "implemented",
+      "snippets": [
+        "controller",
+        "traefik",
+        "ingress"
+      ],
+      "unverifiedNixBlocks": 1
+    },
+    {
       "page": "package-task-guides/autoscale-workloads-with-keda",
       "scenario": "package-stacks",
       "status": "implemented",

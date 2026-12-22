@@ -554,6 +554,7 @@ Package warnings use `library.packageWarning` unless the package declares a name
 | `library.spreadMayNotSchedule` | Multi-replica workload uses required pod anti-affinity or a `DoNotSchedule` spread constraint while `cluster.capabilities.multiNode` is unset |
 | `library.metricsApiUnverified` | Workload requires `metrics.k8s.io` while `cluster.roles.metricsApi.binding` is unset |
 | `library.loadBalancerUnverified` | `Service` sets `type: LoadBalancer` while `cluster.roles.loadBalancer.binding` is unset |
+| `library.loadBalancerClassMissing` | `Service` sets `type: LoadBalancer` without `spec.loadBalancerClass`, and the cluster's load balancer provider serves only one class |
 | `library.hostNetworkUnfiltered` | Workload uses `hostNetwork`, so network policies do not filter its traffic |
 | `library.scrapeTargetsUnread` | Prometheus or VictoriaMetrics scraper selects targets Kix does not read, so no scrape network policy is generated |
 | `library.scrapeTargetPartlyIsolated` | Another ingress policy isolates only a subset of pods in a scrape target |

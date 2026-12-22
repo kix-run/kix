@@ -1,0 +1,187 @@
+---
+title: "Add nodes with Karpenter on Amazon EKS"
+description: "Install Karpenter on an Amazon EKS cluster, give it its IAM permissions, describe the nodes it may start, and remove them again."
+---
+
+import Command from '/src/components/Command.astro';
+import Snippet from '/src/components/Snippet.astro';
+import karpenter from '/src/snippets/clusters/test-karpenter/karpenter.json';
+
+Karpenter starts EC2 instances for pods that fit on no node, and removes nodes
+that are no longer needed. Two packages set it up on Amazon EKS:
+
+- `packages.experimental.karpenter` runs the controller, version 1.15.5.
+- `packages.experimental.karpenter-node-pool` describes one kind of node. Add
+  one instance for each kind.
+
+Both packages are experimental, so any release may change them. They have not
+run on a live EKS cluster yet.
+
+## Before you start
+
+You need an EKS cluster whose definition uses `kix.flavors.eks`. See
+[Deploy to Amazon EKS](/docs/how-to/start-and-inspect/deploy-to-eks/).
+
+The cluster also needs an EKS managed node group. Karpenter must not run on
+nodes that it manages, so its pods need room on that node group, and so does
+CoreDNS, which Karpenter uses to find the AWS APIs. At availability `node`,
+Karpenter runs two replicas on two nodes. At `zone`, those nodes must be in two
+availability zones.
+
+## Describe the controller and a node pool
+
+<Snippet {...karpenter} />
+
+- `clusterName` is the name of the cluster in AWS.
+- `nodeRoles` lists the IAM roles that nodes may run as. A node pool uses the
+  only role in the list, or the one you set in `nodeClass.role`.
+- `interruptionQueue` is optional. See
+  [Drain nodes before AWS stops them](#drain-nodes-before-aws-stops-them).
+- `tags` go on every instance, volume, network interface, launch template, and
+  instance profile that Karpenter creates. A node pool adds its own in
+  `nodeClass.tags`.
+- `nodeClass` takes the fields of an `EC2NodeClass` `spec`, and `nodePool`
+  takes the fields of a `NodePool` `spec`.
+- `nodePool.limits` is required, because nothing else limits how many instances
+  Karpenter starts.
+- `nodeClass.amiSelectorTerms` has no default. With a pinned image such as
+  `al2023@v20261209`, Karpenter replaces nodes when you change the version. With
+  `@latest`, it replaces every node whenever AWS publishes an image, and
+  `kix check` warns.
+
+## Prepare AWS
+
+Kix creates nothing in AWS. Create these before the first deploy.
+
+### The controller's role
+
+`out.iamPolicies` on the `karpenter` instance holds the policies from upstream's
+installation template, filled in with your cluster name, region, account, node
+roles, and queue. Write them to a file:
+
+<Command
+  commands={[
+    "system=$(nix eval --impure --raw --expr builtins.currentSystem)",
+    "nix eval --json \".#legacyPackages.${system}.kixClusters.my-cluster\" --apply 'cluster: cluster.instances.kube-system.karpenter.out.iamPolicies' > karpenter-iam.json",
+  ]}
+/>
+
+Then attach each policy to the role that `deps.controllerIdentity` names. In
+Terraform:
+
+```hcl
+resource "aws_iam_policy" "karpenter" {
+  for_each = jsondecode(file("karpenter-iam.json"))
+  name     = "karpenter-${each.key}"
+  policy   = jsonencode(each.value)
+}
+
+resource "aws_iam_role_policy_attachment" "karpenter" {
+  for_each   = aws_iam_policy.karpenter
+  role       = aws_iam_role.karpenter_controller.name
+  policy_arn = each.value.arn
+}
+```
+
+The role must trust the ServiceAccount of the `karpenter` instance. See
+[Cloud identities](/docs/reference/instances-and-composition/#cloud-identities).
+Write the file again after you change the instance or upgrade Kix, and update
+AWS before you deploy.
+
+### The nodes' role
+
+The role in `nodeRoles` must trust `ec2.amazonaws.com` and have these AWS
+managed policies: `AmazonEKSWorkerNodePolicy`, `AmazonEKS_CNI_Policy`,
+`AmazonEC2ContainerRegistryPullOnly`, and `AmazonSSMManagedInstanceCore`.
+
+It also needs an EKS access entry. Without one, instances start but never join
+the cluster:
+
+<Command
+  commands={[
+    "aws eks create-access-entry --cluster-name my-cluster --type EC2_LINUX --principal-arn arn:aws:iam::111122223333:role/karpenter-node",
+  ]}
+/>
+
+### Subnets and security groups
+
+Tag the subnets and the security groups that new nodes should use with
+`karpenter.sh/discovery` and the cluster name as the value. To choose them
+another way, set `nodeClass.subnetSelectorTerms` and
+`nodeClass.securityGroupSelectorTerms`.
+
+## Deploy
+
+<Command commands={["kix check my-cluster", "kix deploy my-cluster"]} />
+
+The deploy waits until the node pool and its node class report `Ready`. It
+stops with an error when Karpenter rejects a setting for good, such as an
+invalid kubelet configuration. A subnet, security group, or image that does not
+exist keeps the node class not ready, and the deploy reports that condition when
+its timeout ends.
+
+To run a workload only on one pool, take the `karpenter-node-pool` instance as a
+dependency and set the pod's `nodeSelector` to `out.nodeSelector`.
+
+## Drain nodes before AWS stops them
+
+AWS gives notice before it takes back a Spot instance or stops an instance for
+maintenance. Karpenter reads these notices from an SQS queue and drains the node.
+Without a queue, it learns that a node is gone afterwards. `kix check` warns when
+a pool allows Spot instances and the `karpenter` instance has no
+`interruptionQueue`.
+
+Create the queue and the EventBridge rules that fill it from upstream's
+[CloudFormation template](https://karpenter.sh/docs/reference/cloudformation/),
+then set `interruptionQueue` to the queue's name.
+
+## How Karpenter replaces nodes
+
+Kix creates a PodDisruptionBudget for a workload at availability `node` or
+`zone`. Karpenter respects it whenever it drains a node, with one exception:
+
+- **Unused or outdated nodes.** Karpenter replaces them within
+  `nodePool.disruption.budgets`, by default one node in ten at a time.
+- **Old nodes.** Karpenter replaces a node after
+  `nodePool.template.spec.expireAfter`, by default 720 hours. It ignores
+  `nodePool.disruption.budgets` for this.
+- **The exception.** With `nodePool.template.spec.terminationGracePeriod` set,
+  Karpenter deletes the pods left on a node when that time ends, whatever their
+  PodDisruptionBudget says. The package leaves it unset.
+
+## Remove a node pool or Karpenter
+
+Remove the instances from the cluster definition, then deploy with `--prune`:
+
+<Command commands={["kix plan my-cluster --prune", "kix deploy my-cluster --prune"]} />
+
+1. Kix deletes the node pool. Karpenter drains its nodes and terminates their
+   instances. Their pods move to other nodes, or stay `Pending` when no node has
+   room. Data on the nodes' local disks is lost.
+2. When the last node is gone, Kix deletes the node class, and Karpenter deletes
+   its instance profile and launch templates.
+3. If you also removed the `karpenter` instance, Kix deletes the controller last.
+
+A PodDisruptionBudget that allows no eviction stops step 1. Kix then names the
+object it waits for, and keeps the controller until you deploy again.
+
+Keep the controller until its node pools are gone. If you delete it with
+`kubectl` first, the nodes cannot be deleted and their instances keep running. In
+that case, deploy the controller again and then remove the pools.
+
+To look for instances that were left behind, list those with the cluster's tag:
+
+<Command
+  commands={[
+    "aws ec2 describe-instances --filters Name=tag:kubernetes.io/cluster/my-cluster,Values=owned Name=tag-key,Values=karpenter.sh/nodepool --query 'Reservations[].Instances[].[InstanceId,State.Name]' --output text",
+  ]}
+/>
+
+## Limits
+
+- Kix cannot see AWS tags, roles, or access entries, so it does not check them.
+- `clusterName` must stay the same. After a change, Karpenter no longer finds the
+  instances it started.
+- With `nodePool.replicas`, a pool keeps a fixed number of nodes. That needs
+  Karpenter's `StaticCapacity` feature gate in `env.FEATURE_GATES`, and a pool
+  cannot change between the two kinds. Use a new instance.

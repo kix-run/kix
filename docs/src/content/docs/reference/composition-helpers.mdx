@@ -199,11 +199,13 @@ Even before the route resource is built, `kix.expose` populates `self.exposure` 
 | --- | --- | --- |
 | `via` | `"gateway"` \| `"ingress"` \| `null` | Active exposure mechanism when either `gateway` (claiming the gateway contract) or `ingressNginx` is wired and a hostname is resolved, or `null` otherwise. Having both `gateway` and `ingressNginx` present throws an evaluation error. |
 | `host` | string or `null` | Resolved external hostname (for example, `"grafana.example.com"`), or `null` when no hostname is configured or derived. |
-| `scheme` | `"https"` \| `"http"` \| `null` | In `"ingress"` mode, `"https"` when `clusterIssuer` is present and `"http"` otherwise. In `"gateway"` mode, derived from the matched listener on `gateway.out.listeners` (`"https"` for `HTTPS`, `"http"` for `HTTP`), or `null` when the gateway publishes no `out.listeners`. `null` when `via == null`. |
+| `scheme` | `"https"` \| `"http"` \| `null` | In `"ingress"` mode, `ingressNginx.out.externalRouter.scheme` when the controller sets it, else `"https"` when `clusterIssuer` is present and `"http"` otherwise. In `"gateway"` mode, derived from the matched listener on `gateway.out.listeners` (`"https"` for `HTTPS`, `"http"` for `HTTP`), or `null` when the gateway publishes no `out.listeners`. `null` when `via == null`. |
 | `url` | string | Full external URL (`"${scheme}://${host}"`, with `:<port>` appended when a Gateway listener uses a non-default port). Throws an evaluation error when `urlOrNull == null`. |
 | `urlOrNull` | string or `null` | Full external URL when `scheme != null` and `host != null`, or `null` when unexposed or when the gateway publishes no `out.listeners`. |
 
 In `"ingress"` mode, when a `clusterIssuer` dependency is bound, `kix.expose` applies `clusterIssuer.out.withCert` to annotate the `Ingress` and populate `spec.tls` (`secretName = "<name>-tls"`, where `<name>` is the route's name: the instance name, or `<instance>-<route>`). In `"gateway"` mode, TLS termination is owned by the Gateway listener and no `Certificate` resource is created by `kix.expose`.
+
+Some Ingress controllers route through a load balancer outside the cluster, such as an AWS Application Load Balancer. Their package sets `out.externalRouter = { scheme = "https"; }` (or `"http"`) on the `ingressNginx` dependency. `self.exposure.scheme` then takes that value, `kix.expose` adds no `tls` to the `Ingress` even with a `clusterIssuer`, and the generated network policy allows traffic from outside the cluster to the exposed port. `experimental/aws-load-balancer-controller` sets this field.
 
 ### Publishing a second route
 

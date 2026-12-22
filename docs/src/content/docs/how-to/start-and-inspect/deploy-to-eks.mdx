@@ -255,7 +255,7 @@ For public DNS records and certificates in Route 53:
 
 EKS creates a `gp2` `StorageClass` without marking it as the cluster default and creates no `gp3` class, so `kix.flavors.eks` binds `storageClasses` as `"absent"`. Any `persistent-volume-claim` without `storageClassName` fails `kix check` and asks for a `storageClasses` provider.
 
-Install the `aws-ebs-csi-driver` EKS add-on so EBS volumes can bind, then either declare a class (such as `gp3`) with `packages.storage-classes` or import the cluster's existing `gp2` class with `kix.mkImport`. This repository example imports a class named `"local-path"`; on EKS, set both `out.name` and `out.storageClassName` to `"gp2"`:
+Install the `aws-ebs-csi-driver` EKS add-on so EBS volumes can bind (Kix has no package for the driver, because AWS runs, updates, and tests the add-on for each EKS version), then either declare a class (such as `gp3`) with `packages.storage-classes` or import the cluster's existing `gp2` class with `kix.mkImport`. This repository example imports a class named `"local-path"`; on EKS, set both `out.name` and `out.storageClassName` to `"gp2"`:
 
 <Snippet {...importedStorageClass} />
 
@@ -265,7 +265,7 @@ See [Configure storage classes and PVCs](/docs/how-to/platform-capabilities/conf
 
 By default, the EKS service controller creates a classic Elastic Load Balancer (ELB) for Services with `type: LoadBalancer` and deletes it when the Service is removed. `kix deploy` waits until `status.loadBalancer.ingress` receives the load balancer address, and `kix status` reports the Service unready until then.
 
-The AWS Load Balancer Controller is not an EKS add-on (only EKS Auto Mode includes it); install it with Helm if you need it.
+To get Network and Application Load Balancers, install `packages.experimental.aws-load-balancer-controller`. See [Create AWS load balancers](/docs/how-to/package-task-guides/create-aws-load-balancers/).
 
 ## Turn on generated network policy
 
@@ -357,13 +357,14 @@ See [Network policy](/docs/concepts/network-policy/) for how Kix synthesizes sta
 
 ## Known limits and cleanup
 
-- **Node autoscaling and metrics.** `kix.flavors.eks` sets `nodeAutoscaling = false` (override when running Karpenter or `cluster-autoscaler`) and binds `metricsApi` as `absent`.
+- **Node autoscaling and metrics.** `kix.flavors.eks` sets `nodeAutoscaling = false`. Set it to `true` when Karpenter (see [Add nodes with Karpenter](/docs/how-to/package-task-guides/add-nodes-with-karpenter/)) or `cluster-autoscaler` runs. The flavor also binds `metricsApi` as `absent`.
 - **Removing Kix from the cluster.** Kix has no single uninstall command. Delete cloud-side objects managed by controllers (Route 53 records, Velero backups, or `Certificate` objects created with `kubectl`) while their controllers still run. Then reduce your cluster definition to `kix.flavors.eks` and run `kix deploy <cluster> --prune`. Kix removes workloads, policies, and claims while keeping `Namespace` and `CustomResourceDefinition` objects, its `Activation` records, and the flavor's import records in `kube-system`. See [Remove everything a Kix cluster deployed](/docs/how-to/operate-a-cluster/garbage-collect-stale-resources/#remove-everything-a-kix-cluster-deployed).
 
 ## What has not been tested
 
 Live EKS testing covered an EKS 1.37 cluster with two Amazon Linux 2023 nodes and managed add-ons `vpc-cni` (v1.22 with network policy agent v1.4), `coredns`, `kube-proxy`, `eks-pod-identity-agent`, and `aws-ebs-csi-driver`. These configurations have not been tested yet:
 
+- **Karpenter:** The `karpenter` and `karpenter-node-pool` packages are built and checked only.
 - **AWS Load Balancer Controller, Network Load Balancers (NLB), and IP-mode targets:** Live tests covered only classic ELBs with instance targets. Provisioning NLBs or Application Load Balancers (ALBs) and enforcing VPC CNI network policy on IP-mode targets have not been tested.
 - **IPv6 clusters:** The IPv6 EKS Pod Identity agent rule (`fd00:ec2::23/128`) comes from AWS documentation and has not been tested live.
 - **EKS Auto Mode.**

@@ -1,0 +1,171 @@
+---
+title: "Create AWS load balancers on Amazon EKS"
+description: "Install the AWS Load Balancer Controller, give it its IAM permissions, and send traffic to applications through a Network or Application Load Balancer."
+---
+
+import Command from '/src/components/Command.astro';
+import Snippet from '/src/components/Snippet.astro';
+import controller from '/src/snippets/clusters/test-aws-load-balancer-controller/controller.json';
+import traefik from '/src/snippets/clusters/test-aws-load-balancer-controller/traefik.json';
+import ingress from '/src/snippets/clusters/test-aws-load-balancer-controller/ingress.json';
+
+`packages.experimental.aws-load-balancer-controller` installs the AWS Load
+Balancer Controller 3.8.0. It creates a Network Load Balancer (NLB) for a Service
+and an Application Load Balancer (ALB) for an Ingress. It also serves Gateway API
+Gateways with either kind.
+
+The package is experimental, so any release may change it. It has not run on a
+live EKS cluster yet.
+
+An EKS cluster without this package still gets load balancers: AWS creates a
+Classic Load Balancer for each Service of type `LoadBalancer`.
+
+## Install the controller
+
+<Snippet {...controller} />
+
+- `cert-manager` issues the certificate of the controller's admission webhooks.
+- `gateway-api` is optional. The controller serves Gateways only with it.
+- `tags` go on every load balancer, target group, listener, and security group
+  the controller creates.
+- `ingressClass.params` applies to every Ingress of the class. With
+  `group.name`, all Ingresses share one ALB. With `certificateArn`, they serve
+  HTTPS.
+
+A load balancer is reachable only inside the VPC unless you ask for a public one.
+Set `scheme = "internet-facing"` as above for Ingresses, the scheme annotation on
+a Service, or `defaultScheme = "internet-facing"` for all.
+
+## Prepare AWS
+
+Kix creates nothing in AWS. `out.iamPolicies` holds upstream's IAM policy for the
+controller's role. Write it to a file:
+
+<Command
+  commands={[
+    "system=$(nix eval --impure --raw --expr builtins.currentSystem)",
+    "nix eval --json \".#legacyPackages.${system}.kixClusters.my-cluster\" --apply 'cluster: cluster.instances.kube-system.aws-load-balancer-controller.out.iamPolicies' > load-balancer-iam.json",
+  ]}
+/>
+
+In Terraform, create the policies and attach them to the role that
+`deps.controllerIdentity` names:
+
+```hcl
+resource "aws_iam_policy" "load_balancer" {
+  for_each = jsondecode(file("load-balancer-iam.json"))
+  name     = each.key
+  policy   = jsonencode(each.value)
+}
+
+resource "aws_iam_role_policy_attachment" "load_balancer" {
+  for_each   = aws_iam_policy.load_balancer
+  role       = aws_iam_role.load_balancer_controller.name
+  policy_arn = each.value.arn
+}
+```
+
+The role must trust the ServiceAccount of the instance. See
+[Cloud identities](/docs/reference/instances-and-composition/#cloud-identities).
+Update the policy in AWS before you deploy a new version of the package.
+
+Tag the subnets for public load balancers with `kubernetes.io/role/elb = 1`, and
+the subnets for internal ones with `kubernetes.io/role/internal-elb = 1`. An ALB
+needs subnets in two availability zones.
+
+## Send traffic through a proxy and an NLB
+
+This is the way to use certificates from cert-manager. An NLB passes connections
+to Traefik, and Traefik serves the hostnames of your applications:
+
+<Snippet {...traefik} />
+
+Applications that call `kix.expose` then get an `HTTPRoute` on this Gateway. This
+example sets `aliases = [ ]`, so an application selects the Gateway with
+`deps.gateway = ref.edge.traefik;`. Without that line, Kix connects every
+application to it.
+
+For Envoy Gateway, set the class in
+`config.proxySpec.provider.kubernetes.envoyService.loadBalancerClass`.
+
+`loadBalancerClass` tells the controller to act on the Service. Kubernetes
+accepts it only when the Service is created or becomes a `LoadBalancer` Service.
+Without the class, AWS creates a Classic Load Balancer, and `kix check` warns
+(`library.loadBalancerClassMissing`).
+
+## Send traffic straight to pods through an ALB
+
+Point an application that uses `kix.expose` at the controller:
+
+<Snippet {...ingress} />
+
+Kix creates an Ingress for the application, and the ALB connects to its pods.
+`self.exposure.scheme` is `https` when `ingressClass.params.certificateArn` is set,
+and `http` otherwise.
+
+An ALB takes certificates only from AWS Certificate Manager. It ignores
+certificates from cert-manager, so `kix.expose` adds none to this Ingress.
+
+## Use a Gateway
+
+With `gateway-api` installed, the package creates two GatewayClasses:
+`aws-alb` and `aws-nlb`. Read their names from `out.gatewayClassNames` when a
+package of yours creates the Gateway. `kix.expose` does not create routes for
+these Gateways.
+
+## Deploy and find the address
+
+<Command
+  commands={[
+    "kix deploy my-cluster",
+    "kubectl get service traefik --namespace edge",
+    "kubectl get ingress --all-namespaces",
+  ]}
+/>
+
+The deploy waits until each Service of type `LoadBalancer` has an address. If one
+stays without, `kubectl describe` on the Service or Ingress shows the error from
+AWS. Common causes are a subnet without its tag and a missing IAM permission.
+
+## Wait for the load balancer during updates
+
+During a rolling update, Kubernetes can stop an old pod before the load balancer
+sends traffic to the new one. To prevent that, label the namespace of the
+application:
+
+```nix
+namespaces.shop.labels."elbv2.k8s.aws/pod-readiness-gate-inject" = "enabled";
+```
+
+The controller then adds a readiness gate to new pods in that namespace, and each
+pod becomes ready only when its target is healthy.
+
+## Remove load balancers
+
+Remove the instances from the cluster definition, then run
+`kix deploy my-cluster --prune`. The controller deletes the AWS load balancer,
+its target groups, and its security groups before Kubernetes removes the Service,
+Ingress, or Gateway. When you remove the controller in the same deploy, Kix
+deletes it last.
+
+Envoy Gateway creates its proxy Service while it runs, so Kix does not know that
+the Service needs the controller. Remove the `envoy-gateway` instance in one
+deploy, and the controller in a second one.
+
+If you delete the controller with `kubectl` first, the load balancers stay in AWS
+and their objects cannot be deleted. Deploy the controller again, then remove the
+objects.
+
+When Karpenter runs the nodes and you remove everything, leave room for this
+controller on the managed node group. It must run until the last load balancer is
+gone.
+
+## Limits
+
+- AWS cannot change the scheme of a load balancer. After a change, the controller
+  creates a new one with a new DNS name.
+- `clusterName` must stay the same. After a change, the controller no longer finds
+  its load balancers.
+- Kix allows traffic from any address to the exposed port of a pod behind an ALB.
+  The ALB's security group limits who reaches the ALB.
+- QUIC, ALB target control, and Global Accelerator are not supported.
