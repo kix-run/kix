@@ -1775,26 +1775,6 @@ fn pinning_lists_kix_toml_when_the_kix_line_was_deleted() {
     );
 }
 
-#[test]
-fn the_old_input_name_and_the_kix_setting_are_refused() {
-    let s = Setup::new();
-    let url = format!("{}?ref=refs/tags/v9.1.0", s.library);
-    s.write("flake.nix", &project_flake(&[("kixpkgs", &url)]));
-    lock_flake(&s.project);
-    let (code, out) = s.upgrade(&["--to", "9.3.0"]);
-    assert_eq!(code, 1, "{out}");
-    assert!(
-        out.starts_with("[K9179] flake.nix names the Kix library input kixpkgs"),
-        "{out}"
-    );
-
-    s.pin_to("9.1.0");
-    s.write("kix.toml", "kix = \"9.1\"\n");
-    let (code, out) = s.upgrade(&["--to", "9.3.0"]);
-    assert_ne!(code, 0, "{out}");
-    assert!(out.contains("[K4476]"), "{out}");
-}
-
 /// A project on Kix 9.1.0 whose `[versions]` table puts `east` on the input
 /// `kix` and `west` on the input `kix-stable`.
 fn two_versions(s: &Setup) {

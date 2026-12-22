@@ -1145,21 +1145,6 @@ in
         );
       refusals = diagnostics "assertions";
       warnings = diagnostics "warnings";
-      # A definition written before provides replaced version.
-      removed = lib.head (
-        builtins.filter (a: !(a.assertion or false)) (
-          failedOf "assertions" {
-            package = clusterPackage;
-            config.extensions = [
-              {
-                name = "vector";
-                inherit (extension) image;
-                version = "0.8.5";
-              }
-            ];
-          }
-        )
-      );
       pg17 = refusals (
         with18
         // {
@@ -1206,9 +1191,6 @@ in
           extensions = [ (extension // { name = lib.fixedWidthString 60 "a" ""; }) ];
         } null
       )
-      && removed.id == "K6279"
-      && lib.hasInfix "extensions entry vector sets version, which was removed." removed.message
-      && lib.hasInfix "provides = { vector = \"0.8.5\"; }" removed.fix
       && evalFails (cnpg {
         database = null;
         clusterConfig = with18 // {
@@ -1216,7 +1198,7 @@ in
         };
       })
     )
-    || throw "cnpg-cluster extension image refusals: ${builtins.toJSON { inherit pg17 removed; }}";
+    || throw "cnpg-cluster extension image refusals: ${builtins.toJSON { inherit pg17; }}";
 
   # One image can provide several extensions, and the CloudNativePG path
   # fields and env pass through to the Cluster unchanged.

@@ -173,14 +173,6 @@ rec {
       "security.noClusterAdmin" = byApproval "`cluster-admin` bindings and all-wildcard ClusterRoles";
       "architecture.noUnsafeGrants" = withUnsafe;
       "architecture.unsafeGrants" = withUnsafe;
-      "reliability.volumeHasSource" = {
-        id = "K4515";
-        now = "The always-on check `validation.volumeHasSource` now rejects pod volumes with no source and cannot be disabled or reconfigured.";
-      };
-      "library.helmConnectionsUnverified" = {
-        id = "K9719";
-        now = "Kix removed this warning because generated network policies already allow traffic to every `Service` a Helm chart workload references.";
-      };
     };
 
   # Return the names that replaced `name`, or [ ] for a name that was never

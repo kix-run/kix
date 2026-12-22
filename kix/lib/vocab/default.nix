@@ -28,26 +28,6 @@ let
   registry = import ../rules/registry.nix { inherit lib; };
   surface = import ../surface.nix { inherit lib; };
 
-  # Refuse the names packages could read in an earlier release. The
-  # refusals sit outside `surface.nix`, which lists only working names.
-  # They are still attributes of the set, so `kix ? mkEnv` is true, and
-  # forcing every value of the set throws.
-  removed = {
-    mkEnv = errors.fail {
-      id = "K0603";
-      message = "`kix.mkEnv` was removed from packages. `kix.mkEnv` is now available only in cluster definitions, where it creates instances for an environment.";
-      fix = "To build a container's `env` list, replace `kix.mkEnv attrs list` with `kix.mkEnvVars attrs ++ list`.";
-    };
-  }
-  // lib.genAttrs [ "envRefs" "envOrder" "gatewayPathType" ] (
-    name:
-    errors.fail {
-      id = "K0603";
-      message = "`kix.${name}` was removed. It was an internal Kix library function with no public replacement.";
-      fix = "Remove the reference to `kix.${name}` from your package.";
-    }
-  );
-
   values = {
     inherit (keys) keys keyValues;
 
@@ -212,4 +192,3 @@ surface.select {
   audience = "packages";
   inherit values;
 }
-// removed

@@ -229,8 +229,8 @@ in
     )
     || throw "missing holdsData message: ${builtins.toJSON refusal}";
 
-  # A custom `*.k8s.io` group, which earlier releases counted as built-in,
-  # refuses with its own change id.
+  # A custom `*.k8s.io` group must set holdsData, and the `*.k8s.io` groups
+  # Kix knows need not.
   holds-data-missing-in-custom-k8s-io-group =
     let
       refusal =
@@ -244,7 +244,7 @@ in
         } null;
     in
     (
-      (refusal "objectstorage.k8s.io").id == "K2286"
+      (refusal "objectstorage.k8s.io").id == "K0951"
       && refusal "snapshot.storage.k8s.io" == null
       && refusal "storage.k8s.io" == null
     )

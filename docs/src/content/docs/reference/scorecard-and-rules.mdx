@@ -386,8 +386,6 @@ Accepted findings record the `severity` they would have without the acceptance (
 | Unknown name or unmatched pattern in `scorecard.levels` or `scorecard.exceptions` | `[K7580]` suggesting the new name of a renamed rule or the closest match |
 | `validation.*` or `podSecurity.*` check name | Rejects the entry because guard checks cannot be modified |
 | Removed rule `security.noPrivileged`, `security.noHostNetwork`, `security.noClusterAdmin`, or `architecture.noUnsafeGrants` | `[K5880]` noting that `instances.<namespace>.<name>.approve` replaced the rule |
-| Removed rule `reliability.volumeHasSource` | `[K4515]` noting that the always-on check `validation.volumeHasSource` replaced the rule |
-| Removed warning `library.helmConnectionsUnverified` | `[K9719]` noting that the warning was removed |
 | Missing or blank `reason` when setting `"off"`, lowering a level, or setting `accept = true` | Prints the setting with `reason = "..."` |
 | `level = "off"` in `scorecard.exceptions` | Prints the entry rewritten with `accept = true` |
 | `*` wildcard in a `scorecard.levels` key, or in `instance`, `object`, or `container` | Lists the fields that accept `*` wildcards |

@@ -4,7 +4,6 @@
 
 {
   lib,
-  publicKix,
   mkCluster,
   baseInstances,
   manifests,
@@ -51,15 +50,4 @@ in
   helm-cluster-scoped-kind-has-no-namespace =
     (binding != null && !(binding.metadata ? namespace))
     || throw "chart ValidatingAdmissionPolicyBinding: ${builtins.toJSON (binding.metadata or null)}";
-
-  # `wrapHelmResource` wrapped one object outside `importChart`. Reading it
-  # now names its change record.
-  helm-wrap-helm-resource-refused =
-    let
-      caught = import ../caught.nix { inherit lib; };
-      refusal = (caught.loadCaughtFull ../../helm.nix { inherit lib; }).wrapHelmResource;
-    in
-    (!(builtins.tryEval publicKix.wrapHelmResource).success)
-    && map (e: e.id or null) (caught.records refusal.thrown) == [ "K5369" ]
-    || throw "wrapHelmResource: ${builtins.toJSON refusal}";
 }

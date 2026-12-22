@@ -51,26 +51,6 @@ let
     in
     yamlFormat.generate (manifestFileName manifest) cleaned;
 
-  # Names of library internals that this set exported without a caller
-  # outside the library. Each is refused with its change record's id.
-  removedInternals = [
-    "attachCtxDeep"
-    "buildConfigInjections"
-    "buildResolutionIndex"
-    "discoverBuildDeps"
-    "evaluateImportInstance"
-    "evaluateInstance"
-    "helmTemplateDerivation"
-    "isClusterScopedKind"
-    "mkActivation"
-    "mkImportResource"
-    "mkManifest"
-    "mkPackageInstance"
-    "resolveDeclaredDeps"
-    "resolveDepTargets"
-    "resourceId"
-  ];
-
   surface = import ./surface.nix { inherit lib; };
 
   # The helpers cluster definitions get from this file. `surface.nix` adds
@@ -113,7 +93,6 @@ let
 
     inherit (helm)
       fetchHelmChart
-      wrapHelmResource
       importChart
       importChartCrds
       helmChart
@@ -174,15 +153,7 @@ let
   };
 in
 
-lib.genAttrs removedInternals (
-  name:
-  kixlib.fail {
-    id = "K9152";
-    message = "`kix.${name}` was removed. It was an internal Kix library function with no public replacement.";
-    fix = "Remove the reference to `kix.${name}` from your package or cluster definition.";
-  }
-)
-// surface.select {
+surface.select {
   audience = "clusters";
   values = kixlib // own;
   inherit own;

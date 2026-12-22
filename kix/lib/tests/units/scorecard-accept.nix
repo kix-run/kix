@@ -616,12 +616,12 @@ in
     &&
       refuses
         [
-          "`accept` names `reliability.volumeHasSource`, a scorecard rule that was removed"
-          "validation.volumeHasSource"
+          "`accept` names `security.noPrivileged`, a scorecard rule that was removed"
+          "podSecurity.approve"
         ]
         [
           {
-            rule = "reliability.volumeHasSource";
+            rule = "security.noPrivileged";
             inherit reason;
           }
         ]
