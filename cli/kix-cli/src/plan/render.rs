@@ -554,7 +554,8 @@ fn write_adopts(out: &mut String, plan: &Plan, markdown: bool) -> fmt::Result {
         for a in adopts {
             let by = by(a, true);
             let by = if by.is_empty() { by } else { format!(": {by}") };
-            writeln!(out, "- `{}`{by}", a.resource_id())?;
+            let id = kix::text::printable(&a.resource_id().to_string()).replace('`', "'");
+            writeln!(out, "- `{id}`{by}")?;
         }
         return writeln!(out);
     }
@@ -565,7 +566,7 @@ fn write_adopts(out: &mut String, plan: &Plan, markdown: bool) -> fmt::Result {
             out,
             "  {} {} {}",
             output::yellow("<"),
-            a.resource_id(),
+            kix::text::printable(&a.resource_id().to_string()),
             output::dim(&by(a, false)),
         )?;
     }

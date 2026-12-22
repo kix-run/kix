@@ -1512,3 +1512,23 @@ fn a_forged_kix_entry_does_not_hide_an_adoption() {
         .collect();
     assert_eq!(shown, ["bare u-bare", "labelled u-labelled"]);
 }
+
+/// An older Kix's record listed no objects: the hash the object carries is
+/// the only link to it, and anyone who can write the object can copy one.
+/// So only a record this Kix cluster still deploys by keeps an object from
+/// being adopted. Once a deploy supersedes the record, the object is
+/// adopted unless a revision names it.
+#[test]
+fn a_copied_hash_of_a_superseded_record_does_not_hide_an_adoption() {
+    let records = [
+        legacy_record("cur", CLUSTER, PHASE_ACTIVE, &[]),
+        legacy_record("sup", CLUSTER, lifecycle::PHASE_SUPERSEDED, &[]),
+    ];
+    let tenancy = Tenancy::fixture(&records, CLUSTER);
+    let adopts = |notes: &str| {
+        let obj = noted("web", "1", notes);
+        Adopted::of(&manifest("web", "1"), &id("web"), &obj, &tenancy).is_some()
+    };
+    assert!(!adopts("rec-cur"));
+    assert!(adopts("rec-sup"));
+}

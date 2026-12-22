@@ -1436,11 +1436,13 @@ deploy` both refuse, naming the objects, a build whose plan leaves one out:
   kept orphans and `kix status` would report them missing.
 
 - **Adoptions.** `decide::decide` lists as `Adopted` each object of the
-  new build that is on the cluster, not being deleted, and that no record
-  claims (`Tenancy::owners_of`): labelled and named by no record, or held
-  apart by `read_unlabelled` and named by no other Kix cluster's record.
-  The object's own field managers do not count, since whoever made it chose
-  them. An object `read_unlabelled` may not GET reads as unread, which
+  new build that is on the cluster, not being deleted, and that no other
+  Kix cluster's record claims (`Tenancy::owners_of`): labelled and not
+  deployed by a record of this cluster that is not Superseded
+  (`Tenancy::still_deploys`), or held apart by `read_unlabelled`. The
+  object's own field managers do not count, since whoever made it chose
+  them, and the record hash it carries counts only for a record not yet
+  Superseded. An object `read_unlabelled` may not GET reads as unread, which
   stops the plan (K9557). Activation
   records and Kix's own CRDs are never adopted. `CheckedPlan::adopts` keeps
   the ones the engine plan writes (a deploy with `--only` adopts only its

@@ -201,15 +201,16 @@ pub(crate) struct Decided {
 }
 
 /// A live object of the new build that this deploy takes over: a person or
-/// another tool made it. It carries Kix's label and no record of any Kix
-/// cluster on the Kubernetes cluster names it, or it lacks Kix's label,
-/// which every object Kix applies carries, and no other Kix cluster's
-/// record names it. The deploy applies the build to it, and from then on
-/// this Kix cluster deploys it.
+/// another tool made it. No other Kix cluster's record names it, and this
+/// Kix cluster deploys it by no record that is not Superseded
+/// ([`Tenancy::still_deploys`]), or it lacks Kix's label, which every
+/// object Kix applies carries. The deploy applies the build to it, and
+/// from then on this Kix cluster deploys it.
 ///
-/// Nothing on the object itself makes it Kix's: whoever made it chose its
-/// field managers and annotations, so an `Apply` entry under this Kix
-/// cluster's field manager does not count.
+/// Whoever made the object chose its field managers, so an `Apply` entry
+/// under this Kix cluster's field manager does not count. An object that
+/// claims another Kix cluster is not adopted: the deploy refuses it as
+/// that cluster's.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Adopted {
     pub id: ResourceId,
@@ -234,13 +235,11 @@ impl Adopted {
         if lifecycle::is_record(manifest) || lifecycle::is_kix_crd(manifest) {
             return None;
         }
-        let owners = tenancy.owners_of(obj);
-        let adopted = if inventory::is_labelled(obj) {
-            owners.is_empty()
-        } else {
-            owners.iter().all(|o| tenancy.is_own(o))
-        };
-        if !adopted {
+        let another_clusters = tenancy
+            .owners_of(obj)
+            .into_iter()
+            .any(|o| !tenancy.is_own(&o));
+        if another_clusters || (inventory::is_labelled(obj) && tenancy.still_deploys(obj)) {
             return None;
         }
         let mut managers: Vec<String> = obj
