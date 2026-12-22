@@ -228,7 +228,7 @@ in
           lib.optional (version != null && lib.versionOlder version "7.0") {
             assertion = false;
             message = "The mongodbDatabase dependency runs MongoDB ${version}, and Rocket.Chat 9.1 stops at start on a version before 7.0.";
-            fix = "Upgrade that MongoDB to 8.0, one major version at a time, or wire a database on another replica set.";
+            fix = "Upgrade that MongoDB to 8.0, one major version at a time, or set deps.mongodbDatabase to a database on a replica set that runs 7.0 or later.";
           }
         );
     };
@@ -238,7 +238,7 @@ in
       ++ lib.optional ((dep.out.expireAfterDays or null) != null) {
         assertion = false;
         message = "The s3Bucket dependency deletes every object ${toString dep.out.expireAfterDays} days after it was written, so files people upload would disappear from their messages.";
-        fix = "Wire a bucket that keeps its objects.";
+        fix = "Turn off expiry on that bucket (on garage-bucket, remove lifecycle.expireAfterDays), or set deps.s3Bucket to another bucket.";
       }
       ++
         map
@@ -271,8 +271,8 @@ in
       {
         rule = "usageReportsOff";
         option = "env";
-        message = "env.RC_DISABLE_STATISTICS_REPORTING turns off usage reports, and env sets no ROCKETCHAT_LICENSE. Without a licence, Rocket.Chat 9.1 stops people sending messages when it has sent no usage report for ten days, and at once on a new workspace.";
-        fix = "Remove env.RC_DISABLE_STATISTICS_REPORTING, or set env.ROCKETCHAT_LICENSE to a secretKeyRef source. If the licence was entered in the administration pages, accept this warning in scorecard.exceptions.";
+        message = "env.RC_DISABLE_STATISTICS_REPORTING turns off usage reports, and env sets no ROCKETCHAT_LICENSE. Without a licence, Rocket.Chat 9.1 then stops people sending messages: at once on a new workspace, and ten days after the last report on one that has sent reports.";
+        fix = "Remove env.RC_DISABLE_STATISTICS_REPORTING, or set env.ROCKETCHAT_LICENSE.valueFrom.secretKeyRef = { name = kix.untrackedRef \"<secret>\"; key = \"<key>\"; }. If you entered the licence in Rocket.Chat's administration pages, accept package.rocketchat.usageReportsOff for this instance in scorecard.exceptions.";
       };
 
   options = {
@@ -351,7 +351,7 @@ in
             scope.fail {
               option = "env";
               message = "env sets ${lib.concatStringsSep ", " literalCredentials} to a literal string, which would be readable in Kix's local store and in the Deployment.";
-              fix = "Pass a secretKeyRef source to a Secret managed outside Kix (kix.untrackedRef).";
+              fix = "Create a Secret outside Kix that holds the value, and set env.${builtins.head literalCredentials}.valueFrom.secretKeyRef = { name = kix.untrackedRef \"<secret>\"; key = \"<key>\"; }.";
             }
           else
             null;

@@ -60,8 +60,8 @@
 # password. For a second login to a database, set `database` to its name and
 # give `user` another value.
 #
-# After a restore: a backup brings back the users and passwords from the time
-# it was taken. Delete the bootstrap Job
+# After a restore: a restore brings back the applications' users and passwords
+# from the time of the backup. Delete the bootstrap Job
 # (`kubectl delete job <instance>-<namespace>-bootstrap -n <the replica set's
 # namespace>`) and deploy again, so the Job sets the current password.
 #
@@ -227,8 +227,8 @@ in
         else
           scope.fail {
             dependency = "password";
-            message = "The Secret \"${passwordSecret.out.name}\" of the password dependency lists no `username` key. Kix does not fill this Secret from a SOPS file, so the application reads its username from it too.";
-            fix = "Use a packages.secret with a SOPS `source` for the password, and Kix writes the username itself. Or add `username` with the value \"${config.user}\" to the Secret and to the `keys` of its instance, and create the Secret \"${serverSideName}-bootstrap-password\" with the same password under the key `password` in namespace ${backendScope.namespaceName}.";
+            message = "The Secret \"${passwordSecret.out.name}\" (instance ${password._meta.namespaceName}/${password._meta.instanceName}) has no `username` key, and the application reads its username from that Secret.";
+            fix = "Put the password in a packages.secret with a SOPS `source`, and Kix adds the username. To keep this Secret instead, make two changes. First, add the key `username` with the value \"${config.user}\" to the Secret, and list `username` in the `keys` option of the instance. Then create a second Secret, \"${serverSideName}-bootstrap-password\" in namespace ${backendScope.namespaceName}, with the same password under the key `password`. The Job that creates the MongoDB user runs in that namespace and reads the password there.";
           };
 
       labels = {
@@ -281,7 +281,8 @@ in
 
       # Named after the user it creates, so that two instances that create the
       # same user of the same database on this replica set fail the build as
-      # duplicates.
+      # duplicates. Kix accepts two objects with the same content, so the
+      # script starts with the instance it belongs to.
       bootstrapFiles = backendScope.mkResource {
         apiVersion = "v1";
         kind = "ConfigMap";
@@ -289,7 +290,7 @@ in
           builtins.substring 0 12 (builtins.hashString "sha256" "${config.database}/${config.user}")
         }";
         inherit labels;
-        data."bootstrap.js" = builtins.readFile ./bootstrap.js;
+        data."bootstrap.js" = "// Kix instance ${ns}/${name}\n" + builtins.readFile ./bootstrap.js;
       };
 
       bootstrapMount = kix.mount.configMap self.bootstrapFiles {

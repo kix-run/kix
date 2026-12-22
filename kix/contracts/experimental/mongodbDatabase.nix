@@ -28,7 +28,8 @@ let
     database = {
       required = true;
       shape = "the database name, without spaces or any of / \\ . \" $ * < > : | ? % & #";
-      # MongoDB refuses these characters in a database name.
+      # MongoDB refuses most of these characters in a database name, and `%`,
+      # `&`, and `#` would break a connection string.
       test = v: isNonEmptyString v && builtins.match "[^][:space:]/\\.\"$*<>:|?%&#]+" v != null;
     };
     replicaSet = {

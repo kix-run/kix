@@ -93,8 +93,8 @@
 # operator ran, the operator takes one as soon as it is back, if there was an
 # earlier scheduled backup.
 #
-# Users after a restore: a `logical` restore replaces every MongoDB user with
-# those in the backup. Restore with the `systemUsers` values from the time of
+# Users after a restore: a `logical` restore replaces every MongoDB user, except
+# the backup user it logs in as, with those in the backup. Restore with the `systemUsers` values from the time of
 # the backup, because the operator logs in with them. Then run the bootstrap
 # Job of each `psmdb-database` again (see that package), so that applications
 # get their current password.
@@ -120,7 +120,9 @@
 # the primary last. MongoDB moves up one major version at a time. After the new
 # major version has run well, set `extraSpec.upgradeOptions.setFCV = true`: the
 # operator then raises MongoDB's feature compatibility version, which the next
-# major version needs, and going back is no longer possible.
+# major version needs, and going back is no longer possible. Remove the setting
+# before the next major upgrade, or the operator raises the version as soon as
+# that upgrade has rolled out.
 #
 # Network policy: with an enforcer, the package opens MongoDB (TCP 27017)
 # between the members and from the operator, and egress to the backup store
@@ -165,6 +167,9 @@ let
 
   replicaSet = "rs0";
   serviceName = "${name}-${replicaSet}";
+  # The operator refuses a longer name (checkNSetDefaults in
+  # pkg/apis/psmdb/v1/psmdb_defaults.go upstream).
+  maxNameLength = 50 - builtins.stringLength replicaSet;
   exporterName = "${name}-exporter";
 
   mongodbPort = 27017;
@@ -227,11 +232,9 @@ in
     { config, ... }:
     [
       {
-        assertion = builtins.stringLength name + builtins.stringLength replicaSet <= 50;
-        message = "The instance name \"${name}\" is ${toString (builtins.stringLength name)} characters. The Percona Operator allows at most 50 for that name and the replica set name \"${replicaSet}\" together.";
-        fix = "Rename the instance to a name of at most ${
-          toString (50 - builtins.stringLength replicaSet)
-        } characters.";
+        assertion = builtins.stringLength name <= maxNameLength;
+        message = "The instance name \"${name}\" is ${toString (builtins.stringLength name)} characters. The Percona Operator adds the replica set name \"${replicaSet}\" to it, and leaves ${toString maxNameLength} characters for the instance name.";
+        fix = "Shorten the instance name to at most ${toString maxNameLength} characters.";
       }
       {
         assertion = builtins.match "[a-z]([-a-z0-9]*[a-z0-9])?" name != null;
@@ -282,6 +285,7 @@ in
               fix = "Set deps.psmdbOperator = ref.<namespace>.<instance> to a packages.experimental.psmdb-operator instance.";
             };
         operatorScope = scope.forService psmdbOperator;
+        instanceOf = dep: "${dep._meta.namespaceName}/${dep._meta.instanceName}";
 
         podSelector = operator.operandSelectors.replset name replicaSet;
 
@@ -328,12 +332,14 @@ in
 
         _unreadBackup =
           if !backupOn && (storageCredentials != null || endpointService != null) then
+            let
+              arg = if storageCredentials != null then "storageCredentials" else "endpointService";
+              dep = instanceOf (if storageCredentials != null then storageCredentials else endpointService);
+            in
             scope.fail {
               option = "backup";
-              message = "This instance has a ${
-                if storageCredentials != null then "storageCredentials" else "endpointService"
-              } dependency, but backup is null, so no backups are taken.";
-              fix = "To turn backups on, set backup.destinationPath, such as \"s3://<bucket>/${name}\". To go without backups, remove the dependency from `deps`. If `deps` does not name it, Kix matched another instance in namespace ${ns} by its name or alias: remove that alias, and name the instance in `deps` where it is needed.";
+              message = "The ${arg} dependency is the instance ${dep}, but backup is null, so no backups are taken.";
+              fix = "To turn backups on, set backup.destinationPath, such as \"s3://<bucket>/${name}\". To go without backups, remove deps.${arg}. If this instance does not set deps.${arg}, Kix chose ${dep} because its name or one of its aliases is \"${arg}\": give ${dep} another name, or remove that alias.";
             }
           else if !backupOn then
             null
@@ -366,8 +372,8 @@ in
           else
             scope.fail {
               dependency = "endpointService";
-              message = "The endpointService dependency's root is not a Service that selects pods, so the package cannot let the operator reach the store.";
-              fix = "Set deps.endpointService to an instance whose root is its S3 Service, such as a packages.experimental.garage instance. For a store outside the cluster, remove the dependency and set backup.endpointUrl.";
+              message = "The endpointService dependency is the instance ${instanceOf endpointService}, whose main resource (root) is not a Service with pods behind it, so Kix cannot allow the operator to reach the store.";
+              fix = "Set deps.endpointService to the instance that runs the S3 server, such as a packages.experimental.garage instance. For a store outside the cluster, remove deps.endpointService and set backup.endpointUrl.";
             };
 
         endpointUrl =
@@ -387,7 +393,7 @@ in
             scope.fail {
               option = "backup.endpointUrl";
               message = "backup.endpointUrl \"${endpointUrl}\" is not a URL with a host and an optional numeric port.";
-              fix = "Write it as https://<host>[:<port>].";
+              fix = "Write backup.endpointUrl as https://<host>[:<port>].";
             }
           else
             parsed;

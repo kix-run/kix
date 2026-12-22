@@ -261,8 +261,8 @@ tests:
               namespace: "data"
               job: "mongodb-exporter"
             exp_annotations:
-              summary: "A MongoDB replica set has never completed a backup."
-              description: "Backups of MongoDB replica set data/mongodb have been configured for 50h, and none has completed. Check kubectl get psmdb-backup -n data and the log of the backup-agent containers."
+              summary: "A MongoDB replica set has no completed backup."
+              description: "Backups of MongoDB replica set data/mongodb have been configured for at least 50h, and no completed backup is recorded. Check kubectl get psmdb-backup -n data and the log of the backup-agent containers."
       - eval_time: 51h
         alertname: MongoDBBackupMissing
         exp_alerts: []

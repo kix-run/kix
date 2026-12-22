@@ -5,8 +5,8 @@
 # The package applies the operator's four CustomResourceDefinitions (crds/),
 # its ClusterRole (rbac/), a ServiceAccount, and the operator Deployment, all
 # from the same release. The operator watches every namespace. It has no
-# admission webhook in this release: cmd/manager/main.go starts a webhook
-# server and registers no handler on it.
+# admission webhook in this release: cmd/manager/main.go configures a
+# webhook server and registers no handler on it.
 #
 # Dependencies:
 #   prometheus (optional)  a metrics Service and ServiceMonitor for the
@@ -39,8 +39,9 @@
 #   out.operandSelectors.cluster crName
 #   out.operandSelectors.replset crName rsName
 #                             the labels of the pods of a
-#                             PerconaServerMongoDB, and of one of its
-#                             replica sets.
+#                             PerconaServerMongoDB, and of the `mongod` pods
+#                             of one of its replica sets. Arbiter, non-voting,
+#                             hidden, and search pods have other labels.
 #   out.podSelector           the operator pods' labels.
 #   out.release               the operator release, which `spec.crVersion` of a
 #                             PerconaServerMongoDB must name.
@@ -102,7 +103,7 @@ let
   healthPort = 8081;
 
   # The labels the operator puts on every pod it runs for a
-  # PerconaServerMongoDB, and on the data-bearing pods of one of its replica
+  # PerconaServerMongoDB, and on the ordinary members of one of its replica
   # sets (pkg/naming/labels.go upstream).
   operandSelectors = {
     cluster = crName: {
@@ -172,7 +173,7 @@ in
     metrics = kix.options.monitor;
 
     env = kix.options.env // {
-      description = "Extra operator environment variables, such as LOG_LEVEL or MAX_CONCURRENT_RECONCILES. A value is a string, a `fieldRef`, or `kix.untrackedRef`. The variables the package sets or refuses fail with the reason.";
+      description = "Extra operator environment variables, such as LOG_LEVEL or MAX_CONCURRENT_RECONCILES. A value is a string, a `fieldRef` source, or a `secretKeyRef` source naming a Secret managed outside Kix with `kix.untrackedRef`. The variables the package sets or refuses fail with the reason.";
     };
   };
 

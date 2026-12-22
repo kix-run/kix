@@ -49,7 +49,7 @@
     size = lib.mkOption {
       type = kix.types.quantity;
       default = "20Gi";
-      description = "Size of each member's data volume. A larger size grows the volumes when the StorageClass allows expansion. The operator does not shrink them.";
+      description = "Size of each member's data volume. A larger size grows the volumes when the StorageClass allows expansion. A smaller size does not shrink them, because the package leaves the operator's volume shrinking off.";
     };
     storageClass = lib.mkOption {
       type = lib.types.nullOr lib.types.nonEmptyStr;
@@ -144,7 +144,7 @@
           pointInTimeRecovery = lib.mkOption {
             type = lib.types.bool;
             default = true;
-            description = "Upload the oplog every ten minutes between backups, so a restore can pick any moment since the oldest backup (`spec.backup.pitr.enabled`).";
+            description = "Upload the oplog every ten minutes between backups, so a restore can pick a moment after the oldest backup completed (`spec.backup.pitr.enabled`). The time between a restore and the next completed backup is not covered.";
           };
           keep = lib.mkOption {
             type = lib.types.nullOr lib.types.ints.positive;

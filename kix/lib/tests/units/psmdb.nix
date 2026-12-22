@@ -374,7 +374,7 @@ in
       };
     in
     (
-      says "allows at most 50" longName
+      says "leaves 47 characters" longName
       && fits == [ ]
       && builtins.length digit == 1
       && says "does not accept that name for a Service" digit
@@ -920,6 +920,23 @@ in
         "team_a-chat"
       ]
       && evalFails (two shared shared)
+      # Instances of one name, whose objects differ in nothing but the
+      # namespace of the instance.
+      && evalFails (psmdb {
+        modules =
+          map
+            (
+              ns:
+              databaseIn {
+                inherit ns;
+                config = shared;
+              }
+            )
+            [
+              "apps"
+              "web"
+            ];
+      })
       # Two users of one database.
       && !evalFails (two shared (shared // { user = "reports"; }))
     )
