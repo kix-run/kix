@@ -123,6 +123,19 @@ let
     };
   };
 
+  # A cluster module that gives the instance `name` in namespace `name` an
+  # AWS IAM role through IRSA, as the eks flavour does.
+  controllerIdentity = name: {
+    instances.${name} = {
+      cloud-identity = import ./lib/flavors/cloud-identity.nix { inherit kix; } {
+        mechanism = (import ./lib/vocab/cloud-identity-mechanisms.nix { inherit lib; }).irsa { };
+      };
+      ${name}.deps.controllerIdentity = kix.cloudIdentity.aws {
+        roleArn = "arn:aws:iam::111122223333:role/package-eval";
+      };
+    };
+  };
+
   # The ClickHouse operator runs once per cluster, so the packages that need
   # it declare it in a namespace of its own, with its login.
   clickhouseOperator = {
@@ -231,6 +244,20 @@ let
         package = packages.secret-ref;
         aliases = [ "githubConfigSecret" ];
         config.keys = [ "github_token" ];
+      };
+    };
+    # The Gateway API and a Prometheus provider, so the GatewayClasses and
+    # the ServiceMonitor are built.
+    aws-load-balancer-controller = {
+      config = {
+        clusterName = "package-eval";
+        region = "eu-central-1";
+        vpcId = "vpc-0123456789abcdef0";
+      };
+      module = controllerIdentity;
+      instances = {
+        gateway-api.package = packages.gateway-api;
+        prometheus-operator.package = packages.prometheus-operator;
       };
     };
     # The valkey it monitors, its two secrets, and the database its
@@ -464,6 +491,37 @@ let
       database.package = packages.stackgres-database;
       database-password = dbPassword;
       prometheus-operator.package = packages.prometheus-operator;
+    };
+    # A Prometheus provider, so the ServiceMonitor is built.
+    karpenter = {
+      config = {
+        clusterName = "package-eval";
+        region = "eu-central-1";
+        nodeRoles = [ "package-eval-node" ];
+      };
+      module = name: {
+        imports = [ (controllerIdentity name) ];
+        cluster.capabilities.nodeAutoscaling = true;
+      };
+      instances.prometheus-operator.package = packages.prometheus-operator;
+    };
+    karpenter-node-pool = {
+      config = {
+        nodeClass.amiSelectorTerms = [ { alias = "al2023@v20261209"; } ];
+        nodePool.limits.cpu = "10";
+      };
+      module = _: {
+        imports = [ (controllerIdentity "karpenter") ];
+        cluster.capabilities.nodeAutoscaling = true;
+        instances.karpenter.karpenter = {
+          package = packages.karpenter;
+          config = {
+            clusterName = "package-eval";
+            region = "eu-central-1";
+            nodeRoles = [ "package-eval-node" ];
+          };
+        };
+      };
     };
     # Nothing routes to the instance here, so the URL comes from
     # env.KC_HOSTNAME. A Prometheus provider, so the metrics port and the

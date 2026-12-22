@@ -1,0 +1,5 @@
+# The controller's ClusterRole and leader-election Role from the same source
+# tree as crds/sources.txt. default.nix binds them to the controller's
+# ServiceAccount.
+https://raw.githubusercontent.com/kubernetes-sigs/aws-load-balancer-controller/v3.8.0/config/rbac/role.yaml ClusterRole/controller-role
+https://raw.githubusercontent.com/kubernetes-sigs/aws-load-balancer-controller/v3.8.0/config/rbac/leader_election_role.yaml Role/controller-leader-election-role

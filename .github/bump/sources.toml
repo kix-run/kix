@@ -102,6 +102,10 @@ tags = '^gha-runner-scale-set-(\d+\.\d+\.\d+)$'
 packages = ["experimental.arc-runner-set"]
 repo = "https://github.com/actions/runner"
 
+[aws-load-balancer-controller]
+packages = ["experimental.aws-load-balancer-controller"]
+repo = "https://github.com/kubernetes-sigs/aws-load-balancer-controller"
+
 [betterdb]
 packages = ["experimental.betterdb"]
 repo = "https://github.com/BetterDB-inc/monitor"
@@ -208,6 +212,10 @@ tags = '^infisical-k8-operator/v(\d+\.\d+\.\d+)$'
 packages = ["experimental.ingress-nginx"]
 repo = "https://github.com/kubernetes/ingress-nginx"
 tags = '^controller-v(\d+\.\d+\.\d+)$'
+
+[karpenter]
+packages = ["experimental.karpenter"]
+repo = "https://github.com/aws/karpenter-provider-aws"
 
 [keda]
 packages = ["experimental.keda"]
