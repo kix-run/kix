@@ -37,7 +37,7 @@ Every contract in `kix.contracts.*` defines the default dependency alias, the re
 | [`kix.contracts.experimental.otlpEndpoint`](#opentelemetry-kixcontractsexperimentalotlpendpoint) | `"otlp"` | `tempo`, `otel-collector`, `kix.mkImport` | `otel-collector` |
 | [`kix.contracts.experimental.clickhouse`](#clickhouse-kixcontractsexperimentalclickhouse) | `"clickhouse"` | `clickhouse`, `clickhouse-cluster` | `clickhouse-database` |
 | [`kix.contracts.loki`](#loki-kixcontractsloki) | `"loki"` | `loki`, `loki-microservices`, `kix.mkImport` | `grafana`, `loki-logs` |
-| [`kix.contracts.experimental.s3Bucket`](#s3-bucket-kixcontractsexperimentals3bucket) | `"s3Bucket"` | `garage-bucket`, `kix.mkImport` | `loki`, `loki-microservices` |
+| [`kix.contracts.experimental.s3Bucket`](#s3-bucket-kixcontractsexperimentals3bucket) | `"s3Bucket"` | `garage-bucket`, `ceph-object-bucket`, `kix.mkImport` | `loki`, `loki-microservices` |
 | [`kix.contracts.experimental.cluster`](#nested-cluster-kixcontractsexperimentalcluster) | `"cluster"` | `vcluster` | none yet |
 | [`kix.contracts.secret`](#secret-kixcontractssecret) | `"secret"` | `secret`, `secret-ref`, `external-secret`, any Secret from `scope.mkSecret` or `scope.mkSecretRef` | every package that reads a secret value |
 
@@ -340,7 +340,7 @@ When the external identity provider has a single issuer URL, declare a `kix.mkIm
 
 ## S3 bucket (`kix.contracts.experimental.s3Bucket`)
 
-`kix.contracts.experimental.s3Bucket` (`kix/contracts/experimental/s3Bucket.nix`) defines the contract for an S3-compatible bucket and access key, taken as the `s3Bucket` dependency. `garage-bucket` provides it in-cluster. To connect an external bucket, declare a `kix.mkImport` in the consumer's namespace with `scope = "namespace"` and `credentials = ref.<namespace>.<secret>`.
+`kix.contracts.experimental.s3Bucket` (`kix/contracts/experimental/s3Bucket.nix`) defines the contract for an S3-compatible bucket and access key, taken as the `s3Bucket` dependency. `garage-bucket` and `ceph-object-bucket` provide it in-cluster. To connect an external bucket, declare a `kix.mkImport` in the consumer's namespace with `scope = "namespace"` and `credentials = ref.<namespace>.<secret>`.
 
 ### `s3Bucket` fields
 

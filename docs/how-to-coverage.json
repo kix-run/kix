@@ -674,6 +674,20 @@
       ]
     },
     {
+      "page": "package-task-guides/run-ceph-storage-with-rook",
+      "scenario": "package-stacks",
+      "status": "implemented",
+      "unverifiedNixBlocks": 5,
+      "packages": [
+        "experimental/ceph-block-pool",
+        "experimental/ceph-cluster",
+        "experimental/ceph-filesystem",
+        "experimental/ceph-object-bucket",
+        "experimental/ceph-object-store",
+        "experimental/rook-ceph-operator"
+      ]
+    },
+    {
       "page": "package-task-guides/install-the-monitoring-stack",
       "scenario": "package-stacks",
       "status": "implemented",

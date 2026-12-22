@@ -114,6 +114,13 @@ repo = "https://github.com/caddyserver/caddy"
 packages = ["experimental.cdi"]
 repo = "https://github.com/kubevirt/containerized-data-importer"
 
+[ceph-cluster]
+packages = ["experimental.ceph-cluster"]
+repo = "https://github.com/ceph/ceph"
+# Ceph's stable releases are <major>.2.<patch>. A new major version has no
+# way back, and Rook must support it.
+track = "minor"
+
 [cert-manager]
 packages = ["experimental.cert-manager"]
 repo = "https://github.com/cert-manager/cert-manager"
@@ -295,6 +302,14 @@ repo = "https://github.com/rabbitmq/cluster-operator"
 [reloader]
 packages = ["experimental.reloader"]
 repo = "https://github.com/stakater/Reloader"
+
+[rook-ceph]
+packages = ["experimental.rook-ceph-operator"]
+# ceph-cluster names the Rook release whose fields and roles it writes.
+also = ["experimental.ceph-cluster"]
+repo = "https://github.com/rook/rook"
+# Rook supports an upgrade from one minor version to the next only.
+through = "minor"
 
 [smartctl-exporter]
 packages = ["experimental.smartctl-exporter"]
