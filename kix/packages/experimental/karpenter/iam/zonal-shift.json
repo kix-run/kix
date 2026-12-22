@@ -1,0 +1,18 @@
+{
+  "Statement": [
+    {
+      "Action": [
+        "arc-zonal-shift:GetManagedResource"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "arc-zonal-shift:ResourceIdentifier": "arn:${AWS::Partition}:eks:${AWS::Region}:${AWS::AccountId}:cluster/${ClusterName}"
+        }
+      },
+      "Effect": "Allow",
+      "Resource": "*",
+      "Sid": "AllowZonalShiftStatusReadOnly"
+    }
+  ],
+  "Version": "2012-10-17"
+}

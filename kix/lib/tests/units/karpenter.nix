@@ -1,0 +1,322 @@
+# Tests for kix/packages/experimental/karpenter and karpenter-node-pool: the
+# refusals and warnings, the IAM policies filled in for a cluster, what a node
+# pool takes from the controller instance, the order in which a prune deletes
+# pools and the controller, the version of the vendored sources, and the alert
+# rules.
+
+{
+  lib,
+  eval,
+  kixlib,
+  kixKeys,
+  mkCluster,
+  manifests,
+  ofKind,
+  byName,
+  evalFails,
+  alertRulesOf,
+  allSelect,
+  prometheusStub,
+  ...
+}:
+
+let
+  karpenter = import ../../../packages/experimental/karpenter;
+  nodePool = import ../../../packages/experimental/karpenter-node-pool;
+  tagHelpers = import ../../../packages/experimental/karpenter/tags.nix { inherit lib; };
+
+  baseConfig = {
+    clusterName = "test";
+    region = "eu-central-1";
+    nodeRoles = [ "test-node" ];
+  };
+  poolConfig = {
+    nodeClass.amiSelectorTerms = [ { alias = "al2023@v20261209"; } ];
+    nodePool.limits.cpu = "10";
+  };
+
+  clusterWith =
+    {
+      config ? { },
+      roleArn ? "arn:aws:iam::111122223333:role/controller",
+      pool ? { },
+      extra ? { },
+    }:
+    mkCluster [
+      (import ../../flavors/eks.nix)
+      { cluster.capabilities.nodeAutoscaling = lib.mkOverride 900 true; }
+      extra
+      {
+        instances.kube-system = {
+          karpenter = {
+            package = karpenter;
+            deps.controllerIdentity = kixlib.cloudIdentity.aws { inherit roleArn; };
+            config = baseConfig // config;
+          };
+          general = {
+            package = nodePool;
+            config = lib.recursiveUpdate poolConfig pool;
+          };
+        };
+      }
+    ];
+  instanceOf = cluster: name: cluster.instances.kube-system.${name};
+  policiesOf = args: (instanceOf (clusterWith args) "karpenter").out.iamPolicies;
+
+  # Rules of the warnings that the pool raises.
+  poolWarnings =
+    args: map (w: w.rule) (instanceOf (clusterWith args) "general")._diagnostics.warnings;
+  hasWarning = rule: args: builtins.any (lib.hasSuffix rule) (poolWarnings args);
+
+  poolManifest = args: byName "general" (ofKind "NodePool" (manifests (clusterWith args)));
+  classManifest = args: byName "general" (ofKind "EC2NodeClass" (manifests (clusterWith args)));
+
+  hashOf = resource: builtins.unsafeDiscardStringContext resource.out.identityHash;
+  dependsOn = m: m.metadata.annotations.${kixKeys.dependsOn} or "";
+in
+{
+  # Each refusal, beside a cluster that builds.
+  karpenter-refusals =
+    let
+      ok = !(evalFails (clusterWith { }));
+      refused = {
+        noAutoscaling = clusterWith {
+          extra.cluster.capabilities.nodeAutoscaling = lib.mkForce false;
+        };
+        reservedTag = clusterWith { config.tags."karpenter.sh/nodepool" = "x"; };
+        reservedPoolTag = clusterWith { pool.nodeClass.tags."kubernetes.io/cluster/test" = "owned"; };
+        otherRelease = clusterWith { config.image.tag = "1.14.0"; };
+        ownedVariable = clusterWith { config.env.CLUSTER_NAME = "other"; };
+        noLimits = clusterWith { pool.nodePool.limits = lib.mkForce { }; };
+        unknownRole = clusterWith { pool.nodeClass.role = "other-node"; };
+        roleAndProfile = clusterWith {
+          pool.nodeClass = {
+            role = "test-node";
+            instanceProfile = "profile";
+          };
+        };
+        ownClassRef = clusterWith { pool.nodePool.template.spec.nodeClassRef.name = "x"; };
+        ambiguousRole = clusterWith {
+          config.nodeRoles = [
+            "a"
+            "b"
+          ];
+        };
+      };
+      built = builtins.attrNames (lib.filterAttrs (_: c: !(evalFails c)) refused);
+    in
+    (ok && built == [ ])
+    || throw "karpenter refusals: the valid cluster builds: ${builtins.toJSON ok}, not refused: ${builtins.toJSON built}";
+
+  # Every placeholder of upstream's template is filled in, with the partition
+  # and account of the role ARN, and only the listed roles can be passed to
+  # an instance.
+  karpenter-iam-policies =
+    let
+      policies = policiesOf {
+        roleArn = "arn:aws-cn:iam::444455556666:role/controller";
+        config = {
+          nodeRoles = [
+            "a"
+            "b"
+          ];
+          interruptionQueue = "queue";
+        };
+        pool.nodeClass.role = "a";
+      };
+      text = builtins.toJSON policies;
+      passRole = lib.findFirst (
+        s: builtins.elem "iam:PassRole" (lib.toList s.Action)
+      ) null policies.iam-integration.Statement;
+      plain = builtins.attrNames (policiesOf { });
+      # AWS counts a managed policy without its whitespace.
+      tooLong = builtins.attrNames (
+        lib.filterAttrs (_: p: builtins.stringLength (builtins.toJSON p) > 6144) policies
+      );
+    in
+    (
+      !(lib.hasInfix "\${" text)
+      && !(lib.hasInfix "arn:aws:" text)
+      && lib.hasInfix "arn:aws-cn:sqs:eu-central-1:444455556666:queue" text
+      &&
+        passRole.Resource == [
+          "arn:aws-cn:iam::444455556666:role/a"
+          "arn:aws-cn:iam::444455556666:role/b"
+        ]
+      && policies ? interruption
+      &&
+        plain == [
+          "eks-integration"
+          "iam-integration"
+          "node-lifecycle"
+          "resource-discovery"
+        ]
+      && tooLong == [ ]
+    )
+    || throw "karpenter IAM policies: ${text}, without a queue: ${builtins.toJSON plain}, too long: ${builtins.toJSON tooLong}";
+
+  # The pool takes the discovery tag, the role, and the tags from the
+  # controller instance, and its own tags win.
+  karpenter-node-pool-defaults =
+    let
+      class =
+        (classManifest {
+          config.tags = {
+            team = "platform";
+            env = "test";
+          };
+          pool.nodeClass.tags.env = "pool";
+        }).spec;
+      discovery = [ { tags."karpenter.sh/discovery" = "test"; } ];
+      pool = (poolManifest { }).spec;
+    in
+    (
+      class.role == "test-node"
+      && class.subnetSelectorTerms == discovery
+      && class.securityGroupSelectorTerms == discovery
+      &&
+        class.tags == {
+          team = "platform";
+          env = "pool";
+        }
+      && pool.template.spec.nodeClassRef.name == "general"
+      && pool.disruption.consolidateAfter == "1m"
+      && pool.limits.cpu == "10"
+    )
+    || throw "karpenter-node-pool defaults: ${builtins.toJSON { inherit class pool; }}";
+
+  # A prune deletes in the reverse order of these dependencies: the pool, its
+  # node class, and the controller last. A pod placed with out.nodeSelector
+  # waits for the pool.
+  karpenter-deletion-order =
+    let
+      cluster = clusterWith { };
+      controller = hashOf (instanceOf cluster "karpenter").raw.deployment;
+      pool = (instanceOf cluster "general").raw;
+      ms = manifests cluster;
+      poolDeps = dependsOn (byName "general" (ofKind "NodePool" ms));
+      classDeps = dependsOn (byName "general" (ofKind "EC2NodeClass" ms));
+      selector = (instanceOf cluster "general").out.nodeSelector."karpenter.sh/nodepool";
+    in
+    (
+      lib.hasInfix "controller:${controller}" poolDeps
+      && lib.hasInfix "controller:${controller}" classDeps
+      && lib.hasInfix (hashOf pool.nodeClass) poolDeps
+      && builtins.hasContext selector
+      && builtins.unsafeDiscardStringContext selector == "general"
+    )
+    || throw "karpenter deletion order: NodePool depends on ${poolDeps}, EC2NodeClass on ${classDeps}";
+
+  # Two controllers at node level, never on a node that Karpenter manages.
+  karpenter-placement =
+    let
+      deployment = byName "karpenter" (
+        ofKind "Deployment" (
+          manifests (clusterWith {
+            extra.instances.kube-system.karpenter.availability = "node";
+          })
+        )
+      );
+      terms =
+        deployment.spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms;
+    in
+    (
+      deployment.spec.replicas == 2
+      && lib.all (
+        t:
+        builtins.elem {
+          key = "karpenter.sh/nodepool";
+          operator = "DoesNotExist";
+        } t.matchExpressions
+      ) terms
+    )
+    || throw "karpenter placement: ${builtins.toJSON deployment.spec}";
+
+  karpenter-node-pool-warnings =
+    let
+      capacity = operator: values: {
+        nodePool.template.spec.requirements = [
+          {
+            key = "karpenter.sh/capacity-type";
+            inherit operator values;
+          }
+        ];
+      };
+      got = {
+        default = hasWarning "latestImage" { } || hasWarning "spotWithoutQueue" { };
+        latest = hasWarning "latestImage" {
+          pool.nodeClass.amiSelectorTerms = [ { alias = "al2023@latest"; } ];
+        };
+        spot = hasWarning "spotWithoutQueue" { pool = capacity "In" [ "spot" ]; };
+        spotNotExcluded = hasWarning "spotWithoutQueue" { pool = capacity "NotIn" [ "on-demand" ]; };
+        spotExcluded = hasWarning "spotWithoutQueue" { pool = capacity "NotIn" [ "spot" ]; };
+        spotWithQueue = hasWarning "spotWithoutQueue" {
+          config.interruptionQueue = "queue";
+          pool = capacity "In" [ "spot" ];
+        };
+      };
+    in
+    got == {
+      default = false;
+      latest = true;
+      spot = true;
+      spotNotExcluded = true;
+      spotExcluded = false;
+      spotWithQueue = false;
+    }
+    || throw "karpenter-node-pool warnings: ${builtins.toJSON got}";
+
+  karpenter-reserved-tags =
+    let
+      check = tagHelpers.assertion "tags";
+    in
+    (
+      (check { team = "x"; }).assertion
+      && !(check { "eks:eks-cluster-name" = "x"; }).assertion
+      && lib.hasInfix "kubernetes.io/cluster/a" (check { "kubernetes.io/cluster/a" = "owned"; }).message
+    )
+    || throw "karpenter reserved tags";
+
+  # crds/sources.txt and iam/update.py name the package's release.
+  karpenter-sources-match-release =
+    let
+      dir = ../../../packages/experimental/karpenter;
+      inherit
+        (eval.callPackagePhase1 {
+          package = karpenter;
+          scope = {
+            instanceName = "karpenter";
+            namespaceName = "kube-system";
+          };
+        })
+        meta
+        ;
+      urls = builtins.filter (lib.hasPrefix "https://") (
+        lib.splitString "\n" (builtins.readFile (dir + "/crds/sources.txt"))
+      );
+      stray = builtins.filter (u: !(lib.hasInfix "/v${meta.version}/" u)) urls;
+      policies = lib.hasInfix meta.version (builtins.readFile (dir + "/iam/update.py"));
+    in
+    (urls != [ ] && stray == [ ] && policies)
+    || throw "karpenter ${meta.version}: CRD URLs at another release: ${builtins.toJSON stray}, iam/update.py names it: ${builtins.toJSON policies}";
+
+  # The alerts select the metrics Service, and none render with metrics off.
+  karpenter-alerts =
+    let
+      rulesWith =
+        enabled:
+        alertRulesOf "PrometheusRule" "karpenter" (
+          manifests (clusterWith {
+            config.metrics.enabled = enabled;
+            extra.instances.monitoring.prometheus.package = prometheusStub;
+          })
+        );
+      rules = rulesWith true;
+    in
+    (
+      allSelect ''namespace="kube-system",service="karpenter-metrics"'' rules
+      && builtins.length (builtins.attrNames rules) == 7
+      && rulesWith false == null
+    )
+    || throw "karpenter alerts: ${builtins.toJSON rules}";
+}

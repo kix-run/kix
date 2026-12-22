@@ -1,0 +1,136 @@
+{
+  "Statement": [
+    {
+      "Action": [
+        "ec2:RunInstances",
+        "ec2:CreateFleet"
+      ],
+      "Effect": "Allow",
+      "Resource": [
+        "arn:${AWS::Partition}:ec2:${AWS::Region}::image/*",
+        "arn:${AWS::Partition}:ec2:${AWS::Region}::snapshot/*",
+        "arn:${AWS::Partition}:ec2:${AWS::Region}:*:security-group/*",
+        "arn:${AWS::Partition}:ec2:${AWS::Region}:*:subnet/*",
+        "arn:${AWS::Partition}:ec2:${AWS::Region}:*:capacity-reservation/*",
+        "arn:${AWS::Partition}:ec2:${AWS::Region}:*:placement-group/*"
+      ],
+      "Sid": "AllowScopedEC2InstanceAccessActions"
+    },
+    {
+      "Action": [
+        "ec2:RunInstances",
+        "ec2:CreateFleet"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/kubernetes.io/cluster/${ClusterName}": "owned"
+        },
+        "StringLike": {
+          "aws:ResourceTag/karpenter.sh/nodepool": "*"
+        }
+      },
+      "Effect": "Allow",
+      "Resource": "arn:${AWS::Partition}:ec2:${AWS::Region}:*:launch-template/*",
+      "Sid": "AllowScopedEC2LaunchTemplateAccessActions"
+    },
+    {
+      "Action": [
+        "ec2:RunInstances",
+        "ec2:CreateFleet",
+        "ec2:CreateLaunchTemplate"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestTag/eks:eks-cluster-name": "${ClusterName}",
+          "aws:RequestTag/kubernetes.io/cluster/${ClusterName}": "owned"
+        },
+        "StringLike": {
+          "aws:RequestTag/karpenter.sh/nodepool": "*"
+        }
+      },
+      "Effect": "Allow",
+      "Resource": [
+        "arn:${AWS::Partition}:ec2:${AWS::Region}:*:fleet/*",
+        "arn:${AWS::Partition}:ec2:${AWS::Region}:*:instance/*",
+        "arn:${AWS::Partition}:ec2:${AWS::Region}:*:volume/*",
+        "arn:${AWS::Partition}:ec2:${AWS::Region}:*:network-interface/*",
+        "arn:${AWS::Partition}:ec2:${AWS::Region}:*:launch-template/*",
+        "arn:${AWS::Partition}:ec2:${AWS::Region}:*:spot-instances-request/*"
+      ],
+      "Sid": "AllowScopedEC2InstanceActionsWithTags"
+    },
+    {
+      "Action": "ec2:CreateTags",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestTag/eks:eks-cluster-name": "${ClusterName}",
+          "aws:RequestTag/kubernetes.io/cluster/${ClusterName}": "owned",
+          "ec2:CreateAction": [
+            "RunInstances",
+            "CreateFleet",
+            "CreateLaunchTemplate"
+          ]
+        },
+        "StringLike": {
+          "aws:RequestTag/karpenter.sh/nodepool": "*"
+        }
+      },
+      "Effect": "Allow",
+      "Resource": [
+        "arn:${AWS::Partition}:ec2:${AWS::Region}:*:fleet/*",
+        "arn:${AWS::Partition}:ec2:${AWS::Region}:*:instance/*",
+        "arn:${AWS::Partition}:ec2:${AWS::Region}:*:volume/*",
+        "arn:${AWS::Partition}:ec2:${AWS::Region}:*:network-interface/*",
+        "arn:${AWS::Partition}:ec2:${AWS::Region}:*:launch-template/*",
+        "arn:${AWS::Partition}:ec2:${AWS::Region}:*:spot-instances-request/*"
+      ],
+      "Sid": "AllowScopedResourceCreationTagging"
+    },
+    {
+      "Action": "ec2:CreateTags",
+      "Condition": {
+        "ForAllValues:StringEquals": {
+          "aws:TagKeys": [
+            "eks:eks-cluster-name",
+            "karpenter.sh/nodeclaim",
+            "Name"
+          ]
+        },
+        "StringEquals": {
+          "aws:ResourceTag/kubernetes.io/cluster/${ClusterName}": "owned"
+        },
+        "StringEqualsIfExists": {
+          "aws:RequestTag/eks:eks-cluster-name": "${ClusterName}"
+        },
+        "StringLike": {
+          "aws:ResourceTag/karpenter.sh/nodepool": "*"
+        }
+      },
+      "Effect": "Allow",
+      "Resource": "arn:${AWS::Partition}:ec2:${AWS::Region}:*:instance/*",
+      "Sid": "AllowScopedResourceTagging"
+    },
+    {
+      "Action": [
+        "ec2:TerminateInstances",
+        "ec2:RebootInstances",
+        "ec2:DeleteLaunchTemplate"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/kubernetes.io/cluster/${ClusterName}": "owned"
+        },
+        "StringLike": {
+          "aws:ResourceTag/karpenter.sh/nodepool": "*"
+        }
+      },
+      "Effect": "Allow",
+      "Resource": [
+        "arn:${AWS::Partition}:ec2:${AWS::Region}:*:instance/*",
+        "arn:${AWS::Partition}:ec2:${AWS::Region}:*:launch-template/*"
+      ],
+      "Sid": "AllowScopedDeletion"
+    }
+  ],
+  "Version": "2012-10-17"
+}
