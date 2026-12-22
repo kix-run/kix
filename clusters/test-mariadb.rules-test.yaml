@@ -7,6 +7,8 @@ rule_files:
   - data/mariadb-alerts-prometheusrule.yaml
   - data/mariadb-ha-alerts-prometheusrule.yaml
   - mariadb-system/mariadb-operator-alerts-prometheusrule.yaml
+  - mariadb-system/mariadb-operator-webhook-alerts-prometheusrule.yaml
+  - mariadb-system/mariadb-operator-cert-controller-alerts-prometheusrule.yaml
 evaluation_interval: 1m
 tests:
   # The one server of `mariadb` does not answer. `mariadb-ha` is healthy.
@@ -303,4 +305,58 @@ tests:
               description: "The grant controller of the MariaDB operator mariadb-system/mariadb-operator has failed 50% of its reconciles over the last 30 minutes, so the resources handled by that controller may not match their specs. Check the controller's logs for the failing resource and error."
       - eval_time: 60m
         alertname: MariaDBOperatorDown
+        exp_alerts: []
+  # No replica of the webhook answers.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="mariadb-system",service="mariadb-operator-webhook"}'
+        values: '1x2 0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: MariaDBOperatorWebhookDown
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "mariadb-system"
+              service: "mariadb-operator-webhook"
+            exp_annotations:
+              summary: "The MariaDB operator's admission webhook is down."
+              description: "No replica of the Deployment mariadb-operator-webhook in mariadb-system has answered a scrape for 10 minutes. The API server refuses every change to a MariaDB, Database, User, Grant, or PhysicalBackup until it answers, and a failover needs such a change. Check the Deployment's pods."
+  # One of two webhook replicas is down, which is no outage. Half of the
+  # reconciles of the webhook's certificate fail.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="mariadb-system",service="mariadb-operator-webhook",pod="a"}'
+        values: '1x70'
+      - series: 'up{namespace="mariadb-system",service="mariadb-operator-webhook",pod="b"}'
+        values: '0x70'
+      - series: 'controller_runtime_reconcile_errors_total{namespace="mariadb-system",service="mariadb-operator-cert-controller-metrics",controller="validatingwebhookconfiguration"}'
+        values: '0+1x70'
+      - series: 'controller_runtime_reconcile_total{namespace="mariadb-system",service="mariadb-operator-cert-controller-metrics",controller="validatingwebhookconfiguration"}'
+        values: '0+2x70'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: MariaDBOperatorWebhookDown
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: MariaDBOperatorCertificateErrors
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "mariadb-system"
+              service: "mariadb-operator-cert-controller-metrics"
+              controller: "validatingwebhookconfiguration"
+            exp_annotations:
+              summary: "The MariaDB operator fails to renew its webhook certificate."
+              description: "The validatingwebhookconfiguration controller of the cert-controller mariadb-system/mariadb-operator-cert-controller has failed 50% of its reconciles over the last 30 minutes, so the webhook's certificate may expire, and the API server then refuses every change to a MariaDB object. Check the cert-controller's logs for the error."
+  # The certificate reconciles without errors.
+  - interval: 1m
+    input_series:
+      - series: 'controller_runtime_reconcile_errors_total{namespace="mariadb-system",service="mariadb-operator-cert-controller-metrics",controller="validatingwebhookconfiguration"}'
+        values: '0x70'
+      - series: 'controller_runtime_reconcile_total{namespace="mariadb-system",service="mariadb-operator-cert-controller-metrics",controller="validatingwebhookconfiguration"}'
+        values: '0+2x70'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: MariaDBOperatorCertificateErrors
         exp_alerts: []
