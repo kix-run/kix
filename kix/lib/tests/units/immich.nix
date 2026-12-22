@@ -297,10 +297,12 @@ in
           };
         };
       release = (import ../../../packages/experimental/immich/release.nix).tag;
-      url = (serverEnv (withWorker release)).IMMICH_CONFIG_MACHINE_LEARNING_URLS or "";
+      env = serverEnv (withWorker release);
+      url = env.IMMICH_CONFIG_MACHINE_LEARNING_URLS or "";
     in
     (
       evalFails (withWorker "v0.0.1")
+      && env.IMMICH_CONFIG_MACHINE_LEARNING_ENABLED or null == "true"
       && lib.hasPrefix "http://machine-learning.photos.svc." url
       && lib.hasSuffix ":3003" url
     )
@@ -456,7 +458,8 @@ in
     || throw "immich database assertion: ${builtins.toJSON { inherit partial outside; }}";
 
   # With smtp wired, the config file carries the server and sender, and the
-  # login reaches the file at start from the secret.
+  # login reaches the file at start from the secret. Without a login the file
+  # sets an empty one, which overrides a login saved in Immich's database.
   immich-mail =
     let
       c = immichMailCluster { };
@@ -485,6 +488,8 @@ in
       && env.IMMICH_CONFIG_FILE == "/run/immich/immich-config.json"
       && lib.hasInfix "SMTP_USERNAME" args
       && plain.notifications.smtp.transport.secure == false
+      && plain.notifications.smtp.transport.username == ""
+      && plain.notifications.smtp.transport.password == ""
       && plain.notifications.smtp.from == "me@example.org"
       && !(
         serverEnv (immichMailCluster {

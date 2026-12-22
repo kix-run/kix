@@ -104,14 +104,14 @@
 # 4.0, rebuilds the smart search and face indexes before it answers its
 # first request. Immich keeps breaking changes to major releases, and
 # it refuses to go back: a server older than the database's newest
-# migration stops at start with "Migration ... was already applied to this database
-# but is not in this version of Immich", and Immich's docs say downgrading
-# is not supported, even within a minor release. The FUTO Backups module
+# migration stops at start with "Migration ... was already applied to this
+# database but is not in this version of Immich", and Immich's docs say
+# downgrading is not supported, even within a minor release. The FUTO Backups module
 # in the server keeps its own migrations, and a patch release can add some.
 # A server older than those still serves the library, but FUTO Backups
 # fails to start with "corrupted migrations: previously executed migration
-# ... is missing". To go back, restore a
-# database backup taken before the upgrade and deploy the older release.
+# ... is missing". To go back, restore a database backup taken before the
+# upgrade into an empty database, and deploy the older release.
 
 {
   scope,
@@ -168,6 +168,11 @@ let
         lib.concatMapStrings (c: if c != lib.toLower c then "_${c}" else c) (lib.stringToCharacters key)
       )
     ) path;
+
+  # Immich rebuilds its vector indexes and migrates the database before it
+  # answers its first request. A restart rolls the rebuild back and the next
+  # start repeats it.
+  startupSeconds = 3600;
 
   mlFix = "Add an immich-machine-learning instance to this namespace, or a kix.mkImport aliased machineLearning whose out sets fqdn and port.";
 
@@ -379,6 +384,11 @@ in
               port = relay.portNumber;
               secure = relay.tls == "implicit";
               ignoreCert = false;
+            }
+            # A login saved in the admin UI would otherwise go to this relay.
+            // lib.optionalAttrs (!mailLogin) {
+              username = "";
+              password = "";
             };
           };
         };
@@ -623,9 +633,11 @@ in
             (
               if machineLearning != null then
                 {
-                  vars.IMMICH_CONFIG_MACHINE_LEARNING_URLS = mlUrl;
+                  vars = {
+                    IMMICH_CONFIG_MACHINE_LEARNING_ENABLED = "true";
+                    IMMICH_CONFIG_MACHINE_LEARNING_URLS = mlUrl;
+                  };
                   names = [
-                    "IMMICH_CONFIG_MACHINE_LEARNING_ENABLED"
                     "IMMICH_MACHINE_LEARNING_ENABLED"
                     "IMMICH_MACHINE_LEARNING_URL"
                   ];
@@ -779,6 +791,7 @@ in
               # The package treats the library as ReadWriteOnce: a surge pod
               # scheduled on another node would fail with Multi-Attach.
               strategy.type = "Recreate";
+              progressDeadlineSeconds = startupSeconds + 60;
               selector.matchLabels = scope.selectorLabels;
               # Immich reads its config file and credentials once at start.
               # A secret-ref has no content hash, so a password rotated
@@ -873,12 +886,8 @@ in
                     ];
                     livenessProbe = healthCheck;
                     readinessProbe = healthCheck;
-                    # Immich rebuilds its vector indexes and migrates the
-                    # database before it answers. A restart rolls the rebuild
-                    # back and the next start repeats it, so the probe waits
-                    # an hour.
                     startupProbe = healthCheck // {
-                      failureThreshold = 360;
+                      failureThreshold = startupSeconds / healthCheck.periodSeconds;
                     };
                     resources = config.resources;
                     securityContext = {
