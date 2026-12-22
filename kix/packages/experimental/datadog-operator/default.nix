@@ -81,8 +81,13 @@
 # the new DatadogAgent definition has.
 #
 # Upgrades: the operator keeps no state of its own. A new operator
-# reconciles the existing DatadogAgents, which can roll the agents when it
-# renders their pods differently. To go back, deploy the older package.
+# reconciles the existing DatadogAgents and restarts their node agents and
+# Cluster Agents, because the pods mount a ConfigMap that holds the
+# operator's version (<DatadogAgent>-install-info) and their templates
+# carry its hash. When the pods change in another way too, the node agents
+# can restart twice. The restarts begin once the new operator holds the
+# leader lease, which can be after the deploy has finished. To go back,
+# deploy the older package.
 
 {
   scope,
