@@ -93,17 +93,17 @@
 # which kind of change a deploy carries, so a deploy makes Keycloak
 # unavailable until a new pod is ready.
 #
-# Upgrades: 26.8.3 is a patch release of 26.8. Its first pod migrates each
-# realm in place: `MigrateTo26_8_3` writes `secretSize` into every
-# `aes-generated` key provider that lacks it, from the length of the stored
-# key, and keeps the key and its key ID. Keycloak's update-compatibility
-# check reports a recreate for any version change, which matches `Recreate`
-# above.
+# Upgrades: 26.8.4 is a patch release of 26.8. It migrates no realm, and its
+# one schema change applies to MySQL and MariaDB only. A database last used
+# by 26.8.2 or older still runs `MigrateTo26_8_3`, which writes `secretSize`
+# into `aes-generated` key providers and keeps their keys. Keycloak's
+# update-compatibility check allows a rolling update from 26.8.3, and the
+# package still uses `Recreate`, for the reason above.
 #
-# Going back to 26.8.2 on a migrated database starts the pod, and the log
+# Going back to 26.8.3 on an upgraded database starts the pod, and the log
 # says "Possibly incorrect state of migration". Realms, users, clients, and
-# keys stay as they were, and logins and admin writes work. Upstream
-# describes no way back, so take a database backup before the upgrade.
+# keys stay as they were, and logins and admin writes work. Upstream supports
+# going back only by restoring a database backup, so take one first.
 #
 # Each instance needs its own database. Two instances on one database share
 # realms and the JGroups discovery table, and nothing in the build refuses
@@ -169,7 +169,7 @@
 }:
 
 let
-  release = "26.8.3";
+  release = "26.8.4";
   name = scope.instanceName;
 
   # Covers the build step that `start` runs on every boot and the first
@@ -215,7 +215,7 @@ in
     image = kix.options.image {
       repository = "quay.io/keycloak/keycloak";
       tag = release;
-      digest = "sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c86a4857785491522aec92c51bc222";
+      digest = "sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17";
     };
     # Upstream's sizing guide starts at 1250 MB of memory per pod. The JVM
     # takes 70% of the memory limit as heap (JAVA_OPTS_KC_HEAP in kc.sh).
