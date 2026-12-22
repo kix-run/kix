@@ -37,15 +37,18 @@
 # XMesh, and the experimental fields of the standard kinds) is not
 # installed. The safe-upgrades policy refuses it while the policy exists.
 #
-# Upgrades: v1.7.0 applies over the v1.6.1 CRDs in place. The stored and
-# served versions do not change, and existing Gateways and routes keep
-# working. The v1.7.0 safe-upgrades policy refuses any bundle older than
-# v1.7.0, so a deploy of an older package stops at its dry run. To go
-# back, delete the ValidatingAdmissionPolicyBinding
+# Upgrades: v1.7.1 applies over the v1.7.0 and v1.6.1 CRDs in place. The
+# stored and served versions do not change, and existing Gateways and
+# routes keep working. The standard-channel bundle of v1.7.1 differs from
+# v1.7.0 only in its bundle-version annotations, and the safe-upgrades
+# policy admits v1.7.0, so going back to v1.7.0 is a deploy of the older
+# package. The policy refuses any bundle older than v1.7.0, so a deploy of
+# a package with an older bundle stops at its dry run. To go back that
+# far, delete the ValidatingAdmissionPolicyBinding
 # safe-upgrades.gateway.networking.k8s.io, then deploy the older package,
 # which installs its own binding again. The older CRDs hide fields that
-# only v1.7.0 serves, such as an HTTPRoute rule's `retry`, until the
-# cluster moves forward again.
+# only v1.7 serves, such as an HTTPRoute rule's `retry`, until the cluster
+# moves forward again.
 #
 # Moving to another release: set `release`, move the tag in
 # crds/sources.txt, run `uv run scripts/vendor-crds.py gateway-api`,
@@ -62,7 +65,7 @@
 let
   # meta.version and out.version read this; crds/sources.txt names the same
   # tag.
-  release = "v1.7.0";
+  release = "v1.7.1";
 
   vendored = file: builtins.fromJSON (builtins.readFile ./crds/${file});
 
