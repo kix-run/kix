@@ -45,19 +45,22 @@
 # rule cannot name a host, so port 443 is open to any address. The metrics
 # port (2000) serves the probes; the package renders no ServiceMonitor.
 #
-# Upgrades: cloudflared keeps no state, so a pod on 2026.12.1 starts from
-# nothing that 2026.12.0 left, and each pod is replaced once. All versions
-# take the same flags and the same token. From 2026.12.0, a connection the
-# edge rejects at the tunnel's connection limit stops instead of retrying,
-# and a connector whose connections have all stopped exits. From 2026.12.1,
-# a named tunnel whose account Cloudflare has enrolled in tunnel bootstrap
+# Upgrades: cloudflared keeps no state, so a pod on 2026.12.2 starts from
+# nothing that 2026.12.1 left, and each pod is replaced once. Both take the
+# same flags and the same token. From 2026.12.0, a connection the edge
+# rejects at the tunnel's connection limit stops instead of retrying, and a
+# connector whose connections have all stopped exits. From 2026.12.1, a
+# named tunnel whose account Cloudflare has enrolled in tunnel bootstrap
 # fetches its edge settings from api.cftunnel.com on TCP 443 (or
 # api.fed.cftunnel.com for FedRAMP) before it connects, and retries while
-# that request fails. Cloudflare publishes no rule on which versions can
-# upgrade to which. To go back, set `image.tag` and `image.digest` to the
-# older image, or deploy the previous version of this package. Upstream
-# publishes no range of supported Kubernetes versions, and cloudflared
-# does not call the Kubernetes API, so the package sets no `meta.k8s`.
+# that request fails. From 2026.12.2, `--post-quantum`, which the
+# package does not pass, turns tunnel bootstrap on for any account, and
+# connections to the edge require TLS 1.3. Cloudflare publishes no rule on
+# which versions can upgrade to which. To go back, set `image.tag` and
+# `image.digest` to the older image, or deploy the previous version of this
+# package. Upstream publishes no range of supported Kubernetes versions, and
+# cloudflared does not call the Kubernetes API, so the package sets no
+# `meta.k8s`.
 
 {
   scope,
@@ -67,7 +70,7 @@
 }:
 
 let
-  release = "2026.12.1";
+  release = "2026.12.2";
   name = scope.instanceName;
 in
 {
@@ -105,7 +108,7 @@ in
     image = kix.options.image {
       repository = "docker.io/cloudflare/cloudflared";
       tag = release;
-      digest = "sha256:f982e967f083fdb1c6da08954f21e839e117c269f914ec84bfb364f944788cc7";
+      digest = "sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4";
     };
     replicas = lib.mkOption {
       type = lib.types.int;

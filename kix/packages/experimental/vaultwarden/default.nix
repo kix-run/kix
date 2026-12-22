@@ -48,16 +48,21 @@
 # ADMIN_TOKEN), `ingress` for the route, and the instance's `partsOverlays`.
 #
 # Upgrades: Vaultwarden runs its pending database migrations when it starts.
-# 1.37.5 takes over the database and the data folder that 1.36.0 left behind,
-# and adds three nullable or defaulted columns. The image's user, port,
-# health path, and start script are unchanged. Upstream says nothing about
-# which versions upgrade directly to which, or about going back. 1.36.0
-# starts on a database that 1.37.5 migrated, ignores the new columns, and
-# reads and writes the vault, so going back is a deploy of the older
-# package. Since 1.37.0, Vaultwarden trusts the client IP header
-# (IP_HEADER, default X-Real-IP) only from private addresses. Set
-# IP_HEADER_TRUSTED_PROXIES in `env` when a proxy reaches it from a public
-# address. Since 1.37.5, an invalid setting in `env` stops startup.
+# 1.38.0 takes over the database and the data folder that 1.37.5 left behind.
+# The image's user, port, health path, and start script are unchanged.
+# Upstream says nothing about which versions upgrade directly to which. Its
+# 1.38.0 migrations drop the `sends.organization_uuid` column that 1.37.5
+# reads, so 1.37.5 on a migrated database becomes ready but fails every vault
+# sync. Going back means restoring a backup of the database and the data
+# volume taken before the upgrade, then deploying the older package. Since
+# 1.38.0, ENFORCE_SINGLE_ORG_WITH_RESET_PW_POLICY defaults to true. Since
+# 1.37.0, Vaultwarden trusts the client IP header (IP_HEADER, default
+# X-Real-IP) only from private addresses. Set IP_HEADER_TRUSTED_PROXIES in
+# `env` when a proxy reaches it from a public address. Vaultwarden logs an
+# error and uses its own default when a value in `env` has the wrong type. The
+# build refuses such a value for SIGNUPS_ALLOWED only, where Vaultwarden's
+# default is less safe than the package's. A value that fails validation, such
+# as LOGIN_RATELIMIT_SECONDS = "0", stops startup.
 #
 # Limits: one replica with the Recreate strategy. The database password goes
 # into DATABASE_URL unescaped, so it must not contain URL delimiters such as
@@ -70,8 +75,34 @@
 }:
 
 let
-  release = "1.37.5";
+  release = "1.38.0";
   name = scope.instanceName;
+
+  # The spellings that Vaultwarden reads as a boolean, in any letter case and
+  # with no spaces around them (`get_env_bool` in src/util.rs at 1.38.0).
+  # Check them again when `release` moves.
+  booleans = [
+    "true"
+    "t"
+    "yes"
+    "y"
+    "1"
+    "false"
+    "f"
+    "no"
+    "n"
+    "0"
+  ];
+
+  # Return true when Vaultwarden can read the `env` value as a boolean, or
+  # when the build cannot tell. A `valueFrom` source and a `$(NAME)`
+  # reference get their value in the cluster. `$$` is Kubernetes' escape for
+  # a literal `$`, so `$$(NAME)` is no reference.
+  maybeBoolean =
+    value:
+    !builtins.isString value
+    || lib.hasInfix "$(" (builtins.replaceStrings [ "$$" ] [ "" ] value)
+    || builtins.elem (lib.toLower value) booleans;
 
   # init-chown-data runs as root. When security.nonRoot would fail the
   # build, fail it here instead with the override that lets the migration
@@ -99,6 +130,23 @@ in
 
   deps.database.assertions = kix.contracts.postgresDatabase.assertions;
 
+  # Vaultwarden ignores a boolean it cannot read and uses its own default.
+  # For SIGNUPS_ALLOWED that is true, while the package sets false.
+  assertions =
+    { config, ... }:
+    let
+      value = config.env.SIGNUPS_ALLOWED or null;
+    in
+    [
+      {
+        assertion = maybeBoolean value;
+        id = "K8335";
+        option = "env.SIGNUPS_ALLOWED";
+        message = "`env.SIGNUPS_ALLOWED` is ${builtins.toJSON value}, which Vaultwarden cannot read as true or false. Vaultwarden ignores such a value, and its own default for this setting is `true` (sign-ups allowed).";
+        fix = "Set `env.SIGNUPS_ALLOWED` to `\"false\"` or `\"true\"`, or remove it to use the package's default, `\"false\"`.";
+      }
+    ];
+
   # Printed on the build that passes too, as the reminder to undo the
   # override afterwards.
   warnings =
@@ -112,7 +160,7 @@ in
     image = kix.options.image {
       repository = "docker.io/vaultwarden/server";
       tag = "${release}-alpine";
-      digest = "sha256:bbe684a02d6b0db54256ff88eac9754f4519284a7b26314afc241fd7d0918191";
+      digest = "sha256:2a74f1a9c84a5c51a516e506628b0ceadc4b86d59612857a724f4a0f91aa9707";
       pullPolicy = null;
     };
     init.image = kix.options.image {
@@ -128,7 +176,7 @@ in
       description = "Public URL (e.g. https://vault.example.com), which invitation links and WebAuthn need. Default: the URL kix.expose routes (exposure.url); evaluation fails when Kix cannot derive one. Set it when TLS terminates outside Kix, for example behind cloudflared.";
     };
     env = kix.options.env // {
-      description = "Extra Vaultwarden environment variables (Vaultwarden's `.env.template` lists them). A value is a string, a `fieldRef` source, or a `secretKeyRef` source naming a Secret managed outside Kix with `kix.untrackedRef`. The package sets SIGNUPS_ALLOWED = \"false\", INVITATIONS_ALLOWED = \"true\", and SHOW_PASSWORD_HINT = \"false\"; a value here replaces them and null removes them. ADMIN_TOKEN turns on the admin panel; give it the token's Argon2 hash, from a Secret. The package owns the database, address, and data folder variables.";
+      description = "Extra Vaultwarden environment variables (Vaultwarden's `.env.template` lists them). A value is a string, a `fieldRef` source, or a `secretKeyRef` source naming a Secret managed outside Kix with `kix.untrackedRef`. The package sets SIGNUPS_ALLOWED = \"false\", INVITATIONS_ALLOWED = \"true\", and SHOW_PASSWORD_HINT = \"false\"; a value here replaces them and null removes them. The build refuses a SIGNUPS_ALLOWED that Vaultwarden cannot read as a boolean, such as \"off\", because Vaultwarden ignores it and its own default is true. It does not check a `valueFrom` source or a value with a `$(NAME)` reference. ADMIN_TOKEN turns on the admin panel; give it the token's Argon2 hash, from a Secret. The package owns the database, address, and data folder variables.";
     };
     # The guerzon/vaultwarden chart sets no resources; these are the values
     # its values.yaml suggests.

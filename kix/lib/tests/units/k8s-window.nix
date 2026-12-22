@@ -83,12 +83,12 @@ let
     };
     "experimental/cert-manager" = {
       warns = [
-        "1.32"
-        "1.37"
+        "1.33"
+        "1.39"
       ];
       accepts = [
-        "1.33"
-        "1.36"
+        "1.34"
+        "1.38"
       ];
     };
     "experimental/cilium" = {
@@ -98,6 +98,26 @@ let
       ];
       accepts = [
         "1.33"
+        "1.36"
+      ];
+    };
+    "experimental/datadog-agent" = {
+      warns = [
+        "1.18"
+        "1.38"
+      ];
+      accepts = [
+        "1.19"
+        "1.37"
+      ];
+    };
+    "experimental/datadog-operator" = {
+      warns = [
+        "1.18"
+        "1.37"
+      ];
+      accepts = [
+        "1.19"
         "1.36"
       ];
     };
@@ -157,14 +177,21 @@ let
         "1.33"
       ];
     };
+    "experimental/metrics-server" = {
+      warns = [ "1.33" ];
+      accepts = [
+        "1.34"
+        "1.37"
+      ];
+    };
     "experimental/openbao" = {
       warns = [
-        "1.34"
-        "1.38"
+        "1.35"
+        "1.39"
       ];
       accepts = [
-        "1.35"
-        "1.37"
+        "1.36"
+        "1.38"
       ];
     };
     "experimental/stackgres-operator" = {
@@ -184,12 +211,12 @@ let
     };
     "experimental/traefik" = {
       warns = [
-        "1.34"
-        "1.38"
+        "1.35"
+        "1.39"
       ];
       accepts = [
-        "1.35"
-        "1.37"
+        "1.36"
+        "1.38"
       ];
     };
     "experimental/cdi" = {

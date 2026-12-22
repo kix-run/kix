@@ -53,7 +53,7 @@
 #
 # TLS: with `out.tls = true` on the server, the DbInstance sets
 # `endpoint.sslConnection` to enabled with skip-verify, because DB Operator
-# 2.48 takes no CA for a server and checks a certificate only against the
+# 2.49 takes no CA for a server and checks a certificate only against the
 # system roots of its image. `extraSpec.endpoint.sslConnection` replaces it.
 #
 # Network policy: the operator's controller dials the server. For a server

@@ -19,3 +19,7 @@ database, so its `events.events` got its own UUID and Keeper path
 (`/clickhouse/tables/{uuid}/{shard}`). The two replicas then held separate
 tables that did not replicate to each other. Rerunning the Job does not
 repair that part.
+
+- Hit again 2026-12-22 while upgrading ClickHouse from 26.8.67.13 to 26.8.72.6.
+  The first deploy left replica 1 without `events.events`. The next deploy
+  created it there with its own UUID.

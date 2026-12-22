@@ -13,7 +13,7 @@ Use `packages.experimental.db-operator`,
 `packages.experimental.db-operator-instance`, and
 `packages.experimental.db-operator-database` to create a PostgreSQL database,
 login role, and credentials `Secret` for each application with
-[DB Operator](https://github.com/db-operator/db-operator) 2.48.1.
+[DB Operator](https://github.com/db-operator/db-operator) 2.49.0.
 
 Your cluster needs `packages.experimental.cert-manager` (see
 [Configure cert-manager issuers](/docs/how-to/package-task-guides/configure-cert-manager-issuers/))
@@ -201,7 +201,7 @@ Two package-specific notes:
 - `harbor` needs to know whether PostgreSQL uses TLS, so either use a server
   that publishes `out.tls` (`true` or `false`, as `cnpg-cluster` does) or set
   `database.sslmode` on the `harbor` instance.
-- `immich` requires the `vchord` (VectorChord) extension at version `0.3` or
+- `immich` requires the `vchord` (VectorChord) extension at version `0.4` or
   newer and below `2` (along with standard `contrib` extensions `cube`,
   `earthdistance`, `pg_trgm`, `unaccent`, and `uuid-ossp`), all of which must
   be installed on the PostgreSQL server. Because Kix cannot see the server's

@@ -367,7 +367,7 @@ in
         {
           rule = "reliability.hasReadinessProbe";
           container = "cert-manager-controller";
-          reason = "The cert-manager v1.21.3 controller serves /livez on its health port and has no readiness endpoint.";
+          reason = "The cert-manager v1.22.0 controller serves /livez on its health port and has no readiness endpoint.";
         }
       ];
       spec = {

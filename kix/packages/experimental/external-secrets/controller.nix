@@ -171,15 +171,16 @@ let
         ]
         |> watch
       )
-      # The ClusterExternalSecret reconciler, on by default, adds and removes
-      # its finalizer on each namespace it writes to with an update.
+      # Releases before 3.0 set a finalizer on each namespace a
+      # ClusterExternalSecret selected. The 3.x controller removes those
+      # finalizers with a patch, and upstream drops that cleanup in 4.0.
       (
         core.namespaces
         |> allow [
           "get"
           "list"
           "watch"
-          "update"
+          "patch"
         ]
       )
       (core.secrets |> full)
