@@ -1,0 +1,6 @@
++++
+kind = "silent"
+packages = ["experimental/vaultwarden"]
+touches-data = true
++++
+Before you upgrade `vaultwarden`, back up the Vaultwarden database and data volume, and update Bitwarden clients to 2026.10.1 or later (2026.10.2 for the desktop app). When Vaultwarden 1.38.0 first starts, it migrates the database and removes a column that 1.37.5 reads. If you then deploy 1.37.5 without restoring the backup, its pod becomes ready, but every vault sync fails with a 500 error. To back up the database, run `pg_dump -Fc <database>` as a PostgreSQL superuser. To go back, scale the Vaultwarden Deployment to 0 replicas, then run `DROP SCHEMA public CASCADE` and `CREATE SCHEMA public AUTHORIZATION "<role>"` in the Vaultwarden database, where `<role>` is Vaultwarden's database role. Load the backup with `pg_restore --no-owner --role=<role> -d <database>`, then deploy with the previous Kix version. Going back loses every change made in Vaultwarden after the backup, and attachments deleted since then return only if you restore the data volume too. New accounts use Bitwarden's V2 encryption by default, and clients older than 2026.10.1 cannot use those accounts. Upstream says this cannot be undone: "a v2 account stays v2".
