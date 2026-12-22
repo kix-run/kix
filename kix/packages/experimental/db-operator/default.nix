@@ -96,11 +96,10 @@
 #
 # Upgrades: 2.49.0 reads the DbInstance, Database, and DbUser resources
 # that 2.48.1 left, and the definitions, roles, and webhook entries are the
-# same. 2.49.0 quotes the names and passwords it puts into PostgreSQL and
-# MySQL statements. Existing databases, roles, grants, and passwords stay as
-# they are. To go back, deploy the package at 2.48.1. A Database whose
-# password needs the quoting, such as one with a space or a single quote,
-# fails to reconcile there.
+# same. 2.49.0 escapes the names and passwords in its PostgreSQL and MySQL
+# statements. Existing databases, database users, and grants stay as they
+# are. To go back, deploy the package at 2.48.1. A PostgreSQL Database whose
+# password contains a single quote fails to reconcile there.
 #
 # root = the controller Deployment; the webhook check runs after it.
 #
