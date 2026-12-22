@@ -272,6 +272,23 @@ repo = "https://github.com/DataDog/datadog-operator"
 packages = ["experimental.otel-collector"]
 repo = "https://github.com/open-telemetry/opentelemetry-collector-releases"
 
+[percona-mongodb-cluster-mongodb]
+packages = ["experimental.percona-mongodb-cluster"]
+# percona-mongodb-database runs its Job on the same image.
+also = ["experimental.percona-mongodb-database"]
+repo = "https://github.com/percona/percona-server-mongodb"
+tags = '^psmdb-(\d+\.\d+\.\d+)-\d+$'
+# A new MongoDB release series needs its own upgrade steps, and Rocket.Chat 9.1
+# supports only 8.0.
+track = "minor"
+pinned = { file = "kix/packages/experimental/percona-mongodb-cluster/options.nix", match = 'tag = "(\d+\.\d+\.\d+)-' }
+
+[percona-mongodb-operator]
+packages = ["experimental.percona-mongodb-operator"]
+# percona-mongodb-cluster refuses an operator of another minor release.
+also = ["experimental.percona-mongodb-cluster"]
+repo = "https://github.com/percona/percona-server-mongodb-operator"
+
 [plausible]
 packages = ["experimental.plausible"]
 repo = "https://github.com/plausible/analytics"
@@ -283,23 +300,6 @@ repo = "https://github.com/prometheus/prometheus"
 [prometheus-operator]
 packages = ["experimental.prometheus-operator"]
 repo = "https://github.com/prometheus-operator/prometheus-operator"
-
-[psmdb-cluster-mongodb]
-packages = ["experimental.psmdb-cluster"]
-# psmdb-database runs its Job on the same image.
-also = ["experimental.psmdb-database"]
-repo = "https://github.com/percona/percona-server-mongodb"
-tags = '^psmdb-(\d+\.\d+\.\d+)-\d+$'
-# A new MongoDB release series needs its own upgrade steps, and Rocket.Chat 9.1
-# supports only 8.0.
-track = "minor"
-pinned = { file = "kix/packages/experimental/psmdb-cluster/options.nix", match = 'tag = "(\d+\.\d+\.\d+)-' }
-
-[psmdb-operator]
-packages = ["experimental.psmdb-operator"]
-# psmdb-cluster refuses an operator of another minor release.
-also = ["experimental.psmdb-cluster"]
-repo = "https://github.com/percona/percona-server-mongodb-operator"
 
 [rabbitmq-cluster]
 packages = ["experimental.rabbitmq-cluster"]

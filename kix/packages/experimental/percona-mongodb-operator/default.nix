@@ -1,6 +1,6 @@
-# psmdb-operator: the Percona Operator for MongoDB, which runs MongoDB replica
-# sets declared as psmdb.percona.com PerconaServerMongoDB resources, and takes
-# and restores their backups with Percona Backup for MongoDB.
+# percona-mongodb-operator: the Percona Operator for MongoDB, which runs MongoDB
+# replica sets declared as psmdb.percona.com PerconaServerMongoDB resources, and
+# takes and restores their backups with Percona Backup for MongoDB.
 #
 # The package applies the operator's four CustomResourceDefinitions (crds/),
 # its ClusterRole (rbac/), a ServiceAccount, and the operator Deployment, all
@@ -15,27 +15,29 @@
 #
 # Minimal instance:
 #
-#   instances.psmdb-system.psmdb-operator.package = packages.experimental.psmdb-operator;
+#   instances.percona-mongodb-system.percona-mongodb-operator = {
+#     package = packages.experimental.percona-mongodb-operator;
+#   };
 #
 # A cluster runs one instance (`conflictsWith`): the definitions are
 # cluster-wide, and two operators that watch every namespace would both
 # reconcile each PerconaServerMongoDB.
 #
 # Phoning home: Percona's operator reports usage and looks up versions at
-# check.percona.com. The package sets DISABLE_TELEMETRY, and psmdb-cluster
-# turns off the version lookup, so nothing is sent.
+# check.percona.com. The package sets DISABLE_TELEMETRY, and
+# percona-mongodb-cluster turns off the version lookup, so nothing is sent.
 #
 # Network policy: the operator needs the API server, through which it also
-# runs commands in MongoDB pods (`pods/exec`). psmdb-cluster allows its traffic
-# to the MongoDB pods and to a backup store.
+# runs commands in MongoDB pods (`pods/exec`). percona-mongodb-cluster allows
+# its traffic to the MongoDB pods and to a backup store.
 #
 # `out`:
 #   out.crds.PerconaServerMongoDB, out.crds.PerconaServerMongoDBBackup,
 #   out.crds.PerconaServerMongoDBRestore,
 #   out.crds.PerconaServerMongoDBClusterSync
 #                             the CRD handles for scope.mkCR. Use the
-#                             psmdb-cluster package rather than building a
-#                             PerconaServerMongoDB directly.
+#                             percona-mongodb-cluster package rather than
+#                             building a PerconaServerMongoDB directly.
 #   out.operandSelectors.cluster crName
 #   out.operandSelectors.replset crName rsName
 #                             the labels of the pods of a
@@ -52,12 +54,12 @@
 #
 # Alerts: with a prometheus dependency and `metrics.enabled`, a
 # PrometheusRule `<instance>-alerts` selects the metrics Service's series.
-#   PSMDBOperatorDown (warning)             no operator replica answers a
-#                                           scrape. Running replica sets keep
-#                                           serving; changes, scheduled
-#                                           backups, and password rotations
-#                                           stop.
-#   PSMDBOperatorReconcileErrors (warning)  reconciles fail.
+#   PerconaMongoDBOperatorDown (warning)
+#                             no operator replica answers a scrape. Running
+#                             replica sets keep serving; changes, scheduled
+#                             backups, and password rotations stop.
+#   PerconaMongoDBOperatorReconcileErrors (warning)
+#                             reconciles fail.
 #
 # Escape hatches: `env` (operator variables such as LOG_LEVEL or
 # MAX_CONCURRENT_RECONCILES) and the instance's `partsOverlays`.
@@ -73,9 +75,10 @@
 # Moving to another release: set `release` and the digest of `image` (`crane
 # digest docker.io/percona/percona-server-mongodb-operator:<release>`), move
 # the tag in crds/sources.txt and rbac/sources.txt, run
-# `uv run scripts/vendor-crds.py psmdb-operator`, compare the Deployment with
-# deploy/cw-operator.yaml, and in psmdb-cluster update the operand images from
-# the release notes and check each field it writes against the new definition.
+# `uv run scripts/vendor-crds.py percona-mongodb-operator`, compare the
+# Deployment with deploy/cw-operator.yaml, and in percona-mongodb-cluster update
+# the operand images from the release notes and check each field it writes
+# against the new definition.
 
 {
   scope,
@@ -124,10 +127,10 @@ in
     version = release;
     description = "Percona Operator for MongoDB: runs MongoDB replica sets declared as PerconaServerMongoDB resources";
     owner = "platform";
-    defaultAliases = [ "psmdbOperator" ];
+    defaultAliases = [ "perconaMongodbOperator" ];
     conflictsWith = [
       {
-        key = "cluster:psmdbOperator";
+        key = "cluster:perconaMongodbOperator";
         reason = "each Percona Operator for MongoDB watches every namespace, so two would reconcile the same databases";
       }
     ];
@@ -145,8 +148,8 @@ in
       (kix.image.checkRelease {
         inherit (config) image;
         inherit release;
-        reason = "the CRDs in kix/packages/experimental/psmdb-operator/crds and the ClusterRole in its rbac directory come from Percona Operator for MongoDB ${release}";
-        fix = "To update this package to another version, follow the instructions at the top of kix/packages/experimental/psmdb-operator/default.nix.";
+        reason = "the CRDs in kix/packages/experimental/percona-mongodb-operator/crds and the ClusterRole in its rbac directory come from Percona Operator for MongoDB ${release}";
+        fix = "To update this package to another version, follow the instructions at the top of kix/packages/experimental/percona-mongodb-operator/default.nix.";
       })
     ];
 
@@ -479,14 +482,14 @@ in
       kix.monitor {
         service = "metricsService";
         alerts = {
-          PSMDBOperatorDown = {
+          PerconaMongoDBOperatorDown = {
             expr = "sum by (namespace, service) (up{${sel}}) == 0 or absent(up{${sel}})";
             "for" = "10m";
             severity = "warning";
             summary = "The Percona Operator for MongoDB is down.";
             description = "No replica of the ${operator} has answered a scrape for 10 minutes. Running MongoDB replica sets keep serving, but scheduled backups do not start, and changes to PerconaServerMongoDB resources and database passwords are not applied. Check the operator Deployment in ${ns}.";
           };
-          PSMDBOperatorReconcileErrors = kix.reconcileErrorsAlert {
+          PerconaMongoDBOperatorReconcileErrors = kix.reconcileErrorsAlert {
             selector = sel;
             inherit operator;
             summary = "The Percona Operator for MongoDB fails to reconcile MongoDB clusters.";

@@ -8,8 +8,8 @@ database, and the user has the password of whichever instance's Job ran last,
 so the other application cannot log in. The build does not report it.
 
 `identifier` does not allow dashes, so the name cannot keep them as
-`psmdb-database` does. A short hash of the namespace and the instance name at
+`percona-mongodb-database` does. A short hash of the namespace and the instance name at
 the end would keep the names apart, but it renames the database of every
 existing instance that uses the default. Refusing two instances with one
-database and user on one server renames nothing: `psmdb-database` does that by
+database and user on one server renames nothing: `percona-mongodb-database` does that by
 naming the Job's ConfigMap after the user it creates.

@@ -38,7 +38,7 @@ Every contract in `kix.contracts.*` defines the default dependency alias, the re
 | [`kix.contracts.experimental.clickhouse`](#clickhouse-kixcontractsexperimentalclickhouse) | `"clickhouse"` | `clickhouse`, `clickhouse-cluster` | `clickhouse-database` |
 | [`kix.contracts.loki`](#loki-kixcontractsloki) | `"loki"` | `loki`, `loki-microservices`, `kix.mkImport` | `grafana`, `loki-logs` |
 | [`kix.contracts.experimental.s3Bucket`](#s3-bucket-kixcontractsexperimentals3bucket) | `"s3Bucket"` | `garage-bucket`, `kix.mkImport` | `loki`, `loki-microservices`, `rocketchat` |
-| [`kix.contracts.experimental.mongodbDatabase`](#mongodb-database-kixcontractsexperimentalmongodbdatabase) | `"mongodbDatabase"` | `psmdb-database`, `kix.mkImport` | `rocketchat` |
+| [`kix.contracts.experimental.mongodbDatabase`](#mongodb-database-kixcontractsexperimentalmongodbdatabase) | `"mongodbDatabase"` | `percona-mongodb-database`, `kix.mkImport` | `rocketchat` |
 | [`kix.contracts.experimental.cluster`](#nested-cluster-kixcontractsexperimentalcluster) | `"cluster"` | `vcluster` | none yet |
 | [`kix.contracts.secret`](#secret-kixcontractssecret) | `"secret"` | `secret`, `secret-ref`, `external-secret`, any Secret from `scope.mkSecret` or `scope.mkSecretRef` | every package that reads a secret value |
 
@@ -359,7 +359,7 @@ When the external identity provider has a single issuer URL, declare a `kix.mkIm
 
 ## MongoDB database (`kix.contracts.experimental.mongodbDatabase`)
 
-`kix.contracts.experimental.mongodbDatabase` (`kix/contracts/experimental/mongodbDatabase.nix`) defines the contract for one database on a MongoDB replica set and a user that can use it, taken as the `mongodbDatabase` dependency. `psmdb-database` provides it in-cluster. To connect a MongoDB outside the cluster, declare a `kix.mkImport` in the consumer's namespace with `scope = "namespace"` and `credentials = ref.<namespace>.<secret>`.
+`kix.contracts.experimental.mongodbDatabase` (`kix/contracts/experimental/mongodbDatabase.nix`) defines the contract for one database on a MongoDB replica set and a user that can use it, taken as the `mongodbDatabase` dependency. `percona-mongodb-database` provides it in-cluster. To connect a MongoDB outside the cluster, declare a `kix.mkImport` in the consumer's namespace with `scope = "namespace"` and `credentials = ref.<namespace>.<secret>`.
 
 ### `mongodbDatabase` fields
 

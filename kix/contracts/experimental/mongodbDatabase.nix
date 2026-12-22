@@ -3,8 +3,8 @@
 # replica set and a user that may use it, for a consumer that takes the
 # `mongodbDatabase` dependency.
 #
-# A provider package (psmdb-database) calls `check`, which requires every
-# field. A consumer validates its dependency with `assertions`, so a
+# A provider package (percona-mongodb-database) calls `check`, which requires
+# every field. A consumer validates its dependency with `assertions`, so a
 # `kix.mkImport` standing for a server elsewhere publishes the required
 # fields only.
 {

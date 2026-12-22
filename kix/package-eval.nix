@@ -173,8 +173,9 @@ let
     };
   };
 
-  # The two secrets every psmdb-cluster instance takes, in its namespace.
-  psmdbSecrets = {
+  # The two secrets every percona-mongodb-cluster instance takes, in its
+  # namespace.
+  perconaMongodbSecrets = {
     mongodb-system-users = {
       package = packages.secret;
       aliases = [ "systemUsers" ];
@@ -668,12 +669,12 @@ let
     priority-class.config.value = 1000;
     # Backups on, and a Prometheus provider, so the backup settings, the
     # exporter, and its ServiceMonitor are built.
-    psmdb-cluster = {
+    percona-mongodb-cluster = {
       config.backup = {
         destinationPath = "s3://backups/mongodb";
         endpointUrl = "https://s3.example.org";
       };
-      instances = psmdbSecrets // {
+      instances = perconaMongodbSecrets // {
         backup-login = {
           package = packages.secret;
           aliases = [ "storageCredentials" ];
@@ -685,11 +686,11 @@ let
         prometheus-operator.package = packages.prometheus-operator;
       };
     };
-    psmdb-database.instances = psmdbSecrets // {
+    percona-mongodb-database.instances = perconaMongodbSecrets // {
       database-password = dbPassword;
     };
     # A Prometheus provider, so the ServiceMonitor is built.
-    psmdb-operator.instances.prometheus-operator.package = packages.prometheus-operator;
+    percona-mongodb-operator.instances.prometheus-operator.package = packages.prometheus-operator;
     # A Prometheus provider, so the PodMonitor is built, and a settings
     # entry, so additionalConfig is rendered.
     rabbitmq-cluster = {
@@ -702,7 +703,7 @@ let
     # ROOT_URL from env, since the synthetic cluster routes nothing.
     rocketchat = {
       config.env.ROOT_URL = "https://chat.example.org";
-      instances = psmdbSecrets // {
+      instances = perconaMongodbSecrets // {
         database-password = dbPassword;
         rocketchat-admin = {
           package = packages.secret;

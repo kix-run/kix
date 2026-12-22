@@ -1,15 +1,16 @@
-# psmdb-cluster: a MongoDB replica set run by the Percona Operator for
+# percona-mongodb-cluster: a MongoDB replica set run by the Percona Operator for
 # MongoDB, as one psmdb.percona.com PerconaServerMongoDB.
 #
 # The operator creates the StatefulSet `<instance>-rs0`, its volume claims,
 # and the headless Service `<instance>-rs0`, which gives each member a DNS name.
 # The package references that Service, so consumers wait for the replica set
 # and get network policy to the MongoDB pods. Apps should depend on a
-# `psmdb-database` instance (alias `mongodbDatabase`) instead of this package,
-# whose credentials administer every database.
+# `percona-mongodb-database` instance (alias `mongodbDatabase`) instead of this
+# package, whose credentials administer every database.
 #
 # Dependencies:
-#   psmdbOperator (required)    a managed `psmdb-operator` instance.
+#   perconaMongodbOperator (required)
+#                               a managed `percona-mongodb-operator` instance.
 #   systemUsers (required)      a secret in this namespace with the names and
 #                               passwords of the five users the operator works
 #                               as. The keys are listed below.
@@ -41,7 +42,7 @@
 #
 #   instances.data = {
 #     mongodb = {
-#       package = packages.experimental.psmdb-cluster;
+#       package = packages.experimental.percona-mongodb-cluster;
 #       deps.systemUsers = ref.data.mongodb-system-users;
 #       deps.encryptionKey = ref.data.mongodb-encryption-key;
 #     };
@@ -98,8 +99,9 @@
 # Users after a restore: a `logical` restore replaces every MongoDB user,
 # except the backup user it logs in as, with those in the backup. Restore with
 # the `systemUsers` values from the time of the backup, because the operator
-# logs in with them. Then run the bootstrap Job of each `psmdb-database` again
-# (see that package), so that applications get their current password.
+# logs in with them. Then run the bootstrap Job of each
+# `percona-mongodb-database` again (see that package), so that applications get
+# their current password.
 #
 # Backup memory: the agent sizes its upload buffers by the CPUs of the node.
 # The package backs up and restores one collection at a time and sets GOMEMLIMIT
@@ -134,7 +136,7 @@
 # `out`:
 #   out.hosts          each member as host:port.
 #   out.replicaSet     the replica set name, `rs0`.
-#   out.systemUsers    the `systemUsers` secret, for psmdb-database.
+#   out.systemUsers    the `systemUsers` secret, for percona-mongodb-database.
 #   out.clusterName    the PerconaServerMongoDB's name.
 #   out.tls            false: clients connect without TLS.
 #   out.extraImages    the images the operator runs in the MongoDB pods.
@@ -224,7 +226,7 @@ let
 in
 {
   meta = {
-    name = "psmdb-cluster";
+    name = "percona-mongodb-cluster";
     description = "MongoDB replica set run by the Percona Operator for MongoDB (PerconaServerMongoDB)";
     owner = "platform";
     defaultAliases = [ "mongodb" ];
@@ -268,7 +270,7 @@ in
         self,
         config,
         clusterConfig,
-        psmdbOperator,
+        perconaMongodbOperator,
         systemUsers,
         encryptionKey,
         storageClasses ? null,
@@ -279,15 +281,15 @@ in
       }:
       let
         operator =
-          if psmdbOperator.out ? operandSelectors then
-            psmdbOperator.out
+          if perconaMongodbOperator.out ? operandSelectors then
+            perconaMongodbOperator.out
           else
             scope.fail {
-              dependency = "psmdbOperator";
-              message = "The psmdbOperator dependency is not a psmdb-operator instance (for example, because it uses kix.mkImport), so Kix cannot create the PerconaServerMongoDB resource.";
-              fix = "Set deps.psmdbOperator = ref.<namespace>.<instance> to a packages.experimental.psmdb-operator instance.";
+              dependency = "perconaMongodbOperator";
+              message = "The perconaMongodbOperator dependency is not a percona-mongodb-operator instance (for example, because it uses kix.mkImport), so Kix cannot create the PerconaServerMongoDB resource.";
+              fix = "Set deps.perconaMongodbOperator = ref.<namespace>.<instance> to a packages.experimental.percona-mongodb-operator instance.";
             };
-        operatorScope = scope.forService psmdbOperator;
+        operatorScope = scope.forService perconaMongodbOperator;
         instanceOf = dep: "${dep._meta.namespaceName}/${dep._meta.instanceName}";
 
         podSelector = operator.operandSelectors.replset name replicaSet;

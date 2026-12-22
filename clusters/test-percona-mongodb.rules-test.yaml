@@ -1,12 +1,13 @@
-# promtool unit tests for the psmdb-cluster and psmdb-operator alert rules
-# test-psmdb.nix renders. The rules-cluster-psmdb check runs them from the
-# rendered rules, so each rule_files entry is <namespace>/<file> in the
-# cluster's manifests. `mongodb` has one member and backups. `mongodb-ha`
-# has three members, so it also renders the rules that need more than one.
+# promtool unit tests for the percona-mongodb-cluster and
+# percona-mongodb-operator alert rules test-percona-mongodb.nix renders. The
+# rules-cluster-percona-mongodb check runs them from the rendered rules, so each
+# rule_files entry is <namespace>/<file> in the cluster's manifests. `mongodb`
+# has one member and backups. `mongodb-ha` has three members, so it also renders
+# the rules that need more than one.
 rule_files:
   - data/mongodb-alerts-prometheusrule.yaml
   - data/mongodb-ha-alerts-prometheusrule.yaml
-  - psmdb-system/psmdb-operator-alerts-prometheusrule.yaml
+  - percona-mongodb-system/percona-mongodb-operator-alerts-prometheusrule.yaml
 evaluation_interval: 1m
 tests:
   # The one member of mongodb does not answer. mongodb-ha is healthy.
@@ -169,55 +170,55 @@ tests:
   # The operator does not answer for ten minutes.
   - interval: 1m
     input_series:
-      - series: 'up{namespace="psmdb-system",service="psmdb-operator-metrics",pod="psmdb-operator-0"}'
+      - series: 'up{namespace="percona-mongodb-system",service="percona-mongodb-operator-metrics",pod="percona-mongodb-operator-0"}'
         values: '1 1 0x20'
     alert_rule_test:
       - eval_time: 15m
-        alertname: PSMDBOperatorDown
+        alertname: PerconaMongoDBOperatorDown
         exp_alerts:
           - exp_labels:
               severity: "warning"
-              namespace: "psmdb-system"
-              service: "psmdb-operator-metrics"
+              namespace: "percona-mongodb-system"
+              service: "percona-mongodb-operator-metrics"
             exp_annotations:
               summary: "The Percona Operator for MongoDB is down."
-              description: "No replica of the Percona Operator for MongoDB psmdb-system/psmdb-operator has answered a scrape for 10 minutes. Running MongoDB replica sets keep serving, but scheduled backups do not start, and changes to PerconaServerMongoDB resources and database passwords are not applied. Check the operator Deployment in psmdb-system."
+              description: "No replica of the Percona Operator for MongoDB percona-mongodb-system/percona-mongodb-operator has answered a scrape for 10 minutes. Running MongoDB replica sets keep serving, but scheduled backups do not start, and changes to PerconaServerMongoDB resources and database passwords are not applied. Check the operator Deployment in percona-mongodb-system."
   # Half of the reconciles fail, one a minute.
   - interval: 1m
     input_series:
-      - series: 'up{namespace="psmdb-system",service="psmdb-operator-metrics",pod="psmdb-operator-0"}'
+      - series: 'up{namespace="percona-mongodb-system",service="percona-mongodb-operator-metrics",pod="percona-mongodb-operator-0"}'
         values: '1x60'
-      - series: 'controller_runtime_reconcile_total{namespace="psmdb-system",service="psmdb-operator-metrics",controller="psmdb-controller"}'
+      - series: 'controller_runtime_reconcile_total{namespace="percona-mongodb-system",service="percona-mongodb-operator-metrics",controller="psmdb-controller"}'
         values: '0+2x60'
-      - series: 'controller_runtime_reconcile_errors_total{namespace="psmdb-system",service="psmdb-operator-metrics",controller="psmdb-controller"}'
+      - series: 'controller_runtime_reconcile_errors_total{namespace="percona-mongodb-system",service="percona-mongodb-operator-metrics",controller="psmdb-controller"}'
         values: '0+1x60'
     alert_rule_test:
       - eval_time: 50m
-        alertname: PSMDBOperatorReconcileErrors
+        alertname: PerconaMongoDBOperatorReconcileErrors
         exp_alerts:
           - exp_labels:
               severity: "warning"
-              namespace: "psmdb-system"
-              service: "psmdb-operator-metrics"
+              namespace: "percona-mongodb-system"
+              service: "percona-mongodb-operator-metrics"
               controller: "psmdb-controller"
             exp_annotations:
               summary: "The Percona Operator for MongoDB fails to reconcile MongoDB clusters."
-              description: "The psmdb-controller controller of the Percona Operator for MongoDB psmdb-system/psmdb-operator has failed 50% of its reconciles over the last 30 minutes, so a MongoDB replica set, its users, or its backups may not match its PerconaServerMongoDB resource. Check the operator logs and status.message of each PerconaServerMongoDB for the error."
+              description: "The psmdb-controller controller of the Percona Operator for MongoDB percona-mongodb-system/percona-mongodb-operator has failed 50% of its reconciles over the last 30 minutes, so a MongoDB replica set, its users, or its backups may not match its PerconaServerMongoDB resource. Check the operator logs and status.message of each PerconaServerMongoDB for the error."
       - eval_time: 50m
-        alertname: PSMDBOperatorDown
+        alertname: PerconaMongoDBOperatorDown
         exp_alerts: []
   # One reconcile in twenty fails.
   - interval: 1m
     input_series:
-      - series: 'up{namespace="psmdb-system",service="psmdb-operator-metrics",pod="psmdb-operator-0"}'
+      - series: 'up{namespace="percona-mongodb-system",service="percona-mongodb-operator-metrics",pod="percona-mongodb-operator-0"}'
         values: '1x60'
-      - series: 'controller_runtime_reconcile_total{namespace="psmdb-system",service="psmdb-operator-metrics",controller="psmdb-controller"}'
+      - series: 'controller_runtime_reconcile_total{namespace="percona-mongodb-system",service="percona-mongodb-operator-metrics",controller="psmdb-controller"}'
         values: '0+20x60'
-      - series: 'controller_runtime_reconcile_errors_total{namespace="psmdb-system",service="psmdb-operator-metrics",controller="psmdb-controller"}'
+      - series: 'controller_runtime_reconcile_errors_total{namespace="percona-mongodb-system",service="percona-mongodb-operator-metrics",controller="psmdb-controller"}'
         values: '0+1x60'
     alert_rule_test:
       - eval_time: 50m
-        alertname: PSMDBOperatorReconcileErrors
+        alertname: PerconaMongoDBOperatorReconcileErrors
         exp_alerts: []
   # The last backup completed at time 0 and is over two days old.
   - interval: 1m

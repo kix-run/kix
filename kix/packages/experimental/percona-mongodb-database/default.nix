@@ -1,6 +1,6 @@
-# psmdb-database: one MongoDB database, and one user that may use it, on a
-# `psmdb-cluster` replica set. An application depends on this package, never
-# on the replica set, whose own users administer every database.
+# percona-mongodb-database: one MongoDB database, and one user that may use it,
+# on a `percona-mongodb-cluster` replica set. An application depends on this
+# package, never on the replica set, whose own users administer every database.
 #
 # The user is stored in the application's database, and its roles cover that
 # database only. MongoDB creates the database itself with the first write.
@@ -19,7 +19,7 @@
 #      password, the roles, or the replica set change.
 #
 # Dependencies:
-#   mongodb (required)    a psmdb-cluster instance.
+#   mongodb (required)    a percona-mongodb-cluster instance.
 #   password (required)   the user's password, a secret with the key
 #                         `password` in this instance's namespace. Use only
 #                         letters, digits, `.`, `_`, `~`, and `-`, because
@@ -40,7 +40,7 @@
 # Minimal instance, beside an app that takes the `mongodbDatabase` dependency:
 #
 #   chat-db = {
-#     package = packages.experimental.psmdb-database;
+#     package = packages.experimental.percona-mongodb-database;
 #     deps.mongodb = ref.data.mongodb;
 #     deps.password = ref.chat.chat-db-password;
 #   };
@@ -112,8 +112,8 @@ let
 in
 {
   meta = {
-    name = "psmdb-database";
-    description = "A database and a user on a psmdb-cluster MongoDB replica set, credentials in the consumer's namespace";
+    name = "percona-mongodb-database";
+    description = "A database and a user on a percona-mongodb-cluster MongoDB replica set, credentials in the consumer's namespace";
     owner = "platform";
     lifecycle = "stateful";
     scope = "namespace";
@@ -209,8 +209,8 @@ in
         else
           scope.fail {
             dependency = "mongodb";
-            message = "The mongodb dependency is not a psmdb-cluster instance, so it has no administrator login (out.systemUsers) to create the user with.";
-            fix = "Set deps.mongodb = ref.<namespace>.<instance> to a packages.experimental.psmdb-cluster instance. If Kix does not run the MongoDB server, remove this instance and give the application a kix.mkImport with out.hosts, out.replicaSet, out.database, and out.credentials.";
+            message = "The mongodb dependency is not a percona-mongodb-cluster instance, so it has no administrator login (out.systemUsers) to create the user with.";
+            fix = "Set deps.mongodb = ref.<namespace>.<instance> to a packages.experimental.percona-mongodb-cluster instance. If Kix does not run the MongoDB server, remove this instance and give the application a kix.mkImport with out.hosts, out.replicaSet, out.database, and out.credentials.";
           };
       backendScope = scope.forService mongodb;
 
@@ -235,7 +235,7 @@ in
           };
 
       labels = {
-        "app.kubernetes.io/name" = "psmdb-database";
+        "app.kubernetes.io/name" = "percona-mongodb-database";
         "app.kubernetes.io/instance" = name;
       };
       secretMeta = {

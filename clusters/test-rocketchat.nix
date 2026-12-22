@@ -1,12 +1,13 @@
 # clusters/test-rocketchat.nix: Rocket.Chat on a MongoDB replica set, under
 # Cilium default-deny, with every optional dependency wired.
 #
-# psmdb-operator runs in psmdb-system and a one-member psmdb-cluster in
-# `data`. In `chat`, `rocketchat` has a psmdb-database, a Garage bucket for
-# uploaded files, and a mail server. The mail server is a kix.mkImport with a
-# placeholder address, so mail fails and nothing else does. ingress-nginx and
-# a host give the route and Rocket.Chat's own address. `rocketchat-small`
-# has none of the optional dependencies, so its files go to MongoDB.
+# percona-mongodb-operator runs in percona-mongodb-system and a one-member
+# percona-mongodb-cluster in `data`. In `chat`, `rocketchat` has a
+# percona-mongodb-database, a Garage bucket for uploaded files, and a mail
+# server. The mail server is a kix.mkImport with a placeholder address, so mail
+# fails and nothing else does. ingress-nginx and a host give the route and
+# Rocket.Chat's own address. `rocketchat-small` has none of the optional
+# dependencies, so its files go to MongoDB.
 #
 # prometheus-operator installs the monitoring kinds, and
 # test-rocketchat.rules-test.yaml beside this file tests the alert rule.
@@ -15,7 +16,7 @@
 # Kind:   scripts/kind-for-test.sh rocketchat
 #         The first start creates the schema, so the deploy waits 25m. The
 #         kind data pins a Kubernetes 1.36 node image, which is inside the
-#         range in psmdb-operator's meta.k8s.supported.
+#         range in percona-mongodb-operator's meta.k8s.supported.
 # Log in: the administrator is `admin` with the password
 #         `rocketchat-dev-password`.
 
@@ -64,11 +65,12 @@ kix.buildCluster {
         instances.kube-system.cilium.package = packages.experimental.cilium;
         instances.monitoring.prometheus-operator.package = packages.experimental.prometheus-operator;
         instances.ingress-system.ingress-nginx.package = packages.experimental.ingress-nginx;
-        instances.psmdb-system.psmdb-operator.package = packages.experimental.psmdb-operator;
+        instances.percona-mongodb-system.percona-mongodb-operator.package =
+          packages.experimental.percona-mongodb-operator;
 
         instances.data = {
           mongodb = {
-            package = packages.experimental.psmdb-cluster;
+            package = packages.experimental.percona-mongodb-cluster;
             deps = {
               systemUsers = ref.data.mongodb-system-users;
               encryptionKey = ref.data.mongodb-encryption-key;
@@ -139,7 +141,7 @@ kix.buildCluster {
           };
           rocketchat-admin = admin;
           rocketchat-db = {
-            package = packages.experimental.psmdb-database;
+            package = packages.experimental.percona-mongodb-database;
             deps.mongodb = ref.data.mongodb;
             deps.password = ref.chat.rocketchat-db-password;
           };
@@ -194,7 +196,7 @@ kix.buildCluster {
           };
           rocketchat-small-admin = admin;
           rocketchat-small-db = {
-            package = packages.experimental.psmdb-database;
+            package = packages.experimental.percona-mongodb-database;
             deps.mongodb = ref.data.mongodb;
             deps.password = ref.chat-small.rocketchat-small-db-password;
           };

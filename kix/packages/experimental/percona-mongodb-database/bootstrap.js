@@ -1,5 +1,6 @@
 // Create or update one database user on a MongoDB replica set. The Job of
-// psmdb-database runs this file with mongosh, and every step can run again.
+// percona-mongodb-database runs this file with mongosh, and every step can run
+// again.
 
 const env = process.env;
 

@@ -1,9 +1,9 @@
-# Tests for the MongoDB packages (psmdb-operator, psmdb-cluster, and
-# psmdb-database) and the mongodbDatabase contract: each refusal beside a
-# positive control, the rendered PerconaServerMongoDB at availability none
-# and zone, both store types, network policy, what a database hands to its
-# consumer, two databases with one name in two namespaces, the vendored
-# sources' release, and the alert rules.
+# Tests for the MongoDB packages (percona-mongodb-operator,
+# percona-mongodb-cluster, and percona-mongodb-database) and the mongodbDatabase
+# contract: each refusal beside a positive control, the rendered
+# PerconaServerMongoDB at availability none and zone, both store types, network
+# policy, what a database hands to its consumer, two databases with one name in
+# two namespaces, the vendored sources' release, and the alert rules.
 
 {
   lib,
@@ -24,9 +24,9 @@
 }:
 
 let
-  operatorPackage = import ../../../packages/experimental/psmdb-operator;
-  clusterPackage = import ../../../packages/experimental/psmdb-cluster;
-  databasePackage = import ../../../packages/experimental/psmdb-database;
+  operatorPackage = import ../../../packages/experimental/percona-mongodb-operator;
+  clusterPackage = import ../../../packages/experimental/percona-mongodb-cluster;
+  databasePackage = import ../../../packages/experimental/percona-mongodb-database;
   ciliumPackage = import ../../../packages/experimental/cilium;
   garagePackage = import ../../../packages/experimental/garage;
   secretPackage = import ../../../packages/stable/secret;
@@ -81,7 +81,7 @@ let
 
   # The operator and a replica set `mongodb` in `data` with its two secrets.
   # `modules` are added to the cluster.
-  psmdb =
+  perconaMongodb =
     {
       operatorConfig ? { },
       clusterConfig ? { },
@@ -92,7 +92,7 @@ let
     mkCluster (
       [
         {
-          instances.psmdb-system.psmdb-operator = {
+          instances.percona-mongodb-system.percona-mongodb-operator = {
             package = operatorPackage;
             config = operatorConfig;
           };
@@ -152,7 +152,7 @@ let
             {
               package = secretPackage;
               config = {
-                source = ./psmdb.nix;
+                source = ./percona-mongodb.nix;
                 keys = [ "password" ];
               };
             }
@@ -168,7 +168,7 @@ let
     };
 
   clusterOf = all: byName "mongodb" (ofKind "PerconaServerMongoDB" all);
-  specOf = args: (clusterOf (manifests (psmdb args))).spec;
+  specOf = args: (clusterOf (manifests (perconaMongodb args))).spec;
   dependsOn = m: m.metadata.annotations.${kixKeys.dependsOn} or "";
   withPrometheus.instances.monitoring.prometheus.package = prometheusStub;
 
@@ -225,25 +225,25 @@ in
 {
   # An operator image of another minor than the vendored definitions is
   # refused, and another patch of the release minor is not.
-  psmdb-operator-image-minor =
+  percona-mongodb-operator-image-minor =
     let
       messages =
         tag:
         failedMessages {
           package = operatorPackage;
-          instanceName = "psmdb-operator";
+          instanceName = "percona-mongodb-operator";
           config.image.tag = tag;
         };
       got = messages "1.23.0";
       fine = messages "1.24.1";
     in
     (says ''image.tag "1.23.0" is not a 1.24 release'' got && fine == [ ])
-    || throw "psmdb-operator image refusal: ${builtins.toJSON { inherit got fine; }}";
+    || throw "percona-mongodb-operator image refusal: ${builtins.toJSON { inherit got fine; }}";
 
   # Operator variables the package owns fail the build. Another passes.
-  psmdb-operator-env-refusals =
+  percona-mongodb-operator-env-refusals =
     let
-      withEnv = env: psmdb { operatorConfig = { inherit env; }; };
+      withEnv = env: perconaMongodb { operatorConfig = { inherit env; }; };
     in
     (
       evalFails (withEnv {
@@ -259,10 +259,10 @@ in
         LOG_LEVEL = "DEBUG";
       })
     )
-    || throw "psmdb-operator env refusals: one did not fail, or the control failed";
+    || throw "percona-mongodb-operator env refusals: one did not fail, or the control failed";
 
   # The vendored definitions and roles come from the package's release.
-  psmdb-operator-sources-match-release =
+  percona-mongodb-operator-sources-match-release =
     let
       urls =
         file:
@@ -274,14 +274,14 @@ in
       release =
         (operatorPackage {
           scope = {
-            instanceName = "psmdb-operator";
-            namespaceName = "psmdb-system";
+            instanceName = "percona-mongodb-operator";
+            namespaceName = "percona-mongodb-system";
           };
           inherit lib;
           kix = kixlib;
           availability = "none";
         }).meta.version;
-      dir = ../../../packages/experimental/psmdb-operator;
+      dir = ../../../packages/experimental/percona-mongodb-operator;
       stray = builtins.filter (u: !(lib.hasInfix "/v${release}/" u)) (
         urls (dir + "/crds/sources.txt") ++ urls (dir + "/rbac/sources.txt")
       );
@@ -291,7 +291,7 @@ in
   # At availability none: one member, with the flag the operator asks for
   # below three, no placement, and backups off. At zone: three members spread
   # over zones, and no flag.
-  psmdb-cluster-spec =
+  percona-mongodb-cluster-spec =
     let
       one = specOf { modules = [ singleNode ]; };
       zone = specOf {
@@ -327,21 +327,21 @@ in
 
   # The operator generates a system user it finds no key for, so each of the
   # ten keys is required.
-  psmdb-cluster-requires-every-system-user =
+  percona-mongodb-cluster-requires-every-system-user =
     let
       accepted = builtins.filter (
         key:
-        !evalFails (psmdb {
+        !evalFails (perconaMongodb {
           userKeys = lib.remove key systemUserKeys;
         })
       ) systemUserKeys;
     in
-    (accepted == [ ] && !evalFails (psmdb { }))
+    (accepted == [ ] && !evalFails (perconaMongodb { }))
     || throw "system users accepted without: ${builtins.toJSON accepted}";
 
   # Assertions, one message each, and none for the defaults or a schedule
   # name.
-  psmdb-cluster-refusals =
+  percona-mongodb-cluster-refusals =
     let
       messages =
         config:
@@ -384,7 +384,7 @@ in
       && named == [ ]
       && messages { } == [ ]
     )
-    || throw "psmdb-cluster refusals: ${
+    || throw "percona-mongodb-cluster refusals: ${
       builtins.toJSON {
         inherit
           longName
@@ -400,7 +400,7 @@ in
   # The agent sizes its work by the node's CPUs and not by its limits, so the
   # package bounds both. `backup.configuration` changes one option and keeps
   # the others, and without a memory limit there is nothing to derive.
-  psmdb-cluster-backup-agent-memory =
+  percona-mongodb-cluster-backup-agent-memory =
     let
       backupOf =
         backup:
@@ -424,11 +424,13 @@ in
       && tuned.configuration.restoreOptions == shipped.configuration.restoreOptions
       && !(unlimited ? hookScript)
     )
-    || throw "psmdb-cluster backup agent memory: ${builtins.toJSON { inherit shipped tuned; }}";
+    || throw "percona-mongodb-cluster backup agent memory: ${
+      builtins.toJSON { inherit shipped tuned; }
+    }";
 
   # Backup settings that contradict the dependencies, or that no store can
   # serve, fail the build.
-  psmdb-cluster-backup-refusals =
+  percona-mongodb-cluster-backup-refusals =
     let
       # Backups with `endpoint`, the root of the endpointService dependency.
       withStore =
@@ -437,7 +439,7 @@ in
           backup ? { },
           modules ? [ ],
         }:
-        psmdb {
+        perconaMongodb {
           storeLogin = true;
           clusterConfig.backup = {
             destinationPath = "s3://backups";
@@ -530,7 +532,7 @@ in
     in
     (
       # A store login without backups, and backups without a login.
-      evalFails (psmdb {
+      evalFails (perconaMongodb {
         storeLogin = true;
       })
       # Two stores.
@@ -557,17 +559,17 @@ in
       && !evalFails (withStore {
         backup.endpointUrl = "http://s3.storage.svc:9000";
       })
-      && evalFails (psmdb {
+      && evalFails (perconaMongodb {
         clusterConfig.backup = externalStore;
       })
       # A scheme for a store in the cluster that no dependency names.
-      && evalFails (psmdb {
+      && evalFails (perconaMongodb {
         storeLogin = true;
         clusterConfig.backup = externalStore // {
           endpointScheme = "http";
         };
       })
-      && evalFails (psmdb {
+      && evalFails (perconaMongodb {
         storeLogin = true;
         clusterConfig.backup = externalStore // {
           extraStorage.bucket = "other";
@@ -575,14 +577,14 @@ in
       })
       # A schedule whose period cannot be derived needs maxBackupAge, once
       # the alert that uses it is rendered.
-      && evalFails (psmdb {
+      && evalFails (perconaMongodb {
         storeLogin = true;
         clusterConfig.backup = externalStore // {
           schedule = "0 0 1 * *";
         };
         modules = [ withPrometheus ];
       })
-      && !evalFails (psmdb {
+      && !evalFails (perconaMongodb {
         storeLogin = true;
         clusterConfig = {
           backup = externalStore // {
@@ -592,16 +594,16 @@ in
         };
         modules = [ withPrometheus ];
       })
-      && !evalFails (psmdb {
+      && !evalFails (perconaMongodb {
         storeLogin = true;
         clusterConfig.backup = externalStore;
       })
     )
-    || throw "psmdb-cluster backup refusals: one did not fail, or the control failed";
+    || throw "percona-mongodb-cluster backup refusals: one did not fail, or the control failed";
 
   # Another store than Amazon S3 gets the `minio` type with host:port, and
   # Amazon S3 the `s3` type with no endpoint.
-  psmdb-cluster-store-types =
+  percona-mongodb-cluster-store-types =
     let
       storeOf =
         backup:
@@ -638,7 +640,7 @@ in
 
   # Garage publishes its S3 address as a finished URL, where a Service
   # publishes a function that builds one.
-  psmdb-cluster-garage-store =
+  percona-mongodb-cluster-garage-store =
     let
       storeOf =
         backup:
@@ -685,10 +687,10 @@ in
     || throw "garage store: ${builtins.toJSON { inherit asPublished withTls; }}";
 
   # The escape hatches refuse what the package derives and pass the rest.
-  psmdb-cluster-escape-hatches =
+  percona-mongodb-cluster-escape-hatches =
     let
-      withReplset = extraReplset: psmdb { clusterConfig = { inherit extraReplset; }; };
-      withSpec = extraSpec: psmdb { clusterConfig = { inherit extraSpec; }; };
+      withReplset = extraReplset: perconaMongodb { clusterConfig = { inherit extraReplset; }; };
+      withSpec = extraSpec: perconaMongodb { clusterConfig = { inherit extraSpec; }; };
     in
     (
       evalFails (withReplset {
@@ -761,14 +763,14 @@ in
         updateStrategy = "RollingUpdate";
       })
     )
-    || throw "psmdb-cluster escape hatches: one did not fail, or a control failed";
+    || throw "percona-mongodb-cluster escape hatches: one did not fail, or a control failed";
 
   # Under an enforcer, MongoDB is open between the members and from the
   # operator's pods, the operator gets egress to it, and a store outside the
   # cluster opens its port for both.
-  psmdb-cluster-network-policy =
+  percona-mongodb-cluster-network-policy =
     let
-      all = manifests (psmdb {
+      all = manifests (perconaMongodb {
         storeLogin = true;
         clusterConfig.backup = externalStore;
         modules = [ cilium ];
@@ -789,9 +791,9 @@ in
         (builtins.elemAt ingress 1).fromEndpoints == [
           {
             matchLabels = {
-              "app.kubernetes.io/instance" = "psmdb-operator";
-              "app.kubernetes.io/name" = "psmdb-operator";
-              "k8s:io.kubernetes.pod.namespace" = "psmdb-system";
+              "app.kubernetes.io/instance" = "percona-mongodb-operator";
+              "app.kubernetes.io/name" = "percona-mongodb-operator";
+              "k8s:io.kubernetes.pod.namespace" = "percona-mongodb-system";
             };
           }
         ]
@@ -803,28 +805,28 @@ in
 
   # An imported operator is refused, because it has no definitions or pod
   # labels to read.
-  psmdb-cluster-operator-dependency =
+  percona-mongodb-cluster-operator-dependency =
     (
-      evalFails (psmdb {
+      evalFails (perconaMongodb {
         modules = [
           {
-            instances.psmdb-system.psmdb-operator = {
+            instances.percona-mongodb-system.percona-mongodb-operator = {
               package = lib.mkForce (eval.mkImport { out.release = "1.24.0"; });
-              aliases = [ "psmdbOperator" ];
+              aliases = [ "perconaMongodbOperator" ];
             };
           }
         ];
       })
-      && !evalFails (psmdb { })
+      && !evalFails (perconaMongodb { })
     )
-    || throw "psmdb-cluster operator dependency: the import passed, or the control failed";
+    || throw "percona-mongodb-cluster operator dependency: the import passed, or the control failed";
 
   # Custom placement that lets members share a node is refused at node.
-  psmdb-cluster-placement-refused =
+  percona-mongodb-cluster-placement-refused =
     let
       atNode =
         clusterConfig:
-        psmdb {
+        perconaMongodb {
           inherit clusterConfig;
           modules = [ (lib.recursiveUpdate multiZone { cluster.availability.default = "node"; }) ];
         };
@@ -835,11 +837,11 @@ in
       })
       && !evalFails (atNode { })
     )
-    || throw "psmdb-cluster placement: shared nodes passed, or the control failed";
+    || throw "percona-mongodb-cluster placement: shared nodes passed, or the control failed";
 
   # The rules select the exporter's job, need a prometheus dependency and
   # metrics.enabled, and grow with the members and with backups.
-  psmdb-cluster-alerts =
+  percona-mongodb-cluster-alerts =
     let
       rulesOf =
         {
@@ -848,7 +850,7 @@ in
           modules ? [ withPrometheus ],
         }:
         alertRulesOf "PrometheusRule" "mongodb" (
-          manifests (psmdb {
+          manifests (perconaMongodb {
             inherit clusterConfig modules storeLogin;
           })
         );
@@ -898,14 +900,14 @@ in
       && rulesOf { modules = [ ]; } == null
       && rulesOf { clusterConfig.metrics.enabled = false; } == null
     )
-    || throw "psmdb-cluster alerts: one ${builtins.toJSON (builtins.attrNames one)}, three ${builtins.toJSON (builtins.attrNames three)}, backup ${builtins.toJSON (builtins.attrNames backup)}";
+    || throw "percona-mongodb-cluster alerts: one ${builtins.toJSON (builtins.attrNames one)}, three ${builtins.toJSON (builtins.attrNames three)}, backup ${builtins.toJSON (builtins.attrNames backup)}";
 
   # A database from a SOPS password: the application gets the login in its own
   # namespace, the Job sits beside the replica set, and the application is
   # ordered after the Job.
-  psmdb-database-consumer =
+  percona-mongodb-database-consumer =
     let
-      cluster = psmdb {
+      cluster = perconaMongodb {
         clusterConfig.replicas = 1;
         modules = [
           (databaseIn {
@@ -932,7 +934,7 @@ in
       && env.MONGODB_PASSWORD.valueFrom.secretKeyRef.name == "app-db-credentials"
       && lib.hasInfix jobHash (dependsOn probe)
     )
-    || throw "psmdb-database consumer: ${
+    || throw "percona-mongodb-database consumer: ${
       builtins.toJSON {
         inherit env;
         dependsOn = dependsOn probe;
@@ -941,9 +943,9 @@ in
 
   # Two instances of one name in two namespaces share a replica set without
   # sharing a database, a user, or an object beside the replica set.
-  psmdb-database-two-namespaces =
+  percona-mongodb-database-two-namespaces =
     let
-      all = manifests (psmdb {
+      all = manifests (perconaMongodb {
         modules = [
           (databaseIn { ns = "apps"; })
           (databaseIn { ns = "web"; })
@@ -972,11 +974,11 @@ in
   # Two instances never set the password of one user. `chat` in `team-a` and
   # `a-chat` in `team` get names of their own, and two instances that both
   # name one user of one database fail the build.
-  psmdb-database-shared-user =
+  percona-mongodb-database-shared-user =
     let
       two =
         first: second:
-        psmdb {
+        perconaMongodb {
           modules = [
             (databaseIn {
               ns = "team-a";
@@ -1008,7 +1010,7 @@ in
       && evalFails (two shared shared)
       # Instances of one name, whose objects differ in nothing but the
       # namespace of the instance.
-      && evalFails (psmdb {
+      && evalFails (perconaMongodb {
         modules =
           map
             (
@@ -1026,15 +1028,15 @@ in
       # Two users of one database.
       && !evalFails (two shared (shared // { user = "reports"; }))
     )
-    || throw "psmdb-database shared user: ${builtins.toJSON databases}";
+    || throw "percona-mongodb-database shared user: ${builtins.toJSON databases}";
 
   # Without a SOPS file the package renders no Secret, so the site's Secret
   # must also hold the username. MongoDB's own databases, a user without a
-  # role, a Job name Kubernetes refuses, and a server that is no psmdb-cluster
-  # are refused.
-  psmdb-database-refusals =
+  # role, a Job name Kubernetes refuses, and a server that is no
+  # percona-mongodb-cluster are refused.
+  percona-mongodb-database-refusals =
     let
-      withDatabase = args: psmdb { modules = [ (databaseIn ({ ns = "apps"; } // args)) ]; };
+      withDatabase = args: perconaMongodb { modules = [ (databaseIn ({ ns = "apps"; } // args)) ]; };
       reserved = failedMessages {
         package = databasePackage;
         instanceName = "app-db";
@@ -1058,7 +1060,7 @@ in
         instanceName = "rocketchat-database-production";
         namespaceName = "a-namespace-with-a-rather-long-name";
       };
-      imported = psmdb {
+      imported = perconaMongodb {
         modules = [
           (databaseIn { ns = "apps"; })
           { instances.data.mongodb.package = lib.mkForce (eval.mkImport { out = importOut; }); }
@@ -1082,7 +1084,7 @@ in
       && !builtins.elem "app-db-credentials" secretNames
       && !builtins.elem "app-db-apps-bootstrap-password" secretNames
     )
-    || throw "psmdb-database refusals: ${
+    || throw "percona-mongodb-database refusals: ${
       builtins.toJSON {
         inherit
           reserved

@@ -1,4 +1,4 @@
-# Options of the psmdb-cluster package. Kept free of `scope` so
+# Options of the percona-mongodb-cluster package. Kept free of `scope` so
 # `docs/nix/reference.nix` can evaluate options statically.
 {
   lib,

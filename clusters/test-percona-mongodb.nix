@@ -1,18 +1,19 @@
-# clusters/test-psmdb.nix: the MongoDB packages under Cilium default-deny,
-# with every option the packages read turned on.
+# clusters/test-percona-mongodb.nix: the MongoDB packages under Cilium
+# default-deny, with every option the packages read turned on.
 #
-# psmdb-operator runs in psmdb-system. In `data`, `mongodb` is a one-member
-# psmdb-cluster with metrics, a daily backup and the oplog going to an
-# in-cluster S3 store (./s3-test-store.nix), a retention count, and entries in
-# each escape hatch. `mongodb-ha` is at availability `zone`, so it has three
-# members in three zones, for failover and the rules that need more than one.
-# In `apps`, `app-db` is a psmdb-database on `mongodb` whose password comes
-# from a SOPS file, and `app-db-ha` one on `mongodb-ha` with the `dbOwner`
-# role. A probe Job beside each (./mongodb-probe.nix) writes and reads with the
-# credentials it was given and checks that it cannot read the `admin` database.
+# percona-mongodb-operator runs in percona-mongodb-system. In `data`, `mongodb`
+# is a one-member percona-mongodb-cluster with metrics, a daily backup and the
+# oplog going to an in-cluster S3 store (./s3-test-store.nix), a retention
+# count, and entries in each escape hatch. `mongodb-ha` is at availability
+# `zone`, so it has three members in three zones, for failover and the rules
+# that need more than one. In `apps`, `app-db` is a percona-mongodb-database on
+# `mongodb` whose password comes from a SOPS file, and `app-db-ha` one on
+# `mongodb-ha` with the `dbOwner` role. A probe Job beside each
+# (./mongodb-probe.nix) writes and reads with the credentials it was given and
+# checks that it cannot read the `admin` database.
 #
 # No Prometheus server runs. prometheus-operator installs the kinds, and
-# test-psmdb.rules-test.yaml beside this file tests the alert rules.
+# test-percona-mongodb.rules-test.yaml beside this file tests the alert rules.
 #
 # To take a backup without waiting for the schedule:
 #   kubectl -n data create -f - <<EOF
@@ -22,11 +23,11 @@
 #   spec: { clusterName: mongodb, storageName: main }
 #   EOF
 #
-# Build:  kix build psmdb
-# Kind:   scripts/kind-for-test.sh psmdb
+# Build:  kix build percona-mongodb
+# Kind:   scripts/kind-for-test.sh percona-mongodb
 #         The kind data pins a Kubernetes 1.36 node image, which is inside the
-#         range in psmdb-operator's meta.k8s.supported. It has three workers,
-#         each in a zone of its own, for the members of `mongodb-ha`.
+#         range in percona-mongodb-operator's meta.k8s.supported. It has three
+#         workers, each in a zone of its own, for the members of `mongodb-ha`.
 
 { kix, packages }:
 
@@ -59,7 +60,7 @@ let
   };
 in
 kix.buildCluster {
-  name = "test-psmdb";
+  name = "test-percona-mongodb";
   modules = [
     (approvals.cilium { })
     kix.flavors.kind
@@ -82,11 +83,12 @@ kix.buildCluster {
         };
         instances.kube-system.cilium.package = packages.experimental.cilium;
         instances.monitoring.prometheus-operator.package = packages.experimental.prometheus-operator;
-        instances.psmdb-system.psmdb-operator.package = packages.experimental.psmdb-operator;
+        instances.percona-mongodb-system.percona-mongodb-operator.package =
+          packages.experimental.percona-mongodb-operator;
 
         instances.data = {
           mongodb = {
-            package = packages.experimental.psmdb-cluster;
+            package = packages.experimental.percona-mongodb-cluster;
             availability = "none";
             deps = {
               systemUsers = ref.data.mongodb-system-users;
@@ -123,8 +125,8 @@ kix.buildCluster {
           mongodb-backup-login = {
             package = packages.secret;
             config.stringData = {
-              AWS_ACCESS_KEY_ID = "psmdb-test";
-              AWS_SECRET_ACCESS_KEY = "psmdb-test-secret";
+              AWS_ACCESS_KEY_ID = "percona-mongodb-test";
+              AWS_SECRET_ACCESS_KEY = "percona-mongodb-test-secret";
             };
           };
           s3 = {
@@ -139,13 +141,13 @@ kix.buildCluster {
             package = packages.secret;
             aliases = [ "s3RootCredentials" ];
             config.stringData = {
-              accessKeyId = "psmdb-test";
-              secretAccessKey = "psmdb-test-secret";
+              accessKeyId = "percona-mongodb-test";
+              secretAccessKey = "percona-mongodb-test-secret";
             };
           };
 
           mongodb-ha = {
-            package = packages.experimental.psmdb-cluster;
+            package = packages.experimental.percona-mongodb-cluster;
             availability = "zone";
             deps = {
               systemUsers = ref.data.mongodb-system-users;
@@ -160,12 +162,12 @@ kix.buildCluster {
 
         instances.apps = {
           app-db = {
-            package = packages.experimental.psmdb-database;
+            package = packages.experimental.percona-mongodb-database;
             deps.mongodb = ref.data.mongodb;
             deps.password = ref.apps.app-db-password;
           };
           app-db-ha = {
-            package = packages.experimental.psmdb-database;
+            package = packages.experimental.percona-mongodb-database;
             deps.mongodb = ref.data.mongodb-ha;
             deps.password = ref.apps.app-db-password;
             config = {
@@ -177,7 +179,7 @@ kix.buildCluster {
           app-db-password = {
             package = packages.secret;
             config = {
-              source = ./dev-secrets/psmdb-app-db.sops.yaml;
+              source = ./dev-secrets/percona-mongodb-app-db.sops.yaml;
               keys = [ "password" ];
             };
           };

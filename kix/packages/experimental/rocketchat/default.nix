@@ -12,8 +12,8 @@
 #   mongodbDatabase (required)    a database and a user on a MongoDB replica
 #                                 set, honouring the MongoDB database contract
 #                                 (kix.contracts.experimental.mongodbDatabase),
-#                                 such as psmdb-database. MongoDB 8.0 is the
-#                                 version Rocket.Chat 9.1 supports.
+#                                 such as percona-mongodb-database. MongoDB 8.0
+#                                 is the version Rocket.Chat 9.1 supports.
 #   adminCredentials (required)   a secret with the keys `username` and
 #                                 `password` for the first administrator.
 #   s3Bucket (optional)           an S3 bucket for uploaded files
@@ -27,8 +27,8 @@
 #                                 this dependency, so adding a Prometheus does
 #                                 not restart Rocket.Chat.
 #
-# Minimal instances, with a psmdb-cluster `mongodb` in the namespace `data`
-# (clusters/test-rocketchat.nix has the same ones):
+# Minimal instances, with a percona-mongodb-cluster `mongodb` in the namespace
+# `data` (clusters/test-rocketchat.nix has the same ones):
 #
 #   instances.chat = {
 #     rocketchat = {
@@ -36,7 +36,7 @@
 #       config.ingress.host = "chat.example.org";
 #     };
 #     rocketchat-db = {
-#       package = packages.experimental.psmdb-database;
+#       package = packages.experimental.percona-mongodb-database;
 #       deps.mongodb = ref.data.mongodb;
 #       deps.password = ref.chat.rocketchat-db-password;
 #     };

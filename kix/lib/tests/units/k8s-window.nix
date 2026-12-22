@@ -304,7 +304,7 @@ let
         "1.37"
       ];
     };
-    "experimental/psmdb-operator" = {
+    "experimental/percona-mongodb-operator" = {
       warns = [
         "1.33"
         "1.38"

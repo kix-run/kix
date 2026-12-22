@@ -1,5 +1,6 @@
-# PrometheusRule alerts for the psmdb-cluster package. The series come from
-# the exporter, one scrape per member, so `instance` is the member's address.
+# PrometheusRule alerts for the percona-mongodb-cluster package. The series come
+# from the exporter, one scrape per member, so `instance` is the member's
+# address.
 {
   config,
   scope,

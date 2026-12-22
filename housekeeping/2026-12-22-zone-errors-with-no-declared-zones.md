@@ -1,14 +1,14 @@
 # 2026-12-22 · `kix/lib/core/availability.nix` · An operator-run package at `zone` on a cluster with no declared zones gets advice that does not help.
 
 Set `availability = "zone"` on an instance such as `cnpg-cluster` or
-`psmdb-cluster`, on a cluster with `cluster.capabilities.availabilityZones =
+`percona-mongodb-cluster`, on a cluster with `cluster.capabilities.availabilityZones =
 [ ]` (the `kind` flavor's default). The build fails with two problems:
 
 - `[K3077]` says to remove custom placement from `extraReplset`, although the
   instance sets none.
 - `[K1040]` says to "Lower the replica count to 0 or fewer".
 
-With two zones declared, `[K1040]` says "2 or fewer". `psmdb-cluster` does
+With two zones declared, `[K1040]` says "2 or fewer". `percona-mongodb-cluster` does
 not accept 2 (its `replicas` is 1, 3, 5, or 7), so the only value left is 1,
 which has no failover. The error also names `extraReplset` instead of
 `replicas`.
