@@ -288,6 +288,13 @@ let
         "1.36"
       ];
     };
+    "experimental/mariadb-operator" = {
+      warns = [ "1.30" ];
+      accepts = [
+        "1.31"
+        "1.37"
+      ];
+    };
     "experimental/n8n" = {
       refuses = [ "1.24" ];
       id = "K1269";

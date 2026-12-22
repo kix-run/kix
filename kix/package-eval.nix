@@ -111,6 +111,17 @@ let
         ]
       );
 
+  # The passwords every mariadb-cluster instance takes, in its namespace.
+  mariadbPasswords = {
+    package = packages.secret;
+    aliases = [ "systemPasswords" ];
+    config.stringData = lib.genAttrs [
+      "root-password"
+      "replication-password"
+      "metrics-password"
+    ] (_: "eval-only");
+  };
+
   # The `password` secret of every database instance in its namespace, from
   # a SOPS file encrypted to the test-only key in clusters/dev-secrets.
   # Evaluation never decrypts it.
@@ -578,6 +589,39 @@ let
         };
       };
     };
+    # Backups on, and a Prometheus provider, so the backups, the binary log
+    # archive ("zone" only), the exporter, and its ServiceMonitor are built.
+    mariadb-cluster.instances = {
+      mariadb-passwords = mariadbPasswords;
+      s3Bucket.package = kix.mkImport {
+        out = {
+          url = "https://s3.example.org";
+          bucket = "backups";
+          region = "eu-west-1";
+          credentials.out = {
+            name = "backups-key";
+            keyRef = key: {
+              secretKeyRef = {
+                name = "backups-key";
+                inherit key;
+              };
+            };
+            keys = [
+              "accessKeyId"
+              "secretAccessKey"
+            ];
+          };
+        };
+      };
+      prometheus-operator.package = packages.prometheus-operator;
+    };
+    mariadb-database.instances = {
+      mariadb-passwords = mariadbPasswords;
+      database-password = dbPassword;
+    };
+    # A Prometheus provider, so the metrics Services and the ServiceMonitors
+    # are built.
+    mariadb-operator.instances.prometheus-operator.package = packages.prometheus-operator;
     # The login every client must use, and a Prometheus provider, so the
     # metrics Service, the ServiceMonitor, and the alerts are built. The
     # package refuses a mode that disagrees with the availability level, so
