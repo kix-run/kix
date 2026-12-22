@@ -16,7 +16,9 @@ meanwhile. The script writes a summary in Markdown to stdout. With
 It skips a target that the bump workflow already handled: an issue or pull
 request from the bump app names it, or an earlier run for it failed. A
 failed run needs a person, so the script lists it and does not start
-another.
+another. A run that stopped because the Claude API refused to serve it, such
+as at the monthly spend limit, says nothing about the package, so the script
+starts that target again.
 
 `--pinned` prints the version the named entry pins and does nothing else.
 
@@ -41,6 +43,10 @@ import readiness
 DEFAULT_TAGS = r"^v?(\d+(?:\.\d+)+)$"
 BOT = "kix-run-bump[bot]"
 WORKFLOW = "bump-agent.yml"
+# The step of WORKFLOW that fails when the Claude API refused to serve the run.
+REFUSED_STEP = "Stop because the Claude API refused the run"
+RUNNING = {"queued", "in_progress", "waiting", "pending", "requested"}
+FAILED = {"failure", "timed_out", "startup_failure"}
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 REPO = os.environ.get("GITHUB_REPOSITORY")
 TOKEN = os.environ.get("GITHUB_TOKEN")
@@ -247,7 +253,11 @@ def folder(package):
 
 
 def handled():
-    """Return the targets the bump workflow already acted on, and the folders in flight."""
+    """Return the targets the bump workflow already acted on, the folders in flight, and the runs.
+
+    The runs are a list of (state, run id) for each target, newest first, the
+    order GitHub lists them in.
+    """
     targets, open_dirs = set(), set()
     creator = urllib.parse.quote(BOT)
     for item in pages(f"repos/{REPO}/issues?state=all&creator={creator}"):
@@ -262,8 +272,31 @@ def handled():
     for run in pages(f"repos/{REPO}/actions/workflows/{WORKFLOW}/runs", limit=3):
         if m := re.match(r"^Bump (\S+) to (\S+)$", run.get("display_title") or ""):
             state = run["status"] if run["status"] != "completed" else run["conclusion"]
-            runs.setdefault((m[1], m[2]), set()).add(state)
+            runs.setdefault((m[1], m[2]), []).append((state, run["id"]))
     return targets, open_dirs, runs
+
+
+def api_refused(run_id):
+    """Return whether a failed run stopped because the Claude API refused to serve it."""
+    return any(
+        step["name"] == REFUSED_STEP and step["conclusion"] == "failure"
+        for job in pages(f"repos/{REPO}/actions/runs/{run_id}/jobs")
+        for step in job.get("steps") or []
+    )
+
+
+def held_by_runs(runs, refused=api_refused):
+    """Return why the earlier runs for a target stop a new one, or None.
+
+    `runs` lists (state, run id), newest first. The newest failed run
+    decides, because an older one was already followed by another try.
+    """
+    if any(state in RUNNING for state, _ in runs):
+        return "a bump run for this version is running"
+    failed = next((run_id for state, run_id in runs if state in FAILED), None)
+    if failed is None or refused(failed):
+        return None
+    return "a bump run for this version failed, so a person must start the next one"
 
 
 def main():
@@ -345,19 +378,14 @@ def main():
         if not r["checked"]:
             unchecked.append(r["name"])
         dirs = [folder(p) for p in r["entry"]["packages"] + r["entry"].get("also", [])]
-        states = runs.get((r["name"], r["target"]), set())
         if (r["name"], r["target"]) in targets:
             r["why"] = "an issue or pull request from the bump app names this version"
         elif open_dirs & set(dirs):
             r["why"] = (
                 "an open issue or pull request from the bump app covers this package"
             )
-        elif states & {"queued", "in_progress", "waiting", "pending", "requested"}:
-            r["why"] = "a bump run for this version is running"
-        elif states & {"failure", "timed_out", "startup_failure"}:
-            r["why"] = (
-                "a bump run for this version failed, so a person must start the next one"
-            )
+        elif why := held_by_runs(runs.get((r["name"], r["target"]), [])):
+            r["why"] = why
         if "why" in r:
             waiting.append(r)
         else:
