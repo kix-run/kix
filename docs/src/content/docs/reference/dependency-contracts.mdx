@@ -239,7 +239,7 @@ A `kix.mkImport` only needs to set `serviceUrl`. When `tenants` is omitted, cons
 ### Consumer mailer constraints
 
 When `smtp` is wired, consuming packages refuse overlapping SMTP keys in `env` or `settings` and check that `tls` and `port` match their mailer's behavior:
-- **`plausible`, `immich`, and `rocketchat`**: Require `tls = "implicit"` whenever `out.credentials` is set, because their mailers send credentials in clear text if a server on a `starttls` port does not offer `STARTTLS`.
+- **`plausible`, `immich`, and `rocketchat`**: Refuse `tls = "starttls"` when `out.credentials` is set, because their mailers send credentials in clear text if a server on a `starttls` port does not offer `STARTTLS`. Use `tls = "implicit"` instead. A server inside the cluster (`external = false`) may also use `tls = "none"`.
 - **`grafana`**: Uses implicit TLS only on port 465, so it refuses `tls = "implicit"` on any port other than 465 and refuses `tls = "starttls"` or `"none"` on port 465.
 
 ### Importing an SMTP server

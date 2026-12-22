@@ -9,9 +9,7 @@ if (!/^[A-Za-z0-9._~-]+$/.test(env.NEW_PASSWORD)) {
   print(
     "The password of MongoDB user " + env.NEW_USER + " is empty or contains " +
       "a character other than letters, digits, '.', '_', '~', and '-', which " +
-      "the application's connection string cannot hold. Change the password in " +
-      "the Secret of deps.password on the psmdb-database instance, and deploy " +
-      "again."
+      "the application's connection string cannot hold. " + env.PASSWORD_FIX
   );
   quit(1);
 }

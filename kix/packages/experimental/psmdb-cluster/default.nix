@@ -167,7 +167,7 @@ let
 
   replicaSet = "rs0";
   serviceName = "${name}-${replicaSet}";
-  # The operator refuses a longer name (checkNSetDefaults in
+  # The operator refuses a longer name (clusterNameMaxLen in
   # pkg/apis/psmdb/v1/psmdb_defaults.go upstream).
   maxNameLength = 50 - builtins.stringLength replicaSet;
   exporterName = "${name}-exporter";
@@ -335,11 +335,15 @@ in
             let
               arg = if storageCredentials != null then "storageCredentials" else "endpointService";
               dep = instanceOf (if storageCredentials != null then storageCredentials else endpointService);
+              wired = lib.concatStringsSep " and " (
+                lib.optional (storageCredentials != null) "deps.storageCredentials"
+                ++ lib.optional (endpointService != null) "deps.endpointService"
+              );
             in
             scope.fail {
               option = "backup";
               message = "The ${arg} dependency is the instance ${dep}, but backup is null, so no backups are taken.";
-              fix = "To turn backups on, set backup.destinationPath, such as \"s3://<bucket>/${name}\". To go without backups, remove deps.${arg}. If this instance does not set deps.${arg}, Kix chose ${dep} because its name or one of its aliases is \"${arg}\": give ${dep} another name, or remove that alias.";
+              fix = "To turn backups on, set backup.destinationPath, such as \"s3://<bucket>/${name}\". To go without backups, remove ${wired}. If this instance does not set deps.${arg}, Kix chose ${dep} because its name or one of its aliases is \"${arg}\": give ${dep} another name, or remove that alias.";
             }
           else if !backupOn then
             null
@@ -378,9 +382,18 @@ in
 
         endpointUrl =
           if inClusterStore then
-            endpointService.out.url {
-              scheme = if bk.endpointScheme != null then bk.endpointScheme else "http";
-            }
+            let
+              inherit (endpointService.out) url;
+              scheme = bk.endpointScheme;
+            in
+            # A Service publishes a function that builds its URL. A package
+            # such as garage publishes the URL itself.
+            if builtins.isFunction url then
+              url { scheme = if scheme != null then scheme else "http"; }
+            else if scheme == null then
+              url
+            else
+              "${scheme}://${lib.removePrefix "http://" (lib.removePrefix "https://" url)}"
           else
             bk.endpointUrl;
         endpoint =
@@ -389,6 +402,12 @@ in
           in
           if endpointUrl == null then
             null
+          else if parsed == null && inClusterStore then
+            scope.fail {
+              dependency = "endpointService";
+              message = "The endpointService dependency is the instance ${instanceOf endpointService}, whose out.url \"${endpointUrl}\" is not an http or https URL with a host and an optional numeric port.";
+              fix = "Set deps.endpointService to an instance that publishes such a URL, such as a packages.experimental.garage instance.";
+            }
           else if parsed == null then
             scope.fail {
               option = "backup.endpointUrl";
@@ -448,8 +467,8 @@ in
                   bucket = "backup.destinationPath";
                   prefix = "backup.destinationPath";
                   region = "backup.region";
-                  endpointUrl = "backup.endpointUrl";
-                  secure = "backup.endpointUrl";
+                  endpointUrl = if inClusterStore then "deps.endpointService" else "backup.endpointUrl";
+                  secure = if inClusterStore then "backup.endpointScheme" else "backup.endpointUrl";
                   credentialsSecret = "deps.storageCredentials";
                 };
           } storeBase bk.extraStorage;

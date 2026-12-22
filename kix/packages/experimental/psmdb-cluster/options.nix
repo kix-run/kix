@@ -126,7 +126,7 @@
               ]
             );
             default = null;
-            description = "Scheme of the `endpointService` dependency (null means `http`). Set only with an `endpointService` dependency.";
+            description = "Scheme for the `endpointService` dependency. Null means the scheme of the URL that instance publishes, or `http` when it publishes only a Service. Set only with an `endpointService` dependency.";
           };
           schedule = lib.mkOption {
             type = lib.types.nonEmptyStr;

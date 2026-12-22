@@ -28,6 +28,7 @@ let
   clusterPackage = import ../../../packages/experimental/psmdb-cluster;
   databasePackage = import ../../../packages/experimental/psmdb-database;
   ciliumPackage = import ../../../packages/experimental/cilium;
+  garagePackage = import ../../../packages/experimental/garage;
   secretPackage = import ../../../packages/stable/secret;
   secretRefPackage = import ../../../packages/stable/secret-ref;
 
@@ -503,6 +504,25 @@ in
               };
             };
         };
+      # The same store, publishing `url` as its address.
+      publishing =
+        url:
+        { scope, ... }@args:
+        let
+          package = service 9000 args;
+        in
+        package
+        // {
+          build =
+            { self, ... }@buildArgs:
+            package.build buildArgs
+            // {
+              root = {
+                resource = self.service;
+                out = { inherit url; };
+              };
+            };
+        };
       inCluster = {
         endpoint = service 9000;
         modules = [ cilium ];
@@ -520,6 +540,11 @@ in
       && evalFails (withStore (inCluster // { endpoint = secretPackage; }))
       && evalFails (withStore (inCluster // { endpoint = service "s3"; }))
       && !evalFails (withStore inCluster)
+      # A store that publishes an address without a scheme.
+      && evalFails (withStore (inCluster // { endpoint = publishing "s3.data.svc.cluster.local:9000"; }))
+      && !evalFails (
+        withStore (inCluster // { endpoint = publishing "http://s3.data.svc.cluster.local:9000"; })
+      )
       # An address with no usable port, and one inside the cluster while
       # egress is enforced.
       && evalFails (withStore {
@@ -610,6 +635,54 @@ in
         }
     )
     || throw "stores: ${builtins.toJSON { inherit other amazon; }}";
+
+  # Garage publishes its S3 address as a finished URL, where a Service
+  # publishes a function that builds one.
+  psmdb-cluster-garage-store =
+    let
+      storeOf =
+        backup:
+        (specOf {
+          storeLogin = true;
+          clusterConfig.backup = {
+            destinationPath = "s3://backups";
+            region = "garage";
+          }
+          // backup;
+          modules = [
+            cilium
+            (
+              { ref, ... }:
+              {
+                instances.data.mongodb.deps.endpointService = ref.storage.garage;
+                instances.storage = {
+                  garage.package = garagePackage;
+                  garage-rpc = {
+                    package = secretPackage;
+                    aliases = [ "rpcSecret" ];
+                    config.stringData.secret = "4c6f72656d20697073756d20646f6c6f722073697420616d65742c20636f6e73";
+                  };
+                  garage-admin = {
+                    package = secretPackage;
+                    aliases = [ "adminToken" ];
+                    config.stringData.token = "test-token";
+                  };
+                };
+              }
+            )
+          ];
+        }).backup.storages.main.minio;
+      asPublished = storeOf { };
+      withTls = storeOf { endpointScheme = "https"; };
+      address = "garage.storage.svc.cluster.local:3900";
+    in
+    (
+      asPublished.endpointUrl == address
+      && !asPublished.secure
+      && withTls.endpointUrl == address
+      && withTls.secure
+    )
+    || throw "garage store: ${builtins.toJSON { inherit asPublished withTls; }}";
 
   # The escape hatches refuse what the package derives and pass the rest.
   psmdb-cluster-escape-hatches =
@@ -794,10 +867,23 @@ in
         };
         storeLogin = true;
       };
+      # The alert looks no further back than the prometheus package keeps
+      # data, and says so when the first backup may come later.
+      weekly =
+        (rulesOf {
+          clusterConfig.backup = externalStore // {
+            schedule = "@weekly";
+          };
+          storeLogin = true;
+        }).MongoDBBackupNeverCompleted;
+      mayBeLater = rule: lib.hasInfix "may not be due yet" rule.annotations.description;
       sel = ''namespace="data",job="mongodb-exporter"'';
     in
     (
       allSelect sel one
+      && lib.hasInfix "offset 6d" weekly.expr
+      && mayBeLater weekly
+      && !mayBeLater backup.MongoDBBackupNeverCompleted
       && allSelect sel three
       && allSelect sel backup
       && one ? MongoDBDown

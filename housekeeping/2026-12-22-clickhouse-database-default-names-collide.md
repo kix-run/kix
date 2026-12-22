@@ -4,9 +4,8 @@ The default database and user name is the namespace and the instance name,
 joined by an underscore, with each dash replaced by an underscore. `chat` in
 namespace `team-a` and `a-chat` in namespace `team` both become
 `team_a_chat`. On one ClickHouse server, the two instances then share a
-database, and each deploy sets the user's password to that of the instance
-whose Job ran last, so the other application cannot log in. The build does not
-report it.
+database, and the user has the password of whichever instance's Job ran last,
+so the other application cannot log in. The build does not report it.
 
 `identifier` does not allow dashes, so the name cannot keep them as
 `psmdb-database` does. A short hash of the namespace and the instance name at

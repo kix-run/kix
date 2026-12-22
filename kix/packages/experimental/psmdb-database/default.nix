@@ -362,6 +362,13 @@ in
                         DATABASE = config.database;
                         NEW_USER = config.user;
                         NEW_PASSWORD = self.bootstrapPassword.out.keyRef "password";
+                        # The end of the script's message about a password it
+                        # cannot use.
+                        PASSWORD_FIX =
+                          if fromSops then
+                            "Change the password in the SOPS file of the instance ${password._meta.namespaceName}/${password._meta.instanceName}, and deploy again."
+                          else
+                            "Two Secrets hold this password under the key password: ${passwordSecret.out.name} in namespace ${ns}, and ${serverSideName}-bootstrap-password in namespace ${backendScope.namespaceName}. Put the same new password in both, and in the cluster definition if it sets the password there. Then deploy again.";
                         ROLES = builtins.toJSON config.roles;
                       };
                       resources = {

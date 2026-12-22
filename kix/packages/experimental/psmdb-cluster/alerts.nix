@@ -31,11 +31,17 @@ let
           fix = "Set metrics.maxBackupAge to twice the longest gap between two runs plus the time a backup takes, such as \"63d\" for a monthly schedule.";
         };
   # How long backups may be configured before the alert asks for a completed
-  # one. The rule looks this far back, and Prometheus keeps 15 days by default,
-  # so 8 days is the most. That covers a weekly schedule. With a rarer one, the
+  # one. The rule looks this far back, so the window must fit inside the 7
+  # days that the prometheus package keeps by default.
+  firstBackupWindow =
+    if kix.durations.toSeconds backupAge > kix.durations.toSeconds "6d" then "6d" else backupAge;
+  # With a weekly or rarer schedule, or one whose period Kix cannot read, the
   # alert can fire before the first backup is due.
-  longSchedule = kix.durations.toSeconds backupAge > kix.durations.toSeconds "8d";
-  firstBackupWindow = if longSchedule then "8d" else backupAge;
+  firstBackupMayBeLater =
+    let
+      period = kix.schedules.period config.backup.schedule;
+    in
+    period == null || period > kix.durations.toSeconds firstBackupWindow;
   doneTs = "max by (namespace, job) (mongodb_pbm_backup_last_transition_ts{${sel},status=\"done\"})";
   configured =
     offset: "max by (namespace, job) (mongodb_pbm_cluster_backup_configured{${sel}}${offset}) == 1";
@@ -105,7 +111,7 @@ kix.alerts {
         "for" = "15m";
         severity = "warning";
         summary = "A MongoDB replica set has no completed backup.";
-        description = "Backups of ${replicaSet} have been configured for at least ${firstBackupWindow}, and no completed backup is recorded. ${lib.optionalString longSchedule "With this schedule, the first backup may not be due yet. "}Check ${backups} and the log of the backup-agent containers.";
+        description = "Backups of ${replicaSet} have been configured for at least ${firstBackupWindow}, and no completed backup is recorded. ${lib.optionalString firstBackupMayBeLater "With this schedule, the first backup may not be due yet. "}Check ${backups} and the log of the backup-agent containers.";
       };
       MongoDBBackupFailed = {
         expr = "max by (namespace, job, type) (mongodb_pbm_cluster_backup_failures_since_last_success{${sel}}) > 0";
