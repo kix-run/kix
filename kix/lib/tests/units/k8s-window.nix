@@ -101,6 +101,16 @@ let
         "1.36"
       ];
     };
+    "experimental/datadog-agent" = {
+      warns = [
+        "1.18"
+        "1.38"
+      ];
+      accepts = [
+        "1.19"
+        "1.37"
+      ];
+    };
     "experimental/db-operator" = {
       warns = [
         "1.33"

@@ -156,7 +156,8 @@
 # Windows nodes are not supported.
 #
 # Upgrades: the agents keep no state but the log read positions on the
-# host. To go back, deploy the older package version.
+# host, and a newer or older Agent continues from them. To go back, deploy
+# the older package version.
 
 {
   scope,
@@ -165,7 +166,7 @@
   availability,
 }:
 let
-  release = "7.86.2";
+  release = "7.87.0";
   name = scope.instanceName;
   ns = scope.namespaceName;
 
@@ -354,6 +355,14 @@ in
     scope = "cluster";
     # The node agents read Autodiscovery annotations on every pod.
     annotationDomains = [ "ad.datadoghq.com" ];
+    # Upstream states no Kubernetes support range. Its end-to-end tests run
+    # the Agent on Kubernetes 1.19 to 1.37. No version outside them is known
+    # to fail. Move `supported` with `release`.
+    k8s.supported = {
+      minVersion = "1.19";
+      maxVersion = "1.37";
+      source = "the Kubernetes versions in the Datadog Agent's end-to-end tests (.gitlab/test/e2e/e2e_containers.yml)";
+    };
   };
 
   deps.datadogOperator.assertions = dep: [
@@ -391,7 +400,7 @@ in
     image = kix.options.image {
       repository = "registry.datadoghq.com/agent";
       tag = release;
-      digest = "sha256:592dee31a58f0812bf82980cc229ed4b52459bae251a4b2e950ffc0f30a8d2ab";
+      digest = "sha256:209c46fefbac4d297df8aebeb35ffe81a45a98e83a19a822d6f78b583dace2be";
       description = "Container image for the Datadog Agent pods that run on each node.";
     };
 
@@ -399,7 +408,7 @@ in
       image = kix.options.image {
         repository = "registry.datadoghq.com/cluster-agent";
         tag = release;
-        digest = "sha256:52455f0ce9863c1961f30526636b3a4c40aa67e6eb38c60bbe8befd8a5be3123";
+        digest = "sha256:557fac3a4c785536f4b92789a8d3e3c6d542a28d3da2c1d9930134c46fb6fef9";
         tagText = "config.image.tag";
         description = "Container image for the Datadog Cluster Agent. `tag` defaults to `image.tag`, and `repository` must use the same registry path as `image.repository`.";
       };
