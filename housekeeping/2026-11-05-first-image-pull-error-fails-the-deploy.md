@@ -6,3 +6,5 @@ Decision required from Adam:
 - (a) Recommended. Treat `ErrImagePull` and `ImagePullBackOff` as not final, and show the last pull message when the readiness wait times out. A bad image name then costs the full timeout.
 - (b) Count only `InvalidImageName` as final at once, and also an error that persists through N back-off cycles.
 - (c) Keep the phrase lists.
+
+- Hit again 2026-12-22 while deploying `test-db-operator` to kind: the first pull of `ghcr.io/cloudnative-pg/cloudnative-pg` by digest returned "not found", the deploy failed, and the kubelet pulled the same digest about 20 seconds later.
