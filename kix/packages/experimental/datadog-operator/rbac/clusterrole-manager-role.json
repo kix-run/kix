@@ -310,6 +310,7 @@
       ],
       "verbs": [
         "list",
+        "patch",
         "watch"
       ]
     },
@@ -330,10 +331,24 @@
         "batch"
       ],
       "resources": [
-        "cronjobs",
+        "cronjobs"
+      ],
+      "verbs": [
+        "get",
+        "list",
+        "patch",
+        "watch"
+      ]
+    },
+    {
+      "apiGroups": [
+        "batch"
+      ],
+      "resources": [
         "jobs"
       ],
       "verbs": [
+        "delete",
         "get",
         "list",
         "watch"
@@ -476,8 +491,7 @@
         "datadoghq.com"
       ],
       "resources": [
-        "datadoginstrumentations",
-        "watermarkpodautoscalers"
+        "datadoginstrumentations"
       ],
       "verbs": [
         "get",
@@ -524,6 +538,20 @@
       ],
       "verbs": [
         "*"
+      ]
+    },
+    {
+      "apiGroups": [
+        "datadoghq.com"
+      ],
+      "resources": [
+        "watermarkpodautoscalers"
+      ],
+      "verbs": [
+        "get",
+        "list",
+        "patch",
+        "watch"
       ]
     },
     {
@@ -919,6 +947,32 @@
         "list",
         "patch",
         "update",
+        "watch"
+      ]
+    },
+    {
+      "apiGroups": [
+        "resource.k8s.io"
+      ],
+      "resources": [
+        "devicetaintrules",
+        "resourceclaims",
+        "resourceslices"
+      ],
+      "verbs": [
+        "list",
+        "watch"
+      ]
+    },
+    {
+      "apiGroups": [
+        "scheduling.run.ai"
+      ],
+      "resources": [
+        "podgroups"
+      ],
+      "verbs": [
+        "list",
         "watch"
       ]
     },

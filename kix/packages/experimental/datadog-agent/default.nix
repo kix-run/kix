@@ -172,7 +172,7 @@ let
 
   # The DatadogAgent fields this package writes are those of this operator
   # release.
-  operatorRelease = "1.32";
+  operatorRelease = "1.33";
 
   clusterAgentPort = 5005;
   # The Cluster Agent's metrics, which the node agents read for the
@@ -206,9 +206,9 @@ let
   };
 
   # The operator assembles each image from one registry and a name and tag
-  # (pkg/images/images.go upstream). It reads a `name` holding a tag by
-  # splitting at every ":", which drops a digest, so the digest rides on
-  # the tag.
+  # (pkg/images/images.go upstream) and has no field for a digest, so the
+  # digest rides on the tag. Its checks of the Agent's version ignore the
+  # digest (pkg/utils/version.go upstream).
   registryOf = image: builtins.dirOf image.repository;
   imageSpec =
     image:
