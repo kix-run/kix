@@ -248,6 +248,7 @@ in
     image = kix.options.image {
       repository = "public.ecr.aws/eks/aws-load-balancer-controller";
       tag = "v${release}";
+      digest = "sha256:60c0aa5c56bbe7b5120434443696001faf2dfb5346fde520fc0503fb2a8e53ad";
     };
 
     clusterName = lib.mkOption {
