@@ -1,6 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 use std::path::Path;
+use std::sync::Arc;
 
 use miette::{IntoDiagnostic, Result, miette};
 use serde_json::Value;
@@ -28,7 +29,7 @@ use kix::eval::store_graph::StoreGraph;
 use kix::manifest::keys;
 use kix::manifest::lifecycle::{self, Lifecycle};
 use kix::manifest::serialize::load_manifests_from_dir;
-use kix::manifest::types::{ResourceId, to_manifest_value};
+use kix::manifest::types::ResourceId;
 
 use crate::cli::{Detail as DetailArg, DiffArgs, OutputFormat};
 use crate::output::{self, CommandResponse};
@@ -756,7 +757,7 @@ async fn read_live(session: &Session, new_graph: &StoreGraph) -> Result<LiveRead
         objects: sweep
             .managed
             .into_iter()
-            .map(|o| Observed::read(o, &manager))
+            .map(|o| Observed::read(Arc::unwrap_or_clone(o), &manager))
             .collect(),
         tenancy: sweep.tenancy,
         namespaceless,
@@ -793,7 +794,7 @@ fn live_side(read: LiveRead, new_graph: &StoreGraph) -> LiveSide {
     let in_build = new_graph.made();
     let tenancy = &tenancy;
     let (elsewhere, mut compared): (Vec<_>, Vec<_>) = objects.into_iter().partition(|o| {
-        !in_build.contains(&ResourceId::from_value(&to_manifest_value(&o.obj)))
+        !in_build.contains(&kix::cluster::drift::resource_id(&o.obj))
             && !tenancy.still_deployed_by_others(&o.obj).is_empty()
     });
     if !elsewhere.is_empty() {
@@ -843,7 +844,7 @@ fn live_side(read: LiveRead, new_graph: &StoreGraph) -> LiveSide {
     let managed: HashMap<ResourceId, Value> = compared
         .iter()
         .filter_map(|o| {
-            let rid = ResourceId::from_value(&to_manifest_value(&o.obj));
+            let rid = kix::cluster::drift::resource_id(&o.obj);
             serde_json::to_value(&o.obj).ok().map(|v| (rid, v))
         })
         .collect();

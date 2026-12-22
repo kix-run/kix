@@ -158,7 +158,7 @@ pub(super) fn write_snapshot(
     let observed: Vec<Observed> = sweep
         .managed
         .into_iter()
-        .map(|o| Observed::read(o, &manager))
+        .map(|o| Observed::read(std::sync::Arc::unwrap_or_clone(o), &manager))
         .collect();
     let state = Snapshot::of(cluster, &sweep.tenancy, observed.clone());
     let mut objects: Vec<DynamicObject> = observed.into_iter().map(|o| o.obj).collect();
@@ -326,7 +326,11 @@ mod tests {
             }),
         ]);
         let sweep = sweep_cluster(&api.client(), "a").await.unwrap();
-        let resources = snapshot_resources(sweep.managed, &FieldManager::of("a"));
+        let managed = sweep
+            .managed
+            .into_iter()
+            .map(std::sync::Arc::unwrap_or_clone);
+        let resources = snapshot_resources(managed.collect(), &FieldManager::of("a"));
         let dir = tempfile::tempdir().unwrap();
         write_resources(dir.path(), &resources).unwrap();
 

@@ -43,7 +43,7 @@ use crate::cluster::stream::{DeployObserver, DeployResult};
 use crate::cluster::tenancy::Tenancy;
 use crate::legacy_domain::LegacyDomainError;
 use crate::manifest::keys;
-use crate::manifest::types::{ResourceId, to_manifest_value};
+use crate::manifest::types::{ResourceId, without_managed_fields};
 use crate::plan::decide::{self, Ledger};
 
 /// Return the Kix cluster that `activation` belongs to, reading its
@@ -213,6 +213,7 @@ impl LivePlan {
         // The run gives the records an older Kix wrote revisions before it
         // writes anything. The plan reads the records as the run will find
         // them.
+        let managed = inventory::managed_of(listed.clone());
         let tenancy = {
             use crate::cluster::revision::convert;
             let own = tenancy.own_records();
@@ -229,7 +230,7 @@ impl LivePlan {
                 current,
                 own,
                 &tenancy.own_listed_revisions(),
-                &inventory::managed_of(listed.clone()).managed,
+                &managed.managed,
                 &listed.forbidden,
                 &convert::BuildHashes::of(desired),
             )
@@ -245,11 +246,8 @@ impl LivePlan {
         // Only this Kix cluster's objects: every other Kix cluster's objects
         // are absent from this build and would otherwise be pruned as
         // orphans.
-        let sweep = inventory::scope_sweep(
-            inventory::managed_of(listed.clone()),
-            inventory::SweepScope::Cluster(&cluster),
-            tenancy,
-        );
+        let sweep =
+            inventory::scope_sweep(managed, inventory::SweepScope::Cluster(&cluster), tenancy);
         // Which orphans another Kix cluster still deploys is decided below,
         // so a run that cannot tell stops before it plans a prune.
         sweep
@@ -257,7 +255,11 @@ impl LivePlan {
             .complete_for_others()
             .map_err(|e| LivePlanError::Fetch(Box::new(FetchError::Tenancy(e))))?;
 
-        let mut live: Vec<Value> = sweep.managed.iter().map(to_manifest_value).collect();
+        let mut live: Vec<Value> = sweep
+            .managed
+            .iter()
+            .map(|obj| without_managed_fields(obj))
+            .collect();
         // The operator holds the deploy lock, so no other deploy is applying
         // what a `Failed` or `Partial` record names.
         let mut ledger =
@@ -547,7 +549,7 @@ fn decided_changes(
     let orphan_manifests = orphans
         .iter()
         .filter_map(|rid| match live.get(rid) {
-            Live::Present(obj) => Some(to_manifest_value(obj)),
+            Live::Present(obj) => Some(without_managed_fields(obj)),
             Live::Absent | Live::Unserved | Live::Unread => None,
         })
         .collect();
@@ -651,7 +653,7 @@ mod tests {
     /// operator's deploy does.
     fn notes_changes(
         desired: &[Value],
-        objects: &[DynamicObject],
+        objects: &[Arc<DynamicObject>],
         tenancy: &Tenancy,
     ) -> (Vec<ChangeAction>, Vec<SharedOrphan>) {
         use crate::cluster::revision::convert;
@@ -669,7 +671,7 @@ mod tests {
         let tenancy = &tenancy.with_conversion(&conversion);
         let ledger = Ledger::of(tenancy, true).unwrap();
         let made = objects_of_build(desired, None);
-        let live = LiveObjects::of(objects.iter().cloned(), []);
+        let live = LiveObjects::of(objects.iter().map(|o| DynamicObject::clone(o)), []);
         let decided = decided_changes(desired, &made, &live, &ledger, tenancy).unwrap();
         (decided.actions, decided.shared)
     }
@@ -790,7 +792,7 @@ mod tests {
         let live_job: DynamicObject = serde_json::from_value(failed(rerun_job("h-job"))).unwrap();
         let tenancy = Tenancy::fixture(&[record("a", "a2")], "a");
         let desired = [rerun_job("h-job")];
-        let (actions, _) = notes_changes(&desired, std::slice::from_ref(&live_job), &tenancy);
+        let (actions, _) = notes_changes(&desired, &[Arc::new(live_job)], &tenancy);
         let graph = ResourceGraph::from_manifests(&desired).unwrap();
         let mut operator = LivePlan {
             client: client.clone(),
