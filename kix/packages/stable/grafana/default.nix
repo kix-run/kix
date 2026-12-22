@@ -87,12 +87,13 @@
 # Limits: single replica (`availability.max = "none"` on the Deployment).
 #
 # Upgrades: Grafana migrates its database when the new version starts, so
-# an upgrade restarts the pod and keeps the data. Grafana 13.4.0 adds an
-# `alert_uid` column to the annotation table and fills it in for existing
-# alert annotations. It started on the SQLite database that 13.3.2 left and
-# kept dashboards, folders, users, alert rules, and annotations intact.
-# Grafana 13.3.2 then started on that database after 13.4.0 had written to
-# it, ran no migrations, and served all of it. Upstream says upgrades are
+# an upgrade restarts the pod and keeps the data. Grafana 13.4.1 started on
+# the SQLite database that 13.4.0 left, ran no migrations, and kept
+# dashboards, folders, users, alert rules, and annotations intact. Grafana
+# 13.4.0 then started on that database after 13.4.1 had written to it, ran
+# no migrations, and served all of it. Upgrading from 13.3 adds an
+# `alert_uid` column to the annotation table, and Grafana 13.3.2 also served
+# a database with that column. Upstream says upgrades are
 # backward compatible and says nothing about going back. To go back, copy
 # `grafana.db` from the claim before the upgrade, deploy the old package
 # version, and restore the copy if the old version refuses the database.
@@ -104,7 +105,7 @@
   kix,
 }:
 let
-  release = "13.4.0";
+  release = "13.4.1";
   name = scope.instanceName;
   ns = scope.namespaceName;
 
@@ -128,7 +129,25 @@ in
 
   assertions =
     { config, ... }:
-    [
+    let
+      # Grafana reads the sandbox list from grafana.ini and the environment.
+      sandboxSettings = {
+        "settings.security.enable_frontend_sandbox_for_plugins" =
+          config.settings.security.enable_frontend_sandbox_for_plugins or null;
+        "env.GF_SECURITY_ENABLE_FRONTEND_SANDBOX_FOR_PLUGINS" =
+          config.env.GF_SECURITY_ENABLE_FRONTEND_SANDBOX_FOR_PLUGINS or null;
+        "env.GF_SECURITY_ENABLE_FRONTEND_SANDBOX_FOR_PLUGINS__FILE" =
+          config.env.GF_SECURITY_ENABLE_FRONTEND_SANDBOX_FOR_PLUGINS__FILE or null;
+      };
+    in
+    lib.mapAttrsToList (option: value: {
+      assertion = value == null || value == "";
+      id = "K2007";
+      inherit option;
+      message = "`${option}` is set, but Grafana 13.4.1 removed the frontend sandbox and ignores this setting. The plugins it lists would run in users' browsers without that isolation.";
+      fix = "Add each listed plugin that you do not trust to run without the sandbox to `settings.plugins.disable_plugins` (a comma-separated list of plugin IDs that Grafana does not load), then remove `${option}`.";
+    }) sandboxSettings
+    ++ [
       {
         assertion =
           !(config.sidecar.dashboards.enabled || config.sidecar.datasources.enabled)
