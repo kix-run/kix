@@ -98,7 +98,7 @@
 # that 2.48.1 left, and the definitions, roles, and webhook entries are the
 # same. 2.49.0 escapes the names and passwords in its PostgreSQL and MySQL
 # statements. Existing databases, database users, and grants stay as they
-# are. To go back, deploy the package at 2.48.1. A PostgreSQL Database whose
+# are. To go back, deploy the package at 2.48.1. A Database or DbUser whose
 # password contains a single quote fails to reconcile there.
 #
 # root = the controller Deployment; the webhook check runs after it.
