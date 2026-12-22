@@ -173,6 +173,32 @@ let
     };
   };
 
+  # The two secrets every psmdb-cluster instance takes, in its namespace.
+  psmdbSecrets = {
+    mongodb-system-users = {
+      package = packages.secret;
+      aliases = [ "systemUsers" ];
+      config.stringData = lib.genAttrs (lib.concatMap
+        (role: [
+          "MONGODB_${role}_USER"
+          "MONGODB_${role}_PASSWORD"
+        ])
+        [
+          "BACKUP"
+          "CLUSTER_ADMIN"
+          "CLUSTER_MONITOR"
+          "DATABASE_ADMIN"
+          "USER_ADMIN"
+        ]
+      ) (_: "eval-only");
+    };
+    mongodb-encryption-key = {
+      package = packages.secret;
+      aliases = [ "encryptionKey" ];
+      config.stringData.encryption-key = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+    };
+  };
+
   # A `valkeyPassword` secret for packages that connect to valkey.
   valkeyPassword = {
     package = packages.secret;
@@ -640,6 +666,30 @@ let
     };
     persistent-volume-claim.config.size = "1Gi";
     priority-class.config.value = 1000;
+    # Backups on, and a Prometheus provider, so the backup settings, the
+    # exporter, and its ServiceMonitor are built.
+    psmdb-cluster = {
+      config.backup = {
+        destinationPath = "s3://backups/mongodb";
+        endpointUrl = "https://s3.example.org";
+      };
+      instances = psmdbSecrets // {
+        backup-login = {
+          package = packages.secret;
+          aliases = [ "storageCredentials" ];
+          config.stringData = {
+            AWS_ACCESS_KEY_ID = "eval-only";
+            AWS_SECRET_ACCESS_KEY = "eval-only";
+          };
+        };
+        prometheus-operator.package = packages.prometheus-operator;
+      };
+    };
+    psmdb-database.instances = psmdbSecrets // {
+      database-password = dbPassword;
+    };
+    # A Prometheus provider, so the ServiceMonitor is built.
+    psmdb-operator.instances.prometheus-operator.package = packages.prometheus-operator;
     # A Prometheus provider, so the PodMonitor is built, and a settings
     # entry, so additionalConfig is rendered.
     rabbitmq-cluster = {
@@ -649,6 +699,22 @@ let
     # A Prometheus provider, so the metrics Service and the ServiceMonitor
     # are built.
     rabbitmq-operator.instances.prometheus-operator.package = packages.prometheus-operator;
+    # ROOT_URL from env, since the synthetic cluster routes nothing.
+    rocketchat = {
+      config.env.ROOT_URL = "https://chat.example.org";
+      instances = psmdbSecrets // {
+        database-password = dbPassword;
+        rocketchat-admin = {
+          package = packages.secret;
+          aliases = [ "adminCredentials" ];
+          config.stringData = {
+            username = "admin";
+            password = "eval-only";
+          };
+        };
+        prometheus-operator.package = packages.prometheus-operator;
+      };
+    };
     secret.config.stringData.password = "password";
     secret-ref.config.keys = [ "password" ];
     service-ref.config = {

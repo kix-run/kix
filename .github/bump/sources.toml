@@ -284,6 +284,23 @@ repo = "https://github.com/prometheus/prometheus"
 packages = ["experimental.prometheus-operator"]
 repo = "https://github.com/prometheus-operator/prometheus-operator"
 
+[psmdb-cluster-mongodb]
+packages = ["experimental.psmdb-cluster"]
+# psmdb-database runs its Job on the same image.
+also = ["experimental.psmdb-database"]
+repo = "https://github.com/percona/percona-server-mongodb"
+tags = '^psmdb-(\d+\.\d+\.\d+)-\d+$'
+# A new MongoDB release series needs its own upgrade steps, and Rocket.Chat 9.1
+# supports only 8.0.
+track = "minor"
+pinned = { file = "kix/packages/experimental/psmdb-cluster/options.nix", match = 'tag = "(\d+\.\d+\.\d+)-' }
+
+[psmdb-operator]
+packages = ["experimental.psmdb-operator"]
+# psmdb-cluster refuses an operator of another minor release.
+also = ["experimental.psmdb-cluster"]
+repo = "https://github.com/percona/percona-server-mongodb-operator"
+
 [rabbitmq-cluster]
 packages = ["experimental.rabbitmq-cluster"]
 repo = "https://github.com/rabbitmq/rabbitmq-server"
@@ -295,6 +312,10 @@ repo = "https://github.com/rabbitmq/cluster-operator"
 [reloader]
 packages = ["experimental.reloader"]
 repo = "https://github.com/stakater/Reloader"
+
+[rocketchat]
+packages = ["experimental.rocketchat"]
+repo = "https://github.com/RocketChat/Rocket.Chat"
 
 [smartctl-exporter]
 packages = ["experimental.smartctl-exporter"]

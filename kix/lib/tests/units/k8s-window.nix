@@ -304,6 +304,16 @@ let
         "1.37"
       ];
     };
+    "experimental/psmdb-operator" = {
+      warns = [
+        "1.33"
+        "1.38"
+      ];
+      accepts = [
+        "1.34"
+        "1.37"
+      ];
+    };
     "experimental/reloader" = {
       refuses = [ "1.18" ];
       id = "K8986";

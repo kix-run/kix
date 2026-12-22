@@ -1,0 +1,196 @@
+# clusters/test-psmdb.nix: the MongoDB packages under Cilium default-deny,
+# with every option the packages read turned on.
+#
+# psmdb-operator runs in psmdb-system. In `data`, `mongodb` is a one-member
+# psmdb-cluster with metrics, a daily backup and the oplog going to an
+# in-cluster S3 store (./s3-test-store.nix), a retention count, and entries in
+# each escape hatch. `mongodb-ha` is at availability `zone`, so it has three
+# members in three zones, for failover and the rules that need more than one. In `apps`, `app-db` is a psmdb-database on
+# `mongodb` whose password comes from a SOPS file, and `app-db-ha` one on
+# `mongodb-ha` with the `dbOwner` role. A probe Job beside each
+# (./mongodb-probe.nix) writes and reads with the credentials it was given
+# and checks that it cannot read the `admin` database.
+#
+# No Prometheus server runs. prometheus-operator installs the kinds, and
+# test-psmdb.rules-test.yaml beside this file tests the alert rules.
+#
+# To take a backup without waiting for the schedule:
+#   kubectl -n data create -f - <<EOF
+#   apiVersion: psmdb.percona.com/v1
+#   kind: PerconaServerMongoDBBackup
+#   metadata: { name: manual }
+#   spec: { clusterName: mongodb, storageName: main }
+#   EOF
+#
+# Build:  kix build psmdb
+# Kind:   scripts/kind-for-test.sh psmdb
+#         The kind data pins a Kubernetes 1.36 node image, which is inside the
+#         range in psmdb-operator's meta.k8s.supported. It has three workers,
+#         each in a zone of its own, for the members of `mongodb-ha`.
+
+{ kix, packages }:
+
+let
+  approvals = import ./approvals.nix;
+
+  # Test values only.
+  systemUsers = {
+    MONGODB_BACKUP_USER = "backup";
+    MONGODB_BACKUP_PASSWORD = "backup-dev-password";
+    MONGODB_CLUSTER_ADMIN_USER = "clusterAdmin";
+    MONGODB_CLUSTER_ADMIN_PASSWORD = "cluster-admin-dev-password";
+    MONGODB_CLUSTER_MONITOR_USER = "clusterMonitor";
+    MONGODB_CLUSTER_MONITOR_PASSWORD = "cluster-monitor-dev-password";
+    MONGODB_DATABASE_ADMIN_USER = "databaseAdmin";
+    MONGODB_DATABASE_ADMIN_PASSWORD = "database-admin-dev-password";
+    MONGODB_USER_ADMIN_USER = "userAdmin";
+    MONGODB_USER_ADMIN_PASSWORD = "user-admin-dev-password";
+  };
+  encryptionKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+  memberResources = {
+    requests = {
+      cpu = "250m";
+      memory = "1Gi";
+    };
+    limits = {
+      cpu = "1";
+      memory = "1Gi";
+    };
+  };
+in
+kix.buildCluster {
+  name = "test-psmdb";
+  modules = [
+    (approvals.cilium { })
+    kix.flavors.kind
+    (
+      { ref, ... }:
+      {
+        networkPolicy.enable = true;
+        cluster.capabilities.multiNode = true;
+        cluster.capabilities.availabilityZones = [
+          "a"
+          "b"
+          "c"
+        ];
+
+        # kind runs with the default CNI disabled, so the managed cilium
+        # instance fills the cni role.
+        cluster.roles.cni = {
+          binding = "absent";
+          provider = null;
+        };
+        instances.kube-system.cilium.package = packages.experimental.cilium;
+        instances.monitoring.prometheus-operator.package = packages.experimental.prometheus-operator;
+        instances.psmdb-system.psmdb-operator.package = packages.experimental.psmdb-operator;
+
+        instances.data = {
+          mongodb = {
+            package = packages.experimental.psmdb-cluster;
+            availability = "none";
+            deps = {
+              systemUsers = ref.data.mongodb-system-users;
+              encryptionKey = ref.data.mongodb-encryption-key;
+              storageCredentials = ref.data.mongodb-backup-login;
+              endpointService = ref.data.s3;
+            };
+            config = {
+              resources = memberResources;
+              storage.size = "2Gi";
+              metrics.interval = "30s";
+              backup = {
+                destinationPath = "s3://mongodb/data";
+                schedule = "@daily";
+                keep = 3;
+                extraStorage.forcePathStyle = true;
+              };
+              extraReplset.configuration = ''
+                operationProfiling:
+                  mode: slowOp
+                  slowOpThresholdMs: 200
+              '';
+              extraSpec.logcollector.enabled = false;
+            };
+          };
+          mongodb-system-users = {
+            package = packages.secret;
+            config.stringData = systemUsers;
+          };
+          mongodb-encryption-key = {
+            package = packages.secret;
+            config.stringData.encryption-key = encryptionKey;
+          };
+          mongodb-backup-login = {
+            package = packages.secret;
+            config.stringData = {
+              AWS_ACCESS_KEY_ID = "psmdb-test";
+              AWS_SECRET_ACCESS_KEY = "psmdb-test-secret";
+            };
+          };
+          s3 = {
+            package = import ./s3-test-store.nix {
+              buckets = [ "mongodb" ];
+              description = "S3 test store for the MongoDB backups";
+            };
+            availability = "none";
+          };
+          # The same login under the key names the store reads.
+          s3-root = {
+            package = packages.secret;
+            aliases = [ "s3RootCredentials" ];
+            config.stringData = {
+              accessKeyId = "psmdb-test";
+              secretAccessKey = "psmdb-test-secret";
+            };
+          };
+
+          mongodb-ha = {
+            package = packages.experimental.psmdb-cluster;
+            availability = "zone";
+            deps = {
+              systemUsers = ref.data.mongodb-system-users;
+              encryptionKey = ref.data.mongodb-encryption-key;
+            };
+            config = {
+              resources = memberResources;
+              storage.size = "2Gi";
+            };
+          };
+        };
+
+        instances.apps = {
+          app-db = {
+            package = packages.experimental.psmdb-database;
+            deps.mongodb = ref.data.mongodb;
+            deps.password = ref.apps.app-db-password;
+          };
+          app-db-ha = {
+            package = packages.experimental.psmdb-database;
+            deps.mongodb = ref.data.mongodb-ha;
+            deps.password = ref.apps.app-db-password;
+            config = {
+              database = "app";
+              user = "app";
+              roles = [ "dbOwner" ];
+            };
+          };
+          app-db-password = {
+            package = packages.secret;
+            config = {
+              source = ./dev-secrets/psmdb-app-db.sops.yaml;
+              keys = [ "password" ];
+            };
+          };
+          app = {
+            package = import ./mongodb-probe.nix;
+            deps.mongodbDatabase = ref.apps.app-db;
+          };
+          app-ha = {
+            package = import ./mongodb-probe.nix;
+            deps.mongodbDatabase = ref.apps.app-db-ha;
+          };
+        };
+      }
+    )
+  ];
+}

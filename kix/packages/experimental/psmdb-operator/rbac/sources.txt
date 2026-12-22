@@ -1,0 +1,4 @@
+# The operator's ClusterRole for an install that watches every namespace,
+# from the same release as crds/sources.txt. default.nix binds it to the
+# operator's ServiceAccount.
+https://raw.githubusercontent.com/percona/percona-server-mongodb-operator/v1.24.0/deploy/cw-rbac.yaml ClusterRole/percona-server-mongodb-operator

@@ -1,0 +1,209 @@
+# Options of the psmdb-cluster package. Kept free of `scope` so
+# `docs/nix/reference.nix` can evaluate options statically.
+{
+  lib,
+  kix,
+  availability,
+}:
+{
+  replicas = lib.mkOption {
+    type = lib.types.enum [
+      1
+      3
+      5
+      7
+    ];
+    # One member cannot survive its own pod's restart, and electing a primary
+    # needs a majority, so every level above `none` takes three.
+    default = kix.availability.pick availability {
+      none = 1;
+      pod = 3;
+      node = 3;
+      zone = 3;
+    };
+    defaultText = lib.literalExpression "kix.availability.pick availability { none = 1; pod = 3; node = 3; zone = 3; }";
+    description = "Members of the replica set (`spec.replsets[0].size`): one primary, the rest secondaries that can take over. An odd number, at most 7, because MongoDB allows seven voting members.";
+  };
+
+  image = kix.options.image {
+    repository = "docker.io/percona/percona-server-mongodb";
+    tag = "8.0.38-16";
+    digest = "sha256:60ec65283ad2108622762910fc964ed4a2617efd05301c691dcb203a04566d97";
+    description = "Percona Server for MongoDB image (`spec.image`). The tag must start with the MongoDB version. MongoDB upgrades one major version at a time (7.0 to 8.0).";
+  };
+
+  # The mongod container. The operator sizes the WiredTiger cache from the
+  # memory limit: half of what is left after 1 GiB.
+  resources = kix.options.resources {
+    requests = {
+      cpu = "500m";
+      memory = "2Gi";
+    };
+    limits = {
+      cpu = "2";
+      memory = "2Gi";
+    };
+  };
+
+  storage = {
+    size = lib.mkOption {
+      type = kix.types.quantity;
+      default = "20Gi";
+      description = "Size of each member's data volume. A larger size grows the volumes when the StorageClass allows expansion. The operator does not shrink them.";
+    };
+    storageClass = lib.mkOption {
+      type = lib.types.nullOr lib.types.nonEmptyStr;
+      default = null;
+      description = "StorageClass of the data volumes. Null takes the `storageClasses` dependency's class, or the cluster's default class without one.";
+    };
+  };
+
+  metrics = kix.options.monitor // {
+    image = kix.options.image {
+      repository = "docker.io/percona/mongodb_exporter";
+      tag = "0.56.0";
+      digest = "sha256:2c74ea4e64550c152146f5c8abee2abe911ad4321b65a921e423c6716371675a";
+      description = "Image of the metrics exporter.";
+    };
+    resources = kix.options.resources {
+      requests = {
+        cpu = "50m";
+        memory = "64Mi";
+      };
+      limits = {
+        cpu = "500m";
+        memory = "256Mi";
+      };
+    };
+    maxReplicationLag = lib.mkOption {
+      type = kix.types.promDuration;
+      default = "1m";
+      example = "5m";
+      description = "Maximum time a secondary may be behind the primary before `MongoDBReplicationLagHigh` fires, as a Prometheus duration.";
+    };
+    maxBackupAge = lib.mkOption {
+      type = lib.types.nullOr kix.types.promDuration;
+      default = null;
+      example = "15d";
+      description = "Maximum age of the last completed backup before `MongoDBBackupMissing` fires, as a Prometheus duration. Null derives it from `backup.schedule` with `kix.schedules.staleAfter` (two periods plus two hours). Must be set when `backup.schedule` has no derivable period.";
+    };
+  };
+
+  # Outside `backup` because the PerconaServerMongoDB schema requires the
+  # image even while backups are off.
+  backupImage = kix.options.image {
+    repository = "docker.io/percona/percona-backup-mongodb";
+    tag = "2.17.1";
+    digest = "sha256:4ca3b7d67106a2a90cef6b697d8da6b7154c0fdebd2641b2ec57e6db5e0450d9";
+    description = "Percona Backup for MongoDB image (`spec.backup.image`), which runs beside each member while `backup` is set.";
+  };
+
+  backup = lib.mkOption {
+    type = lib.types.nullOr (
+      lib.types.submodule {
+        options = {
+          destinationPath = lib.mkOption {
+            type = lib.types.strMatching "s3://[^/]+(/.*)?";
+            example = "s3://mongodb-backups/chat";
+            description = "Where backups go, as `s3://<bucket>[/<prefix>]`. Give each replica set a prefix of its own.";
+          };
+          region = lib.mkOption {
+            type = lib.types.nonEmptyStr;
+            default = "us-east-1";
+            description = "S3 region of the bucket.";
+          };
+          endpointUrl = lib.mkOption {
+            type = lib.types.nullOr (lib.types.strMatching "https?://[^/?#]+");
+            default = null;
+            example = "https://s3.example.com";
+            description = "URL of an S3-compatible store outside the cluster. Null means Amazon S3, or the `endpointService` dependency when one is wired.";
+          };
+          endpointScheme = lib.mkOption {
+            type = lib.types.nullOr (
+              lib.types.enum [
+                "http"
+                "https"
+              ]
+            );
+            default = null;
+            description = "Scheme of the `endpointService` dependency (null means `http`). Set only with an `endpointService` dependency.";
+          };
+          schedule = lib.mkOption {
+            type = lib.types.nonEmptyStr;
+            default = "0 0 * * *";
+            description = "When to take a backup, in UTC: five cron fields, or `@yearly`, `@annually`, `@monthly`, `@weekly`, `@daily`, `@midnight`, or `@hourly`.";
+          };
+          type = lib.mkOption {
+            type = lib.types.enum [
+              "logical"
+              "physical"
+            ];
+            default = "logical";
+            description = "`logical` dumps the documents, and a restore works while the replica set runs. `physical` copies the data files, which is faster for large databases, and a restore restarts every member.";
+          };
+          pointInTimeRecovery = lib.mkOption {
+            type = lib.types.bool;
+            default = true;
+            description = "Upload the oplog every ten minutes between backups, so a restore can pick any moment since the oldest backup (`spec.backup.pitr.enabled`).";
+          };
+          keep = lib.mkOption {
+            type = lib.types.nullOr lib.types.ints.positive;
+            default = null;
+            example = 14;
+            description = "Number of scheduled backups to keep. The operator deletes older ones, and their files in the store. Null keeps every backup.";
+          };
+          resources = kix.options.resources {
+            requests = {
+              cpu = "50m";
+              memory = "128Mi";
+            };
+            limits = {
+              cpu = "1";
+              memory = "1Gi";
+            };
+          };
+          configuration = lib.mkOption {
+            type = lib.types.attrsOf lib.types.anything;
+            default = { };
+            example = {
+              backupOptions.numParallelCollections = 4;
+            };
+            description = "Merged over the options of Percona Backup for MongoDB (`spec.backup.configuration`). The package sets `backupOptions.numParallelCollections` and `restoreOptions.numParallelCollections` to 1, and `restoreOptions.maxDownloadBufferMb` to 256. More collections at a time need higher `resources.limits`.";
+          };
+          extraStorage = lib.mkOption {
+            type = lib.types.attrsOf lib.types.anything;
+            default = { };
+            example = {
+              serverSideEncryption.sseAlgorithm = "AES256";
+            };
+            description = "Merged over the store's settings: `spec.backup.storages.main.s3` for Amazon S3, and `spec.backup.storages.main.minio` for another store. Refused: `bucket`, `prefix`, `region`, `endpointUrl`, `secure`, and `credentialsSecret`.";
+          };
+        };
+      }
+    );
+    default = null;
+    description = "Scheduled backups to an S3 store with Percona Backup for MongoDB. Requires the `storageCredentials` dependency.";
+  };
+
+  extraReplset = lib.mkOption {
+    type = lib.types.attrsOf lib.types.anything;
+    default = { };
+    example = {
+      configuration = ''
+        operationProfiling:
+          mode: slowOp
+          slowOpThresholdMs: 200
+      '';
+    };
+    description = "Merged over the replica set (`spec.replsets[0]`). Refused: `name`, `size`, `resources`, `volumeSpec`, `serviceAccountName`, and `expose`. `configuration` is mongod.conf, and Kix does not read it: leave `net.port`, `net.tls`, and `security` out of it. `env` is added to the mongod container's variables and may not set `HOME`. `topologySpreadConstraints` and `affinity` replace the placement derived from the availability level, and at `node` and `zone` must still keep the members on separate nodes or zones (`[K3077]`).";
+  };
+
+  extraSpec = lib.mkOption {
+    type = lib.types.attrsOf lib.types.anything;
+    default = { };
+    example = {
+      updateStrategy = "RollingUpdate";
+    };
+    description = "Merged over the `PerconaServerMongoDB` spec. Refused: `crVersion`, `image`, `initImage`, `replsets` (use `extraReplset`), `backup`, `sharding`, `secrets.users`, `secrets.encryptionKey`, `tls.mode`, `clusterServiceDNSSuffix`, `clusterServiceDNSMode`, `unmanaged`, `upgradeOptions.apply`, `unsafeFlags.replsetSize`, and `pause`.";
+  };
+}

@@ -1,0 +1,4 @@
+# The four CustomResourceDefinitions of the Percona Operator for MongoDB at
+# `release` in default.nix (also the tag in rbac/sources.txt). The operator
+# installs no definitions of its own, so the package applies these.
+https://raw.githubusercontent.com/percona/percona-server-mongodb-operator/v1.24.0/deploy/crd.yaml
