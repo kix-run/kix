@@ -671,6 +671,10 @@ pub(crate) struct LiveObjects {
     got: HashSet<ResourceId>,
     /// `(group, kind)` of each kind asked for that the cluster does not serve.
     unserved: HashSet<(String, String)>,
+    /// Objects that exist without the `managed-by=kix` label, read with a
+    /// GET ([`LiveObjects::read_unlabelled`]). [`LiveObjects::get`] reads
+    /// them as absent: Kix did not make them.
+    unlabelled: HashMap<ResourceId, DynamicObject>,
 }
 
 /// How many objects [`LiveObjects::list`] reads at once when it reads them
@@ -740,7 +744,7 @@ impl LiveObjects {
         let read: Vec<(ResourceId, Option<Option<DynamicObject>>)> =
             futures::stream::iter(gets.into_iter().map(|(rid, api)| async move {
                 match api.get_opt(&rid.name).await {
-                    Ok(found) => Ok((rid, Some(found.filter(is_labelled)))),
+                    Ok(found) => Ok((rid, Some(found))),
                     Err(e) if classify(&e) == FailureClass::Forbidden => Ok((rid, None)),
                     Err(source) => Err(FetchError::GetError {
                         resource: rid.display_id(),
@@ -754,8 +758,14 @@ impl LiveObjects {
         for (rid, found) in read {
             if let Some(found) = found {
                 out.got.insert(rid.clone());
-                if let Some(obj) = found {
-                    out.objects.insert(rid, obj);
+                match found {
+                    Some(obj) if is_labelled(&obj) => {
+                        out.objects.insert(rid, obj);
+                    }
+                    Some(obj) => {
+                        out.unlabelled.insert(rid, obj);
+                    }
+                    None => {}
                 }
             }
         }
@@ -810,6 +820,71 @@ impl LiveObjects {
             return Live::Unread;
         }
         self.objects.get(rid).map_or(Live::Absent, Live::Present)
+    }
+
+    /// Read with a GET each of `ids` that [`LiveObjects::get`] reads as
+    /// absent, and hold the ones that exist without the `managed-by=kix`
+    /// label: something other than Kix made them, so a deploy would take
+    /// them over. A GET this account may not make leaves its object unread.
+    pub(crate) async fn read_unlabelled<'a>(
+        &mut self,
+        client: &Client,
+        discovery: &Discovery,
+        ids: impl IntoIterator<Item = &'a ResourceId>,
+    ) -> Result<(), FetchError> {
+        use futures::{StreamExt, TryStreamExt};
+
+        let mut gets = Vec::new();
+        for rid in ids {
+            if !matches!(self.get(rid), Live::Absent) || self.unlabelled.contains_key(rid) {
+                continue;
+            }
+            if let Some((ar, scope)) = super::discovery::find(discovery, &rid.group, &rid.kind) {
+                gets.push((rid.clone(), api_for(client, ar, scope, rid)));
+            }
+        }
+        gets.sort_by(|a, b| a.0.cmp(&b.0));
+        gets.dedup_by(|a, b| a.0 == b.0);
+        let read: Vec<(ResourceId, Option<DynamicObject>)> =
+            futures::stream::iter(gets.into_iter().map(|(rid, api)| async move {
+                match api.get_opt(&rid.name).await {
+                    Ok(found) => Ok((rid, found)),
+                    Err(e) if classify(&e) == FailureClass::Forbidden => Ok((rid, None)),
+                    Err(source) => Err(FetchError::GetError {
+                        resource: rid.display_id(),
+                        source,
+                    }),
+                }
+            }))
+            .buffer_unordered(GETS_AT_ONCE)
+            .try_collect()
+            .await?;
+        for (rid, found) in read {
+            if let Some(obj) = found.filter(|o| !is_labelled(o)) {
+                self.unlabelled.insert(rid, obj);
+            }
+        }
+        Ok(())
+    }
+
+    /// Return the live object `rid` when it exists without the
+    /// `managed-by=kix` label ([`LiveObjects::read_unlabelled`]).
+    pub(crate) fn unlabelled(&self, rid: &ResourceId) -> Option<&DynamicObject> {
+        self.unlabelled.get(rid)
+    }
+
+    /// Hold `objects` as unlabelled objects a GET found, for tests.
+    #[cfg(test)]
+    pub(crate) fn with_unlabelled(
+        mut self,
+        objects: impl IntoIterator<Item = DynamicObject>,
+    ) -> Self {
+        self.unlabelled.extend(
+            objects
+                .into_iter()
+                .map(|obj| (super::drift::resource_id(&obj), obj)),
+        );
+        self
     }
 
     /// Return the resource name (`deployments.apps`) of `rid`'s kind when

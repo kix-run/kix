@@ -121,6 +121,9 @@ struct Changes {
     /// The orphans that need the migration write. The run writes it to the
     /// ones it keeps.
     orphan_migrations: Vec<ResourceId>,
+    /// The objects the run takes over ([`decide::Adopted`]), or `None` when
+    /// the plan did not read the cluster.
+    adopts: Option<Vec<decide::Adopted>>,
 }
 
 /// Where a plan runs: a connection to the cluster, its discovery read
@@ -224,6 +227,9 @@ pub struct CheckedPlan {
     /// A run of the plan first gives records an older Kix wrote revisions
     /// ([`crate::cluster::revision::convert`]).
     converts: bool,
+    /// The objects the run takes over, sorted, or `None` when the plan did
+    /// not read the cluster.
+    adopts: Option<Vec<super::document::Adoption>>,
 }
 
 /// What [`CheckedPlan::run`] passes to the engine about the migration write.
@@ -344,6 +350,12 @@ impl TargetChecks {
 }
 
 impl CheckedPlan {
+    /// Return the objects a run of the plan takes over, sorted, or `None`
+    /// when the plan did not read the cluster.
+    pub fn adopts(&self) -> Option<&[super::document::Adoption]> {
+        self.adopts.as_deref()
+    }
+
     /// Return the flags that the plan was made and checked with.
     pub fn flags(&self) -> &PlanFlags {
         &self.flags
@@ -1529,6 +1541,7 @@ impl<'a> Planner<'a> {
             orphan_manifests: Vec::new(),
             migrations: Migrations::default(),
             orphan_migrations: Vec::new(),
+            adopts: None,
         }
     }
 
@@ -1591,6 +1604,7 @@ impl<'a> Planner<'a> {
             consumed: Some(ledger.taken_in().to_vec()),
             orphan_manifests,
             orphan_migrations: decided.orphan_migrations,
+            adopts: Some(decided.adopts),
             migrations: Migrations {
                 objects: decided.migrations.into_iter().collect(),
                 renamed: decided.renamed.into_iter().collect(),
@@ -1639,6 +1653,7 @@ impl<'a> Planner<'a> {
             orphan_manifests,
             mut migrations,
             orphan_migrations,
+            adopts,
         } = match (ledger, read) {
             (Some(ledger), Some((_, live))) => self.decided(new_manifests, ledger, live)?,
             _ => self.changes(new_manifests, baseline),
@@ -1783,6 +1798,31 @@ impl<'a> Planner<'a> {
 
         pkg_diff.replaces =
             super::document::Replaced::of_changes(plan.nodes().iter().map(|n| &n.action));
+        // A deploy with `--only` adopts only the objects it writes.
+        let written: HashSet<ResourceId> = plan
+            .nodes()
+            .iter()
+            .filter_map(|n| match &n.action {
+                ChangeAction::Apply(m) | ChangeAction::Replace(m, _) => {
+                    Some(ResourceId::from_value(m))
+                }
+                ChangeAction::Skip(_) | ChangeAction::Orphan(_) => None,
+            })
+            .collect();
+        let adopts = adopts.map(|adopts| {
+            adopts
+                .into_iter()
+                .filter(|a| written.contains(&a.id))
+                .map(|a| super::document::Adoption {
+                    group: a.id.group,
+                    kind: a.id.kind,
+                    namespace: a.id.namespace,
+                    name: a.id.name,
+                    uid: a.uid,
+                    managers: a.managers,
+                })
+                .collect()
+        });
         let record_current = partial
             || activation_name.is_none()
             || baseline.active().map(|a| &a.name) == activation_name.as_ref();
@@ -1810,6 +1850,7 @@ impl<'a> Planner<'a> {
             force: force.into_iter().map(|rid| (rid, None)).collect(),
             migrations,
             converts: ledger.is_some_and(Ledger::converts),
+            adopts,
         })
     }
 }
@@ -2041,9 +2082,15 @@ async fn read_live(client: &Client, ids: &[ResourceId]) -> Result<LiveObjects, P
     let discovery = discovery::discover_available(client)
         .await
         .map_err(|e| PlanError::Discovery(Box::new(e)))?;
-    LiveObjects::list(client, &discovery, ids)
+    let mut live = LiveObjects::list(client, &discovery, ids)
         .await
-        .map_err(|e| PlanError::ReadLive(Box::new(e)))
+        .map_err(|e| PlanError::ReadLive(Box::new(e)))?;
+    // An object made without Kix's label is not in the listing. The plan
+    // reads it, so it shows the deploy taking it over.
+    live.read_unlabelled(client, &discovery, ids)
+        .await
+        .map_err(|e| PlanError::ReadLive(Box::new(e)))?;
+    Ok(live)
 }
 
 fn manifests_of(graph: &StoreGraph) -> Vec<Value> {

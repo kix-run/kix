@@ -12,9 +12,9 @@ use std::fmt::{self, Write};
 use crate::output;
 
 use kix::plan::document::{
-    AdmissionRefusal, BeingDeleted, Checked, DataAnswer, FieldNotKept, LeftBehind, LeftObject,
-    MadeBy, NotCheckedReason, NotKept, ObjectWrite, Plan, PruneControllerState, PruneEntry,
-    PruneFate, RefusalReason, UncheckedReason, WriteChange, WriteReason,
+    AdmissionRefusal, Adoption, BeingDeleted, Checked, DataAnswer, FieldNotKept, LeftBehind,
+    LeftObject, MadeBy, NotCheckedReason, NotKept, ObjectWrite, Plan, PruneControllerState,
+    PruneEntry, PruneFate, RefusalReason, UncheckedReason, WriteChange, WriteReason,
 };
 use kix::plan::origin::ChangeLabel;
 use kix::plan::saved::{Comparison, Rule};
@@ -187,6 +187,7 @@ fn write_kix_raise(out: &mut String, plan: &Plan, noun: &str, markdown: bool) ->
 pub fn render_text(plan: &Plan) -> String {
     written(|out| {
         write_stops(out, plan)?;
+        write_adopts(out, plan, false)?;
         write_being_deleted(out, plan)?;
         write_not_kept(out, plan)?;
         write_drift(out, plan)?;
@@ -500,6 +501,61 @@ fn write_stops(out: &mut String, plan: &Plan) -> fmt::Result {
         if let Some(detail) = &p.detail {
             writeln!(out, "      {}", output::dim(detail))?;
         }
+    }
+    Ok(())
+}
+
+/// Write the objects the deploy takes over, which no Kix cluster deploys.
+/// Writes nothing when there are none.
+fn write_adopts(out: &mut String, plan: &Plan, markdown: bool) -> fmt::Result {
+    let adopts = plan.adopts.items();
+    if adopts.is_empty() {
+        return Ok(());
+    }
+    let n = adopts.len();
+    let (objects, them) = if n == 1 {
+        ("1 object".to_string(), "it")
+    } else {
+        (format!("{n} objects"), "them")
+    };
+    let line = format!(
+        "This deploy adopts {objects} made outside Kix. No Kix cluster deploys {them} now, and this deploy takes {them} over. Fields the build does not set keep their values."
+    );
+    // A field manager's name is whatever the tool that wrote the object
+    // chose, so it is shown as printable text.
+    let by = |a: &Adoption| match a.managers.as_slice() {
+        [] => String::new(),
+        managers => format!(
+            "made by {}",
+            managers
+                .iter()
+                .map(|m| kix::text::printable(m))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
+    if markdown {
+        writeln!(out, "#### :inbox_tray: Adopted objects")?;
+        writeln!(out)?;
+        writeln!(out, "{line}")?;
+        writeln!(out)?;
+        for a in adopts {
+            let by = by(a);
+            let by = if by.is_empty() { by } else { format!(": {by}") };
+            writeln!(out, "- `{}`{by}", a.resource_id())?;
+        }
+        return writeln!(out);
+    }
+    writeln!(out)?;
+    writeln!(out, "{}", output::yellow(&format!("Adopts: {line}")))?;
+    for a in adopts {
+        writeln!(
+            out,
+            "  {} {} {}",
+            output::yellow("<"),
+            a.resource_id(),
+            output::dim(&by(a)),
+        )?;
     }
     Ok(())
 }
@@ -1453,6 +1509,7 @@ fn write_markdown(out: &mut String, plan: &Plan) -> fmt::Result {
         }
         writeln!(out)?;
     }
+    write_adopts(out, plan, true)?;
     if !plan.being_deleted.is_empty() {
         writeln!(
             out,
@@ -1783,6 +1840,43 @@ mod tests {
             markdown.contains("- `PersistentVolumeClaim app/data`: being deleted since"),
             "{markdown}"
         );
+    }
+
+    /// Each object the deploy takes over is listed with the managers that
+    /// made it, in text and Markdown. A manager's name shows as printable
+    /// text.
+    #[test]
+    fn an_adopted_object_names_what_made_it() {
+        let mut plan = plan_with(Vec::new());
+        plan.adopts = Checked::found(vec![Adoption {
+            kind: "Namespace".into(),
+            namespace: "_cluster".into(),
+            name: "builds".into(),
+            group: String::new(),
+            uid: "u1".into(),
+            managers: vec!["kubectl-create".into(), "evil\u{1b}[31m".into()],
+        }]);
+        let text = render_text(&plan);
+        assert!(
+            text.contains("This deploy adopts 1 object made outside Kix."),
+            "{text}"
+        );
+        assert!(text.contains("Namespace/builds"), "{text}");
+        assert!(
+            text.contains("made by kubectl-create, evil⟨U+001B⟩[31m"),
+            "{text}"
+        );
+        let markdown = render_markdown(&plan);
+        assert!(
+            markdown.contains("#### :inbox_tray: Adopted objects"),
+            "{markdown}"
+        );
+        assert!(
+            markdown.contains("- `Namespace/builds`: made by kubectl-create"),
+            "{markdown}"
+        );
+        plan.adopts = Checked::found(Vec::new());
+        assert!(!render_text(&plan).contains("adopts"));
     }
 
     fn prune_entry(resource: &str, finalizers: &[&str]) -> PruneEntry {

@@ -173,6 +173,10 @@ struct State {
     /// `(path, remaining, status)`: answer that many requests for `path`
     /// with `status` and a plain-text body.
     failures: Vec<(String, u32, u16)>,
+    /// `(path, skipped, remaining, status)`: let that many requests for
+    /// `path` through, then answer as `failures` does
+    /// ([`FakeApi::fail_after`]).
+    later_failures: Vec<(String, u32, u32, u16)>,
     /// `(part, status)`: answer every request for an object whose name
     /// contains `part` with `status` ([`FakeApi::refuse_names_with`]).
     refused_names: Vec<(String, u16)>,
@@ -385,6 +389,16 @@ impl FakeApi {
             .unwrap()
             .failures
             .push((path.to_string(), times, status));
+    }
+
+    /// Let `skip` requests for `path` through, then answer the next `times`
+    /// with `status`, as [`FakeApi::fail_next`] does.
+    pub fn fail_after(&self, path: &str, skip: u32, times: u32, status: u16) {
+        self.state
+            .lock()
+            .unwrap()
+            .later_failures
+            .push((path.to_string(), skip, times, status));
     }
 
     /// Answer every request for an object whose name contains `part` with
@@ -633,6 +647,14 @@ impl FakeApi {
                 .find(|(part, _)| name.contains(part))
             {
                 return (*code, "text/plain", format!("{code} refused\n"));
+            }
+            if let Some(i) = st.later_failures.iter().position(|(p, ..)| p == path) {
+                if st.later_failures[i].1 > 0 {
+                    st.later_failures[i].1 -= 1;
+                } else {
+                    let (p, _, times, status) = st.later_failures.remove(i);
+                    st.failures.push((p, times, status));
+                }
             }
             if let Some(f) = st
                 .failures
