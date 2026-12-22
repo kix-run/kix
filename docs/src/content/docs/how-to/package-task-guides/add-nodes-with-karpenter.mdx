@@ -138,16 +138,19 @@ then set `interruptionQueue` to the queue's name.
 ## How Karpenter replaces nodes
 
 Kix creates a PodDisruptionBudget for a workload at availability `node` or
-`zone`. Karpenter respects it whenever it drains a node, with one exception:
+`zone`. Karpenter respects it whenever it drains a node, with two exceptions:
 
 - **Unused or outdated nodes.** Karpenter replaces them within
   `nodePool.disruption.budgets`, by default one node in ten at a time.
 - **Old nodes.** Karpenter replaces a node after
   `nodePool.template.spec.expireAfter`, by default 720 hours. It ignores
   `nodePool.disruption.budgets` for this.
-- **The exception.** With `nodePool.template.spec.terminationGracePeriod` set,
+- **First exception.** With `nodePool.template.spec.terminationGracePeriod` set,
   Karpenter deletes the pods left on a node when that time ends, whatever their
   PodDisruptionBudget says. The package leaves it unset.
+- **Second exception.** With the feature gate `NodeRepair` in `env.FEATURE_GATES`,
+  Karpenter replaces broken nodes and limits how long each drain may take. The
+  gate is off by default.
 
 ## Remove a node pool or Karpenter
 

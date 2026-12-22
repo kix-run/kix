@@ -43,6 +43,8 @@
 #     time and deletes the remaining pods whatever their budgets say. The
 #     package leaves it unset, so a drain waits for as long as a budget
 #     blocks it.
+#   - Repair of broken nodes (feature gate NodeRepair on the karpenter
+#     instance, off by default) also ends a drain after a time.
 # A workload with one replica and no budget moves with a short interruption
 # whenever its node goes.
 #
