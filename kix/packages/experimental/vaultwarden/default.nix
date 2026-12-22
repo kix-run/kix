@@ -54,11 +54,13 @@
 # 1.38.0 migrations drop the `sends.organization_uuid` column that 1.37.5
 # reads, so 1.37.5 on a migrated database becomes ready but fails every vault
 # sync. Going back means restoring a backup of the database and the data
-# volume taken before the upgrade, then deploying the older package. Since 1.38.0, ENFORCE_SINGLE_ORG_WITH_RESET_PW_POLICY
-# defaults to true. Since 1.37.0, Vaultwarden trusts the client IP header
-# (IP_HEADER, default X-Real-IP) only from private addresses. Set
-# IP_HEADER_TRUSTED_PROXIES in `env` when a proxy reaches it from a public
-# address. Since 1.37.5, an invalid setting in `env` stops startup.
+# volume taken before the upgrade, then deploying the older package. Since
+# 1.38.0, ENFORCE_SINGLE_ORG_WITH_RESET_PW_POLICY defaults to true. Since
+# 1.37.0, Vaultwarden trusts the client IP header (IP_HEADER, default
+# X-Real-IP) only from private addresses. Set IP_HEADER_TRUSTED_PROXIES in
+# `env` when a proxy reaches it from a public address. Vaultwarden logs an
+# error and uses its default when a value in `env` has the wrong type. A value
+# that fails validation, such as LOGIN_RATELIMIT_SECONDS = "0", stops startup.
 #
 # Limits: one replica with the Recreate strategy. The database password goes
 # into DATABASE_URL unescaped, so it must not contain URL delimiters such as
