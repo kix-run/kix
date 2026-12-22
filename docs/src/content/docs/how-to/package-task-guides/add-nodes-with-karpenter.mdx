@@ -152,6 +152,18 @@ Kix creates a PodDisruptionBudget for a workload at availability `node` or
   Karpenter replaces broken nodes and limits how long each drain may take. The
   gate is off by default.
 
+## Find out why a pod stays `Pending`
+
+Run `kubectl describe pod` for the pod. Karpenter's events give the reason when it
+cannot add a node:
+
+- **`FailedScheduling` that names a limit.** A new node would exceed
+  `nodePool.limits`. Raise the limit if the pool may grow.
+- **`InsufficientCapacityError`.** AWS refused to start the instance, and the event
+  has the reason from AWS. `VcpuLimitExceeded` means that the vCPU quota of the AWS
+  account is used up. Karpenter keeps trying, so a node appears after AWS raises
+  the quota or other instances stop. No alert of the package fires for this error.
+
 ## Remove a node pool or Karpenter
 
 Remove the instances from the cluster definition, then deploy with `--prune`:

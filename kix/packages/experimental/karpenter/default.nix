@@ -156,7 +156,9 @@ let
   # The reasons after which the controller stops retrying until the spec
   # changes (reconcile.TerminalError and the kubelet check in
   # pkg/controllers/nodeclass/validation.go). A missing subnet, image, or
-  # permission is retried, so it is not listed.
+  # permission is retried, so it is not listed. KubeletExpressionsDisabled is
+  # not listed either: turning on the NodeClassCEL feature gate clears it
+  # without a new spec, so an old report must not fail that deploy.
   finalValidationReasons = [
     "InvalidKubeletConfiguration"
     "KubeletExpressionInvalid"
