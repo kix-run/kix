@@ -32,8 +32,10 @@
 #                               `AWS_SECRET_ACCESS_KEY`. Required when
 #                               `backup` is set.
 #   endpointService (optional)  an S3 store in the cluster, as an instance
-#                               whose root is its Service, when `backup` is
-#                               set.
+#                               whose root is its Service, such as `garage`,
+#                               when `backup` is set. For `garage`, set
+#                               `backup.region` to its region, `garage` by
+#                               default.
 #
 # Minimal instance:
 #
@@ -93,11 +95,11 @@
 # operator ran, the operator takes one as soon as it is back, if there was an
 # earlier scheduled backup.
 #
-# Users after a restore: a `logical` restore replaces every MongoDB user, except
-# the backup user it logs in as, with those in the backup. Restore with the `systemUsers` values from the time of
-# the backup, because the operator logs in with them. Then run the bootstrap
-# Job of each `psmdb-database` again (see that package), so that applications
-# get their current password.
+# Users after a restore: a `logical` restore replaces every MongoDB user,
+# except the backup user it logs in as, with those in the backup. Restore with
+# the `systemUsers` values from the time of the backup, because the operator
+# logs in with them. Then run the bootstrap Job of each `psmdb-database` again
+# (see that package), so that applications get their current password.
 #
 # Backup memory: the agent sizes its upload buffers by the CPUs of the node.
 # The package backs up and restores one collection at a time and sets GOMEMLIMIT
@@ -148,9 +150,10 @@
 #
 # Limits: one replica set. Sharding, arbiters, non-voting and hidden members,
 # search, and access from outside the cluster are refused, because the network
-# policy, the metrics, and `out.hosts` would not cover their pods. Backups take access keys only: the operator reads
-# the store from its own pod too, so a cloud identity on the MongoDB pods would
-# not cover it. Untested: `physical` backups and Amazon S3 itself.
+# policy, the metrics, and `out.hosts` would not cover their pods. Backups take
+# access keys only: the operator reads the store from its own pod too, so a
+# cloud identity on the MongoDB pods would not cover it. Untested: `physical`
+# backups and Amazon S3 itself.
 #
 # root = the PerconaServerMongoDB.
 
