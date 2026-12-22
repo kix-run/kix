@@ -1,0 +1,3 @@
+# 2026-12-22 · `kix/packages/experimental/traefik` · A deploy succeeds while Traefik rejects one of the Gateway's listeners.
+
+The Gateway counts as ready when its `Programmed` condition is true. Traefik sets that condition as soon as one listener is valid. On kind, an HTTPS listener with an unknown `traefik.io/` TLS option got `Accepted=False` with the reason `InvalidTLSConfiguration`, and its hostname answered 404. `kix deploy` still reported 0 failed. The Gateway's own `Accepted` condition was true, with the reason `ListenersNotValid`, and nothing in the deploy output showed it. The readiness condition is in `kix/packages/experimental/gateway-api/default.nix`.

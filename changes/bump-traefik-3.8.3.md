@@ -1,0 +1,7 @@
++++
+kind = "security"
+packages = ["experimental/traefik"]
+cve = ["GHSA-7vpc-68c2-vjw4", "GHSA-h7j7-gm2j-mq6j", "GHSA-jh7r-pf92-7jp8", "CVE-2026-97044"]
+workaround = "set the `traefik` instance's `image.tag` to `v3.8.3` and `image.digest` to `sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09`."
++++
+`traefik` now runs Traefik 3.8.3 instead of 3.8.2. Traefik 3.8.3 fixes three advisories, all of high severity. GHSA-7vpc-68c2-vjw4 affects you if a `TLS` listener in `Terminate` mode has a TLSRoute. A client could start a TLS handshake, stop sending, and keep the connection open without limit, so many such clients could exhaust Traefik. Traefik now closes such a connection after the entrypoint's `transport.respondingTimeouts.readTimeout`, which is 60 seconds by default. If you set that timeout to `0` in `extraArgs`, the handshake still has no limit. GHSA-jh7r-pf92-7jp8 is a memory exhaustion in the Compress middleware, which this package does not turn on, so it affects you only if you add the middleware through `extraArgs`. GHSA-h7j7-gm2j-mq6j is about the Ingress NGINX provider, which this package refuses. Traefik 3.8.3 also builds with golang.org/x/net 0.65.0, which contains the fix for CVE-2026-97044, high CPU use on long invalid hostnames. The first deploy after you upgrade restarts the Traefik pods once. Traefik keeps no state, so going back to the previous Kix release redeploys Traefik 3.8.2, which serves the same Gateways and routes.
