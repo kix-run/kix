@@ -9,13 +9,15 @@
 # the `hello` echo server through the connector. The token is a placeholder
 # that the quick tunnel does not read.
 #
-# The package declares no egress to Cloudflare and derives no path to the
-# Services the tunnel serves, so the `tunnel` namespace opens both with a
-# plain NetworkPolicy.
+# The package allows its own egress to Cloudflare. It derives no path to the
+# Services the tunnel serves, so the `tunnel` namespace opens traffic between
+# its own pods with a plain NetworkPolicy.
 #
 # After the deploy (scripts/kind-for-test.sh cloudflared):
 #   kubectl -n tunnel logs deploy/quick | grep trycloudflare.com
 #   curl https://<name>.trycloudflare.com/
+# Cloudflare can take more than 15 minutes to publish the name in DNS. Until
+# then the name does not resolve, although the pod is ready.
 #
 # Build:  kix build cloudflared
 
@@ -47,7 +49,7 @@ kix.buildCluster {
           "Egress"
         ];
         ingress = [ { from = [ { podSelector = { }; } ]; } ];
-        egress = [ { } ];
+        egress = [ { to = [ { podSelector = { }; } ]; } ];
       };
 
       instances = {
