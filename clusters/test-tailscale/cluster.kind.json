@@ -12,7 +12,7 @@
     ]
   },
   "setup": [
-    "helm repo add cilium https://helm.cilium.io --force-update >/dev/null && helm install cilium cilium/cilium --version 1.20.5 -n kube-system --set ipam.mode=kubernetes --set operator.replicas=1 --wait --timeout 10m",
+    "helm repo add cilium https://helm.cilium.io --force-update >/dev/null && helm install cilium cilium/cilium --version 1.20.6 -n kube-system --set ipam.mode=kubernetes --set operator.replicas=1 --wait --timeout 10m",
     "kubectl create namespace tailscale && kubectl -n tailscale create secret generic oauth-credentials --from-literal=client_id=dummy --from-literal=client_secret=dummy"
   ]
 }
