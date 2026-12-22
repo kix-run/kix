@@ -184,12 +184,12 @@ let
     };
     "experimental/traefik" = {
       warns = [
-        "1.34"
-        "1.38"
+        "1.35"
+        "1.39"
       ];
       accepts = [
-        "1.35"
-        "1.37"
+        "1.36"
+        "1.38"
       ];
     };
     "experimental/cdi" = {
