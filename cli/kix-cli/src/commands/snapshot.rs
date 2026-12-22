@@ -1,4 +1,6 @@
+use std::borrow::Borrow;
 use std::path::Path;
+use std::sync::Arc;
 
 use miette::{IntoDiagnostic, Result, miette};
 use serde_json::Value;
@@ -158,32 +160,35 @@ pub(super) fn write_snapshot(
     let observed: Vec<Observed> = sweep
         .managed
         .into_iter()
-        .map(|o| Observed::read(std::sync::Arc::unwrap_or_clone(o), &manager))
+        .map(|o| Observed::read(Arc::unwrap_or_clone(o), &manager))
         .collect();
-    let state = Snapshot::of(cluster, &sweep.tenancy, observed.clone());
-    let mut objects: Vec<DynamicObject> = observed.into_iter().map(|o| o.obj).collect();
+    let mut objects: Vec<&DynamicObject> = observed.iter().map(|o| &o.obj).collect();
     activation::keep_current_record(&mut objects);
-    let written = write_resources(dir, &snapshot_resources(objects, &manager))?;
-    state.write(dir).into_diagnostic()?;
+    let written = write_resources(dir, snapshot_resources(objects, &manager))?;
+    Snapshot::of(cluster, &sweep.tenancy, observed)
+        .write(dir)
+        .into_diagnostic()?;
     Ok(written)
 }
 
 /// Extract the Kix-owned manifest view for each live object, redacting Secret
 /// values so snapshots can be compared against builds without exposing live
-/// secrets.
+/// secrets. The views are made one at a time, as the caller takes them.
 fn snapshot_resources(
-    objects: Vec<DynamicObject>,
+    objects: impl IntoIterator<Item = impl Borrow<DynamicObject>>,
     manager: &FieldManager,
-) -> Vec<(ResourceId, Value)> {
+) -> impl Iterator<Item = (ResourceId, Value)> {
     owned_view::kix_owned_manifests(objects, manager)
-        .into_iter()
         .map(|value| (ResourceId::from_value(&value), value))
-        .collect()
 }
 
 /// Write each resource to `<dir>/<namespace>/<name>-<kind>.yaml` and return
 /// how many were written.
-fn write_resources(dir: &Path, resources: &[(ResourceId, Value)]) -> Result<usize> {
+fn write_resources(
+    dir: &Path,
+    resources: impl IntoIterator<Item = (ResourceId, Value)>,
+) -> Result<usize> {
+    let mut written = 0;
     for (id, value) in resources {
         let ns_dir = if id.namespace == CLUSTER_SCOPED {
             CLUSTER_SCOPED.to_string()
@@ -196,8 +201,9 @@ fn write_resources(dir: &Path, resources: &[(ResourceId, Value)]) -> Result<usiz
         let filename = format!("{}-{}.yaml", id.name, id.kind.to_lowercase());
         let yaml = kix::yaml::to_string(&value).into_diagnostic()?;
         std::fs::write(file_dir.join(&filename), &yaml).into_diagnostic()?;
+        written += 1;
     }
-    Ok(resources.len())
+    Ok(written)
 }
 
 fn chrono_timestamp() -> String {
@@ -326,13 +332,10 @@ mod tests {
             }),
         ]);
         let sweep = sweep_cluster(&api.client(), "a").await.unwrap();
-        let managed = sweep
-            .managed
-            .into_iter()
-            .map(std::sync::Arc::unwrap_or_clone);
-        let resources = snapshot_resources(managed.collect(), &FieldManager::of("a"));
+        let manager = FieldManager::of("a");
+        let resources = snapshot_resources(sweep.managed, &manager);
         let dir = tempfile::tempdir().unwrap();
-        write_resources(dir.path(), &resources).unwrap();
+        write_resources(dir.path(), resources).unwrap();
 
         let text = std::fs::read_to_string(dir.path().join("app/creds-secret.yaml")).unwrap();
         assert!(text.contains(owned_view::HIDDEN_SECRET_VALUE), "{text}");
