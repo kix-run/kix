@@ -7,3 +7,5 @@ Decision required from Adam:
 - (b) Count only `InvalidImageName` as final at once, and also an error that persists through N back-off cycles.
 - (c) Keep the phrase lists.
 - Hit again 2026-12-22 while deploying `test-openbao` on kind: ghcr.io answered one pull of the external-secrets image with "not found", the deploy failed and skipped 7 dependents, and the kubelet pulled the same digest seconds later.
+
+- Hit again 2026-12-22 while deploying `test-db-operator` to kind: the first pull of `ghcr.io/cloudnative-pg/cloudnative-pg` by digest returned "not found", the deploy failed, and the kubelet pulled the same digest about 20 seconds later.

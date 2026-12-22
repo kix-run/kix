@@ -1,0 +1,6 @@
++++
+kind = "security"
+packages = ["experimental/db-operator"]
+cve = ["GHSA-qwxc-jhqr-gw5r", "CVE-2026-97044", "CVE-2026-97047", "CVE-2026-97048", "CVE-2026-97049", "CVE-2026-97053", "CVE-2026-97054"]
++++
+`experimental/db-operator` now runs DB Operator 2.49.0, up from 2.48.1. The new version fixes GHSA-qwxc-jhqr-gw5r. In 2.48.1, a person who can create a Database can set `spec.existingUser` to a name that contains a double quote followed by SQL, and the operator runs that SQL on the PostgreSQL server with the DbInstance's admin login. That person can then change database users that belong to another namespace on the same DbInstance. DB Operator 2.49.0 escapes the names and passwords in its PostgreSQL and MySQL statements, so they can no longer add SQL. It also no longer writes a PostgreSQL password to its log when a password change fails. The new version is built with Go 1.27.5 and `golang.org/x/net` 0.65.0, which fix CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97049, CVE-2026-97053, and CVE-2026-97054. The first deploy restarts the controller and webhook pods once. Existing databases, database users, and grants stay as they are. To go back, deploy the previous Kix version, which brings these vulnerabilities back.
