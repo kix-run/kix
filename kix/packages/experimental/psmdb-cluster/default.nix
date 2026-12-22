@@ -372,7 +372,7 @@ in
           else
             scope.fail {
               dependency = "endpointService";
-              message = "The endpointService dependency is the instance ${instanceOf endpointService}, whose main resource (root) is not a Service with pods behind it, so Kix cannot allow the operator to reach the store.";
+              message = "The endpointService dependency is the instance ${instanceOf endpointService}, which is not a Service with pods behind it, so Kix cannot allow the operator to reach the store.";
               fix = "Set deps.endpointService to the instance that runs the S3 server, such as a packages.experimental.garage instance. For a store outside the cluster, remove deps.endpointService and set backup.endpointUrl.";
             };
 

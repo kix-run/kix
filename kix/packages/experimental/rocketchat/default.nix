@@ -228,7 +228,7 @@ in
           lib.optional (version != null && lib.versionOlder version "7.0") {
             assertion = false;
             message = "The mongodbDatabase dependency runs MongoDB ${version}, and Rocket.Chat 9.1 stops at start on a version before 7.0.";
-            fix = "Upgrade that MongoDB to 8.0, one major version at a time, or set deps.mongodbDatabase to a database on a replica set that runs 7.0 or later.";
+            fix = "Upgrade that MongoDB to 7.0 or later, one major version at a time, or set deps.mongodbDatabase to a database on a replica set that runs 7.0 or later.";
           }
         );
     };
@@ -271,7 +271,7 @@ in
       {
         rule = "usageReportsOff";
         option = "env";
-        message = "env.RC_DISABLE_STATISTICS_REPORTING turns off usage reports, and env sets no ROCKETCHAT_LICENSE. Without a licence, Rocket.Chat 9.1 then stops people sending messages: at once on a new workspace, and ten days after the last report on one that has sent reports.";
+        message = "env.RC_DISABLE_STATISTICS_REPORTING turns off usage reports, and env sets no ROCKETCHAT_LICENSE. Without a licence, Rocket.Chat 9.1 then stops people sending messages: at once on a new workspace, and on any other ten days after its last report.";
         fix = "Remove env.RC_DISABLE_STATISTICS_REPORTING, or set env.ROCKETCHAT_LICENSE.valueFrom.secretKeyRef = { name = kix.untrackedRef \"<secret>\"; key = \"<key>\"; }. If you entered the licence in Rocket.Chat's administration pages, accept package.rocketchat.usageReportsOff for this instance in scorecard.exceptions.";
       };
 
@@ -351,7 +351,7 @@ in
             scope.fail {
               option = "env";
               message = "env sets ${lib.concatStringsSep ", " literalCredentials} to a literal string, which would be readable in Kix's local store and in the Deployment.";
-              fix = "Create a Secret outside Kix that holds the value, and set env.${builtins.head literalCredentials}.valueFrom.secretKeyRef = { name = kix.untrackedRef \"<secret>\"; key = \"<key>\"; }.";
+              fix = "Create a Secret that holds the value, for example with kubectl, and set env.${builtins.head literalCredentials}.valueFrom.secretKeyRef = { name = kix.untrackedRef \"<secret>\"; key = \"<key>\"; }.";
             }
           else
             null;

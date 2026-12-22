@@ -106,6 +106,9 @@ let
   # what this package puts beside the replica set carries its own namespace.
   serverSideName = "${name}-${ns}";
   jobName = "${serverSideName}-bootstrap";
+
+  # Return a database or user name in the characters of a Kubernetes name.
+  readable = value: lib.toLower (lib.replaceStrings [ "_" ] [ "-" ] value);
 in
 {
   meta = {
@@ -228,7 +231,7 @@ in
           scope.fail {
             dependency = "password";
             message = "The Secret \"${passwordSecret.out.name}\" (instance ${password._meta.namespaceName}/${password._meta.instanceName}) has no `username` key, and the application reads its username from that Secret.";
-            fix = "Put the password in a packages.secret with a SOPS `source`, and Kix adds the username. To keep this Secret instead, make two changes. First, add the key `username` with the value \"${config.user}\" to the Secret, and list `username` in the `keys` option of the instance. Then create a second Secret, \"${serverSideName}-bootstrap-password\" in namespace ${backendScope.namespaceName}, with the same password under the key `password`. The Job that creates the MongoDB user runs in that namespace and reads the password there.";
+            fix = "Put the password in a packages.secret with a SOPS `source`, and Kix adds the username for you. To keep this Secret instead, do both of these: (1) Add the key `username` with the value \"${config.user}\" to the Secret, and add `username` to the `keys` of ${password._meta.namespaceName}/${password._meta.instanceName}. (2) Create a second Secret named \"${serverSideName}-bootstrap-password\" in namespace ${backendScope.namespaceName}, with the same password under the key `password`. The Job that creates the MongoDB user reads it there.";
           };
 
       labels = {
@@ -281,14 +284,21 @@ in
 
       # Named after the user it creates, so that two instances that create the
       # same user of the same database on this replica set fail the build as
-      # duplicates. Kix accepts two objects with the same content, so the
-      # script starts with the instance it belongs to.
+      # duplicates. The names are in it for the reader of that error, and the
+      # hash tells apart names that differ only in case or underscores. Kix
+      # accepts two objects with the same content, so the script starts with
+      # the instance it belongs to.
       bootstrapFiles = backendScope.mkResource {
         apiVersion = "v1";
         kind = "ConfigMap";
-        name = "${builtins.unsafeDiscardStringContext server.clusterName}-database-user-${
-          builtins.substring 0 12 (builtins.hashString "sha256" "${config.database}/${config.user}")
-        }";
+        name = lib.concatStringsSep "-" [
+          (builtins.unsafeDiscardStringContext server.clusterName)
+          "user"
+          (readable config.user)
+          "of-database"
+          (readable config.database)
+          (builtins.substring 0 8 (builtins.hashString "sha256" "${config.database}/${config.user}"))
+        ];
         inherit labels;
         data."bootstrap.js" = "// Kix instance ${ns}/${name}\n" + builtins.readFile ./bootstrap.js;
       };
