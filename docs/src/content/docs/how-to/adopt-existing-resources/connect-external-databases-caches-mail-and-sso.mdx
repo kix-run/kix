@@ -34,7 +34,7 @@ Omit `credentials` and `scope = "namespace"` when the Redis server takes no pass
 
 ## Connect an SMTP mail server (`smtp`)
 
-Applications that send email (`grafana`, `immich`, `keycloak`, `plausible`, and `vaultwarden`) take an optional `smtp` dependency checked against [`kix.contracts.smtp`](/docs/reference/dependency-contracts/#mail-kixcontractssmtp).
+Applications that send email (`grafana`, `immich`, `keycloak`, `plausible`, `rocketchat`, and `vaultwarden`) take an optional `smtp` dependency checked against [`kix.contracts.smtp`](/docs/reference/dependency-contracts/#mail-kixcontractssmtp).
 
 ### Unauthenticated cluster-wide relay
 
@@ -50,7 +50,7 @@ When the SMTP server requires a login, declare a secret with keys `username` and
 
 <Snippet {...authenticatedSmtpImport} />
 
-Set `config.mail.from` on the application instance when you want to override the default `out.from` address declared on the `smtp` import. For `plausible` and `immich`, an authenticated `smtp` server must use `tls = "implicit"` (usually port `"465"`). For `grafana`, `tls = "implicit"` is only supported on port `"465"`.
+Set `config.mail.from` on the application instance when you want to override the default `out.from` address declared on the `smtp` import. For `plausible`, `immich`, and `rocketchat`, an authenticated `smtp` server must use `tls = "implicit"` (usually port `"465"`). For `grafana`, `tls = "implicit"` is only supported on port `"465"`.
 
 ## Connect OpenID Connect single sign-on (`oidc`)
 

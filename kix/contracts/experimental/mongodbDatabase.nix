@@ -27,13 +27,13 @@ let
     };
     database = {
       required = true;
-      shape = "the database name";
+      shape = "the database name, without spaces or any of / \\ . \" $ * < > : | ? % & #";
       # MongoDB refuses these characters in a database name.
       test = v: isNonEmptyString v && builtins.match "[^][:space:]/\\.\"$*<>:|?%&#]+" v != null;
     };
     replicaSet = {
       required = true;
-      shape = "the replica set name";
+      shape = "the replica set name, a string that is not empty";
       test = isNonEmptyString;
     };
     credentials = credentialsField {
@@ -45,7 +45,7 @@ let
     # MongoDB stores each user in one database, and a login names it.
     authSource = {
       required = false;
-      shape = "the name of the database that holds the user (the database itself when absent)";
+      shape = "the name of the database that holds the user, a string that is not empty (the database itself when absent)";
       test = isNonEmptyString;
     };
     tls = {

@@ -8,6 +8,10 @@ Set `availability = "zone"` on an instance such as `cnpg-cluster` or
   instance sets none.
 - `[K1040]` says to "Lower the replica count to 0 or fewer".
 
+With two zones declared, `[K1040]` says "2 or fewer", which `psmdb-cluster`
+does not accept (its `replicas` is 1, 3, 5, or 7), and names `extraReplset`
+instead of `replicas`.
+
 With zones declared and `multiNode = false`, only `[K3077]` is left, with the
 same advice. The cause in both cases is the cluster's capabilities:
 `kix.availability.spreadConstraints` writes no zone limit for them, and

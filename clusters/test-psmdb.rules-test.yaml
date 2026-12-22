@@ -30,7 +30,7 @@ tests:
               job: "mongodb-exporter"
             exp_annotations:
               summary: "No member of a MongoDB replica set answers."
-              description: "No member of MongoDB replica set data/mongodb has answered the metrics exporter for 5 minutes, so clients cannot connect. Check kubectl get psmdb mongodb -n data and the logs of the pods mongodb-rs0-0 and up."
+              description: "No member of MongoDB replica set data/mongodb has answered the metrics exporter for 5 minutes, so clients probably cannot connect either. Check kubectl get psmdb mongodb -n data and the logs of the pods mongodb-rs0-0 and up."
       - eval_time: 20m
         alertname: MongoDBMemberDown
         exp_alerts: []
@@ -105,7 +105,7 @@ tests:
               job: "mongodb-ha-exporter"
             exp_annotations:
               summary: "A MongoDB replica set has no primary."
-              description: "The members of MongoDB replica set data/mongodb-ha that answer have had no primary for 5 minutes, so every write fails. A primary needs a majority of the members. Check kubectl get psmdb mongodb-ha -n data and the logs of the pods that are not ready."
+              description: "No member of MongoDB replica set data/mongodb-ha that answers the metrics exporter has been the primary for 5 minutes, so writes probably fail. A primary needs a majority of the members. Check kubectl get psmdb mongodb-ha -n data and the logs of the pods that are not ready."
   # A primary moves to another member within a minute.
   - interval: 1m
     input_series:
@@ -206,6 +206,19 @@ tests:
       - eval_time: 50m
         alertname: PSMDBOperatorDown
         exp_alerts: []
+  # One reconcile in twenty fails.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="psmdb-system",service="psmdb-operator-metrics",pod="psmdb-operator-0"}'
+        values: '1x60'
+      - series: 'controller_runtime_reconcile_total{namespace="psmdb-system",service="psmdb-operator-metrics",controller="psmdb-controller"}'
+        values: '0+20x60'
+      - series: 'controller_runtime_reconcile_errors_total{namespace="psmdb-system",service="psmdb-operator-metrics",controller="psmdb-controller"}'
+        values: '0+1x60'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: PSMDBOperatorReconcileErrors
+        exp_alerts: []
   # The last backup completed at time 0 and is over two days old.
   - interval: 1m
     input_series:
@@ -230,16 +243,17 @@ tests:
       - eval_time: 51h
         alertname: MongoDBBackupNeverCompleted
         exp_alerts: []
-  # Backups have been configured for over a day and none has completed.
+  # Backups have been configured for over 50 hours, the threshold for a daily
+  # schedule, and none has completed.
   - interval: 1m
     input_series:
       - series: 'mongodb_pbm_cluster_backup_configured{namespace="data",job="mongodb-exporter",instance="mongodb-rs0-0.mongodb-rs0.data.svc.cluster.local:27017"}'
-        values: '1x1600'
+        values: '1x3200'
     alert_rule_test:
-      - eval_time: 23h
+      - eval_time: 49h
         alertname: MongoDBBackupNeverCompleted
         exp_alerts: []
-      - eval_time: 25h
+      - eval_time: 51h
         alertname: MongoDBBackupNeverCompleted
         exp_alerts:
           - exp_labels:
@@ -248,9 +262,21 @@ tests:
               job: "mongodb-exporter"
             exp_annotations:
               summary: "A MongoDB replica set has never completed a backup."
-              description: "Backups of MongoDB replica set data/mongodb have been configured for 24h, and none has completed. Check kubectl get psmdb-backup -n data and the log of the backup-agent containers."
-      - eval_time: 25h
+              description: "Backups of MongoDB replica set data/mongodb have been configured for 50h, and none has completed. Check kubectl get psmdb-backup -n data and the log of the backup-agent containers."
+      - eval_time: 51h
         alertname: MongoDBBackupMissing
+        exp_alerts: []
+  # The exporter stops answering after 50 hours. A completed backup is not
+  # reported either, which must not look like a replica set without backups.
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_pbm_cluster_backup_configured{namespace="data",job="mongodb-exporter",instance="mongodb-rs0-0.mongodb-rs0.data.svc.cluster.local:27017"}'
+        values: '1x3000 _x200'
+      - series: 'mongodb_pbm_backup_last_transition_ts{namespace="data",job="mongodb-exporter",instance="mongodb-rs0-0.mongodb-rs0.data.svc.cluster.local:27017",status="done",type="logical",name="2026-12-22T00:00:00Z"}'
+        values: '172800x3000 _x200'
+    alert_rule_test:
+      - eval_time: 52h
+        alertname: MongoDBBackupNeverCompleted
         exp_alerts: []
   # Two backups have failed since the last one that completed.
   - interval: 1m
@@ -267,8 +293,17 @@ tests:
               job: "mongodb-exporter"
               type: "logical"
             exp_annotations:
-              summary: "The latest backup of a MongoDB replica set failed."
-              description: "Backups of MongoDB replica set data/mongodb have failed since the last one that completed. Failed logical backups: 2. The alert clears when a backup completes. kubectl get psmdb-backup -n data shows the error."
+              summary: "Backups of a MongoDB replica set fail."
+              description: "2 logical backups of MongoDB replica set data/mongodb have failed since the last logical backup that completed. The alert clears when a logical backup completes. For the error, run kubectl get psmdb-backup -n data -o yaml and read status.error."
+  # Every backup completes.
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_pbm_cluster_backup_failures_since_last_success{namespace="data",job="mongodb-exporter",instance="mongodb-rs0-0.mongodb-rs0.data.svc.cluster.local:27017",type="logical"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MongoDBBackupFailed
+        exp_alerts: []
   # No oplog has been uploaded since time 0. The second case uploads every ten
   # minutes.
   - interval: 1m
@@ -285,7 +320,23 @@ tests:
               job: "mongodb-exporter"
             exp_annotations:
               summary: "Point-in-time recovery of a MongoDB replica set is falling behind."
-              description: "The newest oplog uploaded for MongoDB replica set data/mongodb is 1h 30m 0s old. A restore cannot reach any later moment. Uploads run every ten minutes and pause during a logical backup. Check the log of the backup-agent containers."
+              description: "MongoDB replica set data/mongodb has uploaded no oplog for 1h 30m 0s. For that time, a restore can only return to a completed backup, not to a moment you choose. Uploads run every ten minutes and pause during a logical backup. After a restore they start again with the next completed backup. Check the log of the backup-agent containers."
+  # A backup completed at time 0, and no oplog was ever uploaded.
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_pbm_backup_last_transition_ts{namespace="data",job="mongodb-exporter",instance="mongodb-rs0-0.mongodb-rs0.data.svc.cluster.local:27017",status="done",type="logical",name="1970-01-01T00:00:00Z"}'
+        values: '0x100'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: MongoDBOplogUploadStalled
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              job: "mongodb-exporter"
+            exp_annotations:
+              summary: "Point-in-time recovery of a MongoDB replica set is falling behind."
+              description: "MongoDB replica set data/mongodb has uploaded no oplog for 1h 30m 0s. For that time, a restore can only return to a completed backup, not to a moment you choose. Uploads run every ten minutes and pause during a logical backup. After a restore they start again with the next completed backup. Check the log of the backup-agent containers."
   # Oplog uploads keep up.
   - interval: 1m
     input_series:

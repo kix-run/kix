@@ -126,11 +126,12 @@ let
       ++ modules
     );
 
-  # A database `app-db` in namespace `ns` on `mongodb`. Without `sops`, the
+  # A database `name` in namespace `ns` on `mongodb`. Without `sops`, the
   # password is a secret-ref with `keys`.
   databaseIn =
     {
       ns,
+      name ? "app-db",
       config ? { },
       sops ? true,
       keys ? [ "password" ],
@@ -139,13 +140,13 @@ let
     { ref, ... }:
     {
       instances.${ns} = {
-        app-db = {
+        ${name} = {
           package = databasePackage;
           deps.mongodb = ref.data.mongodb;
-          deps.password = ref.${ns}.app-db-password;
+          deps.password = ref.${ns}."${name}-password";
           inherit config;
         };
-        app-db-password =
+        "${name}-password" =
           if sops then
             {
               package = secretPackage;
@@ -250,6 +251,9 @@ in
       && evalFails (withEnv {
         DISABLE_TELEMETRY = "false";
       })
+      && evalFails (withEnv {
+        HOSTNAME = "other";
+      })
       && !evalFails (withEnv {
         LOG_LEVEL = "DEBUG";
       })
@@ -347,11 +351,15 @@ in
         };
       longName = failedMessages {
         package = clusterPackage;
-        instanceName = "a" + lib.concatStrings (lib.replicate 46 "b");
+        instanceName = "a" + lib.concatStrings (lib.replicate 47 "b");
       };
       fits = failedMessages {
         package = clusterPackage;
-        instanceName = "a" + lib.concatStrings (lib.replicate 45 "b");
+        instanceName = "a" + lib.concatStrings (lib.replicate 46 "b");
+      };
+      digit = failedMessages {
+        package = clusterPackage;
+        instanceName = "7chat";
       };
       tag = messages { image.tag = "latest"; };
       sixFields = messages {
@@ -366,9 +374,11 @@ in
       };
     in
     (
-      says "at most 50" longName
+      says "allows at most 50" longName
       && fits == [ ]
-      && says "does not start with a MongoDB version" tag
+      && builtins.length digit == 1
+      && says "does not accept that name for a Service" digit
+      && says "names no MongoDB version" tag
       && says "not five cron fields" sixFields
       && named == [ ]
       && messages { } == [ ]
@@ -378,6 +388,7 @@ in
         inherit
           longName
           fits
+          digit
           tag
           sixFields
           named
@@ -385,7 +396,6 @@ in
       }
     }";
 
-  # Backup settings that contradict the dependencies fail the build.
   # The agent sizes its work by the node's CPUs and not by its limits, so the
   # package bounds both. `backup.configuration` changes one option and keeps
   # the others, and without a memory limit there is nothing to derive.
@@ -415,11 +425,112 @@ in
     )
     || throw "psmdb-cluster backup agent memory: ${builtins.toJSON { inherit shipped tuned; }}";
 
+  # Backup settings that contradict the dependencies, or that no store can
+  # serve, fail the build.
   psmdb-cluster-backup-refusals =
+    let
+      # Backups with `endpoint`, the root of the endpointService dependency.
+      withStore =
+        {
+          endpoint ? null,
+          backup ? { },
+          modules ? [ ],
+        }:
+        psmdb {
+          storeLogin = true;
+          clusterConfig.backup = {
+            destinationPath = "s3://backups";
+          }
+          // backup;
+          modules =
+            modules
+            ++ lib.optional (endpoint != null) (
+              { ref, ... }:
+              {
+                instances.data.mongodb.deps.endpointService = ref.data.s3;
+                instances.data.s3.package = endpoint;
+              }
+            );
+        };
+      # A store whose root is a Service that sends to `targetPort`.
+      service =
+        targetPort:
+        { scope, ... }:
+        {
+          meta = {
+            description = "An S3 store's Service";
+            owner = "platform";
+          };
+          options = { };
+          build =
+            { self, ... }:
+            {
+              pods = scope.mkDeployment {
+                name = "s3";
+                spec = {
+                  replicas = 1;
+                  selector.matchLabels.app = "s3";
+                  template.metadata.labels.app = "s3";
+                  template.spec.containers = [
+                    {
+                      name = "s3";
+                      image = "example.org/s3:1.0";
+                      ports = [
+                        {
+                          name = "s3";
+                          containerPort = 9000;
+                        }
+                      ];
+                    }
+                  ];
+                };
+              };
+              root = self.service;
+              service = scope.mkResource {
+                apiVersion = "v1";
+                kind = "Service";
+                name = "s3";
+                spec = {
+                  selector = self.pods.out.selector;
+                  ports = [
+                    {
+                      name = "s3";
+                      port = 9000;
+                      inherit targetPort;
+                    }
+                  ];
+                };
+              };
+            };
+        };
+      inCluster = {
+        endpoint = service 9000;
+        modules = [ cilium ];
+      };
+    in
     (
       # A store login without backups, and backups without a login.
       evalFails (psmdb {
         storeLogin = true;
+      })
+      # Two stores.
+      && evalFails (withStore (inCluster // { backup.endpointUrl = "https://s3.example.org"; }))
+      # A dependency that is no Service, and one whose port network policy
+      # cannot use.
+      && evalFails (withStore (inCluster // { endpoint = secretPackage; }))
+      && evalFails (withStore (inCluster // { endpoint = service "s3"; }))
+      && !evalFails (withStore inCluster)
+      # An address with no usable port, and one inside the cluster while
+      # egress is enforced.
+      && evalFails (withStore {
+        backup.endpointUrl = "https://s3.example.org:https";
+      })
+      && evalFails (withStore {
+        backup.endpointUrl = "http://s3.storage.svc:9000";
+        modules = [ cilium ];
+      })
+      && !evalFails (withStore {
+        backup.endpointUrl = "http://s3.storage.svc:9000";
       })
       && evalFails (psmdb {
         clusterConfig.backup = externalStore;
@@ -439,6 +550,23 @@ in
       })
       # A schedule whose period cannot be derived needs maxBackupAge, once
       # the alert that uses it is rendered.
+      && evalFails (psmdb {
+        storeLogin = true;
+        clusterConfig.backup = externalStore // {
+          schedule = "0 0 1 * *";
+        };
+        modules = [ withPrometheus ];
+      })
+      && !evalFails (psmdb {
+        storeLogin = true;
+        clusterConfig = {
+          backup = externalStore // {
+            schedule = "0 0 1 * *";
+          };
+          metrics.maxBackupAge = "63d";
+        };
+        modules = [ withPrometheus ];
+      })
       && !evalFails (psmdb {
         storeLogin = true;
         clusterConfig.backup = externalStore;
@@ -495,6 +623,22 @@ in
       })
       && evalFails (withReplset {
         expose.enabled = true;
+      })
+      &&
+        builtins.all
+          (
+            role:
+            evalFails (withReplset {
+              ${role}.enabled = true;
+            })
+          )
+          [
+            "arbiter"
+            "nonvoting"
+            "hidden"
+          ]
+      && evalFails (withSpec {
+        search.enabled = true;
       })
       && evalFails (withSpec {
         crVersion = "1.23.0";
@@ -584,38 +728,41 @@ in
     )
     || throw "network policy: ${builtins.toJSON { inherit ingress egress operatorEgress; }}";
 
-  # An operator of another minor is refused by the dependency assertion, and
-  # one without the operator's out (an import) by the build.
+  # An imported operator is refused, because it has no definitions or pod
+  # labels to read.
   psmdb-cluster-operator-dependency =
+    (
+      evalFails (psmdb {
+        modules = [
+          {
+            instances.psmdb-system.psmdb-operator = {
+              package = lib.mkForce (eval.mkImport { out.release = "1.24.0"; });
+              aliases = [ "psmdbOperator" ];
+            };
+          }
+        ];
+      })
+      && !evalFails (psmdb { })
+    )
+    || throw "psmdb-cluster operator dependency: the import passed, or the control failed";
+
+  # Custom placement that lets members share a node is refused at node.
+  psmdb-cluster-placement-refused =
     let
-      imported = mkCluster [
-        {
-          instances.psmdb-system.psmdb-operator = {
-            package = eval.mkImport { out.release = "1.24.0"; };
-            aliases = [ "psmdbOperator" ];
-          };
-          instances.data.mongodb.package = clusterPackage;
-        }
-      ];
-      depCheck =
-        release:
-        map (a: a.message) (
-          builtins.filter (a: !a.assertion) (
-            (clusterPackage {
-              scope = {
-                instanceName = "mongodb";
-                namespaceName = "data";
-              };
-              inherit lib;
-              kix = kixlib;
-              availability = "none";
-            }).deps.psmdbOperator.assertions
-              { out.release = release; }
-          )
-        );
+      atNode =
+        clusterConfig:
+        psmdb {
+          inherit clusterConfig;
+          modules = [ (lib.recursiveUpdate multiZone { cluster.availability.default = "node"; }) ];
+        };
     in
-    (evalFails imported && says "runs 1.23.0" (depCheck "1.23.0") && depCheck "1.24.3" == [ ])
-    || throw "psmdb-cluster operator dependency: the import passed, or the release check is wrong";
+    (
+      evalFails (atNode {
+        extraReplset.topologySpreadConstraints = [ ];
+      })
+      && !evalFails (atNode { })
+    )
+    || throw "psmdb-cluster placement: shared nodes passed, or the control failed";
 
   # The rules select the exporter's job, need a prometheus dependency and
   # metrics.enabled, and grow with the members and with backups.
@@ -695,7 +842,7 @@ in
       && bootstrap.metadata.namespace == "data"
       &&
         env.MONGO_URL.value
-        == "mongodb://$(MONGODB_USERNAME):$(MONGODB_PASSWORD)@mongodb-rs0-0.mongodb-rs0.data.svc.cluster.local:27017/apps_app_db?replicaSet=rs0&authSource=apps_app_db"
+        == "mongodb://$(MONGODB_USERNAME):$(MONGODB_PASSWORD)@mongodb-rs0-0.mongodb-rs0.data.svc.cluster.local:27017/apps_app-db?replicaSet=rs0&authSource=apps_app-db"
       && env.MONGODB_PASSWORD.valueFrom.secretKeyRef.name == "app-db-credentials"
       && lib.hasInfix jobHash (dependsOn probe)
     )
@@ -730,14 +877,58 @@ in
       ]
       &&
         lib.sort lib.lessThan databases == [
-          "apps_app_db"
-          "web_app_db"
+          "apps_app-db"
+          "web_app-db"
         ]
     )
     || throw "two databases: ${builtins.toJSON databases}";
 
+  # Two instances never set the password of one user. `chat` in `team-a` and
+  # `a-chat` in `team` get names of their own, and two instances that both
+  # name one user of one database fail the build.
+  psmdb-database-shared-user =
+    let
+      two =
+        first: second:
+        psmdb {
+          modules = [
+            (databaseIn {
+              ns = "team-a";
+              name = "chat";
+              config = first;
+            })
+            (databaseIn {
+              ns = "team";
+              name = "a-chat";
+              config = second;
+            })
+          ];
+        };
+      shared = {
+        database = "chat";
+        user = "chat";
+      };
+      databases = map (
+        j:
+        (lib.findFirst (e: e.name == "DATABASE") null (builtins.head j.spec.template.spec.containers).env)
+        .value
+      ) (ofKind "Job" (manifests (two { } { })));
+    in
+    (
+      lib.sort lib.lessThan databases == [
+        "team-a_chat"
+        "team_a-chat"
+      ]
+      && evalFails (two shared shared)
+      # Two users of one database.
+      && !evalFails (two shared (shared // { user = "reports"; }))
+    )
+    || throw "psmdb-database shared user: ${builtins.toJSON databases}";
+
   # Without a SOPS file the package renders no Secret, so the site's Secret
-  # must also hold the username. MongoDB's own databases are refused.
+  # must also hold the username. MongoDB's own databases, a user without a
+  # role, a Job name Kubernetes refuses, and a server that is no psmdb-cluster
+  # are refused.
   psmdb-database-refusals =
     let
       withDatabase = args: psmdb { modules = [ (databaseIn ({ ns = "apps"; } // args)) ]; };
@@ -754,9 +945,33 @@ in
         ];
       };
       secretNames = map (s: s.metadata.name) (ofKind "Secret" (manifests site));
+      longName = failedMessages {
+        package = databasePackage;
+        instanceName = "app-db";
+        config.database = lib.concatStrings (lib.replicate 64 "a");
+      };
+      longJob = failedMessages {
+        package = databasePackage;
+        instanceName = "rocketchat-database-production";
+        namespaceName = "a-namespace-with-a-rather-long-name";
+      };
+      imported = psmdb {
+        modules = [
+          (databaseIn { ns = "apps"; })
+          { instances.data.mongodb.package = lib.mkForce (eval.mkImport { out = importOut; }); }
+        ];
+      };
     in
     (
       says "MongoDB keeps for itself" reserved
+      && says "database is" longName
+      && builtins.length longName == 1
+      && says "Kubernetes allows a Job at most 63" longJob
+      && builtins.length longJob == 1
+      && evalFails imported
+      && evalFails (withDatabase {
+        config.roles = [ ];
+      })
       && evalFails (withDatabase {
         sops = false;
       })
@@ -764,7 +979,16 @@ in
       && !builtins.elem "app-db-credentials" secretNames
       && !builtins.elem "app-db-apps-bootstrap-password" secretNames
     )
-    || throw "psmdb-database refusals: ${builtins.toJSON { inherit reserved secretNames; }}";
+    || throw "psmdb-database refusals: ${
+      builtins.toJSON {
+        inherit
+          reserved
+          longName
+          longJob
+          secretNames
+          ;
+      }
+    }";
 
   # A consumer accepts an import with the required fields only, and refuses a
   # host without a port, or a missing field, by name.

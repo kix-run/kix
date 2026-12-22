@@ -3,8 +3,10 @@
 # Installs a Deployment and a Service on port 3000, and a route through
 # `kix.expose` when the cluster has an ingress controller or a gateway and the
 # instance has a host (`ingress.host`, or the cluster's `cluster.domain`).
-# Messages, users, settings, and, without an `s3Bucket`, uploaded files are in
-# MongoDB, so the pod is stateless.
+# Rocket.Chat needs to know its own address, so without a route the build
+# fails unless `env.ROOT_URL` gives one. Messages, users, settings, and,
+# without an `s3Bucket`, uploaded files are in MongoDB, so the pod is
+# stateless.
 #
 # Dependencies:
 #   mongodbDatabase (required)    a database and a user on a MongoDB replica
@@ -25,7 +27,8 @@
 #                                 this dependency, so adding a Prometheus does
 #                                 not restart Rocket.Chat.
 #
-# Minimal instances, with a psmdb-cluster `mongodb` in the namespace `data`:
+# Minimal instances, with a psmdb-cluster `mongodb` in the namespace `data`
+# (clusters/test-rocketchat.nix has the same ones):
 #
 #   instances.chat = {
 #     rocketchat = {
@@ -67,17 +70,25 @@
 # changes them in its pages. The package forces the settings it derives (the
 # address, mail, file storage, metrics) with `OVERWRITE_SETTING_<id>` variables
 # on every start. `env` takes more of them. Rocket.Chat writes each value to
-# MongoDB, passwords included.
+# MongoDB, passwords included, and keeps it when the variable goes away. After
+# the `smtp` dependency is removed, it goes on using the old mail server until
+# an administrator clears that server in the administration pages.
 #
 # Setup wizard: `OVERWRITE_SETTING_Show_Setup_Wizard` defaults to "completed",
 # so an administrator lands in the chat. Push notifications to phones and the
 # app marketplace need the workspace registered with Rocket.Chat Cloud, which
 # the administration pages offer.
 #
-# Files: after `s3Bucket` is added or removed, existing files stay where they
-# are and stay readable only while Rocket.Chat still has the settings of that
-# store. Rocket.Chat fetches files from the bucket itself and passes them on,
-# so browsers never need to reach the store.
+# Files: after `s3Bucket` is added or removed, new files go to the new place
+# and existing files stay where they are. Files in a bucket stay readable only
+# while Rocket.Chat still has its settings and can reach it. Rocket.Chat
+# fetches files from the bucket itself and passes them on, so browsers never
+# need to reach the store. Another store that Rocket.Chat supports takes
+# `env.OVERWRITE_SETTING_FileUpload_Storage_Type` and that store's settings.
+#
+# Changed logins: a new password in a `packages.secret` for the database, the
+# mail server, or the bucket restarts Rocket.Chat. Kix cannot see a change in
+# a `secret-ref` Secret, so restart the Deployment after one.
 #
 # Upgrades: a new version migrates the database when it starts, and the
 # Recreate strategy stops the old pod first. Rocket.Chat does not undo
@@ -91,8 +102,9 @@
 #
 # Network policy: the package allows TCP 443 to addresses outside the cluster,
 # for usage reports, Rocket.Chat Cloud, push notifications, and link previews.
-# Other ports (an LDAP server, a webhook on another port) need a policy of
-# their own.
+# It also allows the ports of a database, a mail server, and a bucket outside
+# the cluster. Other ports (an LDAP server, a webhook on another port) need a
+# policy of their own.
 #
 # `out`: the Service's `name`, `fqdn`, and `port` (3000), and `version`, the
 # Rocket.Chat version `image.tag` names.
@@ -124,7 +136,7 @@ let
   metricsPort = 9458;
 
   # The first start creates the schema, and a start after an upgrade migrates
-  # it. Another pod's migration lock is waited for up to 5 minutes.
+  # it. Rocket.Chat waits up to 5 minutes for another pod's migration lock.
   startupSeconds = 900;
 
   mongodb = kix.contracts.experimental.mongodbDatabase;
@@ -146,10 +158,30 @@ let
     "ForcePathStyle"
     "AWSAccessKeyId"
     "AWSSecretAccessKey"
-    "Proxy_Avatars"
-    "Proxy_Uploads"
-    "Proxy_UserDataFiles"
   ];
+  s3ProxySettings = map (s: "FileUpload_S3_Proxy_${s}") [
+    "Avatars"
+    "Uploads"
+    "UserDataFiles"
+  ];
+  # Return whether Rocket.Chat reads `variable` as a credential. The endings
+  # and the names listed first cover the credentials among the settings
+  # upstream marks `secret` (server/settings and ee/server/settings), those of
+  # custom OAuth and SAML providers, and plain variables such as REG_TOKEN.
+  isCredential =
+    variable:
+    let
+      id = lib.toLower (lib.removePrefix "OVERWRITE_SETTING_" variable);
+    in
+    builtins.elem id [
+      "initial_user"
+      "accounts_registrationform_secreturl"
+      "voip_teamcollab_turn_servers"
+    ]
+    ||
+      builtins.match ".*(secret|password|passphrase|token|credentials|license|(access|api)_?key|(private|tls|signing|apn|apn_dev)_key)" id
+      != null;
+
   smtpSettings = [
     "SMTP_Host"
     "SMTP_Port"
@@ -166,7 +198,7 @@ in
     version = release;
     description = "Rocket.Chat, a team chat server, with its data in MongoDB";
     owner = "app-team";
-    warnings.usageReportsOff.description = "Usage reports are off and no licence is set, so Rocket.Chat stops people sending messages";
+    warnings.usageReportsOff.description = "Usage reports are off and env sets no licence. Without one, Rocket.Chat stops people sending messages";
     availability = {
       max = "none";
       reason = "Rocket.Chat 9.1 passes new messages between pods only with a licence that has the scalability module, so with several pods people would miss messages.";
@@ -225,14 +257,22 @@ in
     { config, ... }:
     lib.optional
       (
-        (config.env.RC_DISABLE_STATISTICS_REPORTING or null) == "true"
-        && (config.env.ROCKETCHAT_LICENSE or null) == null
+        let
+          reporting = config.env.RC_DISABLE_STATISTICS_REPORTING or null;
+        in
+        builtins.isString reporting
+        && lib.toLower reporting == "true"
+        && !builtins.any (n: (config.env.${n} or null) != null) [
+          "ROCKETCHAT_LICENSE"
+          "Enterprise_License"
+          "OVERWRITE_SETTING_Enterprise_License"
+        ]
       )
       {
         rule = "usageReportsOff";
         option = "env";
         message = "env.RC_DISABLE_STATISTICS_REPORTING turns off usage reports, and env sets no ROCKETCHAT_LICENSE. Without a licence, Rocket.Chat 9.1 stops people sending messages when it has sent no usage report for ten days, and at once on a new workspace.";
-        fix = "Remove env.RC_DISABLE_STATISTICS_REPORTING, or set env.ROCKETCHAT_LICENSE to a secretKeyRef source. If the licence was entered in the administration pages, accept this warning.";
+        fix = "Remove env.RC_DISABLE_STATISTICS_REPORTING, or set env.ROCKETCHAT_LICENSE to a secretKeyRef source. If the licence was entered in the administration pages, accept this warning in scorecard.exceptions.";
       };
 
   options = {
@@ -253,7 +293,7 @@ in
       };
     };
     env = kix.options.env // {
-      description = "Extra environment variables for Rocket.Chat: a string, a `fieldRef` source, or a `secretKeyRef` source naming a Secret managed outside Kix with `kix.untrackedRef`. `OVERWRITE_SETTING_<id>` sets a Rocket.Chat setting on every start. `ROOT_URL` replaces the routed URL. `OVERWRITE_SETTING_Show_Setup_Wizard` defaults to \"completed\" and `EVENT_LOOP_LAG_MS` to \"1000\"; null removes either.";
+      description = "Extra environment variables for Rocket.Chat: a string, a `fieldRef` source, or a `secretKeyRef` source naming a Secret managed outside Kix with `kix.untrackedRef`. `OVERWRITE_SETTING_<id>` sets a Rocket.Chat setting on every start. `ROOT_URL` replaces the routed URL. `OVERWRITE_SETTING_Show_Setup_Wizard` defaults to \"completed\", `EVENT_LOOP_LAG_MS` to \"1000\", and, without an `s3Bucket` dependency, `OVERWRITE_SETTING_FileUpload_Storage_Type` to \"GridFS\". Null removes any of them.";
     };
     ingress = kix.options.ingress;
     mail = kix.contracts.smtp.options;
@@ -303,19 +343,6 @@ in
           else
             null;
 
-        # Variables Rocket.Chat reads as credentials. A string value would be
-        # in the Nix store and the rendered Deployment.
-        isCredential =
-          n:
-          builtins.elem n [
-            "REG_TOKEN"
-            "ROCKETCHAT_LICENSE"
-            "MOLECULER_ENCRYPTION_SECRET"
-            "INITIAL_USER"
-          ]
-          ||
-            builtins.match "(OVERWRITE_SETTING_)?(Accounts_OAuth_.*_secret|LDAP_Authentication_Password|Livechat_secret_token|Push_gcm_api_key|Push_apn_(key|passphrase))" n
-            != null;
         literalCredentials = builtins.filter (n: isCredential n && builtins.isString config.env.${n}) (
           builtins.attrNames config.env
         );
@@ -338,6 +365,40 @@ in
         bucket = if s3Bucket == null then null else s3Bucket.out;
         bucketEndpoint = if bucket == null then null else kix.endpoints.parseUrl bucket.url;
 
+        # Allow TCP on `ports` to addresses outside the cluster, or return
+        # null when the package's static intent for 443 covers them all.
+        outsideEgress =
+          suffix: ports:
+          let
+            open = lib.unique (builtins.filter (p: p != 443) ports);
+          in
+          if open == [ ] then
+            null
+          else
+            kix.operandPolicy {
+              inherit scope;
+              name = "${name}-${suffix}";
+              operandOf = null;
+              selector = self.deployment.out.selector;
+              egress =
+                (scope.networkPolicyEnforcer.netpol.translateIntentRules {
+                  intents.outside.egress = [
+                    {
+                      to = "world";
+                      ports = map (port: {
+                        inherit port;
+                        protocol = "TCP";
+                      }) open;
+                    }
+                  ];
+                }).egressRules;
+            };
+        outsidePorts =
+          endpoints:
+          map (e: e.port) (
+            builtins.filter (e: !kix.endpoints.isClusterHost clusterConfig.clusterDomain e.host) endpoints
+          );
+
         env = kix.mkEnvVars (
           kix.mergeEnv {
             inherit scope;
@@ -347,9 +408,10 @@ in
               # so a new host reaches links and mail only when it is forced.
               ${forced "Site_Url"} = rootUrl;
               ${forced "Show_Setup_Wizard"} = "completed";
-              # /readyz fails when the event loop lags by 70 ms, which one
-              # slow request causes. With a single pod, that would take the
-              # chat away from everyone.
+              # /readyz fails when, since the last probe, more than 1% of
+              # the event loop's samples were over 70 ms late, as under
+              # sustained load (server/routes/health.ts upstream). With a
+              # single pod, that would take the chat away from everyone.
               EVENT_LOOP_LAG_MS = "1000";
               # Rocket.Chat listens on a random port for other pods, and
               # without a key it accepts packets there from anyone
@@ -357,6 +419,11 @@ in
               # upstream). There are no other pods, so no second program has
               # to know the key.
               MOLECULER_ENCRYPTION_SECRET = db.credentials.out.keyRef "password";
+            }
+            // lib.optionalAttrs (bucket == null) {
+              # Rocket.Chat keeps a removed bucket's settings in MongoDB and
+              # would go on writing files there.
+              ${forced "FileUpload_Storage_Type"} = "GridFS";
             };
             owned = [
               {
@@ -368,10 +435,13 @@ in
                 names = [
                   "MONGODB_USERNAME"
                   "MONGODB_PASSWORD"
-                  "MONGO_OPLOG_URL"
                 ];
                 from = "the mongodbDatabase dependency";
-                fix = "Wire another database through deps.mongodbDatabase instead.";
+                fix = "Remove it from env. To use another database, change deps.mongodbDatabase.";
+              }
+              {
+                names = [ "MONGO_OPLOG_URL" ];
+                reason = "Rocket.Chat connects to MongoDB with MONGO_URL alone.";
               }
               {
                 vars = {
@@ -379,7 +449,7 @@ in
                   ADMIN_PASS = admin.out.keyRef "password";
                 };
                 from = "the adminCredentials dependency";
-                fix = "Wire another secret through deps.adminCredentials instead.";
+                fix = "Remove it from env. To use another login, change deps.adminCredentials.";
               }
               {
                 vars = {
@@ -389,18 +459,15 @@ in
                 from = "the package, so the Service and the probes match the container";
               }
               {
-                vars =
-                  force { Prometheus_Enabled = lib.boolToString metricsOn; }
-                  // lib.optionalAttrs metricsOn { PROMETHEUS_PORT = toString metricsPort; };
-                names = [
-                  "PROMETHEUS_PORT"
-                ]
-                ++ bothForms [
-                  "Prometheus_Enabled"
-                  "Prometheus_Port"
-                ];
+                vars = force { Prometheus_Enabled = lib.boolToString metricsOn; };
+                names = bothForms [ "Prometheus_Enabled" ];
                 from = "the metrics.enabled option";
-                fix = "Set metrics.enabled instead.";
+                fix = "Remove it from env, and set metrics.enabled.";
+              }
+              {
+                vars = lib.optionalAttrs metricsOn { PROMETHEUS_PORT = toString metricsPort; };
+                names = [ "PROMETHEUS_PORT" ] ++ bothForms [ "Prometheus_Port" ];
+                reason = "Prometheus scrapes Rocket.Chat on port ${toString metricsPort}.";
               }
             ]
             ++ lib.optional (relay != null) {
@@ -428,7 +495,7 @@ in
               );
               names = bothForms smtpSettings;
               from = "the smtp dependency";
-              fix = "Wire another mail server through deps.smtp, or set mail.from.";
+              fix = "Remove it from env. To use another mail server, change deps.smtp, and to change the sender, set mail.from.";
             }
             ++ lib.optional (bucket != null) {
               vars = force {
@@ -439,14 +506,15 @@ in
                 FileUpload_S3_ForcePathStyle = lib.boolToString (bucket.pathStyle or false);
                 FileUpload_S3_AWSAccessKeyId = bucket.credentials.out.keyRef "accessKeyId";
                 FileUpload_S3_AWSSecretAccessKey = bucket.credentials.out.keyRef "secretAccessKey";
-                # Otherwise a browser is sent to the store's own address.
-                FileUpload_S3_Proxy_Avatars = "true";
-                FileUpload_S3_Proxy_Uploads = "true";
-                FileUpload_S3_Proxy_UserDataFiles = "true";
               };
               names = bothForms ([ "FileUpload_Storage_Type" ] ++ s3Settings);
               from = "the s3Bucket dependency";
-              fix = "Wire another bucket through deps.s3Bucket instead.";
+              fix = "Remove it from env. To use another bucket, change deps.s3Bucket.";
+            }
+            ++ lib.optional (bucket != null) {
+              vars = force (lib.genAttrs s3ProxySettings (_: "true"));
+              names = bothForms s3ProxySettings;
+              reason = "Rocket.Chat passes the bucket's files on itself, so that browsers never need to reach the store.";
             };
           } config.env
         );
@@ -481,6 +549,7 @@ in
                   # A Service named like one of Rocket.Chat's variables would
                   # otherwise set it.
                   enableServiceLinks = false;
+                  # The Kubernetes default.
                   terminationGracePeriodSeconds = 30;
                   # The image's user.
                   securityContext = {
@@ -565,35 +634,14 @@ in
             selector = self.deployment.out.selector;
           };
 
-          # The static intent covers a store outside the cluster on 443.
-          bucketEgress =
-            if
-              bucket == null
-              || kix.endpoints.isClusterHost clusterConfig.clusterDomain bucketEndpoint.host
-              || bucketEndpoint.port == 443
-            then
-              null
-            else
-              kix.operandPolicy {
-                inherit scope;
-                name = "${name}-bucket-egress";
-                operandOf = null;
-                selector = self.deployment.out.selector;
-                egress =
-                  (scope.networkPolicyEnforcer.netpol.translateIntentRules {
-                    intents.bucket.egress = [
-                      {
-                        to = "world";
-                        ports = [
-                          {
-                            inherit (bucketEndpoint) port;
-                            protocol = "TCP";
-                          }
-                        ];
-                      }
-                    ];
-                  }).egressRules;
-              };
+          # Kix derives egress to a database or a bucket inside the cluster
+          # from the addresses in the pod's variables.
+          databaseEgress = outsideEgress "database-egress" (
+            outsidePorts (map (h: kix.endpoints.parseHostPort (builtins.unsafeDiscardStringContext h)) db.hosts)
+          );
+          bucketEgress = outsideEgress "bucket-egress" (
+            outsidePorts (lib.optional (bucket != null) bucketEndpoint)
+          );
 
           root = {
             resource = self.service;
@@ -614,7 +662,7 @@ in
         "for" = "10m";
         severity = "critical";
         summary = "Rocket.Chat is down.";
-        description = "Rocket.Chat ${ns}/${name} has not answered a scrape for 10 minutes, so people cannot chat. Check the pod of the Deployment ${name} in namespace ${ns} and its log. A start after an upgrade can take several minutes while the database migrates.";
+        description = "Rocket.Chat ${ns}/${name} has not answered Prometheus for 10 minutes. It is probably down, so people cannot chat. Check the pod of the Deployment ${name} in namespace ${ns} and its log. A start after an upgrade can take several minutes while the database migrates.";
       };
     })
   ];

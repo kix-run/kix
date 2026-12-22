@@ -3,7 +3,8 @@
 # or a route, the mongodbDatabase versions and s3Bucket stand-ins it refuses,
 # the settings each optional dependency renders, the mail server it refuses,
 # the metrics switch, the usage report warning, the network policy for a
-# bucket on another port, and two instances in two namespaces.
+# database or a bucket outside the cluster, and two instances in two
+# namespaces.
 #
 # The database and the bucket are kix.mkImport stand-ins beside their
 # secrets. Nothing routes to the instance, so ROOT_URL comes from env. tryEval
@@ -192,6 +193,7 @@ in
             "SMTP_Password"
             "OVERWRITE_SETTING_FileUpload_Storage_Type"
             "FileUpload_S3_Bucket"
+            "FileUpload_S3_Proxy_Uploads"
           ];
     in
     (
@@ -221,6 +223,13 @@ in
             "REG_TOKEN"
             "Accounts_OAuth_Github_secret"
             "OVERWRITE_SETTING_LDAP_Authentication_Password"
+            "OVERWRITE_SETTING_SMTP_Password"
+            "OVERWRITE_SETTING_FileUpload_S3_AWSSecretAccessKey"
+            "OVERWRITE_SETTING_FileUpload_GoogleStorage_Secret"
+            "OVERWRITE_SETTING_Accounts_OAuth_Custom-Kc-secret"
+            "OVERWRITE_SETTING_Push_apn_key"
+            "Enterprise_License"
+            "INITIAL_USER"
           ];
       fine = clusterWith {
         env.ROCKETCHAT_LICENSE.valueFrom.secretKeyRef = {
@@ -259,7 +268,7 @@ in
     || throw "rocketchat MongoDB version check";
 
   # With a bucket, files go to it and Rocket.Chat passes them on. Without
-  # one, no storage setting is forced. A bucket that expires objects or a key
+  # one, files go to MongoDB, unless env names another store. A bucket that expires objects or a key
   # that cannot read and write is refused.
   rocketchat-bucket =
     let
@@ -269,6 +278,9 @@ in
         };
       });
       none = envOf (clusterWith { });
+      other = envOf (clusterWith {
+        env.OVERWRITE_SETTING_FileUpload_Storage_Type = "FileSystem";
+      });
     in
     (
       setting env "FileUpload_Storage_Type" == "AmazonS3"
@@ -277,7 +289,8 @@ in
       && setting env "FileUpload_S3_ForcePathStyle" == "true"
       && setting env "FileUpload_S3_Proxy_Uploads" == "true"
       && (setting env "FileUpload_S3_AWSSecretAccessKey").secretKeyRef.name == "uploads-key"
-      && setting none "FileUpload_Storage_Type" == null
+      && setting none "FileUpload_Storage_Type" == "GridFS"
+      && setting other "FileUpload_Storage_Type" == "FileSystem"
       && evalFails (clusterWith {
         bucket = externalBucket // {
           expireAfterDays = 30;
@@ -384,6 +397,18 @@ in
       builtins.length (warnings {
         RC_DISABLE_STATISTICS_REPORTING = "true";
       }) == 1
+      &&
+        builtins.length (warnings {
+          RC_DISABLE_STATISTICS_REPORTING = "TRUE";
+        }) == 1
+      &&
+        warnings {
+          RC_DISABLE_STATISTICS_REPORTING = "true";
+          ROCKETCHAT_LICENSE.valueFrom.secretKeyRef = {
+            name = kixlib.untrackedRef "chat-licence";
+            key = "licence";
+          };
+        } == [ ]
       && warnings { } == [ ]
     )
     || throw "rocketchat usage report warning";
@@ -411,6 +436,39 @@ in
       builtins.elem "rocketchat-bucket-egress" other && !builtins.elem "rocketchat-bucket-egress" standard
     )
     || throw "rocketchat bucket egress: ${builtins.toJSON { inherit other standard; }}";
+
+  # A database outside the cluster gets a policy for its port. The network
+  # policy for one inside comes from the dependency.
+  rocketchat-database-egress =
+    let
+      portsFor =
+        hosts:
+        map (p: lib.concatMap (r: map (x: x.port) (r.ports or [ ])) p.spec.egress) (
+          builtins.filter (p: p.metadata.name == "rocketchat-database-egress") (
+            ofKind "CiliumNetworkPolicy" (
+              manifests (clusterWith {
+                database = { inherit hosts; };
+                modules = [ netpolOn ];
+              })
+            )
+          )
+        );
+      outside = portsFor [
+        "db-0.example.org:27017"
+        "db-1.example.org:27018"
+      ];
+      inside = portsFor [ "mongodb-rs0-0.mongodb-rs0.data.svc.cluster.local:27017" ];
+    in
+    (
+      outside == [
+        [
+          27017
+          27018
+        ]
+      ]
+      && inside == [ ]
+    )
+    || throw "rocketchat database egress: ${builtins.toJSON { inherit outside inside; }}";
 
   # Two instances of one name in two namespaces evaluate side by side.
   rocketchat-two-namespaces =

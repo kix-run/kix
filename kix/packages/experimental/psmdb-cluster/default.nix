@@ -17,7 +17,12 @@
 #                               `encryption-key`: 32 random bytes in base64
 #                               (`openssl rand -base64 32`). MongoDB encrypts
 #                               its data files with it. Without this key the
-#                               volumes cannot be read, so keep a copy.
+#                               volumes cannot be read, so keep a copy, and
+#                               never change it for a replica set that has
+#                               data: a deploy looks healthy, and each member
+#                               then fails at its next restart. For a new key,
+#                               create a new replica set and restore a
+#                               `logical` backup into it.
 #   storageClasses (optional)   the class of the data volumes when
 #                               `storage.storageClass` is null.
 #   prometheus (optional)       a metrics exporter, its ServiceMonitor, and
@@ -67,25 +72,35 @@
 #
 # Placement: with more than one member, the pods spread over nodes and zones
 # as the availability level asks, and the operator writes a
-# PodDisruptionBudget that lets one pod go at a time.
+# PodDisruptionBudget that lets one pod go at a time. Applications connect to
+# every member by name, so a changed number of members restarts them.
 #
 # CPU: MongoDB 5.0 and later need a processor with AVX on x86-64, and
 # ARMv8.2-A on arm64. On an older processor mongod stops with an illegal
 # instruction.
 #
-# TLS: the operator issues its own certificates, and the members use them
-# between themselves (`preferTLS`). Clients connect without TLS: the operator
-# starts mongod with a CA file, and mongod then asks each TLS client for a
-# certificate of its own, which consumers do not have.
+# TLS: the members use TLS between themselves (`preferTLS`). The operator signs
+# the certificates itself, or has cert-manager issue them when cert-manager is
+# installed at the first deploy. Certificates from cert-manager last 90 days,
+# and each renewal restarts the members one at a time. Clients connect without
+# TLS: the operator starts mongod with a CA file, and mongod then asks each
+# TLS client for a certificate of its own, which consumers do not have.
 #
 # Backups: with `backup` set, a Percona Backup for MongoDB agent beside each
 # member writes scheduled backups and the oplog to the store. To restore,
 # create a PerconaServerMongoDBRestore that names a PerconaServerMongoDBBackup
-# (`kubectl get psmdb-backup -n <namespace>`). The operator skips a backup that
-# comes due while no operator runs.
+# (`kubectl get psmdb-backup -n <namespace>`). When a backup came due while no
+# operator ran, the operator takes one as soon as it is back, if there was an
+# earlier scheduled backup.
 #
-# Backup memory: the agent sizes its buffers by the CPUs of the node. The
-# package backs up and restores one collection at a time and sets GOMEMLIMIT
+# Users after a restore: a `logical` restore replaces every MongoDB user with
+# those in the backup. Restore with the `systemUsers` values from the time of
+# the backup, because the operator logs in with them. Then run the bootstrap
+# Job of each `psmdb-database` again (see that package), so that applications
+# get their current password.
+#
+# Backup memory: the agent sizes its upload buffers by the CPUs of the node.
+# The package backs up and restores one collection at a time and sets GOMEMLIMIT
 # to 80% of `backup.resources.limits.memory`. With the default limit, a
 # backup and a restore of 600 MB on a node with 32 CPUs reached 934 MiB of
 # 1 GiB. A node with more CPUs needs a higher limit.
@@ -102,8 +117,10 @@
 # new password does not restart MongoDB. Each member gives about 5,800 series.
 #
 # Upgrades: a new patch release of the image rolls the members one at a time,
-# the primary last. MongoDB moves up one major version at a time, and does not
-# go back to an older major version.
+# the primary last. MongoDB moves up one major version at a time. After the new
+# major version has run well, set `extraSpec.upgradeOptions.setFCV = true`: the
+# operator then raises MongoDB's feature compatibility version, which the next
+# major version needs, and going back is no longer possible.
 #
 # Network policy: with an enforcer, the package opens MongoDB (TCP 27017)
 # between the members and from the operator, and egress to the backup store
@@ -115,7 +132,6 @@
 #   out.replicaSet     the replica set name, `rs0`.
 #   out.systemUsers    the `systemUsers` secret, for psmdb-database.
 #   out.clusterName    the PerconaServerMongoDB's name.
-#   out.selector       the MongoDB pods' labels.
 #   out.tls            false: clients connect without TLS.
 #   out.extraImages    the images the operator runs in the MongoDB pods.
 #   out.version        the MongoDB version `image.tag` names.
@@ -128,8 +144,9 @@
 # over the store's settings, and `backup.configuration`, merged over the
 # backup agent's options. The fields each refuses are listed on it.
 #
-# Limits: one replica set. Sharding, arbiters, and access from outside the
-# cluster are not modelled. Backups take access keys only: the operator reads
+# Limits: one replica set. Sharding, arbiters, non-voting and hidden members,
+# search, and access from outside the cluster are refused, because the network
+# policy, the metrics, and `out.hosts` would not cover their pods. Backups take access keys only: the operator reads
 # the store from its own pod too, so a cloud identity on the MongoDB pods would
 # not cover it. Untested: `physical` backups and Amazon S3 itself.
 #
@@ -145,10 +162,6 @@
 let
   name = scope.instanceName;
   ns = scope.namespaceName;
-
-  # The PerconaServerMongoDB fields this package writes are those of the
-  # operator's 1.24 release.
-  supportedRelease = "1.24";
 
   replicaSet = "rs0";
   serviceName = "${name}-${replicaSet}";
@@ -214,16 +227,22 @@ in
     { config, ... }:
     [
       {
-        assertion =
-          builtins.stringLength serviceName <= 50 && builtins.match "[a-z]([-a-z0-9]*[a-z0-9])?" name != null;
-        message = "The Percona Operator names the StatefulSet and the Service \"${serviceName}\" after this instance and allows at most 50 lowercase letters, digits, and dashes, starting with a letter. That is ${toString (builtins.stringLength serviceName)} characters.";
-        fix = "Rename the instance to a name of at most 46 characters.";
+        assertion = builtins.stringLength name + builtins.stringLength replicaSet <= 50;
+        message = "The instance name \"${name}\" is ${toString (builtins.stringLength name)} characters. The Percona Operator allows at most 50 for that name and the replica set name \"${replicaSet}\" together.";
+        fix = "Rename the instance to a name of at most ${
+          toString (50 - builtins.stringLength replicaSet)
+        } characters.";
+      }
+      {
+        assertion = builtins.match "[a-z]([-a-z0-9]*[a-z0-9])?" name != null;
+        message = "The operator names a Service \"${serviceName}\" after this instance, and Kubernetes does not accept that name for a Service.";
+        fix = "Rename the instance. Use lowercase letters, digits, and dashes, and start with a letter.";
       }
       {
         assertion = kix.image.version config.image != null;
         option = "image.tag";
-        message = "image.tag \"${builtins.unsafeDiscardStringContext config.image.tag}\" does not start with a MongoDB version, so databases on this replica set cannot report which version they run on.";
-        fix = "Use a tag that starts with the version, such as \"8.0.38-16\".";
+        message = "image.tag \"${builtins.unsafeDiscardStringContext config.image.tag}\" names no MongoDB version that Kix can read, so applications cannot check that they support it.";
+        fix = "Use a tag that names the version, such as \"8.0.38-16\".";
       }
     ]
     ++ lib.optionals (config.backup != null) [
@@ -234,15 +253,6 @@ in
         fix = "Write minute, hour, day of month, month, and day of week, such as \"0 2 * * *\" for 02:00 UTC every day.";
       }
     ];
-
-  # An imported operator has no out.release; the build refuses it first.
-  deps.psmdbOperator.assertions = dep: [
-    {
-      assertion = !(dep.out ? release) || lib.versions.majorMinor dep.out.release == supportedRelease;
-      message = "This package writes the PerconaServerMongoDB fields of Percona Operator for MongoDB ${supportedRelease}, and the psmdbOperator dependency runs ${dep.out.release}.";
-      fix = "Update kix/packages/experimental/psmdb-cluster for that release.";
-    }
-  ];
 
   options = import ./options.nix { inherit lib kix availability; };
 
@@ -268,8 +278,8 @@ in
           else
             scope.fail {
               dependency = "psmdbOperator";
-              message = "The psmdbOperator dependency has no out.operandSelectors, as with an import. This package reads the operator's CRD handle and pod labels from it.";
-              fix = "Wire a managed psmdb-operator instance with deps.psmdbOperator = ref.<namespace>.<instance>.";
+              message = "The psmdbOperator dependency is not a psmdb-operator instance (for example, because it uses kix.mkImport), so Kix cannot create the PerconaServerMongoDB resource.";
+              fix = "Set deps.psmdbOperator = ref.<namespace>.<instance> to a packages.experimental.psmdb-operator instance.";
             };
         operatorScope = scope.forService psmdbOperator;
 
@@ -320,16 +330,18 @@ in
           if !backupOn && (storageCredentials != null || endpointService != null) then
             scope.fail {
               option = "backup";
-              message = "A storageCredentials or endpointService dependency is wired and backup is null, so nothing reads it and no backup is taken.";
-              fix = "Set backup.destinationPath to turn backups on, or remove the dependency.";
+              message = "This instance has a ${
+                if storageCredentials != null then "storageCredentials" else "endpointService"
+              } dependency, but backup is null, so no backups are taken.";
+              fix = "To turn backups on, set backup.destinationPath, such as \"s3://<bucket>/${name}\". To go without backups, remove the dependency from `deps`. If `deps` does not name it, Kix matched another instance in namespace ${ns} by its name or alias: remove that alias, and name the instance in `deps` where it is needed.";
             }
           else if !backupOn then
             null
           else if inClusterStore && bk.endpointUrl != null then
             scope.fail {
               option = "backup.endpointUrl";
-              message = "backup.endpointUrl and the endpointService dependency both name a store.";
-              fix = "Remove backup.endpointUrl to use the store in the cluster, or remove deps.endpointService.";
+              message = "backup.endpointUrl and the endpointService dependency both say where to store backups.";
+              fix = "To use the store in the cluster, remove backup.endpointUrl. To use the store at backup.endpointUrl, remove the endpointService dependency.";
             }
           else if !inClusterStore && bk.endpointScheme != null then
             scope.fail {
@@ -355,7 +367,7 @@ in
             scope.fail {
               dependency = "endpointService";
               message = "The endpointService dependency's root is not a Service that selects pods, so the package cannot let the operator reach the store.";
-              fix = "Wire an instance whose root is its S3 Service. For a store outside the cluster, remove the dependency and set backup.endpointUrl.";
+              fix = "Set deps.endpointService to an instance whose root is its S3 Service, such as a packages.experimental.garage instance. For a store outside the cluster, remove the dependency and set backup.endpointUrl.";
             };
 
         endpointUrl =
@@ -365,7 +377,20 @@ in
             }
           else
             bk.endpointUrl;
-        endpoint = if endpointUrl == null then null else kix.endpoints.parseUrl endpointUrl;
+        endpoint =
+          let
+            parsed = kix.endpoints.parseUrl endpointUrl;
+          in
+          if endpointUrl == null then
+            null
+          else if parsed == null then
+            scope.fail {
+              option = "backup.endpointUrl";
+              message = "backup.endpointUrl \"${endpointUrl}\" is not a URL with a host and an optional numeric port.";
+              fix = "Write it as https://<host>[:<port>].";
+            }
+          else
+            parsed;
 
         # The port of a store outside the cluster. Null for one inside.
         storeWorldPort =
@@ -373,20 +398,14 @@ in
             null
           else if endpointUrl == null then
             443
-          else if endpoint == null then
-            scope.fail {
-              option = "backup.endpointUrl";
-              message = "backup.endpointUrl \"${endpointUrl}\" is not a URL with a host and an optional numeric port.";
-              fix = "Write it as https://<host>[:<port>].";
-            }
           else if
             kix.endpoints.isClusterHost clusterConfig.clusterDomain endpoint.host
             && kix.endpoints.egressEnforced scope
           then
             scope.fail {
               option = "backup.endpointUrl";
-              message = "backup.endpointUrl is \"${endpointUrl}\", a host inside the cluster. This cluster blocks outgoing traffic that no network policy allows, and backup.endpointUrl opens only stores outside the cluster.";
-              fix = "Remove backup.endpointUrl and wire the store with deps.endpointService = ref.<namespace>.<instance>.";
+              message = "backup.endpointUrl is \"${endpointUrl}\", an address inside the cluster. For backup.endpointUrl, Kix writes a network policy that allows only addresses outside the cluster, so backups could not reach this store.";
+              fix = "Remove backup.endpointUrl, and set deps.endpointService = ref.<namespace>.<instance> to the instance that runs the store.";
             }
           else
             endpoint.port;
@@ -403,7 +422,7 @@ in
           # The `minio` store type takes host:port here and the scheme in
           # `secure` (e2e-tests/demand-backup-physical-minio-native upstream).
           endpointUrl = lib.removePrefix "http://" (lib.removePrefix "https://" endpointUrl);
-          secure = lib.hasPrefix "https://" endpointUrl;
+          secure = endpoint.scheme == "https";
         };
         # Percona Backup for MongoDB talks to a store that is not Amazon S3
         # through its own client, with the type `minio`.
@@ -413,14 +432,20 @@ in
           ${storeType} = kix.mergeGuarded {
             inherit scope;
             option = "backup.extraStorage";
-            locked = map (f: [ f ]) [
-              "bucket"
-              "prefix"
-              "region"
-              "endpointUrl"
-              "secure"
-              "credentialsSecret"
-            ];
+            locked =
+              lib.mapAttrsToList
+                (field: use: {
+                  path = [ field ];
+                  inherit use;
+                })
+                {
+                  bucket = "backup.destinationPath";
+                  prefix = "backup.destinationPath";
+                  region = "backup.region";
+                  endpointUrl = "backup.endpointUrl";
+                  secure = "backup.endpointUrl";
+                  credentialsSecret = "deps.storageCredentials";
+                };
           } storeBase bk.extraStorage;
         };
 
@@ -449,7 +474,7 @@ in
           if builtins.any (e: (e.name or null) == "HOME") extra then
             scope.fail {
               option = "extraReplset.env";
-              message = "extraReplset.env sets HOME, which the package sets to \"/\". With another home directory, mongosh cannot write its files and the operator cannot start the replica set.";
+              message = "extraReplset.env sets HOME, which the package sets to \"/\" so that mongosh writes its files to a volume. When mongosh cannot write to its home directory, the operator cannot start the replica set.";
               fix = "Remove HOME from extraReplset.env.";
             }
           else
@@ -476,6 +501,12 @@ in
                 }
                 [ "serviceAccountName" ]
                 [ "expose" ]
+                # The operator gives these pods another component label, which
+                # no policy or Service of this package selects
+                # (pkg/naming/labels.go upstream).
+                [ "arbiter" ]
+                [ "nonvoting" ]
+                [ "hidden" ]
               ];
             }
             (
@@ -542,6 +573,9 @@ in
                   use = "backup";
                 }
                 [ "sharding" ]
+                # Its pods have a label of their own too, and the operator
+                # writes a login for them into the `systemUsers` Secret.
+                [ "search" ]
                 [
                   "secrets"
                   "users"
@@ -571,7 +605,7 @@ in
             (
               {
                 # The operator applies the behavior of this release to the
-                # resource, and refuses one more than two minors behind it.
+                # resource.
                 crVersion = operator.release;
                 image = kix.image.ref config.image;
                 clusterServiceDNSSuffix = "svc.${clusterConfig.clusterDomain}";
@@ -621,8 +655,8 @@ in
                     };
                     restoreOptions = {
                       numParallelCollections = 1;
-                      # Unset, a restore takes 256 MiB of download buffers
-                      # for each CPU (pbm/storage/download.go).
+                      # Unset, a restore takes at least 256 MiB of download
+                      # buffers for each CPU (pbm/storage/download.go).
                       maxDownloadBufferMb = 256;
                     };
                   } bk.configuration;
@@ -630,7 +664,11 @@ in
                   tasks = [
                     (
                       {
-                        name = "scheduled";
+                        # The operator keeps running a schedule as it first
+                        # read it until the schedule, the store, or this name
+                        # changes (createOrUpdateBackupTaskAt in
+                        # pkg/controller/perconaservermongodb/backup.go).
+                        name = "scheduled-${bk.type}";
                         enabled = true;
                         inherit (bk) schedule type;
                         storageName = "main";
@@ -944,7 +982,6 @@ in
             inherit hosts replicaSet;
             systemUsers = users;
             clusterName = self.cluster.out.name;
-            selector = podSelector;
             tls = false;
             extraImages = [
               (kix.image.ref config.image)

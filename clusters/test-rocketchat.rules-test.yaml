@@ -24,7 +24,7 @@ tests:
               job: "rocketchat"
             exp_annotations:
               summary: "Rocket.Chat is down."
-              description: "Rocket.Chat chat/rocketchat has not answered a scrape for 10 minutes, so people cannot chat. Check the pod of the Deployment rocketchat in namespace chat and its log. A start after an upgrade can take several minutes while the database migrates."
+              description: "Rocket.Chat chat/rocketchat has not answered Prometheus for 10 minutes. It is probably down, so people cannot chat. Check the pod of the Deployment rocketchat in namespace chat and its log. A start after an upgrade can take several minutes while the database migrates."
   # Nothing is scraped at all: absent() keeps namespace and job.
   - interval: 1m
     input_series:
@@ -40,7 +40,7 @@ tests:
               job: "rocketchat"
             exp_annotations:
               summary: "Rocket.Chat is down."
-              description: "Rocket.Chat chat/rocketchat has not answered a scrape for 10 minutes, so people cannot chat. Check the pod of the Deployment rocketchat in namespace chat and its log. A start after an upgrade can take several minutes while the database migrates."
+              description: "Rocket.Chat chat/rocketchat has not answered Prometheus for 10 minutes. It is probably down, so people cannot chat. Check the pod of the Deployment rocketchat in namespace chat and its log. A start after an upgrade can take several minutes while the database migrates."
   # A restart takes five minutes.
   - interval: 1m
     input_series:

@@ -26,8 +26,8 @@
 # turns off the version lookup, so nothing is sent.
 #
 # Network policy: the operator needs the API server, through which it also
-# runs commands in MongoDB pods (`pods/exec`). Its traffic to the MongoDB pods and to a backup store comes
-# from psmdb-cluster, which knows both.
+# runs commands in MongoDB pods (`pods/exec`). psmdb-cluster allows its traffic
+# to the MongoDB pods and to a backup store.
 #
 # `out`:
 #   out.crds.PerconaServerMongoDB, out.crds.PerconaServerMongoDBBackup,
@@ -62,15 +62,19 @@
 # MAX_CONCURRENT_RECONCILES) and the instance's `partsOverlays`.
 #
 # Limits: the metrics endpoint is plain HTTP, as upstream ships it. The
-# operator takes backup schedules from memory, so a backup due while no
-# operator runs is skipped (`startingDeadlineSeconds` on the custom resource).
+# ClusterRole, taken from upstream as it is, lets the operator write Secrets,
+# create pods, and run commands in pods in every namespace, so whoever controls
+# the operator pod controls the cluster. A restore reports `error` when the
+# operator looks at it again after its backup was deleted, even when the
+# restore had succeeded, so take a PerconaServerMongoDBRestore out of the
+# cluster definition once it is `ready`.
 #
 # Moving to another release: set `release` and the digest of `image` (`crane
 # digest docker.io/percona/percona-server-mongodb-operator:<release>`), move
 # the tag in crds/sources.txt and rbac/sources.txt, run
 # `uv run scripts/vendor-crds.py psmdb-operator`, compare the Deployment with
-# deploy/cw-operator.yaml, and update `supportedRelease` and the operand
-# images in psmdb-cluster from the release notes.
+# deploy/cw-operator.yaml, and in psmdb-cluster update the operand images from
+# the release notes and check each field it writes against the new definition.
 
 {
   scope,
@@ -113,8 +117,6 @@ let
         "app.kubernetes.io/component" = "mongod";
       };
   };
-
-  fieldRef = path: { valueFrom.fieldRef.fieldPath = path; };
 in
 {
   meta = {
@@ -189,8 +191,7 @@ in
             defaults = {
               LOG_STRUCTURED = "true";
               LOG_LEVEL = "INFO";
-              # The interval upstream's manifest sets.
-              RESYNC_PERIOD = "5s";
+              # The intervals upstream's manifest sets.
               RECONCILE_INTERVAL = "5s";
               BACKUP_RECONCILE_INTERVAL = "5s";
               RESTORE_RECONCILE_INTERVAL = "5s";
@@ -198,15 +199,10 @@ in
             };
             owned = [
               {
-                # The operator finds its own image by reading the pod named
-                # by HOSTNAME, which the kubelet sets
-                # (pkg/controller/perconaservermongodb/psmdb_controller.go).
-                vars = {
-                  POD_NAME = fieldRef "metadata.name";
-                  OPERATOR_NAME = name;
-                };
-                from = "the instance";
-                fix = "Remove it.";
+                # pkg/controller/perconaservermongodb/psmdb_controller.go
+                # upstream.
+                names = [ "HOSTNAME" ];
+                reason = "the operator finds its own pod, and from it the image to copy into MongoDB pods, by this name, which Kubernetes sets.";
               }
               {
                 vars.WATCH_NAMESPACE = "";
@@ -341,16 +337,15 @@ in
             readiness = {
               path = "/status/state";
               equals = "ready";
+              # The controller does nothing more with a restore in this state
+              # (pkg/controller/perconaservermongodbrestore/psmdb_restore_controller.go).
               failed = [
                 {
                   path = "/status/state";
                   equals = "error";
                 }
-                {
-                  path = "/status/state";
-                  equals = "rejected";
-                }
               ];
+              # The status has no generation.
               observedGeneration = false;
             };
           };
@@ -359,6 +354,8 @@ in
             controller = self.deployment;
             # A replication job between two clusters, which hold the data.
             holdsData = false;
+            # No readiness: `running`, `paused`, and `finalized` are all states
+            # a healthy job stays in, and a readiness rule takes one.
           };
         };
 

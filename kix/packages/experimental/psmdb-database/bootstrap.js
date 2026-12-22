@@ -7,9 +7,10 @@ const env = process.env;
 // kubelet expands it there. MongoDB itself would accept any other character.
 if (!/^[A-Za-z0-9._~-]+$/.test(env.NEW_PASSWORD)) {
   print(
-    "The password of user " + env.NEW_USER + " contains a character that a " +
-      "MongoDB connection string cannot hold as it is. Use only letters, " +
-      "digits, '.', '_', '~', and '-' in the password, and deploy again."
+    "The password of user " + env.NEW_USER + " is empty or contains a " +
+      "character other than letters, digits, '.', '_', '~', and '-'. A " +
+      "MongoDB connection string cannot hold other characters as they are. " +
+      "Change the password, and deploy again."
   );
   quit(1);
 }

@@ -139,7 +139,7 @@
               "physical"
             ];
             default = "logical";
-            description = "`logical` dumps the documents, and a restore works while the replica set runs. `physical` copies the data files, which is faster for large databases, and a restore restarts every member.";
+            description = "`logical` dumps the documents, and a restore works while the replica set runs. `physical` copies the data files, which is faster for large databases, and a restore restarts every member. A new type starts a new series of scheduled backups, and `keep` no longer deletes those of the old type.";
           };
           pointInTimeRecovery = lib.mkOption {
             type = lib.types.bool;
@@ -195,7 +195,7 @@
           slowOpThresholdMs: 200
       '';
     };
-    description = "Merged over the replica set (`spec.replsets[0]`). Refused: `name`, `size`, `resources`, `volumeSpec`, `serviceAccountName`, and `expose`. `configuration` is mongod.conf, and Kix does not read it: leave `net.port`, `net.tls`, and `security` out of it. `env` is added to the mongod container's variables and may not set `HOME`. `topologySpreadConstraints` and `affinity` replace the placement derived from the availability level, and at `node` and `zone` must still keep the members on separate nodes or zones (`[K3077]`).";
+    description = "Merged over the replica set (`spec.replsets[0]`). Refused: `name`, `size`, `resources`, `volumeSpec`, `serviceAccountName`, `expose`, `arbiter`, `nonvoting`, and `hidden`. `configuration` is mongod.conf, and Kix does not read it: leave `net.port`, `net.tls`, and `security` out of it. `env` is added to the mongod container's variables and may not set `HOME`. `topologySpreadConstraints` and `affinity` replace the placement derived from the availability level, and at `node` and `zone` must still keep the members on separate nodes or zones (`[K3077]`).";
   };
 
   extraSpec = lib.mkOption {
@@ -204,6 +204,6 @@
     example = {
       updateStrategy = "RollingUpdate";
     };
-    description = "Merged over the `PerconaServerMongoDB` spec. Refused: `crVersion`, `image`, `initImage`, `replsets` (use `extraReplset`), `backup`, `sharding`, `secrets.users`, `secrets.encryptionKey`, `tls.mode`, `clusterServiceDNSSuffix`, `clusterServiceDNSMode`, `unmanaged`, `upgradeOptions.apply`, `unsafeFlags.replsetSize`, and `pause`.";
+    description = "Merged over the `PerconaServerMongoDB` spec. Refused: `crVersion`, `image`, `initImage`, `replsets` (use `extraReplset`), `backup`, `sharding`, `search`, `secrets.users`, `secrets.encryptionKey`, `tls.mode`, `clusterServiceDNSSuffix`, `clusterServiceDNSMode`, `unmanaged`, `upgradeOptions.apply`, `unsafeFlags.replsetSize`, and `pause`.";
   };
 }

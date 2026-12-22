@@ -27,13 +27,18 @@ let
       else
         scope.fail {
           option = "metrics.maxBackupAge";
-          message = "backup.schedule \"${config.backup.schedule}\" does not show how often backups run, so MongoDBBackupMissing has no threshold.";
-          fix = "Set metrics.maxBackupAge to twice the longest gap between two runs plus the time a backup takes, such as \"15d\" for a weekly schedule.";
+          message = "Kix cannot work out from backup.schedule \"${config.backup.schedule}\" how often backups run, so the alert MongoDBBackupMissing has no threshold.";
+          fix = "Set metrics.maxBackupAge to twice the longest gap between two runs plus the time a backup takes, such as \"63d\" for a monthly schedule.";
         };
+  # How long backups may be configured before the first one must have completed.
+  # The rule looks this far back, so it stays under the 15 days that Prometheus
+  # keeps by default, and over one week for a weekly schedule.
   firstBackupWindow =
-    if kix.durations.toSeconds backupAge < kix.durations.toSeconds "24h" then backupAge else "24h";
+    if kix.durations.toSeconds backupAge < kix.durations.toSeconds "8d" then backupAge else "8d";
   doneTs = "max by (namespace, job) (mongodb_pbm_backup_last_transition_ts{${sel},status=\"done\"})";
-  configuredAgo = "max by (namespace, job) (mongodb_pbm_cluster_backup_configured{${sel}} offset ${firstBackupWindow})";
+  configured =
+    offset: "max by (namespace, job) (mongodb_pbm_cluster_backup_configured{${sel}}${offset}) == 1";
+  recoveryPointTs = "max by (namespace, job) (mongodb_pbm_cluster_pitr_recovery_point_ts{${sel}})";
   backups = "kubectl get psmdb-backup -n ${ns}";
 in
 kix.alerts {
@@ -43,7 +48,7 @@ kix.alerts {
       "for" = "5m";
       severity = "critical";
       summary = "No member of a MongoDB replica set answers.";
-      description = "No member of ${replicaSet} has answered the metrics exporter for 5 minutes, so clients cannot connect. Check ${status} and the logs of the pods ${name}-rs0-0 and up.";
+      description = "No member of ${replicaSet} has answered the metrics exporter for 5 minutes, so clients probably cannot connect either. Check ${status} and the logs of the pods ${name}-rs0-0 and up.";
     };
     MongoDBExporterDown = {
       expr = "absent(mongodb_up{${sel}})";
@@ -57,7 +62,7 @@ kix.alerts {
       "for" = "5m";
       severity = "critical";
       summary = "A MongoDB replica set has no primary.";
-      description = "The members of ${replicaSet} that answer have had no primary for 5 minutes, so every write fails. A primary needs a majority of the members. Check ${status} and the logs of the pods that are not ready.";
+      description = "No member of ${replicaSet} that answers the metrics exporter has been the primary for 5 minutes, so writes probably fail. A primary needs a majority of the members. Check ${status} and the logs of the pods that are not ready.";
     };
     MongoDBConnectionsHigh = {
       expr = "max by (namespace, job, instance) (mongodb_ss_connections{${sel},conn_type=\"current\"} / ignoring (conn_type) (mongodb_ss_connections{${sel},conn_type=\"current\"} + ignoring (conn_type) mongodb_ss_connections{${sel},conn_type=\"available\"})) > 0.8";
@@ -93,7 +98,9 @@ kix.alerts {
         description = "The last completed backup of ${replicaSet} is {{ $value | humanizeDuration }} old, over ${backupAge} (metrics.maxBackupAge). Check ${backups} and the log of the backup-agent containers.";
       };
       MongoDBBackupNeverCompleted = {
-        expr = "${configuredAgo} == 1 unless on (namespace, job) ${doneTs}";
+        # Without the second condition, an exporter that stops answering would
+        # look like a replica set without backups.
+        expr = "${configured " offset ${firstBackupWindow}"} and on (namespace, job) ${configured ""} unless on (namespace, job) ${doneTs}";
         "for" = "15m";
         severity = "warning";
         summary = "A MongoDB replica set has never completed a backup.";
@@ -103,17 +110,19 @@ kix.alerts {
         expr = "max by (namespace, job, type) (mongodb_pbm_cluster_backup_failures_since_last_success{${sel}}) > 0";
         "for" = "5m";
         severity = "warning";
-        summary = "The latest backup of a MongoDB replica set failed.";
-        description = "Backups of ${replicaSet} have failed since the last one that completed. Failed {{ $labels.type }} backups: {{ $value }}. The alert clears when a backup completes. ${backups} shows the error.";
+        summary = "Backups of a MongoDB replica set fail.";
+        description = "{{ $value }} {{ $labels.type }} backups of ${replicaSet} have failed since the last {{ $labels.type }} backup that completed. The alert clears when a {{ $labels.type }} backup completes. For the error, run ${backups} -o yaml and read status.error.";
       };
     }
     // lib.optionalAttrs config.backup.pointInTimeRecovery {
       MongoDBOplogUploadStalled = {
-        expr = "time() - max by (namespace, job) (mongodb_pbm_cluster_pitr_recovery_point_ts{${sel}}) > 3600";
+        # The second half covers a replica set that has a backup and has never
+        # uploaded any oplog.
+        expr = "time() - ${recoveryPointTs} > 3600 or (time() - min by (namespace, job) (mongodb_pbm_backup_last_transition_ts{${sel},status=\"done\"}) > 3600 unless on (namespace, job) ${recoveryPointTs})";
         "for" = "15m";
         severity = "warning";
         summary = "Point-in-time recovery of a MongoDB replica set is falling behind.";
-        description = "The newest oplog uploaded for ${replicaSet} is {{ $value | humanizeDuration }} old. A restore cannot reach any later moment. Uploads run every ten minutes and pause during a logical backup. Check the log of the backup-agent containers.";
+        description = "${replicaSet} has uploaded no oplog for {{ $value | humanizeDuration }}. For that time, a restore can only return to a completed backup, not to a moment you choose. Uploads run every ten minutes and pause during a logical backup. After a restore they start again with the next completed backup. Check the log of the backup-agent containers.";
       };
     }
   );

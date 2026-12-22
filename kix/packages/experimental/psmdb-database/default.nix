@@ -2,8 +2,11 @@
 # `psmdb-cluster` replica set. An application depends on this package, never
 # on the replica set, whose own users administer every database.
 #
-# The user lives in the application's database, so it can log in to that
+# The user is stored in the application's database, and its roles cover that
 # database only. MongoDB creates the database itself with the first write.
+# The package creates the user with a Job rather than through the operator,
+# whose `users` field sits in the replica set's own resource, which belongs
+# to another instance.
 #
 # How it works:
 #   1. `credentials`, a Secret in this (the application's) namespace with the
@@ -52,6 +55,16 @@
 # Removing an instance leaves its database and its user on the replica set.
 # Kix does not list the data as something the removal deletes.
 #
+# One instance per user: two instances that name the same user of the same
+# database on one replica set fail the build, because each would set its own
+# password. For a second login to a database, set `database` to its name and
+# give `user` another value.
+#
+# After a restore: a backup brings back the users and passwords from the time
+# it was taken. Delete the bootstrap Job
+# (`kubectl delete job <instance>-<namespace>-bootstrap -n <the replica set's
+# namespace>`) and deploy again, so the Job sets the current password.
+#
 # `out` is the `mongodbDatabase` contract
 # (`kix.contracts.experimental.mongodbDatabase`):
 #   out.hosts         each member as host:port, with an edge to the Job, so an
@@ -62,8 +75,6 @@
 #   out.credentials   the Secret with `username` and `password`.
 #   out.tls           whether clients must connect with TLS.
 #   out.version       the MongoDB version.
-#   and, beyond the contract, out.roles, the roles the user has on the
-#   database.
 #
 # Limits: with a password that does not come from a SOPS file, a changed
 # value does not run the Job again, because the build cannot see it. Delete
@@ -83,12 +94,18 @@ let
   contract = kix.contracts.experimental.mongodbDatabase;
 
   # A replica set is shared across namespaces, so the name carries the
-  # namespace.
-  defaultIdentifier = lib.replaceStrings [ "-" ] [ "_" ] "${ns}_${name}";
+  # namespace. Kubernetes names hold no underscore, so `team-a` with `chat`
+  # and `team` with `a-chat` give different names.
+  defaultIdentifier = "${ns}_${name}";
 
   # Both go into a connection string without escaping. MongoDB allows a
   # database name fewer than 64 bytes.
-  identifier = lib.types.strMatching "[A-Za-z_][A-Za-z0-9_-]{0,62}";
+  identifier = lib.types.strMatching "[A-Za-z0-9_][A-Za-z0-9_-]*";
+
+  # Instances in different namespaces may share a name and a replica set, so
+  # what this package puts beside the replica set carries its own namespace.
+  serverSideName = "${name}-${ns}";
+  jobName = "${serverSideName}-bootstrap";
 in
 {
   meta = {
@@ -112,27 +129,49 @@ in
           ]);
         option = "database";
         message = "database is \"${config.database}\", which MongoDB keeps for itself.";
-        fix = "Choose another name, or remove the option to use \"${defaultIdentifier}\".";
+        fix = "Set database to another name, or remove it to use \"${defaultIdentifier}\".";
       }
-    ];
+      {
+        # Kubernetes copies a Job's name into a label of its pods.
+        assertion = builtins.stringLength jobName <= 63;
+        message = "The Job that creates the MongoDB user would be named \"${jobName}\", which is ${toString (builtins.stringLength jobName)} characters. Kubernetes allows a Job at most 63.";
+        fix = "Shorten the instance name, or use a shorter namespace name.";
+      }
+    ]
+    # A default that is too long comes with a Job name that is, and the check
+    # above covers both.
+    ++
+      map
+        (option: {
+          assertion = config.${option} == defaultIdentifier || builtins.stringLength config.${option} <= 63;
+          inherit option;
+          message = "${option} is \"${config.${option}}\", which is ${
+            toString (builtins.stringLength config.${option})
+          } characters. This package allows at most 63.";
+          fix = "Set ${option} to a shorter name.";
+        })
+        [
+          "database"
+          "user"
+        ];
 
   options = {
     database = lib.mkOption {
       type = identifier;
       default = defaultIdentifier;
-      defaultText = lib.literalExpression ''"<namespace>_<instance>", dashes as underscores'';
-      description = "Database name, at most 63 characters. Defaults to the namespace and the instance name, joined by an underscore, with dashes as underscores.";
+      defaultText = lib.literalExpression ''"<namespace>_<instance>"'';
+      description = "Database name, at most 63 characters. Defaults to the namespace and the instance name, joined by an underscore.";
     };
 
     user = lib.mkOption {
       type = identifier;
       default = defaultIdentifier;
-      defaultText = lib.literalExpression ''"<namespace>_<instance>", dashes as underscores'';
-      description = "User to create in the database. Defaults to the namespace and the instance name, joined by an underscore, with dashes as underscores.";
+      defaultText = lib.literalExpression ''"<namespace>_<instance>"'';
+      description = "User to create in the database, at most 63 characters. Defaults to the namespace and the instance name, joined by an underscore. No other instance on the replica set may create the same user in the same database.";
     };
 
     roles = lib.mkOption {
-      type = lib.types.listOf (
+      type = lib.types.nonEmptyListOf (
         lib.types.enum [
           "read"
           "readWrite"
@@ -167,14 +206,10 @@ in
         else
           scope.fail {
             dependency = "mongodb";
-            message = "The mongodb dependency has no out.systemUsers, so there is no login to create the user with. Only a psmdb-cluster instance has one.";
-            fix = "Wire a psmdb-cluster instance with deps.mongodb = ref.<namespace>.<instance>. For a database on a server that Kix does not run, remove this instance and give the application a kix.mkImport with the fields of the mongodbDatabase contract.";
+            message = "The mongodb dependency is not a psmdb-cluster instance, so it has no administrator login (out.systemUsers) to create the user with.";
+            fix = "Set deps.mongodb = ref.<namespace>.<instance> to a packages.experimental.psmdb-cluster instance. If Kix does not run the MongoDB server, remove this instance and give the application a kix.mkImport with out.hosts, out.replicaSet, out.database, and out.credentials.";
           };
       backendScope = scope.forService mongodb;
-      # Instances in different namespaces may share a name and a replica
-      # set, so what this package puts beside the replica set carries its
-      # own namespace.
-      serverSideName = "${name}-${ns}";
 
       passwordSecret = kix.contracts.secret.helpers.use {
         inherit scope;
@@ -192,8 +227,8 @@ in
         else
           scope.fail {
             dependency = "password";
-            message = "The password dependency is the Secret \"${passwordSecret.out.name}\", which Kix does not fill from a SOPS file. The application then reads its login from that Secret, and the Secret lists no `username` key.";
-            fix = "Add `username` with the value \"${config.user}\" to that Secret and to its keys, or use a packages.secret with a SOPS source.";
+            message = "The Secret \"${passwordSecret.out.name}\" of the password dependency lists no `username` key. Kix does not fill this Secret from a SOPS file, so the application reads its username from it too.";
+            fix = "Use a packages.secret with a SOPS `source` for the password, and Kix writes the username itself. Or add `username` with the value \"${config.user}\" to the Secret and to the `keys` of its instance, and create the Secret \"${serverSideName}-bootstrap-password\" with the same password under the key `password` in namespace ${backendScope.namespaceName}.";
           };
 
       labels = {
@@ -244,15 +279,21 @@ in
             keys = [ "password" ];
           };
 
+      # Named after the user it creates, so that two instances that create the
+      # same user of the same database on this replica set fail the build as
+      # duplicates.
       bootstrapFiles = backendScope.mkResource {
         apiVersion = "v1";
         kind = "ConfigMap";
-        name = "${serverSideName}-bootstrap";
+        name = "${builtins.unsafeDiscardStringContext server.clusterName}-database-user-${
+          builtins.substring 0 12 (builtins.hashString "sha256" "${config.database}/${config.user}")
+        }";
         inherit labels;
         data."bootstrap.js" = builtins.readFile ./bootstrap.js;
       };
 
       bootstrapMount = kix.mount.configMap self.bootstrapFiles {
+        name = "bootstrap";
         mountPath = "/bootstrap";
         readOnly = true;
       };
@@ -265,7 +306,7 @@ in
 
       bootstrapJob =
         {
-          name = "${serverSideName}-bootstrap";
+          name = jobName;
           inherit labels;
           spec = {
             backoffLimit = 10;
@@ -351,7 +392,7 @@ in
         out = contract.check scope {
           hosts = map (scope.augmentEdge [ self.bootstrapJob ]) server.hosts;
           inherit (server) replicaSet version tls;
-          inherit (config) database roles;
+          inherit (config) database;
           authSource = config.database;
           credentials = self.credentials;
         };

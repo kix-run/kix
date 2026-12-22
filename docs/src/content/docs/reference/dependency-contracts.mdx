@@ -213,7 +213,7 @@ A `kix.mkImport` only needs to set `serviceUrl`. When `tenants` is omitted, cons
 
 ## Mail (`kix.contracts.smtp`)
 
-`kix.contracts.smtp` (`kix/contracts/stable/smtp.nix`) defines the contract for the optional `smtp ? null` dependency taken by packages that send email (`grafana`, `immich`, `keycloak`, `plausible`, and `vaultwarden`).
+`kix.contracts.smtp` (`kix/contracts/stable/smtp.nix`) defines the contract for the optional `smtp ? null` dependency taken by packages that send email (`grafana`, `immich`, `keycloak`, `plausible`, `rocketchat`, and `vaultwarden`).
 
 ### `smtp` fields
 
@@ -239,7 +239,7 @@ A `kix.mkImport` only needs to set `serviceUrl`. When `tenants` is omitted, cons
 ### Consumer mailer constraints
 
 When `smtp` is wired, consuming packages refuse overlapping SMTP keys in `env` or `settings` and check that `tls` and `port` match their mailer's behavior:
-- **`plausible` and `immich`**: Require `tls = "implicit"` whenever `out.credentials` is set, because their mailers send credentials in clear text if a server on a `starttls` port does not offer `STARTTLS`.
+- **`plausible`, `immich`, and `rocketchat`**: Require `tls = "implicit"` whenever `out.credentials` is set, because their mailers send credentials in clear text if a server on a `starttls` port does not offer `STARTTLS`.
 - **`grafana`**: Uses implicit TLS only on port 465, so it refuses `tls = "implicit"` on any port other than 465 and refuses `tls = "starttls"` or `"none"` on port 465.
 
 ### Importing an SMTP server
@@ -366,7 +366,7 @@ When the external identity provider has a single issuer URL, declare a `kix.mkIm
 | Field | Required | Type / shape | Description |
 | --- | --- | --- | --- |
 | `hosts` | Yes | non-empty list of `host:port` | Address of every replica set member. A driver finds the primary through any member it can reach. |
-| `database` | Yes | `str` | Database name. |
+| `database` | Yes | `str` | Database name, without spaces or characters MongoDB refuses (such as `/`, `.`, `$`, and `"`). |
 | `replicaSet` | Yes | `str` | Replica set name. |
 | `credentials` | Yes | secret (`username`, `password`) | Secret or secret instance in the consumer's namespace exposing `out.keyRef "username"` and `out.keyRef "password"`. |
 | `authSource` | No (required on provider `check`) | `str` | Database that holds the user. Consumers use `database` when it is absent. |

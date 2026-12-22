@@ -5,11 +5,11 @@
 # psmdb-cluster with metrics, a daily backup and the oplog going to an
 # in-cluster S3 store (./s3-test-store.nix), a retention count, and entries in
 # each escape hatch. `mongodb-ha` is at availability `zone`, so it has three
-# members in three zones, for failover and the rules that need more than one. In `apps`, `app-db` is a psmdb-database on
-# `mongodb` whose password comes from a SOPS file, and `app-db-ha` one on
-# `mongodb-ha` with the `dbOwner` role. A probe Job beside each
-# (./mongodb-probe.nix) writes and reads with the credentials it was given
-# and checks that it cannot read the `admin` database.
+# members in three zones, for failover and the rules that need more than one.
+# In `apps`, `app-db` is a psmdb-database on `mongodb` whose password comes
+# from a SOPS file, and `app-db-ha` one on `mongodb-ha` with the `dbOwner`
+# role. A probe Job beside each (./mongodb-probe.nix) writes and reads with the
+# credentials it was given and checks that it cannot read the `admin` database.
 #
 # No Prometheus server runs. prometheus-operator installs the kinds, and
 # test-psmdb.rules-test.yaml beside this file tests the alert rules.
