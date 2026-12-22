@@ -6,3 +6,4 @@ Decision required from Adam:
 - (a) Recommended. Treat `ErrImagePull` and `ImagePullBackOff` as not final, and show the last pull message when the readiness wait times out. A bad image name then costs the full timeout.
 - (b) Count only `InvalidImageName` as final at once, and also an error that persists through N back-off cycles.
 - (c) Keep the phrase lists.
+- Hit again 2026-12-22 while testing the external-secrets 3.0.0 upgrade. On two new kind clusters, the first of three pulls of the same `ghcr.io/external-secrets/external-secrets:v2.15.0` digest failed with "not found", the deploy stopped, and the kubelet had the image 12 seconds later. A second deploy worked.
