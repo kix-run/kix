@@ -31,7 +31,7 @@
 #                                  `metrics.enabled`.
 #
 # One instance per cluster (`conflictsWith`): the definitions are
-# cluster-wide, and both operators watch every namespace.
+# cluster-wide, and the Rook operator watches every namespace.
 #
 # Node requirements: the node plugins use the `rbd` and `ceph` kernel
 # modules of the node. GKE's Container-Optimized OS has no `rbd` module, so
@@ -702,8 +702,8 @@ in
                       env = kix.mkEnvVars {
                         OPERATOR_NAMESPACE.valueFrom.fieldRef.fieldPath = "metadata.namespace";
                         CSI_SERVICE_ACCOUNT_PREFIX = "ceph-csi-";
-                        # Empty: Rook creates the connection of each Ceph
-                        # cluster in the cluster's own namespace.
+                        # Empty: this namespace only. Rook creates the
+                        # connection of every Ceph cluster here.
                         WATCH_NAMESPACE = "";
                       };
                       ports = [ (kix.port "health" csiHealthPort) ];

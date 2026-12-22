@@ -24,8 +24,10 @@
 # class has reclaimPolicy Delete (the default). When the instance is gone and
 # a deploy runs with `--prune`, Kix deletes the CephBlockPool, and Rook holds
 # the deletion until the pool has no volumes or snapshots
-# (pkg/operator/ceph/pool/dependents.go upstream). The deploy then fails and
-# the data stays. The annotation rook.io/force-deletion skips that check.
+# (handleDeletionBlocked in pkg/operator/ceph/pool/controller.go upstream).
+# The deploy then fails and the data stays. Do not set the annotation
+# rook.io/force-deletion: it tells Rook to delete every volume and snapshot
+# in the pool.
 #
 # Dependencies:
 #   cephCluster                    in the same namespace.

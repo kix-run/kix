@@ -137,7 +137,10 @@
 #   out.dashboard             { host; port; }, or null.
 #   out.version               the Ceph version `image.tag` names.
 #
-# root = the CephCluster. A deploy waits until its phase is Ready.
+# root = the CephCluster. A deploy waits until its phase is Ready. Rook also
+# reports Ready when it skipped a disk, for example because the disk holds a
+# file system. Ceph then reports HEALTH_WARN if too few disks are left, so
+# check `kubectl get cephcluster` after the first deploy.
 
 {
   scope,
@@ -185,6 +188,12 @@ let
 
   podLabels.rook_cluster = ns;
   labelsOf = app: podLabels // { inherit app; };
+
+  # Rook reads the version of the Ceph image with a Job for the CephCluster
+  # and one more for every file system and object store. Each has another
+  # `app` label and no `rook_cluster`, so the package gives them one label in
+  # common for the network policy.
+  versionJobLabels."app.kubernetes.io/component" = "ceph-version-job";
 
   sets = config: lib.attrsToList config.storage.volumeSets;
   setCount = config: lib.foldl' (n: s: n + s.value.count) 0 (sets config);
@@ -265,6 +274,18 @@ let
         path = [ "dashboard" ];
         use = "dashboard.enabled";
       }
+    ]
+    ++ [
+      [
+        "labels"
+        "cmdreporter"
+      ]
+      # Rook lets `all` win over `cmdreporter`.
+      [
+        "labels"
+        "all"
+        "app.kubernetes.io/component"
+      ]
     ]
     ++ lib.optional (atLeast "node") [
       "placement"
@@ -675,6 +696,7 @@ in
           };
           # Linux before 7.0 cannot use Ceph's newer key type for volumes.
           security.cephx.csi.keyType = "aes";
+          labels.cmdreporter = versionJobLabels;
           crashCollector.disable = false;
           logCollector.enabled = false;
           disruptionManagement.managePodBudgets = true;
@@ -1001,9 +1023,10 @@ in
           mgr = apiServerPolicy "mgr" (labelsOf "rook-ceph-mgr");
           osd = apiServerPolicy "osd" (labelsOf "rook-ceph-osd");
           osdPrepare = apiServerPolicy "osd-prepare" (labelsOf "rook-ceph-osd-prepare");
-          # The Job that reads the version of the Ceph image. It carries no
-          # other label.
-          cmdReporter = apiServerPolicy "cmd-reporter" { app = "rook-ceph-detect-version"; };
+          versionJobs = apiServerPolicy "cmd-reporter" versionJobLabels;
+        }
+        // lib.optionalAttrs (config.extraSpec.security.keyRotation.enabled or false) {
+          osdKeyRotation = apiServerPolicy "osd-key-rotation" (labelsOf "rook-ceph-osd-key-rotation");
         };
         # The other end of the operator rule, in the operator's namespace.
         operatorEgress = kix.operandPolicy {

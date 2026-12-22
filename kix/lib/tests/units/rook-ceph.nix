@@ -353,6 +353,8 @@ in
       continueUnhealthy = refused { continueUpgradeAfterChecksEvenIfNotHealthy = true; };
       hostNetwork = refused { network.provider = "host"; };
       monitors = refused { mon.count = 1; };
+      # The network policy of the version Jobs selects this label.
+      jobLabel = refused { labels.all."app.kubernetes.io/component" = "x"; };
       free =
         (cephClusterOf (
           manifests (with' {
@@ -1057,8 +1059,21 @@ in
       policies = ns: builtins.filter (m: lib.hasSuffix "NetworkPolicy" m.kind) (inNs ns all);
       names = ns: map (m: m.metadata.name) (policies ns);
       has = ns: builtins.all (n: builtins.elem n (names ns));
+      rotation = manifests (rook {
+        config.extraSpec.security.keyRotation.enabled = true;
+        modules = [ netpolOn ];
+      });
     in
     allTrue "network policy" {
+      # Rook's version Jobs have a different `app` label for the cluster, the
+      # file systems, and the object stores. The policy selects the label
+      # that the CephCluster puts on all of them.
+      versionJobs =
+        (byName "ceph-cmd-reporter-api-server" (policies "ceph")).spec.endpointSelector.matchLabels
+        == (cephClusterOf all).labels.cmdreporter;
+      keyRotation =
+        builtins.any (m: m.metadata.name == "ceph-osd-key-rotation-api-server") rotation
+        && !(has "ceph" [ "ceph-osd-key-rotation-api-server" ]);
       ceph = has "ceph" [
         "ceph-ceph"
         "ceph-mon-from-nodes"

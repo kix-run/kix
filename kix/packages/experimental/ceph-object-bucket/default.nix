@@ -40,8 +40,10 @@
 # object store's namespace from the same file, because Rook reads a user's
 # key only there. Any other secret: the site writes the copy itself, as the
 # Secret `<instance>-<namespace>-access-key` in the object store's namespace
-# with the same two keys, and the deploy waits for it. Rook writes one more
-# copy there, the Secret rook-ceph-object-user-<store>-<instance>-<namespace>.
+# with the same two keys, and the deploy waits for it. Rook also
+# writes the Secret rook-ceph-object-user-<store>-<instance>-<namespace>
+# there. Do not read it: Rook v1.21.5 leaves its key values empty for a user
+# with a supplied key.
 #
 # Rotating the key: change both values in the secret. Rook replaces the
 # user's key, and the old key stops working at once.

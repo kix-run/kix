@@ -23,8 +23,8 @@
 # a deploy runs with `--prune`, Kix deletes the CephFilesystem, and Rook
 # holds the deletion while the file system has volumes. When Rook does delete
 # it, only the metadata servers go: `preserveFilesystemOnDelete`, which this
-# package always sets, keeps the file system and its pools in Ceph. Adding
-# the instance again with the same name brings it back.
+# package always sets, keeps the file system and its pools in Ceph. Rook's
+# guide says that a CephFilesystem with the same name uses it again.
 #
 # Dependencies:
 #   cephCluster                    in the same namespace.

@@ -76,6 +76,14 @@ instances.ceph.ceph = {
 };
 ```
 
+After the first deploy, check that Ceph uses every disk. Rook reports the
+cluster as ready even when it skipped a disk that holds a file system:
+
+<Command commands={["kubectl -n ceph get cephcluster"]} />
+
+The `HEALTH` column shows `HEALTH_WARN` when Ceph has too few disks for its
+copies.
+
 `approve.createdPods` allows what the pods that Rook creates need from the
 nodes. When an entry is missing, the build names it and says what needs it.
 
