@@ -2416,6 +2416,10 @@ mod discovery_waits {
     }
 
     async fn wait_for_crd(api: &FakeApi, name: &str) -> ReadinessResult {
+        wait_for_crd_within(api, name, TIMEOUT).await
+    }
+
+    async fn wait_for_crd_within(api: &FakeApi, name: &str, timeout: Duration) -> ReadinessResult {
         let ar = ApiResource {
             group: CRD_GROUP.into(),
             version: "v1".into(),
@@ -2435,12 +2439,33 @@ mod discovery_waits {
             &Scope::Cluster,
             &rid,
             Changes::default(),
-            TIMEOUT,
+            timeout,
             &CancelToken::new(),
             |_| {},
         )
         .await
         .unwrap()
+    }
+
+    /// A timeout over five minutes gives an object that long, also when it
+    /// shows no progress for more than five minutes.
+    #[tokio::test(start_paused = true)]
+    async fn a_timeout_over_five_minutes_is_waited_out() {
+        let name = format!("gizmos.{TWO_VERSION_GROUP}");
+        let mut slow = crd(&name, TWO_VERSION_GROUP, "Gizmo");
+        slow["status"]["conditions"][0]["status"] = json!("False");
+        let api = FakeApi::new([slow]);
+        let (later, slow) = (api.clone(), name.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(14 * 60)).await;
+            later.patch_object("CustomResourceDefinition", &slow, |crd| {
+                crd["status"]["conditions"][0]["status"] = json!("True");
+            });
+        });
+        let started = tokio::time::Instant::now();
+        let result = wait_for_crd_within(&api, &name, Duration::from_secs(15 * 60)).await;
+        assert_eq!(result, ReadinessResult::Ready);
+        assert!(started.elapsed() >= Duration::from_secs(14 * 60));
     }
 
     /// A deploy waiting for an object being deleted fails at once, because
@@ -3428,10 +3453,10 @@ mod workload_waits {
         assert!(started.elapsed() < Duration::from_secs(35));
     }
 
-    /// The hard ceiling rises by `minReadySeconds`, so a rollout that keeps
+    /// The total limit rises by `minReadySeconds`, so a rollout that keeps
     /// moving still has time to wait it out once.
     #[tokio::test(start_paused = true)]
-    async fn min_ready_seconds_raises_the_hard_ceiling() {
+    async fn min_ready_seconds_raises_the_total_limit() {
         let not_ready = json!({
             "phase": "Running",
             "conditions": [{"type": "Ready", "status": "False"}],
@@ -3456,13 +3481,13 @@ mod workload_waits {
         let ReadinessResult::TimedOut { elapsed, message } = &result else {
             panic!("expected a timeout, got {result:?}");
         };
-        let ceiling = HARD_CEILING.as_secs() + 120;
+        let limit = MIN_TOTAL_LIMIT.as_secs() + 120;
         assert!(
-            (Duration::from_secs(ceiling)..Duration::from_secs(ceiling + 3)).contains(elapsed),
+            (Duration::from_secs(limit)..Duration::from_secs(limit + 3)).contains(elapsed),
             "{elapsed:?}"
         );
         assert!(
-            message.starts_with(&format!("hard ceiling {ceiling}s exceeded: ")),
+            message.starts_with(&format!("still not ready after {limit}s in total: ")),
             "{message}"
         );
     }
