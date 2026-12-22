@@ -120,24 +120,25 @@
 # Upgrades: n8n migrates its database when a pod starts, and every pod
 # takes a lock in the database first, so only one pod migrates. The
 # Recreate strategy stops the old main pod before the new one starts.
+# Back up the database before an upgrade and keep the encryption key with
+# the backup, because some migrations delete rows. Upstream's way back is to
+# stop both Deployments, restore that backup (or run `n8n db:revert` from
+# the newer image once for each migration), and deploy the previous package.
+#
 # n8n 3 removes some nodes and settings and changes defaults. Before moving
 # from 2.x, fix what Settings > Migration Report lists on the 2.x instance.
-# n8n 3.4.4 adds 21 database migrations to 2.49.9 and turns on encryption
-# key rotation, which encrypts new credentials with a data key kept in the
-# database. Upstream's n8n Helm chart calls the move from 2.x one way and
-# says to go back by restoring a database backup taken before the upgrade,
-# together with the encryption key. Going back is: stop both Deployments,
-# restore the backup, and deploy the previous package. In our test, n8n
-# 2.49.9 also started on a database that 3.4.4 had migrated, ran its
-# workflows, and decrypted credentials that 3.4.4 had written, but upstream
-# does not support that path. n8n 3.6.6 adds 22 database migrations to
-# 3.4.5. Some delete rows that 3.4.5 kept: type availability policies on
-# personal projects, the execution ledger backlog, and data of the opt-in
-# apps and execution limits modules. Upstream says nothing about going back
-# from 3.6.6. In our test, 3.4.5 started on a database that 3.6.6 had
-# migrated, ran its workflows, and decrypted credentials that 3.6.6 had
-# written, so going back was deploying the previous package. To keep the
-# deleted rows, back up the database before the upgrade.
+# Upstream's n8n Helm chart calls the move from 2.x one way: only restoring
+# the backup leads back.
+#
+# n8n 3.7.4 adds 11 database migrations to 3.6.6. In our test, 3.6.6 started
+# on a database that 3.7.4 had migrated, ran its workflows, resumed waiting
+# executions, and decrypted credentials that 3.7.4 had written. An instance
+# that turned on the `execution-limits` module in 3.6.6 is the exception.
+# The migrations move its instance limit to another table and delete its
+# default project limit and the audit rows of its limits, and 3.6.6 cannot
+# write to the new audit table. `n8n db:revert` does not bring back the
+# deleted values, so that instance needs the backup to go back.
+# The MongoDB nodes of 3.7.4 need MongoDB 4.4 or later.
 
 {
   scope,

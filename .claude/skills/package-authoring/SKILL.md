@@ -714,7 +714,7 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | Shared release file for a release group | `immich/release.nix`, immich:120 |
 | Running version published from the image (`out.version`) | echo-server:247; among several images, valkey:667 |
 | Image tag checked against the vendored release (`kix.image.checkRelease`) | cnpg-operator:236-245 |
-| Follower image tag with `tagText` and `mkDefault` | n8n:299-306, 339 |
+| Follower image tag with `tagText` and `mkDefault` | n8n:312-318, 351 |
 | `kix.contracts.secret.helpers.use`, read through the binding | metabase:178-183, 228, 283 |
 | `mergeEnv` defaults and owned groups | metabase:188-251 |
 | Discrete database variables through `keyRef`, owned `_FILE` twins | metabase:205-226 |
@@ -752,7 +752,7 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | Job whose inputs can change: fixed name with no content hash, `scope.mkJob` (sets `kix.run/rerun` automatically), and `checksum/*` only for resources reached over the network or the Kubernetes API | stackgres-database:415-430; clickhouse-database:467-484, 538 |
 | Privileges injected into a facade, with the upstream file for each, and asserted on `out` | plausible:193-216, 241-288 |
 | Migrations in an init container sharing the server's env and mounts (`kix.withMountsOn [ "migrate" "plausible" ]`) | plausible:685-690, 759; optional init container sharing only a mount, vaultwarden:227, 356 |
-| One volume written by an init container and read by the main containers (two mount records, one `readOnly`) | n8n:531-542, 711-712 |
+| One volume written by an init container and read by the main containers (two mount records, one `readOnly`) | n8n:540-551, 720-721 |
 | Literal credentials refused in `env` | plausible:363-386 |
 | Config-derived egress (a port read from config) through `kix.operandPolicy`, setting `operandOf` to the resource that creates the pods (or `null` when a pod template in the build matches `selector`) | cnpg-cluster:476-492, 761-779 |
 | A step after the migrations on one replica of a dependency: an init container running a sibling script from a ConfigMap, with a checksum annotation | plausible:581-634, 670-671, 710, 763-772; `plausible/replicate.py` |
