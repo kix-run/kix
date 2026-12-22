@@ -37,7 +37,8 @@ Every contract in `kix.contracts.*` defines the default dependency alias, the re
 | [`kix.contracts.experimental.otlpEndpoint`](#opentelemetry-kixcontractsexperimentalotlpendpoint) | `"otlp"` | `tempo`, `otel-collector`, `kix.mkImport` | `otel-collector` |
 | [`kix.contracts.experimental.clickhouse`](#clickhouse-kixcontractsexperimentalclickhouse) | `"clickhouse"` | `clickhouse`, `clickhouse-cluster` | `clickhouse-database` |
 | [`kix.contracts.loki`](#loki-kixcontractsloki) | `"loki"` | `loki`, `loki-microservices`, `kix.mkImport` | `grafana`, `loki-logs` |
-| [`kix.contracts.experimental.s3Bucket`](#s3-bucket-kixcontractsexperimentals3bucket) | `"s3Bucket"` | `garage-bucket`, `kix.mkImport` | `loki`, `loki-microservices` |
+| [`kix.contracts.experimental.s3Bucket`](#s3-bucket-kixcontractsexperimentals3bucket) | `"s3Bucket"` | `garage-bucket`, `kix.mkImport` | `loki`, `loki-microservices`, `mariadb-cluster` |
+| [`kix.contracts.experimental.mysqlDatabase`](#mariadb-or-mysql-database-kixcontractsexperimentalmysqldatabase) | `"mysqlDatabase"` | `mariadb-database`, `kix.mkImport` | none yet |
 | [`kix.contracts.experimental.cluster`](#nested-cluster-kixcontractsexperimentalcluster) | `"cluster"` | `vcluster` | none yet |
 | [`kix.contracts.secret`](#secret-kixcontractssecret) | `"secret"` | `secret`, `secret-ref`, `external-secret`, any Secret from `scope.mkSecret` or `scope.mkSecretRef` | every package that reads a secret value |
 
@@ -48,7 +49,7 @@ Each stable contract is one file in `kix/contracts/stable/`, and the file name i
 | Attribute / method | Signature | Behavior |
 | --- | --- | --- |
 | `name` | `string` | The contract's name in error messages, such as `"Redis"`. |
-| `alias` | `string` | Default dependency argument name (`"database"`, `"redis"`, `"smtp"`, `"oidc"`, `"oidcProvider"`, `"gateway"`, `"otlp"`, `"clickhouse"`, `"s3Bucket"`, `"cluster"`, or `"secret"`). |
+| `alias` | `string` | Default dependency argument name (`"database"`, `"redis"`, `"smtp"`, `"oidc"`, `"oidcProvider"`, `"gateway"`, `"otlp"`, `"clickhouse"`, `"s3Bucket"`, `"mysqlDatabase"`, `"cluster"`, or `"secret"`). |
 | `fields` | `attrset` | Map of field names to `{ required; shape; test; providerMayOmit ? false; }` definitions. When an optional field (`required = false`) sets `providerMayOmit = true`, a provider may omit it from `root.out` if the provider cannot determine its value; consumers treat an omitted field as unknown, distinct from `null`. A `credentials` field also lists its Secret key names in `fields.credentials.keys`. |
 | `check` | `scope -> out -> out` | Provider-side validator. Verifies that `root.out` defines **every** field in `fields` (both required and optional, except optional fields with `providerMayOmit = true`) with a valid shape and returns `out`, or fails through `scope.fail` listing the missing or invalid fields. |
 | `problems` | `out -> [ string ]` | Consumer-side problem finder. Checks that all `required = true` fields are present and valid, and validates the shape of any `required = false` fields that are present on `out`. |
@@ -58,7 +59,7 @@ Each stable contract is one file in `kix/contracts/stable/`, and the file name i
 | `helpers` | `attrset` | The contract's own functions and values for its consumers, such as `kix.contracts.redis.helpers.usesSentinel`. An empty attribute set when the contract has none. |
 | `options` | option attrset, a function that returns one, or `null` | The option set a consumer package adds to its own `options`, such as `kix.contracts.smtp.options`. `null` when the contract has none. |
 
-A stable contract breaks only in a minor release. An experimental contract is a file in `kix/contracts/experimental/` and is read as `kix.contracts.experimental.<name>`. It may break in any release, including a patch release. A stable package reads only stable contracts, and an experimental package may read both. `oidcProvider`, `otlpEndpoint`, `clickhouse`, `s3Bucket`, and `cluster` are experimental. The other contracts on this page are stable. See [Stable and experimental packages](/docs/reference/instances-and-composition/#stable-and-experimental-packages) for the two levels.
+A stable contract breaks only in a minor release. An experimental contract is a file in `kix/contracts/experimental/` and is read as `kix.contracts.experimental.<name>`. It may break in any release, including a patch release. A stable package reads only stable contracts, and an experimental package may read both. `oidcProvider`, `otlpEndpoint`, `clickhouse`, `s3Bucket`, `mysqlDatabase`, and `cluster` are experimental. The other contracts on this page are stable. See [Stable and experimental packages](/docs/reference/instances-and-composition/#stable-and-experimental-packages) for the two levels.
 
 In a provider package, pass `root.out` through `check` so Kix validates every required and optional field:
 
@@ -351,8 +352,42 @@ When the external identity provider has a single issuer URL, declare a `kix.mkIm
 | `region` | Yes | `str` | S3 signing region (such as `"us-east-1"`, or `"garage"` on `garage-bucket`). |
 | `credentials` | Yes | secret (`accessKeyId`, `secretAccessKey`) | Secret or secret instance in the consumer's namespace exposing `out.keyRef "accessKeyId"` and `out.keyRef "secretAccessKey"`. |
 | `pathStyle` | No (required on provider `check`) | `bool` | `true` when clients must put the bucket name in the URL path (`<url>/<bucket>`) instead of the hostname (`<bucket>.<host>`). |
-| `expireAfterDays` | No (optional on provider `check`) | `null` or positive `int` | Days after writing before the store deletes every object in the bucket, or `null` when objects do not expire automatically. Omit when unknown, such as on a `kix.mkImport` or a read-only `garage-bucket` instance (where the writing instance owns lifecycle rules). `loki` rejects non-null values because whole-bucket expiry deletes its index files. |
-| `permissions` | No (optional on provider `check`) | `{ read ? bool; write ? bool; owner ? bool; }` | Access key permissions on the bucket: `read` allows listing and reading objects, `write` allows writing and deleting objects, and `owner` allows changing bucket settings. Omit the field or individual keys when unknown. `garage-bucket` sets all three; `loki` rejects `read = false` or `write = false`. |
+| `expireAfterDays` | No (optional on provider `check`) | `null` or positive `int` | Days after writing before the store deletes every object in the bucket, or `null` when objects do not expire automatically. Omit when unknown, such as on a `kix.mkImport` or a read-only `garage-bucket` instance (where the writing instance owns lifecycle rules). `loki` rejects non-null values because whole-bucket expiry deletes its index files, and `mariadb-cluster` rejects a value shorter than its `backup.retention`. |
+| `permissions` | No (optional on provider `check`) | `{ read ? bool; write ? bool; owner ? bool; }` | Access key permissions on the bucket: `read` allows listing and reading objects, `write` allows writing and deleting objects, and `owner` allows changing bucket settings. Omit the field or individual keys when unknown. `garage-bucket` sets all three; `loki` and `mariadb-cluster` reject `read = false` or `write = false`. |
+
+---
+
+## MariaDB or MySQL database (`kix.contracts.experimental.mysqlDatabase`)
+
+`kix.contracts.experimental.mysqlDatabase` (`kix/contracts/experimental/mysqlDatabase.nix`) defines the contract for one database on a MariaDB or MySQL server and a user that can use it, taken as the `mysqlDatabase` dependency. `mariadb-database` provides it in-cluster. To connect a server outside the cluster, declare a `kix.mkImport` in the consumer's namespace with `scope = "namespace"` and `credentials = ref.<namespace>.<secret>`.
+
+### `mysqlDatabase` fields
+
+| Field | Required | Type / shape | Description |
+| --- | --- | --- | --- |
+| `host` | Yes | `str` | Host name that accepts writes, such as a Service address or an RDS endpoint. |
+| `port` | Yes | `str` of digits | Port as a string, such as `"3306"`. |
+| `database` | Yes | `str` | Database name. |
+| `credentials` | Yes | secret (`username`, `password`) | Secret or secret instance in the consumer's namespace exposing `out.keyRef "username"` and `out.keyRef "password"`. |
+| `server` | Yes | `"mariadb"` or `"mysql"` | Software the server runs. |
+| `version` | Yes | `str` | Server version as dot-separated numbers, such as `"12.3.4"` or `"8.4"`. |
+| `tls` | No (required on provider `check`) | `"required"`, `"offered"`, or `"off"` | `"required"` when the server refuses a client without TLS, `"offered"` when it accepts both. |
+
+### Accepted servers and versions
+
+MariaDB and MySQL use the same protocol and the same drivers, but their SQL features, system tables, and login plugins differ. Some applications support only one of them. A consumer therefore states what it supports with `helpers.accept` instead of setting `assertions` itself:
+
+```nix
+deps.mysqlDatabase = kix.contracts.experimental.mysqlDatabase.helpers.accept {
+  mysql = {
+    minVersion = "8.0";
+    belowVersion = "9";
+    source = "the application's requirements page";
+  };
+};
+```
+
+The attribute names are the servers the application supports: `mariadb`, `mysql`, or both. For each server, `minVersion` is the oldest version it accepts, `belowVersion` is the first version it does not accept, and `source` says where the range comes from. All three are optional. `accept` checks every contract field first. The build then fails when the database is on a server that is not listed or on a version outside the range, and the error names the server, its version, and what the application supports.
 
 ---
 
