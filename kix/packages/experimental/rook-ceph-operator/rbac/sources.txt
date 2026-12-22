@@ -1,0 +1,8 @@
+# The roles of the Rook operator, the Ceph CSI operator, and the RBD and
+# CephFS driver pods, from the same Rook release as crds/sources.txt.
+# Left out: rook-ceph-object-bucket and the COSI provisioner's role, because
+# the package turns ObjectBucketClaims off, and the NFS and NVMe-oF driver
+# roles, because it does not run those drivers. The roles of the Ceph
+# daemons are in the ceph-cluster package.
+https://raw.githubusercontent.com/rook/rook/v1.21.5/deploy/examples/common.yaml ClusterRole/rook-ceph-global ClusterRole/rook-ceph-system Role/rook-ceph-system
+https://raw.githubusercontent.com/rook/rook/v1.21.5/deploy/examples/csi-operator.yaml ClusterRole/ceph-csi-manager-role Role/ceph-csi-leader-election-role ClusterRole/ceph-csi-rbd-ctrlplugin-cr ClusterRole/ceph-csi-rbd-nodeplugin-cr ClusterRole/ceph-csi-cephfs-ctrlplugin-cr ClusterRole/ceph-csi-cephfs-nodeplugin-cr Role/ceph-csi-rbd-ctrlplugin-r Role/ceph-csi-rbd-nodeplugin-r Role/ceph-csi-cephfs-ctrlplugin-r Role/ceph-csi-cephfs-nodeplugin-r

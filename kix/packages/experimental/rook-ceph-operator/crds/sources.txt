@@ -1,0 +1,8 @@
+# Rook's CustomResourceDefinitions and the Ceph CSI operator's, from the
+# manifests of the Rook release that `release` in default.nix names (also
+# the tag in rbac/sources.txt). Rook's manifest pins the Ceph CSI operator
+# release that `csiOperatorRelease` names. Neither operator installs its own.
+# Left out of crds.yaml: ObjectBucketClaim and ObjectBucket, because the
+# package turns that controller off.
+https://raw.githubusercontent.com/rook/rook/v1.21.5/deploy/examples/crds.yaml cephblockpoolradosnamespaces.ceph.rook.io cephblockpools.ceph.rook.io cephbucketnotifications.ceph.rook.io cephbuckettopics.ceph.rook.io cephclients.ceph.rook.io cephclusters.ceph.rook.io cephcosidrivers.ceph.rook.io cephfilesystemmirrors.ceph.rook.io cephfilesystems.ceph.rook.io cephfilesystemsubvolumegroups.ceph.rook.io cephnfses.ceph.rook.io cephnvmeofgateways.ceph.rook.io cephobjectrealms.ceph.rook.io cephobjectstoreaccounts.ceph.rook.io cephobjectstores.ceph.rook.io cephobjectstoreusers.ceph.rook.io cephobjectzonegroups.ceph.rook.io cephobjectzones.ceph.rook.io cephrbdmirrors.ceph.rook.io
+https://raw.githubusercontent.com/rook/rook/v1.21.5/deploy/examples/csi-operator.yaml
