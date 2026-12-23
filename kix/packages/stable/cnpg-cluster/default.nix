@@ -21,6 +21,7 @@
 #                              (`kix.cloudIdentity.aws { roleArn = "..."; }`);
 #                              required when `backup` is set.
 #   endpointService (optional) In-cluster S3 Service when `backup` is set.
+#                              `restore` reads the same store.
 #   importSource               The server to copy from, as an instance with
 #                              out.fqdn and out.port, such as a cnpg-cluster
 #                              or a service-ref; required when `import` is
@@ -48,6 +49,22 @@
 # with `kix deploy --prune` or `kix gc`. A large database can take longer
 # to copy than the deploy waits for the Cluster to be ready. Run the deploy
 # again once the Cluster is ready.
+#
+# Restore: with `restore` set, the Cluster is created from the backups
+# under `restore.serverName` in the `backup` store, up to
+# `restore.targetTime` or to the last archived WAL. The first instance pod
+# restores before PostgreSQL starts, and fails and restarts until the
+# store holds a base backup. The restored Cluster archives into its own
+# `backup.serverName`, which must be empty. To go back to a backup:
+#
+#   1. Stop what writes to the database.
+#   2. kubectl -n <namespace> delete cluster <instance>
+#   3. Set restore.serverName to the old backup.serverName (by default
+#      <namespace>-<instance>), and backup.serverName to a new folder.
+#   4. kix deploy.
+#
+# The restore ran on kind (clusters/test-cnpg-restore.nix), to the last
+# WAL and to a point in time.
 #
 # Cloud identity: with an AWS role in storageCredentials, the ObjectStore
 # sets `s3Credentials.inheritFromIAMRole`, and the plugin's sidecar in each
@@ -334,6 +351,52 @@ in
         message = "extraSpec sets bootstrap.recovery or bootstrap.pg_basebackup while import is set, and a Cluster bootstraps one way. Remove one of them.";
       }
       {
+        assertion = config.restore == null || config.backup != null;
+        option = "restore";
+        message = "restore is set and backup is null. restore reads the backups from the store that backup names.";
+        fix = "Set backup to the store that holds the backups, and set backup.serverName to a new, empty folder for this Cluster's own archive.";
+      }
+      {
+        assertion = config.restore == null || config.import == null;
+        option = "restore";
+        message = "restore and import are both set, and a Cluster is created one way.";
+        fix = "Remove one of them.";
+      }
+      {
+        assertion =
+          config.restore == null
+          || !(
+            (config.extraSpec.bootstrap or { }) ? initdb || (config.extraSpec.bootstrap or { }) ? pg_basebackup
+          );
+        option = "restore";
+        message = "extraSpec sets ${
+          lib.concatMapStringsSep " and " (k: "bootstrap.${k}") (
+            builtins.filter (k: (config.extraSpec.bootstrap or { }) ? ${k}) [
+              "initdb"
+              "pg_basebackup"
+            ]
+          )
+        } while restore is set, and a Cluster is created one way.";
+        fix = "Remove it from extraSpec.bootstrap.";
+      }
+      {
+        assertion =
+          config.restore == null
+          || config.backup == null
+          ||
+            config.restore.serverName
+            != (if config.backup.serverName != null then config.backup.serverName else "${ns}-${name}");
+        option = "restore.serverName";
+        message =
+          let
+            folder = if config.restore == null then "" else config.restore.serverName;
+          in
+          "restore.serverName is \"${folder}\", the folder this Cluster archives into (backup.serverName, or \"${ns}-${name}\" when that is null). CloudNativePG archives only into an empty folder, so the restored Cluster cannot archive into the folder it restores from.";
+        fix = "Set backup.serverName to a new folder name, such as \"${
+          if config.restore == null then "" else config.restore.serverName
+        }-2\".";
+      }
+      {
         assertion = !((config.extraSpec.monitoring or { }) ? enablePodMonitor);
         message = "extraSpec sets monitoring.enablePodMonitor, which has the operator create a PodMonitor that Kix does not track. Set metrics.enabled and wire a prometheus dependency instead.";
       }
@@ -595,6 +658,27 @@ in
           else
             443;
 
+        restoreOn = config.restore != null;
+        restoreSourceName = "restore-source";
+        # The source reads the same ObjectStore as the archive, under
+        # another serverName.
+        restoreSourceCluster = {
+          name = restoreSourceName;
+          plugin = {
+            name = plugin.pluginName;
+            parameters = {
+              barmanObjectName = self.objectStore.out.name;
+              inherit (config.restore) serverName;
+            };
+          };
+        };
+        restoreBootstrap = {
+          source = restoreSourceName;
+        }
+        // lib.optionalAttrs (config.restore.targetTime != null) {
+          recoveryTarget.targetTime = config.restore.targetTime;
+        };
+
         importOn = config.import != null;
         im = config.import;
         importSourceName = "import-source";
@@ -759,6 +843,10 @@ in
           bootstrap.initdb.import = importSpec;
           externalClusters = [ importSourceCluster ];
         }
+        // lib.optionalAttrs restoreOn {
+          bootstrap.recovery = restoreBootstrap;
+          externalClusters = [ restoreSourceCluster ];
+        }
         // lib.optionalAttrs (identity != null) (
           {
             serviceAccountTemplate.metadata.annotations = identityMetadata.serviceAccountAnnotations;
@@ -816,7 +904,20 @@ in
                     "import"
                   ]
                 ]
-                ++ lib.optional importOn [ "externalClusters" ]
+                ++ lib.optional (importOn || restoreOn) [ "externalClusters" ]
+                ++ lib.optionals restoreOn [
+                  [
+                    "bootstrap"
+                    "recovery"
+                    "source"
+                  ]
+                  [
+                    "bootstrap"
+                    "recovery"
+                    "recoveryTarget"
+                    "targetTime"
+                  ]
+                ]
                 ++ lib.optional (config.extensions != [ ]) [
                   "postgresql"
                   "extensions"
