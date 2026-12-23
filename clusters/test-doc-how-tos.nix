@@ -244,6 +244,50 @@ kix.buildCluster {
         };
         # endregion:importedPostgresDatabase
 
+        # region:importedMongodbDatabase
+        instances.contracts-mongodb = {
+          mongodb-login = {
+            package = packages.secret-ref;
+            config.keys = [
+              "username"
+              "password"
+            ];
+          };
+
+          mongodbDatabase.package = kix.mkImport {
+            scope = "namespace";
+            out = {
+              hosts = [
+                "mongodb-0.example.org:27017"
+                "mongodb-1.example.org:27017"
+                "mongodb-2.example.org:27017"
+              ];
+              replicaSet = "rs0";
+              database = "rocketchat";
+              authSource = "admin";
+              tls = true;
+              caCertificate = builtins.readFile ./dev-secrets/percona-mongodb-ca.crt;
+              version = "8.0.38";
+              credentials = ref.contracts-mongodb.mongodb-login;
+            };
+          };
+          # endregion:importedMongodbDatabase
+
+          rocketchat-admin = {
+            package = packages.secret-ref;
+            aliases = [ "adminCredentials" ];
+            config.keys = [
+              "username"
+              "password"
+            ];
+          };
+
+          rocketchat = {
+            package = packages.experimental.rocketchat;
+            config.env.ROOT_URL = "https://chat.example.org";
+          };
+        };
+
         # region:importedRedisCache
         instances.contracts-redis = {
           redis-login = {

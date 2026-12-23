@@ -269,7 +269,7 @@ the defaults fails there.
 - Choose by alias and contract, never by package (P10, P13). Contracts
   (`kix/contracts/stable/`, one file per name under `kix.contracts`):
   `kix.contracts.postgresDatabase`, `oidc`, `oidcProvider`, `otlpEndpoint`,
-  `redis` (taken as the `redis` dependency), `clickhouse`, `s3Bucket`, `mysqlDatabase`, `kafka`, and `smtp`; `gateway` is held by `kix.expose`, not by
+  `redis` (taken as the `redis` dependency), `clickhouse`, `s3Bucket`, `mongodbDatabase`, `mysqlDatabase`, `kafka`, and `smtp`; `gateway` is held by `kix.expose`, not by
   the package. A login always travels in the provider's `out.credentials`
   (`credentialsField` in `kix/lib/vocab/contract.nix`), never in a second dependency: a
   provider Kix runs publishes its own Secret, and an outside service is a
@@ -336,6 +336,12 @@ the defaults fails there.
   `source` naming the upstream file that defines the range (see `vchord` in
   `immich`). Take the version range from upstream's migrations and startup
   checks rather than its installation docs.
+- A package on MongoDB that needs roles beyond `readWrite` sets
+  `deps.mongodbDatabase =
+  kix.contracts.experimental.mongodbDatabase.helpers.requestRoles [ ... ]`
+  with every role it needs. It also mounts the CA certificate from
+  `helpers.caConfigMap` at `helpers.caDirectory`, and adds its `contentHash`
+  as a checksum annotation (rocketchat).
 - Fix the provider in the same change, with tests: a missing `out` field, a
   non-mergeable option, a privilege the facade cannot grant, a singleton
   default with no evidence. Test the provider with two same-named consumers
