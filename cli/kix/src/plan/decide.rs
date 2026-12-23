@@ -65,6 +65,12 @@
 //! could not read this Kix cluster's records or revisions gives an error, so
 //! the plan fails closed.
 //!
+//! A live object of the new build that no Kix cluster deploys is one the
+//! deploy adopts ([`Adopted`]): a person or another tool made it. The rule
+//! above applies to it as to any other object. No revision holds an applied
+//! hash for it, so it is applied. [`decide`] lists it, so the plan shows
+//! the takeover and a deploy can refuse one its plan did not show.
+//!
 //! An import marker stands for an object Kix does not make, such as a CRD
 //! another tool installs. It is a node of the build's graph, and Kix writes
 //! nothing for it: [`decide`] leaves it unchanged without reading the
@@ -88,7 +94,7 @@ use crate::cluster::drift::{self, DriftReport};
 use crate::cluster::edges::{Edges, Prior};
 use crate::cluster::field_manager::FieldManager;
 use crate::cluster::fieldsv1;
-use crate::cluster::inventory::{Live, LiveObjects, ReadForbidden};
+use crate::cluster::inventory::{self, Live, LiveObjects, ReadForbidden};
 use crate::cluster::migration_write;
 use crate::cluster::revision::{AppliedHashes, Need, RevisionObject};
 use crate::cluster::tenancy::{Problem, Tenancy};
@@ -190,6 +196,67 @@ pub(crate) struct Decided {
     /// The orphans that need the migration write, sorted. A run writes it
     /// to those it leaves on the cluster, once it has recorded them.
     pub orphan_migrations: Vec<ResourceId>,
+    /// The objects of the new build the deploy takes over, sorted.
+    pub adopts: Vec<Adopted>,
+}
+
+/// A live object of the new build that this deploy takes over: a person or
+/// another tool made it. No other Kix cluster's record names it, and this
+/// Kix cluster deploys it by no record that is not Superseded
+/// ([`Tenancy::still_deploys`]), or it lacks Kix's label, which every
+/// object Kix applies carries. The deploy applies the build to it, and
+/// from then on this Kix cluster deploys it.
+///
+/// Whoever made the object chose its field managers, so an `Apply` entry
+/// under this Kix cluster's field manager does not count. An object that
+/// claims another Kix cluster is not adopted: the deploy refuses it as
+/// that cluster's.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Adopted {
+    pub id: ResourceId,
+    /// The live object's `metadata.uid`, so a deploy can tell the object
+    /// the plan showed from one made again under its name.
+    pub uid: String,
+    /// The field managers of the live object's `managedFields`, sorted.
+    pub managers: Vec<String>,
+}
+
+impl Adopted {
+    /// Return the adoption of `obj`, the live object `id` of the new build,
+    /// when this deploy takes it over. Kix's own definitions and records
+    /// are never adopted: every Kix cluster shares them, and no revision
+    /// names them.
+    fn of(
+        manifest: &Value,
+        id: &ResourceId,
+        obj: &kube::api::DynamicObject,
+        tenancy: &Tenancy,
+    ) -> Option<Adopted> {
+        if lifecycle::is_record(manifest) || lifecycle::is_kix_crd(manifest) {
+            return None;
+        }
+        let another_clusters = tenancy
+            .owners_of(obj)
+            .into_iter()
+            .any(|o| !tenancy.is_own(&o));
+        if another_clusters || (inventory::is_labelled(obj) && tenancy.still_deploys(obj)) {
+            return None;
+        }
+        let mut managers: Vec<String> = obj
+            .metadata
+            .managed_fields
+            .iter()
+            .flatten()
+            .filter_map(|e| e.manager.clone())
+            .collect();
+        managers.sort();
+        managers.dedup();
+        Some(Adopted {
+            id: id.clone(),
+            uid: obj.metadata.uid.clone().unwrap_or_default(),
+            managers,
+        })
+    }
 }
 
 /// How a record of the Kix cluster names an object.
@@ -584,6 +651,8 @@ pub(crate) fn decide(
                 continue;
             }
             Live::Present(obj) if obj.metadata.deletion_timestamp.is_none() => {
+                out.adopts
+                    .extend(Adopted::of(manifest, &id, obj, &ledger.tenancy));
                 if !lifecycle::is_record(manifest) && ledger.migrates(obj) {
                     out.migrations.push(id.clone());
                     if migration_write::renames(obj, &ledger.manager, &ledger.tenancy) {
@@ -605,8 +674,17 @@ pub(crate) fn decide(
                 }
             }
             // Gone, being deleted, or of a kind not served yet: the apply
-            // waits for it to go, or for its kind, then creates it.
+            // waits for it to go, or for its kind, then creates it. An
+            // object without Kix's label is not one Kix reads, and the
+            // apply takes it over.
             found => {
+                if let Some(obj) = live
+                    .unlabelled(&id)
+                    .filter(|o| o.metadata.deletion_timestamp.is_none())
+                {
+                    out.adopts
+                        .extend(Adopted::of(manifest, &id, obj, &ledger.tenancy));
+                }
                 if ledger.deployed(&id, &hash::object_hash(manifest)) {
                     out.lost.push(id.clone());
                 }
@@ -654,6 +732,7 @@ pub(crate) fn decide(
     out.renamed.sort();
     out.unrecorded.sort();
     out.orphan_migrations.sort();
+    out.adopts.sort();
     Ok(out)
 }
 

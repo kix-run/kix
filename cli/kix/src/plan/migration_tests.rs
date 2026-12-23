@@ -424,9 +424,9 @@ async fn a_migration_that_stops_is_finished_by_the_next_deploy() {
             config_map("broken", "1"),
         ],
     );
-    // The read and the apply of `broken` fail, so the run stops before its
-    // end.
-    api.fail_next("/api/v1/namespaces/app/configmaps/broken", 2, 500);
+    // The plan reads `broken`. The run's read and apply of it fail, so the
+    // run stops before its end.
+    api.fail_after("/api/v1/namespaces/app/configmaps/broken", 1, 2, 500);
     assert!(deploy(&api, "a", &stopping).await.is_err());
     let stopped = record_of(&stopping)["metadata"]["name"]
         .as_str()
@@ -1332,7 +1332,8 @@ async fn a_deploy_after_a_failed_one_keeps_the_hashes_the_failed_one_recorded() 
         "a-r2",
         &[config_map("web", "2"), config_map("broken", "1")],
     );
-    api.fail_next("/api/v1/namespaces/app/configmaps/broken", 2, 500);
+    // The plan reads `broken`, and the run's read and apply of it fail.
+    api.fail_after("/api/v1/namespaces/app/configmaps/broken", 1, 2, 500);
     assert!(deploy(&api, "a", &stopping).await.is_err());
 
     let r3 = release(

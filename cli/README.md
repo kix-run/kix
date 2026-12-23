@@ -1162,7 +1162,10 @@ over that plan through `ops::DryRun`, so every SSA and DELETE goes with
   record names. A kind the account may not list (403) has each object read
   by GET. An object it may not get either stops the plan
   (`PlanError::ReadForbidden`). Any other list failure fails the plan
-  (`PlanError::ReadLive`). The same listing answers
+  (`PlanError::ReadLive`). Each object of the build the listing lacks is
+  then read by GET (`LiveObjects::read_unlabelled`), and one that exists
+  without the label is held apart: `LiveObjects::get` still reads it as
+  absent. The same listing answers
   the Jobs' last runs (`DeployPlan::last_runs_from`), so a connected plan
   reads no Job by GET. `DeployPlan::read_last_runs` (`kix deploy --offline`
   once it connects, and the operator) lists the Jobs' kinds the same way,
@@ -1432,6 +1435,25 @@ deploy` both refuse, naming the objects, a build whose plan leaves one out:
   (`lifecycle::is_kix_crd`). An earlier release recorded them as objects of
   a deploy, so without the last three, plans and `kix gc` would list them as
   kept orphans and `kix status` would report them missing.
+
+- **Adoptions.** `decide::decide` lists as `Adopted` each object of the
+  new build that is on the cluster, not being deleted, and that no other
+  Kix cluster's record claims (`Tenancy::owners_of`): labelled and not
+  deployed by a record of this cluster that is not Superseded
+  (`Tenancy::still_deploys`), or held apart by `read_unlabelled`. The
+  object's own field managers do not count, since whoever made it chose
+  them, and the record hash it carries counts only for a record not yet
+  Superseded. An object `read_unlabelled` may not GET reads as unread, which
+  stops the plan (K9557). Activation
+  records and Kix's own CRDs are never adopted. `CheckedPlan::adopts` keeps
+  the ones the engine plan writes (a deploy with `--only` adopts only its
+  instances), and the document carries them as `adopts`, with each live
+  `uid`. `saved::compare` refuses (`Rule::NewAdoption`) a deploy that would
+  adopt an object the reviewed plan did not list with the same uid. A plan
+  file without the section reads as `not_checked` with reason `older_kix`,
+  and the rule is skipped; `saved::unusable` accepts that only from a Kix
+  of 0.14.0 or earlier, so removing the section from a newer plan does not
+  turn the rule off.
 
 The result is `CheckedPlan::objects`, which the document carries as
 `objects` (`writes[]`: `kind`, `namespace`, `name`, `store_hash`,

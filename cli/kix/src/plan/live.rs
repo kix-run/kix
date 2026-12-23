@@ -1964,6 +1964,38 @@ mod tests {
             assert_eq!(api.object("ConfigMap", "store").unwrap()["data"]["k"], "f1");
         }
 
+        /// A ConfigMap made by hand before the first deploy is planned as
+        /// adopted, with its uid. The deploy takes it over, and the next
+        /// plan adopts nothing.
+        #[tokio::test]
+        async fn a_deploy_adopts_an_object_made_by_hand_once() {
+            let mut made = config_map("conf", "0");
+            made["metadata"].as_object_mut().unwrap().remove("labels");
+            made["metadata"]["uid"] = json!("u-made");
+            made["metadata"]["managedFields"] = json!([{
+                "manager": "kubectl-create",
+                "operation": "Update",
+                "apiVersion": "v1",
+                "fieldsV1": { "f:data": { "f:k": {} } },
+            }]);
+            let api = FakeApi::new([made]);
+            let v1 = release("a-v1", &[config_map("conf", "1"), config_map("new", "1")]);
+            let plan = cli_plan(&api, &v1).await;
+            let adopts: Vec<(&str, &str, &[String])> = plan
+                .adopts()
+                .unwrap()
+                .iter()
+                .map(|a| (a.name.as_str(), a.uid.as_str(), a.managers.as_slice()))
+                .collect();
+            assert_eq!(
+                adopts,
+                [("conf", "u-made", &["kubectl-create".to_string()][..])]
+            );
+            let first = cli_deploy(&api, &v1).await.unwrap();
+            assert_eq!(first.failed, 0, "{first:?}");
+            assert_eq!(cli_plan(&api, &v1).await.adopts(), Some(&[][..]));
+        }
+
         /// Plan, run, and plan again: the second plan writes nothing, from
         /// the CLI and from the operator. An autoscaler that changes a ceded
         /// field leaves both plans with nothing to write. A field another
