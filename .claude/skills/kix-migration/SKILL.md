@@ -406,6 +406,9 @@ edge but NO netpol hole. Consequences when authoring:
   condition check. The CLI keeps no per-operator kind list: a new
   operator's convention goes in its package, never in `readiness.rs`.
   Without a declaration, deploys time out waiting on healthy CRs.
+  A `condition` declaration also gives every object of the kind the series
+  `kix_custom_resource_ready` in a cluster with `kube-state-metrics`; a
+  `path` declaration gives none.
 
   Set `controller = self.operator;` on each `scope.mkCRD` or `scope.mkCRDRef`
   call to the workload that reconciles that kind (a Deployment, StatefulSet,
