@@ -134,6 +134,34 @@ VolumeSnapshotClass for a driver by the label
 `velero.io/csi-volumesnapshot-class: "true"`, so label the class you want it
 to use.
 
+### Change from volume snapshots to CSI snapshots
+
+Backups made through `volumeSnapshotLocation` need that location until they are
+gone. If you remove it earlier, `kix deploy --prune` deletes the
+`VolumeSnapshotLocation`. Velero can then neither restore the volumes of those
+backups nor delete their snapshots, and your cloud provider keeps charging for
+the snapshots. Change in this order:
+
+1. Add `features = [ "EnableCSI" ]`, keep `volumeSnapshotLocation`, and deploy.
+   New backups use CSI snapshots for every CSI volume.
+2. List the backups that still have snapshots in the old location. They have a
+   number in the `SNAPSHOTS` column:
+
+   <Command
+     commands={[
+       "kubectl get backups.velero.io --namespace velero-system --output custom-columns=NAME:.metadata.name,SNAPSHOTS:.status.volumeSnapshotsCompleted,EXPIRES:.status.expiration",
+     ]}
+   />
+
+3. Wait until they expire, or delete each one with
+   `velero backup delete <backup> --namespace velero-system`. Velero deletes the
+   snapshots with the backup.
+4. When the list shows no more of them, remove `volumeSnapshotLocation` and run
+   `kix deploy --prune`.
+
+If the location is already gone, set `volumeSnapshotLocation` to its old value
+again, deploy, and continue with step 2.
+
 ## Check the generated configuration
 
 Evaluate the cluster:
