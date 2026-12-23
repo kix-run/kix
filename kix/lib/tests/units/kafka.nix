@@ -913,6 +913,8 @@ in
     (
       cluster.metadata.annotations."strimzi.io/pause-reconciliation" == "true"
       && (readinessOf cluster).condition.type == "ReconciliationPaused"
+      # The operator never reports the generation of a paused Kafka.
+      && (readinessOf cluster).observedGeneration == false
       && !(pool ? equals)
       && !(running.metadata.annotations ? "strimzi.io/pause-reconciliation")
     )

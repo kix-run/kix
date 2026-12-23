@@ -1039,9 +1039,14 @@ in
           }
           // lib.optionalAttrs config.paused {
             annotations."strimzi.io/pause-reconciliation" = "true";
-            readiness.condition = {
-              type = "ReconciliationPaused";
-              status = "True";
+            readiness = {
+              condition = {
+                type = "ReconciliationPaused";
+                status = "True";
+              };
+              # The operator repeats the generation of its last full reconcile
+              # while the Kafka is paused, and 0 for a new one.
+              observedGeneration = false;
             };
           }
           # The operator keeps a removed broker while it holds partitions. Cruise

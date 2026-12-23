@@ -54,9 +54,11 @@
 #
 # Changing the password: with a SOPS file, change it there and deploy. The user
 # operator sets the new password, and applications restart after that when their
-# package follows the Secret's content. Connections that are open stay open. With
-# another secret, change both Secrets. The user operator reads the new one within
-# two minutes.
+# package puts `out.credentials.out.contentHash` in an annotation of the pods.
+# Kafka closes no open connection, so an application that does not restart goes on
+# for a while, and then its next connection is refused. With another secret, change
+# both Secrets, and restart the applications. The user operator reads the new one
+# within two minutes.
 #
 # Removing the instance deletes the user and its permissions. Topics, messages,
 # and the offsets of consumer groups stay.
