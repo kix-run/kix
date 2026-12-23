@@ -293,6 +293,37 @@ tests:
       - eval_time: 90m
         alertname: MariaDBBackupBehindPrimaryChange
         exp_alerts: []
+  # Server 0 of `mariadb-ha` is the primary with log 12, becomes a replica, is
+  # filled again, and is the primary again with log 3. It passes log 12 after
+  # two hours. Server 1 was the primary in between, and its numbers only grow.
+  - interval: 5m
+    input_series:
+      - series: 'mysql_global_variables_read_only{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-0"}'
+        values: '0x11 1x11 0x40'
+      - series: 'mysql_global_variables_read_only{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-1"}'
+        values: '1x11 0x11 1x40'
+      - series: 'mysql_binlog_file_number{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-0"}'
+        values: '12x11 1x11 3x23 12x16'
+      - series: 'mysql_binlog_file_number{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-1"}'
+        values: '4x11 5x11 6x40'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: MariaDBArchiveIncomplete
+        exp_alerts: []
+      - eval_time: 180m
+        alertname: MariaDBArchiveIncomplete
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              job: "mariadb-ha-exporter"
+              instance: "mariadb-ha-0"
+            exp_annotations:
+              summary: "The binary logs of a MariaDB instance are not archived."
+              description: "Server mariadb-ha-0, the primary of MariaDB data/mariadb-ha, was filled again and now writes binary log number 3. The bucket already has logs with these numbers from before, and the operator does not upload the new ones, although it reports success. A restore cannot replay these writes. To repair it, see \"A server was filled again\" in the header of the package mariadb-cluster."
+      - eval_time: 280m
+        alertname: MariaDBArchiveIncomplete
+        exp_alerts: []
   # `mariadb` runs and has never completed a backup. `mariadb-ha` has, and its
   # Job does not count for `mariadb`.
   - interval: 1m

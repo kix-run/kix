@@ -48,6 +48,7 @@ let
       if config.backup.pointInTimeRecovery != null then config.backup.pointInTimeRecovery else replicated
     );
   writable = "mysql_global_variables_read_only{${sel}} == 0";
+  logNumber = "mysql_binlog_file_number{${sel}} and on (namespace, job, instance) (${writable})";
   physicalBackup = "${name}-backup";
   backupStatus = "kubectl describe physicalbackup ${physicalBackup} -n ${ns}";
 in
@@ -147,6 +148,16 @@ kix.alerts {
       severity = "warning";
       summary = "A MariaDB instance needs a backup after a change of its primary.";
       description = "The primary of ${server} changed after its last completed backup started. The operator can restore writes up to that change only, although it archives the later binary logs. Take a backup now: kubectl patch physicalbackup ${physicalBackup} -n ${ns} --type merge -p '{\"spec\":{\"schedule\":{\"onDemand\":\"<new value>\"}}}'. The alert ends when that backup has completed.";
+    };
+    MariaDBArchiveIncomplete = {
+      # A server that is filled again starts to number its binary logs from 1.
+      # When it is the primary, the operator takes a log for archived when the
+      # bucket has one of the same server and number.
+      expr = "max by (namespace, job, instance) (${logNumber}) < max by (namespace, job, instance) (max_over_time((${logNumber})[14d:10m]))";
+      "for" = "10m";
+      severity = "warning";
+      summary = "The binary logs of a MariaDB instance are not archived.";
+      description = "Server {{ $labels.instance }}, the primary of ${server}, was filled again and now writes binary log number {{ $value }}. The bucket already has logs with these numbers from before, and the operator does not upload the new ones, although it reports success. A restore cannot replay these writes. To repair it, see \"A server was filled again\" in the header of the package mariadb-cluster.";
     };
   };
 } args

@@ -362,6 +362,10 @@ in
   mariadb-cluster-spec =
     let
       one = specOf { modules = [ singleNode ]; };
+      oneWithBackups = specOf {
+        modules = [ singleNode ];
+        bucket = { };
+      };
       zone = specOf { modules = [ atZone ]; };
       spread = zone.topologySpreadConstraints;
       repl = zone.replication;
@@ -390,6 +394,10 @@ in
       # Half of it must be longer than Kubernetes takes to notice a lost node.
       && lib.hasInfix "slave_net_timeout=120" zone.myCnf
       && !(lib.hasInfix "log_slave_updates" one.myCnf)
+      # Without its own binary log, no replicas can start from its backup.
+      && lib.hasInfix "log_bin=mariadb-bin" oneWithBackups.myCnf
+      && !(lib.hasInfix "log_bin" one.myCnf)
+      && !(lib.hasInfix "log_bin" zone.myCnf)
       && repl.primary == { autoFailover = true; }
       && !(repl.replica ? recovery)
       && zone.podDisruptionBudget == { maxUnavailable = 1; }
@@ -401,6 +409,11 @@ in
           "app.kubernetes.io/instance" = "mariadb";
         }
       ) spread
+      # The Jobs that restore a backup get only the affinity.
+      && builtins.any (
+        t: t.topologyKey == "topology.kubernetes.io/zone"
+      ) zone.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution
+      && !(one ? affinity)
     )
     || throw "MariaDB spec: ${builtins.toJSON { inherit one zone; }}";
 
@@ -546,6 +559,7 @@ in
     (
       evalFails (withSpec {
         topologySpreadConstraints = [ ];
+        affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution = [ ];
       })
       && !evalFails (withSpec { })
     )
@@ -925,6 +939,8 @@ in
       && backup ? MariaDBBackupMissing
       && !(backup ? MariaDBBackupBehindPrimaryChange)
       && archived ? MariaDBBackupBehindPrimaryChange
+      && archived ? MariaDBArchiveIncomplete
+      && !(backup ? MariaDBArchiveIncomplete)
       && rulesOf { modules = [ ]; } == null
       && rulesOf { config.metrics.enabled = false; } == null
       && evalFails (clusterWith {

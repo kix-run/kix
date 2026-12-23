@@ -103,16 +103,29 @@
 #   kubectl patch mariadb <instance> -n <namespace> --type merge \
 #     -p '{"spec":{"replication":{"primary":{"podIndex":1}}}}'
 #
-# Four events need action from you.
+# Five events need action from you.
 #
 # 1. The primary changed (a failover, a switch by hand, or any rolling update,
-#    which switches it too). Take a backup at once. A restore can replay the
-#    logs only up to the first change of primary after the backup it starts
-#    from. Writes after the change are in the bucket, but the operator cannot
-#    restore them until a later backup has completed. The alert
-#    MariaDBBackupBehindPrimaryChange fires until then.
+#    which switches it too). Take a backup at once. A restore replays only logs
+#    of the server that was the primary when the backup was taken, up to the
+#    last one it uploaded. Later writes may be in the bucket, but no restore
+#    reaches them until a later backup has completed. Without
+#    `restore.targetTime`, such a restore still reports success. The alert
+#    MariaDBBackupBehindPrimaryChange fires until that backup has completed.
 #
-# 2. You want to restore. Create a new instance with `restore.prefix` set to the
+# 2. A server was filled again, and is the primary (the alert
+#    MariaDBArchiveIncomplete). Its binary logs are numbered from 1 again. The
+#    operator finds logs with these numbers in the bucket, does not upload the
+#    new ones, and still reports that it archives. Start enough new logs to pass
+#    the old numbers, 100 in this example, and then take a backup:
+#      kubectl exec -it <instance>-<n> -n <namespace> -c mariadb -- \
+#        mariadb -uroot -p -e "$(yes 'FLUSH BINARY LOGS;' | head -n 100)"
+#
+#    To see how far a restore reaches, compare LAST RECOVERABLE TIME in the
+#    output of this command with the current time:
+#      kubectl get pointintimerecovery <instance>-binlogs -n <namespace>
+#
+# 3. You want to restore. Create a new instance with `restore.prefix` set to the
 #    `backup.prefix` of the old one (`<namespace>/<instance>` when it set
 #    none), `restore.binaryLogs` to say whether the old one archived binary
 #    logs, and `restore.targetTime` for a moment in the past. The root
@@ -124,7 +137,7 @@
 #    with a longer timeout, such as `kix deploy --timeout 1h`: Kix waits until
 #    the data is there.
 #
-# 3. You want several servers instead of one, or one instead of several.
+# 4. You want several servers instead of one, or one instead of several.
 #    mariadb-operator refuses that change on an instance that exists
 #    (`<operator>-topology`), because new servers would start empty.
 #      a. Stop the applications, so that nothing writes.
@@ -134,7 +147,7 @@
 #      d. Point `deps.mariadb` of each mariadb-database at it, and start the
 #         applications.
 #
-# 4. You delete an instance and want its name again. Kubernetes deletes the
+# 5. You delete an instance and want its name again. Kubernetes deletes the
 #    servers, and the volume claims `storage-<instance>-<n>` and the backups
 #    stay. Before you delete it, note the primary (`kubectl get mariadb`).
 #    mariadb-operator refuses to create the new instance over the claims
@@ -142,7 +155,9 @@
 #      - To use the data, set `existingData` to the earlier number of servers
 #        and that primary. The other servers become its replicas, and what only
 #        they have is lost.
-#      - To start without it, delete the claims.
+#      - To start without it, delete the claims. A claim stays in the state
+#        Terminating while a finished backup Job still names it. Delete that
+#        Job too.
 #    Set `backup.prefix` to a new path in both cases. The operator refuses to
 #    archive binary logs to a path that holds logs.
 #
@@ -777,11 +792,17 @@ in
 
         settings =
           lib.optionalAttrs (halfOfMemory != null) { innodb_buffer_pool_size = halfOfMemory; }
-          // lib.optionalAttrs replicated {
+          // lib.optionalAttrs (replicated || backupOn) {
             # MariaDB keeps binary logs forever by default. A replica that is
             # down for longer than this must be filled again.
             binlog_expire_logs_seconds = 604800;
             max_binlog_size = 268435456;
+          }
+          # The operator turns the binary log on for replicas only. A backup
+          # taken without one records no position, and several servers cannot
+          # be restored from it.
+          // lib.optionalAttrs (!replicated && backupOn) { log_bin = "${name}-bin"; }
+          // lib.optionalAttrs replicated {
             # Every server records in its own binary log what it has applied.
             # See gtidStrictMode below.
             log_slave_updates = true;
@@ -811,6 +832,7 @@ in
             topology = clusterConfig.cluster.topology;
           }
         );
+        separated = builtins.filter (c: c.whenUnsatisfiable or null == "DoNotSchedule") spread;
 
         spec =
           kix.mergeGuarded
@@ -1076,6 +1098,14 @@ in
                 };
               }
               // lib.optionalAttrs (spread != [ ]) { topologySpreadConstraints = spread; }
+              # The Jobs that fill a volume get the servers' affinity and not
+              # their spread constraints. Without this, two volumes can land in
+              # one zone, where the second server can never run.
+              // lib.optionalAttrs (separated != [ ]) {
+                affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution = map (c: {
+                  inherit (c) topologyKey labelSelector;
+                }) separated;
+              }
               // lib.optionalAttrs archiveOn { pointInTimeRecoveryRef.name = self.archive.out.name; }
               // lib.optionalAttrs restoreOn {
                 bootstrapFrom =
@@ -1398,6 +1428,7 @@ in
             null;
         # The exporter's default collectors read the server's status and
         # variables, SHOW ALL SLAVES STATUS, and InnoDB's compression tables.
+        # With archived binary logs it also runs SHOW BINARY LOGS.
         # Upstream's own exporter also gets SELECT on every table, which would
         # let the metrics password read all application data.
         metricsGrant =
@@ -1414,7 +1445,8 @@ in
                 privileges = [
                   "PROCESS"
                   "SLAVE MONITOR"
-                ];
+                ]
+                ++ lib.optional archiveOn "BINLOG MONITOR";
               };
             }
           else
@@ -1475,7 +1507,8 @@ in
                           args = [
                             "--config.my-cnf=/etc/mysqld-exporter/my.cnf"
                             "--web.listen-address=:${toString exporterPort}"
-                          ];
+                          ]
+                          ++ lib.optional archiveOn "--collect.binlog_size";
                           env = kix.mkEnvVars {
                             MYSQLD_EXPORTER_PASSWORD = passwords.out.keyRef "metrics-password";
                           };
