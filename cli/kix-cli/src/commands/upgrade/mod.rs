@@ -143,11 +143,12 @@ fn upgrade_input(
         && target > newest
     {
         return Err(refused(format!(
-            "Cannot upgrade input `{name}` to Kix {}: input `kix` pins Kix {}, and `kix` must pin the newest version in the project.\nNo project files were modified.\nNext: run `kix upgrade --to {}` to upgrade `kix` first, which moves every cluster on `kix`. To keep some of them on Kix {}, see https://kix.run/docs/how-to/start-and-inspect/hold-clusters-on-different-kix-versions/",
+            "Cannot upgrade input `{name}` to Kix {}: input `kix` pins Kix {}, and `kix` must pin the newest version in the project.\nNo project files were modified.\nNext: run `kix upgrade --to {}` to upgrade `kix` first, which moves every cluster on `kix`. To keep some of them on Kix {}, see {}",
             target.release(),
             newest.release(),
             target.release(),
-            newest.release()
+            newest.release(),
+            kix::versions::guide()
         )));
     }
     if resume.is_none() && !args.dry_run {
