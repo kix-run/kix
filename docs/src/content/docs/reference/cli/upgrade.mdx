@@ -47,13 +47,15 @@ kix upgrade --acknowledge <ID>...
 | `kix upgrade kix-stable` | Upgrades the `kix-stable` input to match `kix` (or `--to <VERSION>`), and builds only the clusters under `kix-stable`. Also locks a new input not yet in `flake.lock`. |
 | `kix upgrade prod --to kix` | [Moves the cluster `prod`](#move-a-cluster-between-inputs) to the `kix` input in `kix.toml`. `--to` names an input in `[versions]` (or `kix`, the default when omitted). |
 
-An input other than `kix` cannot advance past `kix`. When `--to` names a newer
-version than `kix` pins, Kix changes nothing and exits `1`:
+An input other than `kix` may pin a newer version than `kix`, for example to
+[try a coming version on one cluster](/docs/how-to/start-and-inspect/hold-clusters-on-different-kix-versions/#try-a-coming-version-on-one-cluster).
+Name that version with `--to`. Without `--to`, Kix changes nothing and exits
+`1`, because the input would go back to the version of `kix`:
 
 ```text
-Cannot upgrade input `kix-stable` to Kix 9.3.0: input `kix` pins Kix 9.2.0, and `kix` must pin the newest version in the project.
+Cannot upgrade input `kix-next` without `--to`: `kix-next` pins Kix 9.3.0, which is newer than Kix 9.2.0 on input `kix`.
 No project files were modified.
-Next: run `kix upgrade --to 9.3.0` to upgrade `kix` first, which moves every cluster on `kix`. To keep some of them on Kix 9.2.0, see https://kix.run/docs/how-to/start-and-inspect/hold-clusters-on-different-kix-versions/
+Next: pass a version with `kix upgrade kix-next --to <version>`.
 ```
 
 If an earlier upgrade stopped unfinished (after a build failure or a pending
