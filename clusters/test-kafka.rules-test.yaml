@@ -15,11 +15,11 @@ tests:
         values: '1x31'
       - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-controller-2"}'
         values: '1x31'
-      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-broker-3"}'
+      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-broker-10"}'
         values: '1 0x30'
-      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-broker-4"}'
+      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-broker-11"}'
         values: '1 0x30'
-      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-broker-5"}'
+      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-broker-12"}'
         values: '1 0x30'
     alert_rule_test:
       - eval_time: 4m
@@ -57,11 +57,11 @@ tests:
         values: '1x31'
       - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-controller-2"}'
         values: '1x31'
-      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-broker-3"}'
+      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-broker-10"}'
         values: '1x5 0x5 1x20'
-      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-broker-4"}'
+      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-broker-11"}'
         values: '1x31'
-      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-broker-5"}'
+      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-broker-12"}'
         values: '1x31'
     alert_rule_test:
       - eval_time: 10m
@@ -80,11 +80,11 @@ tests:
         values: '1x31'
       - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-controller-2"}'
         values: '1x31'
-      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-broker-3"}'
+      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-broker-10"}'
         values: '1x31'
-      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-broker-4"}'
+      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-broker-11"}'
         values: '1x31'
-      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-broker-5"}'
+      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-broker-12"}'
         values: '1x31'
     alert_rule_test:
       - eval_time: 20m
@@ -188,13 +188,13 @@ tests:
         values: '0 4x30'
       - series: 'kafka_controller_kafkacontroller_offlinepartitionscount{namespace="data",job="data/events-kafka",pod="events-events-controller-1"}'
         values: '0x31'
-      - series: 'kafka_server_replicamanager_underminisrpartitioncount{namespace="data",job="data/events-kafka",pod="events-events-broker-3"}'
+      - series: 'kafka_server_replicamanager_underminisrpartitioncount{namespace="data",job="data/events-kafka",pod="events-events-broker-10"}'
         values: '0 2x30'
-      - series: 'kafka_server_replicamanager_underminisrpartitioncount{namespace="data",job="data/events-kafka",pod="events-events-broker-4"}'
+      - series: 'kafka_server_replicamanager_underminisrpartitioncount{namespace="data",job="data/events-kafka",pod="events-events-broker-11"}'
         values: '0 3x30'
-      - series: 'kafka_server_replicamanager_underreplicatedpartitions{namespace="data",job="data/events-kafka",pod="events-events-broker-3"}'
+      - series: 'kafka_server_replicamanager_underreplicatedpartitions{namespace="data",job="data/events-kafka",pod="events-events-broker-10"}'
         values: '0 2x30'
-      - series: 'kafka_server_replicamanager_underreplicatedpartitions{namespace="data",job="data/events-kafka",pod="events-events-broker-4"}'
+      - series: 'kafka_server_replicamanager_underreplicatedpartitions{namespace="data",job="data/events-kafka",pod="events-events-broker-11"}'
         values: '0 5x30'
     alert_rule_test:
       - eval_time: 3m
@@ -241,9 +241,9 @@ tests:
     input_series:
       - series: 'kafka_controller_kafkacontroller_offlinepartitionscount{namespace="data",job="data/events-kafka",pod="events-events-controller-0"}'
         values: '0x31'
-      - series: 'kafka_server_replicamanager_underminisrpartitioncount{namespace="data",job="data/events-kafka",pod="events-events-broker-4"}'
+      - series: 'kafka_server_replicamanager_underminisrpartitioncount{namespace="data",job="data/events-kafka",pod="events-events-broker-11"}'
         values: '0x31'
-      - series: 'kafka_server_replicamanager_underreplicatedpartitions{namespace="data",job="data/events-kafka",pod="events-events-broker-4"}'
+      - series: 'kafka_server_replicamanager_underreplicatedpartitions{namespace="data",job="data/events-kafka",pod="events-events-broker-11"}'
         values: '0x3 9x5 0x20'
     alert_rule_test:
       - eval_time: 20m
@@ -258,9 +258,9 @@ tests:
   # One broker loses its data directory.
   - interval: 1m
     input_series:
-      - series: 'kafka_log_logmanager_offlinelogdirectorycount{namespace="data",job="data/events-kafka",pod="events-events-broker-3"}'
+      - series: 'kafka_log_logmanager_offlinelogdirectorycount{namespace="data",job="data/events-kafka",pod="events-events-broker-10"}'
         values: '0 1x20'
-      - series: 'kafka_log_logmanager_offlinelogdirectorycount{namespace="data",job="data/events-kafka",pod="events-events-broker-4"}'
+      - series: 'kafka_log_logmanager_offlinelogdirectorycount{namespace="data",job="data/events-kafka",pod="events-events-broker-11"}'
         values: '0x21'
     alert_rule_test:
       - eval_time: 3m
@@ -273,24 +273,24 @@ tests:
               severity: "critical"
               namespace: "data"
               job: "data/events-kafka"
-              pod: "events-events-broker-3"
+              pod: "events-events-broker-10"
             exp_annotations:
               summary: "A Kafka node cannot use its volume."
-              description: "The node events-events-broker-3 of the Kafka cluster data/events has taken its data directory offline after a disk error. Check its log and its volume."
+              description: "The node events-events-broker-10 of the Kafka cluster data/events has taken its data directory offline after a disk error. Check its log and its volume."
   # One broker's volume is 85% full, one is 97% full, and one is half full. A volume of another workload is full.
   - interval: 1m
     input_series:
-      - series: 'kubelet_volume_stats_available_bytes{namespace="data",persistentvolumeclaim="data-0-events-events-broker-3"}'
+      - series: 'kubelet_volume_stats_available_bytes{namespace="data",persistentvolumeclaim="data-0-events-events-broker-10"}'
         values: '15x40'
-      - series: 'kubelet_volume_stats_capacity_bytes{namespace="data",persistentvolumeclaim="data-0-events-events-broker-3"}'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="data",persistentvolumeclaim="data-0-events-events-broker-10"}'
         values: '100x40'
-      - series: 'kubelet_volume_stats_available_bytes{namespace="data",persistentvolumeclaim="data-0-events-events-broker-4"}'
+      - series: 'kubelet_volume_stats_available_bytes{namespace="data",persistentvolumeclaim="data-0-events-events-broker-11"}'
         values: '3x40'
-      - series: 'kubelet_volume_stats_capacity_bytes{namespace="data",persistentvolumeclaim="data-0-events-events-broker-4"}'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="data",persistentvolumeclaim="data-0-events-events-broker-11"}'
         values: '100x40'
-      - series: 'kubelet_volume_stats_available_bytes{namespace="data",persistentvolumeclaim="data-0-events-events-broker-5"}'
+      - series: 'kubelet_volume_stats_available_bytes{namespace="data",persistentvolumeclaim="data-0-events-events-broker-12"}'
         values: '50x40'
-      - series: 'kubelet_volume_stats_capacity_bytes{namespace="data",persistentvolumeclaim="data-0-events-events-broker-5"}'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="data",persistentvolumeclaim="data-0-events-events-broker-12"}'
         values: '100x40'
       - series: 'kubelet_volume_stats_available_bytes{namespace="data",persistentvolumeclaim="other"}'
         values: '0x40'
@@ -303,27 +303,27 @@ tests:
           - exp_labels:
               severity: "critical"
               namespace: "data"
-              persistentvolumeclaim: "data-0-events-events-broker-4"
+              persistentvolumeclaim: "data-0-events-events-broker-11"
             exp_annotations:
               summary: "A Kafka volume is almost full."
-              description: "The volume data-0-events-events-broker-4 of the Kafka cluster data/events has 3% of its space left. The Kafka node stops when it is full. Shorten the retention of the largest topics, or raise brokers.storage.size or controllers.storage.size."
+              description: "The volume data-0-events-events-broker-11 of the Kafka cluster data/events has 3% of its space left. The Kafka node stops when it is full. Shorten the retention of the largest topics, or raise brokers.storage.size or controllers.storage.size."
       - eval_time: 20m
         alertname: KafkaVolumeFilling
         exp_alerts:
           - exp_labels:
               severity: "warning"
               namespace: "data"
-              persistentvolumeclaim: "data-0-events-events-broker-3"
+              persistentvolumeclaim: "data-0-events-events-broker-10"
             exp_annotations:
               summary: "A Kafka volume is over 80% full."
-              description: "The volume data-0-events-events-broker-3 of the Kafka cluster data/events has 15% of its space left. A Kafka node stops when its volume is full. Shorten the retention of the largest topics, or raise brokers.storage.size or controllers.storage.size."
+              description: "The volume data-0-events-events-broker-10 of the Kafka cluster data/events has 15% of its space left. A Kafka node stops when its volume is full. Shorten the retention of the largest topics, or raise brokers.storage.size or controllers.storage.size."
           - exp_labels:
               severity: "warning"
               namespace: "data"
-              persistentvolumeclaim: "data-0-events-events-broker-4"
+              persistentvolumeclaim: "data-0-events-events-broker-11"
             exp_annotations:
               summary: "A Kafka volume is over 80% full."
-              description: "The volume data-0-events-events-broker-4 of the Kafka cluster data/events has 3% of its space left. A Kafka node stops when its volume is full. Shorten the retention of the largest topics, or raise brokers.storage.size or controllers.storage.size."
+              description: "The volume data-0-events-events-broker-11 of the Kafka cluster data/events has 3% of its space left. A Kafka node stops when its volume is full. Shorten the retention of the largest topics, or raise brokers.storage.size or controllers.storage.size."
   # The user operator stops answering, and the topic operator still answers.
   - interval: 1m
     input_series:

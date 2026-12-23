@@ -583,15 +583,6 @@ in
             ;
         in
         [ condition.type ] ++ map (f: f.condition.reason) failed;
-      # The pool must not wait for a number that never comes.
-      waitsForNumber =
-        rebalancing:
-        (readinessOf (
-          poolOf "broker" {
-            config.rebalancing.enabled = rebalancing;
-            modules = [ zone ];
-          }
-        )).path == "/status/replicas";
       without = reasons { rebalancing.enabled = false; };
       with' = reasons { };
     in
@@ -599,14 +590,12 @@ in
       builtins.elem "ScaleDownPreventionCheck" without
       && builtins.elem "Ready" without
       && lib.remove "ScaleDownPreventionCheck" without == with'
-      && waitsForNumber true
-      && !(waitsForNumber false)
     )
     || throw "Kafka readiness: ${builtins.toJSON { inherit without with'; }}";
 
-  # A Kafka that keeps its old metadata version is Ready and has a warning, so
-  # the warning alone fails the deploy.
-  kafka-cluster-refused-metadata-version-fails =
+  # A Kafka that keeps its old metadata version or its old volumes is Ready and
+  # has a warning, so the warning alone fails the deploy.
+  kafka-cluster-refused-change-fails =
     let
       inherit (readinessOf (kafkaOf { })) condition failed;
       reasons = map (f: "${f.condition.type}/${f.condition.reason}") failed;
@@ -614,13 +603,13 @@ in
     (
       condition.type == "Ready"
       && builtins.elem "Warning/MetadataUpdateFailed" reasons
+      && builtins.elem "Warning/KafkaStorage" reasons
       && builtins.elem "NotReady/InvalidResourceException" reasons
     )
     || throw "Kafka readiness: ${builtins.toJSON reasons}";
 
   # A changed number of controllers is a change to a fixed field of the
-  # controller pool, and adding a broker changes no fixed field. A pool is ready
-  # when the operator reports its number of nodes.
+  # controller pool, and adding a broker changes no fixed field.
   kafka-cluster-controllers-are-fixed =
     let
       fixed = m: m.metadata.annotations.${kixKeys.fixedFields};
@@ -634,21 +623,56 @@ in
         { brokers.replicas = 4; }
       ];
       differ = ms: fixed (builtins.head ms) != fixed (lib.last ms);
-      readiness = readinessOf (lib.last brokers);
-      plain = kafka { };
     in
     (
       differ controllers
       && !differ brokers
       && (builtins.fromJSON (fixed (builtins.head controllers))).losesData
-      && readiness.path == "/status/replicas"
-      && readiness.equals == "4"
-      # The Kafka and its pools are applied together: no pool waits for the
-      # Kafka, and the Kafka waits for no pool.
-      && !lib.hasInfix (hashOf plain "data" "events" "brokers") (dependsOn (kafkaOf { }))
-      && !lib.hasInfix (hashOf plain "data" "events" "cluster") (dependsOn (poolOf "broker" { }))
     )
-    || throw "kafka-cluster fixed fields: ${builtins.toJSON { inherit readiness; }}";
+    || throw "kafka-cluster fixed fields: ${builtins.toJSON (map fixed (controllers ++ brokers))}";
+
+  # The Kafka comes after both pools. The operator writes the status of a pool
+  # only after it saw the Kafka, so a pool is ready without one, and also with
+  # the status of an earlier generation.
+  kafka-cluster-pools-come-first =
+    let
+      cluster = kafka { };
+      kafkaEdges = dependsOn (kafkaOf { });
+      pools = map (role: poolOf role { }) [
+        "controller"
+        "broker"
+      ];
+      rules = map readinessOf pools;
+    in
+    (
+      lib.hasInfix (hashOf cluster "data" "events" "controllers") kafkaEdges
+      && lib.hasInfix (hashOf cluster "data" "events" "brokers") kafkaEdges
+      && builtins.all (p: !lib.hasInfix (hashOf cluster "data" "events" "cluster") (dependsOn p)) pools
+      && builtins.all (r: r.notEquals == "" && r.observedGeneration == false && !(r ? failed)) rules
+    )
+    || throw "kafka-cluster order: ${builtins.toJSON { inherit kafkaEdges rules; }}";
+
+  # Each pool numbers its nodes in a range of its own, so a deleted cluster gets
+  # its old numbers back, whatever brokers it gained or lost. More brokers than
+  # the range has numbers fail the build.
+  kafka-cluster-node-numbers =
+    let
+      ids =
+        pool: config: (poolOf pool { inherit config; }).metadata.annotations."strimzi.io/next-node-ids";
+      brokers = replicas: { brokers = { inherit replicas; }; };
+    in
+    (
+      ids "controller" { } == "[0-9]"
+      && ids "broker" { } == "[10-999]"
+      && ids "broker" (brokers 7) == "[10-999]"
+      && !evalFails (kafka {
+        config = brokers 990;
+      })
+      && evalFails (kafka {
+        config = brokers 991;
+      })
+    )
+    || throw "kafka-cluster node numbers: ${ids "controller" { }} and ${ids "broker" { }}";
 
   # Assertions, one message each, and none for the required options.
   kafka-cluster-refusals =
@@ -680,6 +704,8 @@ in
         oneController = messagesAt "node" { controllers.replicas = 1; };
         oneBroker = messagesAt "pod" { brokers.replicas = 1; };
         allInSync = messagesAt "node" { minInSyncReplicas = 3; };
+        twoBrokers = messagesAt "pod" { brokers.replicas = 2; };
+        twoCopies = messagesAt "node" { replicationFactor = 2; };
         rebalancing = messages { rebalancing.enabled = true; };
         owned = messages { brokerConfig."min.insync.replicas" = 1; };
         reserved = messages { brokerConfig."ssl.keystore.location" = "/x"; };
@@ -699,6 +725,8 @@ in
         oneController = "controllers.replicas is 1 at availability \"node\"";
         oneBroker = "writes must go on while one broker restarts";
         allInSync = "writes must go on while one broker restarts";
+        twoBrokers = "confirm a write that only one broker has";
+        twoCopies = "confirm a write that only one broker has";
         rebalancing = "the cluster has one broker";
         owned = "brokerConfig sets min.insync.replicas";
         reserved = "Strimzi writes these settings itself";
@@ -717,6 +745,11 @@ in
           "node"
           "zone"
         ];
+        twoBrokersByChoice = messagesAt "node" {
+          brokers.replicas = 2;
+          minInSyncReplicas = 1;
+        };
+        twoBrokersForTrials = messages { brokers.replicas = 2; };
         # Settings Strimzi accepts although it writes others with their prefix.
         allowed = messages {
           brokerConfig = {
@@ -778,24 +811,30 @@ in
     )
     || throw "kafka-cluster accepted: ${builtins.toJSON accepted}";
 
-  # An upgrade that is not finished warns, and a finished one does not.
-  kafka-cluster-metadata-warning =
+  # An upgrade that is not finished warns, and so does a pause. A finished
+  # upgrade does not.
+  kafka-cluster-warnings =
     let
       rules =
-        metadataVersion:
+        config:
         let
           e = evaluated {
             package = clusterPackage;
             instanceName = "events";
-            config = required // {
-              inherit metadataVersion;
-            };
+            config = required // config;
           };
         in
         map (w: w.rule) (e.attrs.warnings e.args);
+      behind = rules { metadataVersion = "4.3-IV0"; };
+      paused = rules { paused = true; };
     in
-    (rules "4.3-IV0" == [ "metadataVersionBehind" ] && rules "4.4-IV0" == [ ] && rules "4.4-IV2" == [ ])
-    || throw "kafka-cluster metadata warning: ${builtins.toJSON (rules "4.3-IV0")}";
+    (
+      behind == [ "metadataVersionBehind" ]
+      && paused == [ "paused" ]
+      && rules { metadataVersion = "4.4-IV0"; } == [ ]
+      && rules { } == [ ]
+    )
+    || throw "kafka-cluster warnings: ${builtins.toJSON { inherit behind paused; }}";
 
   # Strimzi takes the heap from the memory limit. Without one, the package sets
   # half of the request.
@@ -901,13 +940,11 @@ in
     )
     || throw "kafka-cluster CA: ${builtins.toJSON { inherit a b c; }}";
 
-  # A paused Kafka waits for the condition that the operator writes for it, and
-  # its pools, which get no status, wait for nothing.
+  # A paused Kafka waits for the condition that the operator writes for it.
   kafka-cluster-paused =
     let
       config.paused = true;
       cluster = kafkaOf { inherit config; };
-      pool = readinessOf (poolOf "broker" { inherit config; });
       running = kafkaOf { };
     in
     (
@@ -915,10 +952,9 @@ in
       && (readinessOf cluster).condition.type == "ReconciliationPaused"
       # The operator never reports the generation of a paused Kafka.
       && (readinessOf cluster).observedGeneration == false
-      && !(pool ? equals)
       && !(running.metadata.annotations ? "strimzi.io/pause-reconciliation")
     )
-    || throw "kafka-cluster paused: ${builtins.toJSON { inherit cluster pool; }}";
+    || throw "kafka-cluster paused: ${builtins.toJSON cluster}";
 
   # The site mirrors the images the operator pulls: the one of this Kafka
   # version, and the newest one, which runs the helpers of every version.
@@ -1227,7 +1263,7 @@ in
       && user.spec.authentication.type == "scram-sha-512"
       && serverSecret.metadata.namespace == "data"
       && password.key == "password"
-      && password.name == "shop-kafka-shop-kafka-password"
+      && password.name == "shop.shop-kafka-kafka-password"
       &&
         user.spec.template.secret.metadata.annotations."kafka-user-password-source"
         == builtins.hashFile "sha256" ./kafka.nix
@@ -1286,6 +1322,23 @@ in
         })
       ];
       siteUser = builtins.head (ofKind "KafkaUser" (manifests site));
+      # Joined by a dash, the names of these two would be the same.
+      siteSecret =
+        ns: name:
+        (builtins.head (
+          ofKind "KafkaUser" (
+            manifests (withUsers [
+              (userIn {
+                inherit ns name;
+                sops = false;
+                keys = [
+                  "username"
+                  "password"
+                ];
+              })
+            ])
+          )
+        )).spec.authentication.password.valueFrom.secretKeyRef.name;
       imported = withUsers [
         (userIn { })
         { instances.data.events.package = lib.mkForce (eval.mkImport { out = importOut; }); }
@@ -1300,7 +1353,8 @@ in
       && !evalFails site
       &&
         siteUser.spec.authentication.password.valueFrom.secretKeyRef.name
-        == "shop-kafka-shop-kafka-password"
+        == "shop.shop-kafka-kafka-password"
+      && siteSecret "c" "a-b" != siteSecret "b-c" "a"
       && evalFails imported
       && evalFails (withUsers [
         (userIn {
@@ -1361,6 +1415,31 @@ in
           ;
       }
     }";
+
+  # A consumer gets the login when it knows the mechanism, null when clients do
+  # not log in, and otherwise a build error that names both sides.
+  kafka-contract-login =
+    let
+      login =
+        mechanisms: out:
+        contract.helpers.login {
+          scope.fail = error: error;
+          dep = depOf (importOut // out);
+          inherit mechanisms;
+        };
+      scram = [ "SCRAM-SHA-512" ];
+      known = login scram { };
+      refused = login scram { saslMechanism = "PLAIN"; };
+    in
+    (
+      known.mechanism == "SCRAM-SHA-512"
+      && known.credentials.out.keys == importOut.credentials.out.keys
+      && login scram { securityProtocol = "SSL"; } == null
+      && refused.dependency == "kafka"
+      && lib.hasInfix "logs in with PLAIN" refused.message
+      && lib.hasInfix "supports only SCRAM-SHA-512" refused.message
+    )
+    || throw "kafka login: ${builtins.toJSON refused}";
 
   # The login line names the module of the mechanism, and is null without a
   # login.

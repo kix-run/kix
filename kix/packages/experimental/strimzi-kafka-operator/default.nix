@@ -172,11 +172,15 @@ let
         "UnsupportedVersionException"
         "NoImageException"
       ]
-      # The operator carries on after these two, and the Kafka stays
+      # The operator carries on after these three, and the Kafka stays
       # Ready with its old metadata version (KRaftMetadataManager.java
-      # upstream) or its old volume size (PvcReconciler.java).
+      # upstream), its old volumes (KafkaPool.java), or their old size
+      # (PvcReconciler.java). It copies the warnings of the node pools to
+      # the Kafka. It also gives the reason KafkaStorage to a single node
+      # with ephemeral storage, which kafka-cluster never has.
       ++ map (refused "Warning" "True") [
         "MetadataUpdateFailed"
+        "KafkaStorage"
         "PvcResizingWarning"
       ];
   };
@@ -455,17 +459,14 @@ in
                 "kafka-controller-quorum-size"
               ]
             ];
-            # The operator writes the status of a pool while it reconciles the
-            # Kafka of the pool, before it creates or restarts pods
-            # (updateNodePoolStatuses in KafkaReconciler.java upstream). A pool
-            # without a Kafka never gets one and counts as ready. kafka-cluster
-            # sets a rule of its own on its pools.
+            # A pool is ready as soon as it is applied. The operator acts on it
+            # only while it reconciles the Kafka of the pool, which Kix applies
+            # after the pool, and the Kafka reports what went wrong. The path
+            # never holds an empty string.
             readiness = {
               path = "/status/clusterId";
               notEquals = "";
-              # The operator keeps the old volumes and carries on when it cannot
-              # make a storage change (KafkaPool.java upstream).
-              failed = [ (refused "Warning" "True" "KafkaStorage") ];
+              observedGeneration = false;
             };
             # Count each node's container and its volume claims.
             usesAtLeast =

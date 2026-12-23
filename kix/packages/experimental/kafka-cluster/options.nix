@@ -31,7 +31,7 @@ in
   metadataVersion = lib.mkOption {
     type = lib.types.strMatching "[0-9]+[.][0-9]+-IV[0-9]+";
     example = "4.4-IV2";
-    description = "Version of the format Kafka writes its metadata in (`spec.kafka.metadataVersion`). Raise it in a second deploy, after a new `version` has run well. Kafka cannot go back to a version older than its metadata version.";
+    description = "Version of the format Kafka writes its metadata in (`spec.kafka.metadataVersion`). A new cluster takes the one of its `version` in kix/packages/experimental/strimzi-kafka-operator/kafka-versions.nix, such as `4.4-IV2` for 4.4.0. Raise it in a second deploy, after a new `version` has run well. Kafka cannot go back to a version older than its metadata version.";
   };
 
   controllers = {
@@ -68,7 +68,7 @@ in
 
   brokers = {
     replicas = lib.mkOption {
-      type = lib.types.ints.positive;
+      type = lib.types.ints.between 1 990;
       default = kix.availability.pick availability {
         none = 1;
         pod = 3;
@@ -108,7 +108,7 @@ in
   minInSyncReplicas = lib.mkOption {
     type = lib.types.nullOr lib.types.ints.positive;
     default = null;
-    description = "Copies that must hold a message before Kafka confirms it to a producer that asks for all copies (`acks=all`). Null means one fewer than `replicationFactor`, and at least one, so that writes go on while one broker is down.";
+    description = "Copies that must hold a message before Kafka confirms it to a producer that asks for all copies (`acks=all`). Null means one fewer than `replicationFactor`, and at least one, so that writes go on while one broker is down. Above availability `none`, a null that would mean one is refused, because Kafka would then confirm writes that only one broker has.";
   };
 
   brokerConfig = lib.mkOption {

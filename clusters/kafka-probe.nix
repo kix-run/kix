@@ -66,6 +66,13 @@ in
       kafkaTopic,
       ...
     }:
+    let
+      login = contract.helpers.login {
+        inherit scope;
+        dep = kafka;
+        mechanisms = [ "SCRAM-SHA-512" ];
+      };
+    in
     {
       files = scope.mkResource {
         apiVersion = "v1";
@@ -104,9 +111,9 @@ in
                   env = kix.mkEnvVars {
                     BOOTSTRAP_SERVERS = builtins.concatStringsSep "," kafka.out.bootstrapServers;
                     SECURITY_PROTOCOL = kafka.out.securityProtocol;
-                    SASL_MECHANISM = kafka.out.saslMechanism;
-                    KAFKA_USERNAME = kafka.out.credentials.out.keyRef "username";
-                    KAFKA_PASSWORD = kafka.out.credentials.out.keyRef "password";
+                    SASL_MECHANISM = login.mechanism;
+                    KAFKA_USERNAME = login.credentials.out.keyRef "username";
+                    KAFKA_PASSWORD = login.credentials.out.keyRef "password";
                     JAAS_CONFIG = contract.helpers.jaasConfig {
                       dep = kafka;
                       usernameVar = "KAFKA_USERNAME";

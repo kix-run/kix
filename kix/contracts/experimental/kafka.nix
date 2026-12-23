@@ -27,6 +27,7 @@ let
   ];
 
   usesLogin = out: lib.hasPrefix "SASL_" (out.securityProtocol or "");
+  inherit (import ../../lib/core/error.nix { inherit lib; }) failOf;
 
   fields = {
     bootstrapServers = {
@@ -95,6 +96,35 @@ mkContract {
     );
 
   helpers = {
+    # Return the login of `dep` as `{ mechanism; credentials; }`, or null when
+    # clients do not log in. `mechanisms` lists what the application supports, and
+    # another one fails the build. Read the login through this, so that a kind of
+    # login this contract does not have yet cannot reach an application that does
+    # not know it.
+    login =
+      {
+        scope ? null,
+        arg ? "kafka",
+        dep,
+        mechanisms,
+      }:
+      let
+        mechanism = dep.out.saslMechanism or null;
+      in
+      if !(usesLogin dep.out) then
+        null
+      else if !(builtins.elem mechanism mechanisms) then
+        failOf "contracts.experimental.kafka.helpers.login" scope {
+          dependency = arg;
+          message = "deps.${arg} logs in with ${toString mechanism}, and this application supports only ${lib.concatStringsSep ", " mechanisms}.";
+          fix = "Set deps.${arg} to a Kafka login that uses ${lib.concatStringsSep " or " mechanisms}.";
+        }
+      else
+        {
+          inherit mechanism;
+          inherit (dep.out) credentials;
+        };
+
     # Return the value of Kafka's `sasl.jaas.config` for a Java client of `dep`,
     # or null when clients do not log in. It takes the username and password from
     # the environment variables `usernameVar` and `passwordVar`, through

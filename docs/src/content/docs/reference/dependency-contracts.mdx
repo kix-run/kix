@@ -372,6 +372,8 @@ When the external identity provider has a single issuer URL, declare a `kix.mkIm
 | `caCertificate` | No (required on provider `check`) | PEM text or `null` | Certificates of the CA that signed the brokers' certificates, or `null` when a public CA signed them. The text can hold several certificates while a CA is being replaced. |
 | `version` | No (required on provider `check`) | `str` or `null` | Kafka version (such as `"4.4.0"`), or `null` when the provider does not know it. |
 
+`kix.contracts.experimental.kafka.helpers.login { scope; dep; mechanisms; }` returns `{ mechanism; credentials; }`, or `null` when clients do not log in. List in `mechanisms` what your application supports, such as `[ "SCRAM-SHA-512" ]`. A login with another mechanism fails the build. Read the login through this helper instead of `dep.out.credentials`, so that your package also refuses mechanisms that a later version of the contract adds.
+
 `kix.contracts.experimental.kafka.helpers.jaasConfig { dep; usernameVar; passwordVar; }` returns the `sasl.jaas.config` setting of a Java client, or `null` when clients do not log in. The container reads the username and password from the two named environment variables. Kubernetes inserts both values without escaping them, so neither can contain a quote or a backslash.
 
 An application reads its password when it starts. When Kix writes the secret, put `credentials.out.contentHash` in an annotation of the pod template, so that a deploy with a new password restarts the application. Kafka refuses new connections that use the old password.

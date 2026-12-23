@@ -51,6 +51,14 @@
 #     -addext keyUsage=critical,keyCertSign,cRLSign \
 #     -keyout ca.key -out events-ca.crt
 #
+# Before you encrypt it, the SOPS file holds the whole key as one text. Delete
+# the plain `ca.key` file afterwards:
+#
+#   ca.key: |
+#     -----BEGIN PRIVATE KEY-----
+#     ...
+#     -----END PRIVATE KEY-----
+#
 # The operator signs a certificate for each Kafka node with it, valid for a
 # year, and renews that certificate 30 days before it ends, which restarts the
 # nodes one at a time (in `maintenanceWindows` when set). Applications see
@@ -59,19 +67,23 @@
 # before the CA ends.
 #
 # To renew the CA with the same key and the same subject, put the new certificate
-# in `clusterCa.certificate` and deploy. To replace the key, take three deploys,
-# so that nodes and applications trust the new CA before a node uses it. Before
-# steps 2 and 3, wait until the Kafka is Ready again and every pod of the step
-# before has restarted, also when that deploy timed out:
+# in `clusterCa.certificate` and deploy.
+#
+# To replace the key, take three deploys. Do not replace the certificate and the
+# key in one deploy: nodes would refuse each other's certificates, and the
+# cluster would stop.
 #   1. Add the new certificate to `clusterCa.additionalCertificates`.
 #   2. Put the new key in the secret and the new certificate in
 #      `clusterCa.certificate`. Leave only the old certificate in
 #      `clusterCa.additionalCertificates`.
 #   3. Empty `clusterCa.additionalCertificates`.
-# Each of these deploys restarts every Kafka node, one at a time. A renewal and
-# step 2 do it twice: to trust the CA, and to use the new certificates. Kix cannot
-# check that the key belongs to the certificate. With a wrong pair, nodes do not
-# trust each other after their next restart.
+# Pass `--timeout 30m` to each deploy, and start the next one only after it
+# succeeded. Each restarts every Kafka node, one at a time. A renewal and step 2
+# do it twice: to trust the CA, and to use the new certificates.
+#
+# Kix cannot check that the key belongs to the certificate. With a wrong pair, the
+# operator cannot sign certificates, the running nodes keep theirs, and the deploy
+# waits until its time is up.
 #
 # When `clusterCaKey` is a Secret that Kix does not write, such as a
 # `packages.secret-ref`, the operator reads the one the site delivers. It must be
@@ -109,9 +121,12 @@
 #
 # Adding and removing brokers: change `brokers.replicas`. With
 # `rebalancing.enabled`, Cruise Control moves partitions onto a new broker, and
-# off the last broker before it goes. Without it, Strimzi keeps a broker that
-# still holds partitions, and the deploy fails with that broker running. No data
-# is lost.
+# off the last broker before it goes. The deploy does not wait for that: it ends
+# while the partitions still move, and the removed broker goes later. Follow it
+# with `kubectl get kafkanodepool <instance>-broker`, which lists the numbers of
+# the brokers. Without `rebalancing.enabled`, Strimzi keeps a broker that still
+# holds partitions, and the deploy fails with that broker running. No data is
+# lost.
 #
 # At availability `zone`, a zone holds one broker. Before the number of brokers
 # goes above the number of zones, raise `brokers.maxPerZone`, which restarts every
@@ -119,12 +134,21 @@
 # it and removed brokers at once, and a broker stays Pending, raise it again and
 # deploy.
 #
-# Long changes: a deploy waits until the operator has restarted every node that a
-# change needs, or moved a removed broker's partitions, but at most five minutes.
-# Then it fails, and the operator carries on. Follow the change with
-# `kubectl get kafka,kafkanodepools,pods`, and deploy again when it is done.
+# Availability `none` runs one controller and one broker, and is for trials. A
+# higher level needs three controllers, whose number is fixed, so it means a new
+# cluster. If you add brokers at `none`, set `rebalancing.enabled = true` in the
+# same deploy, because Cruise Control adds the new copies of your topics. Kafka's
+# own topics, such as `__consumer_offsets`, keep one copy until you add copies
+# with `kafka-reassign-partitions.sh`.
 #
-# Storage: each node has one volume, `data-0-<instance>-<pool>-<id>`. Raising
+# Long changes: a new `version`, a CA step, and most changed settings restart
+# every node, one at a time. Pass `--timeout 30m` to such a deploy, or more when
+# the brokers hold much data. When the time is up, the deploy fails and the
+# operator carries on. Follow it with `kubectl get kafka,pods`, and deploy again.
+#
+# Storage: each node has one volume, `data-0-<instance>-<pool>-<number>`.
+# Controllers are numbered from 0 and brokers from 10. A removed broker leaves its
+# volume behind, and the next broker with its number takes it over. Raising
 # `storage.size` grows the volumes in place when the StorageClass allows it.
 # Strimzi makes no other storage change on a pool that exists: it keeps the old
 # volumes, and the deploy fails.
@@ -147,20 +171,15 @@
 # To bring a deleted cluster back on its old volumes:
 #   1. Restart the operator's Deployment. It can still be waiting for the nodes of
 #      the deleted cluster, and then it does not look at a new one.
-#   2. Add the instances again, with `paused = true` on this one, and deploy. When
-#      the deploy says that the Kafka is ready and waits for other objects, stop
-#      it with Ctrl-C. They come in step 5.
+#   2. Add the instances again, with `paused = true` and the old
+#      `brokers.replicas` on this one, and deploy. When the deploy says that the
+#      Kafka is ready and waits for other objects, stop it with Ctrl-C. They come
+#      in step 4.
 #   3. Read the old ID from `cluster.id` in `meta.properties` on one of the
 #      volumes, and give it to the Kafka:
 #        kubectl patch kafka <instance> --subresource=status --type=merge \
 #          -p '{"status":{"clusterId":"<the old ID>"}}'
-#   4. The end of a volume claim's name is the number of its node. A new cluster
-#      numbers its brokers from 0 and its controllers after them. When the old
-#      numbers are others, because brokers were added after the start, give each
-#      KafkaNodePool its old ones:
-#        kubectl annotate kafkanodepool <instance>-broker \
-#          strimzi.io/next-node-ids='[0-2,6]'
-#   5. Remove `paused` and deploy.
+#   4. Remove `paused` and deploy.
 # "Recovering a deleted Kafka cluster" in Strimzi's documentation has a command
 # that reads the ID, and the steps for volumes whose claims are gone too.
 #
@@ -229,8 +248,21 @@ let
   controllerPool = "${name}-controller";
   brokerPool = "${name}-broker";
   # The operator names a pod <instance>-<pool>-<id>, and Kubernetes allows a pod
-  # hostname 63 characters. This leaves two digits for the id of a controller.
+  # hostname 63 characters. This leaves two digits for the ID of a controller,
+  # and three for the ID of a broker.
   maxNameLength = 24;
+
+  # The numbers of the Kafka nodes in each pool. A volume belongs to one number.
+  # The operator gives a new node the lowest free number of its pool's range and
+  # removes the node with the highest (NodeIdAssignor.java upstream), so the
+  # numbers follow from the size of the pool. Without a range they would follow
+  # from the order in which nodes were added, and a deleted cluster would not
+  # find its volumes again. With a range that is used up, the operator takes any
+  # free number, so no pool may outgrow its range.
+  nodeIds = {
+    controller = "[0-9]";
+    broker = "[10-999]";
+  };
 
   clientPort = 9093;
   controlPlanePort = 9090;
@@ -309,6 +341,7 @@ in
     defaultAliases = [ "kafkaCluster" ];
     lifecycle = "stateful";
     warnings.metadataVersionBehind.description = "`metadataVersion` is of an older Kafka release than `version`, so an upgrade is not finished";
+    warnings.paused.description = "`paused` is true, so the operator does not look after this Kafka";
   };
 
   assertions =
@@ -367,6 +400,12 @@ in
         fix = "Use at least 3 for brokers.replicas and replicationFactor, with 2 for minInSyncReplicas. Or set availability = \"none\" on this instance.";
       }
       {
+        assertion = !survivesNode || config.minInSyncReplicas != null || replicas != 2;
+        option = "minInSyncReplicas";
+        message = "Each partition has 2 copies (replicationFactor), so minInSyncReplicas defaults to 1. Kafka would confirm a write that only one broker has, and lose it when that broker loses its disk.";
+        fix = "Use at least 3 for brokers.replicas and replicationFactor. To accept the risk, set minInSyncReplicas = 1.";
+      }
+      {
         assertion = !config.rebalancing.enabled || brokers >= 2;
         option = "rebalancing.enabled";
         message = "rebalancing.enabled is true, and the cluster has one broker. Cruise Control needs at least two.";
@@ -412,6 +451,12 @@ in
       option = "metadataVersion";
       message = "metadataVersion is \"${config.metadataVersion}\", and version is \"${config.version}\". Kafka runs, without the features of the new release that need its metadata version, and you can still go back to the old release.";
       fix = "When Kafka ${config.version} has run well, set metadataVersion to the newest one of Kafka ${releaseOf config.version} and deploy. You cannot go back to the old release after that.";
+    }
+    ++ lib.optional config.paused {
+      rule = "paused";
+      option = "paused";
+      message = "paused is true, so the Strimzi operator changes nothing on this Kafka. It also renews no certificates. Each node's certificate lasts a year, and when it ends, the nodes and applications refuse to connect.";
+      fix = "Set paused = false as soon as the work that needs the pause is done.";
     };
 
   options = import ./options.nix { inherit lib kix availability; };
@@ -525,10 +570,8 @@ in
         zoneCount = if builtins.isList zones then builtins.length zones else 3;
         rackAware = availability == "zone" && builtins.elem topology.zoneKey topology.failureDomainKeys;
 
-        # Build one KafkaNodePool. The operator reports in `status.replicas` how
-        # many nodes it wants, and keeps a broker that still holds partitions, so
-        # the pool is ready once the operator agrees to the number. Whether the
-        # pods run shows on the Kafka.
+        # Build one KafkaNodePool. What the operator does with it shows on the
+        # Kafka.
         mkPool =
           {
             pool,
@@ -642,33 +685,14 @@ in
           if problems != [ ] then
             scope.fail problems
           else
-            scope.mkCR operator.crds.KafkaNodePool (
-              {
-                name = pool;
-                labels."strimzi.io/cluster" = name;
-                inherit annotations spec;
-              }
-              # The operator writes no status for the pools of a paused Kafka. A
-              # broker that Strimzi keeps without Cruise Control shows as failed
-              # on the Kafka.
-              // lib.optionalAttrs (!config.paused && rebalancing) {
-                readiness = {
-                  # The operator keeps the old volumes and carries on when it
-                  # cannot make a storage change.
-                  path = "/status/replicas";
-                  equals = toString replicas;
-                  failed = [
-                    {
-                      condition = {
-                        type = "Warning";
-                        status = "True";
-                        reason = "KafkaStorage";
-                      };
-                    }
-                  ];
-                };
-              }
-            );
+            scope.mkCR operator.crds.KafkaNodePool ({
+              name = pool;
+              labels."strimzi.io/cluster" = name;
+              annotations = annotations // {
+                "strimzi.io/next-node-ids" = nodeIds.${role};
+              };
+              inherit spec;
+            });
 
         # The operator updates the status of the Kafka when its pods run, and
         # Kix waits for that only after a change to the Kafka's spec. The CA and
@@ -680,11 +704,8 @@ in
           builtins.toJSON [
             trustedCertificates
             (if caKeySops != null then caKeySops.digest else null)
-            # Without the context, which would order the Kafka after the pools.
-            (map (pool: builtins.unsafeDiscardStringContext pool.out.contentHash) [
-              self.controllers
-              self.brokers
-            ])
+            self.controllers.out.contentHash
+            self.brokers.out.contentHash
           ]
         );
 
@@ -699,130 +720,42 @@ in
             kix.mergeGuarded
               {
                 inherit scope;
-                locked = [
-                  {
-                    path = [
-                      "kafka"
-                      "version"
-                    ];
-                    use = "version";
-                  }
-                  {
-                    path = [
-                      "kafka"
-                      "metadataVersion"
-                    ];
-                    use = "metadataVersion";
-                  }
-                  {
-                    path = [
-                      "kafka"
-                      "config"
-                    ];
-                    use = "brokerConfig";
-                  }
-                  {
-                    path = [
-                      "kafka"
-                      "metricsConfig"
-                    ];
-                    use = "metrics.enabled";
-                  }
-                  {
-                    path = [ "maintenanceTimeWindows" ];
-                    use = "maintenanceWindows";
-                  }
-                  {
-                    path = [ "clusterCa" ];
-                    use = "clusterCa";
-                  }
-                  [
-                    "clientsCa"
-                    "generateCertificateAuthority"
+                locked =
+                  map (lib.splitString ".") [
+                    "clientsCa.generateCertificateAuthority"
+                    "clientsCa.type"
+                    "entityOperator.topicOperator.watchedNamespace"
+                    "entityOperator.userOperator.secretPrefix"
+                    "entityOperator.userOperator.watchedNamespace"
+                    "kafka.authorization"
+                    "kafka.brokerRackInitImage"
+                    "kafka.image"
+                    "kafka.jmxOptions"
+                    "kafka.rack"
+                    "kafka.template.clusterCaCert"
+                    "kafka.tieredStorage"
+                    "kafkaExporter"
                   ]
-                  [
-                    "clientsCa"
-                    "type"
-                  ]
-                  [ "kafkaExporter" ]
-                  [
-                    "kafka"
-                    "template"
-                    "clusterCaCert"
-                  ]
-                ]
-                ++
-                  map
-                    (field: [
-                      "kafka"
-                      field
-                    ])
-                    [
-                      "authorization"
-                      "image"
-                      "rack"
-                      "brokerRackInitImage"
-                      "jmxOptions"
-                      "tieredStorage"
-                    ]
-                ++
-                  lib.concatMap
-                    (part: [
-                      [
-                        "entityOperator"
-                        part
-                        "watchedNamespace"
-                      ]
+                  ++
+                    lib.mapAttrsToList
+                      (path: use: {
+                        path = lib.splitString "." path;
+                        inherit use;
+                      })
                       {
-                        path = [
-                          "entityOperator"
-                          part
-                          "resources"
-                        ];
-                        use = "${part}.resources";
-                      }
-                    ])
-                    [
-                      "topicOperator"
-                      "userOperator"
-                    ]
-                ++ [
-                  [
-                    "entityOperator"
-                    "userOperator"
-                    "secretPrefix"
-                  ]
-                  (
-                    if rebalancing then
-                      {
-                        path = [
-                          "cruiseControl"
-                          "resources"
-                        ];
-                        use = "rebalancing.resources";
-                      }
-                    else
-                      {
-                        path = [ "cruiseControl" ];
-                        use = "rebalancing.enabled";
-                      }
-                  )
-                  (
-                    if metricsOn then
-                      {
-                        path = [
-                          "extraMetrics"
-                          "resources"
-                        ];
-                        use = "metrics.resources";
-                      }
-                    else
-                      {
-                        path = [ "extraMetrics" ];
-                        use = "metrics.enabled";
-                      }
-                  )
-                ];
+                        "clusterCa" = "clusterCa";
+                        "entityOperator.topicOperator.resources" = "topicOperator.resources";
+                        "entityOperator.userOperator.resources" = "userOperator.resources";
+                        "kafka.config" = "brokerConfig";
+                        "kafka.metadataVersion" = "metadataVersion";
+                        "kafka.metricsConfig" = "metrics.enabled";
+                        "kafka.version" = "version";
+                        "maintenanceTimeWindows" = "maintenanceWindows";
+                        ${if rebalancing then "cruiseControl.resources" else "cruiseControl"} =
+                          if rebalancing then "rebalancing.resources" else "rebalancing.enabled";
+                        ${if metricsOn then "extraMetrics.resources" else "extraMetrics"} =
+                          if metricsOn then "metrics.resources" else "metrics.enabled";
+                      };
               }
               (
                 {
@@ -1044,17 +977,17 @@ in
               terminationGracePeriodSeconds = 120;
             };
 
-        # The Kafka and its pools have no edge between them. The Kafka is ready
-        # only with its pools, and a changed pool is ready only once the operator
-        # accepts the Kafka, so a deploy has to apply them together. When the
-        # Kafka arrives just before a pool, the operator can finish one reconcile
-        # with the old pool, and the deploy ends before the new pods run.
+        # The Kafka comes after its pools. The operator refuses a Kafka without
+        # both, and with an old pool it could report the Kafka as ready before the
+        # change to the pool.
         cluster = scope.mkCR operator.crds.Kafka (
           {
             inherit name spec;
             requires = [
               self.clusterCaCertificate
               self.clusterCaPrivateKey
+              self.controllers
+              self.brokers
             ];
           }
           // lib.optionalAttrs config.paused {

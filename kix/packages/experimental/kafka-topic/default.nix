@@ -102,7 +102,7 @@ in
     replicas = lib.mkOption {
       type = lib.types.nullOr (lib.types.ints.between 1 32767);
       default = null;
-      description = "Copies of each partition. Null takes `replicationFactor` of the kafka-cluster.";
+      description = "Copies of each partition. Null takes `replicationFactor` of the kafka-cluster. With two copies, Kafka confirms a write that only one broker has, unless `config` sets `min.insync.replicas`.";
     };
     config = lib.mkOption {
       type = lib.types.attrsOf (

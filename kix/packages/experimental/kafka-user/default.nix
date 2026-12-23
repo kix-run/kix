@@ -25,7 +25,7 @@
 # - Any other secret (such as `packages.secret-ref`): the package renders
 #   neither. The dependency is the credentials Secret, so it must also hold
 #   `username`, equal to `user`. The site writes the password into the Kafka's
-#   namespace too, as the Secret `<instance>-<namespace>-kafka-password` with the
+#   namespace too, as the Secret `<namespace>.<instance>-kafka-password` with the
 #   key `password`, and the deploy waits for it.
 #
 # Minimal instance, beside an app that takes the `kafka` dependency:
@@ -46,6 +46,12 @@
 #       keys = [ "password" ];
 #     };
 #   };
+#
+# Topic names: the keys of `topics` are plain names, because a topic can come from
+# outside Kix. `ref.shop.orders.out.name` does not work as a key. A misspelled name
+# builds, and Kafka then refuses the application. To write a name only once, keep
+# it in a `let` of the cluster definition, and use it both for `name` of the
+# kafka-topic and as the key here.
 #
 # Permissions: `read` on a topic lets the application consume it, for which it
 # also needs its consumer group. `write` lets it produce. `manage` lets it
@@ -99,9 +105,9 @@ let
   # Neither part can hold a dot, so no two instances get the same name.
   defaultUser = "${ns}.${name}";
 
-  # Instances in different namespaces may share a name and a Kafka, so what this
-  # package puts beside the Kafka carries its own namespace.
-  passwordName = "${name}-${ns}-kafka-password";
+  # The Secret beside the Kafka carries both parts too, joined by a dot for the
+  # same reason.
+  passwordName = "${defaultUser}-kafka-password";
 
   match = lib.mkOption {
     type = lib.types.enum [
