@@ -57,6 +57,9 @@ tests:
         alertname: CephOsdFull
         exp_alerts: []
       - eval_time: 150m
+        alertname: CephOsdMissing
+        exp_alerts: []
+      - eval_time: 150m
         alertname: CephOsdNearFull
         exp_alerts: []
       - eval_time: 150m
@@ -416,6 +419,46 @@ tests:
       - eval_time: 15m
         alertname: CephOsdFull
         exp_alerts: []
+  # Rook skipped one of the three disks.
+  - interval: 1m
+    input_series:
+      - series: 'ceph_health_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283"}'
+        values: '0x35'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.0"}'
+        values: '1x35'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.1"}'
+        values: '1x35'
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: CephOsdMissing
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: CephOsdMissing
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "ceph"
+            exp_annotations:
+              summary: "Ceph does not use every disk it was given."
+              description: "Ceph cluster ceph/ceph has 2 OSDs, but `storage` lists 3 disks. Rook skips a disk that is missing or holds a file system or a partition table. The logs of the Jobs with the label app=rook-ceph-osd-prepare in ceph name the skipped disk and the reason. After you clear the disk, restart the Rook operator."
+  # Rook skipped every disk.
+  - interval: 1m
+    input_series:
+      - series: 'ceph_health_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283"}'
+        values: '1x35'
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: CephOsdMissing
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: CephOsdMissing
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "ceph"
+            exp_annotations:
+              summary: "Ceph does not use every disk it was given."
+              description: "Ceph cluster ceph/ceph has 0 OSDs, but `storage` lists 3 disks. Rook skips a disk that is missing or holds a file system or a partition table. The logs of the Jobs with the label app=rook-ceph-osd-prepare in ceph name the skipped disk and the reason. After you clear the disk, restart the Rook operator."
   # One of three OSDs goes down.
   - interval: 1m
     input_series:

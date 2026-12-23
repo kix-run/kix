@@ -94,9 +94,10 @@
 # Slow deploys: `kix deploy` waits three minutes without progress for the
 # CephCluster to become Ready, and five in total. Rook starts and replaces the
 # daemons one at a time, so pass `--timeout 30m` for the first deploy and for
-# a deploy that changes `image` or the resources of the daemons. Each OSD can hold an upgrade until its data has full
-# redundancy again, so a large cluster needs more. A deploy that stops waiting
-# does not stop Rook, and running it again continues to wait.
+# a deploy that changes `image` or the resources of the daemons. Each OSD can
+# hold an upgrade until its data has full redundancy again, so a large cluster
+# needs more. A deploy that stops waiting does not stop Rook, and running it
+# again continues to wait.
 #
 # Network policy: Ceph pods reach each other, DNS, and, where Rook's code
 # calls it, the API server. The Rook operator, the CSI driver controllers,
@@ -114,6 +115,8 @@
 #   CephOsdFull (critical)             a full OSD blocks all writes.
 #   CephOsdNearFull (warning)          an OSD is nearly full.
 #   CephOsdDown (warning)              an OSD is down for 15m.
+#   CephOsdMissing (warning)           fewer OSDs than disks in `storage`,
+#                                      for 30m.
 #   CephSlowOperations (warning)       requests wait over 30s for 15m.
 #   CephDaemonCrashed (warning)        a Ceph daemon crashed.
 #   CephMonitorQuorumAtRisk (critical) losing one more monitor stops the
@@ -144,10 +147,20 @@
 #   out.dashboard             { host; port; }, or null.
 #   out.version               the Ceph version `image.tag` names.
 #
-# root = the CephCluster. A deploy waits until its phase is Ready. Rook also
-# reports Ready when it skipped a disk, for example because the disk holds a
-# file system. Ceph then reports HEALTH_WARN if too few disks are left, so
-# check `kubectl get cephcluster` after the first deploy.
+# root = the CephCluster. A deploy waits until its phase is Ready, and until
+# the .mgr pool is. Rook reports the CephCluster as Ready even when it skipped
+# a disk, for example because the disk holds a file system. The pool stays
+# Progressing when too few disks are left to store its copies. When enough are
+# left, only the alert CephOsdMissing reports the skipped disk. Rook looks at
+# the disks again when the CephCluster changes or the operator restarts.
+#
+# Key types: Linux before 7.0 cannot use Ceph's newer key type, aes256k, for
+# volumes, so the CSI drivers get keys of the older type. Ceph warns about
+# these keys for as long as they are allowed, and the package mutes those
+# three warnings (AUTH_INSECURE_CLIENT_KEY_TYPE, AUTH_INSECURE_KEYS_ALLOWED,
+# AUTH_INSECURE_KEYS_CREATABLE). When every node runs Linux 7.0 or later,
+# follow Rook's "CephX Key Rotation" guide and set
+# `extraSpec.security.cephx`. The warnings are then no longer muted.
 
 {
   scope,
@@ -207,6 +220,7 @@ let
   deviceCount =
     config:
     lib.foldl' (n: node: n + builtins.length node.devices) 0 (builtins.attrValues config.storage.nodes);
+  diskCount = config: deviceCount config + setCount config;
   portableSets = config: builtins.filter (s: s.value.portable) (sets config);
 
   # The zones of the storage nodes, or null when one of them is unknown.
@@ -232,7 +246,7 @@ let
       most = lib.foldl' lib.max 0;
     in
     {
-      osd = deviceCount config + setCount config;
+      osd = diskCount config;
       host = if portableSets config != [ ] then null else most ([ nodeCount ] ++ spreadCount "node");
       zone =
         if nodeCount > 0 && zones == null then
@@ -655,6 +669,11 @@ in
           mgr = "system-cluster-critical";
         };
 
+        # Linux before 7.0 cannot use Ceph's newer key type, aes256k, for
+        # volumes. Ceph reports three warnings for as long as a client may use
+        # the older one.
+        csiKeyType = config.extraSpec.security.cephx.csi.keyType or "aes";
+
         baseSpec = {
           cephVersion = {
             image = kix.image.ref config.image;
@@ -701,8 +720,19 @@ in
             encryption.enabled = config.encryptConnections;
             compression.enabled = false;
           };
-          # Linux before 7.0 cannot use Ceph's newer key type for volumes.
-          security.cephx.csi.keyType = "aes";
+          security.cephx.csi.keyType = csiKeyType;
+          # Rook leaves a warning muted when its entry goes away, so every
+          # entry stays and says "unmute" with the newer key type.
+          healthCheck.muteHealthWarning =
+            lib.genAttrs
+              [
+                "AUTH_INSECURE_CLIENT_KEY_TYPE"
+                "AUTH_INSECURE_KEYS_ALLOWED"
+                "AUTH_INSECURE_KEYS_CREATABLE"
+              ]
+              (_: {
+                policy = if csiKeyType == "aes" then "mute" else "unmute";
+              });
           labels.cmdreporter = versionJobLabels;
           crashCollector.disable = false;
           logCollector.enabled = false;
@@ -1091,6 +1121,8 @@ in
       }
     )
 
-    (import ./alerts.nix { inherit name ns; })
+    (import ./alerts.nix {
+      inherit name ns diskCount;
+    })
   ];
 }

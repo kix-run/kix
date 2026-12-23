@@ -1,6 +1,11 @@
 # Alerts of ceph-cluster, from the metrics of the Ceph manager's prometheus
 # module.
-{ name, ns }:
+{
+  name,
+  ns,
+  # Return how many disks `config` gives to Ceph.
+  diskCount,
+}:
 
 # DI passes a build function only the arguments its formals name, so this
 # one names those kix.alerts reads.
@@ -21,6 +26,7 @@ let
   health = "Run `ceph health detail` in the Rook operator's pod, or read `kubectl get cephcluster ${name} -n ${ns} -o yaml`";
   monitors = config.monitors.count;
   majority = monitors / 2 + 1;
+  disks = diskCount config;
 in
 kix.alerts {
   alerts = {
@@ -79,6 +85,15 @@ kix.alerts {
       severity = "warning";
       summary = "A Ceph storage daemon is down.";
       description = "{{ $labels.ceph_daemon }} of ${cluster} has been down for 15 minutes. Check its pod in ${ns}, its node, and its disk.";
+    };
+    # Rook skips a disk that it cannot use and still reports the cluster as
+    # Ready. The second operand counts 0 when Ceph has no OSD at all.
+    CephOsdMissing = {
+      expr = "(count by (namespace) (ceph_osd_up{${sel}}) or max by (namespace) (ceph_health_status{${sel}}) * 0) < ${toString disks}";
+      "for" = "30m";
+      severity = "warning";
+      summary = "Ceph does not use every disk it was given.";
+      description = "${cluster} has {{ $value }} OSDs, but `storage` lists ${toString disks} disks. Rook skips a disk that is missing or holds a file system or a partition table. The logs of the Jobs with the label app=rook-ceph-osd-prepare in ${ns} name the skipped disk and the reason. After you clear the disk, restart the Rook operator.";
     };
     CephSlowOperations = {
       expr = check "SLOW_OPS";

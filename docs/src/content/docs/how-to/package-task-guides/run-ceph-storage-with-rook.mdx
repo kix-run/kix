@@ -84,13 +84,25 @@ time:
 
 If the deploy still stops waiting, Rook carries on. Run the same command again.
 
-After the first deploy, check that Ceph uses every disk. Rook reports the
-cluster as ready even when it skipped a disk that holds a file system:
+After the first deploy, check that Ceph uses every disk. Rook skips a disk
+that holds a file system or a partition table, and still reports the cluster as
+ready. Count the running storage daemons, one for each disk:
 
-<Command commands={["kubectl -n ceph get cephcluster"]} />
+<Command commands={["kubectl -n ceph get pods -l app=rook-ceph-osd"]} />
 
-The `HEALTH` column shows `HEALTH_WARN` when Ceph has too few disks for its
-copies.
+When one is missing, find the skipped disk and the reason in the logs of the
+Jobs that prepare the disks:
+
+<Command commands={["kubectl -n ceph logs -l app=rook-ceph-osd-prepare -c provision --tail=-1 | grep skipping"]} />
+
+If you no longer need what is on that disk, erase it on its node with
+`wipefs --all <disk>`. Rook looks at the disks again when its operator starts:
+
+<Command commands={["kubectl -n rook-ceph rollout restart deploy/rook-ceph-operator"]} />
+
+When Rook skips so many disks that Ceph cannot store its copies, the deploy
+waits for the pool `ceph-builtin-mgr` and then fails. With a Prometheus
+dependency, the alert `CephOsdMissing` reports skipped disks.
 
 `approve.createdPods` allows what the pods that Rook creates need from the
 nodes. When an entry is missing, the build names it and says what needs it.

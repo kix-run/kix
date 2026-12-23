@@ -558,6 +558,10 @@ in
             replicas = 1;
             # Two operators at once would both change the Ceph cluster.
             strategy.type = "Recreate";
+            # Rook has no readiness probe and exits in its first seconds when
+            # its setup is wrong. Without this wait, Kix would count such a pod
+            # as ready and then wait for a Ceph cluster nobody builds.
+            minReadySeconds = 10;
             selector.matchLabels = rookLabels;
             template = {
               metadata.labels = rookLabels;
@@ -583,7 +587,9 @@ in
                 containers = [
                   (
                     {
-                      name = "operator";
+                      # Rook finds its own image by this container name, and
+                      # exits when no container has it.
+                      name = "rook-ceph-operator";
                       image = kix.image.ref config.image;
                       args = [
                         "ceph"

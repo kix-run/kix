@@ -872,6 +872,18 @@ in
       ] (name: builtins.elem name accounts)
     );
 
+  # Rook looks for its own container by name and exits when it is missing.
+  # Without a probe, only minReadySeconds keeps Kix from counting a pod that
+  # is about to exit as ready.
+  rook-ceph-operator-starts =
+    let
+      spec = (find "Deployment" "rook-ceph-operator" (manifests (rook { }))).spec;
+    in
+    allTrue "operator Deployment" {
+      container = map (c: c.name) spec.template.spec.containers == [ "rook-ceph-operator" ];
+      waits = spec.minReadySeconds == 10;
+    };
+
   # The StorageClasses name the drivers, the pool, and the Secrets Rook
   # makes, and take the driver's own settings.
   rook-ceph-storage-classes =
@@ -1095,8 +1107,31 @@ in
       off = !(builtins.any (m: lib.hasSuffix "NetworkPolicy" m.kind) quiet);
     };
 
+  # Ceph warns for as long as clients may use the older key type. The package
+  # mutes those warnings with that type only, so that a new cluster is
+  # healthy and its health alerts mean something.
+  rook-ceph-key-type-warnings =
+    let
+      specWith =
+        config:
+        cephClusterOf (
+          manifests (rook {
+            inherit config;
+          })
+        );
+      policies =
+        spec: lib.unique (map (w: w.policy) (builtins.attrValues spec.healthCheck.muteHealthWarning));
+      older = specWith { };
+      newer = specWith { extraSpec.security.cephx.csi.keyType = "aes256k"; };
+    in
+    allTrue "key type warnings" {
+      older = older.security.cephx.csi.keyType == "aes" && policies older == [ "mute" ];
+      newer = newer.security.cephx.csi.keyType == "aes256k" && policies newer == [ "unmute" ];
+    };
+
   # Every alert reads the series of its own instance, the quorum alert
-  # follows the monitor count, and none renders without Prometheus.
+  # follows the monitor count and the alert on missing OSDs the disk count,
+  # and none renders without Prometheus.
   rook-ceph-alerts =
     let
       withPrometheus =
@@ -1114,6 +1149,7 @@ in
         ruleOf "node" "rook-ceph-operator"
       );
       quorum = lib.hasInfix "<= 2" ceph.CephMonitorQuorumAtRisk.expr;
+      disks = lib.hasSuffix "< 3" ceph.CephOsdMissing.expr;
       oneMonitor = !(ruleOf "none" "ceph" ? CephMonitorQuorumAtRisk);
       off = ofKind "PrometheusRule" (manifests (rook { })) == [ ];
     };
