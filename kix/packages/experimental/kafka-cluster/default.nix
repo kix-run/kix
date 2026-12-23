@@ -106,6 +106,12 @@
 # still holds partitions, and the deploy times out with that broker running. No
 # data is lost.
 #
+# At availability `zone`, a zone holds one broker. Before the number of brokers
+# goes above the number of zones, raise `brokers.maxPerZone`, which restarts every
+# broker once. Leave it there when you remove brokers again. When a deploy lowered
+# it and removed brokers at once, and a broker stays Pending, raise it again and
+# deploy.
+#
 # Long changes: a deploy waits until the operator has restarted every node that a
 # change needs, or moved a removed broker's partitions, but at most five minutes.
 # Then it fails, and the operator carries on. Follow the change with
@@ -115,6 +121,14 @@
 # `storage.size` grows the volumes in place when the StorageClass allows it.
 # Strimzi makes no other storage change on a pool that exists: it keeps the old
 # volumes, and the deploy fails.
+#
+# A larger size on a StorageClass that cannot grow volumes fails too, and then the
+# old size does not deploy either, because Strimzi compares it with the larger
+# one. When the storage driver can grow volumes, set `allowVolumeExpansion` on the
+# StorageClass and deploy the larger size again. Otherwise deploy the old size,
+# which fails, and write it into the annotation `strimzi.io/storage` of the
+# StrimziPodSet `<instance>-<pool>` with `kubectl edit`. The operator accepts the
+# old size within two minutes. No pod restarts.
 #
 # Deleting the instance keeps every volume (`deleteClaim: false`), and `kix plan`
 # lists the Kafka as something that holds data. A new Kafka with the same name
@@ -486,6 +500,9 @@ in
 
         zones = clusterConfig.cluster.capabilities.availabilityZones or null;
         topology = clusterConfig.cluster.topology;
+        # A partition's copies and the controllers' majority need three zones.
+        # With fewer, or none declared, a zone holds one node of each pool.
+        zoneCount = if builtins.isList zones then builtins.length zones else 3;
         rackAware = availability == "zone" && builtins.elem topology.zoneKey topology.failureDomainKeys;
 
         # Build one KafkaNodePool. The operator reports in `status.replicas` how
@@ -499,6 +516,7 @@ in
             what,
             extraOption,
             settings,
+            maxPerZone,
             annotations ? { },
             terminationGracePeriodSeconds,
           }:
@@ -506,20 +524,11 @@ in
             inherit (settings) replicas storage;
             podLabels = operator.operandSelectors.pool name pool;
             storageClass = storageClassOf storage;
-            # Partitions have at most three copies in three zones, and the
-            # controllers need a majority without any one zone, so nodes beyond
-            # the number of zones may share one. With fewer than three zones,
-            # they may not.
-            perZone =
-              let
-                over = lib.max 3 (if builtins.isList zones then builtins.length zones else 3);
-              in
-              (replicas + over - 1) / over;
             replicasPerDomain =
-              if rackAware && perZone > 1 then
+              if rackAware && maxPerZone > 1 then
                 {
-                  count = perZone;
-                  reason = "${toString replicas} ${what} share the zones evenly, and Kafka keeps the copies of a partition in different zones";
+                  count = maxPerZone;
+                  reason = "${toString maxPerZone} ${what} may share a zone, and Kafka keeps the copies of a partition in different zones";
                 }
               else
                 null;
@@ -975,20 +984,43 @@ in
           what = "controllers";
           extraOption = "extraControllerPool";
           settings = config.controllers;
+          # Their number never changes, so neither does this limit.
+          maxPerZone = if zoneCount < 3 then 1 else (config.controllers.replicas + zoneCount - 1) / zoneCount;
           terminationGracePeriodSeconds = 60;
           annotations."kafka-controller-quorum-size" = toString config.controllers.replicas;
         };
 
-        brokers = mkPool {
-          pool = brokerPool;
-          role = "broker";
-          what = "brokers";
-          extraOption = "extraBrokerPool";
-          settings = config.brokers;
-          # A broker hands over every partition it leads before it stops, and
-          # starts slowly after it was killed.
-          terminationGracePeriodSeconds = 120;
-        };
+        brokers =
+          let
+            inherit (config.brokers) replicas maxPerZone;
+            brokersPerZone = if zoneCount < 3 then 1 else maxPerZone;
+          in
+          if rackAware && zoneCount >= 3 && replicas > zoneCount * maxPerZone then
+            scope.fail {
+              option = "brokers.maxPerZone";
+              message = "brokers.replicas is ${toString replicas}, and the cluster declares ${toString zoneCount} zones that may hold ${toString maxPerZone} each (brokers.maxPerZone), so ${
+                toString (replicas - zoneCount * maxPerZone)
+              } would never start.";
+              fix = "Set brokers.maxPerZone to ${
+                toString ((replicas + zoneCount - 1) / zoneCount)
+              }. Kafka still keeps the copies of a partition in different zones.";
+            }
+          else
+            mkPool {
+              pool = brokerPool;
+              role = "broker";
+              what = "brokers";
+              extraOption = "extraBrokerPool";
+              settings = config.brokers;
+              # An option, and not worked out from the number of brokers. The limit
+              # also counts a broker that is on its way out, so a limit that fell
+              # with the number would stop another broker of its zone from starting
+              # again, and Strimzi removes no broker while one is down.
+              maxPerZone = brokersPerZone;
+              # A broker hands over every partition it leads before it stops, and
+              # starts slowly after it was killed.
+              terminationGracePeriodSeconds = 120;
+            };
 
         # The Kafka and its pools have no edge between them. The Kafka is ready
         # only with its pools, and a changed pool is ready only once the operator

@@ -500,37 +500,46 @@ in
     )
     || throw "kafka-cluster listeners: ${builtins.toJSON kafka}";
 
-  # Six brokers in three zones: at most two in each, and an even spread wanted.
-  # Three brokers in two zones would leave one pending, so the build fails.
+  # More brokers than zones need `brokers.maxPerZone`. The limit stays when
+  # brokers are removed, so the pods of the others do not change. Three brokers
+  # or three controllers in two zones would leave one pending, so the build
+  # fails.
   kafka-cluster-brokers-beyond-zones =
     let
-      six = poolOf "broker" {
-        config.brokers.replicas = 6;
-        modules = [ zone ];
-      };
-      zoneSkews =
+      brokers =
+        replicas: maxPerZone:
+        (poolOf "broker" {
+          config = {
+            # The number of copies follows the number of brokers up to three.
+            brokers = { inherit replicas maxPerZone; };
+          };
+          modules = [ zone ];
+        }).spec.template.pod;
+      zoneLimits =
         map
           (c: {
             inherit (c) maxSkew whenUnsatisfiable;
           })
           (
-            builtins.filter (
-              c: c.topologyKey == "topology.kubernetes.io/zone"
-            ) six.spec.template.pod.topologySpreadConstraints
+            builtins.filter (c: c.topologyKey == "topology.kubernetes.io/zone")
+              (brokers 6 2).topologySpreadConstraints
           );
-      twoZones = kafka {
-        modules = [
-          (lib.recursiveUpdate zone {
-            cluster.capabilities.availabilityZones = [
-              "a"
-              "b"
-            ];
-          })
-        ];
-      };
+      twoZones =
+        config:
+        kafka {
+          inherit config;
+          modules = [
+            (lib.recursiveUpdate zone {
+              cluster.capabilities.availabilityZones = [
+                "a"
+                "b"
+              ];
+            })
+          ];
+        };
     in
     (
-      zoneSkews == [
+      zoneLimits == [
         {
           maxSkew = 2;
           whenUnsatisfiable = "DoNotSchedule";
@@ -540,9 +549,22 @@ in
           whenUnsatisfiable = "ScheduleAnyway";
         }
       ]
-      && evalFails twoZones
+      && brokers 4 2 == brokers 3 2
+      && evalFails (kafka {
+        config.brokers.replicas = 4;
+        modules = [ zone ];
+      })
+      && evalFails (twoZones { })
+      && evalFails (twoZones {
+        brokers.replicas = 2;
+        replicationFactor = 2;
+        minInSyncReplicas = 1;
+      })
+      && evalFails (twoZones {
+        brokers.maxPerZone = 2;
+      })
     )
-    || throw "kafka-cluster zones: ${builtins.toJSON zoneSkews}";
+    || throw "kafka-cluster zones: ${builtins.toJSON zoneLimits}";
 
   # A Kafka that keeps its old metadata version is Ready and has a warning, so
   # the warning alone fails the deploy.

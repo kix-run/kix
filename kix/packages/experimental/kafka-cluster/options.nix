@@ -78,6 +78,11 @@ in
       defaultText = lib.literalExpression "kix.availability.pick availability { none = 1; pod = 3; node = 3; zone = 3; }";
       description = "Kafka nodes that store messages and serve clients. With `rebalancing.enabled`, partitions move onto a new broker, and off a broker before it goes.";
     };
+    maxPerZone = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 1;
+      description = "The most brokers one zone may hold, at availability `zone` with three zones or more. Raise it before `replicas` goes above the number of zones. A change restarts every broker, one at a time. After you remove brokers, leave it as it is: with a lower limit in the same deploy, a broker that restarts can find its zone full, and the deploy does not finish.";
+    };
     resources = kix.options.resources {
       requests = {
         cpu = "500m";
