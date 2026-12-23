@@ -197,6 +197,11 @@ in
               plural = "volumesnapshots";
               version = "v1";
               crdScope = "Namespaced";
+              # The snapshot-controller package declares the same rule.
+              readiness = {
+                path = "/status/readyToUse";
+                equals = "true";
+              };
             }
           ];
         };

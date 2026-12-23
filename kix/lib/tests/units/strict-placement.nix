@@ -1050,4 +1050,112 @@ in
         }) [ hpa ] == [ ]
     )
     || throw "autoscaled fixed count";
+
+  # An autoscaler whose maximum the zones cannot hold stops the build with
+  # [K3184], at any fixed count that itself fits. The limit is the zones times
+  # the replicas allowed in each. KEDA's kinds default to 100 replicas.
+  strict-placement-autoscaler-over-zones =
+    let
+      scaler = kind: spec: {
+        rawManifest = {
+          inherit kind;
+          metadata = {
+            name = "web-scaler";
+            namespace = "appns";
+          };
+          spec = {
+            scaleTargetRef = {
+              kind = "Deployment";
+              name = "web";
+            };
+          }
+          // spec;
+        };
+      };
+      hpa = max: scaler "HorizontalPodAutoscaler" { maxReplicas = max; };
+      problemsOf =
+        {
+          perZone ? 1,
+          replicas ? null,
+          zones ? [
+            "a"
+            "b"
+            "c"
+          ],
+          level ? "zone",
+          constraints ? [ (zoneLimit perZone) ],
+        }:
+        object:
+        (import ../../eval/availability.nix { inherit lib; }).clusterChecks {
+          resources = [
+            (sealedAs { inherit level replicas constraints; })
+            object
+          ];
+          ownerOf = _: "appns/web";
+          inherit zoneKey zones;
+        };
+      ids = args: object: map (p: p.id) (problemsOf args object);
+      refused = [ "K3184" ];
+      hpaProblem = builtins.head (problemsOf { } (hpa 4));
+      kedaProblem = builtins.head (problemsOf { } (scaler "ScaledObject" { }));
+      multiZoneWith =
+        max: level:
+        clusterOf [
+          multiZone
+          (atLevel level)
+          { instances.appns.scaler.package = hpaPackage max; }
+        ] (mkPlacedPackage { replicas = null; }) { };
+      hpaPackage = max: {
+        meta.version = "test";
+        build =
+          { self, scope, ... }:
+          {
+            root = self.hpa;
+            hpa = scope.mkResource {
+              apiVersion = "autoscaling/v2";
+              kind = "HorizontalPodAutoscaler";
+              name = "web";
+              spec = {
+                scaleTargetRef = {
+                  apiVersion = "apps/v1";
+                  kind = "Deployment";
+                  name = "web";
+                };
+                maxReplicas = max;
+              };
+            };
+          };
+      };
+    in
+    (
+      ids { } (hpa 4) == refused
+      && ids { } (hpa 3) == [ ]
+      && ids { replicas = 2; } (hpa 4) == refused
+      && ids { perZone = 2; } (hpa 6) == [ ]
+      && ids { perZone = 2; } (hpa 7) == refused
+      && ids { zones = null; } (hpa 4) == [ ]
+      &&
+        ids {
+          level = "node";
+          constraints = [ (hostLimit 1) ];
+        } (hpa 4) == [ ]
+      && ids { } (scaler "ScaledObject" { maxReplicaCount = 4; }) == refused
+      && ids { } (scaler "ScaledObject" { maxReplicaCount = 3; }) == [ ]
+      && ids { } (scaler "ScaledObject" { }) == refused
+      && ids { } (scaler "HTTPScaledObject" { replicas.max = 4; }) == refused
+      && ids { } (scaler "HTTPScaledObject" { }) == refused
+      && lib.hasInfix "'web-scaler' can scale Deployment 'web' to 4 replicas, but" hpaProblem.message
+      && lib.hasInfix "Set `spec.maxReplicas` of HorizontalPodAutoscaler 'web-scaler' to 3 or fewer" hpaProblem.fix
+      && lib.hasInfix "`instances.appns.web.availability = \"node\";`" hpaProblem.fix
+      && lib.hasInfix "100 replicas (KEDA's default, because spec.maxReplicaCount is unset)" kedaProblem.message
+      && evalFails (multiZoneWith 4 "zone")
+      && builds (multiZoneWith 3 "zone")
+      && builds (multiZoneWith 4 "node")
+    )
+    || throw "autoscaler over zones: ${
+      builtins.toJSON [
+        hpaProblem
+        kedaProblem
+      ]
+    }";
 }

@@ -3189,6 +3189,94 @@ async fn an_unchanged_predecessor_that_failed_fails_the_deploy_on_itself() {
     assert!(!message_of(&rec).contains("--on-error"));
 }
 
+/// Build an autoscaler of Deployment `target`.
+fn autoscaler(name: &str, target: &str) -> Value {
+    let mut v = m("HorizontalPodAutoscaler", name, &[target]);
+    v["apiVersion"] = json!("autoscaling/v2");
+    v["spec"] = json!({
+        "scaleTargetRef": { "kind": "Deployment", "name": target },
+        "maxReplicas": 3,
+    });
+    v
+}
+
+/// A changed autoscaler is applied although its unchanged Deployment is not
+/// ready. The Deployment becomes ready because of that change, so the deploy
+/// succeeds, and the object that needs both waits for the Deployment.
+#[tokio::test(start_paused = true)]
+async fn a_changed_autoscaler_is_applied_while_its_unchanged_target_is_not_ready() {
+    let manifests = vec![
+        m("Deployment", "web", &[]),
+        autoscaler("web-hpa", "web"),
+        m("ConfigMap", "after", &["web", "web-hpa"]),
+    ];
+    let ops = Arc::new(ScriptedOps::new());
+    ops.script(
+        rid("Deployment", "web"),
+        NodeScript::default().ready(Behaviour::After(secs(60), Ready::Ready)),
+    );
+    let rec = Arc::new(Recorder::default());
+    let result = run(
+        &ops,
+        plan_with_skips(&manifests, &["web"]),
+        &config(quiet_watchdog()),
+        rec.clone(),
+    )
+    .await
+    .unwrap();
+    assert_eq!((result.created, result.failed), (2, 0));
+    let hpa = ResourceId::from_value(&manifests[1]);
+    let applied = ops
+        .time_of(|c| *c == Call::ApplyStart(hpa.clone()))
+        .unwrap();
+    let ready = ops
+        .time_of(|c| *c == Call::ReadyEnd(rid("Deployment", "web")))
+        .unwrap();
+    let after = ops
+        .time_of(|c| *c == Call::ApplyStart(rid("ConfigMap", "after")))
+        .unwrap();
+    assert!(applied < ready && ready <= after, "{:?}", ops.calls());
+}
+
+/// The autoscaler is applied even when the Deployment never becomes ready.
+/// The deploy still fails on the Deployment for the object that needs it.
+#[tokio::test(start_paused = true)]
+async fn a_target_that_stays_unready_does_not_hold_back_its_autoscaler() {
+    let manifests = vec![
+        m("Deployment", "web", &[]),
+        autoscaler("web-hpa", "web"),
+        m("ConfigMap", "after", &["web"]),
+    ];
+    let ops = Arc::new(ScriptedOps::new());
+    ops.script(
+        rid("Deployment", "web"),
+        NodeScript::default().ready(Behaviour::Now(Ready::Failed("3/4 pods ready".into()))),
+    );
+    let result = run(
+        &ops,
+        plan_with_skips(&manifests, &["web"]),
+        &config(quiet_watchdog()),
+        Arc::new(Recorder::default()),
+    )
+    .await
+    .unwrap();
+    assert_eq!((result.created, result.failed, result.cancelled), (1, 1, 1));
+}
+
+/// An autoscaler waits for a Deployment that the same deploy changes, and an
+/// object that names the Deployment in any other way waits for it too.
+#[tokio::test(start_paused = true)]
+async fn an_autoscaler_waits_for_a_target_the_deploy_changes() {
+    let manifests = vec![m("Deployment", "web", &[]), autoscaler("web-hpa", "web")];
+    assert_eq!(plan_of(&manifests).edges.len(), 1);
+    assert_eq!(plan_with_skips(&manifests, &["web"]).edges.len(), 0);
+    let service = vec![
+        m("Deployment", "web", &[]),
+        m("Service", "web-svc", &["web"]),
+    ];
+    assert_eq!(plan_with_skips(&service, &["web"]).edges.len(), 1);
+}
+
 /// With `check_unchanged` off (the operator repairing a running build) an
 /// unchanged predecessor is ready without a task, as before.
 #[tokio::test(start_paused = true)]

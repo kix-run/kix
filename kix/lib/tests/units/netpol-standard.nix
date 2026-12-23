@@ -38,6 +38,7 @@ let
     podRangeHoldsOnlyPods = false;
     nodeRangeHoldsOnlyNodes = false;
     podStartsBeforePolicy = true;
+    policySkipsOwnNode = true;
   };
 
   emptyNetwork = {
@@ -886,6 +887,7 @@ in
       warnings = builtins.filter (f: f.severity == "warning");
       infos = builtins.filter (f: f.severity == "info");
       startup = lib.findFirst (f: lib.hasInfix "(pod-start-egress-open)" f.message) null (infos complete);
+      ownNode = lib.findFirst (f: lib.hasInfix "(own-node-open)" f.message) null (infos complete);
       asError =
         modules:
         eksCluster (
@@ -908,6 +910,7 @@ in
       warnings complete == [ ]
       && startup != null
       && lib.hasPrefix "2 network policies" startup.message
+      && ownNode != null
       && builtins.any (f: lib.hasInfix "(world-ingress-pods)" f.message) (infos complete)
       && builtins.any (f: f.kind == "NetworkPolicy" && f.resource == "app-default-deny") (infos complete)
       && map (f: lib.hasInfix "(world-egress-services)" f.message) (warnings noServiceCidr) == [ true ]

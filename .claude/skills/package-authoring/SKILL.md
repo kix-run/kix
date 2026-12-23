@@ -231,7 +231,8 @@ is a finding from the upstream source, not a default.
    zone capacity fail the build just as Kix-rendered workloads do.
    At `node` and `zone`, custom placement on a Kix-rendered workload must enforce
    the same per-domain limit (`[K3077]`), and autoscaled workloads must leave
-   `spec.replicas` unset (`[K4298]`). Spread selectors may match only labels
+   `spec.replicas` unset (`[K4298]`) and, at `zone`, a maximum the declared zones
+   can hold (`[K3184]`). Spread selectors may match only labels
    guaranteed by the workload's `spec.selector`; pass the operator's pod selector
    labels as `podLabels` to `operandProblems`. Multiple replicas at `node` or
    `zone` cannot share a single-node PersistentVolumeClaim (`[K3658]`): use

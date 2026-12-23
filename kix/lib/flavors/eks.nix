@@ -110,6 +110,8 @@ in
       storageClasses.binding = lib.mkDefault "absent";
       # EKS does not install metrics-server by default.
       metricsApi.binding = lib.mkDefault "absent";
+      # Nor does it install the snapshot API or its controller.
+      snapshotController.binding = lib.mkDefault "absent";
       loadBalancer = {
         binding = lib.mkDefault "shadowable";
         provider = lib.mkDefault "aws-cloud-provider";
@@ -144,7 +146,9 @@ in
       # cluster: against pod and node addresses, and for an egress peer,
       # against the Service address and Service port before translation. In
       # its default `standard` mode, a new pod runs for about a second
-      # before its policy applies.
+      # before its policy applies. In `standard` and `strict` mode, a pod
+      # reaches every port of its own node. A NodePort there reaches pods on
+      # that node whatever their policies say (tested in `standard` mode).
       platform-network-policy = lib.mkIf vpcCni (platformNetworkPolicy {
         provider = "Amazon VPC CNI";
         ipBlockSelectsPods = true;
@@ -159,6 +163,7 @@ in
         # shared too.
         podRangeHoldsOnlyPods = false;
         podStartsBeforePolicy = true;
+        policySkipsOwnNode = true;
       });
     };
 

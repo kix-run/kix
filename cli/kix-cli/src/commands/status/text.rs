@@ -339,6 +339,7 @@ fn stopped_line(
         let in_header = c.failed_deploy.as_ref().is_some_and(|f| &f.name == name);
         match stopped.reason.as_deref().and_then(|r| r.lines().next()) {
             Some(reason) if !in_header => {
+                let reason = reason.trim_end_matches('.');
                 format!("Deploy {name} ({build}) failed{when}: {reason}.")
             }
             _ => format!("Deploy {name} ({build}) failed{when}."),

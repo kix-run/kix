@@ -28,7 +28,7 @@ Include `kix.flavors.eks` as the first module in `kix.buildCluster`. The flavor 
 
 - A managed control plane (`managedControlPlane = true`), multiple nodes (`multiNode = true`), privileged containers and DaemonSets allowed, and `containerd.discardUnpackedLayers = true` (matching Amazon Linux 2023 nodes).
 - Amazon VPC CNI (`cni` role bound as `exclusive`), CoreDNS as `kube-dns` in `kube-system` (`dns` role, `shadowable`), and classic Elastic Load Balancers from the EKS service controller (`loadBalancer` role, `shadowable`).
-- No default `StorageClass` (`storageClasses` role, `absent`) and no Kubernetes metrics API (`metricsApi` role, `absent`). EKS registers a `v1.metrics.eks.amazonaws.com` APIService that does not serve `metrics.k8s.io`, so `kubectl top` and horizontal pod autoscaling require deploying `metrics-server`.
+- No default `StorageClass` (`storageClasses` role, `absent`), no volume snapshot API (`snapshotController` role, `absent`), and no Kubernetes metrics API (`metricsApi` role, `absent`). EKS registers a `v1.metrics.eks.amazonaws.com` APIService that does not serve `metrics.k8s.io`, so `kubectl top` and horizontal pod autoscaling require deploying `metrics-server`.
 - IAM roles for service accounts (IRSA) by default (`cluster.flavor.eks.cloudIdentity = "irsa"`), and network policy enforcement turned off (`cluster.flavor.eks.networkPolicy = "none"`).
 
 ### Size small node groups
@@ -349,11 +349,32 @@ On EKS with the Amazon VPC CNI, `kix check -v` reports these platform limits:
 
 - **One-second startup window.** Kubernetes `NetworkPolicy` has no readiness status, and in the VPC CNI's default `standard` mode a new pod can send outbound traffic for about one second before its egress policy takes effect. Enabling VPC CNI strict mode closes that window, though strict mode blocks pods that have no `NetworkPolicy`, including unmanaged pods in `kube-system`.
 - **Shared VPC subnets.** Nodes and pods share VPC subnets with VPC endpoints (such as STS), load balancers, and databases, so Kix cannot exclude those subnets from outbound `world` rules. As a result, outbound `world` rules also reach nodes and pods on the allowed ports, and CIDR rules for `nodeCidrs` and `apiServer.sources` also match pods in those subnets.
+- **The pod's own node.** Kubernetes always allows traffic between a pod and the node it runs on. A pod can connect to every port of its own node, and through a `NodePort` on that node to pods there that no rule allows it to reach.
 - **LoadBalancer ingress.** Classic ELB forwards external traffic from a node or load balancer address inside the VPC, so `world` ingress rules on `LoadBalancer` Services also accept traffic from pods and nodes.
 
 :::note[Concepts]
 See [Network policy](/docs/concepts/network-policy/) for how Kix synthesizes standard `NetworkPolicy` rules and the full platform limits on EKS.
 :::
+
+### Use strict mode of the VPC CNI
+
+In `strict` mode, a pod that no `NetworkPolicy` selects has no network access.
+Kix writes no policies for the pods that EKS runs in `kube-system`, so deploy
+these entries of `networkPolicy.platformIntents` before you turn the mode on:
+
+- **CoreDNS** (`podSelector.k8s-app = "kube-dns"`): ingress on UDP and TCP port
+  53 from the pods and nodes that use it, egress to `apiserver`, and egress to
+  your upstream DNS servers on port 53.
+- **The EBS CSI controller** (`podSelector.app = "ebs-csi-controller"`): egress
+  to `dns`, `apiserver`, and `world` on TCP port 443. With EKS Pod Identity,
+  also egress to `node-local` with `cidr = "169.254.170.23/32"` on TCP port 80.
+- **The EBS CSI node pods** (`podSelector.app = "ebs-csi-node"`): egress to
+  `dns` and `apiserver`.
+
+Add an entry for every other pod that Kix does not deploy. Then set
+`NETWORK_POLICY_ENFORCING_MODE` to `strict` under `env` in the configuration
+of the `vpc-cni` add-on. `kix check -v` still reports the startup window,
+because Kix does not know the mode of the add-on.
 
 ## Known limits and cleanup
 
@@ -368,5 +389,4 @@ Live EKS testing covered an EKS 1.37 cluster with two Amazon Linux 2023 nodes an
 - **AWS Load Balancer Controller, Network Load Balancers (NLB), and IP-mode targets:** Live tests covered only classic ELBs with instance targets. Provisioning NLBs or Application Load Balancers (ALBs) and enforcing VPC CNI network policy on IP-mode targets have not been tested.
 - **IPv6 clusters:** The IPv6 EKS Pod Identity agent rule (`fd00:ec2::23/128`) comes from AWS documentation and has not been tested live.
 - **EKS Auto Mode.**
-- **Amazon VPC CNI strict enforcement mode.**
 - **VPC CNI custom networking** (pods assigned addresses from dedicated secondary subnets).

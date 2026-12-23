@@ -138,6 +138,7 @@ let
       excludesPodsFromWorld = selectsPods && podRangeHoldsOnlyPods;
       seesServiceAddress = platform.ipBlockSeesServiceAddress;
       podStartsBeforePolicy = platform.podStartsBeforePolicy or false;
+      policySkipsOwnNode = platform.policySkipsOwnNode or false;
 
       # Build a NetworkPolicy. `selector` is the matchLabels of the pods it
       # selects, and `ingress` and `egress` are rules from these builders.
@@ -178,12 +179,14 @@ let
               // lib.optionalAttrs (ingress != [ ]) { ingress = strip ingress; }
               // lib.optionalAttrs (egress != [ ]) { egress = strip egress; };
           # Where the platform applies policy after a pod starts, every policy
-          # that isolates egress is open for that moment.
+          # that isolates egress is open for that moment. Where it applies no
+          # policy between a pod and its own node, every policy is open there.
           ids = lib.unique (
             builtins.concatMap (r: r._widened or [ ]) (ingress ++ egress)
             ++ lib.optional (
               podStartsBeforePolicy && builtins.elem "Egress" (spec.policyTypes or [ ])
             ) "pod-start-egress-open"
+            ++ lib.optional policySkipsOwnNode "own-node-open"
           );
           annotations =
             (extraArgs.annotations or { })

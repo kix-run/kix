@@ -304,6 +304,43 @@ async fn each_object_gets_presence_content_and_readiness() {
     assert_eq!(at_risk(view), BTreeSet::from([h(JOB)]));
 }
 
+/// A restore from a backup can create a recorded object again without the
+/// entry of Kix's field manager. The object is present, and Kix cannot check
+/// it for changes. An object no record names stays a copy.
+#[tokio::test]
+async fn a_restored_object_that_kix_did_not_write_is_present() {
+    let index = index(true);
+    let mut objects = live_objects();
+    let namespace = objects.last_mut().unwrap();
+    let metadata = namespace["metadata"].as_object_mut().unwrap();
+    metadata.remove("managedFields");
+    metadata.remove("annotations");
+    let mut stray = namespace.clone();
+    stray["metadata"]["name"] = json!("stray");
+    objects.push(stray);
+    objects.push(record(Some(&index), ""));
+    let api = FakeApi::new(objects);
+
+    let seen = observe_fake(&api, ObserveScope::Cluster("shop")).await;
+
+    let [view] = seen.clusters.as_slice() else {
+        panic!("one cluster: {:?}", seen.clusters);
+    };
+    let namespace = by_name(view, "web");
+    assert_eq!(namespace.rid.to_string(), "Namespace/web");
+    assert_eq!(namespace.presence, Presence::Present);
+    assert!(
+        matches!(
+            namespace.content,
+            Some(DriftVerdict::NoFieldset | DriftVerdict::Unstamped)
+        ),
+        "{:?}",
+        namespace.content
+    );
+    let copies: Vec<&str> = seen.copies.iter().map(|c| c.rid.name.as_str()).collect();
+    assert_eq!(copies, ["stray"]);
+}
+
 /// An object the account may not list is not checked, never missing.
 #[tokio::test]
 async fn an_object_of_a_kind_the_account_cannot_list_is_unknown() {
