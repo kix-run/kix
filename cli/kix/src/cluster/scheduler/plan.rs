@@ -82,7 +82,7 @@ impl DeployPlan {
     /// Returns an error before applying anything if any import marker is
     /// malformed (see [`readiness::import_target_from_manifest`]).
     pub(crate) fn from_graph_and_changes(
-        graph: &ResourceGraph,
+        graph: &ResourceGraph<'_>,
         changes: &[ChangeAction],
     ) -> Result<Self, readiness::MalformedMarker> {
         let mut by_id: HashMap<ResourceId, &ChangeAction> = HashMap::new();
@@ -106,7 +106,7 @@ impl DeployPlan {
                 // Default to Skip if a graph node has no matching change action.
                 None | Some(ChangeAction::Orphan(_)) => ChangeAction::Skip(node.id.clone()),
             };
-            let rerun = wants_rerun(&node.manifest).then(|| node.manifest.clone());
+            let rerun = wants_rerun(node.manifest).then(|| node.manifest.clone());
             let kind = match &action {
                 ChangeAction::Replace(..) => TransitionKind::Replace,
                 ChangeAction::Apply(_) => TransitionKind::Apply,
@@ -115,9 +115,9 @@ impl DeployPlan {
             };
 
             let meta = NodeMeta {
-                package: keys::get(&node.manifest, keys::PACKAGE).map(|s| s.to_string()),
+                package: keys::get(node.manifest, keys::PACKAGE).map(|s| s.to_string()),
                 namespace: (node.id.namespace != CLUSTER_SCOPED).then(|| node.id.namespace.clone()),
-                import_target: readiness::import_target_from_manifest(&node.manifest)?,
+                import_target: readiness::import_target_from_manifest(node.manifest)?,
             };
 
             nodes.push(PlanNodeEntry {
@@ -126,7 +126,7 @@ impl DeployPlan {
                 action,
                 meta,
                 rerun,
-                declares_readiness: readiness::manifest_declares_readiness(&node.manifest),
+                declares_readiness: readiness::manifest_declares_readiness(node.manifest),
             });
         }
 
@@ -145,11 +145,7 @@ impl DeployPlan {
 
         // The graph holds the build's manifests, so their annotations are
         // the build's edges.
-        let manifests: Vec<Value> = graph
-            .graph
-            .node_weights()
-            .map(|n| n.manifest.clone())
-            .collect();
+        let manifests: Vec<&Value> = graph.graph.node_weights().map(|n| n.manifest).collect();
         Ok(DeployPlan {
             nodes,
             edges,

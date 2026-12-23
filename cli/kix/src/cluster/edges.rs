@@ -21,6 +21,7 @@
 //! whose ServiceAccount it names, are not recorded edges. The graph code
 //! derives them from the manifests in hand ([`crate::cluster::graph`]).
 
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde_json::Value;
@@ -50,7 +51,7 @@ impl Edges {
     /// a live object's annotation describes the graph of whichever Kix
     /// cluster wrote it last. An entry whose hash names no manifest of the
     /// set is left out.
-    pub fn of_build(manifests: &[Value]) -> Edges {
+    pub fn of_build(manifests: &[impl Borrow<Value>]) -> Edges {
         annotated(manifests, |_| true)
     }
 
@@ -307,9 +308,9 @@ impl Prior {
 /// manifests that `wanted` picks record, with each hash resolved to the
 /// manifest of `manifests` that carries it, and the target of each import
 /// marker among them.
-fn annotated(manifests: &[Value], wanted: impl Fn(&ResourceId) -> bool) -> Edges {
-    let by_hash: HashMap<&str, ResourceId> = manifests
-        .iter()
+fn annotated(manifests: &[impl Borrow<Value>], wanted: impl Fn(&ResourceId) -> bool) -> Edges {
+    let manifests = || manifests.iter().map(Borrow::borrow);
+    let by_hash: HashMap<&str, ResourceId> = manifests()
         .filter_map(|m| {
             Some((
                 keys::get(m, keys::IDENTITY_HASH)?,
@@ -318,8 +319,7 @@ fn annotated(manifests: &[Value], wanted: impl Fn(&ResourceId) -> bool) -> Edges
         })
         .collect();
     let mut edges = Edges::default();
-    for (rid, m) in manifests
-        .iter()
+    for (rid, m) in manifests()
         .map(|m| (ResourceId::from_value(m), m))
         .filter(|(rid, _)| wanted(rid))
     {
