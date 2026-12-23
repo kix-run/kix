@@ -351,6 +351,36 @@ in
       builtins.toJSON (map (m: m.metadata.name) (markersOf withConsumer))
     }, without ${builtins.toJSON (map (m: m.metadata.name) (markersOf withoutConsumer))}";
 
+  # A VolumeSnapshot counts as ready once the snapshot can be used, with the
+  # snapshot-controller package and with RKE2's own controller.
+  snapshot-api-snapshot-readiness =
+    let
+      readinessWith =
+        modules:
+        let
+          snapshot = byName "before-upgrade" (
+            ofKind "VolumeSnapshot" (
+              manifests (
+                clusterWith (
+                  modules ++ [ { instances.appns.consumer.package = snapshotConsumer { optional = false; }; } ]
+                )
+              )
+            )
+          );
+        in
+        builtins.fromJSON ((annotationsOf snapshot).${kixKeys.readiness} or "null");
+      expected = {
+        path = "/status/readyToUse";
+        equals = "true";
+      };
+      package = readinessWith [
+        { instances.storage.snapshot-controller.package = snapshotControllerPackage; }
+      ];
+      rke2 = readinessWith [ rke2Flavor ];
+    in
+    (package == expected && rke2 == expected)
+    || throw "VolumeSnapshot readiness: package ${builtins.toJSON package}, rke2 ${builtins.toJSON rke2}";
+
   # crds entries are checked: a missing version, a key mkImport does not
   # accept (installedBy) and a kind given twice each fail the build.
   snapshot-api-import-crds-entry-checks =

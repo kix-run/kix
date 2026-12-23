@@ -235,6 +235,13 @@ in
           };
           volumeSnapshots = approvedCrd "volumesnapshots.snapshot.storage.k8s.io.json" {
             controller = self.deployment;
+            # The controller sets no conditions. Until `readyToUse` is true,
+            # no claim can be restored from the snapshot. A failure in
+            # `status.error` is retried, so no state here is final.
+            readiness = {
+              path = "/status/readyToUse";
+              equals = "true";
+            };
           };
         };
 
