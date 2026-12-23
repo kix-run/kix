@@ -889,6 +889,7 @@ mod tests {
             .find(|m| ResourceId::from_value(m) == plan.orphans()[0])
             .unwrap();
         assert_eq!(keys::get(manifest, keys::IDENTITY_HASH), Some("h-stale"));
+        assert!(manifest["metadata"].get("managedFields").is_none());
     }
 
     /// A record's cluster comes from its label before `spec.cluster`, and
@@ -1692,6 +1693,32 @@ mod tests {
             )
             .await
             .unwrap()
+        }
+
+        /// A repair with nothing to delete keeps no copy of the live objects,
+        /// which on a large cluster would double the operator's memory.
+        #[tokio::test]
+        async fn a_repair_without_orphans_keeps_no_live_manifests() {
+            let graph = build(&[config_map("one", "1"), config_map("two", "2")]);
+            let live: Vec<Value> = manifests(&graph)
+                .into_iter()
+                .filter(|m| !crate::manifest::lifecycle::is_record(m))
+                .map(without_graph_notes)
+                .collect();
+            let (api, record) = cluster(&graph, &live).await;
+            let sweep = async |graph: &StoreGraph| {
+                let set = RevisionSet::of("a", graph);
+                LivePlan::sweep(&api.client(), &record, &manifests(graph), Some(set), false)
+                    .await
+                    .unwrap()
+            };
+            let plan = sweep(&graph).await;
+            assert!(plan.orphans().is_empty());
+            assert!(plan.prior.manifests.is_empty());
+
+            let plan = sweep(&build(&[config_map("one", "1")])).await;
+            assert_eq!(names(plan.orphans()), ["two"]);
+            assert_eq!(plan.prior.manifests.len(), 2);
         }
 
         /// Run the operator's repair `plan`, going on past a failed object.
