@@ -537,15 +537,15 @@ search CHANGELOG.md for the id, and tools match it.
 
 `discussions/archive/174a_kix_versions_in_one_flake.md` is the design. A project
 may hold clusters on different versions of Kix. Each version is an input of
-`flake.nix`: `kix`, and one more for each version a cluster is held back on,
-such as `kix-stable`. The `[versions]` table of `kix.toml` lists the clusters
+`flake.nix`: `kix`, the project's default, and one more for each other version,
+such as `kix-stable` or `kix-next`. An input may pin an older or a newer
+version than `kix`. The `[versions]` table of `kix.toml` lists the clusters
 under each input. `flake.lock` still holds every version.
 
 - **The table** (`kix-core/src/versions.rs`): `Versions::read` reads it as
   leniently as `library_setting` reads `library`. `Versions::check` refuses a
   key that is no input of the lock (`NoInput`, or `NotLocked` when
-  `flake.nix` already names it), and an input that pins a newer release than
-  `kix` (`NewerThanKix`). `Versions::parse` refuses a cluster listed twice and
+  `flake.nix` already names it). `Versions::parse` refuses a cluster listed twice and
   a cluster with the name of an input. `choose(dir, cluster)` runs once per
   command, from `dispatch::prepare_evaluation`, and stores the cluster's
   input and the flake reference of what the lock pins for it (`locked_ref`).
@@ -567,12 +567,10 @@ under each input. `flake.lock` still holds every version.
   `a_command_has_a_cluster_exactly_when_its_first_positional_is_named_cluster`
   (`cli.rs`) checks that the two agree for every command. A command that
   names no cluster runs in the Kix of the input `kix`.
-- **Settings an older Kix does not know**: `versions::held_back` is true
-  when the running Kix is older than the release `kix` pins. Then
-  `ProjectConfig::parse` skips unknown keys, and `mkFlake.nix` skips unknown
-  arguments (`heldBack`, from the tag of `kix` in `flake.lock`). The Kix of
-  `kix` checks both in full. A known setting with an unknown value is an
-  error in every version.
+- **Settings a version does not know**: every version refuses them
+  (`ProjectConfig::parse`, and `unknownArguments` in `mkFlake.nix`), as in a
+  project with one version. No release may require a setting that the
+  previous minor release refuses (`.claude/rules/versioning.md`).
 - **Where it shows**: `kix list clusters` adds `KIX` and `INPUT` columns to
   its text form (JSON stays the list of names), `kix doctor` prints a line
   for each input (`check_versions`), and the deploy receipt records
@@ -587,8 +585,8 @@ under each input. `flake.lock` still holds every version.
 `kix upgrade` takes an optional name (`upgrade/subject.rs`, `Subject`). With
 no name, or the name of an input, it moves that input to a newer release and
 builds only the clusters `[versions]` lists under it. An input other than
-`kix` moves to the release `kix` pins unless `--to` names one, and may not
-pass `kix`. An input `flake.lock` does not hold yet keeps the tag `flake.nix`
+`kix` moves to the release `kix` pins unless `--to` names one, and `version_of_kix`
+refuses to take it back when it already pins a newer one. An input `flake.lock` does not hold yet keeps the tag `flake.nix`
 names (`pin::first_lock`). An input with no clusters is only pinned. With the name of a
 cluster, `--to` names an input, and `upgrade/relocate.rs` moves the cluster
 there: it builds the cluster on the version it is on, lists it under the new

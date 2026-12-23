@@ -1,8 +1,9 @@
 //! Read which Kix library input each cluster of a project uses.
 //!
 //! A project may hold several versions of Kix. Each is an input of its
-//! `flake.nix`: `kix`, and one more for each version a cluster is held back
-//! on, such as `kix-stable`. The `[versions]` table of `kix.toml` lists the
+//! `flake.nix`: `kix`, the project's default, and one more for each other
+//! version, such as `kix-stable` or `kix-next`. An input may pin an older or
+//! a newer version than `kix`. The `[versions]` table of `kix.toml` lists the
 //! clusters that use each input. `flake.lock` still holds every version.
 //!
 //! The outputs of `flake.nix` read only the input `kix`. For a cluster on
@@ -16,7 +17,7 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 
-use crate::flake_lock::{self, INPUT, ProjectKix};
+use crate::flake_lock::{self, INPUT};
 
 /// The name of the table in `kix.toml`.
 pub const TABLE: &str = "versions";
@@ -75,24 +76,15 @@ pub enum VersionsError {
         "Kix could not update [versions] in kix.toml: {0}. Move `\"{1}\"` under `{2}` in kix.toml [versions] yourself."
     )]
     Edit(String, String, String),
-    #[error(
-        "Input `{input}` pins Kix {newer}, which is newer than Kix {kix} on input `kix`. Input `kix` must pin the newest version in the project, and every command that builds or deploys a cluster (along with `kix upgrade`) stops until it does. Restore flake.nix and flake.lock from a commit where `{input}` pinned Kix {kix} or older. To run Kix {newer} on only some clusters, pin it on `kix` and keep the other clusters on an input that pins Kix {kix}: {guide}",
-        guide = guide()
-    )]
-    NewerThanKix {
-        input: String,
-        newer: String,
-        kix: String,
-    },
     #[error("{0}")]
     Lock(String),
 }
 
-/// The guide to keeping clusters on different versions of Kix, which
-/// refusals about `[versions]` link to.
-pub fn guide() -> String {
+/// The part of the guide that says how to take a cluster back to an older
+/// version of Kix.
+pub fn go_back_guide() -> String {
     format!(
-        "{}how-to/start-and-inspect/hold-clusters-on-different-kix-versions/",
+        "{}how-to/start-and-inspect/hold-clusters-on-different-kix-versions/#go-back-to-the-older-version",
         crate::manifest::keys::DOCS_URL
     )
 }
@@ -114,14 +106,12 @@ impl Versions {
         };
         match table.get(TABLE) {
             None => Ok(None),
-            Some(value) => Self::parse(value, older_than_newest(dir)).map(Some),
+            Some(value) => Self::parse(value).map(Some),
         }
     }
 
-    /// Parse the value of the `versions` key. With `held_back`, this Kix is
-    /// older than the newest one in the project, and skips an entry that is
-    /// not a list of cluster names, which a newer Kix may read.
-    pub fn parse(value: &toml::Value, held_back: bool) -> Result<Self, VersionsError> {
+    /// Parse the value of the `versions` key.
+    pub fn parse(value: &toml::Value) -> Result<Self, VersionsError> {
         let table = value
             .as_table()
             .ok_or_else(|| VersionsError::Shape(TABLE.to_string()))?;
@@ -133,11 +123,7 @@ impl Versions {
                     .map(|c| c.as_str().map(str::to_owned))
                     .collect::<Option<Vec<_>>>()
             });
-            let clusters = match names {
-                Some(names) => names,
-                None if held_back => continue,
-                None => return Err(VersionsError::Shape(input.clone())),
-            };
+            let clusters = names.ok_or_else(|| VersionsError::Shape(input.clone()))?;
             for cluster in &clusters {
                 if let Some(first) = owner.insert(cluster.clone(), input.clone()) {
                     return Err(VersionsError::Twice {
@@ -196,39 +182,22 @@ impl Versions {
     }
 
     /// Check the table against `lock`: every input it names is an input of
-    /// the project, and none pins a newer release than `kix`.
+    /// the project.
     ///
     /// `flake` is the text of `flake.nix`, which tells an input that is
     /// not locked yet from one that does not exist.
     pub fn check(&self, lock: &Value, flake: &str) -> Result<(), VersionsError> {
-        let release = |input: &str| match flake_lock::input(lock, input) {
-            Err(_) if input != INPUT && crate::pin_library::names_input(flake, input) => {
-                Err(VersionsError::NotLocked {
-                    input: input.to_string(),
-                })
-            }
-            Err(_) if input != INPUT => Err(VersionsError::NoInput {
-                input: input.to_string(),
-            }),
-            // The reading of the input `kix` reports its own absence.
-            Err(_) => Ok(None),
-            Ok(original) => Ok(match flake_lock::from_original(original) {
-                Ok(ProjectKix::Release(v)) => Some(v),
-                // A folder or a branch has no release to compare.
-                _ => None,
-            }),
-        };
-        let kix = release(INPUT)?;
+        // The reading of the input `kix` reports its own absence.
         for input in self.inputs().filter(|i| *i != INPUT) {
-            if let (Some(kix), Some(other)) = (&kix, release(input)?)
-                && &other > kix
-            {
-                return Err(VersionsError::NewerThanKix {
-                    input: input.to_string(),
-                    newer: other.release(),
-                    kix: kix.release(),
-                });
+            if flake_lock::input(lock, input).is_ok() {
+                continue;
             }
+            let input = input.to_string();
+            return Err(if crate::pin_library::names_input(flake, &input) {
+                VersionsError::NotLocked { input }
+            } else {
+                VersionsError::NoInput { input }
+            });
         }
         Ok(())
     }
@@ -291,28 +260,6 @@ pub fn choose(dir: &Path, cluster: Option<&str>) -> Result<(), VersionsError> {
 /// read it.
 pub fn flake_text(dir: &Path) -> String {
     std::fs::read_to_string(dir.join("flake.nix")).unwrap_or_default()
-}
-
-/// Return whether the Kix that runs is older than the one the input `kix`
-/// of the project in `dir` pins, in a project with a `[versions]` table.
-///
-/// Every version of Kix in a project reads the same `kix.toml`. The Kix of
-/// the input `kix` is the newest, knows every setting, and checks them all.
-/// An older Kix skips the settings it does not know.
-pub fn held_back(dir: &Path) -> bool {
-    matches!(Versions::read(dir), Ok(Some(_))) && older_than_newest(dir)
-}
-
-/// Return whether the running Kix is older than the release that the input
-/// `kix` of the project in `dir` pins.
-fn older_than_newest(dir: &Path) -> bool {
-    let Ok(lock) = flake_lock::read(dir) else {
-        return false;
-    };
-    matches!(
-        flake_lock::input(&lock, INPUT).map(flake_lock::from_original),
-        Ok(Ok(ProjectKix::Release(newest))) if crate::version::running() < &newest
-    )
 }
 
 /// Move `cluster` to the list of `to` in the `[versions]` table of the
@@ -426,22 +373,7 @@ mod tests {
 
     fn versions(text: &str) -> Result<Versions, VersionsError> {
         let table: toml::Table = toml::from_str(text).unwrap();
-        Versions::parse(&table[TABLE], false)
-    }
-
-    #[test]
-    fn an_older_kix_skips_an_entry_it_cannot_read() {
-        let table: toml::Table = toml::from_str(
-            "[versions]\nkix = [\"staging\"]\nkix-stable = [\"prod\"]\nkix-next = { clusters = [\"dev\"] }\n",
-        )
-        .unwrap();
-        assert!(matches!(
-            Versions::parse(&table[TABLE], false),
-            Err(VersionsError::Shape(_))
-        ));
-        let read = Versions::parse(&table[TABLE], true).unwrap();
-        assert_eq!(read.input_of("prod"), Some("kix-stable"));
-        assert!(!read.has_input("kix-next"));
+        Versions::parse(&table[TABLE])
     }
 
     fn lock(kix: &str, stable: &str) -> Value {
@@ -482,12 +414,10 @@ mod tests {
     }
 
     #[test]
-    fn kix_pins_the_newest_release() {
-        let v = versions("[versions]\nkix = [\"staging\"]\nkix-stable = [\"prod\"]").unwrap();
+    fn an_input_may_pin_a_newer_release_than_kix() {
+        let v = versions("[versions]\nkix = [\"prod\"]\nkix-stable = [\"staging\"]").unwrap();
         assert_eq!(v.check(&lock("v0.12.0", "v0.11.3"), ""), Ok(()));
-        assert_eq!(v.check(&lock("v0.12.0", "v0.12.0"), ""), Ok(()));
-        let e = v.check(&lock("v0.11.3", "v0.12.0"), "").unwrap_err();
-        assert!(matches!(e, VersionsError::NewerThanKix { .. }), "{e}");
+        assert_eq!(v.check(&lock("v0.11.3", "v0.12.0"), ""), Ok(()));
     }
 
     #[test]

@@ -68,10 +68,10 @@ pub(super) fn relocate(
     let (from_version, to_version) = (from_version.clone(), to_version.clone());
     if to_version < from_version {
         return Err(refused(format!(
-            "Cannot move cluster `{cluster}` to input `{to}`: `{to}` pins Kix {to_rel}, which is older than `{cluster}`'s current Kix {from_rel} (on input `{from}`). `kix upgrade` only moves clusters to a newer version of Kix.\nNo project files were modified.\nNext: run `kix upgrade {to}` to upgrade input `{to}` first, then run `{cmd}` again.",
+            "Cannot move cluster `{cluster}` to input `{to}`: `{to}` pins Kix {to_rel}, which is older than `{cluster}`'s current Kix {from_rel} (on input `{from}`). `kix upgrade` only moves clusters to a newer version of Kix.\nNo project files were modified.\nNext: to go back to Kix {to_rel}, move `\"{cluster}\"` from `{from}` to `{to}` in kix.toml [versions] yourself. If Kix {from_rel} has already deployed `{cluster}`, first read how to go back: {guide}",
             to_rel = to_version.release(),
             from_rel = from_version.release(),
-            cmd = subject.command()
+            guide = kix::versions::go_back_guide()
         )));
     }
     if to_version == from_version {

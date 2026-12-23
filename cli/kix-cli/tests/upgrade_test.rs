@@ -1828,14 +1828,6 @@ fn a_named_input_moves_to_the_version_kix_is_on() {
     let (code, out) = s.upgrade(&["--to", "9.2.0"]);
     assert_eq!(code, 0, "{out}");
 
-    // An input may not pass `kix`.
-    let (code, out) = s.upgrade(&["kix-stable", "--to", "9.3.0"]);
-    assert_eq!(code, 1, "{out}");
-    assert!(
-        out.contains("Cannot upgrade input `kix-stable` to Kix 9.3.0: input `kix` pins Kix 9.2.0, and `kix` must pin the newest version in the project."),
-        "{out}"
-    );
-
     let (code, out) = s.upgrade(&["kix-stable"]);
     assert_eq!(code, 0, "{out}");
     assert!(out.starts_with("Upgrading Kix 9.1.0 -> 9.2.0\n"), "{out}");
@@ -1859,6 +1851,38 @@ fn a_named_input_moves_to_the_version_kix_is_on() {
     let (code, out) = s.upgrade(&["kix-stable"]);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("Already on Kix 9.2.0"), "{out}");
+}
+
+/// One cluster tries a newer version while `kix`, the project's default, and
+/// every other cluster stay where they are.
+#[test]
+fn an_input_may_pin_a_newer_version_than_kix() {
+    let s = Setup::new();
+    s.releases(vec![]);
+    two_versions(&s);
+    let (code, out) = s.upgrade(&["kix-stable", "--to", "9.3.0"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(locked_tag(&s, "kix"), "refs/tags/v9.1.0");
+    assert_eq!(locked_tag(&s, "kix-stable"), "refs/tags/v9.3.0");
+    assert_eq!(s.state()["clusters"], serde_json::json!(["west"]));
+
+    // Without `--to`, the input would go back to the version of `kix`.
+    let (code, out) = s.upgrade(&["kix-stable"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("`kix-stable` pins Kix 9.3.0, which is newer than Kix 9.1.0 on input `kix`.\nNo project files were modified.\nNext: pass a version with `kix upgrade kix-stable --to <version>`."),
+        "{out}"
+    );
+
+    // Moving the cluster back is an edit, because `kix upgrade` moves to
+    // newer versions only.
+    let (code, out) = s.upgrade(&["west", "--to", "kix"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("Next: to go back to Kix 9.1.0, move `\"west\"` from `kix-stable` to `kix` in kix.toml [versions] yourself."),
+        "{out}"
+    );
+    assert!(!out.contains("kix upgrade kix`"), "{out}");
 }
 
 #[test]

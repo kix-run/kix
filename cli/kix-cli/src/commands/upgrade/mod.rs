@@ -122,43 +122,21 @@ fn upgrade_input(
     };
     let command = subject.command();
     // The first lock of an input keeps the tag flake.nix names. After that,
-    // an input that holds clusters back moves to the version `kix` is on.
-    // `--to` overrides both.
+    // an input moves to the version `kix` is on. `--to` overrides both.
     let written = match (&args.to, name.as_str()) {
         (None, input) if input != INPUT && resume.is_none() => {
             pin::first_lock(&dir, input).map_err(|e| refused(e.to_string()))?
         }
         _ => None,
     };
-    let newest = match name.as_str() {
-        INPUT => None,
-        _ => subject::release_of(&dir, INPUT)?,
-    };
     let to = match (&args.to, name.as_str()) {
         (Some(to), _) => Some(to.clone()),
         (None, INPUT) => None,
         (None, _) if resume.is_some() => None,
         (None, _) if written.is_some() => written.as_ref().map(Version::release),
-        (None, _) => Some(newest.as_ref().map(Version::release).ok_or_else(|| {
-            refused(format!(
-                "Cannot upgrade input `{name}` without `--to`: `{command}` upgrades `{name}` to match input `kix`, which pins no version of Kix in flake.lock.\nNo project files were modified.\nNext: pass a version with `{command} --to <version>`."
-            ))
-        })?),
+        (None, _) => Some(version_of_kix(&dir, &name, &command)?),
     };
     let chosen = choose(&dir, &name, to.as_deref(), min_age, resume)?;
-    if let (Some(newest), Decision::Proceed { target, .. } | Decision::PinOnly(target)) =
-        (&newest, &chosen.decision)
-        && target > newest
-    {
-        return Err(refused(format!(
-            "Cannot upgrade input `{name}` to Kix {}: input `kix` pins Kix {}, and `kix` must pin the newest version in the project.\nNo project files were modified.\nNext: run `kix upgrade --to {}` to upgrade `kix` first, which moves every cluster on `kix`. To keep some of them on Kix {}, see {}",
-            target.release(),
-            newest.release(),
-            target.release(),
-            newest.release(),
-            kix::versions::guide()
-        )));
-    }
     if resume.is_none() && !args.dry_run {
         check_acknowledged(previous, &chosen.decision, &subject.command())?;
     }
@@ -209,6 +187,28 @@ fn upgrade_input(
         return Err(run.stopped_at(&route, &failing, &failures));
     }
     run.finish(&route)
+}
+
+/// Return the version the input `kix` pins, which `command` moves the input
+/// `name` to when it names no version. Refuse when there is none, or when
+/// `name` already pins a newer one, such as a nightly build.
+fn version_of_kix(dir: &std::path::Path, name: &str, command: &str) -> Flow<String> {
+    let kix = subject::release_of(dir, INPUT)?;
+    let own = subject::release_of(dir, name).ok().flatten();
+    let why = match (&kix, &own) {
+        (None, _) => format!(
+            "`{command}` upgrades `{name}` to match input `kix`, which pins no version of Kix in flake.lock."
+        ),
+        (Some(kix), Some(own)) if own > kix => format!(
+            "`{name}` pins Kix {}, which is newer than Kix {} on input `kix`.",
+            own.release(),
+            kix.release()
+        ),
+        (Some(kix), _) => return Ok(kix.release()),
+    };
+    Err(refused(format!(
+        "Cannot upgrade input `{name}` without `--to`: {why}\nNo project files were modified.\nNext: pass a version with `{command} --to <version>`."
+    )))
 }
 
 #[cfg(test)]
