@@ -294,7 +294,7 @@ change:
 | `intended` | The deployed build and the new build differ here. |
 | `reverts_drift` | The live object differs from the deployed build here, and the deploy applies the object, so it puts the deployed value back. |
 | `drift_kept` | From `kix plan --read-only` only. The live object differs from the deployed build here, and the deploy leaves the object alone because the fields Kix owns on it still match what Kix last applied. `kix deploy --reconcile` applies it. |
-| `applied_by_earlier_deploy` | From `kix plan` only. The live value differs from the deployed build and matches an earlier unfinished deploy (a `Failed` deploy or a `Partial` deploy from `--only`). Listed under `earlier_deploys` with its deployment record instead of under `drift`. |
+| `applied_by_earlier_deploy` | From `kix plan` only. The live value differs from the deployed build and matches an earlier unfinished deploy or rollback (a `Failed` one, or a `Partial` deploy from `--only`). Listed under `earlier_deploys` with its deployment record instead of under `drift`. |
 
 A change can carry both `intended` and a drift label when the commit changes
 a field that was also changed on the cluster. Without the deployed build,
