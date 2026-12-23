@@ -132,13 +132,30 @@
 # it runs one pod.
 #
 # Upgrades: core migrates the database when it starts, so a new version
-# reads the data an older one wrote. From 2.15.2, 2.15.5 applies schema 181,
-# which widens three columns to bigint. The registry's blobs on the storage
-# claim need no migration. An older core does not start on a migrated
-# database: it exits with "no migration found for version 181". Upstream
-# supports no downgrade. To go back, scale core, jobservice, and the
-# exporter to zero, restore the database from a backup taken before the
-# upgrade, and deploy the older version.
+# reads the data an older one wrote. From 2.15.5, 2.16.0 applies schema 190,
+# which adds the columns for custom project roles and widens the robot
+# account ids to bigint. The registry's blobs on the storage claim need no
+# migration. An older core does not start on a migrated database: it exits
+# with "no migration found for version 190". Upstream supports no
+# downgrade, so the way back is a restore of the database to a time before
+# the upgrade. With a cnpg-cluster database that has `backup` set:
+#
+#   1. kubectl -n <ns> scale deploy <instance>-core <instance>-jobservice
+#      --replicas=0, and <instance>-exporter when it runs.
+#   2. On the primary, archive the last WAL:
+#      psql -c 'select pg_walfile_name(pg_switch_wal())', then wait until
+#      pg_stat_archiver's last_archived_wal is that file. A restore to a
+#      time needs WAL from after that time.
+#   3. kubectl -n <ns> delete cluster <database cluster>
+#   4. Set the cnpg-cluster's restore.serverName to its old
+#      backup.serverName, restore.targetTime to a time before the upgrade,
+#      and backup.serverName to a new folder. Set core.image back to the
+#      older release, with each component's digest.
+#   5. kix deploy.
+#
+# This ran on kind from 2.15.5 to 2.16.0 and back
+# (clusters/test-harbor-upgrade.nix): an image pushed before the upgrade
+# pulled on both versions, and one pushed after it was gone.
 #
 # Escape hatches: core.env, jobservice.env, and exporter.env over the
 # tunable environment; registry.settings and jobservice.settings over the
@@ -310,7 +327,7 @@ in
       image = kix.options.image {
         repository = "docker.io/goharbor/harbor-core";
         inherit tag;
-        digest = "sha256:f7c0ad9b8bae40d4a6460e80be88b6c7d624eebdfbb5690b5b7ae13b4c1bd862";
+        digest = "sha256:0cf4b2269955cb88b0617518573426383705cc9ed54af2801a0a26afc95a3a71";
         description = "Image of Harbor core. The other Harbor images follow its tag.";
       };
       replicas = replicasOption "core" "Core is a stateless API; its state lives in the database and valkey.";
@@ -356,7 +373,7 @@ in
     };
 
     portal = {
-      image = harborImage "harbor-portal" "sha256:2c05137a69a8f1cd51ce238b81f70d774396ff3a92494351857ced142d03253d";
+      image = harborImage "harbor-portal" "sha256:58f6b3f0e2a1ba17c1305e76a817421647fba10671030b8b5aa1cf7819d5eecd";
       replicas = replicasOption "portal" "The portal serves a static web UI.";
       resources = kix.options.resources {
         requests = {
@@ -371,7 +388,7 @@ in
     };
 
     registry = {
-      image = harborImage "registry-photon" "sha256:6f9670a13d7f0ba2f896c571543343c1fcd9a36f585e30fe0f8c4edc9a0f8aa9";
+      image = harborImage "registry-photon" "sha256:e345b0283d520a567c2fdaf91497d8928e0453f2880c14541e13330e6ba16c9a";
       resources = kix.options.resources {
         requests = {
           cpu = "20m";
@@ -402,7 +419,7 @@ in
     };
 
     registryctl = {
-      image = harborImage "harbor-registryctl" "sha256:e3c64071cf72f47566f27a16d8a57c6a71ec710e72ba9190168d24103eb57925";
+      image = harborImage "harbor-registryctl" "sha256:6763c946ced0434b3c98f051003a25ed38724c8187a46a3917e1ded6826d3c12";
       resources = kix.options.resources {
         requests = {
           cpu = "10m";
@@ -416,7 +433,7 @@ in
     };
 
     jobservice = {
-      image = harborImage "harbor-jobservice" "sha256:aafa49237fef5ce8be2990caf7dcd4c9ff8d921d77c129bd36e4a5c510868a7c";
+      image = harborImage "harbor-jobservice" "sha256:72f2ea2daf9f4279be54775090d2dcb6834e111ac635df8f6a88d13536785f60";
       replicas = replicasOption "jobservice" "Job logs live in the database, so any pod can serve any job's log.";
       resources = kix.options.resources {
         requests = {
@@ -448,7 +465,7 @@ in
     };
 
     exporter = {
-      image = harborImage "harbor-exporter" "sha256:d1fa474567b6b1efb5325570f523de457efec4d2ba871691c2982835f76b87ac";
+      image = harborImage "harbor-exporter" "sha256:e3445a81c0a13a18f8b9a73ff11f0e83ab7e08474f7cac80b419abef4e782f4d";
       resources = kix.options.resources {
         requests = {
           cpu = "10m";
