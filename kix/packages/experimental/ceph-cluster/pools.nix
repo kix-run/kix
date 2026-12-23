@@ -208,10 +208,12 @@ rec {
           message = "this instance has availability \"${availability}\", and its ceph-cluster has only \"${cluster.availability}\". The data would be unavailable whenever the ceph-cluster is.";
           fix = "Set `availability = \"${availability}\"` on the ceph-cluster too, or lower it on this instance.";
         }
-        ++ lib.optional (count != null && count < copies) {
+        # The ceph-cluster checks its own `copies`, which holds for every pool
+        # that follows it.
+        ++ lib.optional (config.copies != null && count != null && count < copies) {
           option = "copies";
           message = "`copies` is ${toString copies}, and the ceph-cluster has storage on ${toString count} ${placeOf.${failureDomain}}. At availability \"${availability}\" each copy needs its own, so Ceph could not place all copies.";
-          fix = "Add storage to the ceph-cluster. If this instance is new and holds no data, you can remove `copies` instead, to keep ${toString cluster.copies} copies as the ceph-cluster does. On existing data, lowering `copies` deletes the other copies at once.";
+          fix = "Add storage to the ceph-cluster. If this instance is new and holds no data, you can lower `copies` instead, or remove it to keep ${toString cluster.copies} copies as the ceph-cluster does. On existing data, lowering `copies` deletes the other copies at once.";
         }
         ++ lib.optional (count == null && failureDomain == "host") {
           option = "availability";
