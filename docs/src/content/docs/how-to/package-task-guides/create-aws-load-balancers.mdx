@@ -14,8 +14,9 @@ Balancer Controller 3.8.0. It creates a Network Load Balancer (NLB) for a Servic
 and an Application Load Balancer (ALB) for an Ingress. It also serves Gateway API
 Gateways with either kind.
 
-The package is experimental, so any release may change it. It has not run on a
-live EKS cluster yet.
+The package is experimental, so any release may change it. It was tested on an
+EKS cluster with Kubernetes 1.36, with load balancers for a Service, an Ingress,
+and a Gateway of each class.
 
 An EKS cluster without this package still gets load balancers: AWS creates a
 Classic Load Balancer for each Service of type `LoadBalancer`. This package is not
@@ -132,9 +133,17 @@ these Gateways.
   ]}
 />
 
-The deploy waits until each Service of type `LoadBalancer` has an address. If one
-stays without, `kubectl describe` on the Service or Ingress shows the error from
-AWS. Common causes are a subnet without its tag and a missing IAM permission.
+The deploy waits until each Service of type `LoadBalancer` and each Gateway has an
+address. It does not wait for an Ingress: the deploy succeeds even when AWS cannot
+create its ALB. Check that each Ingress has an address after the deploy. The alert
+`AWSLoadBalancerNotReconciled` also reports an Ingress without its ALB.
+
+When an address is missing, `kubectl describe` on the Service, Ingress, or Gateway
+shows the error from AWS. Common causes are a subnet without its tag and a missing
+IAM permission.
+
+A new NLB needs a few more minutes after the deploy before it answers in every
+availability zone. Until then, some connections fail.
 
 ## Wait for the load balancer during updates
 
@@ -147,7 +156,12 @@ namespaces.shop.labels."elbv2.k8s.aws/pod-readiness-gate-inject" = "enabled";
 ```
 
 The controller then adds a readiness gate to new pods in that namespace, and each
-pod becomes ready only when its target is healthy.
+pod becomes ready only when its target is healthy. An update takes longer, because
+each new pod waits for the load balancer's health checks.
+
+Pods that already run get no gate. Restart them after you add the label. A load
+balancer can also send requests to an old pod for some seconds after Kubernetes
+stops it, so let the application answer for a while after `SIGTERM`.
 
 ## Remove load balancers
 

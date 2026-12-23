@@ -14,8 +14,9 @@ that are no longer needed. Two packages set it up on Amazon EKS:
 - `packages.experimental.karpenter-node-pool` describes one kind of node. Add
   one instance for each kind.
 
-Both packages are experimental, so any release may change them. They have not
-run on a live EKS cluster yet.
+Both packages are experimental, so any release may change them. They were tested
+on an EKS cluster with Kubernetes 1.36 and Linux nodes, on demand and Spot, amd64
+and arm64. Windows nodes and GPU nodes were not tested.
 
 ## Before you start
 
@@ -189,8 +190,11 @@ cannot add a node:
   `nodePool.limits`. Raise the limit if the pool may grow.
 - **`InsufficientCapacityError`.** AWS refused to start the instance, and the event
   has the reason from AWS. `VcpuLimitExceeded` means that the vCPU quota of the AWS
-  account is used up. Karpenter keeps trying, so a node appears after AWS raises
-  the quota or other instances stop. No alert of the package fires for this error.
+  account is used up. Karpenter then skips that instance type for three minutes and
+  tries again, so a node appears after AWS raises the quota or other instances stop.
+  An instance counts toward the quota until it has terminated. Allow several
+  instance types in the pool, so that Karpenter can try another one at once. No
+  alert of the package fires for this error.
 
 ## Remove a node pool or Karpenter
 
