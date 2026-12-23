@@ -140,6 +140,18 @@ pub fn plan(dir: &Path, input: &str, version: &Version) -> Result<Plan, PinLibra
     decide(dir, &locks, &flake, input, version)
 }
 
+/// Return the release that `flake.nix` in `dir` names for the input `input`,
+/// or `None` when it names no release tag. Nix reads the file, so this also
+/// works for an input that `flake.lock` does not hold yet.
+pub fn written_release(dir: &Path, input: &str) -> Result<Option<Version>, PinLibraryError> {
+    let locks = read_locks(dir)?;
+    let original = crate::flake_lock::input(&locks, input).ok();
+    Ok(match original.map(crate::flake_lock::from_original) {
+        Some(Ok(crate::flake_lock::ProjectKix::Release(v))) => Some(v),
+        _ => None,
+    })
+}
+
 /// Return the lock that `flake.nix` in `dir` gives now, without writing it.
 fn read_locks(dir: &Path) -> Result<Value, PinLibraryError> {
     let read_error = |e| PinLibraryError::Read(Box::new(e));

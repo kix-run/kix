@@ -1974,6 +1974,43 @@ fn a_new_input_is_locked_by_upgrading_it() {
 }
 
 #[test]
+fn the_first_lock_of_an_input_keeps_the_tag_flake_nix_names() {
+    let s = Setup::new();
+    s.releases(vec![]);
+    let url = |version: &str| format!("{}?ref=refs/tags/v{version}", s.library);
+    s.write("flake.nix", &project_flake(&[("kix", &url("9.1.0"))]));
+    let (code, out) = s.upgrade(&["--to", "9.2.0"]);
+    assert_eq!(code, 0, "{out}");
+    let flake = project_flake(&[("kix", &url("9.2.0")), ("kix-stable", &url("9.1.0"))]);
+    s.write("flake.nix", &flake);
+    s.write(
+        "kix.toml",
+        "[versions]\nkix = [\"east\"]\nkix-stable = [\"west\"]\n",
+    );
+    std::fs::remove_file(s.project.join("kix-upgrade.json")).ok();
+
+    let (code, out) = s.upgrade(&["kix-stable", "--dry-run"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("would pin input `kix-stable` to Kix 9.1.0"),
+        "{out}"
+    );
+    let (code, out) = s.upgrade(&["kix-stable"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("Pinned input `kix-stable` to Kix 9.1.0 (updated flake.lock)"),
+        "{out}"
+    );
+    assert_eq!(s.read("flake.nix"), flake);
+    assert_eq!(locked_tag(&s, "kix-stable"), "refs/tags/v9.1.0");
+
+    // Once the input is locked, the command moves it to the version of `kix`.
+    let (code, out) = s.upgrade(&["kix-stable"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(locked_tag(&s, "kix-stable"), "refs/tags/v9.2.0");
+}
+
+#[test]
 fn a_name_that_is_no_input_and_no_cluster_is_refused() {
     let s = Setup::new();
     s.releases(vec![]);

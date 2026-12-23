@@ -588,7 +588,8 @@ under each input. `flake.lock` still holds every version.
 no name, or the name of an input, it moves that input to a newer release and
 builds only the clusters `[versions]` lists under it. An input other than
 `kix` moves to the release `kix` pins unless `--to` names one, and may not
-pass `kix`. An input with no clusters is only pinned. With the name of a
+pass `kix`. An input `flake.lock` does not hold yet keeps the tag `flake.nix`
+names (`pin::first_lock`). An input with no clusters is only pinned. With the name of a
 cluster, `--to` names an input, and `upgrade/relocate.rs` moves the cluster
 there: it builds the cluster on the version it is on, lists it under the new
 input (`versions::move_cluster`, which edits the text of `kix.toml` and reads

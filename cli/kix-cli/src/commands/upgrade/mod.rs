@@ -121,8 +121,15 @@ fn upgrade_input(
         unreachable!("only an input moves to a newer release");
     };
     let command = subject.command();
-    // An input that holds clusters back moves to the version `kix` is on,
-    // unless the command names another.
+    // The first lock of an input keeps the tag flake.nix names. After that,
+    // an input that holds clusters back moves to the version `kix` is on.
+    // `--to` overrides both.
+    let written = match (&args.to, name.as_str()) {
+        (None, input) if input != INPUT && resume.is_none() => {
+            pin::first_lock(&dir, input).map_err(|e| refused(e.to_string()))?
+        }
+        _ => None,
+    };
     let newest = match name.as_str() {
         INPUT => None,
         _ => subject::release_of(&dir, INPUT)?,
@@ -131,6 +138,7 @@ fn upgrade_input(
         (Some(to), _) => Some(to.clone()),
         (None, INPUT) => None,
         (None, _) if resume.is_some() => None,
+        (None, _) if written.is_some() => written.as_ref().map(Version::release),
         (None, _) => Some(newest.as_ref().map(Version::release).ok_or_else(|| {
             refused(format!(
                 "Cannot upgrade input `{name}` without `--to`: `{command}` upgrades `{name}` to match input `kix`, which pins no version of Kix in flake.lock.\nNo project files were modified.\nNext: pass a version with `{command} --to <version>`."

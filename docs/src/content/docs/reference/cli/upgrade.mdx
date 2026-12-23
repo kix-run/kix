@@ -35,7 +35,7 @@ kix upgrade --acknowledge <ID>...
 | Argument or flag | Default | Description |
 | --- | --- | --- |
 | `[NAME]` | `kix` | Optional. In projects with a `[versions]` table in [`kix.toml`](/docs/reference/kix-toml/#the-versions-table), an input name from `[versions]` (or `kix`) or a cluster name. Projects without `[versions]` accept only `kix` (or no name). |
-| `--to <VERSION or INPUT>` | `latest` for `kix`; the `kix` input's version for another input; `kix` for a cluster | When upgrading an input, sets the target version: an exact release (`0.10.2`), a full prerelease (`0.11.0-rc.1`), a minor series (`0.10`, choosing its newest release), or `latest` (the newest non-prerelease). Inputs with no locked version or no clusters are [pinned without building](#pin-a-project-that-has-no-version). When `NAME` is a cluster, `--to` names the target input, which must appear in `[versions]` (or be `kix`). |
+| `--to <VERSION or INPUT>` | `latest` for `kix`; the `kix` input's version for another input, or the tag in `flake.nix` when the input is not in `flake.lock` yet; `kix` for a cluster | When upgrading an input, sets the target version: an exact release (`0.10.2`), a full prerelease (`0.11.0-rc.1`), a minor series (`0.10`, choosing its newest release), or `latest` (the newest non-prerelease). Inputs with no locked version or no clusters are [pinned without building](#pin-a-project-that-has-no-version). When `NAME` is a cluster, `--to` names the target input, which must appear in `[versions]` (or be `kix`). |
 | `--dry-run` | `false` | Print what the upgrade would do and the release notes that apply, and change nothing. |
 | `--acknowledge <ID>...` | none | Acknowledge a change to stored data by its id or name, so that `kix deploy` goes ahead. Does nothing else. |
 
@@ -94,8 +94,9 @@ an input in `flake.nix` is not in `flake.lock` yet, when the input URL has no
 tag (such as `github:kix-run/kix`), or when the input tracks a branch or commit.
 With no previous release to build and compare against, `kix upgrade --to 0.10.0`
 (or `kix upgrade <input>`) pins the input without building. Plain `kix upgrade`
-pins `kix` to the newest release. Inputs in `[versions]` with no clusters are
-likewise pinned without building.
+pins `kix` to the newest release. For another input that is not in `flake.lock`
+yet, `kix upgrade <input>` keeps the release tag its URL names in `flake.nix`.
+Inputs in `[versions]` with no clusters are likewise pinned without building.
 
 Kix writes `v0.10.0` into the input's URL in `flake.nix` when needed, adding a
 tag or replacing a branch or commit, and creates or updates `flake.lock`
