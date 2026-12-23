@@ -66,7 +66,9 @@
 # gate to new pods, so a rolling update waits until the load balancer sends
 # traffic to the new pod. It changes pods, which Kix does not compare, and
 # leaves the Deployment as rendered. While the controller is down, pods start
-# without the gate.
+# without the gate. The gate does not help an NLB whose zone has only one
+# pod: with maxSurge 0 that zone has no pod for a moment, so the NLB needs
+# cross-zone load balancing. The controller leaves that off, as AWS does.
 #
 # Not for a cluster with EKS Auto Mode, which creates load balancers itself.
 #
@@ -75,9 +77,11 @@
 #
 # Deleting: the controller puts a finalizer on each Service, Ingress, and
 # Gateway, and removes it after it has deleted the load balancer, its target
-# groups, and its security groups. An object that reads its class from
-# `out`, or a Service of the class above, depends on the controller, so
-# `kix deploy --prune` deletes the object first and the controller last.
+# groups, and its security groups. An object that names one of the classes in
+# `out.classNames` depends on the controller, so `kix deploy --prune`
+# deletes the object first and the controller last. The controller keeps the
+# ID of its shared security group (k8s-traffic-...) only in memory, so a
+# restart during the removal leaves that group in AWS.
 # Removing the controller by hand first leaves objects that cannot be
 # deleted and load balancers that keep costing money.
 #

@@ -159,9 +159,37 @@ The controller then adds a readiness gate to new pods in that namespace, and eac
 pod becomes ready only when its target is healthy. An update takes longer, because
 each new pod waits for the load balancer's health checks.
 
-Pods that already run get no gate. Restart them after you add the label. A load
-balancer can also send requests to an old pod for some seconds after Kubernetes
-stops it, so let the application answer for a while after `SIGTERM`.
+Pods that already run get no gate. Restart them after you add the label.
+
+The gate alone is not enough:
+
+- **Requests to a stopping pod.** A load balancer sends connections to an old pod
+  for a while after Kubernetes stops it. Let the pod accept them after `SIGTERM`,
+  for 40 seconds for example, and set `terminationGracePeriodSeconds` to more than
+  that.
+- **An NLB with one pod per zone.** An NLB sends traffic only to pods in the zone
+  where it arrives. At availability `zone`, Kix stops the old pod before it starts
+  the new one, so for a moment that zone has none. Turn on cross-zone load
+  balancing. An ALB always has it. AWS can charge for traffic between zones.
+
+For Traefik behind an NLB, all three settings together look like this:
+
+```nix
+namespaces.edge.labels."elbv2.k8s.aws/pod-readiness-gate-inject" = "enabled";
+
+instances.edge.traefik.config = {
+  service.annotations."service.beta.kubernetes.io/aws-load-balancer-attributes" =
+    "load_balancing.cross_zone.enabled=true";
+  # One flag for each listener. `http` is the name of the listener.
+  extraArgs = [ "--entryPoints.http.transport.lifeCycle.requestAcceptGraceTimeout=40s" ];
+  terminationGracePeriodSeconds = 60;
+};
+```
+
+In a test, 752 of 2,513 requests failed when Traefik restarted without these
+settings. With them, none failed. For a Gateway
+of class `aws-nlb`, set `load_balancing.cross_zone.enabled` in
+`spec.loadBalancerAttributes` of its LoadBalancerConfiguration.
 
 ## Remove load balancers
 
@@ -182,6 +210,17 @@ objects.
 When Karpenter runs the nodes and you remove everything, leave room for this
 controller on the managed node group. It must run until the last load balancer is
 gone.
+
+The controller also makes one security group for all its load balancers, with a name
+that starts with `k8s-traffic-`. When the controller restarts during the removal, it
+forgets this group and leaves it behind. The group costs nothing, but AWS does not
+delete a VPC that still contains it. To find it:
+
+<Command
+  commands={[
+    "aws ec2 describe-security-groups --filters Name=tag:elbv2.k8s.aws/cluster,Values=my-cluster --query 'SecurityGroups[].[GroupId,GroupName]' --output text",
+  ]}
+/>
 
 ## Limits
 
