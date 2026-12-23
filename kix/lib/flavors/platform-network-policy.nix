@@ -20,7 +20,8 @@
 # - `podStartsBeforePolicy`: a new pod runs for a moment before the platform
 #   applies its egress policy.
 # - `policySkipsOwnNode`: the platform applies no policy to traffic between a
-#   pod and the node it runs on.
+#   pod and the node it runs on. The Kubernetes page on network policies says
+#   that this traffic is always allowed.
 #
 # `network` is the cluster's `cluster.network`.
 

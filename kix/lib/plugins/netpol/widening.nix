@@ -79,7 +79,7 @@
   own-node-open = {
     fixable = false;
     detail = "traffic between a pod and the node it runs on is always allowed";
-    summary = "The Amazon VPC CNI does not apply `NetworkPolicy` rules to traffic between a pod and the node it runs on. A pod can connect to every port of its own node, such as the kubelet's port 10250. Through a `NodePort` on its own node, it can also connect to pods on that node that no rule allows it to reach.";
+    summary = "Kubernetes always allows traffic between a pod and the node it runs on, and the Amazon VPC CNI applies no `NetworkPolicy` rules to it. A pod can connect to every port of its own node, such as the kubelet's port 10250. Through a `NodePort` on its own node, it can also connect to pods on that node that no rule allows it to reach.";
     fix = "No Kix setting changes this. Use `ClusterIP` Services where you do not need a `NodePort`, and require authentication on services that listen on a node's address.";
   };
 }

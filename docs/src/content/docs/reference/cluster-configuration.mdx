@@ -561,7 +561,7 @@ Kix does not verify `cluster.network.apiServer.cidrs` against the live cluster d
 | EKS with the VPC CNI | External ingress rules (`LoadBalancer` Services and `from = "world"`) also accept traffic from pods and cluster nodes (`world-ingress-pods`, `world-ingress-nodes`). |
 | EKS with the VPC CNI | CIDR rules for cluster nodes and for incoming API server calls also match pods whose IPs fall in those subnets (`node-range-pods`, `apiserver-sources-pods`). |
 | EKS with the VPC CNI | New pods can send outbound traffic for about one second before egress rules take effect (`pod-start-egress-open`). Turning on `strict` mode in the Amazon VPC CNI add-on closes this window, at the cost of blocking all traffic for pods without a `NetworkPolicy` (including pods in `kube-system`). |
-| EKS with the VPC CNI | Traffic between a pod and the node it runs on is always allowed (`own-node-open`). A pod can connect to every port of its own node, and through a `NodePort` on that node to pods there that no rule allows it to reach. `strict` mode leaves the node's ports open too. |
+| EKS with the VPC CNI | Traffic between a pod and the node it runs on is always allowed (`own-node-open`), as the [Kubernetes documentation](https://kubernetes.io/docs/concepts/services-networking/network-policies/) describes. A pod can connect to every port of its own node, and through a `NodePort` on that node to pods there that no rule allows it to reach. `strict` mode leaves the node's ports open too. |
 | EKS with the VPC CNI | Local-node (`host`) rules allow every node in `cluster.network.nodeCidrs` (`host-all-nodes`). |
 
 ### DNS peers
