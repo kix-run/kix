@@ -29,10 +29,7 @@
     }
   },
   "platform": "test-platform",
-  "platformNamespaces": [
-    "kube-system",
-    "platform"
-  ],
+  "platformNamespaces": [],
   "secretsRecipient": null,
   "services": {
     "platform/api": {

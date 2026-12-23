@@ -135,6 +135,15 @@ let
     else
       [ ];
 
+  # Return the platform's namespaces that match one of the consumer's patterns.
+  # The consumer build refuses every other namespace because no pattern matches
+  # it, so the interface file does not reveal the rest to the consumer.
+  platformNamespacesFor =
+    platformNamespaces: c:
+    builtins.filter (
+      ns: builtins.any (p: matches p ns) (builtins.attrNames c.namespaces)
+    ) platformNamespaces;
+
   # Validate consumer grants and return any error messages. Checks consumer
   # names, namespace patterns, single `*` ownership, non-overlapping patterns
   # within and across consumers, reserved platform namespaces, `max` on patterns
@@ -301,7 +310,7 @@ in
             ;
           secrets = map (s: { inherit (s) name keys type; }) n.secrets;
         }) c.namespaces;
-        inherit platformNamespaces;
+        platformNamespaces = platformNamespacesFor platformNamespaces c;
         claimedNamespaces = claimedBy consumers consumer;
         services = builtins.listToAttrs (
           map (
