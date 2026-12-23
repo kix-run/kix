@@ -131,6 +131,7 @@ kix.buildCluster {
             package = experimental.ceph-cluster;
             deps.dashboardPassword = ref.ceph.rook-ceph-dashboard-password;
             config = {
+              release = "20.2";
               storage = {
                 nodes = lib.genAttrs [ "node-a" "node-b" "node-c" ] (_: {
                   devices = [ "/dev/disk/by-id/virtio-ceph-disk" ];

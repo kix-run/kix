@@ -73,6 +73,8 @@
 #     are not supported.
 #   - Renaming `bucket` fails, because the user may own one bucket. Copy the
 #     objects to the bucket of a new instance instead.
+#   - Do not rename an instance that holds data. The new name gets a new user
+#     and a new, empty bucket, and the objects stay with the old user.
 #   - Lifecycle rules that a consumer sets through S3 are replaced at the
 #     next run of the Job.
 #   - A new key from a source Kix does not decrypt does not run the Job

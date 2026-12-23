@@ -254,7 +254,10 @@ let
     ];
     instances.${namespace}.storage = {
       package = packages.ceph-cluster;
-      config.storage.nodes = cephDisks;
+      config = {
+        release = "20.2";
+        storage.nodes = cephDisks;
+      };
     };
   };
 
@@ -320,14 +323,17 @@ let
     };
     # Both kinds of storage, encrypted, so every host access is declared.
     ceph-cluster = {
-      config.storage = {
-        nodes = cephDisks;
-        volumeSets.data = {
-          count = 3;
-          size = "10Gi";
-          storageClass = "standard";
+      config = {
+        release = "20.2";
+        storage = {
+          nodes = cephDisks;
+          volumeSets.data = {
+            count = 3;
+            size = "10Gi";
+            storageClass = "standard";
+          };
+          encrypted = true;
         };
-        encrypted = true;
       };
       module = _: rookOperator;
     };

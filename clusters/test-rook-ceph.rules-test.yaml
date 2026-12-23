@@ -63,6 +63,9 @@ tests:
         alertname: CephOsdNearFull
         exp_alerts: []
       - eval_time: 150m
+        alertname: CephOsdNotInStorage
+        exp_alerts: []
+      - eval_time: 150m
         alertname: CephSlowOperations
         exp_alerts: []
       - eval_time: 150m
@@ -459,6 +462,33 @@ tests:
             exp_annotations:
               summary: "Ceph does not use every disk it was given."
               description: "Ceph cluster ceph/ceph has 0 OSDs, but `storage` lists 3 disks. Rook skips a disk that is missing or holds a file system or a partition table. The logs of the Jobs with the label app=rook-ceph-osd-prepare in ceph name the skipped disk and the reason. After you clear the disk, restart the Rook operator."
+  # A disk left `storage`, and its OSD is still in Ceph. It counts while it is
+  # down, too.
+  - interval: 1m
+    input_series:
+      - series: 'ceph_health_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283"}'
+        values: '1x35'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.0"}'
+        values: '1x35'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.1"}'
+        values: '1x35'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.2"}'
+        values: '1x35'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.3"}'
+        values: '0x35'
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: CephOsdNotInStorage
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: CephOsdNotInStorage
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "ceph"
+            exp_annotations:
+              summary: "Ceph still has a disk that was removed from `storage`."
+              description: "Ceph cluster ceph/ceph has 4 OSDs, but `storage` lists 3 disks. An OSD stays in Ceph until someone purges it, and an upgrade can leave it on the old version. Compare `ceph osd tree` in the Rook operator's pod with `storage`. Add the disk to `storage` again, or finish its removal: https://kix.run/docs/how-to/package-task-guides/run-ceph-storage-with-rook/#remove-one-disk"
   # One of three OSDs goes down.
   - interval: 1m
     input_series:

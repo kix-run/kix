@@ -23,6 +23,9 @@
 #
 # Copies: as in ceph-block-pool, for objects and metadata alike.
 #
+# Renaming the instance makes a new, empty object store with another address.
+# Existing buckets stay in the old one.
+#
 # Placement groups: Ceph splits the data pool further as it fills, and moves
 # data each time. For a store that will hold most of the cluster's data, set
 # `poolParameters.bulk = "true"` to split it from the start. Do this with six
@@ -256,8 +259,8 @@ in
           self.operatorEgress
         ];
         spec = kix.mergeGuarded { inherit scope locked; } {
-          metadataPool = pools.metadataPoolSpec config;
-          dataPool = pools.poolSpec config;
+          metadataPool = pools.metadataPoolSpec { inherit config cluster; };
+          dataPool = pools.poolSpec { inherit config cluster; };
           preservePoolsOnDelete = true;
           gateway = {
             port = servicePort;

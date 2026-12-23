@@ -14,11 +14,14 @@
 # storageclass.kubernetes.io/is-default-class = "true" on it in
 # `storageClasses`.
 #
-# Copies: `copies` is 3 above availability "none", on separate disks
-# ("pod"), nodes ("node"), or zones ("zone"). At "none" there is one copy,
-# and the loss of one disk loses data. The build refuses a number the
-# ceph-cluster cannot place. Raising `copies` or the level moves data in the
-# background; lowering them removes copies.
+# Copies: as many as `copies` of the ceph-cluster, which is 3 by default, on
+# separate disks ("none" and "pod"), nodes ("node"), or zones ("zone"). The build
+# refuses a number the ceph-cluster cannot place. Raising `copies` or changing
+# the level moves data in the background. Lowering `copies` deletes the other
+# copies at once.
+#
+# Renaming the instance makes a new, empty pool and a new StorageClass. Existing
+# volumes stay in the old pool.
 #
 # What deleting destroys: a claim's volume, when the claim is deleted and its
 # class has reclaimPolicy Delete (the default). When the instance is gone and
@@ -160,7 +163,7 @@ in
       pool = scope.mkCR cluster.crds.CephBlockPool {
         inherit name;
         requires = [ cephCluster ];
-        spec = pools.poolSpec config;
+        spec = pools.poolSpec { inherit config cluster; };
       };
 
       inherit (volumes) classes snapshotClasses;

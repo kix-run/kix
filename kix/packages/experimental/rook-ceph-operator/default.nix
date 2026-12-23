@@ -33,6 +33,12 @@
 # One instance per cluster (`conflictsWith`): the definitions are
 # cluster-wide, and the Rook operator watches every namespace.
 #
+# Moving and renaming: the namespace is permanent once a volume exists. The
+# names of the CSI drivers start with it, and every volume carries the name of
+# its driver, which cannot change. In another namespace the drivers have other
+# names, and pods with the old volumes no longer start. The instance itself can
+# be renamed.
+#
 # Node requirements: the node plugins use the `rbd` and `ceph` kernel
 # modules of the node. GKE's Container-Optimized OS has no `rbd` module, so
 # the build warns on GKE while the RBD driver is on; use Ubuntu node images.
@@ -50,8 +56,8 @@
 # deleting a claim whose class has reclaimPolicy Delete deletes every object
 # in the bucket. ceph-object-bucket takes the key from the user instead.
 #
-# Upgrades: deploy this package before ceph-cluster. Rook supports one minor
-# release at a time (1.20 to 1.21) and documents no way back. When the
+# Upgrades: a new version of Kix can bring a new Rook release. Rook supports
+# one minor release at a time (1.20 to 1.21) and documents no way back. When the
 # operator starts at a new release it updates the monitors, managers, OSDs,
 # metadata servers, and gateways of every cluster in that order, and checks
 # Ceph's health between steps (Documentation/Upgrade/rook-upgrade.md
@@ -113,13 +119,15 @@ let
   # The Ceph CSI operator that Rook's csi-operator.yaml pins at `release`.
   csiOperatorRelease = "v1.1.1";
 
-  name = scope.instanceName;
+  # No name or selector here contains the name of the instance, so renaming the
+  # instance updates the same Deployments and does not start a second operator.
+  name = "rook-ceph-operator";
   ns = scope.namespaceName;
 
   crdSpec = file: (builtins.fromJSON (builtins.readFile ./crds/${file}.json)).spec;
   rulesOf = file: (scope.rbac.vendored file).rules;
 
-  podLabels = scope.selectorLabels;
+  podLabels."app.kubernetes.io/name" = name;
   # Kix's own labels tell the two operators apart by component.
   csiOperatorLabels = podLabels // {
     "app.kubernetes.io/component" = "csi-operator";

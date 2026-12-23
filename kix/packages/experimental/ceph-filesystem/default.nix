@@ -22,6 +22,9 @@
 #
 # Copies: as in ceph-block-pool, for file data and metadata alike.
 #
+# Renaming the instance makes a new, empty file system and a new StorageClass.
+# Existing volumes stay in the old one.
+#
 # What deleting destroys: a claim's volume, when the claim is deleted and its
 # class has reclaimPolicy Delete (the default). When the instance is gone and
 # a deploy runs with `--prune`, Kix deletes the CephFilesystem, and Rook
@@ -247,8 +250,8 @@ in
         inherit name;
         requires = [ cephCluster ];
         spec = kix.mergeGuarded { inherit scope locked; } {
-          metadataPool = pools.metadataPoolSpec config;
-          dataPools = [ (pools.poolSpec config // { name = dataPool; }) ];
+          metadataPool = pools.metadataPoolSpec { inherit config cluster; };
+          dataPools = [ (pools.poolSpec { inherit config cluster; } // { name = dataPool; }) ];
           preserveFilesystemOnDelete = true;
           metadataServer = {
             activeCount = config.metadataServers.active;

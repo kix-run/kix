@@ -51,16 +51,26 @@ let
     secret = "node";
   });
 
-  # The copies of a pool that does not say.
-  defaultCopies = pick {
-    none = 1;
-    pod = 3;
-    node = 3;
-    zone = 3;
-  };
+  copiesType = lib.types.ints.between 1 9;
+
+  # Return the assertion that `copies` survive a second failure above
+  # availability "none". `fix` says what to write instead.
+  enoughCopies =
+    { copies, fix }:
+    {
+      assertion = !(atLeast "pod" && copies < 3);
+      option = "copies";
+      message = "`copies` is ${toString copies}, and this instance has availability \"${availability}\". With fewer than 3 copies, Ceph can lose data when a second disk fails before the first is replaced.";
+      inherit fix;
+    };
 in
 rec {
-  inherit failureDomain placeOf defaultCopies;
+  inherit
+    failureDomain
+    placeOf
+    copiesType
+    enoughCopies
+    ;
 
   # Return cluster.nodes by hostname label, or null when Kix cannot tell
   # which nodes exist: the list is empty, or an autoscaler adds nodes.
@@ -103,10 +113,9 @@ rec {
 
   options = {
     copies = lib.mkOption {
-      type = lib.types.ints.between 1 9;
-      default = defaultCopies;
-      defaultText = lib.literalExpression "kix.availability.pick availability { none = 1; pod = 3; node = 3; zone = 3; }";
-      description = "How many copies of the data Ceph keeps, each on its own disk, node, or zone, by the availability level. With 1, the loss of one disk loses data for good.";
+      type = lib.types.nullOr copiesType;
+      default = null;
+      description = "How many copies of the data Ceph keeps, each on its own disk, node, or zone, by the availability level. Null keeps as many as `copies` of the ceph-cluster. With 1, the loss of one disk loses data for good. Lowering it deletes the other copies at once.";
     };
     deviceClass = lib.mkOption {
       type = lib.types.nullOr lib.types.nonEmptyStr;
@@ -126,56 +135,68 @@ rec {
   };
 
   # The assertions on the options above.
-  assertions = config: [
-    {
-      assertion = !(atLeast "pod" && config.copies < 3);
-      option = "copies";
-      message = "`copies` is ${toString config.copies}, and this instance has availability \"${availability}\". With fewer than 3 copies, Ceph can lose data when a second disk fails before the first is replaced.";
-      fix = "Set `copies` to 3, or set `availability = \"none\"` on this instance.";
-    }
-    (
-      let
-        owned = builtins.filter (k: config.poolParameters ? ${k}) [
-          "size"
-          "min_size"
-        ];
-      in
-      {
-        assertion = owned == [ ];
-        option = "poolParameters";
-        message = "`poolParameters` sets `${builtins.head owned}`, which would let the pool hold fewer copies than `copies` says. Remove it and set `copies`.";
-      }
-    )
-  ];
-
-  # A Rook pool spec. Rook changes the placement of an existing pool only
-  # with `enableCrushUpdates`, so a new availability level moves the copies.
-  poolSpec =
+  assertions =
     config:
-    {
-      inherit failureDomain;
-      enableCrushUpdates = true;
-      replicated = {
-        size = config.copies;
-        requireSafeReplicaSize = config.copies > 1;
-      };
-    }
+    lib.optional (config.copies != null) (enoughCopies {
+      inherit (config) copies;
+      fix = "Set `copies` to at least 3, or remove it to keep as many as the ceph-cluster.";
+    })
+    ++ [
+      (
+        let
+          owned = builtins.filter (k: config.poolParameters ? ${k}) [
+            "size"
+            "min_size"
+          ];
+        in
+        {
+          assertion = owned == [ ];
+          option = "poolParameters";
+          message = "`poolParameters` sets `${builtins.head owned}`, which would let the pool hold fewer copies than `copies` says. Remove it and set `copies`.";
+        }
+      )
+    ];
+
+  # Return where `copies` copies of a pool go. Rook changes the placement of
+  # an existing pool only with `enableCrushUpdates`, so a new availability
+  # level moves the copies.
+  replication = copies: {
+    inherit failureDomain;
+    enableCrushUpdates = true;
+    replicated = {
+      size = copies;
+      requireSafeReplicaSize = copies > 1;
+    };
+  };
+
+  # Return a Rook pool spec. `cluster` is the result of `use`.
+  poolSpec =
+    { config, cluster }:
+    replication cluster.copies
     // lib.optionalAttrs (config.deviceClass != null) { inherit (config) deviceClass; }
     // lib.optionalAttrs (config.poolParameters != { }) { parameters = config.poolParameters; };
 
   # A pool spec for metadata, which stays small. Settings such as
   # `target_size_ratio` and `bulk` describe the data pool, and would reserve
   # the same share of the cluster for each metadata pool.
-  metadataPoolSpec = config: poolSpec (config // { poolParameters = { }; });
+  metadataPoolSpec =
+    { config, cluster }:
+    poolSpec {
+      config = config // {
+        poolParameters = { };
+      };
+      inherit cluster;
+    };
 
-  # Return the ceph-cluster's `out`, or fail when it cannot hold this
-  # instance's copies.
+  # Return the ceph-cluster's `out` with this instance's number of `copies`,
+  # or fail when the cluster cannot hold them.
   use =
     { config, cephCluster }:
     let
       cluster = cephCluster.out;
       clusterNamespace = (scope.forService cephCluster).namespaceName;
       count = cluster.domains.${failureDomain};
+      copies = if config.copies == null then cluster.copies else config.copies;
       rank = kix.availability.rank;
       problems =
         lib.optional (clusterNamespace != ns) {
@@ -187,10 +208,10 @@ rec {
           message = "this instance has availability \"${availability}\", and its ceph-cluster has only \"${cluster.availability}\". The data would be unavailable whenever the ceph-cluster is.";
           fix = "Set `availability = \"${availability}\"` on the ceph-cluster too, or lower it on this instance.";
         }
-        ++ lib.optional (count != null && count < config.copies) {
+        ++ lib.optional (count != null && count < copies) {
           option = "copies";
-          message = "`copies` is ${toString config.copies}, and the ceph-cluster has storage on ${toString count} ${placeOf.${failureDomain}}. At availability \"${availability}\" each copy needs its own, so Ceph could not place all copies.";
-          fix = "Add storage to the ceph-cluster, or lower `copies` or `availability` on this instance.";
+          message = "`copies` is ${toString copies}, and the ceph-cluster has storage on ${toString count} ${placeOf.${failureDomain}}. At availability \"${availability}\" each copy needs its own, so Ceph could not place all copies.";
+          fix = "Add storage to the ceph-cluster. If this instance is new and holds no data, you can remove `copies` instead, to keep ${toString cluster.copies} copies as the ceph-cluster does. On existing data, lowering `copies` deletes the other copies at once.";
         }
         ++ lib.optional (count == null && failureDomain == "host") {
           option = "availability";
@@ -206,7 +227,7 @@ rec {
     else if problems != [ ] then
       scope.fail problems
     else
-      cluster;
+      cluster // { inherit copies; };
 
   # StorageClass parameters that belong to the package, by driver.
   classParameters = {

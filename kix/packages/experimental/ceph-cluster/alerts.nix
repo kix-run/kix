@@ -1,7 +1,7 @@
 # Alerts of ceph-cluster, from the metrics of the Ceph manager's prometheus
 # module.
 {
-  name,
+  clusterName,
   ns,
   # Return how many disks `config` gives to Ceph.
   diskCount,
@@ -19,11 +19,11 @@
 }@args:
 
 let
-  sel = ''namespace="${ns}",job="${ns}/${name}-mgr"'';
-  cluster = "Ceph cluster ${ns}/${name}";
+  sel = ''namespace="${ns}",job="${ns}/${clusterName}-mgr"'';
+  cluster = "Ceph cluster ${ns}/${clusterName}";
   # A health check by its code. The series is 0 after the check clears.
   check = code: "max by (namespace, name) (ceph_health_detail{${sel},name=\"${code}\"}) == 1";
-  health = "Run `ceph health detail` in the Rook operator's pod, or read `kubectl get cephcluster ${name} -n ${ns} -o yaml`";
+  health = "Run `ceph health detail` in the Rook operator's pod, or read `kubectl get cephcluster ${clusterName} -n ${ns} -o yaml`";
   monitors = config.monitors.count;
   majority = monitors / 2 + 1;
   disks = diskCount config;
@@ -94,6 +94,16 @@ kix.alerts {
       severity = "warning";
       summary = "Ceph does not use every disk it was given.";
       description = "${cluster} has {{ $value }} OSDs, but `storage` lists ${toString disks} disks. Rook skips a disk that is missing or holds a file system or a partition table. The logs of the Jobs with the label app=rook-ceph-osd-prepare in ${ns} name the skipped disk and the reason. After you clear the disk, restart the Rook operator.";
+    };
+    # Rook keeps an OSD whose disk left `storage`, and does not update it with
+    # the others when its node left too (pkg/operator/ceph/cluster/osd/update.go
+    # upstream).
+    CephOsdNotInStorage = {
+      expr = "count by (namespace) (ceph_osd_up{${sel}}) > ${toString disks}";
+      "for" = "30m";
+      severity = "warning";
+      summary = "Ceph still has a disk that was removed from `storage`.";
+      description = "${cluster} has {{ $value }} OSDs, but `storage` lists ${toString disks} disks. An OSD stays in Ceph until someone purges it, and an upgrade can leave it on the old version. Compare `ceph osd tree` in the Rook operator's pod with `storage`. Add the disk to `storage` again, or finish its removal: https://kix.run/docs/how-to/package-task-guides/run-ceph-storage-with-rook/#remove-one-disk";
     };
     CephSlowOperations = {
       expr = check "SLOW_OPS";

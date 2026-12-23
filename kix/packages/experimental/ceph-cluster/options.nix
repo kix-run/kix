@@ -2,7 +2,8 @@
 {
   lib,
   kix,
-  release,
+  releases,
+  copiesType,
   defaultDataDir,
 }:
 
@@ -30,11 +31,26 @@ let
   };
 in
 {
-  image = kix.options.image {
-    repository = "quay.io/ceph/ceph";
-    tag = release;
-    digest = "sha256:6bb1c8a42fbc0bf87938946990b65174466997bc11c31eb5a323225a779fd8f9";
-    description = "Ceph image. Set `digest` with `tag`, or use a tag with a build date such as `v20.2.4-20260818`, so that every daemon runs the same build. Ceph does not support going back to an older version.";
+  release = lib.mkOption {
+    type = lib.types.enum (builtins.attrNames releases);
+    example = "20.2";
+    description = "Ceph release series. The package picks the version in the series that it was tested with (`images`). It has no default, because Ceph cannot go back to an older series: a new version of Kix never moves the cluster to another series by itself.";
+  };
+
+  images = lib.mapAttrs (
+    series:
+    { tag, digest }:
+    kix.options.image {
+      repository = "quay.io/ceph/ceph";
+      inherit tag digest;
+      description = "Ceph image while `release` is \"${series}\". To run another version of the series, set `tag` and `digest`, so that every daemon runs the same build. Do not go back to an older version.";
+    }
+  ) releases;
+
+  copies = lib.mkOption {
+    type = copiesType;
+    default = 3;
+    description = "How many copies of the data Ceph keeps, each on its own disk, node, or zone, by the availability level. The `.mgr` pool uses it, and so does every ceph-block-pool, ceph-filesystem, and ceph-object-store that sets no `copies` of its own. A single disk needs `copies = 1`, and its loss then loses all data. Lowering it on a cluster with data deletes the other copies at once.";
   };
 
   dataDirHostPath = lib.mkOption {

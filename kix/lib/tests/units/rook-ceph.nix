@@ -150,7 +150,10 @@ let
     config: args:
     {
       package = packages.ceph-cluster;
-      inherit config;
+      config = {
+        release = "20.2";
+      }
+      // config;
     }
     // args;
 
@@ -180,9 +183,12 @@ let
 
   # The operator in `rook-ceph`, and in each of `namespaces` a ceph-cluster
   # `ceph` with `config` on the disks of three nodes, beside `others`.
+  # `cephName` and `operatorName` rename the two instances.
   rook =
     {
       level ? "node",
+      cephName ? "ceph",
+      operatorName ? "rook-ceph-operator",
       namespaces ? [ "ceph" ],
       operator ? { },
       config ? { },
@@ -195,11 +201,11 @@ let
         levels.${level}
         (approvals.rook-ceph-operator {
           namespace = "rook-ceph";
-          name = "rook-ceph-operator";
+          name = operatorName;
           rbd = operator.config.csi.rbd.enabled or true;
         })
         {
-          instances.rook-ceph.rook-ceph-operator = lib.recursiveUpdate {
+          instances.rook-ceph.${operatorName} = lib.recursiveUpdate {
             package = packages.rook-ceph-operator;
           } operator;
         }
@@ -207,7 +213,7 @@ let
       ++ lib.concatMap (namespace: [
         (approvals.ceph-cluster {
           inherit namespace;
-          name = "ceph";
+          name = cephName;
           encrypted = config.storage.encrypted or false;
         })
         {
@@ -218,9 +224,9 @@ let
             ]
           );
           instances.${namespace} = {
-            ceph = {
+            ${cephName} = {
               package = packages.ceph-cluster;
-              config = lib.recursiveUpdate three config;
+              config = lib.recursiveUpdate (three // { release = "20.2"; }) config;
             }
             // ceph;
           }
@@ -443,7 +449,7 @@ in
       ];
     in
     allTrue "availability checks" {
-      twoNodes = refuses [ "on 2 nodes" "keeps 3 copies" ] (
+      twoNodes = refuses [ "on 2 nodes" "`copies` is 3" ] (
         storage (disksOn [
           "node-a"
           "node-b"
@@ -458,7 +464,16 @@ in
           "node-b"
         ]) { availability = "pod"; }
       );
-      oneDiskAtNone = passes (storage (disksOn [ "node-a" ]) { availability = "none"; });
+      # A single copy is always something the user wrote, also after a change
+      # from three nodes to one.
+      oneDiskAtNone = refuses [ "on 1 disks or volumes" "`copies` is 3" ] (
+        storage (disksOn [ "node-a" ]) { availability = "none"; }
+      );
+      oneCopyAtNone = passes (
+        storage (disksOn [ "node-a" ] // { copies = 1; }) { availability = "none"; }
+      );
+      oneCopyAtNode = refuses [ "`copies` is 1" ] (storage (three // { copies = 1; }) { });
+      fourCopies = refuses [ "`copies` is 4" ] (storage (three // { copies = 4; }) { });
       twoVolumes = refuses [ "on 2 nodes" ] (
         storage {
           storage.volumeSets.data = volumes // {
@@ -522,6 +537,7 @@ in
   rook-ceph-other-refusals =
     let
       ceph = config: storage (three // config) { };
+      passesAtAll = args: (builtins.tryEval (passes args)).value;
       operator = config: {
         package = packages.rook-ceph-operator;
         inherit config;
@@ -530,25 +546,47 @@ in
     in
     allTrue "other checks" {
       corruptingRelease = refuses [ "v20.2.0 can corrupt data" ] (ceph {
-        image.tag = "v20.2.0";
+        images."20.2".tag = "v20.2.0";
       });
       nextPatch = passes (ceph {
-        image.tag = "v20.2.1-20260301";
+        images."20.2".tag = "v20.2.1-20260301";
       });
-      unsupportedCeph = refuses [ "v19.2, v20.2, and v21.2" ] (ceph {
-        image.tag = "v18.2.7";
+      otherSeries = refuses [ "\"v19.2.7\"" "`release` is \"20.2\"" ] (ceph {
+        images."20.2".tag = "v19.2.7";
       });
-      unreadableTag = refuses [ "v19.2, v20.2, and v21.2" ] (ceph {
-        image.tag = "latest";
+      unreadableTag = refuses [ "\"latest\"" "such as \"v20.2.4\"" ] (ceph {
+        images."20.2".tag = "latest";
       });
-      squid = passes (ceph {
-        image.tag = "v19.2.3";
-      });
+      # Every series has a tested version, and nothing else is a series.
+      everySeries =
+        builtins.all
+          (
+            release:
+            passes (ceph {
+              inherit release;
+            })
+          )
+          [
+            "19.2"
+            "20.2"
+            "21.2"
+          ];
+      unsupportedCeph =
+        !passesAtAll (ceph {
+          release = "18.2";
+        });
+      patchAsRelease =
+        !passesAtAll (ceph {
+          release = "20.2.4";
+        });
       shortDir = refuses [ "\"/var/lib\"" ] (ceph {
         dataDirHostPath = "/var/lib";
       });
       upDir = refuses [ "three levels deep" ] (ceph {
         dataDirHostPath = "/var/lib/rook/../kubelet";
+      });
+      noRelease = evalFails (rook {
+        config.release = lib.mkForce (lib.mkIf false "20.2");
       });
       ownDir = passes (ceph {
         dataDirHostPath = "/data/rook/ceph";
@@ -619,6 +657,10 @@ in
     allTrue "pool checks" {
       twoCopies = refuses [ "`copies` is 2" ] (pool { copies = 2; } { });
       twoCopiesAtNone = passes (pool { copies = 2; } { availability = "none"; });
+      # Lowering only the level of a pool removes no copies.
+      clusterCopies =
+        (find "CephBlockPool" "block" (manifests (withPool { } { availability = "none"; })))
+        .spec.replicated.size == 3;
       size = refuses [ "`poolParameters` sets `min_size`" ] (pool { poolParameters.min_size = "1"; } { });
       freeParameter = passes (pool { poolParameters.compression_mode = "aggressive"; } { });
       snapshotsWithoutController = !passes (pool { volumeSnapshotClasses.block = { }; } { });
@@ -693,7 +735,32 @@ in
       nodeAll = at "node";
       zoneAll = at "zone";
       poolOf = all: (find "CephBlockPool" "block" all).spec;
-      mgrPoolOf = all: (find "CephBlockPool" "ceph-builtin-mgr" all).spec;
+      mgrPoolOf = all: (find "CephBlockPool" "builtin-mgr" all).spec;
+      oneCopyAll = manifests (rook {
+        level = "none";
+        config.copies = 1;
+        inherit others;
+      });
+      sizes =
+        all:
+        lib.unique (
+          map (p: p.replicated) (
+            [
+              (poolOf all)
+              (mgrPoolOf all)
+              (filesystemOf all).metadataPool
+              (storeOf all).dataPool
+              (storeOf all).metadataPool
+            ]
+            ++ (filesystemOf all).dataPools
+          )
+        );
+      threeCopies = [
+        {
+          size = 3;
+          requireSafeReplicaSize = true;
+        }
+      ];
       filesystemOf = all: (find "CephFilesystem" "shared" all).spec;
       storeOf = all: (find "CephObjectStore" "objects" all).spec;
       failureDomains =
@@ -727,11 +794,7 @@ in
         }
         && (cephClusterOf noneAll).mgr.count == 1
         && failureDomains noneAll == [ "osd" ]
-        &&
-          (poolOf noneAll).replicated == {
-            size = 1;
-            requireSafeReplicaSize = false;
-          }
+        && sizes noneAll == threeCopies
         && !(filesystemOf noneAll).metadataServer.activeStandby
         && (storeOf noneAll).gateway.instances == 1;
       node =
@@ -745,11 +808,7 @@ in
             allowMultiplePerNode = false;
           }
         && failureDomains nodeAll == [ "host" ]
-        &&
-          (poolOf nodeAll).replicated == {
-            size = 3;
-            requireSafeReplicaSize = true;
-          }
+        && sizes nodeAll == threeCopies
         && (poolOf nodeAll).enableCrushUpdates
         && (filesystemOf nodeAll).metadataServer.activeStandby
         && (storeOf nodeAll).gateway.instances == 2
@@ -772,6 +831,16 @@ in
         && builtins.elem "topology.kubernetes.io/zone" (
           map (c: c.topologyKey) (cephClusterOf zoneAll).placement.mgr.topologySpreadConstraints
         );
+      # Every pool follows the cluster, and the warning about it is muted.
+      oneCopy =
+        sizes oneCopyAll == [
+          {
+            size = 1;
+            requireSafeReplicaSize = false;
+          }
+        ]
+        && (cephClusterOf oneCopyAll).healthCheck.muteHealthWarning.POOL_NO_REDUNDANCY.policy == "mute"
+        && (cephClusterOf noneAll).healthCheck.muteHealthWarning.POOL_NO_REDUNDANCY.policy == "unmute";
       # Data is kept when a pool's resource is deleted by hand.
       kept = (filesystemOf nodeAll).preserveFilesystemOnDelete && (storeOf nodeAll).preservePoolsOnDelete;
       volumeSet =
@@ -1196,7 +1265,12 @@ in
           })
         );
       policies =
-        spec: lib.unique (map (w: w.policy) (builtins.attrValues spec.healthCheck.muteHealthWarning));
+        spec:
+        lib.unique (
+          lib.mapAttrsToList (_: w: w.policy) (
+            lib.filterAttrs (code: _: lib.hasPrefix "AUTH_" code) spec.healthCheck.muteHealthWarning
+          )
+        );
       older = specWith { };
       newer = specWith { extraSpec.security.cephx.csi.keyType = "aes256k"; };
     in
@@ -1225,10 +1299,74 @@ in
         ruleOf "node" "rook-ceph-operator"
       );
       quorum = lib.hasInfix "<= 2" ceph.CephMonitorQuorumAtRisk.expr;
-      disks = lib.hasSuffix "< 3" ceph.CephOsdMissing.expr;
+      disks =
+        lib.hasSuffix "< 3" ceph.CephOsdMissing.expr && lib.hasSuffix "> 3" ceph.CephOsdNotInStorage.expr;
       oneMonitor = !(ruleOf "none" "ceph" ? CephMonitorQuorumAtRisk);
       off = ofKind "PrometheusRule" (manifests (rook { })) == [ ];
     };
+
+  # A renamed instance updates the same objects. Two CephClusters in one
+  # namespace, or two Rook operators, would work against each other, and
+  # Kubernetes refuses a new selector on a Deployment.
+  rook-ceph-instance-names =
+    let
+      objects =
+        names:
+        let
+          all = manifests (
+            rook (
+              names
+              // {
+                others = {
+                  block.package = packages.ceph-block-pool;
+                  shared.package = packages.ceph-filesystem;
+                  objects.package = packages.ceph-object-store;
+                };
+                modules = [
+                  netpolOn
+                  { instances.monitoring.prometheus.package = prometheusStub; }
+                ];
+              }
+            )
+          );
+          id = m: "${m.kind}/${m.metadata.namespace or ""}/${m.metadata.name}";
+        in
+        lib.listToAttrs (
+          map (m: lib.nameValuePair (id m) (m.spec.selector or null)) (
+            builtins.filter (
+              m:
+              !(builtins.elem m.kind [
+                "PackageInstance"
+                "PrometheusRule"
+              ])
+              # Kix names these after the instance, and makes the new ones
+              # before it prunes the old ones.
+              && !(
+                (m.metadata.namespace or null) == "rook-ceph"
+                && builtins.elem m.kind [
+                  "CiliumNetworkPolicy"
+                  "ServiceMonitor"
+                ]
+              )
+            ) all
+          )
+        );
+      before = objects { };
+      after = objects {
+        cephName = "storage";
+        operatorName = "rook";
+      };
+      changed = builtins.filter (id: before.${id} or null != after.${id} or null || !(after ? ${id})) (
+        builtins.attrNames before
+      );
+    in
+    (changed == [ ] && builtins.attrNames before == builtins.attrNames after)
+    || throw "renaming the instances changes ${
+      builtins.toJSON {
+        inherit changed;
+        new = builtins.attrNames (removeAttrs after (builtins.attrNames before));
+      }
+    }";
 
   # What each kind counts against a ResourceQuota, and which kinds hold data.
   rook-ceph-custom-resources =

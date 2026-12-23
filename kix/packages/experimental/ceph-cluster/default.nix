@@ -12,6 +12,7 @@
 #   instances.ceph.ceph-cluster = {
 #     package = packages.experimental.ceph-cluster;
 #     availability = "node";
+#     config.release = "20.2";
 #     config.storage.nodes = {
 #       node-a.devices = [ "/dev/disk/by-id/nvme-..." ];
 #       node-b.devices = [ "/dev/disk/by-id/nvme-..." ];
@@ -38,14 +39,26 @@
 #   zone  one monitor in each of three zones, managers in two zones. Copies
 #         are kept apart by zone. Ceph reads each node's zone from the
 #         label topology.kubernetes.io/zone.
+# Copies: `copies` is 3 at every level, and pools, file systems, and object
+# stores follow it. A cluster on one disk therefore builds only with `copies =
+# 1` in its definition. Lowering `copies` on a cluster with data makes Ceph
+# delete the other copies at once. For this reason a cluster with data cannot
+# shrink to one node by editing the definition. Make a new cluster there and
+# move the data to it.
+#
 # Rook creates the PodDisruptionBudgets for monitors, managers, and OSDs and
 # follows a node drain with them, so this package renders none.
 #
 # What deleting destroys:
 #   - A disk or node removed from `storage`, or a lower `count`, removes
 #     nothing. Rook keeps the OSD running, and starts it again after its
-#     Deployment is deleted, for as long as Ceph's label is on the disk. The
-#     guide says how to remove one disk.
+#     Deployment is deleted, for as long as Ceph's label is on the disk. It
+#     does not upgrade an OSD whose node is no longer in `storage`. "Remove one
+#     disk" in the guide has the steps, and the alert CephOsdNotInStorage
+#     reports a removal that nobody finished.
+#   - Renaming the instance is safe: the CephCluster is named after the
+#     namespace. The namespace is permanent, because it is the cluster's ID in
+#     every volume.
 #   - Removing the instance deletes nothing until a deploy with `--prune`,
 #     and the plan marks the CephCluster `(holds data)`. Such a deploy deletes
 #     the pools, file systems, and object stores first. Rook holds their
@@ -61,9 +74,12 @@
 #
 # Secrets: Ceph generates its own keys (the Secrets rook-ceph-mon,
 # rook-ceph-mons-keyring, rook-csi-*, and the OSD encryption keys), and Rook
-# has no way to take them from outside. Back up the Secret rook-ceph-mon and
-# the ConfigMap rook-ceph-mon-endpoints of this namespace: disaster recovery
-# needs both. The dashboard password comes from the user
+# has no way to take them from outside. Back up all Secrets and ConfigMaps of
+# this namespace, and encrypt the backup. Disaster recovery needs the Secret
+# rook-ceph-mon and the ConfigMap rook-ceph-mon-endpoints. With
+# `storage.encrypted`, the key of each volume of `storage.volumeSets` is only
+# in its own Secret, rook-ceph-osd-encryption-key-<claim>, and without it the
+# volume cannot be read. The dashboard password comes from the user
 # (`dashboardPassword`).
 #
 # Dependencies:
@@ -84,24 +100,29 @@
 # Node requirements: x86-64 or arm64, Linux 5.11 (msgr2 protocol), and a
 # running udev on the storage nodes. Each disk must have no partition table
 # or file system. `storage.encrypted` with `storage.nodes` needs the lvm2
-# commands in a standard folder of each storage node, such as /usr/sbin. On managed clouds use `storage.volumeSets`, because node
-# disks go away with the node.
+# commands in a standard folder of each storage node, such as /usr/sbin. On
+# managed clouds use `storage.volumeSets`, because node disks go away with the
+# node.
 #
-# Upgrades: update rook-ceph-operator first, then `image`. Rook replaces
-# monitors, managers, OSDs, metadata servers, and gateways in that order, one
-# at a time. It does not start while Ceph reports HEALTH_ERR, and
+# Upgrades: a new version of Kix can bring a new Rook release and a new version
+# of Ceph within the series in `release`. It does not change the series. To move
+# to a newer series, change `release` in a deploy of its own, after the deploy
+# with the new Kix is done and Ceph is healthy. To take the two steps of a Kix
+# upgrade apart, set `images."<series>"` to the running version first. Rook
+# replaces monitors, managers, OSDs, metadata servers, and gateways in that
+# order, one at a time. It does not start while Ceph reports HEALTH_ERR, and
 # `upgradeOSDRequiresHealthyPGs` makes it wait for full redundancy between
 # OSDs. Ceph has no downgrade, but Rook only logs a warning and applies an
-# older image. After `image` moved to a newer Ceph release, do not use `kix
-# rollback` to a deploy with the older one; fix forward.
+# older image. After Ceph moved to a newer version, do not use `kix rollback`
+# to a deploy with the older one. Fix the problem with a new deploy.
 #
 # Slow deploys: `kix deploy` waits three minutes without progress for the
 # CephCluster to become Ready, and five in total. Rook starts and replaces the
 # daemons one at a time, so pass `--timeout 30m` for the first deploy and for
-# a deploy that changes `image` or the resources of the daemons. Each OSD can
-# hold an upgrade until its data has full redundancy again, so a large cluster
-# needs more. A deploy that stops waiting does not stop Rook, and running it
-# again continues to wait.
+# a deploy that changes the version of Ceph or the resources of the daemons.
+# Each OSD can hold an upgrade until its data has full redundancy again, so a
+# large cluster needs more. A deploy that stops waiting does not stop Rook, and
+# running it again continues to wait.
 #
 # Network policy: Ceph pods reach each other, DNS, and, where Rook's code
 # calls it, the API server. The Rook operator, the CSI driver controllers,
@@ -120,6 +141,8 @@
 #   CephOsdNearFull (warning)          an OSD is nearly full.
 #   CephOsdDown (warning)              an OSD is down for 15m.
 #   CephOsdMissing (warning)           fewer OSDs than disks in `storage`,
+#                                      for 30m.
+#   CephOsdNotInStorage (warning)      more OSDs than disks in `storage`,
 #                                      for 30m.
 #   CephSlowOperations (warning)       requests wait over 30s for 15m.
 #   CephDaemonCrashed (warning)        a Ceph daemon crashed.
@@ -144,18 +167,19 @@
 #   out.crds, out.drivers, out.driverControllerLabels
 #                             the operator's values.
 #   out.availability          the instance's availability level.
+#   out.copies                `copies`, the default of the pools.
 #   out.tolerations           `tolerations`, for metadata servers and gateways.
 #   out.domains.<type>        how many separate OSDs, hosts, and zones the
 #                             storage is sure to have. Null is unknown.
 #   out.podLabels             the label all Ceph pods carry.
 #   out.dashboard             { host; port; }, or null.
-#   out.version               the Ceph version `image.tag` names.
+#   out.version               the Ceph version that the image's tag names.
 #
 # root = the CephCluster. A deploy waits until its phase is Ready, and until
 # the .mgr pool is.
 #
-# When a deploy waits for the CephBlockPool <instance>-builtin-mgr, or an OSD
-# is missing: Rook skips a disk that holds a file system or a partition table,
+# When a deploy waits for the CephBlockPool builtin-mgr, or an OSD is
+# missing: Rook skips a disk that holds a file system or a partition table,
 # and still reports the CephCluster as Ready. The pool stays Progressing when
 # too few disks are left to store its copies. When enough are left, only the
 # alert CephOsdMissing reports the skipped disk. The reason is in the log of the
@@ -163,9 +187,11 @@
 #   kubectl -n <namespace> logs -l app=rook-ceph-osd-prepare -c provision \
 #     --prefix --tail=-1 | grep 'cephosd: skipping'
 # Lines with "ceph_bluestore" are disks that this or an older Ceph cluster uses.
-# A path that does not exist on the node is in no line. `wipefs --all <disk>` on
-# the node erases a file system. When the command finds no pods, the Jobs failed;
-# restart the operator to run them again and read the whole log. Rook looks at the disks again when the CephCluster changes or the
+# A path that does not exist on the node is in no line. `wipefs --all <path>` on
+# the node erases a file system. Give it the path under /dev/disk/by-id, because
+# the kernel's name can mean another disk after a reboot. When the command finds
+# no pods, the Jobs failed. Restart the operator to run them again and read the
+# whole log. Rook looks at the disks again when the CephCluster changes or the
 # operator restarts.
 #
 # Key types: Linux before 7.0 cannot use Ceph's newer key type, aes256k, for
@@ -178,6 +204,10 @@
 # volumes runs Linux 7.0 or later, follow Rook's "CephX Key Rotation" guide and
 # set `extraSpec.security.cephx.csi.keyType = "aes256k"`. The package then stops
 # muting the three warnings.
+#
+# One copy: with `copies = 1`, Ceph warns for as long as a pool has no second
+# copy (POOL_NO_REDUNDANCY). The definition says so already, and the package
+# mutes this warning, so that CephHealthWarning still reports the next problem.
 
 {
   scope,
@@ -187,12 +217,14 @@
 }:
 
 let
-  name = scope.instanceName;
   ns = scope.namespaceName;
 
-  # meta.version and the default image tag: the Ceph version that Rook
-  # `rookRelease` runs by default and tests with.
-  release = "v20.2.4";
+  # Rook runs one Ceph cluster in a namespace and keeps its state by
+  # namespace. No name here contains the name of the instance, so renaming the
+  # instance updates the same objects and does not start a second cluster.
+  clusterName = ns;
+
+  releases = import ./releases.nix;
 
   # The Rook release whose CephCluster fields and roles this package writes.
   # Move it with rook-ceph-operator, and move the tag in rbac/sources.txt.
@@ -203,8 +235,6 @@ let
   atLeast = level: kix.availability.atLeast level availability;
   pick = kix.availability.pick availability;
 
-  # `copies` is how many copies the .mgr pool keeps, and how many separate
-  # places `storage` must have.
   pools = import ./pools.nix {
     inherit
       scope
@@ -214,7 +244,6 @@ let
       ;
   };
   inherit (pools) failureDomain knownNodes placeOf;
-  copies = pools.defaultCopies;
 
   defaultDataDir = "/var/lib/rook/${ns}";
 
@@ -298,7 +327,7 @@ let
       }
       {
         path = [ "cephVersion" ];
-        use = "image";
+        use = "release";
       }
       {
         path = [ "mon" ];
@@ -334,7 +363,6 @@ in
 {
   meta = {
     name = "ceph-cluster";
-    version = release;
     description = "Ceph storage cluster on named disks or block volumes, run by the Rook operator";
     owner = "platform";
     defaultAliases = [ "cephCluster" ];
@@ -372,9 +400,12 @@ in
       have = domains { inherit config clusterConfig; };
       count = have.${failureDomain};
       dir = config.dataDirHostPath;
-      parts = builtins.match "v([0-9]+)\\.([0-9]+)\\.([0-9]+)(-.*)?" config.image.tag;
-      series = if parts == null then null else "${builtins.elemAt parts 0}.${builtins.elemAt parts 1}";
-      patch = lib.toInt (builtins.elemAt parts 2);
+      inherit (config) copies release;
+      image = "images.\"${release}\"";
+      inherit (config.images.${release}) tag;
+      tested = releases.${release}.tag;
+      patch = builtins.match "v${lib.escapeRegex release}\\.([0-9]+)(-.*)?" tag;
+      shrinks = "On a cluster with data, do not lower `copies`: Ceph then deletes the other copies at once. To run on less storage, move the data to a new cluster.";
     in
     [
       {
@@ -431,16 +462,20 @@ in
         # An empty `storage` has its own error above.
         assertion = have.osd == 0 || count == null || count >= copies;
         option = "storage";
-        message = "`storage` is on ${toString count} ${placeOf.${failureDomain}}, and availability \"${availability}\" keeps ${toString copies} copies of the data on separate ones.";
+        message = "`storage` is on ${toString count} ${placeOf.${failureDomain}}, and `copies` is ${toString copies}. At availability \"${availability}\" each copy needs its own, so Ceph could not place all copies.";
         fix = "${
           {
-            osd = "Name at least 3 disks in `storage.nodes`, or set the `count` of a volume set to at least 3";
-            host = "Name disks on at least 3 nodes in `storage.nodes`, or set the `count` of a volume set to at least 3";
-            zone = "Name disks on nodes in at least 3 zones, or set the `count` of a volume set to at least 3";
+            osd = "Name at least ${toString copies} disks in `storage.nodes`, or set the `count` of a volume set to at least ${toString copies}.";
+            host = "Name disks on at least ${toString copies} nodes in `storage.nodes`, or set the `count` of a volume set to at least ${toString copies}.";
+            zone = "Name disks on nodes in at least ${toString copies} zones, or set the `count` of a volume set to at least ${toString copies}.";
           }
           .${failureDomain}
-        }, or lower `availability` on this instance.";
+        } For a new cluster without data, you can set ${lib.optionalString (atLeast "pod") "`availability = \"none\"` and "}`copies = ${toString count}` instead. ${shrinks}";
       }
+      (pools.enoughCopies {
+        inherit copies;
+        fix = "Set `copies` to at least 3. For a new cluster without data, you can set `availability = \"none\"` instead. ${shrinks}";
+      })
       {
         assertion = lib.mod config.monitors.count 2 == 1;
         option = "monitors.count";
@@ -468,19 +503,14 @@ in
         message = "`dataDirHostPath` is ${builtins.toJSON dir}. Rook keeps the monitors' databases there, so it must be an absolute path of its own on the node's disk, at least three levels deep and without a trailing slash, such as \"${defaultDataDir}\".";
       }
       {
-        # pkg/operator/ceph/version/version.go upstream.
-        assertion = builtins.elem series [
-          "19.2"
-          "20.2"
-          "21.2"
-        ];
-        option = "image.tag";
-        message = "`image.tag` is \"${config.image.tag}\". Rook ${rookRelease} runs Ceph v19.2, v20.2, and v21.2, and Kix reads the version from the tag. Use a tag such as \"${release}\".";
+        assertion = patch != null;
+        option = "${image}.tag";
+        message = "`${image}.tag` is \"${tag}\", and `release` is \"${release}\". Kix reads the version from the tag, so it must name a version of that series, such as \"${tested}\".";
       }
       {
-        assertion = !(series == "20.2" && patch < 1);
-        option = "image.tag";
-        message = "`image.tag` is \"${config.image.tag}\". Ceph v20.2.0 can corrupt data, and Rook advises against it. Use v20.2.1 or later, such as \"${release}\".";
+        assertion = !(release == "20.2" && patch != null && lib.toInt (builtins.head patch) < 1);
+        option = "${image}.tag";
+        message = "`${image}.tag` is \"${tag}\". Ceph v20.2.0 can corrupt data, and Rook advises against it. Use v20.2.1 or later, such as \"${tested}\".";
       }
     ]
     # Fewer than three zones has its own error above.
@@ -517,9 +547,10 @@ in
         inherit
           lib
           kix
-          release
+          releases
           defaultDataDir
           ;
+        inherit (pools) copiesType;
       })
       {
         monitors.count = {
@@ -567,6 +598,7 @@ in
 
         topology = clusterConfig.cluster.topology;
         encryptedVolumes = config.storage.encrypted;
+        image = config.images.${config.release};
 
         password =
           if !config.dashboard.enabled then
@@ -693,11 +725,11 @@ in
 
         baseSpec = {
           cephVersion = {
-            image = kix.image.ref config.image;
+            image = kix.image.ref image;
             allowUnsupported = false;
           }
-          // lib.optionalAttrs (config.image.pullPolicy != null) {
-            imagePullPolicy = config.image.pullPolicy;
+          // lib.optionalAttrs (image.pullPolicy != null) {
+            imagePullPolicy = image.pullPolicy;
           };
           inherit (config) dataDirHostPath;
           upgradeOSDRequiresHealthyPGs = true;
@@ -739,17 +771,19 @@ in
           };
           security.cephx.csi.keyType = csiKeyType;
           # Rook leaves a warning muted when its entry goes away, so every
-          # entry stays and says "unmute" with the newer key type.
+          # entry stays and says "unmute" when the warning should show.
           healthCheck.muteHealthWarning =
-            lib.genAttrs
-              [
-                "AUTH_INSECURE_CLIENT_KEY_TYPE"
-                "AUTH_INSECURE_KEYS_ALLOWED"
-                "AUTH_INSECURE_KEYS_CREATABLE"
-              ]
-              (_: {
-                policy = if csiKeyType == "aes" then "mute" else "unmute";
-              });
+            let
+              muteWhen = condition: { policy = if condition then "mute" else "unmute"; };
+            in
+            lib.genAttrs [
+              "AUTH_INSECURE_CLIENT_KEY_TYPE"
+              "AUTH_INSECURE_KEYS_ALLOWED"
+              "AUTH_INSECURE_KEYS_CREATABLE"
+            ] (_: muteWhen (csiKeyType == "aes"))
+            // {
+              POOL_NO_REDUNDANCY = muteWhen (config.copies == 1);
+            };
           labels.cmdreporter = versionJobLabels;
           crashCollector.disable = false;
           logCollector.enabled = false;
@@ -839,7 +873,7 @@ in
           kix.operandPolicy (
             {
               inherit scope;
-              name = "${name}-${suffix}";
+              name = "${clusterName}-${suffix}";
               operandOf = self.cluster;
             }
             // args
@@ -862,7 +896,7 @@ in
           }:
           if config.metrics.enabled && prometheus != null then
             prometheus.out.mkPodMonitor scope {
-              name = "${name}-${suffix}";
+              name = "${clusterName}-${suffix}";
               spec = {
                 selector.matchLabels = selector;
                 podMetricsEndpoints = [
@@ -911,19 +945,19 @@ in
         # The manager reads the operator's settings in its namespace.
         managerSystemRole = operatorScope.rbac.mkRoleSet operatorScope {
           subjects = [ (saSubject self.serviceAccounts.mgr) ];
-          roles."${ns}-${name}-mgr-system" = rulesOf ./rbac/clusterrole-rook-ceph-mgr-system.json;
+          roles."${ns}-ceph-mgr-system" = rulesOf ./rbac/clusterrole-rook-ceph-mgr-system.json;
         };
         clusterRoles = scope.rbac.mkClusterRoleSet scope {
           subjects = [ (saSubject self.serviceAccounts.mgr) ];
-          roles."${ns}-${name}-mgr-cluster" = rulesOf ./rbac/clusterrole-rook-ceph-mgr-cluster.json;
+          roles."${ns}-ceph-mgr-cluster" = rulesOf ./rbac/clusterrole-rook-ceph-mgr-cluster.json;
         };
         osdClusterRole = scope.rbac.mkClusterRoleSet scope {
           subjects = [ (saSubject self.serviceAccounts.osd) ];
-          roles."${ns}-${name}-osd" = rulesOf ./rbac/clusterrole-rook-ceph-osd.json;
+          roles."${ns}-ceph-osd" = rulesOf ./rbac/clusterrole-rook-ceph-osd.json;
         };
 
         cluster = scope.mkCR operator.crds.CephCluster {
-          inherit name;
+          name = clusterName;
           requires =
             builtins.attrValues self.serviceAccounts
             ++ lib.concatMap builtins.attrValues [
@@ -972,17 +1006,10 @@ in
         # managers' own data. Without the resource it never becomes healthy
         # on fewer hosts.
         mgrPool = scope.mkCR operator.crds.CephBlockPool {
-          name = "${name}-builtin-mgr";
+          name = "builtin-mgr";
           requires = [ self.cluster ];
-          spec = {
+          spec = pools.replication config.copies // {
             name = ".mgr";
-            inherit failureDomain;
-            # Move the pool when the availability level changes.
-            enableCrushUpdates = true;
-            replicated = {
-              size = copies;
-              requireSafeReplicaSize = copies > 1;
-            };
           };
         };
 
@@ -1090,7 +1117,7 @@ in
         # The other end of the operator rule, in the operator's namespace.
         operatorEgress = kix.operandPolicy {
           scope = operatorScope;
-          name = "${ns}-${name}-operator-egress";
+          name = "${ns}-ceph-operator-egress";
           operandOf = null;
           selector = operator.podSelector;
           egress = [
@@ -1126,7 +1153,7 @@ in
               driverControllerLabels
               ;
             inherit availability podLabels;
-            inherit (config) tolerations;
+            inherit (config) copies tolerations;
             domains = domains { inherit config clusterConfig; };
             dashboard =
               if self.dashboardService == null then
@@ -1136,15 +1163,15 @@ in
                   host = self.dashboardService.out.fqdn;
                   inherit (self.dashboardService.out) port;
                 };
-            version = kix.image.version config.image;
-            extraImages = [ (kix.image.ref config.image) ];
+            version = kix.image.version image;
+            extraImages = [ (kix.image.ref image) ];
           };
         };
       }
     )
 
     (import ./alerts.nix {
-      inherit name ns diskCount;
+      inherit clusterName ns diskCount;
     })
   ];
 }

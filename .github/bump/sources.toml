@@ -114,12 +114,25 @@ repo = "https://github.com/caddyserver/caddy"
 packages = ["experimental.cdi"]
 repo = "https://github.com/kubevirt/containerized-data-importer"
 
-[ceph-cluster]
+# ceph-cluster has one version for each release series that Rook supports, and
+# the user picks the series. Add a table when Rook supports a new one.
+[ceph-squid]
 packages = ["experimental.ceph-cluster"]
 repo = "https://github.com/ceph/ceph"
-# Ceph's stable releases are <major>.2.<patch>. A new major version has no
-# way back, and Rook must support it.
 track = "minor"
+pinned = { file = "kix/packages/experimental/ceph-cluster/releases.nix", match = 'tag = "v(19\.2\.\d+)"' }
+
+[ceph-tentacle]
+packages = ["experimental.ceph-cluster"]
+repo = "https://github.com/ceph/ceph"
+track = "minor"
+pinned = { file = "kix/packages/experimental/ceph-cluster/releases.nix", match = 'tag = "v(20\.2\.\d+)"' }
+
+[ceph-umbrella]
+packages = ["experimental.ceph-cluster"]
+repo = "https://github.com/ceph/ceph"
+track = "minor"
+pinned = { file = "kix/packages/experimental/ceph-cluster/releases.nix", match = 'tag = "v(21\.2\.\d+)"' }
 
 [cert-manager]
 packages = ["experimental.cert-manager"]
