@@ -131,18 +131,29 @@
 # old size within two minutes. No pod restarts.
 #
 # Deleting the instance keeps every volume (`deleteClaim: false`), and `kix plan`
-# lists the Kafka as something that holds data. A new Kafka with the same name
-# finds the old volumes, but it gets a new cluster ID, and its nodes do not start
-# on them. Topics are other instances: `kix deploy` removes them first, and with
-# them their messages (see kafka-topic, which says how to keep them).
+# lists the Kafka as something that holds data. It also says that deleting a
+# KafkaNodePool deletes its data, which is not so here. A new Kafka with the same
+# name finds the old volumes, but it gets a new cluster ID, and its nodes do not
+# start on them. Topics are other instances: `kix deploy` removes them first, and
+# with them their messages (see kafka-topic, which says how to keep them).
 #
 # To bring a deleted cluster back on its old volumes:
-#   1. Add the instance again with `paused = true` and deploy. The deploy stops
-#      at the Service `<instance>-kafka-bootstrap`, which does not exist yet.
-#   2. Read the old ID from `cluster.id` in `meta.properties` on one of the
-#      volumes, and write it into `status.clusterId` with
-#      `kubectl edit kafka <instance> --subresource status`.
-#   3. Remove `paused` and deploy.
+#   1. Restart the operator's Deployment. It can still be waiting for the nodes of
+#      the deleted cluster, and then it does not look at a new one.
+#   2. Add the instances again, with `paused = true` on this one, and deploy. When
+#      the deploy says that the Kafka is ready and waits for other objects, stop
+#      it with Ctrl-C. They come in step 5.
+#   3. Read the old ID from `cluster.id` in `meta.properties` on one of the
+#      volumes, and give it to the Kafka:
+#        kubectl patch kafka <instance> --subresource=status --type=merge \
+#          -p '{"status":{"clusterId":"<the old ID>"}}'
+#   4. The end of a volume claim's name is the number of its node. A new cluster
+#      numbers its brokers from 0 and its controllers after them. When the old
+#      numbers are others, because brokers were added after the start, give each
+#      KafkaNodePool its old ones:
+#        kubectl annotate kafkanodepool <instance>-broker \
+#          strimzi.io/next-node-ids='[0-2,6]'
+#   5. Remove `paused` and deploy.
 # "Recovering a deleted Kafka cluster" in Strimzi's documentation has a command
 # that reads the ID, and the steps for volumes whose claims are gone too.
 #
