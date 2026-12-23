@@ -600,6 +600,10 @@ pub(crate) fn document(p: &mut Planned, report: Option<&DryRunReport>, manifests
         return doc;
     }
 
+    doc.adopts = match p.checked.adopts() {
+        Some(adopts) => Checked::found(adopts.to_vec()),
+        None => Checked::not_checked(NotCheckedReason::BuildsOnly),
+    };
     fill_checks(
         &mut doc,
         &p.checked,

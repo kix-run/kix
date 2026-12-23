@@ -202,6 +202,9 @@ struct Legacy {
     /// Identity hashes of this cluster's records, across every phase, and of
     /// the builds they list under `status.orphansKeptFrom`.
     own: HashSet<String>,
+    /// Hashes in `own` whose record is not Superseded, and the builds those
+    /// records list under `status.orphansKeptFrom`.
+    own_running: HashSet<String>,
     /// Map from identity hash to owning cluster for every other record and
     /// the builds it lists under `status.orphansKeptFrom`. A record without a
     /// `kix.run/cluster` label is listed under `?`.
@@ -836,7 +839,11 @@ impl Tenancy {
             let legacy = &mut self.legacy;
             if !cluster.is_empty() && *owner == Some(cluster.as_str()) {
                 legacy.own.insert(hash.to_string());
-                legacy.own.extend(kept.map(str::to_string));
+                legacy.own.extend(kept.clone().map(str::to_string));
+                if parsed.phase != PHASE_SUPERSEDED {
+                    legacy.own_running.insert(hash.to_string());
+                    legacy.own_running.extend(kept.map(str::to_string));
+                }
                 if is_pending(&parsed.phase) {
                     legacy
                         .own_pending
@@ -1064,6 +1071,17 @@ impl Tenancy {
         owners.sort();
         owners.dedup();
         owners
+    }
+
+    /// Return whether this Kix cluster still deploys `obj` by a record
+    /// that is not Superseded: a revision names it, or it carries the hash
+    /// of such a record of an older Kix, which listed no objects. The
+    /// object's own annotation is the only link to a record of an older
+    /// Kix, and anyone who can write the object can copy one; once a
+    /// deploy supersedes those records only revisions count.
+    pub(crate) fn still_deploys(&self, obj: &DynamicObject) -> bool {
+        self.claims_of(obj).iter().any(|c| self.is_own(&c.cluster))
+            || named_hashes(obj).any(|h| self.legacy.own_running.contains(h))
     }
 
     /// Return other Kix clusters whose current build contains `obj`, or
