@@ -566,6 +566,33 @@ in
     )
     || throw "kafka-cluster zones: ${builtins.toJSON zoneLimits}";
 
+  # Without Cruise Control nothing empties a broker, so a refused removal fails
+  # the deploy. With it, the same warning goes away by itself.
+  kafka-cluster-refused-broker-removal-fails =
+    let
+      reasons =
+        config:
+        let
+          inherit
+            (readinessOf (kafkaOf {
+              inherit config;
+              modules = [ zone ];
+            }))
+            condition
+            failed
+            ;
+        in
+        [ condition.type ] ++ map (f: f.condition.reason) failed;
+      without = reasons { rebalancing.enabled = false; };
+      with' = reasons { };
+    in
+    (
+      builtins.elem "ScaleDownPreventionCheck" without
+      && builtins.elem "Ready" without
+      && lib.remove "ScaleDownPreventionCheck" without == with'
+    )
+    || throw "Kafka readiness: ${builtins.toJSON { inherit without with'; }}";
+
   # A Kafka that keeps its old metadata version is Ready and has a warning, so
   # the warning alone fails the deploy.
   kafka-cluster-refused-metadata-version-fails =

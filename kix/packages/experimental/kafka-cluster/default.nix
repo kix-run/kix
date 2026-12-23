@@ -103,8 +103,8 @@
 # Adding and removing brokers: change `brokers.replicas`. With
 # `rebalancing.enabled`, Cruise Control moves partitions onto a new broker, and
 # off the last broker before it goes. Without it, Strimzi keeps a broker that
-# still holds partitions, and the deploy times out with that broker running. No
-# data is lost.
+# still holds partitions, and the deploy fails with that broker running. No data
+# is lost.
 #
 # At availability `zone`, a zone holds one broker. Before the number of brokers
 # goes above the number of zones, raise `brokers.maxPerZone`, which restarts every
@@ -1040,6 +1040,21 @@ in
             readiness.condition = {
               type = "ReconciliationPaused";
               status = "True";
+            };
+          }
+          # The operator keeps a removed broker while it holds partitions. Cruise
+          # Control moves them, and without it nothing does.
+          // lib.optionalAttrs (!config.paused && !rebalancing) {
+            readiness = operator.kafkaReadiness // {
+              failed = operator.kafkaReadiness.failed ++ [
+                {
+                  condition = {
+                    type = "Warning";
+                    status = "True";
+                    reason = "ScaleDownPreventionCheck";
+                  };
+                }
+              ];
             };
           }
         );

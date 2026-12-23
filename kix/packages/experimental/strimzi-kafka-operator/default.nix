@@ -47,6 +47,8 @@
 #                             Deployments.
 #   out.kafkaVersions         the Kafka versions this release runs, each with
 #                             `image` and `metadataVersion`.
+#   out.kafkaReadiness        the `readiness` of a Kafka, for a package that adds
+#                             a failure to it.
 #   out.podSelector           the operator pods' labels.
 #   out.helperImage           the image of Cruise Control and of the extra
 #                             metrics Deployment, for every Kafka version.
@@ -154,6 +156,29 @@ let
   # changes.
   refused = type: status: reason: {
     condition = { inherit type status reason; };
+  };
+  # What Kix waits for on a Kafka, and what it reports as failed.
+  kafkaReadiness = {
+    condition = ready;
+    # The operator retries every two minutes, and these errors stay
+    # until the spec changes. Timeouts and errors from Kafka can go
+    # away by themselves, so they are not listed. A refused downgrade
+    # is reported as a CompletionException, like many errors that go
+    # away, so the deploy waits for it until its time is up.
+    failed =
+      map (refused "NotReady" "True") [
+        "InvalidResourceException"
+        "UnsupportedKafkaVersionException"
+        "UnsupportedVersionException"
+        "NoImageException"
+      ]
+      # The operator carries on after these two, and the Kafka stays
+      # Ready with its old metadata version (KRaftMetadataManager.java
+      # upstream) or its old volume size (PvcReconciler.java).
+      ++ map (refused "Warning" "True") [
+        "MetadataUpdateFailed"
+        "PvcResizingWarning"
+      ];
   };
 in
 {
@@ -395,28 +420,7 @@ in
             # nodes do not start on the old volumes, so every Kafka counts as
             # holding data.
             holdsData = true;
-            readiness = {
-              condition = ready;
-              # The operator retries every two minutes, and these errors stay
-              # until the spec changes. Timeouts and errors from Kafka can go
-              # away by themselves, so they are not listed. A refused downgrade
-              # is reported as a CompletionException, like many errors that go
-              # away, so the deploy waits for it until its time is up.
-              failed =
-                map (refused "NotReady" "True") [
-                  "InvalidResourceException"
-                  "UnsupportedKafkaVersionException"
-                  "UnsupportedVersionException"
-                  "NoImageException"
-                ]
-                # The operator carries on after these two, and the Kafka stays
-                # Ready with its old metadata version (KRaftMetadataManager.java
-                # upstream) or its old volume size (PvcReconciler.java).
-                ++ map (refused "Warning" "True") [
-                  "MetadataUpdateFailed"
-                  "PvcResizingWarning"
-                ];
-            };
+            readiness = kafkaReadiness;
             factBehavior = {
               endpoint = "terminate";
               podSelector = cr: operandSelectors.kafka cr.metadata.name;
@@ -649,7 +653,7 @@ in
               KafkaMirrorMaker2 = self.crds.kafkaMirrorMaker2s;
               KafkaBridge = self.crds.kafkaBridges;
             };
-            inherit operandSelectors;
+            inherit operandSelectors kafkaReadiness;
             kafkaVersions = lib.mapAttrs (v: entry: {
               image = kafkaImage v;
               inherit (entry) metadataVersion;
