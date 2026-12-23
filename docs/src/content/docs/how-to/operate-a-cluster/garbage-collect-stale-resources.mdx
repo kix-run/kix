@@ -99,7 +99,7 @@ Kubernetes keeps a deleted object on the cluster until every finalizer on it is
 removed. Usually, the controller or operator that added a finalizer removes it
 after cleaning up external state, such as a database or cloud load balancer.
 `kix gc` waits for each deleted object to disappear, stopping if 3 minutes pass
-without a finalizer being removed or after 5 minutes in total.
+without a finalizer being removed or after 5 minutes in total. A longer `--timeout` raises both limits.
 
 If an object is still on the cluster when the wait ends, `kix gc` fails with
 `[K2794]`, lists any remaining finalizers, and exits with code `1`. Kix also
