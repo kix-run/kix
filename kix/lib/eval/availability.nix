@@ -356,18 +356,16 @@ in
             + "(or pass `surge = { reason = \"...\"; }` to the workload builder).";
         };
 
+      # A workload scaled to zero is switched off, so it has no downtime to
+      # warn about.
       shortfall = builtins.filter (
-        r:
-        let
-          replicas = replicasOf r;
-        in
-        replicas != null && replicas < 2 && avail.atLeast "node" (levelOf r) && forwardReachable r
+        r: replicasOf r == 1 && avail.atLeast "node" (levelOf r) && forwardReachable r
       ) allPartResources;
       shortfallWarnings = map (r: {
         rule = "library.singleReplica";
         message =
           "${r.rawManifest.kind} '${r.rawManifest.metadata.name}' runs "
-          + "${toString r.rawManifest.spec.replicas} replica under availability \"${levelOf r}\": "
+          + "1 replica under availability \"${levelOf r}\": "
           + "losing its node would cause downtime. Map the replica count with kix.availability.pick, "
           + "or, if the workload cannot run more than one pod, set availability.max = \"none\" "
           + "on its builder call.";

@@ -66,7 +66,7 @@ let
     (warning "capabilityUnset" "An availability capability (`multiNode` or `availabilityZones`) is unset in `cluster.capabilities`")
     (warning "requiredCapabilityUnset" "An instance requires a `cluster.capabilities` setting that is unset")
     (warning "spreadWithoutDisruptionBudget" "A workload sets custom `topologySpreadConstraints` with no matching PodDisruptionBudget")
-    (warning "singleReplica" "A Deployment or StatefulSet runs fewer than 2 replicas at `node` or `zone` availability")
+    (warning "singleReplica" "A Deployment or StatefulSet runs 1 replica at `node` or `zone` availability")
     (warning "spreadMayNotSchedule" "A multi-replica workload uses required pod anti-affinity or a `DoNotSchedule` spread constraint while `cluster.capabilities.multiNode` is unset")
     (warning "metricsApiUnverified" "A workload requires `metrics.k8s.io` while `cluster.roles.metricsApi.binding` is unset")
     (warning "loadBalancerUnverified" "A Service sets `type = \"LoadBalancer\"` while `cluster.roles.loadBalancer.binding` is unset")
