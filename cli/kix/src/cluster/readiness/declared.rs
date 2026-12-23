@@ -427,14 +427,7 @@ pub(super) fn declared_failure(
             status,
             reason,
         } => {
-            let c = find_condition(data, condition_type)?;
-            let actual_status = c.get("status").and_then(Value::as_str)?;
-            let actual_reason = c.get("reason").and_then(Value::as_str);
-            if actual_status != status
-                || reason.as_deref().is_some_and(|r| actual_reason != Some(r))
-            {
-                return None;
-            }
+            let c = find_state(data, condition_type, status, reason.as_deref())?;
             let observed = observed_generation(data, field, Some(c));
             if !generation_observed(generation, observed) {
                 return None;
@@ -448,7 +441,7 @@ pub(super) fn declared_failure(
                     (None, _) => false,
                 }
             };
-            let reported = reported_condition(condition_type, actual_status, actual_reason);
+            let reported = reported_condition(condition_type, status, condition_reason(c));
             let detail = condition_message(c).map(|m| format!(": {m}"));
             Some(DeclaredFailure {
                 message: rejected_message(kind.kind, &reported, detail.as_deref()),
@@ -524,15 +517,8 @@ pub(super) fn declared_pending_restart(
             status,
             reason,
         } => {
-            let c = find_condition(data, condition_type)?;
-            let actual_status = c.get("status").and_then(Value::as_str)?;
-            let actual_reason = c.get("reason").and_then(Value::as_str);
-            if actual_status != status
-                || reason.as_deref().is_some_and(|r| actual_reason != Some(r))
-            {
-                return None;
-            }
-            let reported = reported_condition(condition_type, actual_status, actual_reason);
+            let c = find_state(data, condition_type, status, reason.as_deref())?;
+            let reported = reported_condition(condition_type, status, condition_reason(c));
             (reported, Some(c))
         }
         PendingState::Path { path, equals } => {
@@ -1005,10 +991,37 @@ fn check_generic_ready(data: &Value) -> bool {
 
 /// Return the entry in `status.conditions` whose `type` matches `condition_type`.
 fn find_condition<'a>(data: &'a Value, condition_type: &str) -> Option<&'a Value> {
-    data.pointer("/status/conditions")?
-        .as_array()?
-        .iter()
-        .find(|c| c.get("type").and_then(Value::as_str) == Some(condition_type))
+    conditions_of_type(data, condition_type).next()
+}
+
+/// Return the entry in `status.conditions` with this type and status, and with
+/// `reason` when one is given. Some controllers write several conditions of one
+/// type, each with a reason of its own, so every entry is compared.
+fn find_state<'a>(
+    data: &'a Value,
+    condition_type: &str,
+    status: &str,
+    reason: Option<&str>,
+) -> Option<&'a Value> {
+    conditions_of_type(data, condition_type).find(|c| {
+        c.get("status").and_then(Value::as_str) == Some(status)
+            && reason.is_none_or(|r| condition_reason(c) == Some(r))
+    })
+}
+
+fn conditions_of_type<'a>(
+    data: &'a Value,
+    condition_type: &str,
+) -> impl Iterator<Item = &'a Value> {
+    data.pointer("/status/conditions")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(move |c| c.get("type").and_then(Value::as_str) == Some(condition_type))
+}
+
+fn condition_reason(condition: &Value) -> Option<&str> {
+    condition.get("reason").and_then(Value::as_str)
 }
 
 /// Return `true` if `observed` has reached the object's `metadata.generation`.

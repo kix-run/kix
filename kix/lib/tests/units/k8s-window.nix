@@ -319,6 +319,16 @@ let
         "1.37"
       ];
     };
+    "experimental/strimzi-kafka-operator" = {
+      warns = [
+        "1.31"
+        "1.36"
+      ];
+      accepts = [
+        "1.32"
+        "1.35"
+      ];
+    };
     "experimental/velero" = {
       warns = [ "1.17" ];
       accepts = [

@@ -197,6 +197,34 @@ let
     };
   };
 
+  # The options every kafka-cluster instance must set. Evaluation reads the
+  # certificate only as text.
+  kafkaClusterConfig = {
+    version = "4.4.0";
+    metadataVersion = "4.4-IV2";
+    clusterCa.certificate = "-----BEGIN CERTIFICATE-----\nZXZhbC1vbmx5\n-----END CERTIFICATE-----\n";
+  };
+
+  # The CA key of a kafka-cluster instance, in its namespace, from the same
+  # file as `dbPassword`.
+  kafkaCaKey = {
+    package = packages.secret;
+    aliases = [ "clusterCaKey" ];
+    config = {
+      source = ./package-eval-password.sops.yaml;
+      keys = [ "ca.key" ];
+    };
+  };
+
+  # A Kafka cluster for the packages that run on one.
+  kafkaInstances = {
+    kafka = {
+      package = packages.kafka-cluster;
+      config = kafkaClusterConfig;
+    };
+    kafka-ca-key = kafkaCaKey;
+  };
+
   # A `valkeyPassword` secret for packages that connect to valkey.
   valkeyPassword = {
     package = packages.secret;
@@ -534,6 +562,34 @@ let
         };
       };
     };
+    kafka-cluster = {
+      config = kafkaClusterConfig // {
+        metrics.maxConsumerLag = 10000;
+      };
+      # A Prometheus provider, so the PodMonitors and the alerts are built.
+      instances = {
+        kafka-ca-key = kafkaCaKey;
+        prometheus-operator.package = packages.prometheus-operator;
+      };
+    };
+    # The two packages on a Kafka cluster need its required options, so the
+    # cluster is declared.
+    kafka-topic = {
+      config.partitions = 3;
+      instances = kafkaInstances;
+    };
+    kafka-user = {
+      config = {
+        topics.orders.access = [
+          "read"
+          "write"
+        ];
+        consumerGroups.orders = { };
+      };
+      instances = kafkaInstances // {
+        kafka-user-password = dbPassword;
+      };
+    };
     # Nothing routes to the instance here, so the URL comes from
     # env.KC_HOSTNAME. A Prometheus provider, so the metrics port and the
     # ServiceMonitor are built.
@@ -760,6 +816,9 @@ let
     # A Prometheus provider, so the metrics Service and the ServiceMonitor
     # are built.
     snapshot-controller.instances.prometheus-operator.package = packages.prometheus-operator;
+    # A Prometheus provider, so the metrics Service and the ServiceMonitor
+    # are built.
+    strimzi-kafka-operator.instances.prometheus-operator.package = packages.prometheus-operator;
     # The kind flavour declares one node and containerd's discard of
     # unpacked layers, which the package refuses.
     spegel.module = _: {
