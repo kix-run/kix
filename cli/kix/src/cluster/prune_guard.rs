@@ -348,7 +348,9 @@ impl PruneGuard {
 /// object is in use, as Rook does for a CephCluster with volumes, and the
 /// daemons and keys that serve those volumes would already be gone. In the
 /// background, Kubernetes deletes what the object owns only after the last
-/// finalizer is removed.
+/// finalizer is removed. The delete order then does not wait for what the
+/// object owned. A controller that puts a finalizer on such an object too has
+/// to finish it before it lets go of the owner.
 fn after_finalizers(policy: PropagationPolicy, finalizers: &[String]) -> PropagationPolicy {
     match policy {
         PropagationPolicy::Foreground if !finalizers.is_empty() => PropagationPolicy::Background,
