@@ -174,8 +174,8 @@
 #
 # When archiving stops, the MariaDB is no longer ready (reason
 # ArchiveBinlogsError), and the operator then also stops applying a changed root
-# password and renewing certificates before they expire. No alert reports this
-# yet. To check:
+# password and renewing certificates before they expire. The alert
+# MariaDBNotReady reports this after 30 minutes. To check:
 #   kubectl get mariadb -A
 #
 # More or fewer servers: from several to more, the operator fills each new
@@ -244,6 +244,10 @@
 #   MariaDBDown (critical)                 no server answers.
 #   MariaDBExporterDown (warning)          the metrics are missing.
 #   MariaDBConnectionsHigh (warning)       a server is near max_connections.
+#   MariaDBNotReady (warning)              the operator reports the MariaDB as
+#                                          not ready, such as when the upload of
+#                                          binary logs has stopped. Needs
+#                                          kube-state-metrics.
 # With several servers:
 #   MariaDBNoWritablePrimary (critical)    every server is read-only.
 #   MariaDBServerDown (warning)            one server does not answer.
@@ -260,8 +264,7 @@
 #                                          backup started, with an archive of
 #                                          binary logs.
 # KubePersistentVolumeFillingUp and KubeJobFailed in prometheus-default-rules
-# cover a full volume and a failed backup Job. No metric shows that the upload
-# of binary logs has stopped.
+# cover a full volume and a failed backup Job.
 #
 # Escape hatches: `settings`, server variables. `extraSpec`, merged over the
 # MariaDB spec. `backup.extraStorage` and `restore.extraStorage`, merged over
