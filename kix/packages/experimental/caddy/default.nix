@@ -184,9 +184,9 @@ in
             description = "HorizontalPodAutoscaler `spec.minReplicas`. Defaults from the cluster's availability level.";
           };
           maxReplicas = lib.mkOption {
-            type = lib.types.int;
-            default = 10;
-            description = "HorizontalPodAutoscaler `spec.maxReplicas`.";
+            type = lib.types.nullOr lib.types.int;
+            default = null;
+            description = "HorizontalPodAutoscaler `spec.maxReplicas`. When `null` (the default), it is the number of declared zones at availability `zone`, where each zone holds one replica, and 10 otherwise.";
           };
           targetCPUUtilization = lib.mkOption {
             type = lib.types.int;
@@ -237,6 +237,15 @@ in
           1
         else
           replicasForLevel;
+
+      zones = clusterConfig.cluster.capabilities.availabilityZones or null;
+      maxReplicas =
+        if config.hpa.maxReplicas != null then
+          config.hpa.maxReplicas
+        else if availability == "zone" && builtins.isList zones then
+          builtins.length zones
+        else
+          10;
 
       dataVolume =
         if storage != null then
@@ -470,7 +479,7 @@ in
                 name = self.deployment.out.name;
               };
               minReplicas = config.hpa.minReplicas;
-              maxReplicas = config.hpa.maxReplicas;
+              inherit maxReplicas;
               metrics = [
                 {
                   type = "Resource";

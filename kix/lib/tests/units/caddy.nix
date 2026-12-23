@@ -26,8 +26,10 @@ let
       config ? { },
       extra ? { },
       availability ? null,
+      cluster ? { },
     }:
     mkCluster [
+      { inherit cluster; }
       {
         # The cluster serves the HorizontalPodAutoscaler's metrics and the
         # LoadBalancer Service.
@@ -151,4 +153,39 @@ in
     in
     (none.rollingUpdate.maxSurge == 1 && node.rollingUpdate.maxSurge == 0)
     || throw "caddy strategy: ${builtins.toJSON { inherit none node; }}";
+
+  # At `zone`, each zone holds one replica, so the autoscaler's default
+  # maximum is the number of zones.
+  caddy-autoscaler-maximum-follows-the-zones =
+    let
+      maximumAt =
+        availability: config:
+        (byName "caddy" (
+          ofKind "HorizontalPodAutoscaler" (
+            manifests (clusterWith {
+              inherit availability config;
+              extra = caddyfileSecret;
+              cluster.capabilities = {
+                multiNode = true;
+                availabilityZones = [
+                  "a"
+                  "b"
+                  "c"
+                ];
+              };
+            })
+          )
+        )).spec.maxReplicas;
+      got = {
+        zone = maximumAt "zone" { };
+        node = maximumAt "node" { };
+        set = maximumAt "node" { hpa.maxReplicas = 4; };
+      };
+    in
+    got == {
+      zone = 3;
+      node = 10;
+      set = 4;
+    }
+    || throw "caddy maxReplicas: ${builtins.toJSON got}";
 }
