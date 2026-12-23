@@ -698,6 +698,28 @@ in
           bucket = { };
           restoreBucket = { };
         }
+        # The replay stops the replicas, and only a backup can fill them again.
+        {
+          restoreBucket = { };
+          config = {
+            replicas = 3;
+            restore = {
+              prefix = "data/old";
+              binaryLogs = true;
+            };
+          };
+        }
+        {
+          bucket = { };
+          config = {
+            replicas = 3;
+            replication.recoverReplicas = false;
+            restore = {
+              prefix = "data/old";
+              binaryLogs = true;
+            };
+          };
+        }
       ];
     in
     (
@@ -716,6 +738,17 @@ in
         config.restore = {
           prefix = "data/mariadb";
           binaryLogs = false;
+        };
+      })
+      # Without a replay the replicas are complete.
+      && !evalFails (mariadb {
+        restoreBucket = { };
+        config = {
+          replicas = 3;
+          restore = {
+            prefix = "data/old";
+            binaryLogs = false;
+          };
         };
       })
     )

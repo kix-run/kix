@@ -102,6 +102,10 @@
 # Switching the primary by hand: the operator owns the field that names it.
 #   kubectl patch mariadb <instance> -n <namespace> --type merge \
 #     -p '{"spec":{"replication":{"primary":{"podIndex":1}}}}'
+# Do this only while the MariaDB is ready, or when the primary is lost. The
+# operator first makes the primary read-only, and then waits until every replica
+# has caught up. When one cannot, nothing can write until you set the field back
+# to the number of the current primary.
 #
 # Five events need action from you.
 #
@@ -135,7 +139,11 @@
 #    with SHOW GRANTS and remove what should not be there. The new instance
 #    writes its own backups under its own prefix, which must be empty. Deploy
 #    with a longer timeout, such as `kix deploy --timeout 1h`: Kix waits until
-#    the data is there.
+#    the data is on the primary.
+#    With `restore.binaryLogs` the replicas stop during the replay (error 1950),
+#    and the operator fills them again from a new backup. This starts after five
+#    minutes. Until the MariaDB is ready again, only the primary has all the
+#    data, so start the applications after that.
 #
 # 4. You want several servers instead of one, or one instead of several.
 #    mariadb-operator refuses that change on an instance that exists
@@ -157,7 +165,10 @@
 #        they have is lost.
 #      - To start without it, delete the claims. A claim stays in the state
 #        Terminating while a finished backup Job still names it. Delete that
-#        Job too.
+#        Job too. The databases and users are then missing although their
+#        objects say Ready. To create them again:
+#          kubectl annotate database,user,grant --all -n <namespace> \
+#            recreate="$(date +%s)" --overwrite
 #    Set `backup.prefix` to a new path in both cases. The operator refuses to
 #    archive binary logs to a path that holds logs.
 #
@@ -182,10 +193,16 @@
 #   - The database has the new password: delete the pods that are not ready.
 #   - The database has the old password: deploy the old one again, and then
 #     delete the pods that are not ready.
-# A single server restarts once when its root password changes. After you change the replication password, switch the primary by hand
-# at once. Only a switch sets the new password in the database, and until then
-# no replica can be added or filled again, because it logs in with the new
-# one. With a secret whose value Kix cannot see (packages.secret-ref), the
+# A single server restarts once when its root password changes.
+#
+# The operator does not set a changed replication password in the database. Set
+# it yourself on the primary right after the deploy:
+#   kubectl exec -it <instance>-<n> -n <namespace> -c mariadb -- \
+#     mariadb -uroot -p -e "ALTER USER 'repl'@'%' IDENTIFIED BY '<password>'"
+# Until then no replica can be added or filled again, because it logs in with
+# the new password.
+#
+# With a secret whose value Kix cannot see (packages.secret-ref), the
 # operator notices a change only at its next look at the object, up to 11
 # hours later for the metrics user, unless the Secret has the label
 # `k8s.mariadb.com/watch`.
@@ -616,6 +633,23 @@ in
               option = "restore";
               message = "The restoreBucket dependency is the instance ${instanceOf restoreBucket}, and restore is null, so nothing reads that bucket.";
               fix = "To restore from it, set restore.prefix. Otherwise remove deps.restoreBucket.";
+            }
+          # The operator writes to the new primary before the replay, which then
+          # uses the same GTIDs again. The replicas stop there (error 1950).
+          else if replayOn && !recoverOn then
+            scope.fail {
+              option = "restore.binaryLogs";
+              message = "restore.binaryLogs is true, and mariadb-operator cannot fill a replica again here, because ${
+                if backupOn then
+                  "replication.recoverReplicas is false"
+                else
+                  "the instance has no s3Bucket dependency"
+              }. The replicas stop while the binary logs are replayed, so only the primary would have all the data.";
+              fix =
+                if backupOn then
+                  "Set replication.recoverReplicas to true, at least until the instance is ready."
+                else
+                  "Set deps.s3Bucket = ref.<namespace>.<instance> to a bucket for the backups of this instance.";
             }
           else
             null;

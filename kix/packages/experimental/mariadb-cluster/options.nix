@@ -170,7 +170,7 @@ in
         size = "50Gi";
         storageClass = "network";
       };
-      description = "Volume on which a backup, a copy for a replica, or a restore is prepared (`stagingStorage`). Null uses the temporary storage of the node that runs the Job, which a large backup can fill. With several servers, choose a class whose volumes attach on every node that runs a server: the Job runs beside a server, and the server can differ from one backup to the next. A change replaces the backup objects and leaves the backups in the bucket.";
+      description = "Volume on which a backup, a copy for a replica, or a restore is prepared (`stagingStorage`). Null uses the temporary storage of the node that runs the Job, which a large backup can fill. With several servers, choose a class whose volumes attach on every node that runs a server: the Job runs beside a server, and the server can differ from one backup to the next. A restore uses one volume for all servers, one after the other. With a class whose volumes stay on one node or in one zone, the Job of the second server stays Pending. A change replaces the backup objects and leaves the backups in the bucket.";
     };
     extraStorage = lib.mkOption {
       type = lib.types.attrsOf lib.types.anything;
@@ -204,7 +204,7 @@ in
           };
           binaryLogs = lib.mkOption {
             type = lib.types.bool;
-            description = "Replay the archived binary logs after the backup, up to `targetTime`. Set it to true when the old instance archived them, which an instance with several servers and an `s3Bucket` does by default. Set it to false when it did not, as an instance with one server: the restore then ends at the last backup before `targetTime`. It needs `replicas` of 2 or more.";
+            description = "Replay the archived binary logs after the backup, up to `targetTime`. Set it to true when the old instance archived them, which an instance with several servers and an `s3Bucket` does by default. Set it to false when it did not, as an instance with one server: the restore then ends at the last backup before `targetTime`. It needs `replicas` of 2 or more, and an `s3Bucket`, because the replicas are filled again after the replay.";
           };
           extraStorage = lib.mkOption {
             type = lib.types.attrsOf lib.types.anything;
