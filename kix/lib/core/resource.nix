@@ -33,9 +33,16 @@ let
 in
 rec {
 
-  # Return the entries of a `requires` or `extraDeps` list that are
-  # resources. Kix skips the other entries, such as strings.
-  resourcesIn = builtins.filter (dep: builtins.isAttrs dep && dep ? outPath);
+  # Return the resource that an entry of a `requires` or `extraDeps` list
+  # stands for. A dependency's view stands for the resource its dependents
+  # order after. Every other entry stands for itself.
+  orderTarget =
+    dep: if builtins.isAttrs dep && (dep._type or "") == "k8s-instance" then dep._deployRoot else dep;
+
+  # Return the resources that the entries of a `requires` or `extraDeps` list
+  # stand for. Kix skips the other entries, such as strings.
+  resourcesIn =
+    deps: builtins.filter (dep: builtins.isAttrs dep && dep ? outPath) (map orderTarget deps);
 
   facts = import ./facts.nix { inherit lib; };
 
@@ -329,6 +336,9 @@ rec {
       whenRemoved ? null,
     }@args:
     let
+      requires = map orderTarget (args.requires or [ ]);
+      extraDeps = map orderTarget (args.extraDeps or [ ]);
+
       # A spec the caller passes is rendered even when empty, because some
       # kinds require the field (StackGres SGPoolingConfig, SGScript). A
       # caller that has no spec leaves the argument out.

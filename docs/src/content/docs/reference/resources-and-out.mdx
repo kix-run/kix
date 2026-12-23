@@ -46,8 +46,8 @@ configMap = scope.mkResource {
 | `labels` | attrset | `{ }` | Additional labels merged onto the cluster and instance labels (`clusterLabels // instanceLabels // labels`). |
 | `annotations` | attrset | `{ }` | Additional `metadata.annotations` merged with Kix system annotations. |
 | `outputs` | attrset | `{ }` | Custom fields merged onto the returned resource's `.out` surface. Setting a key to `null` suppresses an auto-derived `.out` field. |
-| `requires` | list of resources | `[ ]` | Explicit deployment dependencies that are not already referenced via `.out` string interpolation inside the manifest. |
-| `extraDeps` | list of resources | `[ ]` | Escape-hatch dependencies used when a dependency does not appear in the manifest and `requires` is not applicable. |
+| `requires` | list of resources or dependencies | `[ ]` | Explicit deployment dependencies that are not already referenced via `.out` string interpolation inside the manifest. A dependency that `build` receives, such as `requires = [ database ];`, stands for the main resource of that instance. |
+| `extraDeps` | list of resources or dependencies | `[ ]` | Escape-hatch dependencies used when a dependency does not appear in the manifest and `requires` is not applicable. |
 | `extra` | attrset | `{ }` | Top-level manifest fields for kinds that place configuration outside `spec` (such as `rules`, `roleRef`, `subjects`, `webhooks`, or `provisioner`). |
 | `whenRemoved` | `"keep"` or `null` | `null` | When set to `"keep"`, Kix leaves the object on the cluster after it is removed from the build; `kix deploy --prune`, the Kix operator, and `kix gc` never delete it (see [`whenRemoved`](#whenremoved)). Omitted from the rendered manifest. |
 | `ownership.cede` | list of strings | `[ ]` | Field paths ceded to in-cluster controllers during Server-Side Apply. Paths are dot-separated and can select list items with `[*]`, `[<index>]`, or `[<key>=<value>, ...]` (see [`kix.run/cede-fields`](/docs/reference/annotations-crds-and-receipts/#kixruncede-fields)). |
