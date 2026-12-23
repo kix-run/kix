@@ -908,8 +908,10 @@ impl DeleteOrder {
     /// objects the controller made for it, and that block their owner's
     /// deletion, are gone. So the order keeps the controller until it has
     /// cleaned up those objects too, such as a pending ACME Challenge under a
-    /// Certificate. Other objects are deleted in the background, so their
-    /// delete does not wait for their pods to stop.
+    /// Certificate. An object that has finalizers of its own is deleted in
+    /// the background all the same (`prune_guard::after_finalizers`). Other
+    /// objects are deleted in the background, so their delete does not wait
+    /// for their pods to stop.
     pub fn propagation(&self, rid: &ResourceId) -> PropagationPolicy {
         if self.controllers.contains_key(rid) {
             PropagationPolicy::Foreground

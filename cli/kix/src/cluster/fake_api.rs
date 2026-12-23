@@ -16,8 +16,9 @@
 //! leaves such an object without finalizers removes it, as Kubernetes does. An apply stores the manifest sent as it is, and a dry-run apply
 //! (`dryRun=All`) answers without storing. A DELETE also deletes the
 //! objects that name the deleted one in `ownerReferences`, as the garbage
-//! collector does. With `propagationPolicy: Foreground`, the deleted object
-//! keeps the `foregroundDeletion` finalizer until every dependent with
+//! collector does: once the deleted object is gone, or at once with
+//! `propagationPolicy: Foreground`. The deleted object then keeps the
+//! `foregroundDeletion` finalizer until every dependent with
 //! `blockOwnerDeletion: true` is gone.
 //! Every object gets a uid and a resourceVersion when it is added, and a new
 //! resourceVersion on every change. A CustomResourceDefinition also gets
@@ -203,16 +204,27 @@ impl State {
     fn finish_deletion(&mut self, i: usize) {
         let o = &self.objects[i];
         if !o["metadata"]["deletionTimestamp"].is_null() && !has_finalizers(o) {
-            self.objects.remove(i);
+            self.remove(i);
             self.settle();
         }
     }
 
+    /// Remove the object at `i`, then delete what it owned.
+    fn remove(&mut self, i: usize) {
+        let gone = self.objects.remove(i);
+        if let Some(uid) = gone["metadata"]["uid"].as_str() {
+            for (dependent, _) in self.dependents_of(uid) {
+                self.delete_uid(&dependent, false);
+            }
+        }
+    }
+
     /// Delete the object with uid `uid` as the garbage collector does. In the
-    /// foreground, an object that has dependents blocking its deletion keeps
-    /// the `foregroundDeletion` finalizer until they are gone. Its dependents
-    /// are deleted too, in the foreground when they have dependents of their
-    /// own.
+    /// foreground, its dependents are deleted at once, in the foreground when
+    /// they have dependents of their own, and an object that has dependents
+    /// blocking its deletion keeps the `foregroundDeletion` finalizer until
+    /// they are gone. In the background, the dependents are deleted once the
+    /// object is gone, so its finalizers keep them too.
     fn delete_uid(&mut self, uid: &str, foreground: bool) {
         let Some(i) = self.index_of_uid(uid) else {
             return;
@@ -231,14 +243,16 @@ impl State {
                 meta["finalizers"] = json!(finalizers);
             }
         }
-        for (dependent, _) in dependents {
-            let nested = !self.dependents_of(&dependent).is_empty();
-            self.delete_uid(&dependent, foreground && nested);
+        if foreground {
+            for (dependent, _) in dependents {
+                let nested = !self.dependents_of(&dependent).is_empty();
+                self.delete_uid(&dependent, nested);
+            }
         }
         if let Some(i) = self.index_of_uid(uid)
             && !has_finalizers(&self.objects[i])
         {
-            self.objects.remove(i);
+            self.remove(i);
         }
         self.settle();
     }
@@ -268,7 +282,7 @@ impl State {
                 .collect();
             meta["finalizers"] = json!(left);
             if !has_finalizers(&self.objects[i]) {
-                self.objects.remove(i);
+                self.remove(i);
             }
         }
     }
