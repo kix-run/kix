@@ -292,7 +292,7 @@ in
       };
       # Kix accepts two objects with the same content, so the objects say
       # which instance they belong to.
-      annotations."mariadb-database.kix.run/instance" = "${ns}/${name}";
+      annotations."mariadb-database/instance" = "${ns}/${name}";
       secretMeta = {
         classification = "credential";
         rotationPolicy = "manual";
@@ -379,7 +379,7 @@ in
         annotations = annotations // {
           # A change of requireTLS creates the user again, without privileges.
           # A changed annotation makes the operator grant them again.
-          "mariadb-database.kix.run/require-tls" = lib.boolToString config.requireTLS;
+          "mariadb-database/require-tls" = lib.boolToString config.requireTLS;
         };
         # The user must exist before the operator can grant it anything.
         requires = [

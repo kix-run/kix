@@ -189,7 +189,7 @@ let
   ];
 
   # Marks a MariaDB whose definition says that it takes over volume claims.
-  existingDataAnnotation = "mariadb-cluster.kix.run/existing-data";
+  existingDataAnnotation = "mariadb-cluster/existing-data";
 
   operandSelectors = {
     # pkg/builder/labels/labels.go upstream.

@@ -781,7 +781,7 @@ in
         );
       three = objectOf (old 3 1 // { replicas = 3; });
       one = objectOf (old 1 0 // { replicas = 1; });
-      key = "mariadb-cluster.kix.run/existing-data";
+      key = "mariadb-cluster/existing-data";
       archived =
         backup:
         mariadb {
@@ -1022,7 +1022,7 @@ in
       && (only "User").spec.passwordSecretKeyRef.name == "app-db-apps-password"
       && (only "User").spec.cleanupPolicy == "Delete"
       # The Grant must change with requireTLS, which creates the user again.
-      && (only "Grant").metadata.annotations."mariadb-database.kix.run/require-tls" == "false"
+      && (only "Grant").metadata.annotations."mariadb-database/require-tls" == "false"
       # An unescaped underscore in GRANT matches any character.
       && (only "Grant").spec.database == "apps\\_app-db"
       && env.DB_HOST.value == "mariadb-primary.data.svc.cluster.local"
