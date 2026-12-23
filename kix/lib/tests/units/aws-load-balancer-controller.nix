@@ -316,134 +316,6 @@ in
     (waits class && waits params && class.spec.parameters.name == "alb")
     || throw "${name} IngressClass: ${builtins.toJSON { inherit class params; }}";
 
-  # An Ingress and a Gateway that name a class as plain text depend on the
-  # controller that serves it, as they do when they read the name from `out`.
-  class-name-orders-after-provider =
-    let
-      named =
-        className:
-        let
-          cluster = clusterWith {
-            extra = {
-              imports = [ withGatewayApi ];
-              instances.appns.web = {
-                package.build =
-                  { scope, gatewayApi, ... }:
-                  rec {
-                    ingress = scope.mkResource {
-                      apiVersion = "networking.k8s.io/v1";
-                      kind = "Ingress";
-                      name = "web";
-                      spec = {
-                        ingressClassName = className "alb";
-                        defaultBackend.service = {
-                          name = kixlib.untrackedRef "web";
-                          port.number = 80;
-                        };
-                      };
-                    };
-                    gateway = scope.mkCR gatewayApi.out.crds.Gateway {
-                      name = "web";
-                      spec = {
-                        gatewayClassName = className "aws-nlb";
-                        listeners = [
-                          {
-                            name = "tcp";
-                            port = 80;
-                            protocol = "TCP";
-                          }
-                        ];
-                      };
-                    };
-                    root = {
-                      resource = ingress;
-                      requires = [ gateway ];
-                    };
-                  };
-              };
-            };
-          };
-          object = kind: byName "web" (ofKind kind (manifests cluster));
-          edgeTo = part: m: lib.hasInfix (hashOf (controllerOf cluster).raw.${part}) (dependsOn m);
-        in
-        {
-          ingress = edgeTo "ingressClass" (object "Ingress");
-          ingressName = (object "Ingress").spec.ingressClassName;
-          gateway = edgeTo "gatewayClassNlb" (object "Gateway");
-        };
-      served = named (class: class);
-      other = named (class: "${class}-other");
-    in
-    (
-      served == {
-        ingress = true;
-        ingressName = "alb";
-        gateway = true;
-      }
-      && !other.ingress
-      && !other.gateway
-    )
-    || throw "class names and their providers: ${builtins.toJSON { inherit served other; }}";
-
-  # A package that declares a class must publish its name, and only known
-  # kinds of class exist.
-  class-declaration-refusals =
-    let
-      providing =
-        classes: out:
-        mkCluster [
-          {
-            instances.appns = {
-              provider.package = {
-                meta = { inherit classes; };
-                build =
-                  { scope, ... }:
-                  rec {
-                    config = scope.mkResource {
-                      apiVersion = "v1";
-                      kind = "ConfigMap";
-                      name = "provider";
-                      data.a = "b";
-                    };
-                    root = {
-                      resource = config;
-                      inherit out;
-                    };
-                  };
-              };
-              web.package.build =
-                { scope, ... }:
-                rec {
-                  root = ingress;
-                  ingress = scope.mkResource {
-                    apiVersion = "networking.k8s.io/v1";
-                    kind = "Ingress";
-                    name = "web";
-                    spec = {
-                      ingressClassName = "test";
-                      defaultBackend.service = {
-                        name = kixlib.untrackedRef "web";
-                        port.number = 80;
-                      };
-                    };
-                  };
-                };
-            };
-          }
-        ];
-      got = {
-        valid = evalFails (providing [ "IngressClass" ] { classNames.IngressClass = [ "test" ]; });
-        unpublished = evalFails (providing [ "IngressClass" ] { });
-        unknownKind = evalFails (providing [ "StorageClass" ] { classNames.StorageClass = [ "test" ]; });
-      };
-    in
-    got == {
-      valid = false;
-      unpublished = true;
-      unknownKind = true;
-    }
-    || throw "meta.classes refusals: ${builtins.toJSON got}";
-
   # A Service of the provider's class depends on the provider, even when the
   # class is a plain string. A Service without a class gets a warning, and a
   # Service of another class gets neither.
@@ -488,6 +360,90 @@ in
       };
     }
     || throw "loadBalancerClass and its provider: ${builtins.toJSON got}";
+
+  # A load balancer provider can depend on an instance that has a LoadBalancer
+  # Service itself, and can have one of its own. The warning about a missing
+  # class reads the class without evaluating the provider.
+  load-balancer-provider-depends-on-a-service-owner =
+    let
+      serviceIn =
+        scope: name: text:
+        scope.mkResource {
+          apiVersion = "v1";
+          kind = "Service";
+          inherit name;
+          annotations."example.com/reads" = text;
+          spec = {
+            type = "LoadBalancer";
+            ports = [ { port = 80; } ];
+          };
+        };
+      warnedWith =
+        meta:
+        let
+          cluster = mkCluster [
+            {
+              instances.appns = {
+                metrics = {
+                  aliases = [ "metricsServer" ];
+                  package.build =
+                    { self, scope, ... }:
+                    {
+                      service = serviceIn scope "metrics" "nothing";
+                      root = {
+                        resource = self.service;
+                        out.name = self.service.out.name;
+                      };
+                    };
+                };
+                balancer.package = {
+                  meta = {
+                    roles = [ "loadBalancer" ];
+                  }
+                  // meta;
+                  build =
+                    {
+                      self,
+                      scope,
+                      metricsServer,
+                      ...
+                    }:
+                    {
+                      service = serviceIn scope "balancer" metricsServer.out.name;
+                      root = self.service;
+                    };
+                };
+              };
+            }
+          ];
+          warned =
+            instance:
+            builtins.elem "library.loadBalancerClassMissing" (
+              map (w: w.rule) cluster.instances.appns.${instance}._diagnostics.warnings
+            );
+        in
+        builtins.seq (builtins.length (manifests cluster)) (
+          map warned [
+            "metrics"
+            "balancer"
+          ]
+        );
+      got = {
+        unset = warnedWith { };
+        set = warnedWith { loadBalancerClass = "example.com/lb"; };
+      };
+    in
+    got == {
+      unset = [
+        false
+        false
+      ];
+      set = [
+        true
+        true
+      ];
+    }
+    || throw "a provider that depends on a Service owner: ${builtins.toJSON got}";
 
   # Behind a load balancer outside the cluster, the pods accept connections
   # from outside on the routed port only, and the certificate of the load

@@ -196,7 +196,10 @@ deletes it last.
 
 Envoy Gateway creates its proxy Service while it runs, so Kix does not know that
 the Service needs the controller. Remove the `envoy-gateway` instance in one
-deploy, and the controller in a second one.
+deploy, and the controller in a second one. Do the same for an Ingress or a Gateway
+that writes its class name as plain text, such as `ingressClassName = "alb"`. One
+that reads the name from the controller's `out`, as `kix.expose` does, needs no
+second deploy.
 
 If you delete the controller with `kubectl` first, the load balancers stay in AWS
 and their objects cannot be deleted. Deploy the controller again, then remove the

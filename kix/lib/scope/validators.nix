@@ -77,13 +77,15 @@ in
     }:
     let
       # The class for which the cluster's load balancer provider creates load
-      # balancers (`out.loadBalancerClass`), or null when it names none.
+      # balancers (`meta.loadBalancerClass`), or null when it names none.
+      # Every LoadBalancer Service asks for it, also one of an instance that
+      # the provider itself depends on, so it cannot come from the provider's
+      # `out`. Reading `meta` does not evaluate the instance.
       servedClass =
         let
           provider = roleProvider "loadBalancer";
-          class = if provider == null then null else provider.out.loadBalancerClass or null;
         in
-        if class == null then null else builtins.unsafeDiscardStringContext class;
+        if provider == null then null else provider.meta.loadBalancerClass or null;
 
       # Validate a required cluster capability. Throw when the capability is
       # false, return a warning when it is null, and skip checks when
@@ -356,7 +358,7 @@ in
                   name = builtins.unsafeDiscardStringContext (args.name or "unknown");
                 };
                 rule = "library.loadBalancerClassMissing";
-                message = "Service '${args.name or "unknown"}' sets type = \"LoadBalancer\" without `spec.loadBalancerClass`. ${provider.ns}/${provider.inst} creates load balancers for class \"${servedClass}\". Kix cannot tell which controller creates this one, so a deploy with `--prune` may delete ${provider.ns}/${provider.inst} before this Service.";
+                message = "Service '${args.name or "unknown"}' sets type = \"LoadBalancer\" without `spec.loadBalancerClass`. ${provider.ns}/${provider.inst} creates load balancers for class \"${servedClass}\", so another controller of this cluster may create this one.";
                 fix = "Set `spec.loadBalancerClass = \"${servedClass}\";` on the Service. Kubernetes accepts the class only when it creates the Service, so delete an existing Service first, which also removes its load balancer.";
               }
             ]
@@ -364,6 +366,26 @@ in
             [ ]
         else
           [ ];
+
+      # Return the load balancer provider when `args` is a LoadBalancer
+      # Service of the class it serves, or null.
+      loadBalancerClassProvider =
+        args:
+        let
+          spec = args.spec or (args.extra.spec or { });
+          class = spec.loadBalancerClass or null;
+        in
+        if
+          (args.kind or "") == "Service"
+          && (spec.type or null) == "LoadBalancer"
+          && class != null
+          && !(hasProviderClass spec)
+          && servedClass != null
+          && builtins.unsafeDiscardStringContext class == servedClass
+        then
+          roleProvider "loadBalancer"
+        else
+          null;
 
       # Check that `metrics.k8s.io` is available when a HorizontalPodAutoscaler
       # uses CPU defaults or `Resource`/`ContainerResource` metrics, or when a

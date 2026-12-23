@@ -109,7 +109,6 @@ in
     defaultAliases = [ "ingressNginx" ];
     # One controller serves Ingress objects in every namespace, so consumers
     # in any namespace find it by name.
-    classes = [ "IngressClass" ];
     scope = "cluster";
     k8s.minVersion = "1.25";
     network.intents = {
@@ -925,7 +924,6 @@ in
             ingressClassName = builtins.appendContext self.ingressClass.out.name (
               builtins.getContext self.deployment.out.name // builtins.getContext self.admissionPatch.out.name
             );
-            classNames.IngressClass = [ self.root.out.ingressClassName ];
             # Raw labels: the reader writes a policy selector from them and
             # already depends on this instance through ingressClassName.
             podSelector = selectorLabels;

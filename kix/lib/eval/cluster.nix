@@ -57,7 +57,6 @@ let
     ;
   registry = import ../rules/registry.nix { inherit lib; };
   packageLib = import ../core/package.nix { inherit lib; };
-  classesLib = import ../core/classes.nix { inherit lib; };
   inherit (helpers)
     instKey
     instKeyOf
@@ -366,7 +365,8 @@ in
             # resource, or an import's marker.
             root = clusterInstances.${lookup.ns}.${lookup.inst}._deployRoot;
             # The provider's metadata, which reading does not evaluate the
-            # instance (`core/dns-peers.nix` reads `dnsPeers` from it).
+            # instance (`core/dns-peers.nix` reads `dnsPeers` from it, and
+            # `scope/validators.nix` reads `loadBalancerClass`).
             meta = peekedMetas.${lookup.ns}.${lookup.inst};
             out = roles.checkOutContract {
               inherit role;
@@ -378,24 +378,6 @@ in
 
       findRoleProvider =
         role: builtins.seq (roles.assertKnownRole "findRoleProvider" role) roleProviders.${role};
-
-      # The IngressClasses, GatewayClasses, and load balancer classes that the
-      # active instances serve. Imports deploy nothing to order after.
-      classIndex = classesLib.index (
-        lib.concatLists (
-          lib.mapAttrsToList (
-            nsName: nsInsts:
-            lib.concatMap (
-              instName:
-              lib.optional (!(isImportAt nsName instName)) {
-                label = instKey nsName instName;
-                classes = peekedMetas.${nsName}.${instName}.classes or [ ];
-                out = clusterInstances.${nsName}.${instName}.out or { };
-              }
-            ) (builtins.attrNames nsInsts)
-          ) resolvableInstances
-        )
-      );
 
       # Reject exclusive-binding conflicts and duplicate strong providers even
       # when no consumer requests the role.
@@ -449,7 +431,6 @@ in
         inherit
           scorecardEnabled
           findRoleProvider
-          classIndex
           dnsProvider
           realNsNames
           deployedNsNames

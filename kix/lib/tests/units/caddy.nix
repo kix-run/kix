@@ -20,13 +20,15 @@ let
   secretPackage = import ../../../packages/stable/secret;
   pvcPackage = import ../../../packages/stable/persistent-volume-claim;
 
-  # `extra` adds instances to namespace `edge`.
+  # `extra` adds instances to namespace `edge`, and `instance` sets more of
+  # Caddy's own.
   clusterWith =
     {
       config ? { },
       extra ? { },
       availability ? null,
       cluster ? { },
+      instance ? { },
     }:
     mkCluster [
       { inherit cluster; }
@@ -41,7 +43,8 @@ let
           caddy = {
             package = caddyPackage;
             inherit config availability;
-          };
+          }
+          // instance;
         }
         // extra;
       }
@@ -154,38 +157,48 @@ in
     (none.rollingUpdate.maxSurge == 1 && node.rollingUpdate.maxSurge == 0)
     || throw "caddy strategy: ${builtins.toJSON { inherit none node; }}";
 
-  # At `zone`, each zone holds one replica, so the autoscaler's default
-  # maximum is the number of zones.
+  # At `zone`, the autoscaler's default maximum is what the zones hold: one
+  # replica each, or the count of `replicasPerDomain`. A minimum above it
+  # fails the build.
   caddy-autoscaler-maximum-follows-the-zones =
     let
-      maximumAt =
-        availability: config:
-        (byName "caddy" (
-          ofKind "HorizontalPodAutoscaler" (
-            manifests (clusterWith {
-              inherit availability config;
-              extra = caddyfileSecret;
-              cluster.capabilities = {
-                multiNode = true;
-                availabilityZones = [
-                  "a"
-                  "b"
-                  "c"
-                ];
-              };
-            })
-          )
-        )).spec.maxReplicas;
+      clusterAt =
+        availability: config: instance:
+        clusterWith {
+          inherit availability config instance;
+          extra = caddyfileSecret;
+          cluster.capabilities = {
+            multiNode = true;
+            availabilityZones = [
+              "a"
+              "b"
+              "c"
+            ];
+          };
+        };
+      maximumOf =
+        cluster: (byName "caddy" (ofKind "HorizontalPodAutoscaler" (manifests cluster))).spec.maxReplicas;
       got = {
-        zone = maximumAt "zone" { };
-        node = maximumAt "node" { };
-        set = maximumAt "node" { hpa.maxReplicas = 4; };
+        zone = maximumOf (clusterAt "zone" { } { });
+        twoPerZone = maximumOf (
+          clusterAt "zone" { replicas = 3; } {
+            replicasPerDomain."Deployment/caddy" = {
+              count = 2;
+              reason = "Six pods carry the peak.";
+            };
+          }
+        );
+        node = maximumOf (clusterAt "node" { } { });
+        set = maximumOf (clusterAt "node" { hpa.maxReplicas = 4; } { });
+        minimumOverZones = evalFails (clusterAt "zone" { hpa.minReplicas = 4; } { });
       };
     in
     got == {
       zone = 3;
+      twoPerZone = 6;
       node = 10;
       set = 4;
+      minimumOverZones = true;
     }
     || throw "caddy maxReplicas: ${builtins.toJSON got}";
 }

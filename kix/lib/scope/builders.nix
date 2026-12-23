@@ -32,7 +32,6 @@ let
   podSecurity = import ../eval/pod-security.nix { inherit lib; };
   approvals = import ../eval/approvals.nix { inherit lib; };
   cloudIdentityLib = import ../vocab/cloud-identity.nix { inherit lib; };
-  classes = import ../core/classes.nix { inherit lib; };
   scorecard = import ../scorecard.nix { inherit lib; };
   inherit (k8s) clusterScoped;
 in
@@ -466,12 +465,14 @@ in
                 annotations = (args.annotations or { }) // rendered.serviceAccountAnnotations;
                 requires = (args.requires or [ ]) ++ [ identityProvider.root ];
               };
-          # An object that names a class depends on the class's provider, so a
-          # prune deletes the object, and with it any load balancer, before
-          # the controller.
-          sealedArgs = withDerivedBy derivedBy (
-            classes.link (clusterCtx.classIndex or { }) args // identityArgs
-          );
+          # A LoadBalancer Service depends on the controller that serves its
+          # class, so a prune deletes the Service, and with it the load
+          # balancer, before that controller.
+          classProvider = validators.loadBalancerClassProvider args;
+          classArgs = lib.optionalAttrs (classProvider != null) {
+            requires = (args.requires or [ ]) ++ [ classProvider.root ];
+          };
+          sealedArgs = withDerivedBy derivedBy (args // classArgs // identityArgs);
           accepted = checkAccept builder args;
           needs = checkNeeds builder args;
           # Check the reasons against the object only when it is emitted, as

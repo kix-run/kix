@@ -293,7 +293,6 @@ together.
 | `activation.nix` | `mkPackageInstance` and `mkActivation`. |
 | `facts.nix` | Typed fact tokens in string context. |
 | `markers.nix` | Inert context markers (`kix.untrackedRef`, `kix.providedLoadBalancerClass`, and the marker on RBAC resource names that come from upstream). |
-| `classes.nix` | The classes instances serve (`meta.classes`, `out.classNames`), and the dependency of an Ingress, a Gateway, or a Service on the class it names. |
 | `kind-decl.nix` | `declareKind`, the one validation of a custom kind, and the builders for its resources. |
 | `kind-facts.nix` | Fixed fields and data-holding of built-in kinds (`kix.run/fixed-fields`). |
 | `workload-kinds.nix` | The table of pod-creating kinds and the lists drawn from it. |

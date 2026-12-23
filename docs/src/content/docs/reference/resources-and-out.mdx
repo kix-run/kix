@@ -343,7 +343,7 @@ service = scope.mkResource (
 
 When a `Service` has `spec.type = "LoadBalancer"`, Kix verifies that the cluster includes a package providing the `"loadBalancer"` role, or that `spec.loadBalancerClass` is wrapped with `kix.providedLoadBalancerClass { class = "..."; by = providerDep; }`.
 
-A `Service`, an `Ingress`, or a `Gateway` that names a class depends on the instance that serves the class ([`meta.classes`](/docs/reference/package-anatomy/#metaclasses)). Kix deploys that instance first and, with `--prune`, deletes it only after the object is gone. When the package that provides the role sets `out.loadBalancerClass` (as `experimental/aws-load-balancer-controller` does), a `Service` without `spec.loadBalancerClass` gets the warning `library.loadBalancerClassMissing`.
+When the package that provides the role sets [`meta.loadBalancerClass`](/docs/reference/package-anatomy/#summary-of-meta-fields) (as `experimental/aws-load-balancer-controller` does), a `Service` with that `spec.loadBalancerClass` depends on the provider. Kix deploys the provider first and, with `--prune`, deletes it only after the `Service` is gone. A `Service` without `spec.loadBalancerClass` gets the warning `library.loadBalancerClassMissing`.
 
 ### `scope.mkServiceRef`
 

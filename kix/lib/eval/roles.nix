@@ -42,7 +42,7 @@ rec {
     };
 
     loadBalancer = {
-      description = "Service type=LoadBalancer implementation. Presence (managed provider or environment binding) gates LoadBalancer Services. A provider that serves only one spec.loadBalancerClass publishes it as out.loadBalancerClass. A Service without a class then gets a warning.";
+      description = "Service type=LoadBalancer implementation. Presence (managed provider or environment binding) gates LoadBalancer Services. A provider that serves only one spec.loadBalancerClass names it in meta.loadBalancerClass. A Service of that class then depends on the provider, and a Service without a class gets a warning.";
       outContract = [ ];
     };
 
