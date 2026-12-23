@@ -27,6 +27,7 @@ use thiserror::Error;
 
 use crate::cluster::activation::{Record, Records};
 use crate::cluster::apply::ChangeAction;
+use crate::cluster::data_version::{self, OlderDataVersion};
 use crate::cluster::discovery::{self, Discovery};
 use crate::cluster::edges::Prior;
 use crate::cluster::errors::FetchError;
@@ -87,33 +88,58 @@ pub enum LivePlanError {
     /// The records an older Kix wrote cannot be given revisions.
     #[error("{0}. Nothing was applied or deleted")]
     Conversion(Box<crate::cluster::revision::convert::Refusal>),
-    /// The plan replaces objects in a way that deletes their data, and the
-    /// record does not say that this was accepted.
+    /// The plan replaces objects in a way that deletes their data, or takes
+    /// their data back to an older version, and the record does not say that
+    /// this was accepted.
     #[error("{0}")]
     DataLoss(DataLoss),
 }
 
-/// The objects a plan replaces in a way that deletes their data, for a
-/// record that does not say this was accepted.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The objects a plan replaces in a way that deletes their data, and those
+/// whose data it takes back to an older version, for a record that does not
+/// say this was accepted.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DataLoss {
+    /// The Kix cluster, which the suggested command names.
+    pub cluster: String,
     /// Each object with the fields that changed, sorted.
     pub replaced: Vec<(ResourceId, Vec<String>)>,
+    /// Each object with its two data versions, sorted by object.
+    pub older: Vec<(ResourceId, OlderDataVersion)>,
 }
 
 impl std::fmt::Display for DataLoss {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let list: Vec<String> = self
-            .replaced
-            .iter()
-            .map(|(rid, fields)| format!("{rid} ({} changed)", fields.join(", ")))
-            .collect();
-        write!(
-            f,
-            "the Kix operator stopped because replacing {} object(s) would delete stored data: {}. The operator deletes stored data only during a deploy or rollback submitted with `--accept-migrations`, never during drift repair. Back up or migrate your data first, then run `kix deploy --operator --accept-migrations` or `kix rollback --operator --accept-migrations`. Nothing was applied or deleted",
-            list.len(),
-            list.join(", "),
-        )
+        if !self.older.is_empty() {
+            let list: Vec<String> = self
+                .older
+                .iter()
+                .map(|(rid, older)| format!("{rid} {older}"))
+                .collect();
+            write!(
+                f,
+                "[{}] the Kix operator stopped because this build would set an older version on {} resource(s) that hold or use data: {}. {} To keep the data, deploy a build with the newer version. To run the older version, create a new instance of the package with it, and restore a backup made before the upgrade. Some software can go back once its data is prepared. If its documentation says how, prepare the data, then deploy a definition with the older version: `kix deploy {} --operator --accept-migrations`. ",
+                data_version::STOP_ID,
+                list.len(),
+                list.join(", "),
+                data_version::RISK,
+                self.cluster,
+            )?;
+        }
+        if !self.replaced.is_empty() {
+            let list: Vec<String> = self
+                .replaced
+                .iter()
+                .map(|(rid, fields)| format!("{rid} ({} changed)", fields.join(", ")))
+                .collect();
+            write!(
+                f,
+                "the Kix operator stopped because replacing {} object(s) would delete stored data: {}. The operator deletes stored data only during a deploy or rollback submitted with `--accept-migrations`, never during drift repair. Back up or migrate your data first, then run `kix deploy --operator --accept-migrations` or `kix rollback --operator --accept-migrations`. ",
+                list.len(),
+                list.join(", "),
+            )?;
+        }
+        write!(f, "Nothing was applied or deleted")
     }
 }
 
@@ -290,12 +316,16 @@ impl LivePlan {
         } else {
             Vec::new()
         };
-        // The operator asks no one. It replaces an object with its data
-        // only while it deploys a record whose list names that object, which
-        // the CLI wrote from the plan the person saw. A repair the operator
+        // The operator asks no one. It replaces an object with its data, or
+        // takes the data back to an older version, only while it deploys a
+        // record whose list names that object, which the CLI wrote from the
+        // plan the person saw. A repair the operator
         // starts itself, such as the one that restores the current record
         // after a newer deploy failed, was accepted by nobody.
-        let losing = crate::cluster::migrate::replaces_losing_data(&decided.actions);
+        let losing = crate::cluster::migrate::with_older_data(
+            crate::cluster::migrate::replaces_losing_data(&decided.actions),
+            decided.older_data,
+        );
         let accepted = if deploys {
             crate::cluster::migrate::Accepted::Objects(
                 crate::cluster::activation::accepted_replaces(activation),
@@ -305,12 +335,21 @@ impl LivePlan {
         };
         let refused = crate::cluster::migrate::refused(&losing, &accepted);
         if !refused.is_empty() {
-            let mut replaced: Vec<(ResourceId, Vec<String>)> = refused
-                .iter()
-                .map(|pair| (pair.target.clone(), pair.replaced.clone()))
-                .collect();
-            replaced.sort();
-            return Err(LivePlanError::DataLoss(DataLoss { replaced }));
+            let mut loss = DataLoss {
+                cluster: cluster.clone(),
+                ..DataLoss::default()
+            };
+            for pair in refused {
+                match &pair.older_data {
+                    Some(older) => loss.older.push((pair.target.clone(), older.clone())),
+                    None => loss
+                        .replaced
+                        .push((pair.target.clone(), pair.replaced.clone())),
+                }
+            }
+            loss.replaced.sort();
+            loss.older.sort_by(|a, b| a.0.cmp(&b.0));
+            return Err(LivePlanError::DataLoss(loss));
         }
         // Every manifest here is a live object, so the edges come from this
         // Kix cluster's revisions.
@@ -525,6 +564,8 @@ struct DecidedChanges {
     /// The objects the run applies without the fields another manager
     /// holds.
     unrecorded: Vec<ResourceId>,
+    /// The objects whose data the run takes back to an older version.
+    older_data: Vec<crate::cluster::migrate::MigrationPair>,
 }
 
 /// Return every object of the build `desired` is part of: the objects
@@ -603,6 +644,7 @@ fn decided_changes(
         drift_not_reverted,
         unknown: decided.unknown,
         unrecorded: decided.unrecorded,
+        older_data: decided.older_data,
     })
 }
 
@@ -1912,6 +1954,153 @@ mod tests {
                 message.contains("delete it with `kubectl delete` first"),
                 "{message}"
             );
+        }
+
+        /// Return a ConfigMap that declares the data version `version`.
+        fn versioned(name: &str, version: Option<&str>) -> Value {
+            let mut m = config_map(name, version.unwrap_or("none"));
+            if let Some(version) = version {
+                m["metadata"]["annotations"] = json!({ (keys::DATA_VERSION): version });
+            }
+            m
+        }
+
+        /// Return each object whose data `plan` takes back, with both
+        /// versions.
+        fn going_back(plan: &crate::plan::CheckedPlan) -> Vec<String> {
+            plan.older_data()
+                .iter()
+                .map(|p| format!("{} {}", p.target.name, p.older_data.as_ref().unwrap()))
+                .collect()
+        }
+
+        /// A rollback, or a deploy of an older definition, plans the older
+        /// build. The plan lists the object whose data version goes down.
+        /// Without a version on one of the two sides it lists nothing.
+        #[tokio::test]
+        async fn an_older_build_lists_the_objects_whose_data_goes_back() {
+            let api = FakeApi::new([]);
+            api.track_owners();
+            let old = release(
+                "a-v1",
+                &[
+                    versioned("store", Some("9.9")),
+                    versioned("before", None),
+                    versioned("after", Some("9.9")),
+                ],
+            );
+            let new = release(
+                "a-v2",
+                &[
+                    versioned("store", Some("9.10")),
+                    versioned("before", Some("9.10")),
+                    versioned("after", None),
+                ],
+            );
+            cli_deploy(&api, &old).await.unwrap();
+            let upgrade = cli_plan(&api, &new).await;
+            assert!(
+                going_back(&upgrade).is_empty(),
+                "{:?}",
+                going_back(&upgrade)
+            );
+            cli_run(&api, upgrade).await.unwrap();
+
+            let back = cli_plan(&api, &old).await;
+            assert_eq!(
+                going_back(&back),
+                ["store would go back from version 9.10 to 9.9"]
+            );
+        }
+
+        /// A deploy that applied the newer version and then failed leaves a
+        /// current record that names the older one. The older build is still
+        /// one that goes back, because the live object has the newer version.
+        #[tokio::test]
+        async fn a_failed_upgrade_still_counts_as_the_newer_version() {
+            let api = FakeApi::new([]);
+            api.track_owners();
+            let old = release("a-v1", &[versioned("store", Some("9.1"))]);
+            cli_deploy(&api, &old).await.unwrap();
+            let new = release(
+                "a-v2",
+                &[versioned("store", Some("9.2")), config_map("web", "1")],
+            );
+            let upgrade = cli_plan(&api, &new).await;
+            api.fail_next("/api/v1/namespaces/app/configmaps/web", 2, 403);
+            assert!(cli_run(&api, upgrade).await.is_err());
+            let client = api.client();
+            let current = current_baseline(&client).await.active.unwrap().name;
+            assert!(current.starts_with("a-v1-"), "{current}");
+
+            let back = cli_plan(&api, &old).await;
+            assert_eq!(
+                going_back(&back),
+                ["store would go back from version 9.2 to 9.1"]
+            );
+        }
+
+        /// The operator refuses to take data back to an older version, in a
+        /// deploy and in a repair, until the record lists the object as
+        /// accepted. The acceptance does not cover a repair.
+        #[tokio::test]
+        async fn the_operator_goes_back_only_when_the_record_accepts_it() {
+            let api = FakeApi::new([]);
+            api.track_owners();
+            let old = release("a-v1", &[versioned("store", Some("9.1"))]);
+            cli_deploy(&api, &old).await.unwrap();
+            let new = release("a-v2", &[versioned("store", Some("9.2"))]);
+            cli_deploy(&api, &new).await.unwrap();
+
+            let client = api.client();
+            let name = current_baseline(&client).await.active.unwrap().name;
+            let record: DynamicObject = serde_json::from_value(
+                api.object(crate::manifest::lifecycle::RECORD_KIND, &name)
+                    .unwrap(),
+            )
+            .unwrap();
+            let desired: Vec<Value> = manifests(&old)
+                .into_iter()
+                .filter(|m| !crate::manifest::lifecycle::is_record(m))
+                .collect();
+            let sweep = |record: DynamicObject, deploys: bool| {
+                let (client, desired, set) = (&client, &desired, RevisionSet::of("a", &old));
+                async move { LivePlan::sweep(client, &record, desired, Some(set), deploys).await }
+            };
+            let writes_before = api.bodies().len();
+            for deploys in [true, false] {
+                let loss = match sweep(record.clone(), deploys).await {
+                    Err(LivePlanError::DataLoss(loss)) => loss,
+                    Ok(_) => panic!("the operator planned to go back"),
+                    Err(e) => panic!("{e}"),
+                };
+                assert!(loss.replaced.is_empty());
+                let text = loss.to_string();
+                assert!(text.starts_with("[K3398] "), "{text}");
+                assert!(
+                    text.contains("ConfigMap/store@app would go back from version 9.2 to 9.1."),
+                    "{text}"
+                );
+                assert!(
+                    text.contains("`kix deploy a --operator --accept-migrations`"),
+                    "{text}"
+                );
+                assert!(!text.contains("would delete stored data"), "{text}");
+                assert!(text.ends_with("Nothing was applied or deleted"), "{text}");
+            }
+            assert_eq!(api.bodies().len(), writes_before, "the refusal wrote");
+
+            let planned = cli_plan(&api, &old).await;
+            let listed: Vec<ResourceId> =
+                crate::cluster::migrate::objects_operator_stops_on(planned.older_data())
+                    .into_iter()
+                    .collect();
+            let accepted = accepting(record, &listed);
+            assert_eq!(sweep(accepted.clone(), true).await.unwrap().applies(), 1);
+            assert!(matches!(
+                sweep(accepted, false).await,
+                Err(LivePlanError::DataLoss(_))
+            ));
         }
 
         /// The operator makes no dry run before it deploys, so the replace

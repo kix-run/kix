@@ -580,6 +580,49 @@ mod tests {
         );
     }
 
+    /// Return a ConfigMap `name` whose data version is `version`.
+    fn versioned(name: &str, version: &str) -> Value {
+        let mut m = config_map(name, version);
+        m["metadata"]["annotations"] = json!({ (keys::DATA_VERSION): version });
+        m
+    }
+
+    /// An offline plan reads the older build from this machine, and the
+    /// recheck reads the live object. Both list the object whose data goes
+    /// back, so the run holds it to the migration gate.
+    #[tokio::test]
+    async fn an_offline_plan_that_goes_back_runs_through_the_gate() {
+        let deployed = build(&[versioned("store", "9.2")], "a-cur");
+        let deployed = deployed.graph().clone();
+        let older = build(&[versioned("store", "9.1")], "a-new");
+        let baseline = crate::plan::baseline::Baseline {
+            active_manifests: manifests(&deployed),
+            ..crate::plan::baseline::Baseline::empty()
+        };
+        let offline = Planner::new(crate::plan::fixtures::flags(&[]), &|_| {})
+            .plan(older.graph(), "a", &baseline, None)
+            .await
+            .unwrap();
+        assert_eq!(offline.older_data().len(), 1);
+
+        let api = cluster(&deployed, None, &live_of(&deployed), &["store"], &[]).await;
+        let replanned = replanned(&api, &deployed, &older)
+            .await
+            .map_err(|e| e.to_string())
+            .unwrap();
+        assert_eq!(replanned.migration_pairs.len(), 1);
+        let pair = &replanned.migration_pairs[0];
+        assert!(pair.older_data.is_some(), "{pair:?}");
+        assert_eq!(
+            crate::cluster::migrate::refused(
+                &replanned.migration_pairs,
+                &crate::cluster::migrate::Accepted::Nothing
+            )
+            .len(),
+            1
+        );
+    }
+
     /// The cluster's revisions record a fixed field the build this machine
     /// deployed last does not, for example after a deploy from another
     /// machine. The offline plan applies the object in place, and the live

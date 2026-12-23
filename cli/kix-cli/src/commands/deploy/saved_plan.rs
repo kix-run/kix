@@ -122,7 +122,7 @@ pub(super) fn check_saved_plan(
             eprintln!(
                 "{}",
                 output::yellow(
-                    "The deploy would stop: the saved plan has a refused write or a stateful workload replacement without `--accept-migrations`. Nothing was applied to the cluster."
+                    "The deploy would stop: the saved plan has a refused write or prune delete, or it replaces a stateful workload or takes data back to an older version without `--accept-migrations`. Nothing was applied to the cluster."
                 )
             );
         }

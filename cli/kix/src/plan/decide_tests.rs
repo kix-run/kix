@@ -1532,3 +1532,33 @@ fn a_copied_hash_of_a_superseded_record_does_not_hide_an_adoption() {
     assert!(!adopts("rec-cur"));
     assert!(adopts("rec-sup"));
 }
+
+/// A live object with a newer data version than the build is one whose data
+/// goes back. An object that is being deleted is created again, so its
+/// version does not count.
+#[test]
+fn a_live_object_with_a_newer_data_version_goes_back() {
+    let at = |name: &str, version: &str| {
+        let mut m = manifest(name, version);
+        m["metadata"]["annotations"][keys::DATA_VERSION] = json!(version);
+        m
+    };
+    let live_at = |name: &str, version: &str| {
+        let mut obj = live(name, version);
+        obj.metadata
+            .annotations
+            .get_or_insert_default()
+            .insert(keys::DATA_VERSION.into(), version.into());
+        obj
+    };
+    let mut going = live_at("going", "9.2");
+    going.metadata.deletion_timestamp =
+        serde_json::from_value(json!("2026-01-01T00:00:00Z")).unwrap();
+    let decided = decide_cli(
+        &[at("store", "9.1"), at("newer", "9.3"), at("going", "9.1")],
+        vec![live_at("store", "9.2"), live_at("newer", "9.2"), going],
+        &ledger(&[Rec::new("cur", PHASE_ACTIVE, true)]),
+    );
+    let back: Vec<&ResourceId> = decided.older_data.iter().map(|p| &p.target).collect();
+    assert_eq!(back, [&id("store")]);
+}

@@ -140,12 +140,13 @@ pub const APPLIED_HASH: &str = key!("applied-hash");
 /// Name of the activation this one superseded.
 pub const PREVIOUS: &str = key!("previous");
 
-/// The objects whose replace deletes their data and that the person who ran
-/// `kix deploy --operator` or `kix rollback --operator` accepted with
+/// The objects whose replace deletes their data, or whose data the build
+/// takes back to an older version ([`DATA_VERSION`]), and that the person
+/// who ran `kix deploy --operator` or `kix rollback --operator` accepted with
 /// `--accept-migrations`, as a JSON list of resource ids, on the Activation
-/// record handed to the operator. The operator replaces an object in a way
-/// that deletes its data only while it deploys a record that lists that
-/// object. A finished deploy removes the list.
+/// record handed to the operator. The operator makes either change only
+/// while it deploys a record that lists the object. A finished deploy
+/// removes the list.
 pub const ACCEPTED_REPLACES: &str = key!("accepted-replaces");
 
 /// The version of a withdrawn Kix that wrote this record's deploy or
@@ -240,6 +241,12 @@ pub const CLOUD_IDENTITY_ENV: &str = key!("cloud-identity-env");
 /// templates, from the object's shape. Other objects carry none. Migration
 /// pair detection reads it.
 pub const HOLDS_DATA: &str = key!("holds-data");
+
+/// The version the data of an object belongs to, such as `9.2`, on an object
+/// whose software cannot open data that a newer version has written. The
+/// library writes it from the `dataVersion` argument of the builder. A
+/// deploy stops before it applies an older version over a newer one.
+pub const DATA_VERSION: &str = key!("data-version");
 
 /// JSON the library writes on an object whose kind has fields that
 /// Kubernetes does not let change on a live object: a hash of each field's

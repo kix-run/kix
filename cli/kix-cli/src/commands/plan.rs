@@ -1003,7 +1003,15 @@ fn markdown(p: &Planned, doc: &Plan) -> String {
         );
         let _ = writeln!(out);
         for m in doc.migrations.items() {
-            if m.replaced.is_empty() {
+            if let Some(versions) = &m.older_data {
+                let _ = writeln!(
+                    out,
+                    "- **{}**: `{}` {versions}. {} `kix deploy` requires `--accept-migrations`.",
+                    m.slot,
+                    m.source,
+                    kix::cluster::data_version::RISK
+                );
+            } else if m.replaced.is_empty() {
                 let _ = writeln!(
                     out,
                     "- **{}**: `{}` → `{}` ({})",

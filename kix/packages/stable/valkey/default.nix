@@ -24,12 +24,13 @@
 # so pods of the two versions replicate during the restart. Valkey 9.2
 # writes its RDB and AOF files in format version 81, which Valkey 9.1
 # refuses to load, and a replica writes such a file as soon as it syncs
-# from a 9.2 primary. To go back to 9.1, run BGREWRITEAOF on every pod,
-# then deploy the older image with `settings.rdb-version-check =
-# "relaxed"`. Valkey 9.1 then loads the files, unless they hold a path
-# hash (a key written with the PH* commands that 9.2 adds), which 9.1
-# cannot read. The rewrite matters because a pod whose AOF logged a
-# command 9.1 does not know since its last rewrite fails to start on 9.1,
+# from a 9.2 primary. A deploy with an older major.minor version therefore
+# stops with `[K3398]`. To go back to 9.1, run BGREWRITEAOF on every pod,
+# then deploy the older image with `settings.rdb-version-check = "relaxed"`
+# and `--accept-migrations`. Valkey 9.1 then loads the files, unless they
+# hold a path hash (a key written with the PH* commands that 9.2 adds),
+# which 9.1 cannot read. The rewrite matters because a pod whose AOF logged
+# a command 9.1 does not know since its last rewrite fails to start on 9.1,
 # even when the key is gone. Valkey 8.1 cannot read the files of 9.0 or
 # later, unless the same steps are taken and no hash has fields with their
 # own expiry (set with HSETEX or HEXPIRE).
@@ -512,6 +513,9 @@ in
         statefulSet =
           {
             inherit name;
+            # A Valkey release refuses an RDB file in a newer format than its
+            # own (RDB_VERSION in src/rdb.h upstream).
+            dataVersion = kix.image.minorVersion config.image;
             spec = {
               headlessService = self.headlessService;
               replicas = if sentinel then config.replicas else 1;

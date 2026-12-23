@@ -13,7 +13,9 @@
 //!
 //! Noise budget: only *interesting* verdicts emit. Pending / Running are
 //! omitted (they'd flood the cluster) except when Running carries a
-//! first-class sub-event like a SOPS hydration or an in-place recreate.
+//! first-class sub-event like a SOPS hydration or an in-place recreate. An
+//! object that is unchanged and ready emits nothing
+//! ([`is_unchanged_and_ready`]).
 
 use std::sync::Arc;
 
@@ -24,6 +26,8 @@ use kix::cluster::stream::{
     CancelReason, DeployEvent, DeployObserver, NodeDetail, NodeId, Verdict,
 };
 use kix::manifest::types::ResourceId;
+
+use crate::observer::is_unchanged_and_ready;
 
 /// Controller identity reported on every Event's `reportingComponent`.
 const REPORTER_CONTROLLER: &str = "kix-operator";
@@ -221,9 +225,9 @@ fn to_k8s_event(event: &DeployEvent) -> Option<KEvent> {
 /// Build a Kubernetes Event for a node's verdict transition, or return `None`
 /// to suppress.
 ///
-/// Suppresses `Pending` and most `Running` transitions, emitting one Event per
-/// terminal verdict plus selected mid-flight milestones (SOPS hydration and
-/// in-place recreation).
+/// Suppresses `Pending` and most `Running` transitions, and an object that is
+/// unchanged and ready. Emits one Event per other terminal verdict plus
+/// selected mid-flight milestones (SOPS hydration and in-place recreation).
 fn node_event(node: &NodeId, verdict: &Verdict, detail: Option<&NodeDetail>) -> Option<KEvent> {
     let resource = node.to_string();
     match verdict {
@@ -245,6 +249,7 @@ fn node_event(node: &NodeId, verdict: &Verdict, detail: Option<&NodeDetail>) -> 
             }),
             _ => None,
         },
+        Verdict::Ready if is_unchanged_and_ready(verdict, detail) => None,
         Verdict::Ready => match detail {
             Some(NodeDetail::Replaced { fields, .. }) => Some(KEvent {
                 type_: EventType::Warning,
@@ -410,7 +415,11 @@ impl DeployObserver for CompositeObserver {
 
 #[cfg(test)]
 mod tests {
+    use kix::cluster::apply::ApplyAction;
+    use kix::cluster::stream::TransitionKind;
+
     use super::*;
+    use crate::observer::tests::node_event as deploy_event;
 
     fn rid(kind: &str, name: &str) -> ResourceId {
         ResourceId {
@@ -451,6 +460,66 @@ mod tests {
         };
         let note = prune_note(&long("ConfigMap"), &long("Namespace"), true, &[]);
         assert!(note.len() < 1024, "{} bytes", note.len());
+    }
+
+    /// An object the run left unchanged and found ready gets no Event.
+    #[test]
+    fn an_unchanged_ready_object_gets_no_event() {
+        let event = deploy_event(
+            TransitionKind::Skip,
+            Verdict::Ready,
+            Some(NodeDetail::Applied(ApplyAction::Unchanged)),
+        );
+        assert!(to_k8s_event(&event).is_none());
+    }
+
+    /// An unchanged object that failed, timed out, or was cancelled gets a
+    /// Warning.
+    #[test]
+    fn an_unchanged_object_that_is_not_ready_is_a_warning() {
+        for (verdict, detail, reason) in [
+            (
+                Verdict::Failed {
+                    message: "not ready after 300s".into(),
+                },
+                Some(NodeDetail::ReadinessTimeout {
+                    elapsed: std::time::Duration::from_secs(300),
+                    message: "not ready after 300s".into(),
+                }),
+                "NodeFailed",
+            ),
+            (
+                Verdict::Cancelled {
+                    because: CancelReason::External,
+                },
+                None,
+                "NodeCancelled",
+            ),
+        ] {
+            let event = to_k8s_event(&deploy_event(TransitionKind::Skip, verdict, detail)).unwrap();
+            assert_eq!(event.type_, EventType::Warning);
+            assert_eq!(event.reason, reason);
+        }
+    }
+
+    /// An object the run wrote or deleted gets an Event when it is done.
+    #[test]
+    fn a_changed_object_gets_an_event() {
+        for (kind, detail) in [
+            (
+                TransitionKind::Apply,
+                Some(NodeDetail::Applied(ApplyAction::Created)),
+            ),
+            (
+                TransitionKind::Apply,
+                Some(NodeDetail::Applied(ApplyAction::Configured)),
+            ),
+            (TransitionKind::Delete, None),
+        ] {
+            let event = to_k8s_event(&deploy_event(kind, Verdict::Ready, detail)).unwrap();
+            assert_eq!(event.reason, "ResourceReady");
+            assert_eq!(event.note.as_deref(), Some("ConfigMap/web@app"));
+        }
     }
 
     /// A resource whose running workload waits for a restart gets a Warning,

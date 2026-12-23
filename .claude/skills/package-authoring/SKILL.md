@@ -439,6 +439,18 @@ pattern table has each form.
   set `whenRemoved = "keep"` on it with a comment explaining what would break
   (E15, such as `cilium`'s `helmChartConfig`). Do not use `whenRemoved` for
   stored data; declare `holdsData` instead.
+- Check whether the software can go back to an older version after a newer one
+  has used its data. Read the upgrade notes, the downgrade page, and the code
+  that reads the data format. When it cannot, set `dataVersion` on the object
+  that runs it (the workload, or the custom resource an operator reads), so a
+  rollback stops with `[K3398]` (E16). Give only the part of the version that
+  decides it: `kix.image.minorVersion config.image` when patch releases share
+  a data format (`valkey`), `kix.image.version` when no downgrade is
+  supported (`ceph-cluster`), or the option that sets the data format
+  (`kafka-cluster`'s `metadataVersion`). State the way back, if there is one,
+  in the header. Check that the operator does not copy annotations from its
+  custom resource to the pod template, which would restart the pods
+  (`clickhouse-operator` excludes this one).
 
 ### 8. Option surface
 
@@ -719,7 +731,7 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 |---|---|
 | Release binding, digest, `startupSeconds` in one `let` | metabase:108-118, 136-140 |
 | Shared release file for a release group | `immich/release.nix`, immich:125 |
-| Running version published from the image (`out.version`) | echo-server:247; among several images, valkey:667 |
+| Running version published from the image (`out.version`) | echo-server:247; among several images, valkey:671 |
 | Image tag checked against the vendored release (`kix.image.checkRelease`) | cnpg-operator:236-245 |
 | Follower image tag with `tagText` and `mkDefault` | n8n:312-318, 351 |
 | `kix.contracts.secret.helpers.use`, read through the binding | metabase:178-183, 228, 283 |
@@ -742,14 +754,14 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | Contracts: consumer `assertions`, provider `check` | metabase:131; stackgres-database:547; keycloak:213; tempo:792 |
 | `pick` as an option default with `defaultText` | `cnpg-cluster/options.nix`:12-18 |
 | `pick` inline, header names the instance override (O19) | keycloak:269, header 80-81 |
-| `atLeast` | valkey:124 |
+| `atLeast` | valkey:125 |
 | `accept` on a builder call, per container, with pinned version in `reason` | `cert-manager/cainjector.nix`:172-178; multiple containers, `mayastor/node.nix`:80-91 |
 | `accept` on `importChart` (`"<Kind>/<name>"`), guarded so it covers only the expected finding | cilium:439-457, 463-473 |
 | `accept` matching an upstream manifest, naming both the pinned version and that manifest | coredns:470-476 |
-| Ceilings: package-wide, per builder | tempo:318; valkey:569, `harbor/registry.nix`:248, `harbor/jobservice.nix`:337 |
+| Ceilings: package-wide, per builder | tempo:318; valkey:573, `harbor/registry.nix`:248, `harbor/jobservice.nix`:337 |
 | `kix.expose`, `exposure.urlOrNull` | metabase:195, 386 |
 | Metrics toggle that does not restart the workload | metabase:172-176, 239-248; keycloak header 30-35 |
-| `kix.monitor` with alerts | openbao:418-425; clickhouse:665-668 and `alerts.nix` |
+| `kix.monitor` with alerts | openbao:418-425; clickhouse:669-672 and `alerts.nix` |
 | `kix.alerts` over a PodMonitor | `cnpg-cluster/alerts.nix`:57 |
 | `kix.reconcileErrorsAlert` for an operator | cnpg-operator:936; victoria-metrics-operator:354 (`job` labels) |
 | `kix.healthCheck` with a script file | victoria-metrics-agent:364-381 |
@@ -763,7 +775,7 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | Literal credentials refused in `env` | plausible:363-386 |
 | Config-derived egress (a port read from config) through `kix.operandPolicy`, setting `operandOf` to the resource that creates the pods (or `null` when a pod template in the build matches `selector`) | cnpg-cluster:466-482, 751-769 |
 | A step after the migrations on one replica of a dependency: an init container running a sibling script from a ConfigMap, with a checksum annotation | plausible:581-634, 670-671, 710, 763-772; `plausible/replicate.py` |
-| One alias, two implementations, a contract file | `kix/contracts/experimental/clickhouse.nix`; clickhouse:115, clickhouse-cluster:98 |
+| One alias, two implementations, a contract file | `kix/contracts/experimental/clickhouse.nix`; clickhouse:116, clickhouse-cluster:98 |
 | Credentials dependency accepting either a Secret or a cloud identity (`kix.cloudIdentity.use` and `credentials.bind`) | external-dns:176-183, 632-639; `providers.nix` (`cloud`) |
 | Cloud identity when one package owns the ServiceAccount and another chooses the cloud (`kix.cloudIdentity.useIdentity`, `ambientProblem`, `out.identityCloud`, `out.ambientCloud`) | `cert-manager/common.nix`:44-58, `cert-manager/controller.nix`:18, 256, cert-manager:405 (`useIdentity`, `out.identityCloud`); cluster-issuer:141-192, 362-383 (`ambientProblem` per solver without credential fields), 394-402 (`use` with `cloud = null` and `identityGoesTo`); `kix/lib/tests/units/cloud-identity.nix` (`holderPackage`, `callerPackage`, `storagePackage`, `databasePackage`); publishing `out.ambientCloud` from an upstream spec field: stackgres-object-storage:139-159, 347-369, 470; `useIdentity` and `annotationsFor` for an operator-created ServiceAccount, locked in `extraSpec`: stackgres-cluster:234-239, 321-353, 412-428 |
 | IAM policies a cloud role needs: vendored from upstream in `iam/` (crd-vendoring skill), filled in with the instance's names, and published as `out.iamPolicies` | `karpenter/iam.nix`, `aws-load-balancer-controller/iam.nix` |

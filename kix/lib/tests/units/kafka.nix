@@ -13,6 +13,7 @@
   manifests,
   ofKind,
   byName,
+  dataVersionsOf,
   evalFails,
   multiZone,
   singleNode,
@@ -1462,4 +1463,28 @@ in
       && line { securityProtocol = "SSL"; } == null
     )
     || throw "kafka jaasConfig: ${builtins.toJSON (line { })}";
+
+  # The Kafka carries its metadata version. A newer `version` alone can go back.
+  kafka-data-version =
+    let
+      got =
+        map
+          (
+            config:
+            dataVersionsOf (
+              manifests (kafka {
+                inherit config;
+              })
+            )
+          )
+          [
+            { }
+            { metadataVersion = lib.mkForce "4.3-IV0"; }
+          ];
+    in
+    got == [
+      { "Kafka/events" = "4.4-IV2"; }
+      { "Kafka/events" = "4.3-IV0"; }
+    ]
+    || throw "kafka-data-version: ${builtins.toJSON got}";
 }
