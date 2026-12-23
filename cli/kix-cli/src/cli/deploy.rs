@@ -120,6 +120,9 @@ pub struct RollbackArgs {
     /// rollback that would remove an object that holds data from a stateful
     /// package and add another in its place is rejected (even with --yes)
     /// to prevent silent data loss. Kix does not copy data between them.
+    ///
+    /// Also accepts taking data back to an older version than the one that
+    /// has used it, which the older version may fail to open or damage.
     #[arg(long)]
     pub accept_migrations: bool,
 

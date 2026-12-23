@@ -210,8 +210,9 @@ pub enum Command {
     /// Runs the deploy pipeline with every write sent as a server-side dry run
     /// so the API server reports the exact field changes it would make and any
     /// writes it would reject (field ownership conflicts, admission webhooks,
-    /// schema validation, or RBAC). Also reports stateful migrations, live
-    /// drift that the deploy would revert, and orphaned resources that pruning
+    /// schema validation, or RBAC). Also reports stateful migrations, data
+    /// that would go back to an older version of its software, live drift
+    /// that the deploy would revert, and orphaned resources that pruning
     /// would delete or keep. `kix deploy` prints this same plan before
     /// prompting, and `kix deploy --dry-run` runs this command.
     ///

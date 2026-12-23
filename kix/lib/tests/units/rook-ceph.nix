@@ -15,6 +15,7 @@
   manifests,
   ofKind,
   byName,
+  dataVersionsOf,
   evalFails,
   alertRulesOf,
   allSelect,
@@ -1489,4 +1490,29 @@ in
     in
     (builtins.length sources >= 3 && stray == [ ])
     || throw "sources.txt URLs not at ${release} or ${csiRelease}: ${builtins.toJSON stray}";
+
+  # The CephCluster carries the whole Ceph version, because Ceph cannot go back
+  # to an older point release either.
+  rook-ceph-data-version =
+    let
+      got =
+        map
+          (
+            release:
+            dataVersionsOf (
+              manifests (rook {
+                config = { inherit release; };
+              })
+            )
+          )
+          [
+            "19.2"
+            "20.2"
+          ];
+    in
+    got == [
+      { "CephCluster/ceph" = "19.2.7"; }
+      { "CephCluster/ceph" = "20.2.4"; }
+    ]
+    || throw "rook-ceph-data-version: ${builtins.toJSON got}";
 }

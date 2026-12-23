@@ -196,7 +196,8 @@
 # Upgrading Kafka: change `version` and deploy. The operator restarts the nodes
 # one at a time, and they keep the old metadata version. Going back is possible
 # at this point. When the new version has run well, raise `metadataVersion` and
-# deploy again. After that, the operator refuses an older `version`: the Kafka
+# deploy again. After that, a deploy with an older `metadataVersion` stops
+# with `[K3398]`, and the operator refuses an older `version`: the Kafka
 # keeps running, the deploy waits until its time is up, and the reason is in the
 # `NotReady` condition of the Kafka. Deploy the newer `version` again.
 #
@@ -993,6 +994,9 @@ in
         cluster = scope.mkCR operator.crds.Kafka (
           {
             inherit name spec;
+            # Kafka goes back to an older release only while the metadata
+            # version stays (proc-downgrade-kafka-kraft.adoc in Strimzi).
+            dataVersion = metadataVersion;
             requires = [
               self.clusterCaCertificate
               self.clusterCaPrivateKey

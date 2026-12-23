@@ -314,8 +314,8 @@ pub struct CurrentDeploy {
 
 /// Return the objects that [`keys::ACCEPTED_REPLACES`] on `activation`
 /// lists: the person who handed the record to the operator accepted that a
-/// replace of each one deletes its data. A list Kix cannot read accepts
-/// nothing.
+/// replace of each one deletes its data, or that its data goes back to an
+/// older version. A list Kix cannot read accepts nothing.
 pub fn accepted_replaces(activation: &DynamicObject) -> BTreeSet<ResourceId> {
     let Some(text) = activation
         .metadata
@@ -329,7 +329,7 @@ pub fn accepted_replaces(activation: &DynamicObject) -> BTreeSet<ResourceId> {
         tracing::warn!(
             activation = activation.metadata.name.as_deref().unwrap_or(""),
             error = %e,
-            "could not parse annotation {} on this Activation record. Kix ignored it and will refuse any replacement that deletes stored data. Run `kix deploy --operator` or `kix rollback --operator` again to rewrite or remove the annotation; pass `--accept-migrations` to allow data-deleting replacements",
+            "could not parse annotation {} on this Activation record. Kix ignored it and will refuse any replacement that deletes stored data and any build that takes data back to an older version. Run `kix deploy --operator` or `kix rollback --operator` again to rewrite or remove the annotation; pass `--accept-migrations` to allow these changes",
             keys::ACCEPTED_REPLACES,
         );
         BTreeSet::new()
@@ -833,8 +833,9 @@ impl Records {
     /// the build's `cluster.kubernetes.uid`, written as the
     /// `kix.run/kubernetes-uid` label when the build names one.
     ///
-    /// `accepted` lists the objects whose replace deletes their data and
-    /// that the person who submits the record accepted. It is written as
+    /// `accepted` lists the objects whose replace deletes their data, or
+    /// whose data goes back to an older version, and that the person who
+    /// submits the record accepted. It is written as
     /// [`keys::ACCEPTED_REPLACES`], and a submit that accepts none removes
     /// the annotation, whoever wrote it.
     #[allow(clippy::too_many_arguments)]

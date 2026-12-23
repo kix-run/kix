@@ -113,8 +113,9 @@
 # order, one at a time. It does not start while Ceph reports HEALTH_ERR, and
 # `upgradeOSDRequiresHealthyPGs` makes it wait for full redundancy between
 # OSDs. Ceph has no downgrade, but Rook only logs a warning and applies an
-# older image. After Ceph moved to a newer version, do not use `kix rollback`
-# to a deploy with the older one. Fix the problem with a new deploy.
+# older image. The CephCluster therefore carries the version of Ceph as its
+# `dataVersion`, and a deploy or a `kix rollback` to an older one stops with
+# `[K3398]`. Fix the problem with a new deploy instead.
 #
 # Slow deploys: `kix deploy` waits three minutes without progress for the
 # CephCluster to become Ready, and five in total. Rook starts and replaces the
@@ -969,6 +970,10 @@ in
 
         cluster = scope.mkCR operator.crds.CephCluster {
           name = clusterName;
+          # Ceph has no downgrade, also not between two point releases, and
+          # Rook goes on after a warning (pkg/operator/ceph/cluster/version.go
+          # upstream).
+          dataVersion = kix.image.version image;
           requires =
             builtins.attrValues self.serviceAccounts
             ++ lib.concatMap builtins.attrValues [
