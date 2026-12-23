@@ -66,6 +66,14 @@ yet; pull-based Git sync is planned.
   are repaired automatically. If an earlier version of Kix last deployed the
   cluster, the first drift repair converts its deployment records to revisions,
   just like `kix deploy`.
+- **Events and logs:** The operator posts Events on the Activation record and
+  writes log lines for the resources it applies, replaces, or deletes, and for
+  resources that fail, time out, or are cancelled. It posts no Event for a
+  resource that is unchanged and ready, and logs it only at debug level (set
+  `RUST_LOG=info,kix_operator=debug` on the operator). When a deploy or drift
+  repair finishes, the `Reconciliation complete` log line (or `Repair finished`,
+  when some resources could not be repaired) gives the number of unchanged
+  resources.
 - **Deploying from Git today:** Run `kix deploy` (with or without `--operator`)
   from CI after a merge.
 
