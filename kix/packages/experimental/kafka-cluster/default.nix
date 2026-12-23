@@ -69,9 +69,10 @@
 # To renew the CA with the same key and the same subject, put the new certificate
 # in `clusterCa.certificate` and deploy.
 #
-# To replace the key, take three deploys. Do not replace the certificate and the
-# key in one deploy: nodes would refuse each other's certificates, and the
-# cluster would stop.
+# To replace the key, take three deploys. If you replace the certificate and the
+# key in one deploy, the deploy waits until its time is up. The nodes keep running,
+# but no application can open a new connection, and a node that restarts cannot
+# join the others. Deploy the old pair again to undo it.
 #   1. Add the new certificate to `clusterCa.additionalCertificates`.
 #   2. Put the new key in the secret and the new certificate in
 #      `clusterCa.certificate`. Leave only the old certificate in
@@ -82,8 +83,9 @@
 # do it twice: to trust the CA, and to use the new certificates.
 #
 # Kix cannot check that the key belongs to the certificate. With a wrong pair, the
-# operator cannot sign certificates, the running nodes keep theirs, and the deploy
-# waits until its time is up.
+# deploy waits until its time is up, with the same effect on applications as above,
+# unless they still trust the old certificate, as in step 2. Deploy the old pair
+# again to undo it.
 #
 # When `clusterCaKey` is a Secret that Kix does not write, such as a
 # `packages.secret-ref`, the operator reads the one the site delivers. It must be
@@ -122,11 +124,11 @@
 # Adding and removing brokers: change `brokers.replicas`. With
 # `rebalancing.enabled`, Cruise Control moves partitions onto a new broker, and
 # off the last broker before it goes. The deploy does not wait for that: it ends
-# while the partitions still move, and the removed broker goes later. Follow it
-# with `kubectl get kafkanodepool <instance>-broker`, which lists the numbers of
-# the brokers. Without `rebalancing.enabled`, Strimzi keeps a broker that still
-# holds partitions, and the deploy fails with that broker running. No data is
-# lost.
+# while the partitions still move, and the removed broker goes some minutes later.
+# Follow it with `kubectl get kafkanodepool <instance>-broker`, which lists the
+# numbers of the brokers. Without `rebalancing.enabled`, Strimzi keeps a broker
+# that still holds partitions, and the deploy fails with that broker running. No
+# data is lost.
 #
 # At availability `zone`, a zone holds one broker. Before the number of brokers
 # goes above the number of zones, raise `brokers.maxPerZone`, which restarts every
@@ -137,9 +139,10 @@
 # Availability `none` runs one controller and one broker, and is for trials. A
 # higher level needs three controllers, whose number is fixed, so it means a new
 # cluster. If you add brokers at `none`, set `rebalancing.enabled = true` in the
-# same deploy, because Cruise Control adds the new copies of your topics. Kafka's
-# own topics, such as `__consumer_offsets`, keep one copy until you add copies
-# with `kafka-reassign-partitions.sh`.
+# same deploy. The only broker restarts, so writes pause for about a minute. Some
+# minutes after the deploy, Cruise Control adds the new copies of your topics.
+# Kafka's own topics, such as `__consumer_offsets`, keep one copy until you add
+# copies with `kafka-reassign-partitions.sh`.
 #
 # Long changes: a new `version`, a CA step, and most changed settings restart
 # every node, one at a time. Pass `--timeout 30m` to such a deploy, or more when
@@ -165,7 +168,7 @@
 # lists the Kafka as something that holds data. It also says that deleting a
 # KafkaNodePool deletes its data, which is not so here. A new Kafka with the same
 # name finds the old volumes, but it gets a new cluster ID, and its nodes do not
-# start on them. Topics are other instances: `kix deploy` removes them first, and
+# start on them. Topics are other instances: `kix deploy --prune` removes them first, and
 # with them their messages (see kafka-topic, which says how to keep them).
 #
 # To bring a deleted cluster back on its old volumes:
