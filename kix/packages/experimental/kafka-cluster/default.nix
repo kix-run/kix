@@ -100,6 +100,13 @@
 # which lets one go at a time, and restarts nodes one at a time itself, waiting
 # for the controllers' majority and for up-to-date copies.
 #
+# A broker that stops cleanly, as in a restart or an upgrade, hands its partitions
+# over first, and clients barely notice. When a broker or its machine dies, a
+# producer waits for the lost broker's answer until its own `request.timeout.ms`
+# ends, 30 seconds by default, and then sends the messages again to another
+# broker. Keep the producer defaults `acks=all` and `enable.idempotence=true`, so
+# that no confirmed message is lost and none is written twice.
+#
 # Adding and removing brokers: change `brokers.replicas`. With
 # `rebalancing.enabled`, Cruise Control moves partitions onto a new broker, and
 # off the last broker before it goes. Without it, Strimzi keeps a broker that
@@ -160,7 +167,9 @@
 # Upgrading Kafka: change `version` and deploy. The operator restarts the nodes
 # one at a time, and they keep the old metadata version. Going back is possible
 # at this point. When the new version has run well, raise `metadataVersion` and
-# deploy again. After that, the operator refuses an older `version`.
+# deploy again. After that, the operator refuses an older `version`: the Kafka
+# keeps running, the deploy waits until its time is up, and the reason is in the
+# `NotReady` condition of the Kafka. Deploy the newer `version` again.
 #
 # Memory: Strimzi gives a Kafka node's Java heap half of the container's memory
 # limit, at most 5 GiB, and Kafka uses the rest of the memory as disk cache.

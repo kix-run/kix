@@ -17,12 +17,13 @@
 # instance as a dependency (alias `kafkaTopic`) and read `out.name`, and then
 # starts after the topic exists.
 #
-# Deleting: the topic operator deletes the topic and every message in it when the
-# instance goes, or when `name` changes. `kix plan` lists that as deleted data,
-# and `kix deploy` stops before it until you accept it. To remove the instance
-# and keep the topic, first deploy it with `managed = false`. Do that too before
-# you remove a whole Kafka whose volumes you want to keep: Kix removes its topics
-# first, and the topic operator, which still runs, deletes their messages.
+# Deleting: the topic operator deletes the topic and every message in it when its
+# KafkaTopic is deleted. For an instance you removed, `kix deploy --prune` and
+# `kix gc` do that, and `kix plan --prune` lists it as deleted data first. To
+# remove the instance and keep the topic, first deploy it with `managed = false`.
+# Do that too before you remove a whole Kafka whose volumes you want to keep: Kix
+# removes its topics first, and the topic operator, which still runs, deletes
+# their messages.
 #
 # Partitions: Kafka can add partitions and cannot remove any. Adding some sends
 # many message keys to another partition from then on, so messages with one key

@@ -374,6 +374,8 @@ When the external identity provider has a single issuer URL, declare a `kix.mkIm
 
 `kix.contracts.experimental.kafka.helpers.jaasConfig { dep; usernameVar; passwordVar; }` returns the `sasl.jaas.config` setting of a Java client, or `null` when clients do not log in. The container reads the username and password from the two named environment variables. Kubernetes inserts both values without escaping them, so neither can contain a quote or a backslash.
 
+An application reads its password when it starts. When Kix writes the secret, put `credentials.out.contentHash` in an annotation of the pod template, so that a deploy with a new password restarts the application. Kafka refuses new connections that use the old password.
+
 ### Connecting a Kafka outside the cluster
 
 Declare a `kix.mkImport` in the consumer's namespace with `scope = "namespace"`:
