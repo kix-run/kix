@@ -11,7 +11,7 @@
 #
 # Dependencies:
 #   s3Bucket (required)    the `s3Bucket` contract
-#                          (kix.contracts.experimental.s3Bucket), such as a
+#                          (kix.contracts.s3Bucket), such as a
 #                          garage-bucket instance. Every chunk, index
 #                          table, and delete request is in the bucket.
 #   storageClasses (optional)
@@ -534,7 +534,7 @@ in
       ;
   };
 
-  deps.s3Bucket.assertions = kix.contracts.experimental.s3Bucket.assertions;
+  deps.s3Bucket.assertions = kix.contracts.s3Bucket.assertions;
 
   # Kix puts one ingester in each zone, unless `replicasPerDomain` lets
   # more share one. The ring places a stream's three copies by token
