@@ -47,10 +47,12 @@
 #     "Remove an OSD" guide.
 #   - Removing the instance deletes nothing until a deploy with `--prune`,
 #     and the plan marks the CephCluster `(holds data)`. Such a deploy deletes
-#     the CephCluster last. Rook holds the deletion while a pool, a file
-#     system, an object store, or a PersistentVolume of its drivers exists,
-#     and the deploy fails with the name of what is left. Once nothing is
-#     left, Rook deletes the monitors' keys and the claims of
+#     the pools, file systems, and object stores first. Rook holds their
+#     deletion while they have volumes or buckets. The deploy then fails with
+#     the name of what is left, and keeps the CephCluster, its daemons, and the
+#     CSI drivers. Kubernetes cannot cancel a deletion: to bring a pool back,
+#     see "Bring back storage that is being deleted" in the guide. Once nothing
+#     is left, Rook deletes the monitors' keys and the claims of
 #     `storage.volumeSets`, and what the cluster still held is lost, unless
 #     the StorageClass has reclaimPolicy Retain. Data on `storage.nodes` stays
 #     on the disks, but reading it needs Rook's disaster recovery guide.
@@ -148,19 +150,31 @@
 #   out.version               the Ceph version `image.tag` names.
 #
 # root = the CephCluster. A deploy waits until its phase is Ready, and until
-# the .mgr pool is. Rook reports the CephCluster as Ready even when it skipped
-# a disk, for example because the disk holds a file system. The pool stays
-# Progressing when too few disks are left to store its copies. When enough are
-# left, only the alert CephOsdMissing reports the skipped disk. Rook looks at
-# the disks again when the CephCluster changes or the operator restarts.
+# the .mgr pool is.
+#
+# When a deploy waits for the CephBlockPool <instance>-builtin-mgr, or an OSD
+# is missing: Rook skips a disk that holds a file system or a partition table,
+# and still reports the CephCluster as Ready. The pool stays Progressing when
+# too few disks are left to store its copies. When enough are left, only the
+# alert CephOsdMissing reports the skipped disk. The reason is in the log of the
+# Jobs that prepare the disks, by the kernel's name of the disk:
+#   kubectl -n <namespace> logs -l app=rook-ceph-osd-prepare -c provision \
+#     --prefix --tail=-1 | grep 'cephosd: skipping device'
+# Lines with "ceph_bluestore" are disks Ceph already uses. A path that does not
+# exist on the node is in no line. `wipefs --all <disk>` on the node erases a
+# disk. Rook looks at the disks again when the CephCluster changes or the
+# operator restarts.
 #
 # Key types: Linux before 7.0 cannot use Ceph's newer key type, aes256k, for
 # volumes, so the CSI drivers get keys of the older type. Ceph warns about
 # these keys for as long as they are allowed, and the package mutes those
 # three warnings (AUTH_INSECURE_CLIENT_KEY_TYPE, AUTH_INSECURE_KEYS_ALLOWED,
-# AUTH_INSECURE_KEYS_CREATABLE). When every node runs Linux 7.0 or later,
-# follow Rook's "CephX Key Rotation" guide and set
-# `extraSpec.security.cephx`. The warnings are then no longer muted.
+# AUTH_INSECURE_KEYS_CREATABLE). `ceph health detail` and the metric
+# ceph_health_detail still show them, and every other warning about keys, such
+# as AUTH_INSECURE_SERVICE_KEY_TYPE, is not muted. When every node that mounts
+# volumes runs Linux 7.0 or later, follow Rook's "CephX Key Rotation" guide and
+# set `extraSpec.security.cephx.csi.keyType = "aes256k"`. The package then stops
+# muting the three warnings.
 
 {
   scope,

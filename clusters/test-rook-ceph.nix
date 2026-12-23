@@ -3,7 +3,7 @@
 #
 # DO NOT DEPLOY THIS TO KIND. A kind node shares the /dev of the machine it
 # runs on, and Ceph takes over disks. The cluster runs on three virtual
-# machines named node-a, node-b, and node-c. Each has 4 CPUs, 8 GB of
+# machines named node-a, node-b, and node-c. Each has 4 CPUs, 6 GB of
 # memory, NixOS with Linux 5.11 or later, k3s without Flannel, kube-proxy,
 # and Traefik, and one empty 6 GB virtio disk with the serial `ceph-disk`,
 # which udev shows as /dev/disk/by-id/virtio-ceph-disk.

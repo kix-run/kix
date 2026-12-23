@@ -84,25 +84,13 @@ time:
 
 If the deploy still stops waiting, Rook carries on. Run the same command again.
 
-After the first deploy, check that Ceph uses every disk. Rook skips a disk
-that holds a file system or a partition table, and still reports the cluster as
-ready. Count the running storage daemons, one for each disk:
+After the first deploy, count the running storage daemons. There must be one for
+each disk:
 
 <Command commands={["kubectl -n ceph get pods -l app=rook-ceph-osd"]} />
 
-When one is missing, find the skipped disk and the reason in the logs of the
-Jobs that prepare the disks:
-
-<Command commands={["kubectl -n ceph logs -l app=rook-ceph-osd-prepare -c provision --tail=-1 | grep skipping"]} />
-
-If you no longer need what is on that disk, erase it on its node with
-`wipefs --all <disk>`. Rook looks at the disks again when its operator starts:
-
-<Command commands={["kubectl -n rook-ceph rollout restart deploy/rook-ceph-operator"]} />
-
-When Rook skips so many disks that Ceph cannot store its copies, the deploy
-waits for the pool `ceph-builtin-mgr` and then fails. With a Prometheus
-dependency, the alert `CephOsdMissing` reports skipped disks.
+When one is missing, continue with
+[When the deploy waits for `ceph-builtin-mgr`, or a disk is missing](#when-the-deploy-waits-for-ceph-builtin-mgr-or-a-disk-is-missing).
 
 `approve.createdPods` allows what the pods that Rook creates need from the
 nodes. When an entry is missing, the build names it and says what needs it.
@@ -119,6 +107,41 @@ instances.ceph.ceph.config.storage.volumeSets.data = {
   storageClass = "cloud-ssd-retain";
 };
 ```
+
+## When the deploy waits for `ceph-builtin-mgr`, or a disk is missing
+
+Rook skips a disk that holds a file system or a partition table, and still
+reports the CephCluster as ready. When too few disks are left for the copies,
+`kix deploy` waits with this line and then fails:
+
+```text
+CephBlockPool.ceph.rook.io/ceph-builtin-mgr@ceph waiting: CephBlockPool/ceph-builtin-mgr: declared readiness /status/phase="Ready", currently "Progressing"
+```
+
+When enough disks are left, the deploy passes. With a Prometheus dependency, the
+alert `CephOsdMissing` then reports the missing disk.
+
+The reason is in the log of the Job that prepares the disks of each node:
+
+<Command commands={["kubectl -n ceph logs -l app=rook-ceph-osd-prepare -c provision --prefix --tail=-1 | grep 'cephosd: skipping device'"]} />
+
+```text
+cephosd: skipping device "vdc" because it contains a filesystem "ext4"
+```
+
+- The log uses kernel names. `ls -l /dev/disk/by-id` on the node shows which of
+  your paths is `vdc`.
+- A line with `ceph_bluestore` is a disk that Ceph already uses.
+- A path that does not exist on the node is in no line. Compare the path in
+  `storage.nodes` with the node.
+
+If you no longer need what is on the disk, erase it on its node with
+`wipefs --all <disk>`. Then restart the Rook operator, because Rook looks at the
+disks only when the operator starts or the CephCluster changes:
+
+<Command commands={["kubectl -n rook-ceph rollout restart deploy/rook-ceph-operator"]} />
+
+A deploy that is still waiting continues by itself. Otherwise, run it again.
 
 ## Add StorageClasses
 
@@ -189,6 +212,22 @@ Ceph cannot go back to an older version. After a Ceph upgrade, do not use
 start the older version instead of refusing it. Fix the problem with a new
 deploy.
 
+## Use the newer key type
+
+Ceph 20 has a newer type for its internal keys, `aes256k`. Linux before 7.0 cannot
+mount volumes with it, so the packages use the older type, `aes`. Ceph warns for as
+long as the older type is allowed. The package mutes the three warnings that say
+this, so that a healthy cluster reports `HEALTH_OK`. `ceph health detail` still
+shows them as muted, and every other warning about keys stays visible.
+
+When every node that mounts volumes runs Linux 7.0 or later, follow Rook's
+"CephX Key Rotation" guide and set the key type on the cluster. The package then
+stops muting the warnings:
+
+```nix
+instances.ceph.ceph.config.extraSpec.security.cephx.csi.keyType = "aes256k";
+```
+
 ## Back up the keys
 
 Ceph generates its own keys. Disaster recovery needs the Secret
@@ -214,7 +253,55 @@ To remove everything, work from the outside in:
 2. Remove the instances from the cluster definition and run
    `kix deploy --prune`. The plan marks Ceph resources with `(holds data)`.
 
-Rook does not delete a pool, file system, or Ceph cluster that still holds
-volumes. The deploy then fails and names what is left. Ceph's data stays on the
-node disks after the Ceph cluster is gone, and so does `/var/lib/rook/ceph`.
-Erase both yourself before you use the nodes for a new Ceph cluster.
+Rook does not delete a pool, a file system, or a bucket's user that still holds
+data. The deploy then fails with `[K2794]` and names what is left. The Ceph
+daemons, the CSI drivers, and the volumes in use keep working. Rook writes the
+reason on the resource:
+
+<Command commands={["kubectl -n ceph describe cephblockpool,cephfilesystem,cephobjectstoreuser"]} />
+
+:::caution
+Kubernetes cannot cancel a deletion. Rook deletes a pool as soon as its last
+volume and snapshot are gone, even days later. If you want to keep the pool,
+bring it back first.
+:::
+
+After the last volume of a file system is gone, Rook stops its metadata servers
+and keeps the file system in Ceph. Ceph reports `HEALTH_ERR` (`MDS_ALL_DOWN`)
+until you add the instance again or remove the file system for good. These
+commands delete what is left in a file system named `ceph-shared`:
+
+<Command commands={[
+  "kubectl -n rook-ceph exec -it deploy/rook-ceph-operator -- bash",
+  "export CEPH_ARGS='-c /var/lib/rook/ceph/ceph.config'",
+  "ceph fs rm ceph-shared --yes-i-really-mean-it",
+  "ceph osd pool rm ceph-shared-metadata ceph-shared-metadata --yes-i-really-really-mean-it",
+  "ceph osd pool rm ceph-shared-replicated ceph-shared-replicated --yes-i-really-really-mean-it",
+]} />
+
+Ceph's data stays on the node disks after the Ceph cluster is gone, and so does
+`/var/lib/rook/ceph`. Erase both yourself before you use the nodes for a new Ceph
+cluster.
+
+### Bring back storage that is being deleted
+
+When a prune removed storage by mistake and Rook refused, the data is still
+there. Put the instances back in the cluster definition. For each pool, file
+system, and bucket user that waits for its deletion, remove Rook's finalizer.
+Kubernetes then deletes only the resource, and Ceph keeps the data:
+
+<Command commands={[
+  "kubectl -n ceph patch cephblockpool/ceph-block --type=merge -p '{\"metadata\":{\"finalizers\":null}}'",
+  "kix deploy <cluster>",
+]} />
+
+Rook finds the pool in Ceph and uses it again. A file system stops for about a
+minute, because Rook starts its metadata servers again. Pods that use its volumes
+wait and then continue.
+
+Do not remove the finalizer of a `CephCluster` this way. Kubernetes would also
+delete the Ceph daemons and their keys. If the CephCluster itself has a
+deletion timestamp, follow steps 1 to 4 of "Restoring CRDs After Deletion" in
+[Rook's disaster recovery guide](https://rook.io/docs/rook/v1.21/Troubleshooting/disaster-recovery/).
+Then scale `rook-ceph-operator` back to one replica and run `kix deploy` to
+create the resources again.

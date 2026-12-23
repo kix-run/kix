@@ -27,8 +27,10 @@
 # a deploy runs with `--prune`, Kix deletes the CephFilesystem, and Rook
 # holds the deletion while the file system has volumes. When Rook does delete
 # it, only the metadata servers go: `preserveFilesystemOnDelete`, which this
-# package always sets, keeps the file system and its pools in Ceph. Rook's
-# guide says that a CephFilesystem with the same name uses it again.
+# package always sets, keeps the file system and its pools in Ceph. A
+# CephFilesystem with the same name uses it again. Until then Ceph reports
+# HEALTH_ERR (MDS_ALL_DOWN). To remove it for good, run `ceph fs rm` and `ceph
+# osd pool rm` as in the guide.
 #
 # Dependencies:
 #   cephCluster                    in the same namespace.
