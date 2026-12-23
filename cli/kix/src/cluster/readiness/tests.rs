@@ -439,19 +439,102 @@ fn an_object_being_deleted_is_not_ready() {
 
 #[test]
 fn immediate_kinds() {
-    assert!(is_immediate_kind(gk("ConfigMap")));
-    assert!(is_immediate_kind(gk("Secret")));
-    assert!(!is_immediate_kind(gk("Service")));
-    assert!(is_immediate_kind(gk("Namespace")));
-    assert!(is_immediate_kind(gk("ServiceAccount")));
-    assert!(is_immediate_kind(gk("ClusterRole")));
-    assert!(is_immediate_kind(gk("ClusterRoleBinding")));
-    assert!(is_immediate_kind(gk("Role")));
-    assert!(is_immediate_kind(gk("RoleBinding")));
-    assert!(is_immediate_kind(gk("Ingress")));
-    assert!(!is_immediate_kind(gk("Deployment")));
-    assert!(!is_immediate_kind(gk("StatefulSet")));
-    assert!(!is_immediate_kind(gk("Job")));
+    for declared in [false, true] {
+        for kind in [
+            "ConfigMap",
+            "Secret",
+            "Namespace",
+            "ServiceAccount",
+            "ClusterRole",
+            "ClusterRoleBinding",
+            "Role",
+            "RoleBinding",
+        ] {
+            assert!(is_immediate_kind(gk(kind), declared), "{kind}");
+        }
+        for kind in ["Service", "Deployment", "StatefulSet", "Job"] {
+            assert!(!is_immediate_kind(gk(kind), declared), "{kind}");
+        }
+    }
+    assert!(is_immediate_kind(gk("Ingress"), false));
+    assert!(!is_immediate_kind(gk("Ingress"), true));
+}
+
+const ADDRESS_RULE: &str = r#"{"path":"/status/loadBalancer/ingress","present":true}"#;
+
+#[test]
+fn an_ingress_with_a_rule_is_ready_once_it_has_an_address() {
+    let ingress = gk("Ingress");
+    let pending = make_annotated_obj(ADDRESS_RULE, json!({"status": {"loadBalancer": {}}}));
+    assert!(!check_readiness(&pending, ingress));
+    assert_eq!(
+        readiness_message(&pending, ingress),
+        "Ingress/test: status.loadBalancer.ingress is not set yet"
+    );
+    let served = make_annotated_obj(
+        ADDRESS_RULE,
+        json!({"status": {"loadBalancer": {"ingress": [{"hostname": "lb.example.com"}]}}}),
+    );
+    assert!(check_readiness(&served, ingress));
+}
+
+/// Many ingress controllers never write the status of an Ingress, so without
+/// a rule that Kix wrote and can read, an Ingress is ready as soon as it
+/// exists.
+#[test]
+fn an_ingress_without_a_readable_rule_is_ready_at_once() {
+    let status = json!({"status": {"loadBalancer": {}}});
+    for ingress in [
+        make_obj(status.clone()),
+        make_annotated_obj(r#"{"path":"/status/x","later":1}"#, status.clone()),
+        written_by("operator", make_copied_obj(ADDRESS_RULE, status)),
+    ] {
+        assert!(!has_declared_readiness(&ingress));
+        assert!(check_readiness(&ingress, gk("Ingress")));
+    }
+    assert!(!manifest_declares_readiness(&json!({"metadata": {}})));
+    assert!(manifest_declares_readiness(
+        &json!({"metadata": {"annotations": {keys::READINESS: ADDRESS_RULE}}})
+    ));
+}
+
+#[test]
+fn a_present_rule_refuses_absent_and_empty_values() {
+    let rule = r#"{"path":"/status/x","present":true}"#;
+    let ready = |status: Value| {
+        check_readiness(
+            &make_annotated_obj(rule, json!({"status": status})),
+            gk("Thing"),
+        )
+    };
+    for empty in [
+        json!({}),
+        json!({"x": null}),
+        json!({"x": ""}),
+        json!({"x": []}),
+        json!({"x": {}}),
+    ] {
+        assert!(!ready(empty.clone()), "{empty}");
+    }
+    for value in [
+        json!("a"),
+        json!([1]),
+        json!({"a": 1}),
+        json!(false),
+        json!(0),
+    ] {
+        assert!(ready(json!({"x": value})), "{value}");
+    }
+
+    // A status of an older generation does not count.
+    let stale = with_generation(
+        make_annotated_obj(rule, json!({"status": {"x": "a", "observedGeneration": 1}})),
+        2,
+    );
+    assert!(!check_readiness(&stale, gk("Thing")));
+
+    let not_true = make_annotated_obj(r#"{"path":"/status/x","present":false}"#, json!({}));
+    assert!(declared_readiness(&not_true).is_none());
 }
 
 fn service(spec: Value, status: Value) -> DynamicObject {
@@ -464,13 +547,13 @@ fn service(spec: Value, status: Value) -> DynamicObject {
 #[test]
 fn a_load_balancer_service_is_ready_once_it_has_an_address() {
     let cluster_ip = service(json!({"type": "ClusterIP"}), json!({}));
-    assert!(is_immediate(gk("Service"), &cluster_ip.data));
+    assert!(is_immediate(gk("Service"), &cluster_ip.data, false));
     assert!(check_readiness(&cluster_ip, gk("Service")));
     let untyped = service(json!({}), json!({}));
-    assert!(is_immediate(gk("Service"), &untyped.data));
+    assert!(is_immediate(gk("Service"), &untyped.data, false));
 
     let pending = service(json!({"type": "LoadBalancer"}), json!({"loadBalancer": {}}));
-    assert!(!is_immediate(gk("Service"), &pending.data));
+    assert!(!is_immediate(gk("Service"), &pending.data, false));
     assert!(!check_readiness(&pending, gk("Service")));
     assert!(
         not_ready_reason(&pending, gk("Service")).contains("status.loadBalancer.ingress"),
@@ -1088,10 +1171,10 @@ fn import_marker_without_kind_has_no_target() {
     });
     assert!(import_target_from_manifest(&manifest).unwrap().is_none());
     // The marker itself is ready as soon as it exists.
-    assert!(is_immediate_kind(crate::manifest::kinds::GroupKind::new(
-        keys::GROUP,
-        "PackageInstance"
-    )));
+    assert!(is_immediate_kind(
+        crate::manifest::kinds::GroupKind::new(keys::GROUP, "PackageInstance"),
+        false
+    ));
 }
 
 #[test]
@@ -2079,6 +2162,48 @@ fn declared_failure_reason_must_match_when_declared() {
     );
 }
 
+// Strimzi writes several Warning conditions on one Kafka, each with a reason
+// of its own. A declared reason is found wherever its condition stands.
+#[test]
+fn declared_reason_is_found_behind_another_condition_of_its_type() {
+    let warning = r#"{"condition":{"reason":"KafkaStorage","status":"True","type":"Warning"}"#;
+    let ready = r#""condition":{"status":"True","type":"Ready"}"#;
+    let kafka = |rule: &str, reasons: &[&str]| {
+        let mut conditions: Vec<Value> = reasons
+            .iter()
+            .map(|r| json!({"type": "Warning", "status": "True", "reason": r, "message": r}))
+            .collect();
+        conditions.push(json!({"type": "Ready", "status": "True"}));
+        with_generation(
+            make_annotated_obj(
+                rule,
+                json!({"status": {"observedGeneration": 1, "conditions": conditions}}),
+            ),
+            1,
+        )
+    };
+
+    let failed = format!(r#"{{{ready},"failed":[{warning}}}]}}"#);
+    let behind = kafka(&failed, &["KafkaMetadataVersion", "KafkaStorage"]);
+    let failure = declared_failure(&behind, gk("Kafka"), None).expect("matches");
+    assert!(
+        failure
+            .message
+            .contains("Warning=True (KafkaStorage): KafkaStorage"),
+        "{}",
+        failure.message
+    );
+    let other = kafka(&failed, &["KafkaMetadataVersion"]);
+    assert!(declared_failure(&other, gk("Kafka"), None).is_none());
+
+    let pending = format!(r#"{{{ready},"pendingRestart":{warning}}}}}"#);
+    let behind = kafka(&pending, &["KafkaMetadataVersion", "KafkaStorage"]);
+    let report = declared_pending_restart(&behind, None).expect("matches");
+    assert!(report.contains("Warning=True (KafkaStorage)"), "{report}");
+    let other = kafka(&pending, &["KafkaMetadataVersion"]);
+    assert!(declared_pending_restart(&other, None).is_none());
+}
+
 // The path form compares the scalar at the path by its text. A plain entry
 // is a runtime outcome: the message names the field, quotes the declared
 // `message` pointers, and ends with the package's hint or a generic step. An
@@ -2416,6 +2541,10 @@ mod discovery_waits {
     }
 
     async fn wait_for_crd(api: &FakeApi, name: &str) -> ReadinessResult {
+        wait_for_crd_within(api, name, TIMEOUT).await
+    }
+
+    async fn wait_for_crd_within(api: &FakeApi, name: &str, timeout: Duration) -> ReadinessResult {
         let ar = ApiResource {
             group: CRD_GROUP.into(),
             version: "v1".into(),
@@ -2435,12 +2564,33 @@ mod discovery_waits {
             &Scope::Cluster,
             &rid,
             Changes::default(),
-            TIMEOUT,
+            timeout,
             &CancelToken::new(),
             |_| {},
         )
         .await
         .unwrap()
+    }
+
+    /// A timeout over five minutes gives an object that long, also when it
+    /// shows no progress for more than five minutes.
+    #[tokio::test(start_paused = true)]
+    async fn a_timeout_over_five_minutes_is_waited_out() {
+        let name = format!("gizmos.{TWO_VERSION_GROUP}");
+        let mut slow = crd(&name, TWO_VERSION_GROUP, "Gizmo");
+        slow["status"]["conditions"][0]["status"] = json!("False");
+        let api = FakeApi::new([slow]);
+        let (later, slow) = (api.clone(), name.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(14 * 60)).await;
+            later.patch_object("CustomResourceDefinition", &slow, |crd| {
+                crd["status"]["conditions"][0]["status"] = json!("True");
+            });
+        });
+        let started = tokio::time::Instant::now();
+        let result = wait_for_crd_within(&api, &name, Duration::from_secs(15 * 60)).await;
+        assert_eq!(result, ReadinessResult::Ready);
+        assert!(started.elapsed() >= Duration::from_secs(14 * 60));
     }
 
     /// A deploy waiting for an object being deleted fails at once, because
@@ -3339,6 +3489,45 @@ mod workload_waits {
         assert_eq!(result, ReadinessResult::Ready);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn an_ingress_with_a_rule_waits_for_its_address() {
+        let ingress = |status: Value| {
+            json!({
+                "apiVersion": "networking.k8s.io/v1",
+                "kind": "Ingress",
+                "metadata": {
+                    "name": "hello",
+                    "namespace": "demo",
+                    "annotations": {keys::READINESS: ADDRESS_RULE},
+                    "managedFields": [{"manager": "kix/demo", "operation": "Apply"}],
+                },
+                "spec": {"ingressClassName": "alb"},
+                "status": {"loadBalancer": status},
+            })
+        };
+        let group = "networking.k8s.io";
+        let api = FakeApi::new([ingress(json!({}))]);
+        let result = wait(&api, group, "Ingress", "ingresses", "hello").await;
+        let ReadinessResult::TimedOut { message, .. } = result else {
+            panic!("expected a timeout, got {result:?}");
+        };
+        assert!(
+            message.ends_with(
+                "Ingress/hello: status.loadBalancer.ingress is not set yet. The ingress controller \
+                 has published no address for Ingress demo/hello. Run `kubectl describe ingress -n demo hello` to see why \
+                 in the Ingress's events. If the events give no reason, check that the load balancer \
+                 controller for ingress class \"alb\" is running and read its log."
+            ),
+            "{message}"
+        );
+
+        let api = FakeApi::new([ingress(
+            json!({"ingress": [{"hostname": "lb.example.com"}]}),
+        )]);
+        let result = wait(&api, group, "Ingress", "ingresses", "hello").await;
+        assert_eq!(result, ReadinessResult::Ready);
+    }
+
     /// A StatefulSet named `hello` with `minReadySeconds` and one pod,
     /// `hello-0`, of its current revision.
     fn min_ready_statefulset(min_ready: u64, available: i64, pod_status: Value) -> [Value; 2] {
@@ -3428,10 +3617,10 @@ mod workload_waits {
         assert!(started.elapsed() < Duration::from_secs(35));
     }
 
-    /// The hard ceiling rises by `minReadySeconds`, so a rollout that keeps
+    /// The total limit rises by `minReadySeconds`, so a rollout that keeps
     /// moving still has time to wait it out once.
     #[tokio::test(start_paused = true)]
-    async fn min_ready_seconds_raises_the_hard_ceiling() {
+    async fn min_ready_seconds_raises_the_total_limit() {
         let not_ready = json!({
             "phase": "Running",
             "conditions": [{"type": "Ready", "status": "False"}],
@@ -3456,13 +3645,13 @@ mod workload_waits {
         let ReadinessResult::TimedOut { elapsed, message } = &result else {
             panic!("expected a timeout, got {result:?}");
         };
-        let ceiling = HARD_CEILING.as_secs() + 120;
+        let limit = MIN_TOTAL_LIMIT.as_secs() + 120;
         assert!(
-            (Duration::from_secs(ceiling)..Duration::from_secs(ceiling + 3)).contains(elapsed),
+            (Duration::from_secs(limit)..Duration::from_secs(limit + 3)).contains(elapsed),
             "{elapsed:?}"
         );
         assert!(
-            message.starts_with(&format!("hard ceiling {ceiling}s exceeded: ")),
+            message.starts_with(&format!("still not ready after {limit}s in total: ")),
             "{message}"
         );
     }

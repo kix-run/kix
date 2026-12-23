@@ -1,0 +1,5 @@
+# 2026-12-23 · `cli/kix-operator` · Each repair sends one Event request and writes one log line for every object that did not change.
+
+A repair runs every five minutes. For a cluster of 2,393 objects with nothing to repair, one repair sent 2,402 requests for Events (reason `ResourceReady`) out of 2,508 requests in all, and wrote 2,401 `Resource ready` lines with `kind="skip"`, about 650 KB of log. Without the Events for unchanged objects, seven or eight repairs sent 786 requests instead of 17,496, and the operator's peak memory was 227 MiB instead of 300 MiB. The Kubernetes recorder also folds all `ResourceReady` Events of a record into a few Events and keeps only the first object's name in each, so they do not tell a reader which objects are ready. See `node_event` in `src/k8s_events.rs` and `OperatorObserver` in `src/observer.rs`.
+
+Decision required from Adam: whether the operator stops reporting objects it did not change, which changes what `kubectl describe activation` and the operator's log show.

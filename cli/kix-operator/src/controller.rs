@@ -249,10 +249,10 @@ fn source_path(activation: &DynamicObject) -> Option<std::path::PathBuf> {
 /// writing the record.
 fn load_manifests(path: &Path) -> Result<Vec<Value>, OperatorError> {
     Ok(load_build(path)?
-        .graph()
+        .into_graph()
         .resources
-        .values()
-        .map(|r| r.manifest.clone())
+        .into_values()
+        .map(|r| r.manifest)
         .collect())
 }
 
@@ -786,25 +786,24 @@ async fn sweep(
         return Ok(None);
     }
 
-    let managed_manifests: Vec<Value> = graph
-        .resources
-        .values()
-        .map(|r| &r.manifest)
-        .filter(|m| operator_applies(m))
-        .cloned()
-        .collect();
-
-    if managed_manifests.is_empty() {
-        tracing::debug!(name, "No managed manifests to reconcile");
-        return Ok(None);
-    }
-
     // The revisions name the whole build, as the CLI's do, so both name the
     // same revisions for one build. What the operator leaves out shows as an
     // object with no applied hash. The revisions are labelled with the
     // record's Kix cluster, which the cleanup lists them by. A record that
     // names none gets no revisions.
     let revisions = cluster_of(activation).map(|cluster| RevisionSet::of(&cluster, &graph));
+
+    let managed_manifests: Vec<Value> = graph
+        .resources
+        .into_values()
+        .map(|r| r.manifest)
+        .filter(operator_applies)
+        .collect();
+    if managed_manifests.is_empty() {
+        tracing::debug!(name, "No managed manifests to reconcile");
+        return Ok(None);
+    }
+
     LivePlan::sweep(client, activation, &managed_manifests, revisions, deploys)
         .await
         .map(Some)

@@ -46,8 +46,8 @@ configMap = scope.mkResource {
 | `labels` | attrset | `{ }` | Additional labels merged onto the cluster and instance labels (`clusterLabels // instanceLabels // labels`). |
 | `annotations` | attrset | `{ }` | Additional `metadata.annotations` merged with Kix system annotations. |
 | `outputs` | attrset | `{ }` | Custom fields merged onto the returned resource's `.out` surface. Setting a key to `null` suppresses an auto-derived `.out` field. |
-| `requires` | list of resources | `[ ]` | Explicit deployment dependencies that are not already referenced via `.out` string interpolation inside the manifest. |
-| `extraDeps` | list of resources | `[ ]` | Escape-hatch dependencies used when a dependency does not appear in the manifest and `requires` is not applicable. |
+| `requires` | list of resources or dependencies | `[ ]` | Explicit deployment dependencies that are not already referenced via `.out` string interpolation inside the manifest. A dependency that `build` receives, such as `requires = [ database ];`, stands for the main resource of that instance. |
+| `extraDeps` | list of resources or dependencies | `[ ]` | Escape-hatch dependencies used when a dependency does not appear in the manifest and `requires` is not applicable. |
 | `extra` | attrset | `{ }` | Top-level manifest fields for kinds that place configuration outside `spec` (such as `rules`, `roleRef`, `subjects`, `webhooks`, or `provisioner`). |
 | `whenRemoved` | `"keep"` or `null` | `null` | When set to `"keep"`, Kix leaves the object on the cluster after it is removed from the build; `kix deploy --prune`, the Kix operator, and `kix gc` never delete it (see [`whenRemoved`](#whenremoved)). Omitted from the rendered manifest. |
 | `ownership.cede` | list of strings | `[ ]` | Field paths ceded to in-cluster controllers during Server-Side Apply. Paths are dot-separated and can select list items with `[*]`, `[<index>]`, or `[<key>=<value>, ...]` (see [`kix.run/cede-fields`](/docs/reference/annotations-crds-and-receipts/#kixruncede-fields)). |
@@ -208,6 +208,7 @@ proxies = scope.createdPods {
   - Condition check: `{ condition = { type = "Ready"; status = "True"; }; }`
   - Field equality: `{ path = "/status/phase"; equals = "Running"; }`
   - Field non-equality: `{ path = "/status/currentRevision"; notEquals = ""; }`
+  - Field presence: `{ path = "/status/address"; present = true; }`, ready once the field holds a value that is not `null` or empty
 
   The optional keys `failed`, `observedGeneration`, and `pendingRestart` sit beside the rule (see [`kix.run/readiness`](/docs/reference/annotations-crds-and-receipts/#kixrunreadiness)). A custom resource whose ready state depends on its own spec passes `readiness` to `scope.mkCR`, which replaces the kind's rule for that resource and is validated the same way.
 
@@ -341,6 +342,8 @@ service = scope.mkResource (
 ```
 
 When a `Service` has `spec.type = "LoadBalancer"`, Kix verifies that the cluster includes a package providing the `"loadBalancer"` role, or that `spec.loadBalancerClass` is wrapped with `kix.providedLoadBalancerClass { class = "..."; by = providerDep; }`.
+
+When the package that provides the role sets [`meta.loadBalancerClass`](/docs/reference/package-anatomy/#summary-of-meta-fields) (as `experimental/aws-load-balancer-controller` does), a `Service` with that `spec.loadBalancerClass` depends on the provider. Kix deploys the provider first and, with `--prune`, deletes it only after the `Service` is gone. A `Service` without `spec.loadBalancerClass` gets the warning `library.loadBalancerClassMissing`.
 
 ### `scope.mkServiceRef`
 

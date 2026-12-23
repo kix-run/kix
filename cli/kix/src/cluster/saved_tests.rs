@@ -140,6 +140,7 @@ fn the_saved_objects_server_is_read_only() {
         "",
         false,
     );
+    let list: Value = serde_json::from_str(&list).unwrap();
     assert_eq!(
         (code, list["items"].as_array().map(Vec::len)),
         (200, Some(0))
@@ -160,7 +161,7 @@ fn a_list_selects_by_label_and_field() {
     let saved = SavedObjects::of_values([pod("a", "shop"), pod("b", "blog"), pod("c", "docs")]);
     let server = Server {
         served: saved.served(),
-        objects: saved.objects().to_vec(),
+        objects: saved.objects.clone(),
     };
     let names = |query: &str| -> Vec<String> {
         let (code, list) = server.answer(
@@ -170,6 +171,7 @@ fn a_list_selects_by_label_and_field() {
             false,
         );
         assert_eq!(code, 200, "{list}");
+        let list: Value = serde_json::from_str(&list).unwrap();
         list["items"]
             .as_array()
             .unwrap()
@@ -216,8 +218,8 @@ fn saved_objects_come_from_lists_documents_and_folders() {
     )
     .unwrap();
     let saved = SavedObjects::read(&[dir.path().to_path_buf()]).unwrap();
-    let names: Vec<(&str, &str)> = saved
-        .objects()
+    let objects = saved.objects();
+    let names: Vec<(&str, &str)> = objects
         .iter()
         .map(|o| {
             (
@@ -245,4 +247,30 @@ fn saved_objects_come_from_lists_documents_and_folders() {
     .unwrap();
     let err = SavedObjects::read(&[bare]).unwrap_err();
     assert!(err.to_string().contains("Object 1 of"), "{err}");
+}
+
+/// A pipe, such as `<(kubectl get ...)` gives, can be read only once, and
+/// Kix reads every form of saved objects from it.
+#[cfg(unix)]
+#[test]
+fn saved_objects_come_from_a_pipe() {
+    use std::io::Write;
+    use std::os::fd::AsRawFd;
+
+    let one = json!({
+        "apiVersion": "v1",
+        "kind": "Namespace",
+        "metadata": { "name": "d", "managedFields": [] },
+    });
+    let list = json!({ "apiVersion": "v1", "kind": "List", "items": [one] });
+    let yaml = "apiVersion: v1\nkind: Namespace\nmetadata: {name: d, managedFields: []}\n";
+    for text in [one.to_string(), list.to_string(), yaml.to_string()] {
+        let (reader, mut writer) = std::io::pipe().unwrap();
+        writer.write_all(text.as_bytes()).unwrap();
+        drop(writer);
+        let path = PathBuf::from(format!("/dev/fd/{}", reader.as_raw_fd()));
+        let saved = SavedObjects::read(&[path]).unwrap();
+        assert_eq!(saved.objects().len(), 1, "{text}");
+        assert_eq!(saved.objects()[0]["metadata"]["name"], "d");
+    }
 }

@@ -321,7 +321,9 @@ reads no kubeconfig. Use it to:
 it: a `List` of objects, one object, or several YAML documents. It can also be
 a folder, whose `.json`, `.yaml`, and `.yml` files Kix reads in name order,
 or `-` for standard input. Repeat the flag to read several. When two files
-hold the same object, the later one counts.
+hold the same object, the later one counts. For a large cluster, save a `List`
+as JSON: Kix reads it one object at a time, but has to hold a whole YAML file
+in memory to read it.
 
 Give `CLUSTER` as the name on its deploy records (`kix.run/cluster`). Kix
 does not evaluate `flake.nix` to look it up. Saved objects do not say the

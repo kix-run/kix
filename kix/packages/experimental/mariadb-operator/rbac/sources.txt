@@ -1,0 +1,5 @@
+# The controller's ClusterRole and its leader election Role, from the same
+# release as crds/sources.txt. default.nix binds them to the controller's
+# ServiceAccount.
+https://raw.githubusercontent.com/mariadb-operator/mariadb-operator/26.10.2/config/rbac/role.yaml ClusterRole/manager-role
+https://raw.githubusercontent.com/mariadb-operator/mariadb-operator/26.10.2/config/rbac/leader_election_role.yaml Role/leader-election-role

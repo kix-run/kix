@@ -60,6 +60,57 @@ let
       }
       // bsl.config;
 
+  # Kinds a CNI writes itself, from which its agents read which pods may
+  # connect. A restored copy holds the pods, addresses, and labels of the time
+  # of the backup, so it can allow traffic no policy allows. Copies of the
+  # networking.k8s.aws kinds also stay, because Velero removes their owner.
+  # CiliumEndpoint is not listed, because its data is in `status`, which
+  # Velero does not restore.
+  networkPolicyState = {
+    namespaced = [ "policyendpoints.networking.k8s.aws" ];
+    clusterScoped = [
+      "ciliumendpointslices.cilium.io"
+      "ciliumidentities.cilium.io"
+      "clusterpolicyendpoints.networking.k8s.aws"
+    ];
+  };
+  # Return the Backup `spec` with `networkPolicyState` excluded, except the
+  # kinds `spec` includes by name. Velero ignores an excluded kind that the
+  # cluster lacks. It refuses a spec that sets both its older and its scoped
+  # filters, and reads one that sets neither as scoped.
+  withoutNetworkPolicyState =
+    spec:
+    let
+      listed =
+        field:
+        let
+          value = spec.${field} or null;
+        in
+        if value == null then [ ] else value;
+      exclude =
+        suffix: kinds:
+        let
+          excluded = listed "excluded${suffix}";
+          added = lib.subtractLists (excluded ++ listed "included${suffix}") kinds;
+        in
+        # "*" already excludes every kind, and Velero allows nothing beside it.
+        lib.optionalAttrs (added != [ ] && !(builtins.elem "*" excluded)) {
+          "excluded${suffix}" = excluded ++ added;
+        };
+      olderFilters =
+        (spec.includeClusterResources or null) != null
+        || listed "includedResources" != [ ]
+        || listed "excludedResources" != [ ];
+    in
+    spec
+    // (
+      if olderFilters then
+        exclude "Resources" (networkPolicyState.namespaced ++ networkPolicyState.clusterScoped)
+      else
+        exclude "NamespaceScopedResources" networkPolicyState.namespaced
+        // exclude "ClusterScopedResources" networkPolicyState.clusterScoped
+    );
+
   server = ''namespace="${ns}",service="${name}"'';
   ageOf =
     scheduleName: schedule:
@@ -168,7 +219,6 @@ in
       self.crds.volumeSnapshotLocations.out.mkCR scope {
         name = "default";
         spec = config.volumeSnapshotLocation // credentialSpec;
-        requires = [ self.deployment ];
       };
 
   schedules = lib.mapAttrs (
@@ -176,7 +226,7 @@ in
     self.crds.schedules.out.mkCR scope {
       name = scheduleName;
       spec = schedule // {
-        template = schedule.template // {
+        template = withoutNetworkPolicyState schedule.template // {
           storageLocation =
             if schedule.template.storageLocation == null then
               self.backupStorageLocation.out.name
@@ -209,9 +259,13 @@ in
         # Velero watches only its own namespace, so the CR is built
         # there and waits for an Available location.
         inVeleroNamespace =
-          part: consumerScope: crArgs:
+          part: specOf: consumerScope: crArgs:
           self.crds.${part}.out.mkCR (consumerScope.forNamespace ns) (
-            crArgs // { requires = (crArgs.requires or [ ]) ++ [ self.backupStorageLocation ]; }
+            crArgs
+            // {
+              spec = specOf (crArgs.spec or { });
+              requires = (crArgs.requires or [ ]) ++ [ self.backupStorageLocation ];
+            }
           );
       in
       {
@@ -231,8 +285,10 @@ in
           ServerStatusRequest = self.crds.serverStatusRequests;
           VolumeSnapshotLocation = self.crds.volumeSnapshotLocations;
         };
-        mkBackup = inVeleroNamespace "backups";
-        mkSchedule = inVeleroNamespace "schedules";
+        mkBackup = inVeleroNamespace "backups" withoutNetworkPolicyState;
+        mkSchedule = inVeleroNamespace "schedules" (
+          spec: spec // { template = withoutNetworkPolicyState (spec.template or { }); }
+        );
       };
   };
 }

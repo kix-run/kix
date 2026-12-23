@@ -351,6 +351,54 @@ in
       builtins.toJSON (map (m: m.metadata.name) (markersOf withConsumer))
     }, without ${builtins.toJSON (map (m: m.metadata.name) (markersOf withoutConsumer))}";
 
+  # A VolumeSnapshot counts as ready once the snapshot can be used, with the
+  # snapshot-controller package and with RKE2's own controller.
+  snapshot-api-snapshot-readiness =
+    let
+      readinessWith =
+        modules:
+        let
+          snapshot = byName "before-upgrade" (
+            ofKind "VolumeSnapshot" (
+              manifests (
+                clusterWith (
+                  modules ++ [ { instances.appns.consumer.package = snapshotConsumer { optional = false; }; } ]
+                )
+              )
+            )
+          );
+        in
+        builtins.fromJSON ((annotationsOf snapshot).${kixKeys.readiness} or "null");
+      expected = {
+        path = "/status/readyToUse";
+        equals = "true";
+      };
+      package = readinessWith [
+        { instances.storage.snapshot-controller.package = snapshotControllerPackage; }
+      ];
+      rke2 = readinessWith [ rke2Flavor ];
+    in
+    (package == expected && rke2 == expected)
+    || throw "VolumeSnapshot readiness: package ${builtins.toJSON package}, rke2 ${builtins.toJSON rke2}";
+
+  # A new EKS cluster has no snapshot API. The eks flavour says so, a
+  # snapshot-controller instance fills the role, and so does an import for a
+  # controller installed outside Kix, such as the EKS add-on.
+  snapshot-api-eks-role-is-vacant =
+    let
+      consumer = {
+        instances.appns.consumer.package = snapshotConsumer { optional = false; };
+      };
+      eks = modules: clusterWith ([ (import ../../flavors/eks.nix) ] ++ modules ++ [ consumer ]);
+      environment = removeAttrs (snapshotEnvironment { }) [ "cluster" ];
+    in
+    (
+      evalFails (eks [ ])
+      && builds (eks [ { instances.storage.snapshot-controller.package = snapshotControllerPackage; } ])
+      && builds (eks [ environment ])
+    )
+    || throw "the eks flavour does not leave the snapshotController role vacant";
+
   # crds entries are checked: a missing version, a key mkImport does not
   # accept (installedBy) and a kind given twice each fail the build.
   snapshot-api-import-crds-entry-checks =

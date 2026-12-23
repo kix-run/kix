@@ -1,0 +1,548 @@
+# promtool unit tests for the alert rules test-kafka.nix renders. The
+# rules-cluster-kafka check runs them from the rendered rules, so each rule_files
+# entry is <namespace>/<file> in the cluster's manifests.
+rule_files:
+  - data/events-alerts-prometheusrule.yaml
+  - strimzi-system/strimzi-kafka-operator-alerts-prometheusrule.yaml
+evaluation_interval: 1m
+tests:
+  # Every broker stops answering. The controllers still answer.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-controller-0"}'
+        values: '1x31'
+      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-controller-1"}'
+        values: '1x31'
+      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-controller-2"}'
+        values: '1x31'
+      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-broker-10"}'
+        values: '1 0x30'
+      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-broker-11"}'
+        values: '1 0x30'
+      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-broker-12"}'
+        values: '1 0x30'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: KafkaDown
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: KafkaDown
+        exp_alerts:
+          - exp_labels:
+              severity: "critical"
+              namespace: "data"
+              job: "data/events-kafka"
+            exp_annotations:
+              summary: "No broker of a Kafka cluster answers."
+              description: "No broker of the Kafka cluster data/events has answered a scrape for 5 minutes, so applications probably cannot connect. Check the pods events-events-broker-* in namespace data, and kubectl get kafka events -n data -o yaml."
+      - eval_time: 10m
+        alertname: KafkaNodeDown
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: KafkaNodeDown
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              job: "data/events-kafka"
+            exp_annotations:
+              summary: "A Kafka node does not answer."
+              description: "Only 3 of the 6 nodes of the Kafka cluster data/events have answered a scrape for 15 minutes. Losing another node may stop writes. Check the pods events-events-* in namespace data."
+  # One of three brokers restarts for five minutes.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-controller-0"}'
+        values: '1x31'
+      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-controller-1"}'
+        values: '1x31'
+      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-controller-2"}'
+        values: '1x31'
+      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-broker-10"}'
+        values: '1x5 0x5 1x20'
+      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-broker-11"}'
+        values: '1x31'
+      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-broker-12"}'
+        values: '1x31'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: KafkaDown
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: KafkaDown
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: KafkaNodeDown
+        exp_alerts: []
+  # One controller has never started, so it has no series.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-controller-1"}'
+        values: '1x31'
+      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-controller-2"}'
+        values: '1x31'
+      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-broker-10"}'
+        values: '1x31'
+      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-broker-11"}'
+        values: '1x31'
+      - series: 'up{namespace="data",job="data/events-kafka",pod="events-events-broker-12"}'
+        values: '1x31'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: KafkaDown
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: KafkaNodeDown
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              job: "data/events-kafka"
+            exp_annotations:
+              summary: "A Kafka node does not answer."
+              description: "Only 5 of the 6 nodes of the Kafka cluster data/events have answered a scrape for 15 minutes. Losing another node may stop writes. Check the pods events-events-* in namespace data."
+  # Nothing is scraped at all: absent() keeps namespace and job.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="data",job="other"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: KafkaDown
+        exp_alerts:
+          - exp_labels:
+              severity: "critical"
+              namespace: "data"
+              job: "data/events-kafka"
+            exp_annotations:
+              summary: "No broker of a Kafka cluster answers."
+              description: "No broker of the Kafka cluster data/events has answered a scrape for 5 minutes, so applications probably cannot connect. Check the pods events-events-broker-* in namespace data, and kubectl get kafka events -n data -o yaml."
+      - eval_time: 20m
+        alertname: KafkaEntityOperatorDown
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              job: "data/events-entity-operator"
+            exp_annotations:
+              summary: "The topic operator or the user operator of a Kafka cluster is down."
+              description: "The topic operator or the user operator of the Kafka cluster data/events has not answered a scrape for 15 minutes. Changes to topics, or to passwords and permissions, wait. Applications that already have a login keep working. Check the Deployment events-entity-operator in namespace data."
+      - eval_time: 20m
+        alertname: KafkaConsumerLagUnknown
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              job: "data/events-extra-metrics"
+            exp_annotations:
+              summary: "Nothing measures consumer lag on a Kafka cluster."
+              description: "The extra metrics Deployment of the Kafka cluster data/events has not read the consumer groups for over 10 minutes, so consumer lag is unknown. Check the Deployment events-extra-metrics in namespace data."
+      - eval_time: 8m
+        alertname: KafkaNoActiveController
+        exp_alerts:
+          - exp_labels:
+              severity: "critical"
+              namespace: "data"
+              job: "data/events-kafka"
+            exp_annotations:
+              summary: "A Kafka cluster has no active controller."
+              description: "The Kafka cluster data/events has not had exactly one active controller for 5 minutes. Without one, no partition gets a new leader and no topic can change. A controller becomes active only while more than half of the 3 controllers run. Check the pods events-events-controller-* in namespace data."
+  # The controllers lose their majority: the one that is left is not active.
+  - interval: 1m
+    input_series:
+      - series: 'kafka_controller_kafkacontroller_activecontrollercount{namespace="data",job="data/events-kafka",pod="events-events-controller-0"}'
+        values: '1 0x20'
+      - series: 'kafka_controller_kafkacontroller_activecontrollercount{namespace="data",job="data/events-kafka",pod="events-events-controller-1"}'
+        values: '0x21'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: KafkaNoActiveController
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: KafkaNoActiveController
+        exp_alerts:
+          - exp_labels:
+              severity: "critical"
+              namespace: "data"
+              job: "data/events-kafka"
+            exp_annotations:
+              summary: "A Kafka cluster has no active controller."
+              description: "The Kafka cluster data/events has not had exactly one active controller for 5 minutes. Without one, no partition gets a new leader and no topic can change. A controller becomes active only while more than half of the 3 controllers run. Check the pods events-events-controller-* in namespace data."
+  # Another controller takes over within two minutes.
+  - interval: 1m
+    input_series:
+      - series: 'kafka_controller_kafkacontroller_activecontrollercount{namespace="data",job="data/events-kafka",pod="events-events-controller-0"}'
+        values: '1x5 0x20'
+      - series: 'kafka_controller_kafkacontroller_activecontrollercount{namespace="data",job="data/events-kafka",pod="events-events-controller-1"}'
+        values: '0x7 1x20'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: KafkaNoActiveController
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: KafkaNoActiveController
+        exp_alerts: []
+  # Partitions lose their leader, lack copies, and refuse writes. Only the active controller counts offline partitions.
+  - interval: 1m
+    input_series:
+      - series: 'kafka_controller_kafkacontroller_offlinepartitionscount{namespace="data",job="data/events-kafka",pod="events-events-controller-0"}'
+        values: '0 4x30'
+      - series: 'kafka_controller_kafkacontroller_offlinepartitionscount{namespace="data",job="data/events-kafka",pod="events-events-controller-1"}'
+        values: '0x31'
+      - series: 'kafka_server_replicamanager_underminisrpartitioncount{namespace="data",job="data/events-kafka",pod="events-events-broker-10"}'
+        values: '0 2x30'
+      - series: 'kafka_server_replicamanager_underminisrpartitioncount{namespace="data",job="data/events-kafka",pod="events-events-broker-11"}'
+        values: '0 3x30'
+      - series: 'kafka_server_replicamanager_underreplicatedpartitions{namespace="data",job="data/events-kafka",pod="events-events-broker-10"}'
+        values: '0 2x30'
+      - series: 'kafka_server_replicamanager_underreplicatedpartitions{namespace="data",job="data/events-kafka",pod="events-events-broker-11"}'
+        values: '0 5x30'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: KafkaOfflinePartitions
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: KafkaOfflinePartitions
+        exp_alerts:
+          - exp_labels:
+              severity: "critical"
+              namespace: "data"
+              job: "data/events-kafka"
+            exp_annotations:
+              summary: "Partitions of a Kafka cluster have no leader."
+              description: "4 partitions of the Kafka cluster data/events have no leader, so nobody can read or write them. Every broker that holds an up-to-date copy is down. Bring those brokers back."
+      - eval_time: 3m
+        alertname: KafkaPartitionsUnderMinIsr
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: KafkaPartitionsUnderMinIsr
+        exp_alerts:
+          - exp_labels:
+              severity: "critical"
+              namespace: "data"
+              job: "data/events-kafka"
+            exp_annotations:
+              summary: "Partitions of a Kafka cluster refuse writes."
+              description: "5 partitions of the Kafka cluster data/events have fewer up-to-date copies than min.insync.replicas, so producers that ask for all copies (acks=all) get an error. Check for brokers that are down or slow."
+      - eval_time: 10m
+        alertname: KafkaUnderReplicatedPartitions
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: KafkaUnderReplicatedPartitions
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              job: "data/events-kafka"
+            exp_annotations:
+              summary: "Partitions of a Kafka cluster lack an up-to-date copy."
+              description: "7 partitions of the Kafka cluster data/events have had a missing or late copy for 15 minutes. Check for a broker that is down, or whose disk or network is slow."
+  # A broker restarts: its partitions lack a copy for five minutes and still take writes.
+  - interval: 1m
+    input_series:
+      - series: 'kafka_controller_kafkacontroller_offlinepartitionscount{namespace="data",job="data/events-kafka",pod="events-events-controller-0"}'
+        values: '0x31'
+      - series: 'kafka_server_replicamanager_underminisrpartitioncount{namespace="data",job="data/events-kafka",pod="events-events-broker-11"}'
+        values: '0x31'
+      - series: 'kafka_server_replicamanager_underreplicatedpartitions{namespace="data",job="data/events-kafka",pod="events-events-broker-11"}'
+        values: '0x3 9x5 0x20'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: KafkaOfflinePartitions
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: KafkaPartitionsUnderMinIsr
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: KafkaUnderReplicatedPartitions
+        exp_alerts: []
+  # One broker loses its data directory.
+  - interval: 1m
+    input_series:
+      - series: 'kafka_log_logmanager_offlinelogdirectorycount{namespace="data",job="data/events-kafka",pod="events-events-broker-10"}'
+        values: '0 1x20'
+      - series: 'kafka_log_logmanager_offlinelogdirectorycount{namespace="data",job="data/events-kafka",pod="events-events-broker-11"}'
+        values: '0x21'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: KafkaOfflineLogDirectory
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: KafkaOfflineLogDirectory
+        exp_alerts:
+          - exp_labels:
+              severity: "critical"
+              namespace: "data"
+              job: "data/events-kafka"
+              pod: "events-events-broker-10"
+            exp_annotations:
+              summary: "A Kafka node cannot use its volume."
+              description: "The node events-events-broker-10 of the Kafka cluster data/events has taken its data directory offline after a disk error. Check its log and its volume."
+  # One broker's volume is 85% full, one is 97% full, and one is half full. A volume of another workload is full.
+  - interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_available_bytes{namespace="data",persistentvolumeclaim="data-0-events-events-broker-10"}'
+        values: '15x40'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="data",persistentvolumeclaim="data-0-events-events-broker-10"}'
+        values: '100x40'
+      - series: 'kubelet_volume_stats_available_bytes{namespace="data",persistentvolumeclaim="data-0-events-events-broker-11"}'
+        values: '3x40'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="data",persistentvolumeclaim="data-0-events-events-broker-11"}'
+        values: '100x40'
+      - series: 'kubelet_volume_stats_available_bytes{namespace="data",persistentvolumeclaim="data-0-events-events-broker-12"}'
+        values: '50x40'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="data",persistentvolumeclaim="data-0-events-events-broker-12"}'
+        values: '100x40'
+      - series: 'kubelet_volume_stats_available_bytes{namespace="data",persistentvolumeclaim="other"}'
+        values: '0x40'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="data",persistentvolumeclaim="other"}'
+        values: '100x40'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: KafkaVolumeAlmostFull
+        exp_alerts:
+          - exp_labels:
+              severity: "critical"
+              namespace: "data"
+              persistentvolumeclaim: "data-0-events-events-broker-11"
+            exp_annotations:
+              summary: "A Kafka volume is almost full."
+              description: "The volume data-0-events-events-broker-11 of the Kafka cluster data/events has 3% of its space left. The Kafka node stops when it is full. Shorten the retention of the largest topics, or raise brokers.storage.size or controllers.storage.size."
+      - eval_time: 20m
+        alertname: KafkaVolumeFilling
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              persistentvolumeclaim: "data-0-events-events-broker-10"
+            exp_annotations:
+              summary: "A Kafka volume is over 80% full."
+              description: "The volume data-0-events-events-broker-10 of the Kafka cluster data/events has 15% of its space left. A Kafka node stops when its volume is full. Shorten the retention of the largest topics, or raise brokers.storage.size or controllers.storage.size."
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              persistentvolumeclaim: "data-0-events-events-broker-11"
+            exp_annotations:
+              summary: "A Kafka volume is over 80% full."
+              description: "The volume data-0-events-events-broker-11 of the Kafka cluster data/events has 3% of its space left. A Kafka node stops when its volume is full. Shorten the retention of the largest topics, or raise brokers.storage.size or controllers.storage.size."
+  # The user operator stops answering, and the topic operator still answers.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="data",job="data/events-entity-operator",endpoint="8080"}'
+        values: '1x31'
+      - series: 'up{namespace="data",job="data/events-entity-operator",endpoint="8081"}'
+        values: '1 0x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: KafkaEntityOperatorDown
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: KafkaEntityOperatorDown
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              job: "data/events-entity-operator"
+            exp_annotations:
+              summary: "The topic operator or the user operator of a Kafka cluster is down."
+              description: "The topic operator or the user operator of the Kafka cluster data/events has not answered a scrape for 15 minutes. Changes to topics, or to passwords and permissions, wait. Applications that already have a login keep working. Check the Deployment events-entity-operator in namespace data."
+  # Both operators answer.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="data",job="data/events-entity-operator",endpoint="8080"}'
+        values: '1x31'
+      - series: 'up{namespace="data",job="data/events-entity-operator",endpoint="8081"}'
+        values: '1x31'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: KafkaEntityOperatorDown
+        exp_alerts: []
+  # Consumer groups are read every minute.
+  - interval: 1m
+    input_series:
+      - series: 'sova_last_successful_collection_timestamp_seconds{namespace="data",job="data/events-extra-metrics"}'
+        values: '0+60x40'
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: KafkaConsumerLagUnknown
+        exp_alerts: []
+  # Reading the consumer groups fails after five minutes.
+  - interval: 1m
+    input_series:
+      - series: 'sova_last_successful_collection_timestamp_seconds{namespace="data",job="data/events-extra-metrics"}'
+        values: '0+60x5 300x40'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: KafkaConsumerLagUnknown
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: KafkaConsumerLagUnknown
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              job: "data/events-extra-metrics"
+            exp_annotations:
+              summary: "Nothing measures consumer lag on a Kafka cluster."
+              description: "The extra metrics Deployment of the Kafka cluster data/events has not read the consumer groups for over 10 minutes, so consumer lag is unknown. Check the Deployment events-extra-metrics in namespace data."
+  # One group is 1200 messages behind over two partitions, and another 300.
+  - interval: 1m
+    input_series:
+      - series: 'kafka_consumergroup_lag{namespace="data",job="data/events-extra-metrics",consumergroup="shop",topic="orders",partition="0"}'
+        values: '700x30'
+      - series: 'kafka_consumergroup_lag{namespace="data",job="data/events-extra-metrics",consumergroup="shop",topic="orders",partition="1"}'
+        values: '500x30'
+      - series: 'kafka_consumergroup_lag{namespace="data",job="data/events-extra-metrics",consumergroup="audit",topic="orders",partition="0"}'
+        values: '300x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: KafkaConsumerLagHigh
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: KafkaConsumerLagHigh
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              job: "data/events-extra-metrics"
+              consumergroup: "shop"
+              topic: "orders"
+            exp_annotations:
+              summary: "A Kafka consumer group is far behind."
+              description: "The consumer group shop is 1200 messages behind on the topic orders of the Kafka cluster data/events, over metrics.maxConsumerLag (1000). Check that its application runs and keeps up."
+  # The operator stops answering.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="strimzi-system",service="strimzi-kafka-operator-metrics",pod="a"}'
+        values: '1 0x20'
+      - series: 'up{namespace="strimzi-system",service="strimzi-kafka-operator-metrics",pod="b"}'
+        values: '1 0x20'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: StrimziOperatorDown
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: StrimziOperatorDown
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "strimzi-system"
+              service: "strimzi-kafka-operator-metrics"
+            exp_annotations:
+              summary: "The Strimzi Kafka operator is down."
+              description: "No replica of the Strimzi operator strimzi-system/strimzi-kafka-operator has answered a scrape for 10 minutes. Running Kafka clusters keep serving, but changes to Kafka resources are not applied, certificates are not renewed, and a Kafka pod that is deleted is not created again. Check the Deployment strimzi-kafka-operator in namespace strimzi-system."
+  # One of the two operator replicas stops.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="strimzi-system",service="strimzi-kafka-operator-metrics",pod="a"}'
+        values: '1 0x20'
+      - series: 'up{namespace="strimzi-system",service="strimzi-kafka-operator-metrics",pod="b"}'
+        values: '1x21'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: StrimziOperatorDown
+        exp_alerts: []
+  # Every reconcile of a Kafka fails.
+  - interval: 1m
+    input_series:
+      - series: 'strimzi_reconciliations_total{namespace="strimzi-system",service="strimzi-kafka-operator-metrics",kind="Kafka"}'
+        values: '0+1x90'
+      - series: 'strimzi_reconciliations_failed_total{namespace="strimzi-system",service="strimzi-kafka-operator-metrics",kind="Kafka"}'
+        values: '0+1x90'
+      - series: 'strimzi_reconciliations_total{namespace="strimzi-system",service="strimzi-kafka-operator-metrics",kind="KafkaConnect"}'
+        values: '0+1x90'
+      - series: 'strimzi_reconciliations_failed_total{namespace="strimzi-system",service="strimzi-kafka-operator-metrics",kind="KafkaConnect"}'
+        values: '0x90'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: StrimziReconcileErrors
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "strimzi-system"
+              service: "strimzi-kafka-operator-metrics"
+              kind: "Kafka"
+            exp_annotations:
+              summary: "The Strimzi Kafka operator fails to reconcile resources."
+              description: "The Strimzi operator strimzi-system/strimzi-kafka-operator has failed 100% of its reconciles of Kafka resources over the last 30 minutes, so a Kafka cluster may not match its definition. Check the operator's log, and status.conditions of each resource (kubectl get kafka -A)."
+  # A reconcile that started at the beginning has run for 70 minutes. A Kafka of the same name in another namespace is reconciled every two minutes.
+  - interval: 1m
+    input_series:
+      - series: 'strimzi_reconciliations_in_progress_start_time_seconds{namespace="strimzi-system",service="strimzi-kafka-operator-metrics",kind="Kafka",exported_namespace="data",name="events"}'
+        values: '0x90'
+      - series: 'strimzi_reconciliations_in_progress_start_time_seconds{namespace="strimzi-system",service="strimzi-kafka-operator-metrics",kind="Kafka",exported_namespace="other",name="events"}'
+        values: '0+60x90'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: StrimziReconcileStuck
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: StrimziReconcileStuck
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "strimzi-system"
+              service: "strimzi-kafka-operator-metrics"
+              kind: "Kafka"
+              exported_namespace: "data"
+              name: "events"
+            exp_annotations:
+              summary: "The Strimzi Kafka operator has worked on one resource for over an hour."
+              description: "The Strimzi operator strimzi-system/strimzi-kafka-operator has been reconciling the Kafka data/events for 1h 10m 0s, and applies no other change to it until that ends. A restart of many brokers can take this long. Otherwise check the operator's log and the pods of the Kafka cluster."
+  # The cluster CA expires in 20 days, and the clients CA too, which the operator renews.
+  - interval: 1m
+    input_series:
+      - series: 'strimzi_certificate_expiration_timestamp_ms{namespace="strimzi-system",service="strimzi-kafka-operator-metrics",cluster="events",type="cluster-ca",resource_namespace="data"}'
+        values: '1728000000x200'
+      - series: 'strimzi_certificate_expiration_timestamp_ms{namespace="strimzi-system",service="strimzi-kafka-operator-metrics",cluster="events",type="client-ca",resource_namespace="data"}'
+        values: '1728000000x200'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: KafkaCertificateAuthorityExpiring
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: KafkaCertificateAuthorityExpiring
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "strimzi-system"
+              service: "strimzi-kafka-operator-metrics"
+              resource_namespace: "data"
+              cluster: "events"
+              type: "cluster-ca"
+            exp_annotations:
+              summary: "The cluster CA of a Kafka cluster expires within 30 days."
+              description: "The cluster CA certificate of the Kafka data/events expires in 19d 23h 0m 0s. The operator does not renew it. Issue a new certificate for the same key, put it in clusterCa.certificate of the kafka-cluster instance, and deploy."
+      - eval_time: 60m
+        alertname: KafkaCertificateAuthorityExpiresSoon
+        exp_alerts: []
+  # Both CAs expire in 5 days.
+  - interval: 1m
+    input_series:
+      - series: 'strimzi_certificate_expiration_timestamp_ms{namespace="strimzi-system",service="strimzi-kafka-operator-metrics",cluster="events",type="cluster-ca",resource_namespace="data"}'
+        values: '432000000x200'
+      - series: 'strimzi_certificate_expiration_timestamp_ms{namespace="strimzi-system",service="strimzi-kafka-operator-metrics",cluster="events",type="client-ca",resource_namespace="data"}'
+        values: '432000000x200'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: KafkaCertificateAuthorityExpiresSoon
+        exp_alerts:
+          - exp_labels:
+              severity: "critical"
+              namespace: "strimzi-system"
+              service: "strimzi-kafka-operator-metrics"
+              resource_namespace: "data"
+              cluster: "events"
+              type: "client-ca"
+            exp_annotations:
+              summary: "A CA of a Kafka cluster expires within 7 days."
+              description: "The client-ca certificate of the Kafka data/events expires in 4d 23h 40m 0s. For cluster-ca, the brokers and their clients stop connecting when it does: renew clusterCa.certificate of the kafka-cluster instance now. The operator renews client-ca by itself, so for client-ca check the operator's log."
+          - exp_labels:
+              severity: "critical"
+              namespace: "strimzi-system"
+              service: "strimzi-kafka-operator-metrics"
+              resource_namespace: "data"
+              cluster: "events"
+              type: "cluster-ca"
+            exp_annotations:
+              summary: "A CA of a Kafka cluster expires within 7 days."
+              description: "The cluster-ca certificate of the Kafka data/events expires in 4d 23h 40m 0s. For cluster-ca, the brokers and their clients stop connecting when it does: renew clusterCa.certificate of the kafka-cluster instance now. The operator renews client-ca by itself, so for client-ca check the operator's log."

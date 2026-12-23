@@ -33,7 +33,7 @@ kix deploy <CLUSTER> [-y] [--dry-run] [--plan <FILE>] [--prune | --prune-first |
 | `--prune` | Delete orphans: resources the previous activation had and this build does not, including orphans earlier deploys kept. Without it, orphans are listed and kept, and the new Activation records where they came from so a later `kix deploy --prune` or `kix gc` deletes them. |
 | `--prune-first` | Delete orphans before applying any changes (implies `--prune`). Use this on a full cluster when new workloads cannot start until removed ones free CPU, memory, or ports. Removed resources stop before new ones start, so a renamed Deployment or Service is unavailable until the new resource is ready. The plan lists the objects that will be deleted first. Cannot be combined with `--skip-orphan-check`, `--only`, or `--operator`. |
 | `--skip-orphan-check` | Do not look for orphans at all in this run, and prune nothing. The orphans stay on the cluster for `kix gc` to find. Not with `--prune`. |
-| `--timeout <DURATION>` | How long to wait without progress for each resource to become ready or for each deleted object to be removed (capped at `5m` total per object). For a Deployment, StatefulSet, or DaemonSet with `spec.minReadySeconds`, the timeout does not run while its ready pods wait out `minReadySeconds`, and the `5m` cap grows by `minReadySeconds`. Accepts `5m`, `300s`, or a bare number of seconds. Default `180s`. Not with `--operator`. |
+| `--timeout <DURATION>` | How long to wait without progress for each resource to become ready or for each deleted object to be removed. Kix waits at most 5 minutes in total per object, or as long as `--timeout` when that is longer. For a Deployment, StatefulSet, or DaemonSet with `spec.minReadySeconds`, the timeout does not run while its ready pods wait out `minReadySeconds`, and the total limit grows by `minReadySeconds`. Accepts `5m`, `300s`, or a bare number of seconds. Default `180s`. Not with `--operator`. |
 | `--on-error <MODE>` | `stop` (default) stops before applying anything when the plan shows a refused write, and halts the run at the first failure and cancels what has not started. `continue` applies the plan even when it shows refused writes, cancels only the dependents of a failed resource, and carries on with the rest. Either way, a run in which any resource failed exits `1`. |
 | `--reconcile` | Re-apply every resource, including unchanged resources that still match what Kix last applied. Use it to put back fields that were changed on the cluster. |
 | `--force-conflicts` | Take ownership of fields another field manager owns. Fields listed in `ownership.cede` that another manager holds are left to that manager. Without the flag, a conflict is a refused write in the plan, naming the fields and their current owner, and under `--on-error stop` the deploy stops before applying anything. |
@@ -159,7 +159,7 @@ Set `KIX_TUI_HEIGHT` to a number of rows to cap the live view of
    empty volume. The plan warns about these objects under
    `... being deleted on the cluster`. If the old object is still on the
    cluster after `--timeout` passes without a finalizer being removed, or
-   after 5 minutes in total, the deploy fails with `[K2794]` without creating
+   after 5 minutes in total (or `--timeout`, when that is longer), the deploy fails with `[K2794]` without creating
    the replacement. This also applies to resources that did not change in the
    build, as long as the account can list their kind. With `--offline`,
    planning does not read the cluster, so the deploy catches a deleting object
@@ -210,7 +210,7 @@ Set `KIX_TUI_HEIGHT` to a number of rows to cap the live view of
    keeps a deleted object until every entry in `metadata.finalizers` is
    removed, usually by the controller or operator that added it after finishing
    its cleanup. Kix stops waiting if `--timeout` passes without a finalizer
-   being removed, or after 5 minutes in total. Orphans whose recorded
+   being removed, or after 5 minutes in total (or `--timeout`, when that is longer). Orphans whose recorded
    dependencies form a cycle are kept and reported (`prune_kept` in
    `--log-format json`), because Kix cannot choose a safe deletion order.
 
@@ -240,7 +240,7 @@ Set `KIX_TUI_HEIGHT` to a number of rows to cap the live view of
    the operator before it removes the custom resource's finalizer. If cleanup is
    still running normally, such as pods with a long termination grace period or
    a cloud load balancer teardown, deploy again later or pass a longer
-   `--timeout` (up to `5m` per delete). Kix never removes finalizers itself;
+   `--timeout`. Kix never removes finalizers itself;
    when finalizers remain, the `[K2794]` error prints a `kubectl patch` command
    to remove them. Running that command makes Kubernetes delete the object
    immediately and leaves behind anything the finalizer would have cleaned up,

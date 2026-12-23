@@ -231,7 +231,8 @@ is a finding from the upstream source, not a default.
    zone capacity fail the build just as Kix-rendered workloads do.
    At `node` and `zone`, custom placement on a Kix-rendered workload must enforce
    the same per-domain limit (`[K3077]`), and autoscaled workloads must leave
-   `spec.replicas` unset (`[K4298]`). Spread selectors may match only labels
+   `spec.replicas` unset (`[K4298]`) and, at `zone`, a maximum the declared zones
+   can hold (`[K3184]`). Spread selectors may match only labels
    guaranteed by the workload's `spec.selector`; pass the operator's pod selector
    labels as `podLabels` to `operandProblems`. Multiple replicas at `node` or
    `zone` cannot share a single-node PersistentVolumeClaim (`[K3658]`): use
@@ -268,7 +269,7 @@ the defaults fails there.
 - Choose by alias and contract, never by package (P10, P13). Contracts
   (`kix/contracts/stable/`, one file per name under `kix.contracts`):
   `kix.contracts.postgresDatabase`, `oidc`, `oidcProvider`, `otlpEndpoint`,
-  `redis` (taken as the `redis` dependency), `clickhouse`, `s3Bucket`, and `smtp`; `gateway` is held by `kix.expose`, not by
+  `redis` (taken as the `redis` dependency), `clickhouse`, `s3Bucket`, `mysqlDatabase`, `kafka`, and `smtp`; `gateway` is held by `kix.expose`, not by
   the package. A login always travels in the provider's `out.credentials`
   (`credentialsField` in `kix/lib/vocab/contract.nix`), never in a second dependency: a
   provider Kix runs publishes its own Secret, and an outside service is a
@@ -759,6 +760,8 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | One alias, two implementations, a contract file | `kix/contracts/experimental/clickhouse.nix`; clickhouse:115, clickhouse-cluster:98 |
 | Credentials dependency accepting either a Secret or a cloud identity (`kix.cloudIdentity.use` and `credentials.bind`) | external-dns:176-183, 632-639; `providers.nix` (`cloud`) |
 | Cloud identity when one package owns the ServiceAccount and another chooses the cloud (`kix.cloudIdentity.useIdentity`, `ambientProblem`, `out.identityCloud`, `out.ambientCloud`) | `cert-manager/common.nix`:44-58, `cert-manager/controller.nix`:18, 256, cert-manager:405 (`useIdentity`, `out.identityCloud`); cluster-issuer:141-192, 362-383 (`ambientProblem` per solver without credential fields), 394-402 (`use` with `cloud = null` and `identityGoesTo`); `kix/lib/tests/units/cloud-identity.nix` (`holderPackage`, `callerPackage`, `storagePackage`, `databasePackage`); publishing `out.ambientCloud` from an upstream spec field: stackgres-object-storage:139-159, 347-369, 470; `useIdentity` and `annotationsFor` for an operator-created ServiceAccount, locked in `extraSpec`: stackgres-cluster:234-239, 321-353, 412-428 |
+| IAM policies a cloud role needs: vendored from upstream in `iam/` (crd-vendoring skill), filled in with the instance's names, and published as `out.iamPolicies` | `karpenter/iam.nix`, `aws-load-balancer-controller/iam.nix` |
+| Ingress controller whose load balancer runs outside the cluster (`out.externalRouter`, read by `kix.expose`), and a load balancer provider that serves one class (`meta.loadBalancerClass`) | `aws-load-balancer-controller` |
 | Cloud identity on a ServiceAccount created by an operator (`kix.cloudIdentity.annotationsFor`, written to the custom resource and locked against `extraSpec`) | cnpg-cluster:349-377, 627-634 |
 
 Always declare a cloud identity dependency on the package that owns the

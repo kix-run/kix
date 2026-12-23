@@ -365,7 +365,8 @@ in
             # resource, or an import's marker.
             root = clusterInstances.${lookup.ns}.${lookup.inst}._deployRoot;
             # The provider's metadata, which reading does not evaluate the
-            # instance (`core/dns-peers.nix` reads `dnsPeers` from it).
+            # instance (`core/dns-peers.nix` reads `dnsPeers` from it, and
+            # `scope/validators.nix` reads `loadBalancerClass`).
             meta = peekedMetas.${lookup.ns}.${lookup.inst};
             out = roles.checkOutContract {
               inherit role;
@@ -1134,6 +1135,8 @@ in
         availabilityChecks.clusterChecks {
           resources = builtins.concatMap collectResources allInstancesList;
           ownerOf = r: resourceOwners.${outPathKey r} or null;
+          zoneKey = cfg.cluster.topology.zoneKey or null;
+          zones = cfg.cluster.capabilities.availabilityZones or null;
         }
       );
 

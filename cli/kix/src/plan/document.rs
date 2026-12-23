@@ -356,8 +356,11 @@ impl DeployedBuild {
 
     /// Build a [`DeployedBuild`] from the Activation record in `manifests`, if
     /// present.
-    pub fn of_manifests(manifests: &[Value]) -> Option<Self> {
-        lifecycle::record_of(manifests).and_then(Self::of_record)
+    pub fn of_manifests<'a>(manifests: impl IntoIterator<Item = &'a Value>) -> Option<Self> {
+        manifests
+            .into_iter()
+            .find(|m| lifecycle::is_record(m))
+            .and_then(Self::of_record)
     }
 }
 

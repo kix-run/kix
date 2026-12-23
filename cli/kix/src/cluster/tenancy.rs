@@ -25,6 +25,7 @@
 //! unattributed, and a view of one Kix cluster would include all of them.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 use kube::api::DynamicObject;
 
@@ -224,7 +225,8 @@ struct Legacy {
 
 /// Which Kix clusters on a Kubernetes cluster deploy which objects, read for
 /// one Kix cluster. Build it with [`read`] after listing the objects it
-/// judges.
+/// judges. A clone shares the records and revisions, which are the large
+/// parts.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tenancy {
     /// The Kix cluster this tenancy is read for.
@@ -235,7 +237,7 @@ pub struct Tenancy {
     /// records.
     revision_clusters: BTreeSet<String>,
     legacy: Legacy,
-    claims: Claims,
+    claims: Arc<Claims>,
     /// The Kix cluster of each record, by record name.
     record_cluster: HashMap<String, String>,
     /// Identity hashes whose records a later read cannot show to deploy more
@@ -247,13 +249,13 @@ pub struct Tenancy {
     /// `kix.run/cluster` label is listed under `?`.
     other_clusters: BTreeSet<String>,
     /// Every record of this Kix cluster, in any phase.
-    own: Vec<Record>,
+    own: Arc<Vec<Record>>,
     /// The record this Kix cluster's head names as current.
     own_current: Option<String>,
     problems: Vec<Problem>,
     /// What the read found, kept so a plan can read the same state with the
     /// conversion a deploy would write ([`Tenancy::with_conversion`]).
-    raw: Raw,
+    raw: Arc<Raw>,
     /// The revisions read from a build rather than from the cluster
     /// ([`Tenancy::with_rebuilt`]).
     rebuilt: BTreeSet<String>,
@@ -354,20 +356,20 @@ impl Tenancy {
             manager: FieldManager::of(cluster),
             revision_clusters: BTreeSet::new(),
             legacy: Legacy::default(),
-            claims: Claims::default(),
+            claims: Arc::default(),
             record_cluster: HashMap::new(),
             settled: HashSet::new(),
             own_records: false,
             other_clusters: BTreeSet::new(),
-            own: Vec::new(),
+            own: Arc::default(),
             own_current: None,
             problems: Vec::new(),
-            raw: Raw {
+            raw: Arc::new(Raw {
                 heads: BTreeMap::new(),
                 records: Vec::new(),
                 revisions: Ok(None),
                 heads_problem: None,
-            },
+            }),
             rebuilt: BTreeSet::new(),
         }
     }
@@ -415,12 +417,12 @@ impl Tenancy {
         revisions: Result<Option<&Listed>, String>,
     ) -> Self {
         let mut tenancy = Tenancy::empty(cluster);
-        tenancy.raw = Raw {
+        tenancy.raw = Arc::new(Raw {
             heads: heads.clone(),
             records: records.to_vec(),
             revisions: revisions.clone().map(|l| l.cloned()),
             heads_problem: None,
-        };
+        });
         tenancy.own_current = heads.get(cluster).and_then(|h| h.current.clone());
         let parsed: Vec<(Option<&str>, Record)> = records
             .iter()
@@ -433,7 +435,7 @@ impl Tenancy {
                 .insert(record.name.clone(), owner.to_string());
             if !cluster.is_empty() && owner == cluster {
                 tenancy.own_records = true;
-                tenancy.own.push(record.clone());
+                Arc::make_mut(&mut tenancy.own).push(record.clone());
             } else {
                 tenancy.other_clusters.insert(owner.to_string());
             }
@@ -639,7 +641,7 @@ impl Tenancy {
         };
         let mut tenancy = Tenancy::from_state(&self.cluster, &self.raw.heads, records, revisions);
         tenancy.problems.extend(self.raw.heads_problem.clone());
-        tenancy.raw.heads_problem = self.raw.heads_problem.clone();
+        Arc::make_mut(&mut tenancy.raw).heads_problem = self.raw.heads_problem.clone();
         tenancy.rebuilt = self.rebuilt.clone();
         tenancy
     }
@@ -774,8 +776,9 @@ impl Tenancy {
                     self.problems.push(problem(source));
                     continue;
                 };
+                let claims = Arc::make_mut(&mut self.claims);
                 for object in &revision.spec.objects {
-                    self.claims
+                    claims
                         .by_object
                         .entry(object.resource_id())
                         .or_default()
@@ -789,7 +792,7 @@ impl Tenancy {
                             pending: is_pending(&record.phase),
                         });
                 }
-                self.claims
+                claims
                     .revisions
                     .entry(name.clone())
                     .or_insert_with(|| (*revision).clone());
@@ -1517,7 +1520,7 @@ pub async fn read(records: &OpenedRecords, cluster: &str) -> Result<Tenancy, Rec
         Err(reason) => Tenancy::from_state(cluster, &heads, &all, Err(reason.clone())),
     };
     tenancy.problems.extend(heads_problem.clone());
-    tenancy.raw.heads_problem = heads_problem;
+    Arc::make_mut(&mut tenancy.raw).heads_problem = heads_problem;
     Ok(tenancy.with_local_builds())
 }
 

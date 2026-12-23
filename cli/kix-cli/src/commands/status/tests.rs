@@ -855,11 +855,13 @@ fn stopped_deploys_whose_writes_remain_are_reported() {
     assert!(!quiet.contains("shop-0nly0nly0nly"), "{quiet}");
 
     // A deploy whose revisions cannot say what it applied still asks for
-    // a deploy.
+    // a deploy. A reason that ends in a full stop does not get a second one.
     seen.clusters[0].stopped[0].written = None;
+    seen.clusters[0].stopped[0].record.failure_reason = Some("The Job failed.".into());
     let doc = build(&seen, kubernetes(), &BTreeMap::new(), &selected(&[]), None).unwrap();
     let text = text::render(&doc, text::Detail::Packages, &two_days_ago);
     assert!(text.contains("fix what caused the failure"), "{text}");
+    assert!(text.contains(": The Job failed. Kix cannot tell"), "{text}");
 }
 
 /// A deploy that failed after the current one is the headline, its own

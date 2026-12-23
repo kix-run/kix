@@ -1762,7 +1762,7 @@ impl<'a> Planner<'a> {
         let orphan_markers = import_markers(&[&orphan_manifests, &baseline_manifests], &orphans);
         let prior = {
             let manifests =
-                crate::cluster::apply::baseline_manifests(&baseline_manifests, &[orphan_manifests]);
+                crate::cluster::apply::baseline_manifests(baseline_manifests, orphan_manifests);
             match ledger {
                 Some(ledger) => ledger.prior(manifests),
                 None => Prior::of_build(manifests),
@@ -1946,13 +1946,13 @@ pub(crate) async fn refuse_older_operator(client: &Client, cluster: &str) -> Res
     }
 }
 
-/// Return the objects a plan lists on the cluster: those `new_manifests`
-/// make, and those `ledger` names that the build does not make.
 /// Return the objects the build makes ([`lifecycle::made_by`]).
 fn made_ids(new_manifests: &[Value]) -> Vec<ResourceId> {
     lifecycle::made_by(new_manifests).collect()
 }
 
+/// Return the objects a plan lists on the cluster: those `new_manifests`
+/// make, and those `ledger` names that the build does not make.
 fn listed_ids(new_manifests: &[Value], ledger: Option<&Ledger>) -> Vec<ResourceId> {
     let made: HashSet<ResourceId> = lifecycle::made_by(new_manifests).collect();
     let candidates: Vec<ResourceId> = ledger

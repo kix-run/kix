@@ -43,7 +43,7 @@ use crate::cluster::stream::{DeployObserver, DeployResult};
 use crate::cluster::tenancy::Tenancy;
 use crate::legacy_domain::LegacyDomainError;
 use crate::manifest::keys;
-use crate::manifest::types::{ResourceId, to_manifest_value};
+use crate::manifest::types::{ResourceId, without_managed_fields};
 use crate::plan::decide::{self, Ledger};
 
 /// Return the Kix cluster that `activation` belongs to, reading its
@@ -213,6 +213,7 @@ impl LivePlan {
         // The run gives the records an older Kix wrote revisions before it
         // writes anything. The plan reads the records as the run will find
         // them.
+        let managed = inventory::managed_of(listed.clone());
         let tenancy = {
             use crate::cluster::revision::convert;
             let own = tenancy.own_records();
@@ -229,7 +230,7 @@ impl LivePlan {
                 current,
                 own,
                 &tenancy.own_listed_revisions(),
-                &inventory::managed_of(listed.clone()).managed,
+                &managed.managed,
                 &listed.forbidden,
                 &convert::BuildHashes::of(desired),
             )
@@ -245,11 +246,8 @@ impl LivePlan {
         // Only this Kix cluster's objects: every other Kix cluster's objects
         // are absent from this build and would otherwise be pruned as
         // orphans.
-        let sweep = inventory::scope_sweep(
-            inventory::managed_of(listed.clone()),
-            inventory::SweepScope::Cluster(&cluster),
-            tenancy,
-        );
+        let sweep =
+            inventory::scope_sweep(managed, inventory::SweepScope::Cluster(&cluster), tenancy);
         // Which orphans another Kix cluster still deploys is decided below,
         // so a run that cannot tell stops before it plans a prune.
         sweep
@@ -257,7 +255,6 @@ impl LivePlan {
             .complete_for_others()
             .map_err(|e| LivePlanError::Fetch(Box::new(FetchError::Tenancy(e))))?;
 
-        let mut live: Vec<Value> = sweep.managed.iter().map(to_manifest_value).collect();
         // The operator holds the deploy lock, so no other deploy is applying
         // what a `Failed` or `Partial` record names.
         let mut ledger =
@@ -274,9 +271,25 @@ impl LivePlan {
             .await
             .map_err(fetch)?;
         let decided = decided_changes(desired, &made, &objects, &ledger, &sweep.tenancy)?;
-        live = crate::cluster::apply::baseline_manifests(&live, &[decided.orphan_manifests]);
-        // Every manifest here is a live object, so the edges come from this
-        // Kix cluster's revisions.
+        // The run reads the manifests of earlier builds only to delete
+        // orphans: to order the deletes, and to find what holds data. The
+        // operator keeps no copy of the live objects for a run without any.
+        let deletes = decided
+            .actions
+            .iter()
+            .any(|a| matches!(a, ChangeAction::Orphan(_)));
+        let live: Vec<Value> = if deletes {
+            crate::cluster::apply::baseline_manifests(
+                sweep
+                    .managed
+                    .iter()
+                    .map(|obj| without_managed_fields(obj))
+                    .collect(),
+                decided.orphan_manifests,
+            )
+        } else {
+            Vec::new()
+        };
         // The operator asks no one. It replaces an object with its data
         // only while it deploys a record whose list names that object, which
         // the CLI wrote from the plan the person saw. A repair the operator
@@ -299,6 +312,8 @@ impl LivePlan {
             replaced.sort();
             return Err(LivePlanError::DataLoss(DataLoss { replaced }));
         }
+        // Every manifest here is a live object, so the edges come from this
+        // Kix cluster's revisions.
         let prior = ledger.prior(live);
         let drift_not_reverted = decided.drift_not_reverted;
         let unknown = decided.unknown;
@@ -547,7 +562,7 @@ fn decided_changes(
     let orphan_manifests = orphans
         .iter()
         .filter_map(|rid| match live.get(rid) {
-            Live::Present(obj) => Some(to_manifest_value(obj)),
+            Live::Present(obj) => Some(without_managed_fields(obj)),
             Live::Absent | Live::Unserved | Live::Unread => None,
         })
         .collect();
@@ -651,7 +666,7 @@ mod tests {
     /// operator's deploy does.
     fn notes_changes(
         desired: &[Value],
-        objects: &[DynamicObject],
+        objects: &[Arc<DynamicObject>],
         tenancy: &Tenancy,
     ) -> (Vec<ChangeAction>, Vec<SharedOrphan>) {
         use crate::cluster::revision::convert;
@@ -669,7 +684,7 @@ mod tests {
         let tenancy = &tenancy.with_conversion(&conversion);
         let ledger = Ledger::of(tenancy, true).unwrap();
         let made = objects_of_build(desired, None);
-        let live = LiveObjects::of(objects.iter().cloned(), []);
+        let live = LiveObjects::of(objects.iter().map(|o| DynamicObject::clone(o)), []);
         let decided = decided_changes(desired, &made, &live, &ledger, tenancy).unwrap();
         (decided.actions, decided.shared)
     }
@@ -790,7 +805,7 @@ mod tests {
         let live_job: DynamicObject = serde_json::from_value(failed(rerun_job("h-job"))).unwrap();
         let tenancy = Tenancy::fixture(&[record("a", "a2")], "a");
         let desired = [rerun_job("h-job")];
-        let (actions, _) = notes_changes(&desired, std::slice::from_ref(&live_job), &tenancy);
+        let (actions, _) = notes_changes(&desired, &[Arc::new(live_job)], &tenancy);
         let graph = ResourceGraph::from_manifests(&desired).unwrap();
         let mut operator = LivePlan {
             client: client.clone(),
@@ -874,6 +889,7 @@ mod tests {
             .find(|m| ResourceId::from_value(m) == plan.orphans()[0])
             .unwrap();
         assert_eq!(keys::get(manifest, keys::IDENTITY_HASH), Some("h-stale"));
+        assert!(manifest["metadata"].get("managedFields").is_none());
     }
 
     /// A record's cluster comes from its label before `spec.cluster`, and
@@ -1677,6 +1693,32 @@ mod tests {
             )
             .await
             .unwrap()
+        }
+
+        /// A repair with nothing to delete keeps no copy of the live objects,
+        /// which on a large cluster would double the operator's memory.
+        #[tokio::test]
+        async fn a_repair_without_orphans_keeps_no_live_manifests() {
+            let graph = build(&[config_map("one", "1"), config_map("two", "2")]);
+            let live: Vec<Value> = manifests(&graph)
+                .into_iter()
+                .filter(|m| !crate::manifest::lifecycle::is_record(m))
+                .map(without_graph_notes)
+                .collect();
+            let (api, record) = cluster(&graph, &live).await;
+            let sweep = async |graph: &StoreGraph| {
+                let set = RevisionSet::of("a", graph);
+                LivePlan::sweep(&api.client(), &record, &manifests(graph), Some(set), false)
+                    .await
+                    .unwrap()
+            };
+            let plan = sweep(&graph).await;
+            assert!(plan.orphans().is_empty());
+            assert!(plan.prior.manifests.is_empty());
+
+            let plan = sweep(&build(&[config_map("one", "1")])).await;
+            assert_eq!(names(plan.orphans()), ["two"]);
+            assert_eq!(plan.prior.manifests.len(), 2);
         }
 
         /// Run the operator's repair `plan`, going on past a failed object.

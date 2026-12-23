@@ -131,7 +131,9 @@ at once. If every workload in an instance can safely share zones or nodes, lower
 
 At `zone` availability, `kix check` and `kix build` fail with `[K1040]` if a
 workload requests more replicas than the declared zones can hold, and the error
-message shows the `replicasPerDomain` count needed to fit them.
+message shows the `replicasPerDomain` count needed to fit them. An autoscaler
+whose maximum is above that limit fails the build with `[K3184]`. Lower its
+maximum, or set `availability` on the instance to `"node"`.
 
 ## Check Pending replicas during a node drain
 

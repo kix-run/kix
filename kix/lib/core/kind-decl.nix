@@ -16,8 +16,8 @@ in
 rec {
 
   # Validate a readiness declaration, allowing null to omit it. The ready
-  # rule is { path; equals; }, { path; notEquals; }, or { condition; }. Three
-  # optional keys sit beside it:
+  # rule is { path; equals; }, { path; notEquals; }, { path; present = true; },
+  # or { condition; }. Three optional keys sit beside it:
   # - `failed` lists the states that mean the custom resource will not become
   #   ready until its spec changes, so `kix deploy` stops waiting as soon as
   #   one matches.
@@ -60,6 +60,15 @@ rec {
           ]
         && isPointer ready.path
         && builtins.isString ready.notEquals;
+      isPresentForm =
+        builtins.isAttrs ready
+        &&
+          builtins.attrNames ready == [
+            "path"
+            "present"
+          ]
+        && isPointer ready.path
+        && ready.present == true;
       isConditionForm =
         builtins.isAttrs ready
         && builtins.attrNames ready == [ "condition" ]
@@ -165,15 +174,17 @@ rec {
     in
     if readiness == null then
       null
-    else if !(isPathForm || isPathNotForm || isConditionForm) then
+    else if !(isPathForm || isPathNotForm || isPresentForm || isConditionForm) then
       fail ''
         ${context}: readiness declaration for ${groupKind} must be one of
           { path = "/status/..."; equals = "<value>"; }
           { path = "/status/..."; notEquals = "<value>"; }
+          { path = "/status/..."; present = true; }
           { condition = { type = "<Type>"; status = "True"; }; }
         (path: a JSON pointer string starting with "/"; every value a string,
         and equals = "true" or "3" also matches a JSON true or 3 at the path;
         notEquals is ready while the path is absent or holds another value;
+        present is ready once the path holds a value that is not null or empty;
         no other keys except the optional `failed`, `observedGeneration`, and
         `pendingRestart`)
       ''
