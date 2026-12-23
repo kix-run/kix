@@ -140,6 +140,7 @@ fn the_saved_objects_server_is_read_only() {
         "",
         false,
     );
+    let list: Value = serde_json::from_str(&list).unwrap();
     assert_eq!(
         (code, list["items"].as_array().map(Vec::len)),
         (200, Some(0))
@@ -160,7 +161,7 @@ fn a_list_selects_by_label_and_field() {
     let saved = SavedObjects::of_values([pod("a", "shop"), pod("b", "blog"), pod("c", "docs")]);
     let server = Server {
         served: saved.served(),
-        objects: saved.objects().to_vec(),
+        objects: saved.objects.clone(),
     };
     let names = |query: &str| -> Vec<String> {
         let (code, list) = server.answer(
@@ -170,6 +171,7 @@ fn a_list_selects_by_label_and_field() {
             false,
         );
         assert_eq!(code, 200, "{list}");
+        let list: Value = serde_json::from_str(&list).unwrap();
         list["items"]
             .as_array()
             .unwrap()
@@ -216,8 +218,8 @@ fn saved_objects_come_from_lists_documents_and_folders() {
     )
     .unwrap();
     let saved = SavedObjects::read(&[dir.path().to_path_buf()]).unwrap();
-    let names: Vec<(&str, &str)> = saved
-        .objects()
+    let objects = saved.objects();
+    let names: Vec<(&str, &str)> = objects
         .iter()
         .map(|o| {
             (

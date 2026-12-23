@@ -16,13 +16,18 @@
 //! it lacks as not read rather than missing. `/version` answers 404, because a
 //! listing does not say the Kubernetes version.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use bytes::Bytes;
 use http_body_util::Full;
 use kube::Client;
 use kube::core::{ApiResource, GroupVersionKind};
+use serde::de::{
+    DeserializeSeed, Deserializer, Error as _, IgnoredAny, MapAccess, SeqAccess, Visitor,
+};
 use serde_json::{Value, json};
 
 use crate::manifest::keys;
@@ -64,10 +69,61 @@ struct Served {
     namespaced: bool,
 }
 
+/// One saved object, as compact JSON text and the fields a request selects
+/// it by. A cluster's objects parsed into [`Value`]s take several times the
+/// memory of their text.
+#[derive(Debug)]
+struct Saved {
+    group: String,
+    version: String,
+    kind: String,
+    namespace: Option<String>,
+    name: Option<String>,
+    labels: BTreeMap<String, String>,
+    has_managed_fields: bool,
+    json: Box<str>,
+}
+
+impl Saved {
+    /// Return `object` as a saved object, or `None` when it has no
+    /// `apiVersion` or no `kind`.
+    fn of(object: &Value) -> Option<Saved> {
+        let api_version = object["apiVersion"].as_str()?;
+        let kind = object["kind"].as_str()?;
+        let metadata = &object["metadata"];
+        let text = |key: &str| metadata[key].as_str().map(str::to_string);
+        Some(Saved {
+            group: group_of(api_version).to_string(),
+            version: api_version
+                .rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .to_string(),
+            kind: kind.to_string(),
+            namespace: text("namespace"),
+            name: text("name"),
+            labels: metadata["labels"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+                .collect(),
+            has_managed_fields: !metadata["managedFields"].is_null(),
+            json: object.to_string().into_boxed_str(),
+        })
+    }
+}
+
+/// What tells one saved object from another: its group, kind, namespace, and
+/// name.
+type Key = (String, String, Option<String>, Option<String>);
+
 /// Objects saved from a Kubernetes cluster.
 #[derive(Debug, Clone, Default)]
 pub struct SavedObjects {
-    objects: Vec<Value>,
+    objects: Vec<Arc<Saved>>,
+    /// The position in `objects` of each object.
+    positions: HashMap<Key, usize>,
     /// Where the objects came from, as given: file paths, folders, or `-`
     /// for standard input.
     sources: Vec<String>,
@@ -89,7 +145,9 @@ impl SavedObjects {
                         source,
                     },
                 )?;
-                saved.add_text("standard input", &text)?;
+                if !saved.add_json_list(text.as_bytes()) {
+                    saved.add_text("standard input", &text)?;
+                }
             } else if path.is_dir() {
                 let files = files_in(path)?;
                 if files.is_empty() {
@@ -103,11 +161,8 @@ impl SavedObjects {
             }
             saved.sources.push(shown);
         }
-        let stripped = !saved.objects.is_empty()
-            && saved
-                .objects
-                .iter()
-                .all(|o| o["metadata"]["managedFields"].is_null());
+        let stripped =
+            !saved.objects.is_empty() && saved.objects.iter().all(|o| !o.has_managed_fields);
         if stripped {
             return Err(SavedError::NoManagedFields);
         }
@@ -119,7 +174,7 @@ impl SavedObjects {
     pub fn of_values(objects: impl IntoIterator<Item = Value>) -> SavedObjects {
         let mut saved = SavedObjects::default();
         for value in objects {
-            for object in flatten(value) {
+            for object in flatten(value).iter().filter_map(Saved::of) {
                 saved.insert(object);
             }
         }
@@ -131,18 +186,45 @@ impl SavedObjects {
         &self.sources
     }
 
-    /// Return the saved objects.
-    pub fn objects(&self) -> &[Value] {
-        &self.objects
+    /// Return the saved objects, parsed, for tests.
+    #[cfg(test)]
+    fn objects(&self) -> Vec<Value> {
+        self.objects
+            .iter()
+            .map(|o| serde_json::from_str(&o.json).expect("saved text is JSON"))
+            .collect()
     }
 
     fn add_file(&mut self, path: &Path) -> Result<(), SavedError> {
         let shown = path.display().to_string();
-        let text = std::fs::read_to_string(path).map_err(|source| SavedError::Read {
+        let unread = |source| SavedError::Read {
             path: shown.clone(),
             source,
-        })?;
+        };
+        let file = std::fs::File::open(path).map_err(unread)?;
+        if self.add_json_list(std::io::BufReader::new(file)) {
+            return Ok(());
+        }
+        let text = std::fs::read_to_string(path).map_err(unread)?;
         self.add_text(&shown, &text)
+    }
+
+    /// Add the items of the JSON `List` in `reader`, as `kubectl get -o json`
+    /// writes one, parsing one item at a time. Return whether `reader` held
+    /// such a list and nothing else. When it did not, nothing is added, and
+    /// [`SavedObjects::add_text`] reads the text or says what is wrong with it.
+    fn add_json_list(&mut self, reader: impl std::io::Read) -> bool {
+        let mut items = Vec::new();
+        let mut json = serde_json::Deserializer::from_reader(reader);
+        let is_list = json
+            .deserialize_map(ListReader(&mut items))
+            .is_ok_and(|is_list| is_list && json.end().is_ok());
+        if is_list {
+            for item in items {
+                self.insert(item);
+            }
+        }
+        is_list
     }
 
     fn add_text(&mut self, shown: &str, text: &str) -> Result<(), SavedError> {
@@ -162,12 +244,10 @@ impl SavedObjects {
         let mut index = 0;
         for document in documents.into_iter().filter(|d| !d.is_null()) {
             for object in flatten(document) {
-                if object["apiVersion"].as_str().is_none() || object["kind"].as_str().is_none() {
-                    return Err(SavedError::NoKind {
-                        path: shown.to_string(),
-                        number: index + 1,
-                    });
-                }
+                let object = Saved::of(&object).ok_or_else(|| SavedError::NoKind {
+                    path: shown.to_string(),
+                    number: index + 1,
+                })?;
                 self.insert(object);
                 index += 1;
             }
@@ -175,19 +255,20 @@ impl SavedObjects {
         Ok(())
     }
 
-    fn insert(&mut self, object: Value) {
-        let key = |o: &Value| {
-            (
-                group_of(o["apiVersion"].as_str().unwrap_or_default()).to_string(),
-                o["kind"].clone(),
-                o["metadata"]["namespace"].clone(),
-                o["metadata"]["name"].clone(),
-            )
-        };
-        let wanted = key(&object);
-        match self.objects.iter().position(|o| key(o) == wanted) {
-            Some(i) => self.objects[i] = object,
-            None => self.objects.push(object),
+    fn insert(&mut self, object: Saved) {
+        let key = (
+            object.group.clone(),
+            object.kind.clone(),
+            object.namespace.clone(),
+            object.name.clone(),
+        );
+        let object = Arc::new(object);
+        match self.positions.get(&key) {
+            Some(i) => self.objects[*i] = object,
+            None => {
+                self.positions.insert(key, self.objects.len());
+                self.objects.push(object);
+            }
         }
     }
 
@@ -196,14 +277,16 @@ impl SavedObjects {
     fn served(&self) -> Vec<Served> {
         let mut served: Vec<Served> = Vec::new();
         for object in &self.objects {
-            let api_version = object["apiVersion"].as_str().unwrap_or_default();
-            let kind = object["kind"].as_str().unwrap_or_default();
-            let group = group_of(api_version);
-            let version = api_version.rsplit('/').next().unwrap_or_default();
-            let namespaced = object["metadata"]["namespace"].as_str().is_some();
+            let Saved {
+                group,
+                version,
+                kind,
+                ..
+            } = object.as_ref();
+            let namespaced = object.namespace.is_some();
             match served
                 .iter_mut()
-                .find(|s| s.group == group && s.version == version && s.kind == kind)
+                .find(|s| s.group == *group && s.version == *version && s.kind == *kind)
             {
                 Some(s) => s.namespaced |= namespaced,
                 None => served.push(Served {
@@ -240,7 +323,7 @@ impl SavedObjects {
     /// Return a client whose requests this process answers from the saved
     /// objects. It opens no connection.
     pub fn client(&self) -> Client {
-        let server = std::sync::Arc::new(Server {
+        let server = Arc::new(Server {
             served: self.served(),
             objects: self.objects.clone(),
         });
@@ -259,7 +342,7 @@ impl SavedObjects {
                 let response = http::Response::builder()
                     .status(status)
                     .header("content-type", "application/json")
-                    .body(Full::new(Bytes::from(body.to_string())))
+                    .body(Full::new(Bytes::from(body)))
                     .expect("a response from a status code and a JSON body");
                 Ok::<_, std::convert::Infallible>(response)
             }
@@ -268,6 +351,65 @@ impl SavedObjects {
         // needs no session.
         #[allow(clippy::disallowed_methods)]
         Client::new(service, "default")
+    }
+}
+
+/// Reads a `List` document into the vector, and returns whether the document
+/// is one. `kind` may come after `items`, as it does in kubectl's output.
+struct ListReader<'a>(&'a mut Vec<Saved>);
+
+impl<'de> Visitor<'de> for ListReader<'_> {
+    type Value = bool;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("a List of objects")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<bool, A::Error> {
+        let (mut is_list, mut has_items) = (false, false);
+        while let Some(key) = map.next_key::<String>()? {
+            match key.as_str() {
+                "kind" => is_list = map.next_value::<String>()?.ends_with("List"),
+                "items" => {
+                    map.next_value_seed(ItemsReader(&mut *self.0))?;
+                    has_items = true;
+                }
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(is_list && has_items)
+    }
+}
+
+/// Reads the `items` of a `List` into the vector.
+struct ItemsReader<'a>(&'a mut Vec<Saved>);
+
+impl<'de> DeserializeSeed<'de> for ItemsReader<'_> {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_seq(self)
+    }
+}
+
+impl<'de> Visitor<'de> for ItemsReader<'_> {
+    type Value = ();
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("the items of a List")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+        while let Some(item) = seq.next_element::<Value>()? {
+            for object in flatten(item) {
+                let object = Saved::of(&object)
+                    .ok_or_else(|| A::Error::custom("an item has no apiVersion or kind"))?;
+                self.0.push(object);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -325,7 +467,7 @@ fn plural_of(group: &str, version: &str, kind: &str) -> String {
 /// The read-only API server [`SavedObjects::client`] talks to.
 struct Server {
     served: Vec<Served>,
-    objects: Vec<Value>,
+    objects: Vec<Arc<Saved>>,
 }
 
 impl Server {
@@ -335,7 +477,7 @@ impl Server {
         path: &str,
         query: &str,
         aggregated: bool,
-    ) -> (u16, Value) {
+    ) -> (u16, String) {
         if method != http::Method::GET {
             return status(
                 405,
@@ -351,8 +493,8 @@ impl Server {
                     "saved objects are served with aggregated discovery only",
                 );
             }
-            "api" => return (200, self.discovery(true)),
-            "apis" => return (200, self.discovery(false)),
+            "api" => return (200, self.discovery(true).to_string()),
+            "apis" => return (200, self.discovery(false).to_string()),
             _ => {}
         }
         let Some(target) = self.target(path) else {
@@ -368,22 +510,28 @@ impl Server {
             .filter(|o| target.holds(o) && selector.matches(o));
         match &target.name {
             Some(name) => match found.next() {
-                Some(object) => (200, object.clone()),
+                Some(object) => (200, object.json.to_string()),
                 None => status(
                     404,
                     "NotFound",
                     &format!("{} '{name}' not found", target.served.plural),
                 ),
             },
-            None => (
-                200,
-                json!({
-                    "apiVersion": target.api_version(),
-                    "kind": format!("{}List", target.served.kind),
-                    "metadata": { "resourceVersion": "" },
-                    "items": found.cloned().collect::<Vec<Value>>(),
-                }),
-            ),
+            None => {
+                let mut body = format!(
+                    r#"{{"apiVersion":{},"kind":{},"metadata":{{"resourceVersion":""}},"items":["#,
+                    json!(target.api_version()),
+                    json!(format!("{}List", target.served.kind)),
+                );
+                for (i, object) in found.enumerate() {
+                    if i > 0 {
+                        body.push(',');
+                    }
+                    body.push_str(&object.json);
+                }
+                body.push_str("]}");
+                (200, body)
+            }
         }
     }
 
@@ -481,15 +629,11 @@ impl Target<'_> {
 
     /// Return whether `o` is an object this target asks for. Any version of
     /// the kind's group answers, as the API server converts between them.
-    fn holds(&self, o: &Value) -> bool {
-        let meta = &o["metadata"];
-        o["kind"] == self.served.kind.as_str()
-            && group_of(o["apiVersion"].as_str().unwrap_or_default()) == self.served.group
-            && self
-                .namespace
-                .as_deref()
-                .is_none_or(|ns| meta["namespace"] == ns)
-            && self.name.as_deref().is_none_or(|n| meta["name"] == n)
+    fn holds(&self, o: &Saved) -> bool {
+        o.kind == self.served.kind
+            && o.group == self.served.group
+            && (self.namespace.is_none() || o.namespace == self.namespace)
+            && (self.name.is_none() || o.name == self.name)
     }
 }
 
@@ -542,8 +686,8 @@ impl Selector {
         Ok(selector)
     }
 
-    fn matches(&self, o: &Value) -> bool {
-        let label = |k: &str| o["metadata"]["labels"][k].as_str();
+    fn matches(&self, o: &Saved) -> bool {
+        let label = |k: &str| o.labels.get(k).map(String::as_str);
         let labels = self.labels.iter().all(|term| match term {
             Term::Exists(k) => label(k).is_some(),
             Term::Absent(k) => label(k).is_none(),
@@ -551,8 +695,11 @@ impl Selector {
             Term::NotIn(k, values) => label(k).is_none_or(|v| !values.iter().any(|w| w == v)),
         });
         let fields = self.fields.iter().all(|(field, wanted)| {
-            let key = field.trim_start_matches("metadata.");
-            o["metadata"][key].as_str().unwrap_or_default() == wanted
+            let found = match field.as_str() {
+                "metadata.namespace" => &o.namespace,
+                _ => &o.name,
+            };
+            found.as_deref().unwrap_or_default() == wanted
         });
         labels && fields
     }
@@ -629,7 +776,7 @@ fn decode(value: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn status(code: u16, reason: &str, message: &str) -> (u16, Value) {
+fn status(code: u16, reason: &str, message: &str) -> (u16, String) {
     (
         code,
         json!({
@@ -640,7 +787,8 @@ fn status(code: u16, reason: &str, message: &str) -> (u16, Value) {
             "reason": reason,
             "message": message,
             "code": code,
-        }),
+        })
+        .to_string(),
     )
 }
 
