@@ -125,7 +125,7 @@ kix.buildCluster {
                 slow_query_log = true;
               };
               backup = {
-                schedule = "@daily";
+                schedule = "0 2 * * *";
                 retention = "7d";
               };
               extraSpec.timeZone = "UTC";

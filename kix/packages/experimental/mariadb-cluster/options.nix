@@ -111,7 +111,7 @@ in
     schedule = lib.mkOption {
       type = lib.types.nonEmptyStr;
       default = "0 0 * * *";
-      description = "When to take a backup, in UTC: five cron fields, or `@yearly`, `@annually`, `@monthly`, `@weekly`, `@daily`, `@midnight`, or `@hourly`. The first backup starts right after the first deploy.";
+      description = "When to take a backup, in UTC, as five cron fields. The first backup starts right after the first deploy.";
     };
     retention = lib.mkOption {
       type = kix.types.promDuration;

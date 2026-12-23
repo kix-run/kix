@@ -268,14 +268,13 @@ let
   # Convert a Prometheus duration to one Go parses.
   goDuration = d: kix.durations.fromSeconds (kix.durations.toSeconds d);
 
+  # The operator's parser takes five fields and no names such as "@daily"
+  # (api/v1alpha1/base_types.go upstream).
   scheduleOk =
     schedule:
-    if lib.hasPrefix "@" schedule then
-      builtins.match "@(yearly|annually|monthly|weekly|daily|midnight|hourly)" schedule != null
-    else
-      builtins.length (
-        builtins.filter builtins.isString (builtins.split "[[:space:]]+" (lib.trim schedule))
-      ) == 5;
+    builtins.length (
+      builtins.filter builtins.isString (builtins.split "[[:space:]]+" (lib.trim schedule))
+    ) == 5;
 
   # MariaDB reads "-" and "_" alike in a variable's name, and ignores an
   # unknown variable that starts with "loose_".
@@ -367,7 +366,7 @@ in
       {
         assertion = scheduleOk config.backup.schedule;
         option = "backup.schedule";
-        message = "backup.schedule is \"${config.backup.schedule}\", which is not five cron fields or a name such as \"@daily\".";
+        message = "backup.schedule is \"${config.backup.schedule}\", which is not five cron fields. mariadb-operator does not accept names such as \"@daily\".";
         fix = "Write minute, hour, day of month, month, and day of week, such as \"0 2 * * *\" for 02:00 UTC every day.";
       }
       {
@@ -732,13 +731,19 @@ in
           backoffLimit = 5;
         }
         // stagingStorage;
-        # A schedule has no state to wait for. The alerts report a backup that
-        # fails or does not run.
+        # Every backup object here has a schedule, and is ready as soon as it
+        # exists. The kind's rule waits for a backup to complete, which a
+        # suspended schedule never does. The alerts report a backup that fails
+        # or does not run.
         mkBackup =
           args:
           scope.mkCR operator.crds.PhysicalBackup (
             {
-              readiness = null;
+              readiness = {
+                path = "/spec/mariaDbRef/name";
+                equals = name;
+                observedGeneration = false;
+              };
             }
             // args
           );

@@ -446,7 +446,7 @@ in
         settings = messages { settings.log-bin = "other"; };
         prefixed = messages { settings.loose_rpl_semi_sync_master_enabled = false; };
         otherSetting = messages { settings.max_connections = 500; };
-        schedule = messages { backup.schedule = "daily"; };
+        schedule = messages { backup.schedule = "@daily"; };
         tag = messages { image.tag = "lts"; };
         single = messages {
           replicas = 1;
@@ -566,6 +566,9 @@ in
           inherit (mariadbOf all) spec;
           backups = prefixes "PhysicalBackup";
           archives = prefixes "PointInTimeRecovery";
+          readiness = map (o: builtins.fromJSON o.metadata.annotations.${kixKeys.readiness}) (
+            ofKind "PhysicalBackup" all
+          );
           s3 = (byName "mariadb-backup" (ofKind "PhysicalBackup" all)).spec.storage.s3;
         };
       one = objects { replicas = 1; };
@@ -595,6 +598,10 @@ in
         three.spec.replication.replica.bootstrapFrom.physicalBackupTemplateRef.name
         == "mariadb-replica-seed"
       && noArchive.archives == { }
+      # The MariaDB waits for the replica seed, whose suspended schedule never
+      # reports Complete=True.
+      && builtins.all (rule: rule.path or null == "/spec/mariaDbRef/name") three.readiness
+      && builtins.length three.readiness == 2
     )
     || throw "mariadb-cluster backups: ${
       builtins.toJSON {
