@@ -178,6 +178,16 @@
 # time of the backup. When a backup came due while no operator ran, the operator
 # takes one as soon as it is back, if there was an earlier scheduled backup.
 #
+# Restoring to a moment between two backups: name the last backup before that
+# moment, and add `pitr: { type: date, date: "2026-01-31 12:00:00" }`, in UTC, to
+# the `spec` of the restore. The oplog has to be in the store first. Wait until
+# `status.latestRestorableTime` of the backup is later than the moment.
+#
+# After a restore: a `logical` restore replaces the collections in the backup, and
+# leaves the collections that were created later. Drop those yourself. After a
+# `physical` restore, the PerconaServerMongoDBRestore is `ready` before MongoDB
+# is. Wait until the PerconaServerMongoDB is `ready` too.
+#
 # Deleting a backup: with `backup.keep` set, deleting a scheduled
 # PerconaServerMongoDBBackup, or its namespace, also deletes its files in the
 # store, and the oplog up to the end of that backup. With `backup.keep` null the
