@@ -628,8 +628,10 @@ in
                 labels."strimzi.io/cluster" = name;
                 inherit annotations spec;
               }
-              # The operator writes no status for the pools of a paused Kafka.
-              // lib.optionalAttrs (!config.paused) {
+              # The operator writes no status for the pools of a paused Kafka. A
+              # broker that Strimzi keeps without Cruise Control shows as failed
+              # on the Kafka.
+              // lib.optionalAttrs (!config.paused && rebalancing) {
                 readiness = {
                   # The operator keeps the old volumes and carries on when it
                   # cannot make a storage change.

@@ -583,6 +583,15 @@ in
             ;
         in
         [ condition.type ] ++ map (f: f.condition.reason) failed;
+      # The pool must not wait for a number that never comes.
+      waitsForNumber =
+        rebalancing:
+        (readinessOf (
+          poolOf "broker" {
+            config.rebalancing.enabled = rebalancing;
+            modules = [ zone ];
+          }
+        )).path == "/status/replicas";
       without = reasons { rebalancing.enabled = false; };
       with' = reasons { };
     in
@@ -590,6 +599,8 @@ in
       builtins.elem "ScaleDownPreventionCheck" without
       && builtins.elem "Ready" without
       && lib.remove "ScaleDownPreventionCheck" without == with'
+      && waitsForNumber true
+      && !(waitsForNumber false)
     )
     || throw "Kafka readiness: ${builtins.toJSON { inherit without with'; }}";
 
