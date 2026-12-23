@@ -97,7 +97,7 @@ use std::time::Duration;
 
 use kube::{
     Client,
-    api::{DeleteParams, DynamicObject, Preconditions},
+    api::{DeleteParams, DynamicObject, Preconditions, PropagationPolicy},
     discovery::{ApiResource, Scope},
 };
 use thiserror::Error;
@@ -300,6 +300,10 @@ impl PruneGuard {
                 uid: uid.clone(),
                 resource_version: obj.metadata.resource_version.clone(),
             }),
+            propagation_policy: params
+                .propagation_policy
+                .clone()
+                .map(|policy| after_finalizers(policy, &finalizers)),
             ..params.clone()
         };
         match api.delete(&rid.name, &params).await {
@@ -334,6 +338,21 @@ impl PruneGuard {
         let read = std::sync::Arc::new(read);
         *slot = Some(read.clone());
         Ok(read)
+    }
+}
+
+/// Return how to delete an object with these `finalizers` when its place in
+/// the order asks for `policy`. A foreground delete makes Kubernetes delete
+/// what the object owns at once, while the object still waits for its
+/// finalizers. A controller can refuse to remove its finalizer because the
+/// object is in use, as Rook does for a CephCluster with volumes, and the
+/// daemons and keys that serve those volumes would already be gone. In the
+/// background, Kubernetes deletes what the object owns only after the last
+/// finalizer is removed.
+fn after_finalizers(policy: PropagationPolicy, finalizers: &[String]) -> PropagationPolicy {
+    match policy {
+        PropagationPolicy::Foreground if !finalizers.is_empty() => PropagationPolicy::Background,
+        policy => policy,
     }
 }
 
@@ -1629,6 +1648,30 @@ mod tests {
         // Once the controller has cleaned up, the custom resource goes and the
         // next walk deletes the controller.
         api.remove_finalizers("Secret", "child");
+        assert!(api.names("ConfigMap").is_empty());
+        assert!(api.names("Secret").is_empty());
+    }
+
+    /// A custom resource with a finalizer keeps what its controller made for
+    /// it until the finalizer is gone, because the controller may refuse the
+    /// deletion while the resource is in use.
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_deletion_leaves_what_the_object_owns() {
+        let (api, order) = custom_resource_with_a_child("controller:", true);
+        api.patch_object("ConfigMap", "cr", |cr| {
+            cr["metadata"]["finalizers"] = json!(["example.com/in-use"]);
+        });
+        api.remove_finalizers("Secret", "child");
+        let removals = walk(&api, order, &CancelToken::new()).await;
+        let Removal::Stuck(stuck) = removal(&removals, "cr") else {
+            panic!("{removals:?}");
+        };
+        assert_eq!(stuck.finalizers, vec!["example.com/in-use"]);
+        assert_eq!(api.names("Secret"), vec!["child"]);
+        assert_eq!(api.names("Deployment"), vec!["operator"]);
+
+        // Once the controller agrees, both go.
+        api.remove_finalizers("ConfigMap", "cr");
         assert!(api.names("ConfigMap").is_empty());
         assert!(api.names("Secret").is_empty());
     }

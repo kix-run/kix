@@ -143,10 +143,11 @@ any other removed resource, unless another Kix cluster still deploys them. A res
 gc deletes it is reported, not counted as a failure.
 
 Like `kix deploy --prune`, `kix gc` deletes most resources with `Background`
-propagation. For custom resources whose CRD declaration sets `controller`,
-`kix gc` uses `Foreground` propagation instead. That keeps the custom resource
-on the cluster until Kubernetes deletes any owned child objects that block its
-deletion. `kix gc` runs independent deletes in parallel and waits for each resource
+propagation. For custom resources whose CRD declaration sets `controller` and that have no
+finalizer, `kix gc` uses `Foreground` propagation instead. That keeps the custom
+resource on the cluster until Kubernetes deletes any owned child objects that
+block its deletion. With a finalizer, the controller may refuse the deletion, so
+Kubernetes deletes the owned objects only after the finalizer is gone. `kix gc` runs independent deletes in parallel and waits for each resource
 to be removed from the cluster. If a resource is already being deleted (marked
 in a `--full-scan` plan), `kix gc` waits for that deletion instead of sending a
 second delete request. It stops waiting if no finalizer is removed within
