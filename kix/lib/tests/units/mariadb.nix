@@ -384,6 +384,10 @@ in
       && repl.semiSyncWaitPoint == "AfterSync"
       && repl.semiSyncBootAsReplica
       && repl.syncBinlog == 1
+      # Without both, a replica loses rows with no error after a failover.
+      && repl.gtidStrictMode == false
+      && lib.hasInfix "log_slave_updates=ON" zone.myCnf
+      && !(lib.hasInfix "log_slave_updates" one.myCnf)
       && repl.primary == { autoFailover = true; }
       && !(repl.replica ? recovery)
       && zone.podDisruptionBudget == { maxUnavailable = 1; }

@@ -761,6 +761,10 @@ in
             # down for longer than this must be filled again.
             binlog_expire_logs_seconds = 604800;
             max_binlog_size = 268435456;
+            # Every server keeps the whole history in its own binary log, so
+            # that any of them can bring the others up to date. See
+            # gtidStrictMode below.
+            log_slave_updates = true;
           }
           // lib.mapAttrs' (k: v: lib.nameValuePair (canonical k) v) config.settings;
         settingText =
@@ -895,6 +899,11 @@ in
                   "replica"
                   "bootstrapFrom"
                 ]
+                # Belongs together with log_slave_updates.
+                [
+                  "replication"
+                  "gtidStrictMode"
+                ]
                 {
                   path = [
                     "replication"
@@ -984,6 +993,16 @@ in
                     autoFailover = true;
                   }
                   // lib.optionalAttrs (existing != null) { podIndex = existing.primary; };
+                  # When the primary is lost, the operator clears the position
+                  # of every other replica (configureReplicaOpts in
+                  # pkg/controller/replication/switchover.go upstream). With
+                  # its defaults, a replica then reads the new primary's binary
+                  # log from the beginning: it misses rows, or repeats old
+                  # statements, and reports no error. Strict mode is off so
+                  # that a server with log_slave_updates takes its position
+                  # from its own binary log instead. A server with transactions
+                  # that the new primary lacks still stops with an error.
+                  gtidStrictMode = false;
                   semiSyncEnabled = true;
                   semiSyncWaitPoint = "AfterSync";
                   semiSyncAckTimeout = goDuration config.replication.acknowledgementTimeout;
