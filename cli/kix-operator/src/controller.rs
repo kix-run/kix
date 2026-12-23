@@ -965,7 +965,9 @@ async fn after_run(
         Ok(r) if reconcile == Reconcile::Repair && r.failed > 0 => {
             tracing::error!(
                 name,
+                created = r.created,
                 configured = r.configured,
+                unchanged = r.unchanged,
                 pruned = r.pruned,
                 failed = r.failed,
                 "Repair finished, but some objects could not be repaired"
@@ -1396,6 +1398,7 @@ pub fn error_policy(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::observer::tests::CapturedLog;
     use kix::cluster::binding::Connection;
     use kix::cluster::discovery;
 
@@ -2506,6 +2509,44 @@ mod tests {
         );
         assert_eq!(status["phase"], PHASE_ACTIVE);
         assert_eq!(status["failedAttempts"], 0);
+    }
+
+    /// The log line that closes a run counts the objects the run left
+    /// unchanged, also when a repair could not repair an object.
+    #[tokio::test]
+    async fn the_summary_of_a_run_counts_the_unchanged_objects() {
+        let api = FakeApi::new([deploying(0)]);
+        let ctx = operator(&api, 0).await;
+        let DeployError::NodesFailed { partial, .. } = stopped() else {
+            unreachable!()
+        };
+        for (reconcile, failed, line) in [
+            (
+                Reconcile::Start,
+                DeployResult::default(),
+                "Reconciliation complete",
+            ),
+            (
+                Reconcile::Repair,
+                DeployResult::default(),
+                "Reconciliation complete",
+            ),
+            (Reconcile::Repair, partial, "Repair finished"),
+        ] {
+            let result = DeployResult {
+                configured: 1,
+                unchanged: 41,
+                ..failed
+            };
+            let log = CapturedLog::at(tracing::Level::INFO);
+            let _ = after_a_run(&api, &ctx, reconcile, Ok(result)).await;
+            let text = log.text();
+            assert!(
+                text.lines()
+                    .any(|l| l.contains(line) && l.contains("unchanged=41")),
+                "{text}"
+            );
+        }
     }
 
     /// A new request starts the count again: a Queued record submitted
