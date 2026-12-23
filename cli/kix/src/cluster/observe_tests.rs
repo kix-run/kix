@@ -715,6 +715,43 @@ fn a_load_balancer_service_without_an_address_is_not_ready() {
     assert_eq!(readiness_of(&served), Readiness::Ready);
 }
 
+/// `kix status` judges an Ingress only by a rule that Kix wrote on it.
+#[test]
+fn an_ingress_has_a_readiness_only_with_a_rule() {
+    let ingress = |annotations: Value, status: Value| -> DynamicObject {
+        serde_json::from_value(json!({
+            "apiVersion": "networking.k8s.io/v1",
+            "kind": "Ingress",
+            "metadata": {
+                "name": "hello",
+                "namespace": "demo",
+                "annotations": annotations,
+                "managedFields": [{"manager": "kix/demo", "operation": "Apply"}],
+            },
+            "status": {"loadBalancer": status},
+        }))
+        .unwrap()
+    };
+    let rule = json!({
+        keys::READINESS: r#"{"path":"/status/loadBalancer/ingress","present":true}"#
+    });
+    assert_eq!(
+        readiness_of(&ingress(json!({}), json!({}))),
+        Readiness::NotApplicable
+    );
+    assert_eq!(
+        readiness_of(&ingress(rule.clone(), json!({}))),
+        Readiness::NotReady("status.loadBalancer.ingress is not set yet".to_string())
+    );
+    assert_eq!(
+        readiness_of(&ingress(
+            rule,
+            json!({"ingress": [{"hostname": "lb.example.com"}]})
+        )),
+        Readiness::Ready
+    );
+}
+
 /// Return `index` with one more object of package `web/web`.
 fn with_object(
     mut index: RecordPackageIndex,

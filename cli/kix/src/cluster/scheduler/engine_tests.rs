@@ -3459,6 +3459,45 @@ async fn an_unchanged_immediate_kind_is_not_read() {
     assert!(ops.calls().contains(&Call::Migrate(cm)));
 }
 
+/// An Ingress waits only when it has a readiness rule, both when the deploy
+/// applies it and when it is unchanged and another object depends on it.
+#[tokio::test(start_paused = true)]
+async fn an_ingress_is_waited_for_only_with_a_rule() {
+    let ingress = |rule: Option<&str>| {
+        let mut v = m("Ingress", "web", &[]);
+        v["apiVersion"] = json!("networking.k8s.io/v1");
+        if let Some(rule) = rule {
+            v["metadata"]["annotations"][keys::READINESS] = json!(rule);
+        }
+        v
+    };
+    let address = r#"{"path":"/status/loadBalancer/ingress","present":true}"#;
+    for (rule, waits) in [
+        (None, false),
+        (Some(r#"{"unknown":true}"#), false),
+        (Some(address), true),
+    ] {
+        for skip in [&[][..], &["web"][..]] {
+            let manifests = vec![ingress(rule), m("Deployment", "d", &["web"])];
+            let web = ResourceId::from_value(&manifests[0]);
+            let ops = Arc::new(ScriptedOps::new());
+            run(
+                &ops,
+                plan_with_skips(&manifests, skip),
+                &config(quiet_watchdog()),
+                Arc::new(Recorder::default()),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                ready_starts(&ops).contains(&web),
+                waits,
+                "rule {rule:?}, unchanged {skip:?}"
+            );
+        }
+    }
+}
+
 /// An unchanged CRD is checked like any other predecessor but does not hold
 /// its dependents for a discovery refresh: its kinds were served before the
 /// run began.

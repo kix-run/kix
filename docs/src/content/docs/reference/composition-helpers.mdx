@@ -213,7 +213,7 @@ Some Ingress controllers route through a load balancer outside the cluster, such
 | `annotations` | Optional. Annotations for every `Ingress` that `kix.expose` creates. Annotations from the package or the instance replace them. |
 | `httpsFix` | Optional. A sentence that says how to give the load balancer a certificate. |
 
-`kix.expose` then adds no `tls` to the `Ingress`, because the load balancer does not use certificates from cert-manager. If the instance has a `clusterIssuer` and `scheme` is `"http"`, Kix warns (`library.clusterIssuerUnused`). The generated network policy allows traffic from outside the cluster to the exposed port. `experimental/aws-load-balancer-controller` sets this field.
+`kix.expose` then adds no `tls` to the `Ingress`, because the load balancer does not use certificates from cert-manager. If the instance has a `clusterIssuer` and `scheme` is `"http"`, Kix warns (`library.clusterIssuerUnused`). The generated network policy allows traffic from outside the cluster to the exposed port. The deploy waits until `status.loadBalancer.ingress` of the `Ingress` holds an address, so the controller must write it there. `experimental/aws-load-balancer-controller` sets this field.
 
 ### Publishing a second route
 

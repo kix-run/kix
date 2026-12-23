@@ -31,6 +31,9 @@ pub struct PlanNodeEntry {
     /// `Skip` tag, and an unchanged one still runs a task that reports a
     /// failed last run.
     pub rerun: Option<Value>,
+    /// Whether the manifest has a `kix.run/readiness` rule. An unchanged node
+    /// carries no manifest, and an Ingress waits only when it has a rule.
+    pub declares_readiness: bool,
 }
 
 /// What reading the last runs of a plan's Jobs found
@@ -123,6 +126,7 @@ impl DeployPlan {
                 action,
                 meta,
                 rerun,
+                declares_readiness: readiness::manifest_declares_readiness(&node.manifest),
             });
         }
 

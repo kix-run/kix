@@ -39,7 +39,8 @@ use crate::text::printable;
 
 pub(crate) use declared::served_crd_versions;
 pub use declared::{
-    check_readiness, declared_rule, is_immediate, is_immediate_kind, not_ready_reason,
+    check_readiness, declared_rule, has_declared_readiness, is_immediate, is_immediate_kind,
+    manifest_declares_readiness, not_ready_reason,
 };
 pub use deletion::{
     Controller, ControllerState, DeletePath, Deletion, Runner, STUCK_DELETE_ID, Stuck,
@@ -53,6 +54,7 @@ pub use terminal::{
     transient_pull_error,
 };
 
+use declared::has_address;
 pub(crate) use declared::{check_job_ready, daemonset_pending_restart};
 pub(crate) use deletion::wait_gone;
 pub(crate) use imports::{wait_for_expectations, wait_for_import_target};
@@ -193,6 +195,27 @@ fn load_balancer_advice(service: &DynamicObject) -> String {
              in the cluster definition so the build rejects LoadBalancer Services."
         ),
     }
+}
+
+/// Return what to do about an Ingress that got no address. The controller
+/// that creates the load balancer reports a failure as an event on the
+/// Ingress and in its log, and leaves the status empty.
+fn ingress_advice(ingress: &DynamicObject) -> String {
+    let namespace = ingress.metadata.namespace.as_deref().unwrap_or("default");
+    let name = ingress.metadata.name.as_deref().unwrap_or("unknown");
+    let class = ingress
+        .data
+        .pointer("/spec/ingressClassName")
+        .and_then(Value::as_str);
+    let controller = match class {
+        Some(class) => format!("the load balancer controller for ingress class \"{class}\""),
+        None => "the load balancer controller".to_string(),
+    };
+    format!(
+        "The ingress controller has published no address for Ingress {namespace}/{name}. Run \
+         `kubectl describe ingress -n {namespace} {name}` to see why in the Ingress's events. \
+         If the events give no reason, check that {controller} is running and read its log."
+    )
 }
 
 /// What this deploy changed that a readiness wait judges the live object
@@ -408,7 +431,9 @@ pub(crate) async fn wait_for_ready(
 ) -> Result<ReadinessResult, ReadinessError> {
     let (name, kind) = (rid.name.as_str(), rid.group_kind());
     let applied_at = changes.applied_at;
-    if is_immediate_kind(kind) {
+    // Only the live object says whether an Ingress has a rule, so the wait
+    // reads every Ingress.
+    if is_immediate_kind(kind, true) {
         return Ok(ReadinessResult::Ready);
     }
 
@@ -583,6 +608,9 @@ pub(crate) async fn wait_for_ready(
         if out_of_time && kind == kinds::SERVICE {
             lead = LOAD_BALANCER_WAIT_ID;
             message = format!("{message}. {}", load_balancer_advice(&obj));
+        }
+        if out_of_time && kind == kinds::INGRESS && !has_address(&obj.data) {
+            message = format!("{message}. {}", ingress_advice(&obj));
         }
         if out_of_time && !scan.awaiting_restart.is_empty() {
             let since = noted_at.map_or(Duration::ZERO, |at| now.saturating_duration_since(at));

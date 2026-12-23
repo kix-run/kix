@@ -514,6 +514,11 @@ in
       && !(ingress.spec ? tls && ingress.spec.tls != [ ])
       && !(builtins.elem "library.routePolicyMissing" warnings)
       && ingress.metadata.annotations."alb.ingress.kubernetes.io/target-type" == "ip"
+      &&
+        builtins.fromJSON ingress.metadata.annotations.${kixKeys.readiness} == {
+          path = "/status/loadBalancer/ingress";
+          present = true;
+        }
       && issuerUnused plain
       && !(issuerUnused tls)
     )

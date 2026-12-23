@@ -14,6 +14,7 @@
   byName,
   evalFails,
   netpolOn,
+  kixKeys,
   ...
 }:
 
@@ -894,6 +895,15 @@ in
         }).url == "http://web.example.test"
     )
     || throw "defaults: ${builtins.toJSON ingress}";
+
+  # An ingress controller without `out.externalRouter` may never write the
+  # status of an Ingress, so the Ingress carries no rule that waits for it.
+  lib-expose-in-cluster-ingress-has-no-readiness-rule =
+    let
+      ingress = byName "web" (ofKind "Ingress" (manifests (mkPolicyIngressCluster { })));
+    in
+    !(ingress.metadata.annotations ? ${kixKeys.readiness})
+    || throw "readiness rule on an Ingress of an in-cluster controller: ${builtins.toJSON ingress.metadata.annotations}";
 
   # A named route whose `<route>.ingress` options the package does not
   # declare fails the build, also when nothing routes to the instance. The

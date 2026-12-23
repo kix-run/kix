@@ -100,6 +100,7 @@ const KINDS: &[(&str, &str, &str, &str, bool)] = &[
     ("batch", "v1", "Job", "jobs", true),
     ("apps", "v1", "Deployment", "deployments", true),
     ("apps", "v1", "StatefulSet", "statefulsets", true),
+    ("networking.k8s.io", "v1", "Ingress", "ingresses", true),
     ("apps", "v1", "DaemonSet", "daemonsets", true),
     (
         "rbac.authorization.k8s.io",

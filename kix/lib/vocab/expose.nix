@@ -26,12 +26,21 @@ let
   # balancer outside the cluster, such as an AWS Application Load Balancer.
   # Requests then come from addresses outside the cluster, and the load
   # balancer, not a certificate Secret, decides whether the host serves HTTPS.
-  # Its fields:
+  # The controller must write the address of the load balancer to the status of
+  # each Ingress, because a deploy waits for it. Its fields:
   #   scheme       "http" or "https".
   #   annotations  optional: what every Ingress needs for this load balancer.
   #   httpsFix     optional: how to give the load balancer a certificate.
   externalRouterOf =
     ingressNginx: if ingressNginx == null then null else ingressNginx.out.externalRouter or null;
+
+  # The readiness rule of an Ingress behind an `externalRouter`: its load
+  # balancer has an address. Without the rule a deploy counts an Ingress as
+  # ready as soon as it exists, because an in-cluster proxy may never write one.
+  addressReadiness.${kixKeys.readiness} = builtins.toJSON {
+    path = "/status/loadBalancer/ingress";
+    present = true;
+  };
 
   # Select the Gateway listener that an HTTPRoute for `host` in `scope` attaches
   # to, returning `{ scheme; port; }` or null when the gateway does not publish
@@ -656,7 +665,9 @@ rec {
         });
 
       configAnnotations = settings.annotations or { };
-      routerAnnotations = if outsideRouter then externalRouter.annotations or { } else { };
+      routerAnnotations = lib.optionalAttrs outsideRouter (
+        addressReadiness // externalRouter.annotations or { }
+      );
       routeAnnotations = routerAnnotations // defaultAnnotations // configAnnotations;
       extraHosts = settings.extraHosts or [ ];
       hosts = [ effectiveHost ] ++ extraHosts;

@@ -136,10 +136,14 @@ these Gateways.
   ]}
 />
 
-The deploy waits until each Service of type `LoadBalancer` and each Gateway has an
-address. It does not wait for an Ingress: the deploy succeeds even when AWS cannot
-create its ALB. Check that each Ingress has an address after the deploy. The alert
-`AWSLoadBalancerNotReconciled` also reports an Ingress without its ALB.
+The deploy waits until each Service of type `LoadBalancer`, each Gateway, and each
+Ingress that `kix.expose` creates has an address. When AWS cannot create the ALB, the
+deploy fails and names the Ingress.
+
+The deploy does not wait for an Ingress that a package writes without `kix.expose`, so
+check its address after the deploy. When you change an Ingress that already has an
+address, the deploy does not wait for AWS to apply the change either. The alert
+`AWSLoadBalancerNotReconciled` reports an error in both cases.
 
 When an address is missing, `kubectl describe` on the Service, Ingress, or Gateway
 shows the error from AWS. Common causes are a subnet without its tag and a missing

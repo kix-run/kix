@@ -434,7 +434,12 @@ edge but NO netpol hole. Consequences when authoring:
   `readiness = { path = "/status/updateStatus"; notEquals = "failed"; }`:
   ready while the field is absent or holds another value
   (`victoria-metrics-operator` for VMServiceScrape, VMRule, and the other
-  configuration kinds). No form trusts a
+  configuration kinds). When the controller writes a value nobody knows in
+  advance, such as an address, `readiness = { path = "/status/address";
+  present = true; }` is ready once the field holds a value that is not null
+  or empty. `kix.expose` puts such a rule on an Ingress when the controller's
+  `out.externalRouter` is set. Any other Ingress is ready as soon as it
+  exists. No form trusts a
   status older than the spec: a path rule also waits for
   `status.observedGeneration`, and a condition rule for the condition's
   own `observedGeneration` (or `status.observedGeneration` when the

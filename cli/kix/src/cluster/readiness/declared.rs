@@ -15,7 +15,14 @@ use crate::manifest::kinds::{self, GroupKind};
 /// because records under a retired domain are Kix's too. A Service is not
 /// such a kind, because a `LoadBalancer` Service waits for its address; see
 /// [`is_immediate`].
-pub fn is_immediate_kind(kind: GroupKind<'_>) -> bool {
+///
+/// `declared` says whether the object has a `kix.run/readiness` rule this
+/// version reads. An Ingress with a rule waits for it. An Ingress without one
+/// is immediate, because many ingress controllers never write its status.
+pub fn is_immediate_kind(kind: GroupKind<'_>, declared: bool) -> bool {
+    if kind == kinds::INGRESS {
+        return !declared;
+    }
     matches!(
         kind,
         kinds::CONFIG_MAP
@@ -26,7 +33,6 @@ pub fn is_immediate_kind(kind: GroupKind<'_>) -> bool {
             | kinds::CLUSTER_ROLE_BINDING
             | kinds::ROLE
             | kinds::ROLE_BINDING
-            | kinds::INGRESS
             | kinds::NETWORK_POLICY
             | kinds::LIMIT_RANGE
             | kinds::RESOURCE_QUOTA
@@ -41,12 +47,30 @@ pub fn is_immediate_kind(kind: GroupKind<'_>) -> bool {
 /// Return true when the object of `kind` whose manifest or live state is
 /// `data` is ready as soon as it exists: an object of an immediate kind
 /// ([`is_immediate_kind`]), or a Service of any type but `LoadBalancer`.
-pub fn is_immediate(kind: GroupKind<'_>, data: &Value) -> bool {
-    is_immediate_kind(kind) || (kind == kinds::SERVICE && !is_load_balancer(data))
+pub fn is_immediate(kind: GroupKind<'_>, data: &Value, declared: bool) -> bool {
+    is_immediate_kind(kind, declared) || (kind == kinds::SERVICE && !is_load_balancer(data))
 }
 
 fn is_load_balancer(service: &Value) -> bool {
     service.pointer("/spec/type").and_then(Value::as_str) == Some("LoadBalancer")
+}
+
+/// Return true when the load balancer of a Service or an Ingress has given it
+/// an address in `status.loadBalancer.ingress`.
+pub(super) fn has_address(data: &Value) -> bool {
+    is_present(data.pointer("/status/loadBalancer/ingress"))
+}
+
+/// Return true when the value exists and is not null, an empty string, an
+/// empty list, or an empty object.
+fn is_present(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::String(s)) => !s.is_empty(),
+        Some(Value::Array(items)) => !items.is_empty(),
+        Some(Value::Object(fields)) => !fields.is_empty(),
+        Some(Value::Bool(_) | Value::Number(_)) => true,
+    }
 }
 
 /// Return true when a Service is ready. A `LoadBalancer` Service is ready once
@@ -55,11 +79,7 @@ fn is_load_balancer(service: &Value) -> bool {
 /// definition says it has no load balancer refuses such a Service at build
 /// time, so a deploy waits only where one is expected.
 fn check_service_ready(data: &Value) -> bool {
-    !is_load_balancer(data)
-        || data
-            .pointer("/status/loadBalancer/ingress")
-            .and_then(Value::as_array)
-            .is_some_and(|ingress| !ingress.is_empty())
+    !is_load_balancer(data) || has_address(data)
 }
 
 /// Readiness convention declared by the CRD-owning package and stamped on the
@@ -155,6 +175,9 @@ pub(super) enum PendingState {
 ///   at `path` is absent or does not match `notEquals` under the same
 ///   generation guard. This is used when status is written only by a consumer
 ///   that may not exist.
+/// * `{"path": "/status/...", "present": true}` is ready when `path` holds a
+///   value that is not null, an empty string, an empty list, or an empty
+///   object, under the same generation guard.
 /// * `{"condition": {"type": "<Type>", "status": "True"}}` is ready when
 ///   `status.conditions` contains a matching entry whose `observedGeneration`
 ///   (or the declared [`GenerationField`] if the condition omits its own) has
@@ -168,6 +191,9 @@ pub(super) enum ReadyRule {
     PathNot {
         path: String,
         not_equals: String,
+    },
+    Present {
+        path: String,
     },
     Condition {
         condition_type: String,
@@ -228,7 +254,24 @@ pub fn declared_rule(obj: &DynamicObject) -> Option<&str> {
 /// annotation unreadable, as a malformed ready rule does, because reading
 /// another field than the package named could take a stale status as current.
 pub(super) fn declared_readiness(obj: &DynamicObject) -> Option<DeclaredReadiness> {
-    let raw = declared_rule(obj)?;
+    parse_readiness(declared_rule(obj)?)
+}
+
+/// Return true when a live object has a `kix.run/readiness` rule that Kix
+/// wrote and this version reads.
+pub fn has_declared_readiness(obj: &DynamicObject) -> bool {
+    declared_readiness(obj).is_some()
+}
+
+/// Return true when a manifest has a `kix.run/readiness` rule this version
+/// reads.
+pub fn manifest_declares_readiness(manifest: &Value) -> bool {
+    keys::get(manifest, keys::READINESS)
+        .and_then(parse_readiness)
+        .is_some()
+}
+
+fn parse_readiness(raw: &str) -> Option<DeclaredReadiness> {
     let v: Value = serde_json::from_str(raw).ok()?;
     let ready = parse_ready_rule(&v)?;
     let failed = v
@@ -266,6 +309,9 @@ fn parse_ready_rule(v: &Value) -> Option<ReadyRule> {
             path,
             not_equals: not_equals.as_str()?.to_string(),
         });
+    }
+    if v.get("present") == Some(&Value::Bool(true)) {
+        return Some(ReadyRule::Present { path });
     }
     Some(ReadyRule::Path {
         path,
@@ -649,13 +695,14 @@ pub fn check_readiness(obj: &DynamicObject, kind: GroupKind<'_>) -> bool {
     if obj.metadata.deletion_timestamp.is_some() {
         return false;
     }
-    if is_immediate_kind(kind) {
+    if is_immediate_kind(kind, has_declared_readiness(obj)) {
         return true;
     }
 
     // A CRD-owning package declares its kinds' readiness convention on the CRD
     // builder, and Kix stamps it on every CR built through the typed chain as
-    // the `kix.run/readiness` annotation. The match below covers only kinds
+    // the `kix.run/readiness` annotation. `kix.expose` stamps it on an Ingress
+    // whose load balancer runs outside the cluster. The match below covers only kinds
     // whose readiness the Kubernetes API defines directly.
     if let Some(rule) = declared_readiness(obj) {
         let field = &rule.generation;
@@ -676,6 +723,10 @@ pub fn check_readiness(obj: &DynamicObject, kind: GroupKind<'_>) -> bool {
                         .pointer(&path)
                         .and_then(scalar_text)
                         .is_none_or(|t| t != not_equals)
+            }
+            ReadyRule::Present { path } => {
+                generation_observed(generation, observed_generation(&obj.data, field, None))
+                    && is_present(obj.data.pointer(&path))
             }
             ReadyRule::Condition {
                 condition_type,
@@ -1074,6 +1125,15 @@ pub fn not_ready_reason(obj: &DynamicObject, kind: GroupKind<'_>) -> String {
                 };
                 let stale = stale_note(generation, observed_generation(&obj.data, field, None));
                 format!("declared readiness {path}!=\"{not_equals}\", currently {current}{stale}")
+            }
+            ReadyRule::Present { path } => {
+                let stale = stale_note(generation, observed_generation(&obj.data, field, None));
+                let state = if is_present(obj.data.pointer(&path)) {
+                    "is set"
+                } else {
+                    "is not set yet"
+                };
+                format!("{} {state}{stale}", dotted_path(&path))
             }
             ReadyRule::Condition {
                 condition_type,
