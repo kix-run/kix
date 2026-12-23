@@ -847,6 +847,46 @@ in
         && (class "archive").clusterID == "ceph-archive";
     };
 
+  # Ceph gives a pool marked `bulk` its full share of placement groups at
+  # once, which passes the limit per disk on a small cluster, so the package
+  # does not mark any. The user's pool settings reach only the pool with data.
+  rook-ceph-pool-parameters =
+    let
+      specs =
+        config:
+        let
+          all = manifests (rook {
+            others = {
+              shared = {
+                package = packages.ceph-filesystem;
+                inherit config;
+              };
+              objects = {
+                package = packages.ceph-object-store;
+                inherit config;
+              };
+            };
+          });
+        in
+        {
+          shared = (find "CephFilesystem" "shared" all).spec;
+          objects = (find "CephObjectStore" "objects" all).spec;
+        };
+      plain = specs { };
+      bulk = specs { poolParameters.bulk = "true"; };
+      given.bulk = "true";
+    in
+    allTrue "pool parameters" {
+      noneByDefault =
+        !(plain.objects.dataPool ? parameters)
+        && !(plain.objects.metadataPool ? parameters)
+        && !(builtins.head plain.shared.dataPools ? parameters);
+      objects = bulk.objects.dataPool.parameters == given && !(bulk.objects.metadataPool ? parameters);
+      shared =
+        (builtins.head bulk.shared.dataPools).parameters == given
+        && !(bulk.shared.metadataPool ? parameters);
+    };
+
   # Rook starts its pods with ServiceAccounts of fixed names in the
   # cluster's namespace, and does not create them. Without its account a
   # pod is never created.

@@ -23,6 +23,12 @@
 #
 # Copies: as in ceph-block-pool, for objects and metadata alike.
 #
+# Placement groups: Ceph splits the data pool further as it fills, and moves
+# data each time. For a store that will hold most of the cluster's data, set
+# `poolParameters.bulk = "true"` to split it from the start. Do this with six
+# or more disks: on three, with a file system and a block pool beside it, Ceph
+# then reports TOO_MANY_PGS (296 placement groups per disk, 250 allowed).
+#
 # What deleting destroys: when the instance is gone and a deploy runs with
 # `--prune`, Kix deletes the CephObjectStore. Rook holds the deletion while
 # buckets or users exist, but skips that check when it cannot set up its
@@ -250,15 +256,8 @@ in
           self.operatorEgress
         ];
         spec = kix.mergeGuarded { inherit scope locked; } {
-          metadataPool = pools.poolSpec config;
-          dataPool = lib.recursiveUpdate (pools.poolSpec config) {
-            # Object data is most of the store, so Ceph splits the pool finely
-            # from the start.
-            parameters = {
-              bulk = "true";
-            }
-            // config.poolParameters;
-          };
+          metadataPool = pools.metadataPoolSpec config;
+          dataPool = pools.poolSpec config;
           preservePoolsOnDelete = true;
           gateway = {
             port = servicePort;

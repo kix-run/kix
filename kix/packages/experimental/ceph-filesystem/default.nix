@@ -247,7 +247,7 @@ in
         inherit name;
         requires = [ cephCluster ];
         spec = kix.mergeGuarded { inherit scope locked; } {
-          metadataPool = pools.poolSpec config;
+          metadataPool = pools.metadataPoolSpec config;
           dataPools = [ (pools.poolSpec config // { name = dataPool; }) ];
           preserveFilesystemOnDelete = true;
           metadataServer = {

@@ -43,8 +43,9 @@
 #
 # What deleting destroys:
 #   - A disk or node removed from `storage`, or a lower `count`, removes
-#     nothing. Rook keeps the OSD running. To remove an OSD, follow Rook's
-#     "Remove an OSD" guide.
+#     nothing. Rook keeps the OSD running, and starts it again after its
+#     Deployment is deleted, for as long as Ceph's label is on the disk. The
+#     guide says how to remove one disk.
 #   - Removing the instance deletes nothing until a deploy with `--prune`,
 #     and the plan marks the CephCluster `(holds data)`. Such a deploy deletes
 #     the pools, file systems, and object stores first. Rook holds their
@@ -82,7 +83,8 @@
 #
 # Node requirements: x86-64 or arm64, Linux 5.11 (msgr2 protocol), and a
 # running udev on the storage nodes. Each disk must have no partition table
-# or file system. On managed clouds use `storage.volumeSets`, because node
+# or file system. `storage.encrypted` with `storage.nodes` needs the lvm2
+# commands in a standard folder of each storage node, such as /usr/sbin. On managed clouds use `storage.volumeSets`, because node
 # disks go away with the node.
 #
 # Upgrades: update rook-ceph-operator first, then `image`. Rook replaces
@@ -159,10 +161,11 @@
 # alert CephOsdMissing reports the skipped disk. The reason is in the log of the
 # Jobs that prepare the disks, by the kernel's name of the disk:
 #   kubectl -n <namespace> logs -l app=rook-ceph-osd-prepare -c provision \
-#     --prefix --tail=-1 | grep 'cephosd: skipping device'
-# Lines with "ceph_bluestore" are disks Ceph already uses. A path that does not
-# exist on the node is in no line. `wipefs --all <disk>` on the node erases a
-# disk. Rook looks at the disks again when the CephCluster changes or the
+#     --prefix --tail=-1 | grep 'cephosd: skipping'
+# Lines with "ceph_bluestore" are disks that this or an older Ceph cluster uses.
+# A path that does not exist on the node is in no line. `wipefs --all <disk>` on
+# the node erases a file system. When the command finds no pods, the Jobs failed;
+# restart the operator to run them again and read the whole log. Rook looks at the disks again when the CephCluster changes or the
 # operator restarts.
 #
 # Key types: Linux before 7.0 cannot use Ceph's newer key type, aes256k, for

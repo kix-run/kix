@@ -121,7 +121,7 @@ rec {
         compression_mode = "aggressive";
         target_size_ratio = "0.5";
       };
-      description = "Ceph pool settings (`parameters` of the Rook pool spec). The build refuses `size` and `min_size`.";
+      description = "Ceph settings for the pool that holds the data (`parameters` of the Rook pool spec). Metadata pools do not get them. The build refuses `size` and `min_size`.";
     };
   };
 
@@ -162,6 +162,11 @@ rec {
     }
     // lib.optionalAttrs (config.deviceClass != null) { inherit (config) deviceClass; }
     // lib.optionalAttrs (config.poolParameters != { }) { parameters = config.poolParameters; };
+
+  # A pool spec for metadata, which stays small. Settings such as
+  # `target_size_ratio` and `bulk` describe the data pool, and would reserve
+  # the same share of the cluster for each metadata pool.
+  metadataPoolSpec = config: poolSpec (config // { poolParameters = { }; });
 
   # Return the ceph-cluster's `out`, or fail when it cannot hold this
   # instance's copies.
