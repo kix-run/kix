@@ -291,6 +291,19 @@ in
         names in any case.
       '';
     };
+    terminationGracePeriodSeconds = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 30;
+      description = ''
+        Seconds Kubernetes waits for a Traefik pod to stop before it kills it.
+        After `SIGTERM`, each entrypoint accepts new connections for
+        `transport.lifeCycle.requestAcceptGraceTimeout` (`0s` by default),
+        then lets open requests finish for `transport.lifeCycle.graceTimeOut`
+        (`10s` by default). A cloud load balancer keeps sending connections to
+        a stopping pod for a while, so raise the first with `extraArgs` and
+        keep this value above the sum of both.
+      '';
+    };
     env = kix.options.env // {
       description = ''
         Extra environment variables for Traefik. A value is a string, a
@@ -665,10 +678,7 @@ in
                 metadata.labels = selectorLabels;
                 spec = {
                   serviceAccount = self.serviceAccount;
-                  # Traefik drains open connections for
-                  # entryPoints.<name>.transport.lifeCycle.graceTimeOut,
-                  # 10s by default.
-                  terminationGracePeriodSeconds = 30;
+                  inherit (config) terminationGracePeriodSeconds;
                   securityContext = {
                     runAsNonRoot = true;
                     runAsUser = 65532;
