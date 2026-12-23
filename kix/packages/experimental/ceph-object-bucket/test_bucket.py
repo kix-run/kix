@@ -101,6 +101,21 @@ class BucketTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("400", err)
 
+    def test_signs_the_content_type(self):
+        # Ceph answers 403 when a request has a content type and does not
+        # sign it.
+        headers = load().signed_headers(
+            "PUT",
+            "/media",
+            "lifecycle=",
+            b"<LifecycleConfiguration/>",
+            datetime.datetime(2026, 1, 2, 3, 4, 5, tzinfo=datetime.timezone.utc),
+        )
+        self.assertEqual(headers["content-type"], "application/xml")
+        self.assertIn(
+            "SignedHeaders=content-md5;content-type;", headers["authorization"]
+        )
+
     def test_signature_is_stable(self):
         # Computed with botocore 1.42.31 for the same request, key, and time.
         module = load()

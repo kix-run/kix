@@ -61,6 +61,9 @@ def signed_headers(method, path, query, body, now):
         "x-amz-date": stamp,
     }
     if body:
+        # Ceph answers 403 when a request has a content type and does not sign
+        # it, and urllib adds one to every request with a body.
+        headers["content-type"] = "application/xml"
         headers["content-md5"] = base64.b64encode(hashlib.md5(body).digest()).decode()
     names = ";".join(sorted(headers))
     canonical = "\n".join(
@@ -96,8 +99,6 @@ def call(method, subresource="", body=b""):
     headers = signed_headers(
         method, path, query, body, datetime.datetime.now(datetime.timezone.utc)
     )
-    if body:
-        headers["content-type"] = "application/xml"
     request = urllib.request.Request(
         URL + path + (f"?{query}" if query else ""),
         data=body or None,
