@@ -55,10 +55,20 @@
 # Failover: when the primary's pod stops being ready, the operator promotes the
 # ready replica that has applied the most, and moves the Service
 # `<instance>-primary` to it. A client loses its connections and must connect
-# again. A replica counts as ready for about 30 seconds after it loses the
-# primary. When the operator has not acted by then, for example because it was
-# not running, it promotes nothing until the old primary is back. To promote a
-# replica yourself, see "Switching the primary by hand".
+# again. When a node is lost, Kubernetes needs 40 to 50 seconds to notice, and
+# the failover starts after that. The operator promotes only a replica that is
+# ready. A replica stops being ready 20 to 30 seconds after it notices that the
+# primary is gone, which is at once for a lost pod and after 60 to 120 seconds
+# for a lost node. When the operator has not acted by then, for example because
+# it was not running, it promotes nothing until the old primary is back.
+#
+# After the loss of a primary, the operator makes each remaining replica read
+# the new primary's binary log from the beginning (a fault in 26.10.2). The
+# replica stops with error 1950, and the MariaDB is not ready. With `s3Bucket`,
+# the operator fills that replica again from a new backup after five minutes.
+# Without `s3Bucket` it stays stopped until you repair it. Until one replica
+# follows again, the new primary commits without a confirmation. A switch by
+# hand or a rolling update does not cause this.
 #
 # A server starts read-only (semiSyncBootAsReplica), and the operator makes the
 # primary writable. An old primary that comes back therefore takes no writes
@@ -761,10 +771,15 @@ in
             # down for longer than this must be filled again.
             binlog_expire_logs_seconds = 604800;
             max_binlog_size = 268435456;
-            # Every server keeps the whole history in its own binary log, so
-            # that any of them can bring the others up to date. See
-            # gtidStrictMode below.
+            # Every server records in its own binary log what it has applied.
+            # See gtidStrictMode below.
             log_slave_updates = true;
+            # A replica notices a dead node after half to all of this time. It
+            # then stops being ready, so the operator cannot promote it, and
+            # does not stop replication until its attempt to connect has run
+            # out as well. Half of it must be longer than the 40 to 50 seconds
+            # in which Kubernetes notices the node.
+            slave_net_timeout = 120;
           }
           // lib.mapAttrs' (k: v: lib.nameValuePair (canonical k) v) config.settings;
         settingText =
@@ -995,14 +1010,13 @@ in
                   // lib.optionalAttrs (existing != null) { podIndex = existing.primary; };
                   # When the primary is lost, the operator clears the position
                   # of every other replica (configureReplicaOpts in
-                  # pkg/controller/replication/switchover.go upstream). With
-                  # its defaults, a replica then reads the new primary's binary
-                  # log from the beginning: it misses rows, or repeats old
-                  # statements, and reports no error. Strict mode is off so
-                  # that a server with log_slave_updates takes its position
-                  # from its own binary log instead. A server with transactions
-                  # that the new primary lacks still stops with an error.
-                  gtidStrictMode = false;
+                  # pkg/controller/replication/switchover.go upstream), which
+                  # then reads the new primary's binary log from the beginning.
+                  # It recreates the tables but skips what it wrote itself as
+                  # an earlier primary, so rows go missing with no error. With
+                  # strict mode and log_slave_updates, the replica knows what
+                  # it has applied and stops at the first old transaction.
+                  gtidStrictMode = true;
                   semiSyncEnabled = true;
                   semiSyncWaitPoint = "AfterSync";
                   semiSyncAckTimeout = goDuration config.replication.acknowledgementTimeout;

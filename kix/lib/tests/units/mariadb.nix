@@ -385,8 +385,10 @@ in
       && repl.semiSyncBootAsReplica
       && repl.syncBinlog == 1
       # Without both, a replica loses rows with no error after a failover.
-      && repl.gtidStrictMode == false
+      && repl.gtidStrictMode
       && lib.hasInfix "log_slave_updates=ON" zone.myCnf
+      # Half of it must be longer than Kubernetes takes to notice a lost node.
+      && lib.hasInfix "slave_net_timeout=120" zone.myCnf
       && !(lib.hasInfix "log_slave_updates" one.myCnf)
       && repl.primary == { autoFailover = true; }
       && !(repl.replica ? recovery)
@@ -769,6 +771,7 @@ in
     let
       all = manifests (mariadb {
         config.metrics.enabled = true;
+        modules = [ withPrometheus ];
       });
       templates = map (o: o.spec.template.metadata.labels) (
         builtins.filter (o: o ? spec.template.metadata.labels) all

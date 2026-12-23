@@ -59,7 +59,7 @@ in
       slow_query_log = true;
       long_query_time = "0.5";
     };
-    description = "MariaDB server variables, written to the `[mariadb]` section of my.cnf. A change restarts the servers one at a time. The package sets `innodb_buffer_pool_size` to half of the memory limit, and with more than one server `binlog_expire_logs_seconds` to 604800 (7 days) and `max_binlog_size` to 268435456 (256 MiB). A value here replaces any of them. Variables that the operator sets, such as `read_only`, `server_id`, and `ssl_ca`, are refused.";
+    description = "MariaDB server variables, written to the `[mariadb]` section of my.cnf. A change restarts the servers one at a time. The package sets `innodb_buffer_pool_size` to half of the memory limit, and with more than one server `binlog_expire_logs_seconds` to 604800 (7 days), `max_binlog_size` to 268435456 (256 MiB), and `slave_net_timeout` to 120 seconds. A value here replaces any of them. Variables that the operator sets, such as `read_only`, `server_id`, and `ssl_ca`, are refused.";
   };
 
   storage = {
