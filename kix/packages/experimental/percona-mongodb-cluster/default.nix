@@ -174,9 +174,28 @@
 # member writes scheduled backups and the oplog to the store. To restore,
 # create a PerconaServerMongoDBRestore that names a PerconaServerMongoDBBackup
 # (`kubectl get psmdb-backup -n <namespace>`). Restoring a `physical` backup
-# stops every member until it is done. When a backup came due while no
-# operator ran, the operator takes one as soon as it is back, if there was an
-# earlier scheduled backup.
+# stops every member until it is done, and needs the `encryptionKey` from the
+# time of the backup. When a backup came due while no operator ran, the operator
+# takes one as soon as it is back, if there was an earlier scheduled backup.
+#
+# Deleting a backup: with `backup.keep` set, deleting a scheduled
+# PerconaServerMongoDBBackup, or its namespace, also deletes its files in the
+# store, and the oplog up to the end of that backup. With `backup.keep` null the
+# files stay.
+#
+# Restoring when the PerconaServerMongoDBBackup is gone, such as after the
+# namespace was deleted: deploy the instance again with the same `backup`
+# settings and Secrets, and name the folder of the backup in the store:
+#
+#   apiVersion: psmdb.percona.com/v1
+#   kind: PerconaServerMongoDBRestore
+#   metadata: { name: from-files, namespace: data }
+#   spec:
+#     clusterName: mongodb
+#     storageName: main
+#     backupSource:
+#       type: logical
+#       destination: s3://mongodb-backups/data/mongodb/2026-01-31T00:00:21Z
 #
 # Users after a restore: a `logical` restore replaces every MongoDB user,
 # except the backup user it logs in as, with those in the backup. Restore with
@@ -621,13 +640,17 @@ in
             endpoint.port;
 
         location = builtins.match "s3://([^/]+)/?(.*)" bk.destinationPath;
-        prefix = lib.removeSuffix "/" (builtins.elemAt location 1);
+        parentFolder = lib.removeSuffix "/" (builtins.elemAt location 1);
+        # Every replica set is named rs0, and Percona Backup for MongoDB files
+        # the oplog under that name. Two replica sets in one folder would mix
+        # their oplogs, and each would delete the other's.
+        folder = if bk.folder != null then bk.folder else "${ns}/${name}";
         storeBase = {
           bucket = builtins.head location;
+          prefix = lib.optionalString (parentFolder != "") "${parentFolder}/" + folder;
           inherit (bk) region;
           credentialsSecret = credentials.out.name;
         }
-        // lib.optionalAttrs (prefix != "") { inherit prefix; }
         // lib.optionalAttrs (endpointUrl != null) {
           # The `minio` store type takes host:port here and the scheme in
           # `secure` (e2e-tests/demand-backup-physical-minio-native upstream).
@@ -650,7 +673,7 @@ in
                 })
                 {
                   bucket = "backup.destinationPath";
-                  prefix = "backup.destinationPath";
+                  prefix = "backup.folder";
                   region = "backup.region";
                   endpointUrl = if inClusterStore then "deps.endpointService" else "backup.endpointUrl";
                   secure = if inClusterStore then "backup.endpointScheme" else "backup.endpointUrl";
@@ -780,6 +803,13 @@ in
                     "keyFile"
                     "enableEncryption"
                     "encryptionKeyFile"
+                    # Other places for the encryption key. With `vault`, the
+                    # operator starts mongod without encryption (containerArgs
+                    # in pkg/psmdb/container.go upstream).
+                    "vault"
+                    "kmip"
+                    # mongod then accepts clients that do not log in.
+                    "transitionToAuth"
                   ];
             }
             {
@@ -812,6 +842,11 @@ in
                   path = [ "configuration" ];
                   use = "settings";
                 }
+                # The `inMemory` engine keeps no data on the volume.
+                [
+                  "storage"
+                  "engine"
+                ]
                 [ "serviceAccountName" ]
                 [ "expose" ]
                 # The operator gives these pods another component label, which
@@ -1032,25 +1067,26 @@ in
                   } bk.configuration;
                   pitr.enabled = bk.pointInTimeRecovery;
                   tasks = [
-                    (
-                      {
-                        # The operator keeps running a schedule as it first
-                        # read it until the schedule, the store, or this name
-                        # changes (createOrUpdateBackupTaskAt in
-                        # pkg/controller/perconaservermongodb/backup.go).
-                        name = "scheduled-${bk.type}";
-                        enabled = true;
-                        inherit (bk) schedule type;
-                        storageName = "main";
-                      }
-                      // lib.optionalAttrs (bk.keep != null) {
-                        retention = {
-                          type = "count";
-                          count = bk.keep;
-                          deleteFromStorage = true;
-                        };
-                      }
-                    )
+                    {
+                      # The operator keeps running a schedule as it first
+                      # read it until the schedule, the store, or this name
+                      # changes (createOrUpdateBackupTaskAt in
+                      # pkg/controller/perconaservermongodb/backup.go). So the
+                      # name changes with every other field a backup copies.
+                      name = "scheduled-${bk.type}" + lib.optionalString (bk.keep == null) "-keep-all";
+                      enabled = true;
+                      inherit (bk) schedule type;
+                      storageName = "main";
+                      # Without `retention`, deleting a backup object also
+                      # deletes its files (GetRetention in
+                      # pkg/apis/psmdb/v1/psmdb_types.go). A count of 0
+                      # deletes no backup.
+                      retention = {
+                        type = "count";
+                        count = if bk.keep == null then 0 else bk.keep;
+                        deleteFromStorage = bk.keep != null;
+                      };
+                    }
                   ];
                 };
               }

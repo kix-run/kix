@@ -659,7 +659,7 @@ in
         type = "minio";
         minio = {
           bucket = "backups";
-          prefix = "chat";
+          prefix = "chat/data/mongodb";
           region = "us-east-1";
           credentialsSecret = "store-login";
           endpointUrl = "s3.example.org";
@@ -671,12 +671,72 @@ in
           type = "s3";
           s3 = {
             bucket = "backups";
+            prefix = "data/mongodb";
             region = "us-east-1";
             credentialsSecret = "store-login";
           };
         }
     )
     || throw "stores: ${builtins.toJSON { inherit other amazon; }}";
+
+  # Each replica set writes to a folder of its own, unless the definition
+  # names one. Only with `keep` does deleting a backup delete its files, and
+  # the task has another name then, because the operator applies a changed
+  # `deleteFromStorage` only to a task with a new name.
+  percona-mongodb-cluster-backup-tasks =
+    let
+      backupOf =
+        backup:
+        (specOf {
+          storeLogin = true;
+          clusterConfig.backup = externalStore // backup;
+        }).backup;
+      taskOf = backup: builtins.head (backupOf backup).tasks;
+      all = taskOf { };
+      three = taskOf {
+        keep = 3;
+        type = "physical";
+        schedule = "@weekly";
+      };
+      named = (backupOf { folder = "data/old-name"; }).storages.main.minio.prefix;
+    in
+    (
+      all == {
+        name = "scheduled-logical-keep-all";
+        enabled = true;
+        schedule = "0 0 * * *";
+        type = "logical";
+        storageName = "main";
+        retention = {
+          type = "count";
+          count = 0;
+          deleteFromStorage = false;
+        };
+      }
+      &&
+        three == {
+          name = "scheduled-physical";
+          enabled = true;
+          schedule = "@weekly";
+          type = "physical";
+          storageName = "main";
+          retention = {
+            type = "count";
+            count = 3;
+            deleteFromStorage = true;
+          };
+        }
+      && named == "chat/data/old-name"
+      && (backupOf { }).pitr.enabled
+      && !(backupOf { pointInTimeRecovery = false; }).pitr.enabled
+      && evalFails (perconaMongodb {
+        storeLogin = true;
+        clusterConfig.backup = externalStore // {
+          folder = "/data";
+        };
+      })
+    )
+    || throw "backup tasks: ${builtins.toJSON { inherit all three named; }}";
 
   # Garage publishes its S3 address as a finished URL, where a Service
   # publishes a function that builds one.
@@ -731,9 +791,31 @@ in
     let
       withReplset = extraReplset: perconaMongodb { clusterConfig = { inherit extraReplset; }; };
       withSpec = extraSpec: perconaMongodb { clusterConfig = { inherit extraSpec; }; };
+      refuses =
+        with': path: value:
+        evalFails (with' (lib.setAttrByPath path value));
     in
     (
-      evalFails (withReplset {
+      refuses withReplset [ "name" ] "rs1"
+      && refuses withReplset [ "resources" "limits" "memory" ] "4Gi"
+      && refuses withReplset [ "volumeSpec" "emptyDir" ] { }
+      && refuses withReplset [ "storage" "engine" ] "inMemory"
+      && refuses withReplset [ "serviceAccountName" ] "other"
+      && refuses withSpec [ "image" ] "example.org/mongodb:8.0"
+      && refuses withSpec [ "initImage" ] "example.org/init:1.0"
+      && refuses withSpec [ "replsets" ] [ ]
+      && refuses withSpec [ "backup" "enabled" ] false
+      && refuses withSpec [ "tls" "certManagementPolicy" ] "userProvided"
+      && refuses withSpec [ "clusterServiceDNSSuffix" ] "svc.example.org"
+      && refuses withSpec [ "clusterServiceDNSMode" ] "External"
+      && refuses withSpec [ "unmanaged" ] true
+      && refuses withSpec [ "pause" ] true
+      && refuses withSpec [ "upgradeOptions" "apply" ] "recommended"
+      && refuses withSpec [ "unsafeFlags" "replsetSize" ] true
+      && !evalFails (withReplset {
+        storage.wiredTiger.engineConfig.cacheSizeRatio = 0.4;
+      })
+      && evalFails (withReplset {
         size = 5;
       })
       && evalFails (withReplset {
@@ -829,6 +911,7 @@ in
   percona-mongodb-cluster-settings =
     let
       withSettings = settings: perconaMongodb { clusterConfig = { inherit settings; }; };
+      refuses = path: value: evalFails (withSettings (lib.setAttrByPath path value));
       configurationOf =
         cluster:
         builtins.fromJSON (builtins.head (clusterOf (manifests cluster)).spec.replsets).configuration;
@@ -853,8 +936,24 @@ in
       && evalFails (withSettings {
         net.tls.allowConnectionsWithoutCertificates = false;
       })
-      && evalFails (withSettings {
-        security.authorization = "disabled";
+      && refuses [ "net" "port" ] 27018
+      && refuses [ "replication" "replSetName" ] "rs1"
+      && builtins.all (field: refuses [ "net" "tls" field ] "/tmp/other.pem") [
+        "certificateKeyFile"
+        "CAFile"
+        "clusterFile"
+        "clusterCAFile"
+      ]
+      && refuses [ "security" "authorization" ] "disabled"
+      && refuses [ "security" "clusterAuthMode" ] "x509"
+      && refuses [ "security" "keyFile" ] "/tmp/other"
+      && refuses [ "security" "enableEncryption" ] false
+      && refuses [ "security" "encryptionKeyFile" ] "/tmp/other"
+      && refuses [ "security" "vault" ] { serverName = "vault.example.org"; }
+      && refuses [ "security" "kmip" ] { serverName = "kmip.example.org"; }
+      && refuses [ "security" "transitionToAuth" ] true
+      && !evalFails (withSettings {
+        security.javascriptEnabled = false;
       })
       # Other spellings of the same settings.
       && evalFails (withSettings {

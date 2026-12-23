@@ -121,7 +121,7 @@ kix.buildCluster {
               storage.size = "2Gi";
               metrics.interval = "30s";
               backup = {
-                destinationPath = "s3://mongodb/data";
+                destinationPath = "s3://mongodb/backups";
                 schedule = "@daily";
                 keep = 3;
                 extraStorage.forcePathStyle = true;
@@ -191,7 +191,7 @@ kix.buildCluster {
               resources = memberResources;
               storage.size = "2Gi";
               backup = {
-                destinationPath = "s3://mongodb/ha";
+                destinationPath = "s3://mongodb/backups";
                 extraStorage.forcePathStyle = true;
               };
             };

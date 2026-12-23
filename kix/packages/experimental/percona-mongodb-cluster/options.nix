@@ -47,7 +47,7 @@
         slowOpThresholdMs = 200;
       };
     };
-    description = "mongod.conf as an attribute set (`spec.replsets[0].configuration`), with MongoDB's own names. A change restarts the members one at a time. Refused, because the package or the operator sets them: `net.port`, `net.tls.mode`, `net.tls.allowConnectionsWithoutCertificates`, `net.tls.certificateKeyFile`, `net.tls.CAFile`, `net.tls.clusterFile`, `net.tls.clusterCAFile`, `net.ssl`, `replication.replSetName`, `security.authorization`, `security.clusterAuthMode`, `security.keyFile`, `security.enableEncryption`, `security.encryptionKeyFile`, and names with a dot, such as `\"net.port\"`.";
+    description = "mongod.conf as an attribute set (`spec.replsets[0].configuration`), with MongoDB's own names. A change restarts the members one at a time. Refused, because the package or the operator sets them: `net.port`, `net.tls.mode`, `net.tls.allowConnectionsWithoutCertificates`, `net.tls.certificateKeyFile`, `net.tls.CAFile`, `net.tls.clusterFile`, `net.tls.clusterCAFile`, `net.ssl`, `replication.replSetName`, `security.authorization`, `security.clusterAuthMode`, `security.keyFile`, `security.enableEncryption`, `security.encryptionKeyFile`, `security.vault`, `security.kmip`, `security.transitionToAuth`, and names with a dot, such as `\"net.port\"`.";
   };
 
   # The mongod container. The operator sizes the WiredTiger cache from the
@@ -123,7 +123,13 @@
           destinationPath = lib.mkOption {
             type = lib.types.strMatching "s3://[^/]+(/.*)?";
             example = "s3://mongodb-backups/chat";
-            description = "Where backups go, as `s3://<bucket>[/<prefix>]`. Give each replica set a prefix of its own.";
+            description = "Where backups go, as `s3://<bucket>[/<prefix>]`. Each replica set writes to a `folder` of its own under it. Kubernetes clusters that share a bucket need a prefix each.";
+          };
+          folder = lib.mkOption {
+            type = lib.types.nullOr (lib.types.strMatching "[^/]+(/[^/]+)*");
+            default = null;
+            example = "data/old-name";
+            description = "Folder under `destinationPath` for the backups of this replica set. Null uses `<namespace>/<instance>`. Set it to go on with the backups of an instance that had another name. Never give two replica sets the same folder: a restore can then use the wrong oplog, and each deletes the other's.";
           };
           region = lib.mkOption {
             type = lib.types.nonEmptyStr;
@@ -168,7 +174,7 @@
             type = lib.types.nullOr lib.types.ints.positive;
             default = null;
             example = 14;
-            description = "Number of scheduled backups to keep. The operator deletes older ones, and their files in the store. Null keeps every backup.";
+            description = "Number of scheduled backups to keep. The operator deletes older ones, and their files in the store. Deleting a scheduled `PerconaServerMongoDBBackup` or its namespace then deletes the files too. Null keeps every backup, and its files stay when the object is deleted. A change from or to null starts a new series of backups, and `keep` does not delete those of the old series.";
           };
           resources = kix.options.resources {
             requests = {
@@ -209,7 +215,7 @@
     example = {
       podDisruptionBudget.maxUnavailable = 0;
     };
-    description = "Merged over the replica set (`spec.replsets[0]`). Refused: `name`, `size`, `resources`, `volumeSpec`, `serviceAccountName`, `expose`, `arbiter`, `nonvoting`, `hidden`, and `configuration` (use `settings`). `env` is added to the mongod container's variables and may not set `HOME`. `topologySpreadConstraints` and `affinity` replace the placement derived from the availability level, and at `node` and `zone` must still keep the members on separate nodes or zones (`[K3077]`).";
+    description = "Merged over the replica set (`spec.replsets[0]`). Refused: `name`, `size`, `resources`, `volumeSpec`, `storage.engine`, `serviceAccountName`, `expose`, `arbiter`, `nonvoting`, `hidden`, and `configuration` (use `settings`). `env` is added to the mongod container's variables and may not set `HOME`. `topologySpreadConstraints` and `affinity` replace the placement derived from the availability level, and at `node` and `zone` must still keep the members on separate nodes or zones (`[K3077]`).";
   };
 
   extraSpec = lib.mkOption {
