@@ -200,6 +200,69 @@ in
 
   tailscale = approval { approve.createdPods.privileged = true; };
 
+  # The pods Rook creates for a ceph-cluster. `dataDir` is the package's
+  # `dataDirHostPath` option, `nodes` says whether it sets `storage.nodes`,
+  # and `encrypted` is `storage.encrypted`.
+  ceph-cluster =
+    {
+      namespace,
+      name,
+      dataDir ? "/var/lib/rook/${namespace}",
+      nodes ? true,
+      encrypted ? false,
+    }:
+    approval {
+      approve.createdPods = {
+        privileged = true;
+        hostPath = [
+          dataDir
+          "/dev"
+          "/run/udev"
+        ]
+        ++ (if nodes then [ "/" ] else [ ]);
+      }
+      // (if encrypted then { hostIPC = true; } else { });
+    } { inherit namespace name; };
+
+  # The metadata server and gateway pods Rook creates for a ceph-filesystem
+  # or a ceph-object-store. `dataDir` is the ceph-cluster's
+  # `dataDirHostPath`.
+  ceph-daemons =
+    {
+      namespace,
+      name,
+      dataDir ? "/var/lib/rook/${namespace}",
+    }:
+    approval { approve.createdPods.hostPath = [ dataDir ]; } { inherit namespace name; };
+
+  # The Ceph CSI driver pods. `kubeletDir` is the package's
+  # `csi.kubeletDir` option, `rbd` its `csi.rbd.enabled`, and
+  # `extraHostPaths` lists the host paths of `csi.nodePlugin.volumes`.
+  rook-ceph-operator =
+    {
+      namespace,
+      name,
+      kubeletDir ? "/var/lib/kubelet",
+      rbd ? true,
+      extraHostPaths ? [ ],
+    }:
+    approval {
+      approve.createdPods = {
+        privileged = true;
+        capabilities = [ "SYS_ADMIN" ];
+        hostNetwork = true;
+        hostPath = [
+          "/dev"
+          "/sys"
+          "/lib/modules"
+          "/run/mount"
+          kubeletDir
+        ]
+        ++ extraHostPaths;
+      }
+      // (if rbd then { hostPID = true; } else { });
+    } { inherit namespace name; };
+
   # The server's cluster-admin binding, and the node agent when it is on.
   velero =
     {

@@ -544,6 +544,8 @@ Passing a resource in `operandOf` does not add a deploy-order dependency. `kix d
 
 Omitting `selector` fails evaluation when the cluster has a network policy enforcer.
 
+Each entry of a rule's `ports` list opens one pod port. To open a range, add its last port as `endPort`, such as `{ port = 6800; endPort = 7300; protocol = "TCP"; }`. Both must be numbers.
+
 ## endpoints
 
 `kix.endpoints` reads the address of a store that a package's pods reach, such as an S3 URL from a dependency's `out` or a backup URL in `config`. The package then decides what network policy it needs. Every package that opens outgoing traffic from such an address uses these functions, so all of them read addresses and classify hosts the same way.

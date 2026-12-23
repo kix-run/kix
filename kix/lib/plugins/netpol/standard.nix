@@ -63,6 +63,7 @@ let
   # Return a NetworkPolicy port from a Service port or an intent port: the
   # pod port (`targetPort`, or `port` when unset), as a number when it is
   # one. A named port is valid in both directions of a NetworkPolicy.
+  # `endPort` makes it the range from the port to `endPort`.
   portOf =
     p:
     let
@@ -75,7 +76,8 @@ let
       {
         port = number;
         protocol = p.protocol or "TCP";
-      };
+      }
+      // lib.optionalAttrs (p ? endPort) { inherit (p) endPort; };
 
   portsOf = ports: builtins.filter (p: p != null) (map portOf ports);
 

@@ -671,6 +671,52 @@ in
     )
     || throw "external ingress ports: standard ${builtins.toJSON rule}, cilium ${builtins.toJSON ciliumRule}";
 
+  # A port with `endPort` stays a range on both enforcers, in both
+  # directions, and a port without one gets none.
+  netpol-standard-port-ranges =
+    let
+      cilium = import ../../../packages/experimental/cilium/netpol-rules.nix { inherit lib; };
+      ports = [
+        {
+          port = 6800;
+          endPort = 7300;
+          protocol = "TCP";
+        }
+        {
+          port = 3300;
+          protocol = "TCP";
+        }
+      ];
+      rulesOf = np: {
+        egress = np.mkServiceEgressRule {
+          selector.app = "store";
+          namespace = "store";
+          sourceNamespace = "app";
+          inherit ports;
+        };
+        ingress = np.mkCallerIngressRule {
+          callerSelector.app = "web";
+          callerNamespace = "app";
+          inherit ports;
+        };
+      };
+      standardPorts = lib.mapAttrs (_: r: r.ports) (rulesOf (rulesFor gkeFacts { }));
+      ciliumPorts = lib.mapAttrs (_: r: (builtins.head r.toPorts).ports) (rulesOf cilium);
+      ciliumWant = map (p: p // { port = toString p.port; }) ports;
+    in
+    (
+      standardPorts == {
+        egress = ports;
+        ingress = ports;
+      }
+      &&
+        ciliumPorts == {
+          egress = ciliumWant;
+          ingress = ciliumWant;
+        }
+    )
+    || throw "port ranges: standard ${builtins.toJSON standardPorts}, cilium ${builtins.toJSON ciliumPorts}";
+
   # Every intent target and source that takes `ports` keeps them.
   netpol-standard-intent-ports-kept =
     let

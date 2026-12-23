@@ -2,10 +2,10 @@
 # one bucket on an S3-compatible store and a key that may use it, for a
 # consumer that takes the `s3Bucket` dependency.
 #
-# A provider package (garage-bucket) calls `check`, which requires every
-# field but `expireAfterDays` and `permissions`. A consumer validates its dependency with
-# `assertions`, so a `kix.mkImport` standing for a bucket elsewhere
-# publishes the required fields only.
+# A provider package (garage-bucket, ceph-object-bucket) calls `check`,
+# which requires every field but `expireAfterDays` and `permissions`. A
+# consumer validates its dependency with `assertions`, so a `kix.mkImport`
+# standing for a bucket elsewhere publishes the required fields only.
 {
   mkContract,
   credentialsField,

@@ -118,6 +118,26 @@ repo = "https://github.com/caddyserver/caddy"
 packages = ["experimental.cdi"]
 repo = "https://github.com/kubevirt/containerized-data-importer"
 
+# ceph-cluster has one version for each release series that Rook supports, and
+# the user picks the series. Add a table when Rook supports a new one.
+[ceph-squid]
+packages = ["experimental.ceph-cluster"]
+repo = "https://github.com/ceph/ceph"
+track = "minor"
+pinned = { file = "kix/packages/experimental/ceph-cluster/releases.nix", match = 'tag = "v(19\.2\.\d+)"' }
+
+[ceph-tentacle]
+packages = ["experimental.ceph-cluster"]
+repo = "https://github.com/ceph/ceph"
+track = "minor"
+pinned = { file = "kix/packages/experimental/ceph-cluster/releases.nix", match = 'tag = "v(20\.2\.\d+)"' }
+
+[ceph-umbrella]
+packages = ["experimental.ceph-cluster"]
+repo = "https://github.com/ceph/ceph"
+track = "minor"
+pinned = { file = "kix/packages/experimental/ceph-cluster/releases.nix", match = 'tag = "v(21\.2\.\d+)"' }
+
 [cert-manager]
 packages = ["experimental.cert-manager"]
 repo = "https://github.com/cert-manager/cert-manager"
@@ -318,6 +338,14 @@ repo = "https://github.com/rabbitmq/cluster-operator"
 [reloader]
 packages = ["experimental.reloader"]
 repo = "https://github.com/stakater/Reloader"
+
+[rook-ceph]
+packages = ["experimental.rook-ceph-operator"]
+# ceph-cluster names the Rook release whose fields and roles it writes.
+also = ["experimental.ceph-cluster"]
+repo = "https://github.com/rook/rook"
+# Rook supports an upgrade from one minor version to the next only.
+through = "minor"
 
 [smartctl-exporter]
 packages = ["experimental.smartctl-exporter"]
