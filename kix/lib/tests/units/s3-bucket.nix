@@ -1,4 +1,4 @@
-# Tests for the S3 bucket contract (kix/contracts/experimental/s3Bucket.nix):
+# Tests for the S3 bucket contract (kix/contracts/stable/s3Bucket.nix):
 # `check` on the provider side and `assertions` on the consumer side.
 
 {
@@ -8,7 +8,7 @@
 }:
 
 let
-  contract = kixlib.contracts.experimental.s3Bucket;
+  contract = kixlib.contracts.s3Bucket;
   # A consumer or provider scope whose `fail` throws.
   scope.fail = kixlib.fail;
 

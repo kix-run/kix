@@ -28,7 +28,7 @@ let
   bucketPackage = import ../../../packages/experimental/garage-bucket;
   secretPackage = import ../../../packages/stable/secret;
   secretRefPackage = import ../../../packages/stable/secret-ref;
-  contract = kixlib.contracts.experimental.s3Bucket;
+  contract = kixlib.contracts.s3Bucket;
 
   levels = {
     none.cluster.availability.default = "none";

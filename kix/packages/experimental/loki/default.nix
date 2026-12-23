@@ -20,7 +20,7 @@
 #                          the class of each pod's claim with several
 #                          replicas, when `storage.storageClassName` is null
 #   s3Bucket (optional)    the `s3Bucket` contract
-#                          (kix.contracts.experimental.s3Bucket), such as a
+#                          (kix.contracts.s3Bucket), such as a
 #                          garage-bucket instance. Loki stores its chunks and
 #                          TSDB index in the bucket from the day
 #                          `bucketFrom` names, and keeps its retention and
@@ -669,7 +669,7 @@ in
 
   options = import ./options.nix { inherit lib kix release; };
 
-  deps.s3Bucket.assertions = kix.contracts.experimental.s3Bucket.assertions;
+  deps.s3Bucket.assertions = kix.contracts.s3Bucket.assertions;
 
   build = [
     (

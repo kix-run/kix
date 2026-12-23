@@ -1,4 +1,4 @@
-# Define the S3 bucket contract (`kix.contracts.experimental.s3Bucket`):
+# Define the S3 bucket contract (`kix.contracts.s3Bucket`):
 # one bucket on an S3-compatible store and a key that may use it, for a
 # consumer that takes the `s3Bucket` dependency.
 #

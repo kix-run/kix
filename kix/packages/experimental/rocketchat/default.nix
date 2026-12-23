@@ -17,7 +17,7 @@
 #   adminCredentials (required)   a secret with the keys `username` and
 #                                 `password` for the first administrator.
 #   s3Bucket (optional)           an S3 bucket for uploaded files
-#                                 (kix.contracts.experimental.s3Bucket), such
+#                                 (kix.contracts.s3Bucket), such
 #                                 as garage-bucket. Without it, files are
 #                                 stored in MongoDB (GridFS).
 #   smtp (optional)               a mail server (kix.contracts.smtp).
@@ -141,7 +141,7 @@ let
   startupSeconds = 900;
 
   mongodb = kix.contracts.experimental.mongodbDatabase;
-  s3 = kix.contracts.experimental.s3Bucket;
+  s3 = kix.contracts.s3Bucket;
 
   forced = id: "OVERWRITE_SETTING_${id}";
   # A variable named after a setting gives its first value, and the forced

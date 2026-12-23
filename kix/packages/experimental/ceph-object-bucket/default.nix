@@ -54,7 +54,7 @@
 # bucket. The deploy then fails until someone empties and deletes the bucket.
 # `lifecycle.expireAfterDays` does delete objects.
 #
-# `out` (the `s3Bucket` contract, `kix.contracts.experimental.s3Bucket`):
+# `out` (the `s3Bucket` contract, `kix.contracts.s3Bucket`):
 #   out.url, out.host, out.port   the object store's S3 endpoint, carrying an
 #                                 edge to the Job, so a consumer starts after
 #                                 its bucket exists
@@ -88,7 +88,7 @@
 
 let
   name = scope.instanceName;
-  contract = kix.contracts.experimental.s3Bucket;
+  contract = kix.contracts.s3Bucket;
   days = lib.types.nullOr lib.types.ints.positive;
   quota = lib.types.nullOr kix.types.quantity;
 in

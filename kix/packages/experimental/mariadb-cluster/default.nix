@@ -20,7 +20,7 @@
 #   prometheus (optional)       a metrics exporter, its ServiceMonitor, and
 #                               alerts while `metrics.enabled`.
 #   s3Bucket (optional)         the bucket for backups
-#                               (kix.contracts.experimental.s3Bucket). With
+#                               (kix.contracts.s3Bucket). With
 #                               it, backups run on `backup.schedule`, and a
 #                               replica that cannot continue is filled again.
 #                               Its Secret must be in this namespace.
@@ -491,8 +491,8 @@ in
 
   options = import ./options.nix { inherit lib kix availability; };
 
-  deps.s3Bucket.assertions = kix.contracts.experimental.s3Bucket.assertions;
-  deps.restoreBucket.assertions = kix.contracts.experimental.s3Bucket.assertions;
+  deps.s3Bucket.assertions = kix.contracts.s3Bucket.assertions;
+  deps.restoreBucket.assertions = kix.contracts.s3Bucket.assertions;
 
   build = [
     (

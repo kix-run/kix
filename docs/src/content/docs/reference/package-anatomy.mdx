@@ -632,7 +632,7 @@ deps.postgres = {
 
 ### Built-in dependency contracts (`kix.contracts.*`)
 
-`kix.contracts.*` provides shared contract validators (`postgresDatabase`, `redis`, `smtp`, `oidc`, and `gateway` under `kix.contracts.<name>`, and `oidcProvider`, `otlpEndpoint`, `clickhouse`, `s3Bucket`, `mongodbDatabase`, `mysqlDatabase`, and `kafka` under `kix.contracts.experimental.<name>`) that verify the `out` surface passed between providers (including `kix.mkImport` stand-ins) and consumers:
+`kix.contracts.*` provides shared contract validators (`postgresDatabase`, `redis`, `smtp`, `oidc`, `gateway`, and `s3Bucket` under `kix.contracts.<name>`, and `oidcProvider`, `otlpEndpoint`, `clickhouse`, `mongodbDatabase`, `mysqlDatabase`, and `kafka` under `kix.contracts.experimental.<name>`) that verify the `out` surface passed between providers (including `kix.mkImport` stand-ins) and consumers:
 
 - **Provider validation (`check`)**: A provider passes `root.out` through `kix.contracts.<name>.check scope { ... }` (or `kix.contracts.experimental.<name>.check scope { ... }`), which validates every required and optional field and returns `out`.
 - **Consumer validation (`assertions` or helper functions)**: A consumer sets `deps.<alias>.assertions` to `kix.contracts.<name>.assertions` (or `kix.contracts.experimental.<name>.assertions`), or reads the dependency through a contract helper such as `kix.contracts.smtp.helpers.settings`, `kix.contracts.smtp.helpers.server`, `kix.contracts.oidc.helpers.client`, or `kix.contracts.gateway.require`. Consumer checks require all `required = true` fields and validate any optional fields that are present.
