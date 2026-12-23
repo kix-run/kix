@@ -73,7 +73,10 @@
 #   out.database      the database name.
 #   out.authSource    the database that holds the user: the same one.
 #   out.credentials   the Secret with `username` and `password`.
-#   out.tls           whether clients must connect with TLS.
+#   out.tls           true: clients connect with TLS.
+#   out.caCertificate the CA certificate clients check the server against.
+#   out.parameters    empty: no further connection string parameters.
+#   out.roles         the roles of the user.
 #   out.version       the MongoDB version.
 #
 # Limits: with a password that does not come from a SOPS file, a changed
@@ -183,7 +186,7 @@ in
         ]
       );
       default = [ "readWrite" ];
-      description = "MongoDB built-in roles the user gets on its database. `readWrite` covers documents, collections, indexes, and change streams. `dbAdmin` adds `collMod`, profiling, and validation. `dbOwner` adds user management in the database.";
+      description = "MongoDB built-in roles the user gets on its database. An application package can ask for the roles it needs. The user then gets those roles and any you set here, but not the default. `readWrite` covers documents, collections, indexes, and change streams. `dbAdmin` adds `collMod`, profiling, and validation. `dbOwner` adds user management in the database.";
     };
 
     image = kix.options.image {
@@ -213,6 +216,10 @@ in
             fix = "Set deps.mongodb = ref.<namespace>.<instance> to a packages.experimental.percona-mongodb-cluster instance. If Kix does not run the MongoDB server, remove this instance and give the application a kix.mkImport with out.hosts, out.replicaSet, out.database, and out.credentials.";
           };
       backendScope = scope.forService mongodb;
+
+      # An application's request and the cluster definition may name the same
+      # role.
+      roles = lib.unique config.roles;
 
       passwordSecret = kix.contracts.secret.helpers.use {
         inherit scope;
@@ -301,6 +308,7 @@ in
         ];
         inherit labels;
         data."bootstrap.js" = "// Kix instance ${ns}/${name}\n" + builtins.readFile ./bootstrap.js;
+        data."ca.crt" = server.caCertificate;
       };
 
       bootstrapMount = kix.mount.configMap self.bootstrapFiles {
@@ -357,6 +365,7 @@ in
                         HOME = "/home/mongosh";
                         MONGODB_HOSTS = lib.concatStringsSep "," server.hosts;
                         MONGODB_REPLICA_SET = server.replicaSet;
+                        MONGODB_CA_FILE = "${self.bootstrapMount.mountPath}/ca.crt";
                         ADMIN_USER = server.systemUsers.out.keyRef "MONGODB_USER_ADMIN_USER";
                         ADMIN_PASSWORD = server.systemUsers.out.keyRef "MONGODB_USER_ADMIN_PASSWORD";
                         DATABASE = config.database;
@@ -369,7 +378,7 @@ in
                             "Change the password in the SOPS file of the instance ${password._meta.namespaceName}/${password._meta.instanceName}, and deploy again."
                           else
                             "Two Secrets hold this password under the key password: ${passwordSecret.out.name} in namespace ${ns}, and ${serverSideName}-bootstrap-password in namespace ${backendScope.namespaceName}. Put the same new password in both, and in the cluster definition if it sets the password there. Then deploy again.";
-                        ROLES = builtins.toJSON config.roles;
+                        ROLES = builtins.toJSON roles;
                       };
                       resources = {
                         requests = {
@@ -409,7 +418,14 @@ in
         requires = [ self.bootstrapJob ];
         out = contract.check scope {
           hosts = map (scope.augmentEdge [ self.bootstrapJob ]) server.hosts;
-          inherit (server) replicaSet version tls;
+          inherit (server)
+            replicaSet
+            version
+            tls
+            caCertificate
+            ;
+          parameters = { };
+          inherit roles;
           inherit (config) database;
           authSource = config.database;
           credentials = self.credentials;

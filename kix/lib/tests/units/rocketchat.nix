@@ -166,6 +166,35 @@ in
     )
     || throw "rocketchat env: ${builtins.toJSON env}";
 
+  # A database with a CA of its own gives Rocket.Chat the certificate at the
+  # path the connection string names, and a new certificate restarts the pod.
+  rocketchat-database-ca =
+    let
+      caCertificate = "-----BEGIN CERTIFICATE-----\ntest\n-----END CERTIFICATE-----\n";
+      withCa =
+        text:
+        clusterWith {
+          database = {
+            tls = true;
+            caCertificate = text;
+          };
+        };
+      cluster = withCa caCertificate;
+      caMount = c: lib.findFirst (m: m.mountPath == "/etc/mongodb-ca") null (containerOf c).volumeMounts;
+      checksumOf = c: (deploymentOf c).spec.template.metadata.annotations."checksum/database-ca" or null;
+      configMaps = c: ofKind "ConfigMap" (manifests c);
+    in
+    (
+      (byName "rocketchat-mongodb-ca" (configMaps cluster)).data."ca.crt" == caCertificate
+      && lib.hasSuffix "&tls=true&tlsCAFile=/etc/mongodb-ca/ca.crt" (envOf cluster).MONGO_URL
+      && (caMount cluster).readOnly
+      && checksumOf cluster != null
+      && checksumOf cluster != checksumOf (withCa (caCertificate + caCertificate))
+      && caMount (clusterWith { }) == null
+      && checksumOf (clusterWith { }) == null
+    )
+    || throw "rocketchat database CA: ${builtins.toJSON { inherit (envOf cluster) MONGO_URL; }}";
+
   # Every variable the package owns throws when env sets it.
   rocketchat-owned-env-refused =
     let

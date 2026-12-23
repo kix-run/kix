@@ -335,6 +335,12 @@ the defaults fails there.
   `source` naming the upstream file that defines the range (see `vchord` in
   `immich`). Take the version range from upstream's migrations and startup
   checks rather than its installation docs.
+- A package on MongoDB that needs roles beyond `readWrite` sets
+  `deps.mongodbDatabase =
+  kix.contracts.experimental.mongodbDatabase.helpers.requestRoles [ ... ]`
+  with every role it needs. It also mounts the CA certificate from
+  `helpers.caConfigMap` at `helpers.caDirectory`, and adds its `contentHash`
+  as a checksum annotation (rocketchat).
 - Fix the provider in the same change, with tests: a missing `out` field, a
   non-mergeable option, a privilege the facade cannot grant, a singleton
   default with no evidence. Test the provider with two same-named consumers

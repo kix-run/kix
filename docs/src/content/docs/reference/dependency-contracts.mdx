@@ -370,10 +370,52 @@ When the external identity provider has a single issuer URL, declare a `kix.mkIm
 | `replicaSet` | Yes | `str` | Replica set name. |
 | `credentials` | Yes | secret (`username`, `password`) | Secret or secret instance in the consumer's namespace exposing `out.keyRef "username"` and `out.keyRef "password"`. |
 | `authSource` | No (required on provider `check`) | `str` | Database that holds the user. Consumers use `database` when it is absent. |
-| `tls` | No (required on provider `check`) | `bool` | Whether clients must connect with TLS. Consumers connect without TLS when it is absent. |
+| `tls` | No (required on provider `check`) | `bool` | Whether clients connect with TLS. Consumers connect without TLS when it is absent. |
+| `caCertificate` | No (required on provider `check`) | PEM text or `null` | CA certificates that clients check the server's certificate against, without a private key. Leave it out, or set `null`, when a public certificate authority signed the server's certificate. Needs `tls = true`. |
+| `parameters` | No (required on provider `check`) | attribute set of `str` | Further connection string parameters, such as `{ retryWrites = "false"; }`. `replicaSet`, `authSource`, `tls`, `ssl`, and `tlsCAFile` are refused, because they come from the other fields. Values may contain letters, digits, and `.`, `_`, `~`, `:`, `,`, and `-`. |
+| `roles` | No (required on provider `check`) | list of `str` | MongoDB roles the user has on the database, such as `[ "readWrite" ]`. When it is present, Kix checks the roles an application asks for against it. |
 | `version` | No (required on provider `check`) | `str` or `null` | MongoDB version (such as `"8.0.38"`), or `null` when the provider cannot determine it. `rocketchat` rejects versions before 7.0. |
 
 `kix.contracts.experimental.mongodbDatabase.helpers.connectionString { dep; usernameVar; passwordVar; }` returns the `mongodb://` connection string for a container that reads the username and password from the two named environment variables. Kubernetes inserts both values without escaping them, so the username and password must contain only characters that a URL accepts unescaped.
+
+When the provider publishes `caCertificate`, the connection string names a CA file, and the package mounts it. `helpers.caConfigMap { scope; dep; }` returns a ConfigMap with the certificate under the key `ca.crt`, or `null` when there is none. Return it as a part, and mount it at `helpers.caDirectory` in each container that uses the connection string:
+
+```nix
+databaseCa = kix.contracts.experimental.mongodbDatabase.helpers.caConfigMap {
+  inherit scope;
+  dep = mongodbDatabase;
+};
+```
+
+```nix
+(
+  if self.databaseCa == null then
+    null
+  else
+    kix.mount.configMap self.databaseCa {
+      name = "database-ca";
+      mountPath = kix.contracts.experimental.mongodbDatabase.helpers.caDirectory;
+      readOnly = true;
+    }
+)
+```
+
+When `self.databaseCa` is not `null`, set a `checksum/database-ca` annotation on the pod template to `self.databaseCa.out.contentHash`, so that a new certificate restarts the pods.
+
+When a `kix.mkImport` provides the database, Kix cannot derive network policy for it. Under an enforcer, the application's package opens egress to `out.hosts` itself, as `rocketchat` does.
+
+### Request roles
+
+An application that needs more than `readWrite`, such as one that changes collection options, asks for its roles with `helpers.requestRoles`:
+
+```nix
+deps.mongodbDatabase = kix.contracts.experimental.mongodbDatabase.helpers.requestRoles [
+  "readWrite"
+  "dbAdmin"
+];
+```
+
+`requestRoles` sets `config.roles` and `assertions` on `deps.mongodbDatabase`. `percona-mongodb-database` gives its user these roles, together with any that the cluster definition sets in `config.roles`. The list replaces the default `[ "readWrite" ]`, so name every role the application needs. A `kix.mkImport` cannot change its server. When it publishes `out.roles` and a role is missing, the build fails and names the role. `readWrite` counts as `read`, and `dbOwner` counts as `read`, `readWrite`, `dbAdmin`, and `userAdmin`.
 
 ---
 

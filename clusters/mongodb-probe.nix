@@ -1,7 +1,8 @@
 # clusters/mongodb-probe.nix: a Job that uses a `mongodbDatabase` dependency
 # through the real path, for test clusters. It connects with the connection
 # string the contract builds, writes a document, reads it back, deletes it,
-# and expects a read of the `admin` database to be refused.
+# adds a validator to the collection, which needs the `dbAdmin` role it asks
+# the provider for, and expects a read of the `admin` database to be refused.
 #
 #   probe.package = import ./mongodb-probe.nix;
 
@@ -18,6 +19,8 @@ let
     }
     db.kix_probe.deleteOne({ _id: id });
     print("write, read back, and delete succeeded in " + db.getName());
+    db.runCommand({ collMod: "kix_probe", validator: { marker: { $type: "string" } } });
+    print("collMod succeeded");
     let refused = false;
     try {
       db.getSiblingDB("admin").system.users.findOne();
@@ -35,7 +38,10 @@ in
     description = "Job that reads and writes a MongoDB database through its mongodbDatabase dependency";
     owner = "app-team";
   };
-  deps.mongodbDatabase.assertions = mongodb.assertions;
+  deps.mongodbDatabase = mongodb.helpers.requestRoles [
+    "readWrite"
+    "dbAdmin"
+  ];
   build =
     { self, mongodbDatabase, ... }:
     {
@@ -44,6 +50,10 @@ in
         kind = "ConfigMap";
         name = "${scope.instanceName}-files";
         data."probe.js" = script;
+      };
+      mongodbCa = mongodb.helpers.caConfigMap {
+        inherit scope;
+        dep = mongodbDatabase;
       };
       job =
         {
@@ -111,6 +121,16 @@ in
             mountPath = "/probe";
             readOnly = true;
           })
+          (
+            if self.mongodbCa == null then
+              null
+            else
+              kix.mount.configMap self.mongodbCa {
+                name = "mongodb-ca";
+                mountPath = mongodb.helpers.caDirectory;
+                readOnly = true;
+              }
+          )
           (kix.mount.emptyDir {
             name = "home";
             mountPath = "/home/mongosh";

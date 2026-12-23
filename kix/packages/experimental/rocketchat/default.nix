@@ -528,6 +528,11 @@ in
       in
       builtins.seq _relayCheck (
         builtins.seq _credentialCheck {
+          databaseCa = mongodb.helpers.caConfigMap {
+            inherit scope;
+            dep = mongodbDatabase;
+          };
+
           deployment =
             {
               inherit name;
@@ -541,6 +546,7 @@ in
                 # no entry, because it only matters on the first start.
                 template.metadata.annotations = lib.filterAttrs (_: v: v != null) {
                   "checksum/database" = db.credentials.out.contentHash or null;
+                  "checksum/database-ca" = if self.databaseCa == null then null else self.databaseCa.out.contentHash;
                   "checksum/smtp" = if relayLogin == null then null else relayLogin.out.contentHash or null;
                   "checksum/s3" = if bucket == null then null else bucket.credentials.out.contentHash or null;
                 };
@@ -622,6 +628,16 @@ in
                 mountPath = "/app/uploads";
                 sizeLimit = "1Gi";
               })
+              (
+                if self.databaseCa == null then
+                  null
+                else
+                  kix.mount.configMap self.databaseCa {
+                    name = "database-ca";
+                    mountPath = mongodb.helpers.caDirectory;
+                    readOnly = true;
+                  }
+              )
             ]
             |> scope.mkDeployment;
 

@@ -48,6 +48,22 @@ let
     MONGODB_USER_ADMIN_PASSWORD = "user-admin-dev-password";
   };
   encryptionKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+  # Both replica sets have the same CA. cert-manager reads it through the
+  # Issuer of each, from the Secret in `certificateAuthority`.
+  caCertificate = builtins.readFile ./dev-secrets/percona-mongodb-ca.crt;
+  certificateAuthority = {
+    package = packages.secret;
+    config = {
+      source = ./dev-secrets/percona-mongodb-ca.sops.yaml;
+      # cert-manager reads the tls.* keys, and the operator the ca.* keys.
+      keys = [
+        "ca.crt"
+        "ca.key"
+        "tls.crt"
+        "tls.key"
+      ];
+    };
+  };
   memberResources = {
     requests = {
       cpu = "250m";
@@ -83,6 +99,7 @@ kix.buildCluster {
         };
         instances.kube-system.cilium.package = packages.experimental.cilium;
         instances.monitoring.prometheus-operator.package = packages.experimental.prometheus-operator;
+        instances.cert-manager.cert-manager.package = packages.experimental.cert-manager;
         instances.percona-mongodb-system.percona-mongodb-operator.package =
           packages.experimental.percona-mongodb-operator;
 
@@ -93,10 +110,13 @@ kix.buildCluster {
             deps = {
               systemUsers = ref.data.mongodb-system-users;
               encryptionKey = ref.data.mongodb-encryption-key;
+              memberKey = ref.data.mongodb-member-key;
+              certificateAuthority = ref.data.mongodb-ca-cert;
               storageCredentials = ref.data.mongodb-backup-login;
               endpointService = ref.data.s3;
             };
             config = {
+              inherit caCertificate;
               resources = memberResources;
               storage.size = "2Gi";
               metrics.interval = "30s";
@@ -106,14 +126,15 @@ kix.buildCluster {
                 keep = 3;
                 extraStorage.forcePathStyle = true;
               };
-              extraReplset.configuration = ''
-                operationProfiling:
-                  mode: slowOp
-                  slowOpThresholdMs: 200
-              '';
+              settings.operationProfiling = {
+                mode = "slowOp";
+                slowOpThresholdMs = 200;
+              };
               extraSpec.logcollector.enabled = false;
             };
           };
+          mongodb-ca-cert = certificateAuthority;
+          mongodb-ha-ca-cert = certificateAuthority;
           mongodb-system-users = {
             package = packages.secret;
             config.stringData = systemUsers;
@@ -121,6 +142,14 @@ kix.buildCluster {
           mongodb-encryption-key = {
             package = packages.secret;
             config.stringData.encryption-key = encryptionKey;
+          };
+          mongodb-member-key = {
+            package = packages.secret;
+            config.stringData.mongodb-key = "uox5x/fcdHK/b80jrA0mMkds62KNSRG2HYQkHp0jRua46K0Duic8bEpWkc9ZLBZB";
+          };
+          mongodb-ha-member-key = {
+            package = packages.secret;
+            config.stringData.mongodb-key = "RAAsopJZxRicYMDaNXa9h0wLB0KFChRe5zsYn2q5zQtHGg1AuXgIPFxV73jpaWYA";
           };
           mongodb-backup-login = {
             package = packages.secret;
@@ -152,10 +181,19 @@ kix.buildCluster {
             deps = {
               systemUsers = ref.data.mongodb-system-users;
               encryptionKey = ref.data.mongodb-encryption-key;
+              memberKey = ref.data.mongodb-ha-member-key;
+              certificateAuthority = ref.data.mongodb-ha-ca-cert;
+              storageCredentials = ref.data.mongodb-backup-login;
+              endpointService = ref.data.s3;
             };
             config = {
+              inherit caCertificate;
               resources = memberResources;
               storage.size = "2Gi";
+              backup = {
+                destinationPath = "s3://mongodb/ha";
+                extraStorage.forcePathStyle = true;
+              };
             };
           };
         };

@@ -173,8 +173,11 @@ let
     };
   };
 
-  # The two secrets every percona-mongodb-cluster instance takes, in its
-  # namespace.
+  # The certificate every percona-mongodb-cluster instance needs.
+  perconaMongodbCa = "-----BEGIN CERTIFICATE-----\neval-only\n-----END CERTIFICATE-----\n";
+
+  # The three secrets every percona-mongodb-cluster instance takes, in its
+  # namespace, for an instance named `percona-mongodb-cluster`.
   perconaMongodbSecrets = {
     mongodb-system-users = {
       package = packages.secret;
@@ -197,6 +200,27 @@ let
       package = packages.secret;
       aliases = [ "encryptionKey" ];
       config.stringData.encryption-key = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+    };
+    mongodb-member-key = {
+      package = packages.secret;
+      aliases = [ "memberKey" ];
+      config.stringData.mongodb-key = "eval-only";
+    };
+    percona-mongodb-cluster-ca-cert = {
+      package = packages.secret;
+      aliases = [ "certificateAuthority" ];
+      config.stringData = {
+        "ca.crt" = perconaMongodbCa;
+        "ca.key" = "eval-only";
+      };
+    };
+  };
+
+  # A replica set for a package that uses MongoDB, with its secrets.
+  perconaMongodb = perconaMongodbSecrets // {
+    percona-mongodb-cluster = {
+      package = packages.percona-mongodb-cluster;
+      config.caCertificate = perconaMongodbCa;
     };
   };
 
@@ -670,9 +694,12 @@ let
     # Backups on, and a Prometheus provider, so the backup settings, the
     # exporter, and its ServiceMonitor are built.
     percona-mongodb-cluster = {
-      config.backup = {
-        destinationPath = "s3://backups/mongodb";
-        endpointUrl = "https://s3.example.org";
+      config = {
+        caCertificate = perconaMongodbCa;
+        backup = {
+          destinationPath = "s3://backups/mongodb";
+          endpointUrl = "https://s3.example.org";
+        };
       };
       instances = perconaMongodbSecrets // {
         backup-login = {
@@ -686,7 +713,7 @@ let
         prometheus-operator.package = packages.prometheus-operator;
       };
     };
-    percona-mongodb-database.instances = perconaMongodbSecrets // {
+    percona-mongodb-database.instances = perconaMongodb // {
       database-password = dbPassword;
     };
     # A Prometheus provider, so the ServiceMonitor is built.
@@ -703,7 +730,7 @@ let
     # ROOT_URL from env, since the synthetic cluster routes nothing.
     rocketchat = {
       config.env.ROOT_URL = "https://chat.example.org";
-      instances = perconaMongodbSecrets // {
+      instances = perconaMongodb // {
         database-password = dbPassword;
         rocketchat-admin = {
           package = packages.secret;

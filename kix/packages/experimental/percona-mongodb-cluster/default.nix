@@ -24,6 +24,23 @@
 #                               then fails at its next restart. For a new key,
 #                               create a new replica set and restore a
 #                               `logical` backup into it.
+#   memberKey (required)        a secret in this namespace with the key
+#                               `mongodb-key` (`openssl rand -base64 756`).
+#                               The members log in to each other with it, and
+#                               it gives full access, so make one for each
+#                               replica set. It cannot be in the Secret of
+#                               `encryptionKey`.
+#   certificateAuthority (required)
+#                               a secret in this namespace with the CA that
+#                               signs the members' certificates. With
+#                               cert-manager its keys are `tls.crt` and
+#                               `tls.key`. Without, they are `ca.crt` and
+#                               `ca.key`, and its name is
+#                               `<instance>-ca-cert`. See "Certificates".
+#   certManager (optional)      the cert-manager instance, when the cluster
+#                               has one. It issues the certificates of a new
+#                               replica set. For one that already runs, see
+#                               "Certificates".
 #   storageClasses (optional)   the class of the data volumes when
 #                               `storage.storageClass` is null.
 #   prometheus (optional)       a metrics exporter, its ServiceMonitor, and
@@ -45,6 +62,16 @@
 #       package = packages.experimental.percona-mongodb-cluster;
 #       deps.systemUsers = ref.data.mongodb-system-users;
 #       deps.encryptionKey = ref.data.mongodb-encryption-key;
+#       deps.memberKey = ref.data.mongodb-member-key;
+#       deps.certificateAuthority = ref.data.mongodb-ca-cert;
+#       config.caCertificate = builtins.readFile ./mongodb-ca.crt;
+#     };
+#     mongodb-ca-cert = {
+#       package = packages.secret;
+#       config = {
+#         source = ./secrets/mongodb-ca.sops.yaml;
+#         keys = [ "ca.crt" "ca.key" ];
+#       };
 #     };
 #     mongodb-system-users = {
 #       package = packages.secret;
@@ -66,6 +93,13 @@
 #         keys = [ "encryption-key" ];
 #       };
 #     };
+#     mongodb-member-key = {
+#       package = packages.secret;
+#       config = {
+#         source = ./secrets/mongodb-member-key.sops.yaml;
+#         keys = [ "mongodb-key" ];
+#       };
+#     };
 #   };
 #
 # System users: the operator generates a value for each key it does not find
@@ -82,17 +116,65 @@
 # ARMv8.2-A on arm64. On an older processor mongod stops with an illegal
 # instruction.
 #
-# TLS: the members use TLS between themselves (`preferTLS`). The operator signs
-# the certificates itself, or has cert-manager issue them when cert-manager is
-# installed at the first deploy. Certificates from cert-manager last 90 days,
-# and each renewal restarts the members one at a time. Clients connect without
-# TLS: the operator starts mongod with a CA file, and mongod then asks each
-# TLS client for a certificate of its own, which consumers do not have.
+# TLS: every connection uses it (`requireTLS`), and clients log in with a
+# password. They need no certificate of their own, because the package sets
+# `net.tls.allowConnectionsWithoutCertificates`. For an application that
+# cannot use TLS, set `extraSpec.tls.mode = "preferTLS"`, which also accepts
+# connections without it. Applications, the exporter, and the bootstrap Job
+# check the members' certificates. The operator and the members do not check
+# them (upstream's default for `tls.allowInvalidCertificates`), and the
+# members rely on `memberKey` instead.
+#
+# Certificates: the operator signs the members' certificates with the CA in
+# `certificateAuthority`, or has cert-manager sign them with it, and
+# `out.caCertificate` gives clients the certificate to check them against.
+# Make a CA with OpenSSL 3:
+#
+#   openssl genrsa -traditional -out ca.key 4096
+#   openssl req -x509 -new -key ca.key -days 3650 -subj "/CN=MongoDB CA" \
+#     -out mongodb-ca.crt
+#
+# The operator reads the key only in this format, which starts with
+# `BEGIN RSA PRIVATE KEY`. The certificates it signs have no end date, so
+# connections fail when the CA expires. Certificates from cert-manager last 90
+# days (`extraSpec.tls.certValidityDuration`), and each renewal restarts the
+# members one at a time.
+#
+# The operator decides at the first deploy who signs, and uses any
+# cert-manager it finds. With one that Kix does not run, wire
+# `deps.certManager` to a `kix.mkImport` with the Issuer definition in
+# `crds`, or the operator has it make another CA. When cert-manager comes to a
+# cluster that already runs a replica set, the operator goes on signing: keep
+# `ca.crt` and `ca.key` in the Secret, and add `tls.crt` and `tls.key` with
+# the same content. To hand the certificates over to cert-manager, delete the
+# Secrets named in step 3 below. The members then restart one at a time.
+#
+# Replacing the CA: the members restart one at a time, and on a three-member
+# test set no write failed.
+#
+#   1. Set `caCertificate` to the old and the new certificate, one after the
+#      other, and deploy. Applications restart and trust both.
+#   2. Put the new CA in `certificateAuthority` and deploy. When the operator
+#      signs, the members restart now.
+#   3. Delete the Secrets `<instance>-ssl`, `<instance>-ssl-internal`, and,
+#      with `backup` set, `<instance>-pbm`. They come back with new
+#      certificates. Wait until every member has restarted.
+#   4. Set `caCertificate` to the new certificate alone, and deploy. Before
+#      step 3 is done, this deploy fails, because the bootstrap Job of a
+#      `percona-mongodb-database` refuses the old certificate.
+#
+# Replacing the member key: write the old and the new key into `mongodb-key`
+# as two lines, `- <old key>` and `- <new key>`, each key without line
+# breaks, and deploy. The operator does not restart the members for a new key.
+# Wait two minutes, so that every node has the new file, and delete the MongoDB
+# pods one at a time, each when the one before is ready. Then write the new key
+# alone into `mongodb-key`, deploy, and delete the pods in the same way.
 #
 # Backups: with `backup` set, a Percona Backup for MongoDB agent beside each
 # member writes scheduled backups and the oplog to the store. To restore,
 # create a PerconaServerMongoDBRestore that names a PerconaServerMongoDBBackup
-# (`kubectl get psmdb-backup -n <namespace>`). When a backup came due while no
+# (`kubectl get psmdb-backup -n <namespace>`). Restoring a `physical` backup
+# stops every member until it is done. When a backup came due while no
 # operator ran, the operator takes one as soon as it is back, if there was an
 # earlier scheduled backup.
 #
@@ -138,24 +220,26 @@
 #   out.replicaSet     the replica set name, `rs0`.
 #   out.systemUsers    the `systemUsers` secret, for percona-mongodb-database.
 #   out.clusterName    the PerconaServerMongoDB's name.
-#   out.tls            false: clients connect without TLS.
+#   out.tls            true: clients connect with TLS.
+#   out.caCertificate  the CA certificate clients check the members against.
 #   out.extraImages    the images the operator runs in the MongoDB pods.
 #   out.version        the MongoDB version `image.tag` names.
 #
 # Alerts: with a prometheus dependency and `metrics.enabled`, a PrometheusRule
 # `<instance>-alerts`, described in alerts.nix.
 #
-# Escape hatches: `extraReplset`, merged over the replica set, `extraSpec`,
-# merged over the PerconaServerMongoDB spec, `backup.extraStorage`, merged
-# over the store's settings, and `backup.configuration`, merged over the
-# backup agent's options. The fields each refuses are listed on it.
+# Escape hatches: `settings`, merged over mongod.conf, `extraReplset`, merged
+# over the replica set, `extraSpec`, merged over the PerconaServerMongoDB
+# spec, `backup.extraStorage`, merged over the store's settings, and
+# `backup.configuration`, merged over the backup agent's options. The fields
+# each refuses are listed on it.
 #
 # Limits: one replica set. Sharding, arbiters, non-voting and hidden members,
 # search, and access from outside the cluster are refused, because the network
 # policy, the metrics, and `out.hosts` would not cover their pods. Backups take
 # access keys only: the operator reads the store from its own pod too, so a
-# cloud identity on the MongoDB pods would not cover it. Untested: `physical`
-# backups and Amazon S3 itself.
+# cloud identity on the MongoDB pods would not cover it. Untested: Amazon S3
+# itself.
 #
 # root = the PerconaServerMongoDB.
 
@@ -201,6 +285,15 @@ let
     "AWS_ACCESS_KEY_ID"
     "AWS_SECRET_ACCESS_KEY"
   ];
+
+  # The Secret in which the operator looks for a CA before it makes one
+  # (ManualCASecretName in pkg/psmdb/tls/tls.go upstream).
+  caSecretName = "${name}-ca-cert";
+
+  # Where the exporter finds the CA certificate.
+  exporterCaDirectory = "/etc/mongodb-ca";
+
+  contains = part: text: builtins.length (lib.splitString part text) > 1;
 
   tcp = port: {
     inherit port;
@@ -252,6 +345,18 @@ in
         message = "image.tag \"${builtins.unsafeDiscardStringContext config.image.tag}\" names no MongoDB version that Kix can read, so applications cannot check that they support it.";
         fix = "Use a tag that names the version, such as \"8.0.38-16\".";
       }
+      {
+        assertion =
+          contains "-----BEGIN CERTIFICATE-----" config.caCertificate
+          && !(contains "PRIVATE KEY-----" config.caCertificate);
+        option = "caCertificate";
+        message =
+          if contains "PRIVATE KEY-----" config.caCertificate then
+            "caCertificate contains a private key, and Kix would publish it to every application that uses this MongoDB."
+          else
+            "caCertificate is not a certificate in PEM format, so applications could not check that they talk to this MongoDB.";
+        fix = "Set caCertificate to the text of the CA certificate alone, such as builtins.readFile ./mongodb-ca.crt. It starts with -----BEGIN CERTIFICATE-----.";
+      }
     ]
     ++ lib.optionals (config.backup != null) [
       {
@@ -273,6 +378,9 @@ in
         perconaMongodbOperator,
         systemUsers,
         encryptionKey,
+        memberKey,
+        certificateAuthority,
+        certManager ? null,
         storageClasses ? null,
         prometheus ? null,
         storageCredentials ? null,
@@ -306,6 +414,78 @@ in
           dep = encryptionKey;
           keys = [ "encryption-key" ];
         };
+        memberLogin = kix.contracts.secret.helpers.use {
+          inherit scope;
+          arg = "memberKey";
+          dep = memberKey;
+          keys = [ "mongodb-key" ];
+        };
+        # The operator names each volume after its Secret, and Kubernetes
+        # refuses a pod with two volumes of one name.
+        _keySecretsCheck =
+          if
+            builtins.unsafeDiscardStringContext memberLogin.out.name
+            != builtins.unsafeDiscardStringContext key.out.name
+          then
+            null
+          else
+            scope.fail {
+              dependency = "memberKey";
+              message = "The memberKey and encryptionKey dependencies are both the Secret \"${key.out.name}\". The operator mounts each key as a volume named after its Secret, and Kubernetes refuses a pod with two volumes of the same name.";
+              fix = "Put the key `mongodb-key` in a Secret of its own, and set deps.memberKey to it.";
+            };
+        # cert-manager reads the CA of an Issuer from `tls.crt` and `tls.key`.
+        # The operator, which signs when there is no cert-manager, reads
+        # `ca.crt` and `ca.key`.
+        caKeys =
+          if certManager != null then
+            [
+              "tls.crt"
+              "tls.key"
+            ]
+          else
+            [
+              "ca.crt"
+              "ca.key"
+            ];
+        ca = kix.contracts.secret.helpers.use {
+          inherit scope;
+          arg = "certificateAuthority";
+          dep = certificateAuthority;
+          keys = caKeys;
+        };
+        _caNameCheck =
+          if certManager != null || builtins.unsafeDiscardStringContext ca.out.name == caSecretName then
+            null
+          else
+            scope.fail {
+              dependency = "certificateAuthority";
+              message = "The certificateAuthority dependency is the Secret \"${ca.out.name}\", but the operator reads the CA only from a Secret named \"${caSecretName}\". Without that Secret, the operator makes its own CA, and applications refuse the members' certificates.";
+              fix = "Name the Secret \"${caSecretName}\". For a packages.secret, that is the name of its instance: instances.${ns}.${caSecretName}.";
+            };
+
+        issuerDefinition =
+          certManager.out.crds.Issuer or (scope.fail {
+            dependency = "certManager";
+            message = "deps.certManager has no out.crds.Issuer, so Kix cannot create the Issuer that signs the members' certificates.";
+            fix = "Point deps.certManager at a packages.experimental.cert-manager instance: deps.certManager = ref.<namespace>.<instance>. For a cert-manager that Kix does not run, add { group = \"cert-manager.io\"; kind = \"Issuer\"; plural = \"issuers\"; version = \"v1\"; holdsData = false; } to the crds list of its kix.mkImport.";
+          });
+
+        tlsMode = config.extraSpec.tls.mode or "requireTLS";
+        _tlsModeCheck =
+          if
+            builtins.elem tlsMode [
+              "requireTLS"
+              "preferTLS"
+            ]
+          then
+            null
+          else
+            scope.fail {
+              option = "extraSpec.tls.mode";
+              message = "extraSpec.tls.mode is \"${toString tlsMode}\", and this package supports only \"requireTLS\" and \"preferTLS\". With \"allowTLS\", the members connect to each other without TLS. With \"disabled\", applications cannot connect, because they use TLS.";
+              fix = "Remove extraSpec.tls.mode to require TLS, or set it to \"preferTLS\" to accept connections without TLS too.";
+            };
 
         storageClass =
           if config.storage.storageClass != null then
@@ -510,6 +690,105 @@ in
           else
             [ mongoshHome ] ++ extra;
 
+        # mongod also reads `net.tls.mode` written as one name, which the
+        # locks below do not see. A server parameter may have any name.
+        dottedSettings =
+          let
+            find =
+              path: attrs:
+              lib.concatLists (
+                lib.mapAttrsToList (
+                  name: value:
+                  let
+                    here = path ++ [ name ];
+                  in
+                  if here == [ "setParameter" ] then
+                    [ ]
+                  else if lib.hasInfix "." name then
+                    [ (lib.concatMapStringsSep "." (n: if lib.hasInfix "." n then "\"${n}\"" else n) here) ]
+                  else if builtins.isAttrs value then
+                    find here value
+                  else
+                    [ ]
+                ) attrs
+              );
+          in
+          find [ ] config.settings;
+        _dottedSettingsCheck =
+          if dottedSettings == [ ] then
+            null
+          else
+            scope.fail {
+              option = "settings";
+              message = "settings contains names with a dot: ${lib.concatStringsSep ", " dottedSettings}. Kix cannot check such a name against the settings this package controls, and mongod does not start when the same setting is also written as nested sections.";
+              fix = "Remove the quotation marks, so that each part of the name is an attribute of its own: settings.${
+                lib.replaceStrings [ "\"" ] [ "" ] (builtins.head dottedSettings)
+              } = <value>;";
+            };
+
+        mongodConfig =
+          kix.mergeGuarded
+            {
+              inherit scope;
+              option = "settings";
+              locked = [
+                [
+                  "net"
+                  "port"
+                ]
+                {
+                  path = [
+                    "net"
+                    "tls"
+                    "mode"
+                  ];
+                  use = "extraSpec.tls.mode";
+                }
+                # The old name of `net.tls`. mongod does not start with both.
+                [
+                  "net"
+                  "ssl"
+                ]
+                [
+                  "replication"
+                  "replSetName"
+                ]
+              ]
+              ++
+                map
+                  (field: [
+                    "net"
+                    "tls"
+                    field
+                  ])
+                  [
+                    "allowConnectionsWithoutCertificates"
+                    "certificateKeyFile"
+                    "CAFile"
+                    "clusterFile"
+                    "clusterCAFile"
+                  ]
+              ++
+                map
+                  (field: [
+                    "security"
+                    field
+                  ])
+                  [
+                    "authorization"
+                    "clusterAuthMode"
+                    "keyFile"
+                    "enableEncryption"
+                    "encryptionKeyFile"
+                  ];
+            }
+            {
+              # The operator starts mongod with a CA file, and mongod then
+              # refuses a client without a certificate of its own.
+              net.tls.allowConnectionsWithoutCertificates = true;
+            }
+            config.settings;
+
         replset =
           kix.mergeGuarded
             {
@@ -529,6 +808,10 @@ in
                   path = [ "volumeSpec" ];
                   use = "storage";
                 }
+                {
+                  path = [ "configuration" ];
+                  use = "settings";
+                }
                 [ "serviceAccountName" ]
                 [ "expose" ]
                 # The operator gives these pods another component label, which
@@ -544,6 +827,8 @@ in
                 name = replicaSet;
                 size = config.replicas;
                 inherit (config) resources;
+                # mongod.conf is YAML, and YAML accepts JSON.
+                configuration = builtins.seq _dottedSettingsCheck (builtins.toJSON mongodConfig);
                 serviceAccountName = self.serviceAccount.out.name;
                 volumeSpec.persistentVolumeClaim = {
                   resources.requests.storage = toString config.storage.size;
@@ -606,17 +891,47 @@ in
                 # Its pods have a label of their own too, and the operator
                 # writes a login for them into the `systemUsers` Secret.
                 [ "search" ]
+                {
+                  path = [
+                    "secrets"
+                    "users"
+                  ];
+                  use = "deps.systemUsers";
+                }
+                {
+                  path = [
+                    "secrets"
+                    "encryptionKey"
+                  ];
+                  use = "deps.encryptionKey";
+                }
+                {
+                  path = [
+                    "secrets"
+                    "keyFile"
+                  ];
+                  use = "deps.memberKey";
+                }
+                # The operator signs nothing for a Secret it did not make, so
+                # `certificateAuthority` would have no effect.
                 [
                   "secrets"
-                  "users"
+                  "ssl"
                 ]
                 [
                   "secrets"
-                  "encryptionKey"
+                  "sslInternal"
                 ]
+                [
+                  "secrets"
+                  "sslPBM"
+                ]
+                # Turns TLS off, whatever `tls.mode` says
+                # (pkg/apis/psmdb/v1/psmdb_defaults.go upstream).
+                [ "allowUnsafeConfigurations" ]
                 [
                   "tls"
-                  "mode"
+                  "certManagementPolicy"
                 ]
                 [ "clusterServiceDNSSuffix" ]
                 [ "clusterServiceDNSMode" ]
@@ -630,7 +945,14 @@ in
                   "unsafeFlags"
                   "replsetSize"
                 ]
-              ];
+              ]
+              ++ lib.optional (certManager != null) {
+                path = [
+                  "tls"
+                  "issuerConf"
+                ];
+                use = "deps.certManager";
+              };
             }
             (
               {
@@ -645,9 +967,27 @@ in
                 upgradeOptions.apply = "disabled";
                 secrets = {
                   users = users.out.name;
-                  encryptionKey = key.out.name;
+                  encryptionKey = builtins.seq _keySecretsCheck key.out.name;
+                  # Without a key file, the members log in to each other with
+                  # their certificates. Every replica set of this operator has
+                  # the same certificate subject, so any certificate of the
+                  # same CA could then act as a member, with full access.
+                  keyFile = memberLogin.out.name;
                 };
-                tls.mode = "preferTLS";
+                tls = {
+                  mode = tlsMode;
+                }
+                # Without an issuer of ours, the operator has cert-manager
+                # make a new CA and write it over the one in the Secret
+                # (createSSLByCertManager in
+                # pkg/controller/perconaservermongodb/ssl.go upstream).
+                // lib.optionalAttrs (certManager != null) {
+                  issuerConf = {
+                    name = self.caIssuer.out.name;
+                    kind = "Issuer";
+                    group = "cert-manager.io";
+                  };
+                };
                 storageScaling.enableVolumeScaling = true;
                 initContainerSecurityContext = containerSecurity;
                 replsets = [ replset ];
@@ -771,17 +1111,39 @@ in
           extra.automountServiceAccountToken = false;
         };
 
-        cluster = builtins.seq _unreadBackup (
-          if placementProblems != [ ] then
-            scope.fail placementProblems
+        # The PerconaServerMongoDB has no field that names this Secret, so it
+        # lists the Secret in `requires`. If the operator ran before the
+        # Secret existed, it would make a CA of its own.
+        caSecret = builtins.seq _caNameCheck (
+          scope.mkSecretRef {
+            inherit (ca.out) name;
+            keys = caKeys;
+          }
+        );
+
+        caIssuer =
+          if certManager == null then
+            null
           else
-            scope.mkCR operator.crds.PerconaServerMongoDB {
-              inherit name spec;
-              # On deletion the operator scales the replica set down from the
-              # last member to the first. The finalizer that would delete the
-              # volume claims stays off.
-              extra.metadata.finalizers = [ "percona.com/delete-psmdb-pods-in-order" ];
-            }
+            scope.mkCR issuerDefinition {
+              name = "${name}-ca";
+              spec.ca.secretName = self.caSecret.out.name;
+            };
+
+        cluster = builtins.seq _unreadBackup (
+          builtins.seq _tlsModeCheck (
+            if placementProblems != [ ] then
+              scope.fail placementProblems
+            else
+              scope.mkCR operator.crds.PerconaServerMongoDB {
+                inherit name spec;
+                requires = [ self.caSecret ];
+                # On deletion the operator scales the replica set down from the
+                # last member to the first. The finalizer that would delete the
+                # volume claims stays off.
+                extra.metadata.finalizers = [ "percona.com/delete-psmdb-pods-in-order" ];
+              }
+          )
         );
 
         service = scope.mkServiceRef {
@@ -870,9 +1232,20 @@ in
           else
             null;
 
+        exporterCa =
+          if metricsOn then
+            scope.mkResource {
+              apiVersion = "v1";
+              kind = "ConfigMap";
+              name = "${exporterName}-ca";
+              data."ca.crt" = config.caCertificate;
+            }
+          else
+            null;
+
         exporter =
           if metricsOn then
-            scope.mkDeployment {
+            {
               name = exporterName;
               # Prometheus scrapes each member through the exporter, so a
               # second replica would report every series twice.
@@ -907,7 +1280,9 @@ in
                           name = "exporter";
                           image = kix.image.ref config.metrics.image;
                           args =
-                            map (host: "--mongodb.uri=mongodb://${host}/admin") hosts
+                            map (
+                              host: "--mongodb.uri=mongodb://${host}/admin?tls=true&tlsCAFile=${exporterCaDirectory}/ca.crt"
+                            ) hosts
                             ++ [
                               "--collector.diagnosticdata"
                               "--collector.replicasetstatus"
@@ -946,6 +1321,14 @@ in
                 };
               };
             }
+            |> kix.withMounts [
+              (kix.mount.configMap self.exporterCa {
+                name = "mongodb-ca";
+                mountPath = exporterCaDirectory;
+                readOnly = true;
+              })
+            ]
+            |> scope.mkDeployment
           else
             null;
 
@@ -1012,7 +1395,8 @@ in
             inherit hosts replicaSet;
             systemUsers = users;
             clusterName = self.cluster.out.name;
-            tls = false;
+            tls = true;
+            inherit (config) caCertificate;
             extraImages = [
               (kix.image.ref config.image)
             ]

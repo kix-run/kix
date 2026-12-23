@@ -74,8 +74,11 @@ kix.buildCluster {
             deps = {
               systemUsers = ref.data.mongodb-system-users;
               encryptionKey = ref.data.mongodb-encryption-key;
+              memberKey = ref.data.mongodb-member-key;
+              certificateAuthority = ref.data.mongodb-ca-cert;
             };
             config = {
+              caCertificate = builtins.readFile ./dev-secrets/percona-mongodb-ca.crt;
               resources = {
                 requests = {
                   cpu = "250m";
@@ -87,6 +90,18 @@ kix.buildCluster {
                 };
               };
               storage.size = "5Gi";
+            };
+          };
+          mongodb-ca-cert = {
+            package = packages.secret;
+            config = {
+              source = ./dev-secrets/percona-mongodb-ca.sops.yaml;
+              keys = [
+                "ca.crt"
+                "ca.key"
+                "tls.crt"
+                "tls.key"
+              ];
             };
           };
           # Test values only.
@@ -104,6 +119,10 @@ kix.buildCluster {
               MONGODB_USER_ADMIN_USER = "userAdmin";
               MONGODB_USER_ADMIN_PASSWORD = "user-admin-dev-password";
             };
+          };
+          mongodb-member-key = {
+            package = packages.secret;
+            config.stringData.mongodb-key = "3p7muGo7zOWKmjQzxj0o23OZSUjKg0iZfIC8oVYXL9fJm3kquj/yfwLZZHkZdZiM";
           };
           mongodb-encryption-key = {
             package = packages.secret;

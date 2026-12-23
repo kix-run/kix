@@ -1,6 +1,6 @@
 ---
 title: "Connect external databases, caches, mail, and single sign-on"
-description: "Wire catalog applications to external PostgreSQL databases, Redis caches, SMTP mail servers, and OpenID Connect providers using dependency contracts."
+description: "Wire catalog applications to external PostgreSQL and MongoDB databases, Redis caches, SMTP mail servers, and OpenID Connect providers using dependency contracts."
 ---
 
 import Command from '/src/components/Command.astro';
@@ -9,10 +9,11 @@ import importedPostgresDatabase from '/src/snippets/clusters/test-doc-how-tos/im
 import importedRedisCache from '/src/snippets/clusters/test-doc-how-tos/importedRedisCache.json';
 import clusterWideSmtpRelay from '/src/snippets/clusters/test-doc-how-tos/clusterWideSmtpRelay.json';
 import authenticatedSmtpImport from '/src/snippets/clusters/test-doc-how-tos/authenticatedSmtpImport.json';
+import importedMongodbDatabase from '/src/snippets/clusters/test-doc-how-tos/importedMongodbDatabase.json';
 import keycloakOidcClient from '/src/snippets/clusters/test-doc-how-tos/keycloakOidcClient.json';
 import externalOidcImport from '/src/snippets/clusters/test-doc-how-tos/externalOidcImport.json';
 
-Catalog applications such as `grafana`, `harbor`, `immich`, `keycloak`, `metabase`, `n8n`, `plausible`, and `vaultwarden` connect to databases, Redis caches, mail servers, and OpenID Connect (OIDC) providers through shared dependency contracts (`kix.contracts.*`). When one of those backing services runs outside Kix (such as Amazon RDS, ElastiCache, Mailgun, or an external OIDC provider), declare a `kix.mkImport` instance that publishes the contract's `out` fields.
+Catalog applications such as `grafana`, `harbor`, `immich`, `keycloak`, `metabase`, `n8n`, `plausible`, `rocketchat`, and `vaultwarden` connect to databases, Redis caches, mail servers, and OpenID Connect (OIDC) providers through shared dependency contracts (`kix.contracts.*`). When one of those backing services runs outside Kix (such as Amazon RDS, ElastiCache, Mailgun, or an external OIDC provider), declare a `kix.mkImport` instance that publishes the contract's `out` fields.
 
 Because Kubernetes pods can only read `Secret` objects in their own namespace, place any import that carries a login (`out.credentials`) in the consuming application's namespace beside its secret and set `scope = "namespace"`. Include `{ ref, ... }:` in the cluster module header so `ref.<namespace>.<instance>` is in scope.
 
@@ -23,6 +24,14 @@ Applications that require PostgreSQL take a `database` dependency checked agains
 <Snippet {...importedPostgresDatabase} />
 
 `port` must be a string (such as `"5432"`). If the consuming package requires specific PostgreSQL extensions (for example, `immich`), list the extensions installed on the external server in `out.extensions`. Write each entry as a plain name (such as `"uuid-ossp"`), or include its version (such as `{ name = "vchord"; version = "1.1.1"; }`) so Kix checks at build time that the version satisfies the package's supported range.
+
+## Connect an external MongoDB database (`mongodbDatabase`)
+
+Applications that require MongoDB (`rocketchat`) take a `mongodbDatabase` dependency checked against [`kix.contracts.experimental.mongodbDatabase`](/docs/reference/dependency-contracts/#mongodb-database-kixcontractsexperimentalmongodbdatabase). Create the database's user on the server, declare a secret with keys `username` and `password`, and reference it from `out.credentials` on a namespaced `mongodbDatabase` import:
+
+<Snippet {...importedMongodbDatabase} />
+
+List every member of the replica set in `hosts`, and set `authSource` to the database that holds the user when it is not `database`. Set `caCertificate` when your own CA signed the server's certificate, and leave it out for a hosted MongoDB with a publicly trusted certificate. A `mongodb+srv://` address does not work here: use the member addresses and the replica set name from your provider's standard `mongodb://` connection string.
 
 ## Connect an external Redis server (`redis`)
 

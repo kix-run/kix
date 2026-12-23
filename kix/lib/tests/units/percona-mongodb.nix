@@ -32,7 +32,12 @@ let
   secretPackage = import ../../../packages/stable/secret;
   secretRefPackage = import ../../../packages/stable/secret-ref;
 
+  certManagerPackage = import ../../../packages/experimental/cert-manager;
+
   contract = kixlib.contracts.experimental.mongodbDatabase;
+
+  # Stands in for a CA certificate. Nothing here reads past its first line.
+  caCertificate = "-----BEGIN CERTIFICATE-----\ntest\n-----END CERTIFICATE-----\n";
 
   # A package's failed assertion messages for `config`, evaluated against
   # its options. Build throws lose their message in tryEval, so those are
@@ -79,16 +84,28 @@ let
         "USER_ADMIN"
       ];
 
-  # The operator and a replica set `mongodb` in `data` with its two secrets.
-  # `modules` are added to the cluster.
+  # The operator and a replica set `mongodb` in `data` with its secrets.
+  # `ca` overrides the name and the keys of the CA Secret. `modules` are added to the
+  # cluster.
   perconaMongodb =
     {
       operatorConfig ? { },
       clusterConfig ? { },
       userKeys ? systemUserKeys,
+      ca ? { },
       storeLogin ? false,
       modules ? [ ],
     }:
+    let
+      caSecret = {
+        name = "mongodb-ca-cert";
+        keys = [
+          "ca.crt"
+          "ca.key"
+        ];
+      }
+      // ca;
+    in
     mkCluster (
       [
         {
@@ -99,7 +116,15 @@ let
           instances.data = {
             mongodb = {
               package = clusterPackage;
-              config = clusterConfig;
+              config = {
+                inherit caCertificate;
+              }
+              // clusterConfig;
+            };
+            ${caSecret.name} = {
+              package = secretPackage;
+              aliases = [ "certificateAuthority" ];
+              config.stringData = lib.genAttrs caSecret.keys (_: "test");
             };
             system-users = {
               package = secretPackage;
@@ -110,6 +135,11 @@ let
               package = secretPackage;
               aliases = [ "encryptionKey" ];
               config.stringData.encryption-key = "test";
+            };
+            member-key = {
+              package = secretPackage;
+              aliases = [ "memberKey" ];
+              config.stringData.mongodb-key = "test";
             };
           }
           // lib.optionalAttrs storeLogin {
@@ -310,6 +340,7 @@ in
       && one.upgradeOptions.apply == "disabled"
       && one.secrets.users == "system-users"
       && one.secrets.encryptionKey == "encryption-key"
+      && one.secrets.keyFile == "member-key"
       && (rs zone).size == 3
       && !(zone ? unsafeFlags)
       && builtins.any (c: c.topologyKey == "topology.kubernetes.io/zone") spread
@@ -348,19 +379,24 @@ in
         failedMessages {
           package = clusterPackage;
           instanceName = "mongodb";
-          inherit config;
+          config = {
+            inherit caCertificate;
+          }
+          // config;
         };
-      longName = failedMessages {
-        package = clusterPackage;
-        instanceName = "a" + lib.concatStrings (lib.replicate 47 "b");
-      };
-      fits = failedMessages {
-        package = clusterPackage;
-        instanceName = "a" + lib.concatStrings (lib.replicate 46 "b");
-      };
-      digit = failedMessages {
-        package = clusterPackage;
-        instanceName = "7chat";
+      messagesFor =
+        instanceName:
+        failedMessages {
+          package = clusterPackage;
+          inherit instanceName;
+          config = { inherit caCertificate; };
+        };
+      longName = messagesFor ("a" + lib.concatStrings (lib.replicate 47 "b"));
+      fits = messagesFor ("a" + lib.concatStrings (lib.replicate 46 "b"));
+      digit = messagesFor "7chat";
+      noCertificate = messages { caCertificate = "./mongodb-ca.crt"; };
+      withKey = messages {
+        caCertificate = caCertificate + "-----BEGIN RSA PRIVATE KEY-----\n";
       };
       tag = messages { image.tag = "latest"; };
       sixFields = messages {
@@ -382,6 +418,8 @@ in
       && says "names no MongoDB version" tag
       && says "not five cron fields" sixFields
       && named == [ ]
+      && says "not a certificate in PEM format" noCertificate
+      && says "contains a private key" withKey
       && messages { } == [ ]
     )
     || throw "percona-mongodb-cluster refusals: ${
@@ -393,6 +431,8 @@ in
           tag
           sixFields
           named
+          noCertificate
+          withKey
           ;
       }
     }";
@@ -721,11 +761,30 @@ in
       && evalFails (withSpec {
         sharding.enabled = true;
       })
+      &&
+        builtins.all
+          (
+            field:
+            evalFails (withSpec {
+              secrets.${field} = "other";
+            })
+          )
+          [
+            "users"
+            "encryptionKey"
+            "keyFile"
+            "ssl"
+            "sslInternal"
+            "sslPBM"
+          ]
       && evalFails (withSpec {
-        secrets.users = "other";
+        allowUnsafeConfigurations = true;
+      })
+      && evalFails (withReplset {
+        configuration = "operationProfiling:\n  mode: slowOp\n";
       })
       && !evalFails (withReplset {
-        configuration = "operationProfiling:\n  mode: slowOp\n";
+        podDisruptionBudget.maxUnavailable = 0;
       })
       # mongosh needs the home directory the package sets. Other variables
       # are added to it.
@@ -764,6 +823,183 @@ in
       })
     )
     || throw "percona-mongodb-cluster escape hatches: one did not fail, or a control failed";
+
+  # `settings` is merged with the one field that lets a client without a
+  # certificate connect, and cannot turn TLS or logins off.
+  percona-mongodb-cluster-settings =
+    let
+      withSettings = settings: perconaMongodb { clusterConfig = { inherit settings; }; };
+      configurationOf =
+        cluster:
+        builtins.fromJSON (builtins.head (clusterOf (manifests cluster)).spec.replsets).configuration;
+      tuned = configurationOf (withSettings {
+        net.maxIncomingConnections = 500;
+      });
+    in
+    (
+      configurationOf (withSettings { }) == {
+        net.tls.allowConnectionsWithoutCertificates = true;
+      }
+      &&
+        tuned == {
+          net = {
+            maxIncomingConnections = 500;
+            tls.allowConnectionsWithoutCertificates = true;
+          };
+        }
+      && evalFails (withSettings {
+        net.tls.mode = "disabled";
+      })
+      && evalFails (withSettings {
+        net.tls.allowConnectionsWithoutCertificates = false;
+      })
+      && evalFails (withSettings {
+        security.authorization = "disabled";
+      })
+      # Other spellings of the same settings.
+      && evalFails (withSettings {
+        net.ssl.mode = "disabled";
+      })
+      && evalFails (withSettings {
+        "net.tls.mode" = "disabled";
+      })
+      && evalFails (withSettings {
+        net."tls.mode" = "disabled";
+      })
+      && !evalFails (withSettings {
+        setParameter."a.parameter" = 1;
+      })
+    )
+    || throw "percona-mongodb-cluster settings: ${builtins.toJSON tuned}";
+
+  # Clients can rely on TLS: it is required, or accepted beside plain
+  # connections, and never off.
+  percona-mongodb-cluster-tls-mode =
+    let
+      withMode = mode: { clusterConfig.extraSpec.tls = { inherit mode; }; };
+      shipped = (specOf { }).tls;
+      preferred = (specOf (withMode "preferTLS")).tls;
+    in
+    (
+      shipped == {
+        mode = "requireTLS";
+      }
+      && preferred == { mode = "preferTLS"; }
+      && evalFails (perconaMongodb (withMode "allowTLS"))
+      && evalFails (perconaMongodb (withMode "disabled"))
+    )
+    || throw "percona-mongodb-cluster TLS mode: ${builtins.toJSON { inherit shipped preferred; }}";
+
+  # The operator mounts each key as a volume named after its Secret, so one
+  # Secret cannot hold both.
+  percona-mongodb-cluster-member-key =
+    let
+      withKeys =
+        keys:
+        perconaMongodb {
+          modules = [
+            (
+              { ref, ... }:
+              {
+                instances.data.mongodb.deps = {
+                  encryptionKey = ref.data.both;
+                  memberKey = ref.data.${keys};
+                };
+                instances.data.both = {
+                  package = secretPackage;
+                  config.stringData = {
+                    encryption-key = "test";
+                    mongodb-key = "test";
+                  };
+                };
+              }
+            )
+          ];
+        };
+    in
+    (evalFails (withKeys "both") && !evalFails (withKeys "member-key"))
+    || throw "percona-mongodb-cluster member key: one Secret for both keys passed, or the control failed";
+
+  # The operator finds the CA by the Secret's name. cert-manager takes any
+  # name, reads other keys, and signs through an Issuer that the cluster waits
+  # for.
+  percona-mongodb-cluster-certificate-authority =
+    let
+      certManager.instances.cert-manager.cert-manager.package = certManagerPackage;
+      tlsKeys = [
+        "tls.crt"
+        "tls.key"
+      ];
+      issuedCluster = perconaMongodb {
+        ca = {
+          name = "company-ca";
+          keys = tlsKeys;
+        };
+        modules = [ certManager ];
+      };
+      issued = manifests issuedCluster;
+      issuerHash = builtins.unsafeDiscardStringContext issuedCluster.instances.data.mongodb.raw.caIssuer.out.identityHash;
+      issuer = byName "mongodb-ca" (ofKind "Issuer" issued);
+      inherit (clusterOf issued) spec;
+      signedCluster = perconaMongodb { modules = [ withPrometheus ]; };
+      signed = manifests signedCluster;
+      # Depends-on lists the hash in the store path of the Secret's marker.
+      caHash = builtins.substring 11 32 (
+        builtins.unsafeDiscardStringContext "${signedCluster.instances.data.mongodb.raw.caSecret}"
+      );
+      exporter = byName "mongodb-exporter" (ofKind "Deployment" signed);
+      uris = builtins.filter (lib.hasPrefix "--mongodb.uri=") (builtins.head exporter.spec.template.spec.containers)
+      .args;
+    in
+    (
+      issuer.spec.ca.secretName == "company-ca"
+      &&
+        spec.tls.issuerConf == {
+          name = "mongodb-ca";
+          kind = "Issuer";
+          group = "cert-manager.io";
+        }
+      && lib.hasInfix issuerHash (dependsOn (clusterOf issued))
+      && ofKind "Issuer" signed == [ ]
+      # Without this order, the operator could make a CA of its own.
+      && lib.hasInfix "requires:${caHash}" (dependsOn (clusterOf signed))
+      && uris != [ ]
+      && builtins.all (lib.hasSuffix "/admin?tls=true&tlsCAFile=/etc/mongodb-ca/ca.crt") uris
+      # The operator would not find this Secret, and cannot read these keys.
+      && evalFails (perconaMongodb {
+        ca.name = "company-ca";
+      })
+      && evalFails (perconaMongodb {
+        ca.keys = tlsKeys;
+      })
+      # cert-manager cannot read these.
+      && evalFails (perconaMongodb {
+        modules = [ certManager ];
+      })
+      # A cert-manager without the Issuer definition.
+      && evalFails (perconaMongodb {
+        ca.keys = tlsKeys;
+        modules = [
+          {
+            instances.cert-manager.cert-manager = {
+              package = eval.mkImport { scope = "cluster"; };
+              aliases = [ "certManager" ];
+            };
+          }
+        ];
+      })
+      && evalFails (perconaMongodb {
+        ca.keys = tlsKeys;
+        clusterConfig.extraSpec.tls.issuerConf.name = "other";
+        modules = [ certManager ];
+      })
+    )
+    || throw "percona-mongodb-cluster certificate authority: ${
+      builtins.toJSON {
+        inherit issuer;
+        inherit (spec) tls;
+      }
+    }";
 
   # Under an enforcer, MongoDB is open between the members and from the
   # operator's pods, the operator gets egress to it, and a store outside the
@@ -924,19 +1160,35 @@ in
       env = builtins.listToAttrs (
         map (e: lib.nameValuePair e.name e) (builtins.head probe.spec.template.spec.containers).env
       );
+      roles =
+        (lib.findFirst (e: e.name == "ROLES") null
+          (builtins.head bootstrap.spec.template.spec.containers).env
+        ).value;
+      ca = byName "app-mongodb-ca" (ofKind "ConfigMap" all);
     in
     (
       credentials.metadata.namespace == "apps"
       && bootstrap.metadata.namespace == "data"
       &&
         env.MONGO_URL.value
-        == "mongodb://$(MONGODB_USERNAME):$(MONGODB_PASSWORD)@mongodb-rs0-0.mongodb-rs0.data.svc.cluster.local:27017/apps_app-db?replicaSet=rs0&authSource=apps_app-db"
+        == "mongodb://$(MONGODB_USERNAME):$(MONGODB_PASSWORD)@mongodb-rs0-0.mongodb-rs0.data.svc.cluster.local:27017/apps_app-db?replicaSet=rs0&authSource=apps_app-db&tls=true&tlsCAFile=/etc/mongodb-ca/ca.crt"
+      && ca.data."ca.crt" == caCertificate
+      # The Job checks the members against it too.
+      && builtins.any (c: c.data ? "bootstrap.js" && c.data."ca.crt" or null == caCertificate) (
+        ofKind "ConfigMap" all
+      )
+      # The probe asks for both.
+      &&
+        builtins.fromJSON roles == [
+          "readWrite"
+          "dbAdmin"
+        ]
       && env.MONGODB_PASSWORD.valueFrom.secretKeyRef.name == "app-db-credentials"
       && lib.hasInfix jobHash (dependsOn probe)
     )
     || throw "percona-mongodb-database consumer: ${
       builtins.toJSON {
-        inherit env;
+        inherit env roles;
         dependsOn = dependsOn probe;
       }
     }";
@@ -1104,17 +1356,102 @@ in
       checks =
         out:
         (builtins.tryEval (builtins.deepSeq (contract.check { fail = kixlib.fail; } out) true)).success;
+      unused = contractMessages (importOut // { inherit caCertificate; });
+      refusedParameters =
+        builtins.filter (parameters: contractMessages (importOut // { inherit parameters; }) == [ ])
+          [
+            { TLS = "false"; }
+            { authSource = "admin"; }
+            { retryWrites = false; }
+            { appName = "a&tls=false"; }
+          ];
     in
     (
       contractMessages importOut == [ ]
+      &&
+        contractMessages (
+          importOut
+          // {
+            inherit caCertificate;
+            tls = true;
+            parameters.retryWrites = "false";
+            roles = [ "readWrite" ];
+          }
+        ) == [ ]
+      && says "caCertificate is set while tls is not true" unused
+      && refusedParameters == [ ]
+      && says "caCertificate is not" (
+        contractMessages (
+          importOut
+          // {
+            tls = true;
+            caCertificate = "/etc/ssl/ca.crt";
+          }
+        )
+      )
       && says "hosts is not" withoutPort
       && says "replicaSet is missing" noReplicaSet
       && !checks importOut
     )
-    || throw "mongodbDatabase contract: ${builtins.toJSON { inherit withoutPort noReplicaSet; }}";
+    || throw "mongodbDatabase contract: ${
+      builtins.toJSON {
+        inherit
+          withoutPort
+          noReplicaSet
+          unused
+          refusedParameters
+          ;
+      }
+    }";
+
+  # A consumer's request for roles is checked against the roles an import
+  # publishes. dbOwner covers the others, and an import that says nothing
+  # about roles passes.
+  mongodb-database-request-roles =
+    let
+      requested = contract.helpers.requestRoles [
+        "readWrite"
+        "dbAdmin"
+      ];
+      messagesFor =
+        out:
+        map (a: a.message) (
+          builtins.filter (a: !a.assertion) (requested.assertions (depOf (importOut // out)))
+        );
+      lacking = messagesFor { roles = [ "readWrite" ]; };
+      reader = contract.helpers.requestRoles [ "read" ];
+    in
+    (
+      builtins.all (a: a.assertion) (
+        reader.assertions (depOf (importOut // { roles = [ "readWrite" ]; }))
+      )
+      # A value of the wrong type gets the contract's message.
+      &&
+        builtins.length (messagesFor {
+          roles = null;
+        }) == 1
+      &&
+        builtins.length (messagesFor {
+          roles = "readWrite";
+        }) == 1
+      &&
+        builtins.length (messagesFor {
+          tls = "true";
+          inherit caCertificate;
+        }) >= 1
+      && builtins.length lacking == 1
+      && says "lacks dbAdmin" lacking
+      && messagesFor { } == [ ]
+      && messagesFor { roles = [ "dbOwner" ]; } == [ ]
+      && says "hosts is not" (messagesFor {
+        hosts = [ "db-0.example.org" ];
+      })
+    )
+    || throw "mongodbDatabase roles: ${builtins.toJSON lacking}";
 
   # The connection string names every member, takes the database as authSource
-  # when the import gives none, and adds TLS only when it is on.
+  # when the import gives none, and adds TLS, the CA file, and the import's own
+  # parameters only when they are set.
   mongodb-database-connection-string =
     let
       url =
@@ -1130,10 +1467,18 @@ in
         tls = true;
         authSource = "admin";
       };
+      hosted = url {
+        tls = true;
+        inherit caCertificate;
+        parameters.retryWrites = "false";
+      };
     in
     (
       plain == "mongodb://$(U):$(P)@${hosts}/chat?replicaSet=rs0&authSource=chat"
       && tls == "mongodb://$(U):$(P)@${hosts}/chat?replicaSet=rs0&authSource=admin&tls=true"
+      &&
+        hosted
+        == "mongodb://$(U):$(P)@${hosts}/chat?replicaSet=rs0&authSource=chat&tls=true&tlsCAFile=/etc/mongodb-ca/ca.crt&retryWrites=false"
     )
-    || throw "connection strings: ${builtins.toJSON { inherit plain tls; }}";
+    || throw "connection strings: ${builtins.toJSON { inherit plain tls hosted; }}";
 }

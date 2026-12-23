@@ -32,6 +32,24 @@
     description = "Percona Server for MongoDB image (`spec.image`). The tag must start with the MongoDB version. MongoDB upgrades one major version at a time (7.0 to 8.0).";
   };
 
+  caCertificate = lib.mkOption {
+    type = lib.types.str;
+    example = lib.literalExpression "builtins.readFile ./mongodb-ca.crt";
+    description = "PEM text of the CA certificate in the `certificateAuthority` Secret. Clients check the members' certificates against it, and it may hold more than one certificate. It is public, so it can be in Git as it is. Leave the private key out.";
+  };
+
+  settings = lib.mkOption {
+    type = lib.types.attrsOf lib.types.anything;
+    default = { };
+    example = {
+      operationProfiling = {
+        mode = "slowOp";
+        slowOpThresholdMs = 200;
+      };
+    };
+    description = "mongod.conf as an attribute set (`spec.replsets[0].configuration`), with MongoDB's own names. A change restarts the members one at a time. Refused, because the package or the operator sets them: `net.port`, `net.tls.mode`, `net.tls.allowConnectionsWithoutCertificates`, `net.tls.certificateKeyFile`, `net.tls.CAFile`, `net.tls.clusterFile`, `net.tls.clusterCAFile`, `net.ssl`, `replication.replSetName`, `security.authorization`, `security.clusterAuthMode`, `security.keyFile`, `security.enableEncryption`, `security.encryptionKeyFile`, and names with a dot, such as `\"net.port\"`.";
+  };
+
   # The mongod container. The operator sizes the WiredTiger cache from the
   # memory limit: half of what is left after 1 GiB.
   resources = kix.options.resources {
@@ -189,13 +207,9 @@
     type = lib.types.attrsOf lib.types.anything;
     default = { };
     example = {
-      configuration = ''
-        operationProfiling:
-          mode: slowOp
-          slowOpThresholdMs: 200
-      '';
+      podDisruptionBudget.maxUnavailable = 0;
     };
-    description = "Merged over the replica set (`spec.replsets[0]`). Refused: `name`, `size`, `resources`, `volumeSpec`, `serviceAccountName`, `expose`, `arbiter`, `nonvoting`, and `hidden`. `configuration` is mongod.conf, and Kix does not read it: leave `net.port`, `net.tls`, and `security` out of it. `env` is added to the mongod container's variables and may not set `HOME`. `topologySpreadConstraints` and `affinity` replace the placement derived from the availability level, and at `node` and `zone` must still keep the members on separate nodes or zones (`[K3077]`).";
+    description = "Merged over the replica set (`spec.replsets[0]`). Refused: `name`, `size`, `resources`, `volumeSpec`, `serviceAccountName`, `expose`, `arbiter`, `nonvoting`, `hidden`, and `configuration` (use `settings`). `env` is added to the mongod container's variables and may not set `HOME`. `topologySpreadConstraints` and `affinity` replace the placement derived from the availability level, and at `node` and `zone` must still keep the members on separate nodes or zones (`[K3077]`).";
   };
 
   extraSpec = lib.mkOption {
@@ -204,6 +218,6 @@
     example = {
       updateStrategy = "RollingUpdate";
     };
-    description = "Merged over the `PerconaServerMongoDB` spec. Refused: `crVersion`, `image`, `initImage`, `replsets` (use `extraReplset`), `backup`, `sharding`, `search`, `secrets.users`, `secrets.encryptionKey`, `tls.mode`, `clusterServiceDNSSuffix`, `clusterServiceDNSMode`, `unmanaged`, `upgradeOptions.apply`, `unsafeFlags.replsetSize`, and `pause`.";
+    description = "Merged over the `PerconaServerMongoDB` spec. Refused: `crVersion`, `image`, `initImage`, `replsets` (use `extraReplset`), `backup`, `sharding`, `search`, `secrets.users`, `secrets.encryptionKey`, `secrets.keyFile`, `secrets.ssl`, `secrets.sslInternal`, `secrets.sslPBM`, `allowUnsafeConfigurations`, `tls.certManagementPolicy`, `tls.issuerConf` with a `certManager` dependency, `clusterServiceDNSSuffix`, `clusterServiceDNSMode`, `unmanaged`, `upgradeOptions.apply`, `unsafeFlags.replsetSize`, and `pause`. `tls.mode` is `requireTLS`, and may be `preferTLS` for an application that cannot use TLS.";
   };
 }

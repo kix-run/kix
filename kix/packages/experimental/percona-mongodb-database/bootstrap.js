@@ -20,7 +20,8 @@ const login =
 const uri =
   "mongodb://" + login + "@" + env.MONGODB_HOSTS + "/admin?replicaSet=" +
   encodeURIComponent(env.MONGODB_REPLICA_SET) +
-  "&authSource=admin&serverSelectionTimeoutMS=60000";
+  "&authSource=admin&tls=true&tlsCAFile=" + env.MONGODB_CA_FILE +
+  "&serverSelectionTimeoutMS=60000";
 
 const target = connect(uri).getSiblingDB(env.DATABASE);
 const user = {
