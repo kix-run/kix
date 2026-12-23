@@ -98,6 +98,21 @@
 # and portal to the controller; through a Gateway, no policy admits the
 # Gateway's data plane yet.
 #
+# Webhooks: jobservice sends webhook and Slack notifications to public
+# addresses only (HARBOR_WEBHOOK_EGRESS_POLICY = "public_only"). Harbor
+# refuses a private, loopback, link-local, or cloud metadata address, and a
+# host name that resolves to one. To reach an internal receiver, set
+# jobservice.env.HARBOR_WEBHOOK_EGRESS_ALLOWLIST to its addresses, host
+# names, or `*.domain` suffixes, or set HARBOR_WEBHOOK_EGRESS_POLICY to
+# "block_restricted" (private networks allowed; loopback, link-local, and
+# cloud metadata still refused) or "allow_all". The network policy above
+# still applies.
+#
+# Project creation: Harbor lets every user create projects. To keep that to
+# admins, set core.settings.project_creation_restriction = "adminonly".
+# Any value in core.settings makes every Harbor setting read-only in the
+# web page, so set the others in core.settings too.
+#
 # Single sign-on: with `oidc` wired (an oidc-client instance, or a
 # kix.mkImport), core runs in `oidc_auth` mode against that client's issuer,
 # with the client id and secret from its `out.credentials`. Register a
@@ -445,7 +460,7 @@ in
           memory = "1Gi";
         };
       };
-      env = envOption "jobservice" "LOG_LEVEL, REGISTRY_HTTP_CLIENT_TIMEOUT in minutes, JOBSERVICE_WEBHOOK_JOB_MAX_RETRY, and JOBSERVICE_WEBHOOK_JOB_HTTP_CLIENT_TIMEOUT in seconds";
+      env = envOption "jobservice" "LOG_LEVEL, REGISTRY_HTTP_CLIENT_TIMEOUT in minutes, JOBSERVICE_WEBHOOK_JOB_MAX_RETRY, JOBSERVICE_WEBHOOK_JOB_HTTP_CLIENT_TIMEOUT in seconds, and HARBOR_WEBHOOK_EGRESS_POLICY";
       settings = lib.mkOption {
         type = lib.types.attrsOf lib.types.anything;
         default = { };
