@@ -1134,6 +1134,8 @@ in
         availabilityChecks.clusterChecks {
           resources = builtins.concatMap collectResources allInstancesList;
           ownerOf = r: resourceOwners.${outPathKey r} or null;
+          zoneKey = cfg.cluster.topology.zoneKey or null;
+          zones = cfg.cluster.capabilities.availabilityZones or null;
         }
       );
 

@@ -29,6 +29,17 @@ let
       m.spec.replicas
     else
       null;
+
+  constraintsOf = r: r.rawManifest.spec.template.spec.topologySpreadConstraints or [ ];
+
+  # Return the constraint that limits the replicas of `r` per zone, or null.
+  zoneLimitOf =
+    zoneKey: r:
+    lib.findFirst (c: avail.isDomainLimit c && (c.topologyKey or null) == zoneKey) null (
+      constraintsOf r
+    );
+
+  countOf = zones: if builtins.isList zones then builtins.length zones else null;
 in
 {
   inherit availabilityOf;
@@ -76,7 +87,6 @@ in
         inherit (r.rawManifest) kind;
         name = builtins.unsafeDiscardStringContext r.rawManifest.metadata.name;
       };
-      constraintsOf = r: r.rawManifest.spec.template.spec.topologySpreadConstraints or [ ];
       isLimited = r: builtins.any avail.isDomainLimit (constraintsOf r);
       # A workload at `node` or `zone` whose replicas must stay apart: more
       # than one replica, or a count left to an autoscaler.
@@ -277,17 +287,12 @@ in
 
       # Zones that cannot hold every replica under the per-zone limit, so
       # some replicas would wait Pending for good.
-      zoneCount = if builtins.isList zones then builtins.length zones else null;
-      zoneLimitOf =
-        r:
-        lib.findFirst (c: avail.isDomainLimit c && (c.topologyKey or null) == zoneKey) null (
-          constraintsOf r
-        );
+      zoneCount = countOf zones;
       overZones = builtins.filter (
         r:
         let
           replicas = replicasOf r;
-          limit = zoneLimitOf r;
+          limit = zoneLimitOf zoneKey r;
         in
         zoneCount != null && replicas != null && limit != null && replicas > zoneCount * limit.maxSkew
       ) workloads;
@@ -295,7 +300,7 @@ in
         r:
         let
           m = r.rawManifest;
-          perZone = (zoneLimitOf r).maxSkew;
+          perZone = (zoneLimitOf zoneKey r).maxSkew;
           needed = (m.spec.replicas + zoneCount - 1) / zoneCount;
           waiting = m.spec.replicas - zoneCount * perZone;
         in
@@ -439,12 +444,19 @@ in
   # Return the errors in how workloads and the objects around them in one
   # namespace keep replicas apart at `node` and `zone`, across instances:
   # an autoscaler that scales a workload whose fixed count of fewer than
-  # two replicas gets it no limit ([K4298]), and a set of several replicas
-  # that mounts one PersistentVolumeClaim that several nodes cannot mount
-  # ([K3658]). `resources` are every instance's sealed resources, and
-  # `ownerOf r` names the instance that owns `r` as `<namespace>/<name>`.
+  # two replicas gets it no limit ([K4298]), an autoscaler whose maximum the
+  # zones cannot hold ([K3184]), and a set of several replicas that mounts one
+  # PersistentVolumeClaim that several nodes cannot mount ([K3658]).
+  # `resources` are every instance's sealed resources, and `ownerOf r` names
+  # the instance that owns `r` as `<namespace>/<name>`. `zoneKey` and `zones`
+  # are those of `instanceChecks`.
   clusterChecks =
-    { resources, ownerOf }:
+    {
+      resources,
+      ownerOf,
+      zoneKey ? null,
+      zones ? null,
+    }:
     let
       namespaceOf = r: builtins.unsafeDiscardStringContext (r.rawManifest.metadata.namespace or "");
       nameOf = v: builtins.unsafeDiscardStringContext (toString v);
@@ -515,6 +527,74 @@ in
             + "At availability \"${levelOf r}\", Kix derives per-${domain} spread constraints and a PodDisruptionBudget only when spec.replicas is unset or at least 2, "
             + "so replicas added by the autoscaler could share a ${domain}.";
           fix = "Leave `spec.replicas` unset so the autoscaler manages the replica count, or set `spec.replicas` to 2 or more.";
+        };
+
+      # An autoscaler whose maximum is more than the zones can hold under the
+      # per-zone limit. The pods above the limit stay Pending, so the workload
+      # is never ready, and a deploy that waits for it fails. KEDA scales up to
+      # 100 replicas when an object sets no maximum.
+      zoneCount = countOf zones;
+      effectiveMaxOf =
+        s:
+        let
+          max = maxOf s;
+        in
+        if
+          max == null
+          && builtins.elem s.rawManifest.kind [
+            "ScaledObject"
+            "HTTPScaledObject"
+          ]
+        then
+          100
+        else
+          max;
+      zoneCapacityOf = r: zoneCount * (zoneLimitOf zoneKey r).maxSkew;
+      scaledOverZones = lib.optionals (zoneCount != null) (
+        builtins.filter (
+          r:
+          let
+            scaler = scalerOf r;
+            max = effectiveMaxOf scaler;
+          in
+          zoneLimitOf zoneKey r != null && scaler != null && builtins.isInt max && max > zoneCapacityOf r
+        ) workloads
+      );
+      scaledOverZonesMessage =
+        r:
+        let
+          m = r.rawManifest;
+          scaler = scalerOf r;
+          max = effectiveMaxOf scaler;
+          perZone = (zoneLimitOf zoneKey r).maxSkew;
+          capacity = zoneCapacityOf r;
+          option =
+            {
+              ScaledObject = "spec.maxReplicaCount";
+              HTTPScaledObject = "spec.replicas.max";
+            }
+            .${scaler.rawManifest.kind} or "spec.maxReplicas";
+          owner = ownerOf r;
+          instancePath =
+            if owner == null then
+              "the instance's `"
+            else
+              "`instances.${lib.replaceStrings [ "/" ] [ "." ] owner}.";
+        in
+        {
+          instance = owner;
+          id = "K3184";
+          object = objectOf r;
+          message =
+            "${scaler.rawManifest.kind} '${scaler.rawManifest.metadata.name}' can scale ${m.kind} '${m.metadata.name}' to ${toString max} replicas"
+            + lib.optionalString (maxOf scaler == null) " (KEDA's default, because ${option} is unset)"
+            + ", but availability \"zone\" allows at most ${toString perZone} per zone across the ${toString zoneCount} declared ${
+              if zoneCount == 1 then "zone" else "zones"
+            } (cluster.capabilities.availabilityZones), ${toString capacity} in total. "
+            + "Replicas above ${toString capacity} would stay Pending, and later deploys would fail while waiting for them.";
+          fix =
+            "Set `${option}` of ${scaler.rawManifest.kind} '${scaler.rawManifest.metadata.name}' to ${toString capacity} or fewer, "
+            + "or set ${instancePath}availability = \"node\";` to allow several replicas per zone.";
         };
 
       # A ceiling of `none` runs one pod at a time, so nothing may scale it.
@@ -612,6 +692,7 @@ in
         };
     in
     map fixedAndScaledMessage fixedAndScaled
+    ++ map scaledOverZonesMessage scaledOverZones
     ++ map noneScaledMessage noneScaled
     ++ map sharedClaimMessage sharedClaims;
 
