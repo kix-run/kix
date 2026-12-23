@@ -60,7 +60,10 @@
 # ready. A replica stops being ready 20 to 30 seconds after it notices that the
 # primary is gone, which is at once for a lost pod and after 60 to 120 seconds
 # for a lost node. When the operator has not acted by then, for example because
-# it was not running, it promotes nothing until the old primary is back.
+# it was not running, it promotes nothing until the old primary is back. You can
+# promote a replica by hand then. Choose the one with the highest
+# `gtidCurrentPos` under `status.replication.replicas` of the MariaDB, because
+# what only another server has is lost.
 #
 # After the loss of a primary, the operator makes each remaining replica read
 # the new primary's binary log from the beginning (a fault in 26.10.2). The
@@ -155,8 +158,16 @@
 # fewer (two or more), the operator removes the last pods and leaves their
 # claims. It refuses when one of them is the primary.
 #
-# Passwords: the operator sets a changed root password once the servers are
-# ready. After you change the replication password, switch the primary by hand
+# Passwords: change the root password in a deploy that changes nothing else, and
+# while the MariaDB is ready. The operator sets it in the database after the
+# Secret has changed. When servers restart in between, because the same deploy
+# changes `settings` or the image, the servers and the operator's agents use
+# different passwords. The servers then restart again and again, and nothing can
+# write. To get out of it:
+#   - The database has the new password: delete the pods that are not ready.
+#   - The database has the old password: deploy the old one again, and then
+#     delete the pods that are not ready.
+# A single server restarts once when its root password changes. After you change the replication password, switch the primary by hand
 # at once. Only a switch sets the new password in the database, and until then
 # no replica can be added or filled again, because it logs in with the new
 # one. With a secret whose value Kix cannot see (packages.secret-ref), the
