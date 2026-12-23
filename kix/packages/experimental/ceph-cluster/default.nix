@@ -918,7 +918,12 @@ in
               self.clusterRoles
               self.osdClusterRole
             ]
-            ++ lib.optional (password != null) password;
+            ++ lib.optional (password != null) password
+            # Volumes of this cluster are mounted and deleted through these
+            # drivers. Rook holds the deletion of a pool or file system while
+            # it has volumes, so a prune keeps the drivers until the last
+            # volume is gone.
+            ++ builtins.attrValues rookCephOperator.driverResources;
           spec = kix.mergeGuarded { inherit scope locked; } baseSpec config.extraSpec;
         };
 

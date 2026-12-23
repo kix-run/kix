@@ -884,6 +884,42 @@ in
       waits = spec.minReadySeconds == 10;
     };
 
+  # Rook holds the deletion of a pool while it has volumes. The Ceph cluster
+  # and the CSI drivers must stay as long, so each pool, file system, and
+  # object store depends on the cluster, and the cluster on the drivers. A
+  # Driver names no controller, because Kix would then delete it in the
+  # foreground, and the Ceph CSI operator makes its pods again meanwhile.
+  rook-ceph-deletion-order =
+    let
+      cluster = rook {
+        others = {
+          block.package = packages.ceph-block-pool;
+          shared.package = packages.ceph-filesystem;
+          objects.package = packages.ceph-object-store;
+        };
+      };
+      all = manifests cluster;
+      hashOf = r: builtins.unsafeDiscardStringContext r.out.identityHash;
+      operator = cluster.instances.rook-ceph.rook-ceph-operator.raw;
+      needs =
+        kind: name: lib.splitString "," (find kind name all).metadata.annotations.${kixKeys.dependsOn};
+      after =
+        kind: name: other:
+        builtins.elem "requires:${other}" (needs kind name);
+      cephCluster = hashOf cluster.instances.ceph.ceph.raw.cluster;
+      drivers = builtins.attrValues operator.driverResources;
+    in
+    allTrue "deletion order" {
+      pool = after "CephBlockPool" "block" cephCluster;
+      filesystem = after "CephFilesystem" "shared" cephCluster;
+      objectStore = after "CephObjectStore" "objects" cephCluster;
+      drivers = builtins.all (d: after "CephCluster" "ceph" (hashOf d)) drivers;
+      csiOperator = builtins.all (d: after "Driver" d.name (hashOf operator.csiOperator)) drivers;
+      background = builtins.all (
+        d: !(builtins.any (lib.hasPrefix "controller:") (needs "Driver" d.name))
+      ) drivers;
+    };
+
   # The StorageClasses name the drivers, the pool, and the Secrets Rook
   # makes, and take the driver's own settings.
   rook-ceph-storage-classes =

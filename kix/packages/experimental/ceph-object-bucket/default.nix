@@ -217,7 +217,6 @@ in
       user = storeScope.mkCR store.crds.CephObjectStoreUser {
         name = userName;
         labels = userLabels;
-        requires = [ cephObjectStore ];
         spec = {
           inherit (store) store;
           displayName = "${scope.namespaceName}/${name}";

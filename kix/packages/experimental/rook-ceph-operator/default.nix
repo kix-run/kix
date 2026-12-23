@@ -509,7 +509,17 @@ in
           cephFilesystemMirrors = crd "cephfilesystemmirrors.ceph.rook.io" { holdsData = false; };
           cephRBDMirrors = crd "cephrbdmirrors.ceph.rook.io" { holdsData = false; };
 
-          csiDrivers = csiCrd "drivers.csi.ceph.io";
+          # No `controller`, so that Kix deletes a Driver in the background. In
+          # the foreground it would wait until the driver pods are gone, and
+          # the Ceph CSI operator creates them again while the Driver exists,
+          # also when the Driver is being deleted (Reconcile in
+          # internal/controller/driver_controller.go, v1.1.1). Each Driver
+          # requires the operator instead.
+          csiDrivers = crd "drivers.csi.ceph.io" {
+            controller = null;
+            holdsData = false;
+            usesAtLeast = _: { };
+          };
           csiOperatorConfigs = csiCrd "operatorconfigs.csi.ceph.io";
           csiCephConnections = csiCrd "cephconnections.csi.ceph.io";
           csiClientProfiles = csiCrd "clientprofiles.csi.ceph.io";
@@ -816,6 +826,7 @@ in
           scope.mkCR self.crds.csiDrivers {
             name = driverNames.${type};
             requires = [
+              self.csiOperator
               self.csiOperatorConfig
               self.driverServiceAccounts."${type}-ctrlplugin"
               self.driverServiceAccounts."${type}-nodeplugin"
