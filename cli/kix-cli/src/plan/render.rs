@@ -27,7 +27,7 @@ pub fn label_tag(labels: &[ChangeLabel]) -> String {
     } else if labels.contains(&ChangeLabel::DriftKept) {
         output::dim("(drift; deploy leaves this object alone)").into_owned()
     } else if labels.contains(&ChangeLabel::AppliedByEarlierDeploy) {
-        output::dim("(written by an earlier unfinished deploy)").into_owned()
+        output::dim("(written by an earlier unfinished deploy or rollback)").into_owned()
     } else {
         String::new()
     }
@@ -841,11 +841,14 @@ fn write_earlier_deploys(out: &mut String, plan: &Plan, markdown: bool) -> fmt::
     }
     writeln!(out)?;
     let heading = format!(
-        "{} field(s) on the live cluster differ from the deployed build because an earlier unfinished deploy wrote them:",
+        "{} field(s) on the live cluster differ from the deployed build because an earlier unfinished deploy or rollback wrote them:",
         plan.earlier_deploys.len()
     );
     if markdown {
-        writeln!(out, "#### Written by earlier unfinished deploys")?;
+        writeln!(
+            out,
+            "#### Written by earlier unfinished deploys or rollbacks"
+        )?;
         writeln!(out)?;
         writeln!(out, "{heading}")?;
         writeln!(out)?;
@@ -2408,7 +2411,10 @@ mod tests {
             text.contains("ConfigMap/base-cfg@lab data.version: \"2\" live, \"1\" in deployed build, applied by deployment record lab-abc (partial deploy with `--only`)"),
             "{text}"
         );
-        assert!(render_markdown(&plan).contains("#### Written by earlier unfinished deploys"));
+        assert!(
+            render_markdown(&plan)
+                .contains("#### Written by earlier unfinished deploys or rollbacks")
+        );
     }
 
     #[test]
