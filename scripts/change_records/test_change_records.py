@@ -180,6 +180,17 @@ class ValidationTest(RepoTest):
             "`required-stop` needs `state = true`",
         )
 
+    def test_a_cli_entry_is_a_command_flag_or_variable(self):
+        self.assertProblem(
+            record('kind = "fixed"\ncli = ["deploy"]'),
+            '`cli` entry "deploy" is not a command, flag, or variable',
+        )
+        self.repo.write(
+            "changes/x.md",
+            record('kind = "fixed"\ncli = ["kix deploy", "--timeout", "KIX_OUTPUT"]'),
+        )
+        self.assertEqual(self.problems(), [])
+
     def test_cve_only_with_security(self):
         self.assertProblem(
             record('kind = "fixed"\ncve = ["CVE-1"]'), "`cve` is only for"
