@@ -255,11 +255,6 @@ impl LivePlan {
             .complete_for_others()
             .map_err(|e| LivePlanError::Fetch(Box::new(FetchError::Tenancy(e))))?;
 
-        let mut live: Vec<Value> = sweep
-            .managed
-            .iter()
-            .map(|obj| without_managed_fields(obj))
-            .collect();
         // The operator holds the deploy lock, so no other deploy is applying
         // what a `Failed` or `Partial` record names.
         let mut ledger =
@@ -276,9 +271,25 @@ impl LivePlan {
             .await
             .map_err(fetch)?;
         let decided = decided_changes(desired, &made, &objects, &ledger, &sweep.tenancy)?;
-        live = crate::cluster::apply::baseline_manifests(&live, &[decided.orphan_manifests]);
-        // Every manifest here is a live object, so the edges come from this
-        // Kix cluster's revisions.
+        // The run reads the manifests of earlier builds only to delete
+        // orphans: to order the deletes, and to find what holds data. The
+        // operator keeps no copy of the live objects for a run without any.
+        let deletes = decided
+            .actions
+            .iter()
+            .any(|a| matches!(a, ChangeAction::Orphan(_)));
+        let live: Vec<Value> = if deletes {
+            crate::cluster::apply::baseline_manifests(
+                sweep
+                    .managed
+                    .iter()
+                    .map(|obj| without_managed_fields(obj))
+                    .collect(),
+                decided.orphan_manifests,
+            )
+        } else {
+            Vec::new()
+        };
         // The operator asks no one. It replaces an object with its data
         // only while it deploys a record whose list names that object, which
         // the CLI wrote from the plan the person saw. A repair the operator
@@ -301,6 +312,8 @@ impl LivePlan {
             replaced.sort();
             return Err(LivePlanError::DataLoss(DataLoss { replaced }));
         }
+        // Every manifest here is a live object, so the edges come from this
+        // Kix cluster's revisions.
         let prior = ledger.prior(live);
         let drift_not_reverted = decided.drift_not_reverted;
         let unknown = decided.unknown;

@@ -142,14 +142,11 @@ impl Baseline {
     /// Both the plan display and prune ordering need a manifest for any object
     /// that exists only in a failed or kept closure.
     pub fn manifests(&self) -> Vec<Value> {
-        apply::baseline_manifests(
-            &self.active_manifests,
-            &[
-                self.failed.closures.as_slice(),
-                self.kept.closures.as_slice(),
-            ]
-            .concat(),
-        )
+        let closures = self.failed.closures.iter().chain(&self.kept.closures);
+        apply::baseline_manifests(self.active_manifests.iter().collect(), closures.flatten())
+            .into_iter()
+            .cloned()
+            .collect()
     }
 
     /// Return an iterator over the manifests of every build the cluster ran

@@ -11,6 +11,7 @@ use kube::api::PropagationPolicy;
 use petgraph::graph::{DiGraph, NodeIndex};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::borrow::Borrow;
 use std::collections::HashMap;
 use thiserror::Error;
 
@@ -35,22 +36,22 @@ pub enum GraphError {
 
 /// A node in the resource dependency graph.
 #[derive(Debug, Clone)]
-pub struct ResourceNode {
+pub struct ResourceNode<'a> {
     pub id: ResourceId,
     pub identity_hash: Option<String>,
-    pub manifest: serde_json::Value,
+    pub manifest: &'a serde_json::Value,
 }
 
-/// The resource dependency graph.
+/// The resource dependency graph of a set of manifests, which it borrows.
 #[derive(Debug)]
-pub struct ResourceGraph {
-    pub graph: DiGraph<ResourceNode, ()>,
+pub struct ResourceGraph<'a> {
+    pub graph: DiGraph<ResourceNode<'a>, ()>,
 }
 
-impl ResourceGraph {
+impl<'a> ResourceGraph<'a> {
     /// Build the dependency graph of a build's manifests, with the
     /// dependencies [`dependency_pairs`] finds from their annotations.
-    pub fn from_manifests(manifests: &[serde_json::Value]) -> Result<Self, GraphError> {
+    pub fn from_manifests(manifests: &'a [serde_json::Value]) -> Result<Self, GraphError> {
         Self::with_pairs(
             manifests,
             dependency_pairs(manifests, &Edges::of_build(manifests)),
@@ -60,7 +61,7 @@ impl ResourceGraph {
     /// Build the graph of `manifests` with the dependencies `pairs` gives,
     /// as indexes into `manifests`, the dependent first.
     fn with_pairs(
-        manifests: &[serde_json::Value],
+        manifests: &'a [serde_json::Value],
         pairs: Vec<(usize, usize)>,
     ) -> Result<Self, GraphError> {
         let mut graph = DiGraph::new();
@@ -71,7 +72,7 @@ impl ResourceGraph {
             let node = ResourceNode {
                 id: id.clone(),
                 identity_hash: get_annotation(manifest, keys::IDENTITY_HASH),
-                manifest: manifest.clone(),
+                manifest,
             };
             let idx = graph.add_node(node);
             id_to_node.insert(id, idx);
@@ -178,7 +179,7 @@ impl ResourceGraph {
         for idx in self.graph.node_indices() {
             let node = &self.graph[idx];
             let label = node.id.display_id();
-            if crate::manifest::lifecycle::is_marker(&node.manifest) {
+            if crate::manifest::lifecycle::is_marker(node.manifest) {
                 dot.push_str(&format!(
                     "  \"{}\" [label=\"{} (import)\" style=dashed color=gray];\n",
                     idx.index(),
@@ -254,7 +255,7 @@ impl ResourceGraph {
         };
 
         let node = &self.graph[idx];
-        let suffix = if crate::manifest::lifecycle::is_marker(&node.manifest) {
+        let suffix = if crate::manifest::lifecycle::is_marker(node.manifest) {
             " (import)"
         } else {
             ""
@@ -308,7 +309,7 @@ impl ResourceGraph {
                     name: node.id.name.clone(),
                     namespace: node.id.namespace.clone(),
                     identity_hash: node.identity_hash.clone(),
-                    is_import: crate::manifest::lifecycle::is_marker(&node.manifest),
+                    is_import: crate::manifest::lifecycle::is_marker(node.manifest),
                 }
             })
             .collect();
@@ -445,10 +446,10 @@ fn recorded_pairs(manifests: &[serde_json::Value], edges: &Edges) -> Vec<(usize,
 
 /// Return the index of each object's manifest in `manifests`, the first
 /// one when an object has several.
-fn index_by_id(manifests: &[serde_json::Value]) -> HashMap<ResourceId, usize> {
+fn index_by_id(manifests: &[impl Borrow<serde_json::Value>]) -> HashMap<ResourceId, usize> {
     let mut by_id = HashMap::new();
     for (i, m) in manifests.iter().enumerate() {
-        by_id.entry(ResourceId::from_value(m)).or_insert(i);
+        by_id.entry(ResourceId::from_value(m.borrow())).or_insert(i);
     }
     by_id
 }
@@ -793,12 +794,13 @@ fn controller_id(manifest: &serde_json::Value) -> ResourceId {
 /// older revision lists as an object names it in its manifest. An edge to
 /// any other object with no manifest in `manifests` is skipped.
 pub fn controllers_of(
-    manifests: &[serde_json::Value],
+    manifests: &[impl Borrow<serde_json::Value>],
     edges: &Edges,
 ) -> HashMap<ResourceId, Vec<ResourceId>> {
     let by_id = index_by_id(manifests);
     manifests
         .iter()
+        .map(Borrow::borrow)
         .filter_map(|m| {
             let rid = ResourceId::from_value(m);
             let named: Vec<ResourceId> = edges
@@ -808,7 +810,9 @@ pub fn controllers_of(
                     let id = need.resource_id();
                     match edges.import(&id) {
                         Some(target) => Some(target),
-                        None => by_id.get(&id).map(|&i| controller_id(&manifests[i])),
+                        None => by_id
+                            .get(&id)
+                            .map(|&i| controller_id(manifests[i].borrow())),
                     }
                 })
                 .collect();
@@ -1079,7 +1083,10 @@ mod tests {
     use serde_json::json;
 
     /// Return the nodes that `id` depends on.
-    fn dependencies<'a>(graph: &'a ResourceGraph, id: &ResourceId) -> Vec<&'a ResourceNode> {
+    fn dependencies<'a>(
+        graph: &'a ResourceGraph<'a>,
+        id: &ResourceId,
+    ) -> Vec<&'a ResourceNode<'a>> {
         let dag = &graph.graph;
         dag.node_indices()
             .filter(|&idx| dag[idx].id == *id)
@@ -2104,7 +2111,8 @@ mod tests {
         let sa = manifest("ServiceAccount", "my-sa", "default", "hash_sa", "");
         let deploy = manifest("Deployment", "my-app", "default", "hash_deploy", "hash_sa");
 
-        let graph = ResourceGraph::from_manifests(&[sa, deploy]).unwrap();
+        let manifests = [sa, deploy];
+        let graph = ResourceGraph::from_manifests(&manifests).unwrap();
         assert_eq!(graph.node_count(), 2);
         assert_eq!(graph.edge_count(), 1);
 
@@ -2124,7 +2132,8 @@ mod tests {
         let a = manifest("Service", "a", "default", "hash_a", "hash_b");
         let b = manifest("Service", "b", "default", "hash_b", "hash_a");
 
-        let result = ResourceGraph::from_manifests(&[a, b]);
+        let manifests = [a, b];
+        let result = ResourceGraph::from_manifests(&manifests);
         assert!(result.is_err());
         assert!(matches!(result.unwrap_err(), GraphError::CycleDetected(_)));
     }
