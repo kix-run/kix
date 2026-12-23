@@ -758,6 +758,28 @@ in
     )
     || throw "existing data: ${builtins.toJSON { inherit one three; }}";
 
+  # No pod that Kix makes beside the servers matches the selector of the
+  # operator's Services (name "mariadb" and the instance), also for an instance
+  # that is itself called "mariadb".
+  mariadb-cluster-services-reach-servers-only =
+    let
+      all = manifests (mariadb {
+        config.metrics.enabled = true;
+      });
+      templates = map (o: o.spec.template.metadata.labels) (
+        builtins.filter (o: o ? spec.template.metadata.labels) all
+      );
+      selected =
+        labels:
+        labels."app.kubernetes.io/name" or null == "mariadb"
+        && labels."app.kubernetes.io/instance" or null == "mariadb";
+    in
+    (
+      builtins.any (l: l."app.kubernetes.io/component" or null == "exporter") templates
+      && !builtins.any selected templates
+    )
+    || throw "pods beside the servers: ${builtins.toJSON templates}";
+
   # A staging volume reaches the backup, the copy for replicas, and a restore,
   # with the class of the data volumes unless it names one.
   mariadb-cluster-staging-volume =

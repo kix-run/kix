@@ -1093,7 +1093,11 @@ in
         writeService = if replicated then "${name}-primary" else name;
         serverHost = i: "${name}-${toString i}.${self.internalService.out.fqdn}:${toString mariadbPort}";
 
+        # The operator's Services select the servers by the name "mariadb" and
+        # the instance alone. An exporter with the instance's own labels would
+        # receive their connections when the instance is called "mariadb".
         exporterLabels = scope.selectorLabels // {
+          "app.kubernetes.io/name" = "mysqld-exporter";
           "app.kubernetes.io/component" = "exporter";
         };
         caMountPath = "/etc/mysqld-exporter/ca";
