@@ -51,8 +51,9 @@
 #     -addext keyUsage=critical,keyCertSign,cRLSign \
 #     -keyout ca.key -out events-ca.crt
 #
-# Before you encrypt it, the SOPS file holds the whole key as one text. Delete
-# the plain `ca.key` file afterwards:
+# Before you encrypt it, the SOPS file holds the whole key as one text, as below.
+# Delete the plain `ca.key` file afterwards. The page "Use SOPS-backed secrets" at
+# https://kix.run/docs/ explains SOPS files.
 #
 #   ca.key: |
 #     -----BEGIN PRIVATE KEY-----
@@ -69,10 +70,11 @@
 # To renew the CA with the same key and the same subject, put the new certificate
 # in `clusterCa.certificate` and deploy.
 #
-# To replace the key, take three deploys. If you replace the certificate and the
-# key in one deploy, the deploy waits until its time is up. The nodes keep running,
-# but no application can open a new connection, and a node that restarts cannot
-# join the others. Deploy the old pair again to undo it.
+# To replace the key, take three deploys. Do not replace the certificate and the
+# key in one deploy. The nodes would keep running, but applications that trust only
+# the new certificate could open no new connection, a node that restarts could not
+# join the others, and the deploy would wait until its time is up. Deploy the old
+# pair again to undo it.
 #   1. Add the new certificate to `clusterCa.additionalCertificates`.
 #   2. Put the new key in the secret and the new certificate in
 #      `clusterCa.certificate`. Leave only the old certificate in
@@ -148,6 +150,8 @@
 # every node, one at a time. Pass `--timeout 30m` to such a deploy, or more when
 # the brokers hold much data. When the time is up, the deploy fails and the
 # operator carries on. Follow it with `kubectl get kafka,pods`, and deploy again.
+# On a small test cluster of three controllers and three brokers, a new `version`
+# took 3 minutes, step 2 of a new CA key 9 minutes, and each other step 5 minutes.
 #
 # Storage: each node has one volume, `data-0-<instance>-<pool>-<number>`.
 # Controllers are numbered from 0 and brokers from 10. A removed broker leaves its
@@ -185,6 +189,9 @@
 #   4. Remove `paused` and deploy.
 # "Recovering a deleted Kafka cluster" in Strimzi's documentation has a command
 # that reads the ID, and the steps for volumes whose claims are gone too.
+#
+# Metadata versions: a new cluster takes the newest one of its `version`, which is
+# `4.3-IV0` for Kafka 4.3.0, 4.3.1, and 4.3.2, and `4.4-IV2` for Kafka 4.4.0.
 #
 # Upgrading Kafka: change `version` and deploy. The operator restarts the nodes
 # one at a time, and they keep the old metadata version. Going back is possible
