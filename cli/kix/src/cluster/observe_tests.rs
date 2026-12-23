@@ -304,6 +304,43 @@ async fn each_object_gets_presence_content_and_readiness() {
     assert_eq!(at_risk(view), BTreeSet::from([h(JOB)]));
 }
 
+/// A restore from a backup can create a recorded object again without the
+/// entry of Kix's field manager. The object is present, and Kix cannot check
+/// it for changes. An object no record names stays a copy.
+#[tokio::test]
+async fn a_restored_object_that_kix_did_not_write_is_present() {
+    let index = index(true);
+    let mut objects = live_objects();
+    let namespace = objects.last_mut().unwrap();
+    let metadata = namespace["metadata"].as_object_mut().unwrap();
+    metadata.remove("managedFields");
+    metadata.remove("annotations");
+    let mut stray = namespace.clone();
+    stray["metadata"]["name"] = json!("stray");
+    objects.push(stray);
+    objects.push(record(Some(&index), ""));
+    let api = FakeApi::new(objects);
+
+    let seen = observe_fake(&api, ObserveScope::Cluster("shop")).await;
+
+    let [view] = seen.clusters.as_slice() else {
+        panic!("one cluster: {:?}", seen.clusters);
+    };
+    let namespace = by_name(view, "web");
+    assert_eq!(namespace.rid.to_string(), "Namespace/web");
+    assert_eq!(namespace.presence, Presence::Present);
+    assert!(
+        matches!(
+            namespace.content,
+            Some(DriftVerdict::NoFieldset | DriftVerdict::Unstamped)
+        ),
+        "{:?}",
+        namespace.content
+    );
+    let copies: Vec<&str> = seen.copies.iter().map(|c| c.rid.name.as_str()).collect();
+    assert_eq!(copies, ["stray"]);
+}
+
 /// An object the account may not list is not checked, never missing.
 #[tokio::test]
 async fn an_object_of_a_kind_the_account_cannot_list_is_unknown() {
@@ -522,7 +559,7 @@ fn a_record_with_nothing_to_follow_lists_no_objects() {
         "shop".into(),
         record.clone(),
         record.package_index.clone(),
-        &Live::of(&[]),
+        &Live::of(&[] as &[DynamicObject]),
         &crate::cluster::edges::Edges::default(),
         &Apis::default(),
         &AppliedHashes::from_annotations(),
@@ -713,6 +750,43 @@ fn a_load_balancer_service_without_an_address_is_not_ready() {
         json!({"loadBalancer": {"ingress": [{"hostname": "lb.example.com"}]}}),
     );
     assert_eq!(readiness_of(&served), Readiness::Ready);
+}
+
+/// `kix status` judges an Ingress only by a rule that Kix wrote on it.
+#[test]
+fn an_ingress_has_a_readiness_only_with_a_rule() {
+    let ingress = |annotations: Value, status: Value| -> DynamicObject {
+        serde_json::from_value(json!({
+            "apiVersion": "networking.k8s.io/v1",
+            "kind": "Ingress",
+            "metadata": {
+                "name": "hello",
+                "namespace": "demo",
+                "annotations": annotations,
+                "managedFields": [{"manager": "kix/demo", "operation": "Apply"}],
+            },
+            "status": {"loadBalancer": status},
+        }))
+        .unwrap()
+    };
+    let rule = json!({
+        keys::READINESS: r#"{"path":"/status/loadBalancer/ingress","present":true}"#
+    });
+    assert_eq!(
+        readiness_of(&ingress(json!({}), json!({}))),
+        Readiness::NotApplicable
+    );
+    assert_eq!(
+        readiness_of(&ingress(rule.clone(), json!({}))),
+        Readiness::NotReady("status.loadBalancer.ingress is not set yet".to_string())
+    );
+    assert_eq!(
+        readiness_of(&ingress(
+            rule,
+            json!({"ingress": [{"hostname": "lb.example.com"}]})
+        )),
+        Readiness::Ready
+    );
 }
 
 /// Return `index` with one more object of package `web/web`.

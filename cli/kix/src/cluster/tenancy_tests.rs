@@ -304,7 +304,7 @@ mod both_sources {
     #[test]
     fn a_sweep_keeps_the_same_objects_from_either_source() {
         use crate::cluster::inventory::{SweepScope, partition_sweep, scope_sweep};
-        let names = |objs: &[DynamicObject]| {
+        let names = |objs: &[std::sync::Arc<DynamicObject>]| {
             let mut v: Vec<String> = objs
                 .iter()
                 .filter_map(|o| o.metadata.name.clone())

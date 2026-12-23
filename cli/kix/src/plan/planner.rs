@@ -121,6 +121,9 @@ struct Changes {
     /// The orphans that need the migration write. The run writes it to the
     /// ones it keeps.
     orphan_migrations: Vec<ResourceId>,
+    /// The objects the run takes over ([`decide::Adopted`]), or `None` when
+    /// the plan did not read the cluster.
+    adopts: Option<Vec<decide::Adopted>>,
 }
 
 /// Where a plan runs: a connection to the cluster, its discovery read
@@ -224,6 +227,9 @@ pub struct CheckedPlan {
     /// A run of the plan first gives records an older Kix wrote revisions
     /// ([`crate::cluster::revision::convert`]).
     converts: bool,
+    /// The objects the run takes over, sorted, or `None` when the plan did
+    /// not read the cluster.
+    adopts: Option<Vec<super::document::Adoption>>,
 }
 
 /// What [`CheckedPlan::run`] passes to the engine about the migration write.
@@ -344,6 +350,12 @@ impl TargetChecks {
 }
 
 impl CheckedPlan {
+    /// Return the objects a run of the plan takes over, sorted, or `None`
+    /// when the plan did not read the cluster.
+    pub fn adopts(&self) -> Option<&[super::document::Adoption]> {
+        self.adopts.as_deref()
+    }
+
     /// Return the flags that the plan was made and checked with.
     pub fn flags(&self) -> &PlanFlags {
         &self.flags
@@ -1236,7 +1248,12 @@ impl<'a> Planner<'a> {
         let baseline = Baseline::of_cluster(&client, build, self.report).await?;
         let ledger = ledger_for(&client, &baseline, graph, new_manifests).await?;
         let head = read_head(&client, cluster).await?;
-        let live = read_live(&client, &listed_ids(new_manifests, Some(&ledger))).await?;
+        let live = read_live(
+            &client,
+            &listed_ids(new_manifests, Some(&ledger)),
+            &made_ids(new_manifests),
+        )
+        .await?;
         let mut checked = self
             .check(
                 graph,
@@ -1431,7 +1448,12 @@ impl<'a> Planner<'a> {
         let read = match client {
             Some((client, connection)) => {
                 let head = read_head(&client, &new_graph.cluster_name).await?;
-                let live = read_live(&client, &listed_ids(&new_manifests, ledger.as_ref())).await?;
+                let live = read_live(
+                    &client,
+                    &listed_ids(&new_manifests, ledger.as_ref()),
+                    &made_ids(&new_manifests),
+                )
+                .await?;
                 Some((client, connection, live, head))
             }
             None => None,
@@ -1486,9 +1508,14 @@ impl<'a> Planner<'a> {
             None => None,
         };
         let live = match client {
-            Some(client) => {
-                Some(read_live(client, &listed_ids(&new_manifests, ledger.as_ref())).await?)
-            }
+            Some(client) => Some(
+                read_live(
+                    client,
+                    &listed_ids(&new_manifests, ledger.as_ref()),
+                    &made_ids(&new_manifests),
+                )
+                .await?,
+            ),
             None => None,
         };
         self.check(
@@ -1529,6 +1556,7 @@ impl<'a> Planner<'a> {
             orphan_manifests: Vec::new(),
             migrations: Migrations::default(),
             orphan_migrations: Vec::new(),
+            adopts: None,
         }
     }
 
@@ -1591,6 +1619,7 @@ impl<'a> Planner<'a> {
             consumed: Some(ledger.taken_in().to_vec()),
             orphan_manifests,
             orphan_migrations: decided.orphan_migrations,
+            adopts: Some(decided.adopts),
             migrations: Migrations {
                 objects: decided.migrations.into_iter().collect(),
                 renamed: decided.renamed.into_iter().collect(),
@@ -1639,6 +1668,7 @@ impl<'a> Planner<'a> {
             orphan_manifests,
             mut migrations,
             orphan_migrations,
+            adopts,
         } = match (ledger, read) {
             (Some(ledger), Some((_, live))) => self.decided(new_manifests, ledger, live)?,
             _ => self.changes(new_manifests, baseline),
@@ -1732,7 +1762,7 @@ impl<'a> Planner<'a> {
         let orphan_markers = import_markers(&[&orphan_manifests, &baseline_manifests], &orphans);
         let prior = {
             let manifests =
-                crate::cluster::apply::baseline_manifests(&baseline_manifests, &[orphan_manifests]);
+                crate::cluster::apply::baseline_manifests(baseline_manifests, orphan_manifests);
             match ledger {
                 Some(ledger) => ledger.prior(manifests),
                 None => Prior::of_build(manifests),
@@ -1783,6 +1813,31 @@ impl<'a> Planner<'a> {
 
         pkg_diff.replaces =
             super::document::Replaced::of_changes(plan.nodes().iter().map(|n| &n.action));
+        // A deploy with `--only` adopts only the objects it writes.
+        let written: HashSet<ResourceId> = plan
+            .nodes()
+            .iter()
+            .filter_map(|n| match &n.action {
+                ChangeAction::Apply(m) | ChangeAction::Replace(m, _) => {
+                    Some(ResourceId::from_value(m))
+                }
+                ChangeAction::Skip(_) | ChangeAction::Orphan(_) => None,
+            })
+            .collect();
+        let adopts = adopts.map(|adopts| {
+            adopts
+                .into_iter()
+                .filter(|a| written.contains(&a.id))
+                .map(|a| super::document::Adoption {
+                    group: a.id.group,
+                    kind: a.id.kind,
+                    namespace: a.id.namespace,
+                    name: a.id.name,
+                    uid: a.uid,
+                    managers: a.managers,
+                })
+                .collect()
+        });
         let record_current = partial
             || activation_name.is_none()
             || baseline.active().map(|a| &a.name) == activation_name.as_ref();
@@ -1810,6 +1865,7 @@ impl<'a> Planner<'a> {
             force: force.into_iter().map(|rid| (rid, None)).collect(),
             migrations,
             converts: ledger.is_some_and(Ledger::converts),
+            adopts,
         })
     }
 }
@@ -1888,6 +1944,11 @@ pub(crate) async fn refuse_older_operator(client: &Client, cluster: &str) -> Res
         Ok(Some(refusal)) => Err(PlanError::OperatorWithoutRevisions(Box::new(refusal))),
         Err(e) => Err(PlanError::OperatorFeatures(Box::new(e))),
     }
+}
+
+/// Return the objects the build makes ([`lifecycle::made_by`]).
+fn made_ids(new_manifests: &[Value]) -> Vec<ResourceId> {
+    lifecycle::made_by(new_manifests).collect()
 }
 
 /// Return the objects a plan lists on the cluster: those `new_manifests`
@@ -2037,13 +2098,23 @@ fn select_only(
 }
 
 /// List each kind of `ids` on the cluster behind `client`, once.
-async fn read_live(client: &Client, ids: &[ResourceId]) -> Result<LiveObjects, PlanError> {
+async fn read_live(
+    client: &Client,
+    ids: &[ResourceId],
+    made: &[ResourceId],
+) -> Result<LiveObjects, PlanError> {
     let discovery = discovery::discover_available(client)
         .await
         .map_err(|e| PlanError::Discovery(Box::new(e)))?;
-    LiveObjects::list(client, &discovery, ids)
+    let mut live = LiveObjects::list(client, &discovery, ids)
         .await
-        .map_err(|e| PlanError::ReadLive(Box::new(e)))
+        .map_err(|e| PlanError::ReadLive(Box::new(e)))?;
+    // An object made without Kix's label is not in the listing. The plan
+    // reads each one the build makes, so it shows the deploy taking it over.
+    live.read_unlabelled(client, &discovery, made)
+        .await
+        .map_err(|e| PlanError::ReadLive(Box::new(e)))?;
+    Ok(live)
 }
 
 fn manifests_of(graph: &StoreGraph) -> Vec<Value> {
@@ -2318,6 +2389,28 @@ mod tests {
         ResourceId::new("", kind, ns, name)
     }
 
+    /// An object of the build this account may not GET may exist without
+    /// Kix's label, so it reads as unread, which stops a plan, and names
+    /// its resource.
+    #[tokio::test]
+    async fn an_object_the_plan_may_not_get_is_unread() {
+        let api = FakeApi::new([]);
+        api.fail_next("/api/v1/namespaces/app/configmaps/hidden", 1, 403);
+        let hidden = rid("ConfigMap", "app", "hidden");
+        let live = read_live(
+            &api.client(),
+            std::slice::from_ref(&hidden),
+            std::slice::from_ref(&hidden),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            live.get(&hidden),
+            crate::cluster::inventory::Live::Unread
+        ));
+        assert_eq!(live.forbidden_resource(&hidden), Some("configmaps"));
+    }
+
     /// An add-on API that does not answer stops the plan only when the plan
     /// must read an object of its group. Objects of every other kind are
     /// read as usual.
@@ -2328,7 +2421,7 @@ mod tests {
         let config_map = rid("ConfigMap", "app", "c");
         let job = ResourceId::new("batch", "Job", "app", "j");
 
-        let live = read_live(&api.client(), std::slice::from_ref(&config_map))
+        let live = read_live(&api.client(), std::slice::from_ref(&config_map), &[])
             .await
             .unwrap();
         assert!(matches!(
@@ -2336,7 +2429,7 @@ mod tests {
             crate::cluster::inventory::Live::Absent
         ));
 
-        let err = read_live(&api.client(), &[config_map, job])
+        let err = read_live(&api.client(), &[config_map, job], &[])
             .await
             .unwrap_err()
             .to_string();

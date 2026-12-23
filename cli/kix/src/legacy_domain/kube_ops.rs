@@ -51,7 +51,7 @@ impl KubeMigrationOps {
 
     /// Return the `CustomResourceDefinition` API client.
     fn crds(&self) -> Api<k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition>
-    {
+{
         Api::all(self.client.clone())
     }
 

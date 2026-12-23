@@ -37,6 +37,11 @@ Kix then waits until `status.conditions` holds an entry with that `type` and
 for Gateway API kinds (`Accepted` on a GatewayClass, `Programmed` on a
 Gateway), which never set `Ready` or `Available`.
 
+Some controllers write a value that you cannot know in advance, such as an
+address, once the resource works. For these, set `present = true` in place of
+`equals`: with `readiness = { path = "/status/address"; present = true; };`, Kix
+waits until `status.address` exists and is not `null` or empty.
+
 Keep this declaration in the package that owns or imports the CRD. Every custom
 resource created through `widgetCrd.out.mkCR` then receives the same readiness
 rule, along with its dependency on the CRD. A resource can replace the rule

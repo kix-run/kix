@@ -9,8 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::document::{Checked, MadeBy, Plan, PlanFlags};
+use super::document::{Checked, MadeBy, NotCheckedReason, Plan, PlanFlags};
 use crate::cluster::scheduler::PrunePolicy;
+use crate::manifest::types::ResourceId;
 
 /// One comparison rule between a reviewed plan and a fresh plan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
@@ -26,6 +27,7 @@ pub enum Rule {
     NewRevertedDrift,
     NewPruneDelete,
     NewlyUnchecked,
+    NewAdoption,
 }
 
 impl Rule {
@@ -42,6 +44,7 @@ impl Rule {
             Rule::NewRevertedDrift => "new drift",
             Rule::NewPruneDelete => "new prune delete",
             Rule::NewlyUnchecked => "not checked now",
+            Rule::NewAdoption => "new adoption",
         }
     }
 }
@@ -90,6 +93,13 @@ pub fn unusable(reviewed: &Plan, file: &str, cluster: &str) -> Option<String> {
                 && matches!(reviewed.conflicts, Checked::Checked { .. })
                 && matches!(reviewed.admission, Checked::Checked { .. })
                 && matches!(reviewed.prune, Checked::Checked { .. })
+                && match reviewed.adopts {
+                    Checked::Checked { .. } => true,
+                    Checked::NotChecked {
+                        reason: NotCheckedReason::OlderKix,
+                    } => made_before_adoptions(reviewed),
+                    Checked::NotChecked { .. } => false,
+                }
         }
         MadeBy::LiveRead => reviewed.flags.is_none(),
         MadeBy::Builds => true,
@@ -131,6 +141,21 @@ pub fn unusable(reviewed: &Plan, file: &str, cluster: &str) -> Option<String> {
         ));
     }
     None
+}
+
+/// The last Kix release whose plans list no adoptions.
+const LAST_WITHOUT_ADOPTIONS: (u64, u64, u64) = (0, 14, 0);
+
+/// Return whether the Kix that made `reviewed` predates the `adopts`
+/// section, so a plan file without it is one that Kix wrote. A plan of a
+/// later Kix without it was edited.
+fn made_before_adoptions(reviewed: &Plan) -> bool {
+    let (major, minor, patch) = LAST_WITHOUT_ADOPTIONS;
+    reviewed
+        .kix
+        .version
+        .parse::<crate::version::Version>()
+        .is_ok_and(|v| v <= crate::version::Version::new(major, minor, patch))
 }
 
 /// Return the planning flags for a deploy of `cluster` gated by `reviewed`,
@@ -458,6 +483,40 @@ pub fn compare(reviewed: &Plan, fresh: &Plan) -> Comparison {
         Checked::NotChecked { .. } => skipped.push(Rule::NewRevertedDrift),
     }
 
+    // An object the reviewed plan adopted that is gone now is created, and
+    // nothing is taken over. One made again under its name since has
+    // another uid, and nobody reviewed taking it over.
+    match &reviewed.adopts {
+        Checked::Checked { items } => {
+            let known: BTreeMap<ResourceId, &str> = items
+                .iter()
+                .map(|a| (a.resource_id(), a.uid.as_str()))
+                .collect();
+            let new = fresh
+                .adopts
+                .items()
+                .iter()
+                .filter_map(|a| {
+                    let rid = a.resource_id();
+                    match known.get(&rid) {
+                        Some(uid) if *uid == a.uid => None,
+                        Some(uid) => Some(format!(
+                            "{} would be adopted, but it was deleted and made again since the plan was saved (uid {uid} then, {} now)",
+                            rid.display_id(),
+                            a.uid
+                        )),
+                        None => Some(format!(
+                            "{} would be adopted: it is on the cluster and no Kix cluster deploys it",
+                            rid.display_id()
+                        )),
+                    }
+                })
+                .collect();
+            mismatch(Rule::NewAdoption, new);
+        }
+        Checked::NotChecked { .. } => skipped.push(Rule::NewAdoption),
+    }
+
     match &reviewed.prune {
         Checked::Checked { items } => {
             let known: BTreeSet<&str> = items
@@ -679,6 +738,7 @@ mod tests {
         p.admission = Checked::found(Vec::new());
         p.drift = Checked::found(Vec::new());
         p.prune = Checked::found(Vec::new());
+        p.adopts = Checked::found(Vec::new());
         with_objects(p, objects())
     }
 
@@ -1183,6 +1243,79 @@ mod tests {
         let mut reviewed = plan();
         reviewed.not_checked = vec![unchecked];
         assert!(compare(&reviewed, &fresh).matches);
+    }
+
+    fn adoption(name: &str, uid: &str) -> super::super::document::Adoption {
+        super::super::document::Adoption {
+            kind: "Namespace".into(),
+            namespace: crate::manifest::types::CLUSTER_SCOPED.into(),
+            name: name.into(),
+            group: String::new(),
+            uid: uid.into(),
+            managers: vec!["kubectl-create".into()],
+        }
+    }
+
+    fn adopting(adopts: Vec<super::super::document::Adoption>) -> Plan {
+        let mut p = plan();
+        p.adopts = Checked::found(adopts);
+        p
+    }
+
+    /// A deploy adopts only the objects its plan showed adopted, each with
+    /// the uid the plan read. An object the plan adopted that is gone now
+    /// is created, which takes nothing over.
+    #[test]
+    fn a_deploy_adopts_only_what_its_plan_showed() {
+        let reviewed = adopting(vec![adoption("builds", "u1")]);
+        assert!(compare(&reviewed, &adopting(vec![adoption("builds", "u1")])).matches);
+        assert!(compare(&reviewed, &adopting(Vec::new())).matches);
+
+        let made_again = compare(&reviewed, &adopting(vec![adoption("builds", "u2")]));
+        assert_eq!(rules(&made_again), vec![Rule::NewAdoption]);
+        assert!(made_again.mismatches[0].items[0].contains("uid u1 then, u2 now"));
+
+        let new = compare(
+            &reviewed,
+            &adopting(vec![adoption("builds", "u1"), adoption("other", "u3")]),
+        );
+        assert_eq!(rules(&new), vec![Rule::NewAdoption]);
+        assert_eq!(new.mismatches[0].items.len(), 1);
+        assert!(new.mismatches[0].items[0].starts_with("Namespace/other "));
+    }
+
+    /// A plan file from a Kix that lists no adoptions reads as not checked,
+    /// and the deploy is not held to them, as before.
+    #[test]
+    fn a_plan_from_an_older_kix_is_not_held_to_adoptions() {
+        let mut json = serde_json::to_value(plan()).unwrap();
+        json.as_object_mut().unwrap().remove("adopts");
+        let older: Plan = serde_json::from_value(json).unwrap();
+        assert_eq!(older.adopts, Checked::by_older_kix());
+        assert!(unusable(&older, "p.kixplan", "c").is_none());
+        let fresh = adopting(vec![adoption("builds", "u1")]);
+        let comparison = compare(&older, &fresh);
+        assert!(comparison.matches);
+        assert!(comparison.skipped.contains(&Rule::NewAdoption));
+    }
+
+    /// A dry-run plan whose adoptions read as not checked for any other
+    /// reason, or whose Kix lists adoptions, was edited to loosen the
+    /// deploy.
+    #[test]
+    fn a_dry_run_plan_with_adoptions_marked_unchecked_is_unusable() {
+        let mut edited = plan();
+        edited.adopts = Checked::not_checked(NotCheckedReason::BuildsOnly);
+        assert!(unusable(&edited, "p.kixplan", "c").is_some());
+
+        let mut removed = plan();
+        removed.kix.version = "0.14.1-nightly.202612230000".into();
+        removed.adopts = Checked::by_older_kix();
+        assert!(unusable(&removed, "p.kixplan", "c").is_some());
+        removed.kix.version = "0.14.0".into();
+        assert!(unusable(&removed, "p.kixplan", "c").is_none());
+        removed.kix.version = "not a version".into();
+        assert!(unusable(&removed, "p.kixplan", "c").is_some());
     }
 
     #[test]

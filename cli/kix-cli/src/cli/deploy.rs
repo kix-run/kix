@@ -35,8 +35,8 @@ pub struct DeployArgs {
     #[arg(long, default_value = "stop")]
     pub on_error: OnError,
 
-    /// Timeout for readiness and for each delete without finalizer progress,
-    /// up to 5m per delete (e.g. "5m", "300s", or bare seconds)
+    /// How long to wait without progress for each object to become ready or to
+    /// be deleted (e.g. "5m", "300s", or bare seconds; default 3m)
     #[arg(long, value_parser = validate_timeout)]
     pub timeout: Option<String>,
 

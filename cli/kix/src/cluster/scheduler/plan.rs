@@ -13,6 +13,7 @@ use super::super::graph::ResourceGraph;
 use super::super::inventory::{Live, LiveObjects};
 use super::super::readiness;
 use super::super::stream::{NodeId, NodeMeta, PlanNode, TransitionKind};
+use super::super::topology::scales;
 
 /// A single resource or synthetic node paired with the work
 /// the scheduler will perform on it.
@@ -31,6 +32,9 @@ pub struct PlanNodeEntry {
     /// `Skip` tag, and an unchanged one still runs a task that reports a
     /// failed last run.
     pub rerun: Option<Value>,
+    /// Whether the manifest has a `kix.run/readiness` rule. An unchanged node
+    /// carries no manifest, and an Ingress waits only when it has a rule.
+    pub declares_readiness: bool,
 }
 
 /// What reading the last runs of a plan's Jobs found
@@ -58,6 +62,11 @@ pub enum LastRuns {
 pub struct DeployPlan {
     pub(crate) nodes: Vec<PlanNodeEntry>,
     pub(crate) edges: Vec<(NodeId, NodeId)>,
+    /// Dependencies on an unchanged object that only has to exist
+    /// ([`needs_only_existence`]), written like `edges`. The dependent does
+    /// not wait for the object. Like any other dependency, the run still
+    /// checks that the object is ready, and a plan of some instances holds it.
+    pub(crate) existence_edges: Vec<(NodeId, NodeId)>,
     /// The controllers that the kind of each object names
     /// ([`super::super::graph::controllers_of`]), which a stuck delete before
     /// a recreate or an apply reports on.
@@ -79,7 +88,7 @@ impl DeployPlan {
     /// Returns an error before applying anything if any import marker is
     /// malformed (see [`readiness::import_target_from_manifest`]).
     pub(crate) fn from_graph_and_changes(
-        graph: &ResourceGraph,
+        graph: &ResourceGraph<'_>,
         changes: &[ChangeAction],
     ) -> Result<Self, readiness::MalformedMarker> {
         let mut by_id: HashMap<ResourceId, &ChangeAction> = HashMap::new();
@@ -103,7 +112,7 @@ impl DeployPlan {
                 // Default to Skip if a graph node has no matching change action.
                 None | Some(ChangeAction::Orphan(_)) => ChangeAction::Skip(node.id.clone()),
             };
-            let rerun = wants_rerun(&node.manifest).then(|| node.manifest.clone());
+            let rerun = wants_rerun(node.manifest).then(|| node.manifest.clone());
             let kind = match &action {
                 ChangeAction::Replace(..) => TransitionKind::Replace,
                 ChangeAction::Apply(_) => TransitionKind::Apply,
@@ -112,9 +121,9 @@ impl DeployPlan {
             };
 
             let meta = NodeMeta {
-                package: keys::get(&node.manifest, keys::PACKAGE).map(|s| s.to_string()),
+                package: keys::get(node.manifest, keys::PACKAGE).map(|s| s.to_string()),
                 namespace: (node.id.namespace != CLUSTER_SCOPED).then(|| node.id.namespace.clone()),
-                import_target: readiness::import_target_from_manifest(&node.manifest)?,
+                import_target: readiness::import_target_from_manifest(node.manifest)?,
             };
 
             nodes.push(PlanNodeEntry {
@@ -123,32 +132,37 @@ impl DeployPlan {
                 action,
                 meta,
                 rerun,
+                declares_readiness: readiness::manifest_declares_readiness(node.manifest),
             });
         }
 
         // ResourceGraph edges point from dependent to predecessor.
         let mut edges = Vec::new();
+        let mut existence_edges = Vec::new();
         for idx in graph.graph.node_indices() {
             let dependent_id = NodeId::Resource(graph.graph[idx].id.clone());
             for pred_idx in graph
                 .graph
                 .neighbors_directed(idx, petgraph::Direction::Outgoing)
             {
-                let pred_id = NodeId::Resource(graph.graph[pred_idx].id.clone());
-                edges.push((dependent_id.clone(), pred_id));
+                let pred = &graph.graph[pred_idx].id;
+                let unchanged = matches!(by_id.get(pred), Some(ChangeAction::Skip(_)));
+                let edge = (dependent_id.clone(), NodeId::Resource(pred.clone()));
+                if unchanged && needs_only_existence(graph.graph[idx].manifest, pred) {
+                    existence_edges.push(edge);
+                } else {
+                    edges.push(edge);
+                }
             }
         }
 
         // The graph holds the build's manifests, so their annotations are
         // the build's edges.
-        let manifests: Vec<Value> = graph
-            .graph
-            .node_weights()
-            .map(|n| n.manifest.clone())
-            .collect();
+        let manifests: Vec<&Value> = graph.graph.node_weights().map(|n| n.manifest).collect();
         Ok(DeployPlan {
             nodes,
             edges,
+            existence_edges,
             controllers: super::super::graph::controllers_of(
                 &manifests,
                 &crate::cluster::edges::Edges::of_build(&manifests),
@@ -264,7 +278,7 @@ impl DeployPlan {
         together: impl Fn(&NodeId) -> &'a [NodeId],
     ) -> Vec<PlanNodeEntry> {
         let mut predecessors: HashMap<&NodeId, Vec<&NodeId>> = HashMap::new();
-        for (dependent, predecessor) in &self.edges {
+        for (dependent, predecessor) in self.edges.iter().chain(&self.existence_edges) {
             predecessors.entry(dependent).or_default().push(predecessor);
         }
         let mut kept: HashSet<NodeId> = HashSet::new();
@@ -288,9 +302,11 @@ impl DeployPlan {
                 .into_iter()
                 .partition(|n| kept.contains(&n.id));
         self.nodes = nodes;
-        self.edges.retain(|(dependent, predecessor)| {
-            kept.contains(dependent) && kept.contains(predecessor)
-        });
+        for edges in [&mut self.edges, &mut self.existence_edges] {
+            edges.retain(|(dependent, predecessor)| {
+                kept.contains(dependent) && kept.contains(predecessor)
+            });
+        }
         left
     }
 
@@ -362,6 +378,12 @@ impl SchedulerState {
                 .entry(pred.clone())
                 .or_default()
                 .push(dep.clone());
+            predecessors
+                .entry(dep.clone())
+                .or_default()
+                .push(pred.clone());
+        }
+        for (dep, pred) in &plan.existence_edges {
             predecessors
                 .entry(dep.clone())
                 .or_default()
@@ -527,6 +549,20 @@ impl SchedulerState {
         }
         cancelled
     }
+}
+
+/// Return whether `dependent` needs `dependency` to exist but not to be
+/// ready. An autoscaler needs that of the workload it scales. Waiting for the
+/// workload to be ready would block the repair of an autoscaler that asked
+/// for more pods than the cluster can hold: the workload becomes ready only
+/// once the autoscaler's new maximum is applied.
+fn needs_only_existence(dependent: &Value, dependency: &ResourceId) -> bool {
+    scales(
+        dependent,
+        &dependency.kind,
+        &dependency.name,
+        Some(&dependency.namespace),
+    )
 }
 
 /// Return whether the plan reads the live object of `entry` to learn whether

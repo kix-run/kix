@@ -46,6 +46,7 @@
 //! Detection does not select a migration strategy, schedule migration steps,
 //! or remove resources from the Apply and Orphan action sets.
 
+use std::borrow::Borrow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde_json::Value;
@@ -501,26 +502,26 @@ fn derive_reason(source: &Value, target: &Value) -> String {
 /// This detector runs independently of `detect_changes`, and callers combine
 /// their outputs.
 pub fn detect_migration_pairs(
-    new_manifests: &[Value],
-    old_manifests: &[Value],
+    new_manifests: &[impl Borrow<Value>],
+    old_manifests: &[impl Borrow<Value>],
     old_instances: &Instances,
 ) -> Vec<MigrationPair> {
     let none = Instances::default();
+    let new_manifests = || new_manifests.iter().map(Borrow::borrow);
+    let old_manifests = || old_manifests.iter().map(Borrow::borrow);
     // Index new manifests by K8s identity for "is this removed?" lookups.
-    let new_by_k8s_id: HashMap<ResourceId, &Value> = new_manifests
-        .iter()
+    let new_by_k8s_id: HashMap<ResourceId, &Value> = new_manifests()
         .map(|m| (ResourceId::from_value(m), m))
         .collect();
 
     // Index old manifests by K8s identity for "is this new?" lookups.
-    let old_by_k8s_id: HashMap<ResourceId, &Value> = old_manifests
-        .iter()
+    let old_by_k8s_id: HashMap<ResourceId, &Value> = old_manifests()
         .map(|m| (ResourceId::from_value(m), m))
         .collect();
 
     // Bucket added stateful manifests by slot.
     let mut added_by_slot: HashMap<String, Vec<(ResourceId, &Value)>> = HashMap::new();
-    for manifest in new_manifests {
+    for manifest in new_manifests() {
         if !is_stateful(manifest, &none) || !may_hold_data(manifest) {
             continue;
         }
@@ -541,7 +542,7 @@ pub fn detect_migration_pairs(
     // Track which added entries we've consumed so we don't double-pair.
     let mut consumed: std::collections::HashSet<&ResourceId> = std::collections::HashSet::new();
 
-    for manifest in old_manifests {
+    for manifest in old_manifests() {
         if !is_stateful(manifest, old_instances) || !may_hold_data(manifest) {
             continue;
         }

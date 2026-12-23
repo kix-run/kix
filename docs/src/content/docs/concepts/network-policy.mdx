@@ -41,7 +41,7 @@ Kix writes policy resources matching the network policy enforcer in your cluster
 
 When Cilium runs in the cluster, Kix generates Cilium network policies using pod, node, and cluster-entity selectors, and adds cluster-wide DNS and health-probe policies when Cilium enforces rules across every pod in the cluster. On Google Kubernetes Engine (with Dataplane V2) and Amazon EKS (with Amazon VPC CNI network policy enabled), Kix generates standard Kubernetes NetworkPolicy objects instead.
 
-Standard Kubernetes NetworkPolicy has no built-in selectors for cluster nodes, the API server, or external addresses, so Kix represents those targets with IP CIDR blocks from your cluster network settings. When cloud subnet layouts make an IP CIDR rule allow broader in-cluster traffic than intended, Kix's scorecard warns when setting a cluster CIDR option can narrow the rule and records unavoidable platform limits as informational notes.
+Standard Kubernetes NetworkPolicy has no built-in selectors for cluster nodes, the API server, or external addresses, so Kix represents those targets with IP CIDR blocks from your cluster network settings. When cloud subnet layouts make an IP CIDR rule allow broader in-cluster traffic than intended, Kix's scorecard warns when setting a cluster CIDR option can narrow the rule and records unavoidable platform limits as informational notes. One such limit on Amazon EKS is that a pod can always reach the node it runs on, whatever its policies say.
 
 ## Adopting network policy one namespace at a time
 

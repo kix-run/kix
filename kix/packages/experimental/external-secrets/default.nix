@@ -91,10 +91,10 @@
 # controller's egress to that Service and the Service's ingress from the
 # controller. A provider outside the cluster on another port, or one
 # inside it written as a literal address, needs a
-# `networkPolicy.platformIntents` entry for the controller's pods. So does a
-# controller identity on EKS Pod Identity or GKE, whose credentials come
-# from a node-local address (the Pod Identity agent, the GKE metadata
-# server) that TCP 443 to the world does not cover.
+# `networkPolicy.platformIntents` entry for the controller's pods. A
+# controller identity needs no entry: Kix opens the node-local address that
+# gives the credentials (the EKS Pod Identity agent, the GKE metadata
+# server) to the pods that carry the identity.
 #
 # Alerts: with a prometheus dependency and `metrics.enabled`, one
 # PrometheusRule per component: `<instance>-alerts` for the controller,

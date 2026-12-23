@@ -1,3 +1,4 @@
+use kix::cluster::graph::{GraphListing, ResourceGraph};
 use miette::{IntoDiagnostic, Result};
 
 use crate::cli::{GraphArgs, OutputFormat};
@@ -9,29 +10,29 @@ use super::CommandContext;
 /// graph's nodes and edges.
 #[derive(serde::Serialize, schemars::JsonSchema)]
 #[serde(transparent)]
-pub(crate) struct GraphResponse {
-    listing: kix::cluster::graph::GraphListing,
+pub(crate) struct GraphResponse<'a> {
+    listing: GraphListing,
+    /// Rendered only in the format asked for, because the tree of a large
+    /// cluster can take hundreds of megabytes.
     #[serde(skip)]
     #[schemars(skip)]
-    tree: String,
-    #[serde(skip)]
-    #[schemars(skip)]
-    dot: String,
+    graph: &'a ResourceGraph<'a>,
 }
 
-impl CommandResponse for GraphResponse {
+impl CommandResponse for GraphResponse<'_> {
     fn text(&self) -> String {
-        if self.tree.is_empty() {
+        let tree = self.graph.to_tree();
+        if tree.is_empty() {
             "(no resources)".to_string()
         } else {
-            self.tree.clone()
+            tree
         }
     }
 
     fn render(&self, format: OutputFormat) -> Result<String> {
         match format {
             OutputFormat::Tree => Ok(self.text()),
-            OutputFormat::Dot => Ok(self.dot.clone()),
+            OutputFormat::Dot => Ok(self.graph.to_dot()),
             other => output::render(self, other),
         }
     }
@@ -42,10 +43,10 @@ pub fn run(args: &GraphArgs, ctx: &mut CommandContext) -> Result<()> {
         Some(path) => {
             let build = super::read_bundle(path, &[], &args.cluster)?;
             let mut manifests: Vec<serde_json::Value> = build
-                .graph()
+                .into_graph()
                 .resources
-                .values()
-                .map(|r| r.manifest.clone())
+                .into_values()
+                .map(|r| r.manifest)
                 .collect();
             manifests.sort_by_cached_key(kix::eval::cli_backend::manifest_sort_key);
             manifests
@@ -53,12 +54,11 @@ pub fn run(args: &GraphArgs, ctx: &mut CommandContext) -> Result<()> {
         None => ctx.eval_cluster_or_suggest(&args.cluster)?.raw_manifests,
     };
 
-    let graph = kix::cluster::graph::ResourceGraph::from_manifests(&manifests).into_diagnostic()?;
+    let graph = ResourceGraph::from_manifests(&manifests).into_diagnostic()?;
 
     output::result(&GraphResponse {
         listing: graph.listing(),
-        tree: graph.to_tree(),
-        dot: graph.to_dot(),
+        graph: &graph,
     })?;
 
     crate::esay!(
