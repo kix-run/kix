@@ -206,7 +206,22 @@ fn no_release_message(
             ". Kix {pre} is a prerelease, which Kix installs only when it is named exactly. To install it, run `kix self install {pre}`"
         ));
     }
+    if let Some(hint) = nightly_not_listed_yet(req) {
+        message.push_str(&format!(". {hint}"));
+    }
     message
+}
+
+/// The sentence for a nightly `version` the release index does not list.
+/// The index lists a nightly only after the site is rebuilt, some minutes
+/// after the nightly is published, so a person who started one by hand can
+/// ask for it too early. `None` for any other version.
+pub fn nightly_not_listed_yet(version: &str) -> Option<String> {
+    version.contains("nightly.").then(|| {
+        format!(
+            "If https://github.com/kix-run/kix-nightly/releases/tag/v{version} exists, the release index does not list it yet: run the command again later"
+        )
+    })
 }
 
 impl InstallError {
@@ -604,6 +619,19 @@ mod tests {
                 Some("0.9.0-rc.1")
             ),
             "no Kix 0.9 release exists for x86_64-linux. The newest release is 0.8.4. Kix 0.9.0-rc.1 is a prerelease, which Kix installs only when it is named exactly. To install it, run `kix self install 0.9.0-rc.1`"
+        );
+    }
+
+    #[test]
+    fn a_missing_nightly_may_not_be_listed_yet() {
+        assert_eq!(
+            no_release_message(
+                "0.15.0-nightly.202612231603",
+                "x86_64-linux",
+                Some("0.14.1"),
+                None
+            ),
+            "no Kix 0.15.0-nightly.202612231603 release exists for x86_64-linux. The newest release is 0.14.1. If https://github.com/kix-run/kix-nightly/releases/tag/v0.15.0-nightly.202612231603 exists, the release index does not list it yet: run the command again later"
         );
     }
 }

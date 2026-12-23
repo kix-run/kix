@@ -53,7 +53,7 @@ version than `kix` pins, Kix changes nothing and exits `1`:
 ```text
 Cannot upgrade input `kix-stable` to Kix 9.3.0: input `kix` pins Kix 9.2.0, and `kix` must pin the newest version in the project.
 No project files were modified.
-Next: run `kix upgrade` to upgrade `kix` first.
+Next: run `kix upgrade --to 9.3.0` to upgrade `kix` first, which moves every cluster on `kix`. To keep some of them on Kix 9.2.0, see https://kix.run/docs/how-to/start-and-inspect/hold-clusters-on-different-kix-versions/
 ```
 
 If an earlier upgrade stopped unfinished (after a build failure or a pending
