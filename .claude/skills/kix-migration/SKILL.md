@@ -344,8 +344,8 @@ edge and DNS ordering. `out.name` is structural: it creates the dependency
 edge but NO netpol hole. Consequences when authoring:
 
 - To **connect** to a Service, wire `out.fqdn`/`out.url` into the workload
-  (directly or via a ConfigMap/Secret: the fact conducts through carriers,
-  so indirection works).
+  (directly or via a ConfigMap/Secret Kix builds: the fact conducts through
+  carriers). In any other Secret the address is unseen: `SECRETS.md`, Gotcha 3.
 - Referencing a Service's identity without any address flowing produces a
   lint (`workload references Service X by identity but no address value
   flowed`). If the use is genuinely structural (label, display string), wrap
