@@ -136,14 +136,25 @@ kix.buildCluster {
           # One package of this cluster is exposed through an Ingress, so the
           # others name this Gateway themselves.
           aliases = [ ];
-          config.service = {
-            spec = {
-              type = "LoadBalancer";
-              loadBalancerClass = "service.k8s.aws/nlb";
+          config = {
+            service = {
+              spec = {
+                type = "LoadBalancer";
+                loadBalancerClass = "service.k8s.aws/nlb";
+              };
+              annotations = {
+                "service.beta.kubernetes.io/aws-load-balancer-scheme" = "internet-facing";
+                "service.beta.kubernetes.io/aws-load-balancer-attributes" =
+                  "load_balancing.cross_zone.enabled=true";
+              };
             };
-            annotations."service.beta.kubernetes.io/aws-load-balancer-scheme" = "internet-facing";
+            # A stopping pod accepts connections for 40 more seconds. Give one
+            # flag for each listener; `http` is the listener's name.
+            extraArgs = [ "--entryPoints.http.transport.lifeCycle.requestAcceptGraceTimeout=40s" ];
+            terminationGracePeriodSeconds = 60;
           };
         };
+        namespaces.edge.labels."elbv2.k8s.aws/pod-readiness-gate-inject" = "enabled";
         # endregion:traefik
 
         instances.shop.web = {

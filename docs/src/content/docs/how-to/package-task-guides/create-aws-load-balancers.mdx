@@ -88,6 +88,9 @@ to Traefik, and Traefik serves the hostnames of your applications:
 
 <Snippet {...traefik} />
 
+The readiness gate, cross-zone balancing, and the longer shutdown keep requests from
+failing [during updates](#wait-for-the-load-balancer-during-updates).
+
 Applications that call `kix.expose` then get an `HTTPRoute` on this Gateway. This
 example sets `aliases = [ ]`, so an application selects the Gateway with
 `deps.gateway = ref.edge.traefik;`. Without that line, Kix connects every
@@ -172,23 +175,11 @@ The gate alone is not enough:
   the new one, so for a moment that zone has none. Turn on cross-zone load
   balancing. An ALB always has it. AWS can charge for traffic between zones.
 
-For Traefik behind an NLB, all three settings together look like this:
+The [Traefik example](#send-traffic-through-a-proxy-and-an-nlb) above has all three
+settings. In a test, 752 of 2,513 requests failed when Traefik restarted without
+them. With them, none failed.
 
-```nix
-namespaces.edge.labels."elbv2.k8s.aws/pod-readiness-gate-inject" = "enabled";
-
-instances.edge.traefik.config = {
-  service.annotations."service.beta.kubernetes.io/aws-load-balancer-attributes" =
-    "load_balancing.cross_zone.enabled=true";
-  # One flag for each listener. `http` is the name of the listener.
-  extraArgs = [ "--entryPoints.http.transport.lifeCycle.requestAcceptGraceTimeout=40s" ];
-  terminationGracePeriodSeconds = 60;
-};
-```
-
-In a test, 752 of 2,513 requests failed when Traefik restarted without these
-settings. With them, none failed. For a Gateway
-of class `aws-nlb`, set `load_balancing.cross_zone.enabled` in
+For a Gateway of class `aws-nlb`, set `load_balancing.cross_zone.enabled` in
 `spec.loadBalancerAttributes` of its LoadBalancerConfiguration.
 
 ## Remove load balancers
