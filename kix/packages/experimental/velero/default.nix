@@ -97,8 +97,9 @@
 #       A Backup runs once: Velero deletes the CR when its `ttl` expires
 #       (720h unless set), and the next deploy creates it again, which runs a
 #       new backup under the same name. A Backup that ends Failed or
-#       PartiallyFailed never reaches Completed, so the deploy waits until its
-#       timeout. A Schedule is the durable form.
+#       PartiallyFailed fails the deploy, and Velero does not run it again. A
+#       Schedule is the durable form. Both leave out the VPC CNI's
+#       PolicyEndpoint objects.
 #
 # Escape hatches: the location, snapshot location, and schedule options pass
 # unknown keys through to their CR spec; `server.extraArgs`,

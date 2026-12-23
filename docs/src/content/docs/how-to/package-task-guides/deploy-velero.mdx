@@ -219,20 +219,26 @@ afterwards.
 
 When Velero restores a namespace that Kix deployed, run `kix status` and then
 `kix deploy` for the cluster. The deploy adopts the restored objects and
-creates the ones that Velero left out. Three differences need attention:
+creates the ones that Velero left out.
 
-- **A claim that was created from a snapshot loses its `dataSource`.** Velero
-  removes the field, Kubernetes does not let anyone add it again, and
-  `kix deploy` refuses the change. Remove `dataSource` from the claim in your
-  cluster definition. The claim keeps the restored data.
-- **`kix status` can report the restored `Namespace` as missing** although it
-  exists. The next `kix deploy` corrects this.
-- **On EKS, a backup also contains the `PolicyEndpoint` objects** that the
-  Amazon VPC CNI creates for each `NetworkPolicy`. Restored copies have no
-  owner, so nothing removes them, and they can allow traffic that no policy
-  allows. List `policyendpoints.networking.k8s.aws` in the Backup's
-  `spec.excludedResources`. To clean up after an earlier restore, delete the
-  `PolicyEndpoint` objects that have no `ownerReferences`.
+**A claim that was created from a snapshot.** Velero removes `dataSource` from
+a claim that it restores, and Kubernetes does not let anyone add the field
+again, so `kix deploy` refuses to change the claim. To keep the restored data:
+
+1. Remove `dataSource` from the claim in your cluster definition.
+2. Run `kix deploy`.
+
+To create the claim from the snapshot again instead, delete the workload that
+mounts it and then the claim with `kubectl`, and run `kix deploy`. This loses
+everything written to the volume after the snapshot was taken.
+
+**Policy objects on EKS.** The Amazon VPC CNI creates `PolicyEndpoint` objects
+from each `NetworkPolicy`. Restored copies have no owner, so nothing removes
+them, and they can allow traffic that no policy allows. Backups from
+`schedules`, `velero.out.mkBackup`, and `velero.out.mkSchedule` leave them
+out. For any other backup, add `policyendpoints.networking.k8s.aws` to
+`spec.excludedResources` of the `Restore`. If you already restored such a
+backup, delete the `PolicyEndpoint` objects that have no `ownerReferences`.
 
 ## What the package sets up
 

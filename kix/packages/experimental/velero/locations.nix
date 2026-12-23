@@ -60,6 +60,40 @@ let
       }
       // bsl.config;
 
+  # Leave the VPC CNI's PolicyEndpoint objects out of a backup, unless `spec`
+  # includes them by name. The CNI makes them from each NetworkPolicy, and a
+  # restored copy has no owner, so nothing removes it and it can allow
+  # traffic no policy allows. Velero refuses a spec that mixes its older
+  # filters with the scoped ones, and it ignores a kind the cluster lacks.
+  policyEndpoints = "policyendpoints.networking.k8s.aws";
+  withoutPolicyEndpoints =
+    spec:
+    let
+      set = field: (spec.${field} or null) != null && spec.${field} != [ ];
+      kinds =
+        if
+          builtins.any set [
+            "includedClusterScopedResources"
+            "excludedClusterScopedResources"
+            "includedNamespaceScopedResources"
+            "excludedNamespaceScopedResources"
+          ]
+        then
+          "NamespaceScopedResources"
+        else
+          "Resources";
+      listed = field: if set field then spec.${field} else [ ];
+    in
+    if
+      builtins.any (field: builtins.elem policyEndpoints (listed field)) [
+        "included${kinds}"
+        "excluded${kinds}"
+      ]
+    then
+      spec
+    else
+      spec // { "excluded${kinds}" = listed "excluded${kinds}" ++ [ policyEndpoints ]; };
+
   server = ''namespace="${ns}",service="${name}"'';
   ageOf =
     scheduleName: schedule:
@@ -168,7 +202,6 @@ in
       self.crds.volumeSnapshotLocations.out.mkCR scope {
         name = "default";
         spec = config.volumeSnapshotLocation // credentialSpec;
-        requires = [ self.deployment ];
       };
 
   schedules = lib.mapAttrs (
@@ -176,7 +209,7 @@ in
     self.crds.schedules.out.mkCR scope {
       name = scheduleName;
       spec = schedule // {
-        template = schedule.template // {
+        template = withoutPolicyEndpoints schedule.template // {
           storageLocation =
             if schedule.template.storageLocation == null then
               self.backupStorageLocation.out.name
@@ -209,9 +242,13 @@ in
         # Velero watches only its own namespace, so the CR is built
         # there and waits for an Available location.
         inVeleroNamespace =
-          part: consumerScope: crArgs:
+          part: specOf: consumerScope: crArgs:
           self.crds.${part}.out.mkCR (consumerScope.forNamespace ns) (
-            crArgs // { requires = (crArgs.requires or [ ]) ++ [ self.backupStorageLocation ]; }
+            crArgs
+            // {
+              spec = specOf (crArgs.spec or { });
+              requires = (crArgs.requires or [ ]) ++ [ self.backupStorageLocation ];
+            }
           );
       in
       {
@@ -231,8 +268,10 @@ in
           ServerStatusRequest = self.crds.serverStatusRequests;
           VolumeSnapshotLocation = self.crds.volumeSnapshotLocations;
         };
-        mkBackup = inVeleroNamespace "backups";
-        mkSchedule = inVeleroNamespace "schedules";
+        mkBackup = inVeleroNamespace "backups" withoutPolicyEndpoints;
+        mkSchedule = inVeleroNamespace "schedules" (
+          spec: spec // { template = withoutPolicyEndpoints (spec.template or { }); }
+        );
       };
   };
 }
