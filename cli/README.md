@@ -644,7 +644,9 @@ alone and changes no decision.
   record of the same version that is identical to one it shipped. The
   route itself (`required_stop`) still reads every record.
 - `compare.rs` (pure): `load_dir` reads an export, keeps the
-  `kix.run/package` annotation, strips Kix's annotations, and drops
+  `kix.run/package` annotation, takes each manifest in the form a deploy
+  compares (`hash::hashed_form`, which leaves out the tracking annotations
+  and keeps ones such as `kix.run/readiness`), and drops
   Activation and PackageInstance; `package_ids` reads the package ids of
   an export's PackageInstance objects; `compare` gives added, removed, and
   changed objects, each `sensitive` (RBAC, Secret, NetworkPolicy, Cilium policies,

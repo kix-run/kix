@@ -272,7 +272,9 @@ security, or upgrade notes, `--dry-run` prints
    and run `kix upgrade` again; the comparison then starts from the version
    the project is pinned to now.
 4. Compares the first build with the last, cluster by cluster, and prints the
-   objects added, removed, and changed. Clusters that changed the same way
+   objects added, removed, and changed. An object also counts as changed when
+   only the way Kix deploys it changed, such as its readiness rule
+   (`kix.run/readiness`). Run `kix plan` to see the field. Clusters that changed the same way
    are printed together, with `+`, `~`, and `-` for added, changed, and
    removed objects. A change is marked `[review: <Kind>]` when the object is a
    Secret, Role, ClusterRole, RoleBinding, ClusterRoleBinding,

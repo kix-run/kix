@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use kix::manifest::hash::strip_kix_annotations;
+use kix::manifest::hash::hashed_form;
 use kix::manifest::keys;
 use kix::manifest::kinds::{self, GroupKind};
 use kix::manifest::lifecycle::{is_kix_crd, is_kix_internal_kind, is_package_instance};
@@ -17,8 +17,9 @@ pub struct Object {
     /// The instance the object belongs to, from its `kix.run/package`
     /// annotation.
     pub package: Option<String>,
-    /// The manifest without Kix's annotations, which change with every
-    /// build.
+    /// The manifest in the form a deploy compares ([`hashed_form`]). It
+    /// leaves out the annotations that only track the object, and keeps the
+    /// ones that change how Kix deploys it, such as its readiness rule.
     pub manifest: Value,
 }
 
@@ -57,7 +58,7 @@ fn manifests(dir: &Path) -> Result<Vec<Value>, String> {
 /// are left out.
 pub fn load_dir(dir: &Path) -> Result<BTreeMap<String, Object>, String> {
     let mut out = BTreeMap::new();
-    for mut manifest in manifests(dir)? {
+    for manifest in manifests(dir)? {
         let id = ResourceId::from_value(&manifest);
         if is_kix_internal_kind(id.group_kind()) || is_kix_crd(&manifest) {
             continue;
@@ -67,7 +68,7 @@ pub fn load_dir(dir: &Path) -> Result<BTreeMap<String, Object>, String> {
             .and_then(|a| a.get(keys::PACKAGE))
             .and_then(Value::as_str)
             .map(str::to_string);
-        strip_kix_annotations(&mut manifest);
+        let manifest = hashed_form(&manifest);
         out.insert(id.display_id(), Object { package, manifest });
     }
     Ok(out)
@@ -302,8 +303,36 @@ mod tests {
         assert_eq!(review(kinds::SECRET, None, None).as_deref(), Some("Secret"));
     }
 
+    /// The annotations that change how Kix deploys an object count as a
+    /// change, and the ones that only track it do not.
     #[test]
-    fn a_directory_loads_without_kix_annotations_or_records() {
+    fn a_new_readiness_rule_is_a_change_and_a_new_build_hash_is_not() {
+        let load = |readiness: &str, hash: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(
+                dir.path().join("DiskPool-a.yaml"),
+                format!(
+                    "apiVersion: openebs.io/v1beta3\nkind: DiskPool\nmetadata:\n  name: a\n  namespace: storage\n  annotations:\n    {}: '{readiness}'\n    {}: {hash}\n    {}: requires:{hash}\n",
+                    keys::READINESS,
+                    keys::IDENTITY_HASH,
+                    keys::DEPENDS_ON
+                ),
+            )
+            .unwrap();
+            load_dir(dir.path()).unwrap()
+        };
+        let before = load("{\"path\":\"/status/a\"}", "abc");
+        assert_eq!(
+            compare(&before, &load("{\"path\":\"/status/a\"}", "def")),
+            []
+        );
+        let changed = compare(&before, &load("{\"path\":\"/status/b\"}", "abc"));
+        assert_eq!(changed.len(), 1);
+        assert_eq!(changed[0].change, Change::Changed);
+    }
+
+    #[test]
+    fn a_directory_loads_without_tracking_annotations_or_records() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("shop")).unwrap();
         std::fs::write(
