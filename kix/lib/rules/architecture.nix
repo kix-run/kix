@@ -13,7 +13,7 @@ let
   kixKeys = kixAnnotations.keys;
   kinds = import ../core/workload-kinds.nix { inherit lib; };
   inherit (import ../core/pod-spec.nix { inherit lib; }) podSpecOf podTemplateOf;
-  inherit (import ../core/util.nix { inherit lib; }) listOr;
+  inherit (import ../core/util.nix { inherit lib; }) listOr namespaceOf;
   labelSelector = import ../core/label-selector.nix { inherit lib; };
 
   # Every built-in kind that creates pods.
@@ -220,7 +220,9 @@ in
 
   # Report `kix.untrackedRef` references that do not name a creator. References
   # that set `by` to a resource (or `by = "self"` on a single resource) are
-  # ordered and checked during deployment, so they are excluded here.
+  # ordered and checked during deployment, so they are excluded here. So are
+  # the objects a library plugin writes for the whole cluster: a package can
+  # name them only with `kix.untrackedRef`, and the build contains them.
   noUntrackedReferences = {
     description = "Audit: names declared external with kix.untrackedRef that do not name their creator";
     level = "cluster";
@@ -232,8 +234,15 @@ in
     check =
       {
         externalNames ? { },
+        derivedResources ? [ ],
         ...
       }:
+      let
+        derivedNames = map (r: "${namespaceOf r}/${r.metadata.name}") derivedResources;
+        unexplained = lib.filterAttrs (
+          ref: v: !(v.creatorNamed or false) && !(builtins.elem ref derivedNames)
+        ) externalNames;
+      in
       map (
         ref:
         let
@@ -251,7 +260,7 @@ in
             + "resource holding the reference creates it. Otherwise check that something really does: "
             + "an operator that mints it at runtime, or a step outside Kix.";
         }
-      ) (builtins.attrNames (lib.filterAttrs (_: v: !(v.creatorNamed or false)) externalNames));
+      ) (builtins.attrNames unexplained);
   };
 
   # Reject workloads whose `spec.selector` matches another workload's pod

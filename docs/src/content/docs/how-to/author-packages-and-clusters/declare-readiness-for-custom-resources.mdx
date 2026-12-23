@@ -189,6 +189,27 @@ guest, so its `status.observedGeneration` stops advancing, and Kix would wait on
 it after every edit. `observedGeneration = false` is the safe declaration for a
 stopped VM.
 
+## Watch readiness after the deploy
+
+A custom resource can stop being ready long after the deploy that created it.
+When the cluster has a `kube-state-metrics` instance, Kix configures it to
+report the ready condition of each custom resource, with no setting to add:
+
+```text
+kix_custom_resource_ready{group="cert-manager.io",kind="Certificate",namespace="app",name="web",type="Ready"} 1
+```
+
+The value is 1 when the condition has the declared status, and 0 otherwise. An
+alert on one kind reads:
+
+```text
+kix_custom_resource_ready{kind="Certificate"} == 0
+```
+
+Kix ships no alert on this series. Only kinds whose rule is a `condition` are
+reported. See [Readiness as a metric](/docs/reference/secrets-crds-and-rbac/#readiness-as-a-metric)
+for the labels and the cases that give no series.
+
 ## Check the generated custom resource
 
 Build the cluster as JSON and inspect the custom resource. The output excerpt
