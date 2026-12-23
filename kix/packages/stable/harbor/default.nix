@@ -23,7 +23,11 @@
 #                             prefix, so give each Harbor instance its own
 #                             server; for a second Harbor in one namespace,
 #                             wire deps.redis = ref.<ns>.<valkey>.
-#   storage (required)        a persistent volume for registry blobs.
+#   storage (required without s3Bucket)  a persistent volume for registry
+#                             blobs.
+#   s3Bucket (optional)       a bucket honouring kix.contracts.s3Bucket, such
+#                             as a garage-bucket instance or a kix.mkImport,
+#                             in place of `storage`; see "Object storage".
 #   harborSecrets (required)  a Secret declaring the keys in `secretKeys` in
 #                             common.nix.
 #   caBundle (optional)       a Secret declaring `ca.crt`: extra CA certificates
@@ -142,9 +146,40 @@
 # the Deployment's `out.selector`, and `root.requires` pulls in both
 # Deployments.
 #
-# Not supported: the Trivy scanner, internal TLS, and object storage. The
-# registry keeps blobs on the storage claim with the filesystem driver, so
-# it runs one pod.
+# Object storage: with `s3Bucket`, the registry keeps image layers and
+# manifests in the bucket instead of on the storage claim, and several
+# registry pods can share it (`registry.replicas`; 2 by default above
+# availability `none`). The key reaches the registry and registryctl only as
+# environment variables. The build refuses a bucket whose `out` reports an
+# expiry (`expireAfterDays`), because the store would delete layers that
+# tags still point at, and a key whose `out.permissions` cannot read or
+# write. A kix.mkImport that leaves those fields out is accepted, so never
+# give Harbor's bucket an expiry rule. A bucket outside the cluster gets
+# egress to the world on its URL's port; one inside it, such as a
+# garage-bucket, gets the policy Kix derives from its URL. A private CA for
+# the store goes in `caBundle`.
+#
+# Moving an existing Harbor from its claim to a bucket is not supported:
+# the package does not copy blobs, and the build refuses `storage` and
+# `s3Bucket` together. Deploy a second Harbor on the bucket and copy the
+# images to it with Harbor's replication. Pointing `s3Bucket` at another
+# bucket is not supported either. Harbor's database still lists the layers
+# in the old bucket, so those images no longer pull, and a push that
+# reuses one of their layers fails with MANIFEST_UNKNOWN (seen on kind).
+#
+# Redirects are off: every pull goes through Harbor, which reads the layers
+# from the bucket. Setting
+# `registry.settings.storage.redirect.disable = false` makes the registry
+# send each client a signed URL on the bucket's own address, so layers do
+# not pass through Harbor. Turn it on only when every client that pulls
+# can reach that address, and it is one the clients know: the URL in
+# `out.url`, such as a public bucket at a cloud provider. Core and
+# jobservice follow the same URLs when they read images, so they get the
+# bucket's egress too. The build refuses redirects to a bucket whose URL is
+# a host inside the cluster, such as a garage-bucket, because clients
+# outside the cluster cannot reach it.
+#
+# Not supported: the Trivy scanner and internal TLS.
 #
 # Upgrades: core migrates the database when it starts, so a new version
 # reads the data an older one wrote. From 2.15.5, 2.16.0 applies schema 190,
@@ -264,6 +299,25 @@ in
 
   deps.database.assertions = kix.contracts.postgresDatabase.assertions;
   deps.redis.assertions = kix.contracts.redis.assertions;
+  deps.s3Bucket.assertions =
+    dep:
+    kix.contracts.s3Bucket.assertions dep
+    ++ lib.optional ((dep.out.expireAfterDays or null) != null) {
+      assertion = false;
+      message = "The bucket in deps.s3Bucket deletes every object ${toString dep.out.expireAfterDays} days after it was written. The registry keeps each image layer and manifest in the bucket until Harbor's garbage collection deletes it, and new images reuse old layers, so images would stop pulling.";
+      fix = "Turn off expiry on that bucket (on garage-bucket, remove lifecycle.expireAfterDays). To remove old images, use Harbor's tag retention rules and garbage collection.";
+    }
+    ++
+      map
+        (missing: {
+          assertion = false;
+          message = "The key in deps.s3Bucket cannot ${missing} its bucket. The registry writes image layers there, reads them back for each pull, and deletes them in garbage collection.";
+          fix = "Give the key read and write permission on the bucket (on garage-bucket, permissions.read = true and permissions.write = true).";
+        })
+        (
+          lib.optional ((dep.out.permissions or { }).read or true == false) "read from"
+          ++ lib.optional ((dep.out.permissions or { }).write or true == false) "write to"
+        );
 
   assertions =
     { config, ... }:
@@ -414,6 +468,15 @@ in
           memory = "512Mi";
         };
       };
+      replicas = lib.mkOption {
+        type = lib.types.nullOr lib.types.ints.positive;
+        default = null;
+        description = ''
+          Number of registry pods. Null runs one pod on the storage claim,
+          and with `s3Bucket` one at availability `none`, otherwise 2. More
+          than one needs `s3Bucket`, because only one pod can use the claim.
+        '';
+      };
       settings = lib.mkOption {
         type = lib.types.attrsOf lib.types.anything;
         default = { };
@@ -424,11 +487,15 @@ in
         description = ''
           Distribution `config.yml` keys, merged over the package's own. A
           null removes a key the package sets. `storage` accepts only
-          `cache`, `maintenance`, `delete`, `redirect`, and `tag`: blobs stay
-          on the storage claim with the filesystem driver. The package locks
-          `storage.filesystem`, `redis.addr`, `redis.db`,
-          `redis.sentinelMasterSet`, `redis.password`, `http.addr`,
-          `http.debug`, and `auth`; setting one fails evaluation.
+          `cache`, `maintenance`, `delete`, `redirect`, and the
+          driver's own key: `filesystem` on the storage claim, or `s3` with
+          `s3Bucket`. The package locks `storage.filesystem`; with
+          `s3Bucket`, `storage.s3.accesskey`, `secretkey`, `bucket`,
+          `region`, `regionendpoint`, and `secure`; and `redis.addr`,
+          `redis.db`, `redis.sentinelMasterSet`, `redis.password`,
+          `http.addr`, `http.debug`, and `auth`. Setting one fails
+          evaluation. With `s3Bucket`, `storage.redirect.disable = false`
+          turns redirects on (see the package header).
         '';
       };
     };
@@ -514,7 +581,7 @@ in
 
   build = [
     ./core.nix
-    ./registry.nix
+    (import ./registry.nix { inherit availability; })
     ./jobservice.nix
 
     (

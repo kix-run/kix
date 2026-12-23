@@ -1,13 +1,16 @@
 # Harbor registry (OCI blob storage) and registryctl sidecar.
 
+{ availability }:
 {
   self,
   config,
+  clusterConfig,
   scope,
   lib,
   kix,
   redis,
-  storage,
+  storage ? null,
+  s3Bucket ? null,
   harborSecrets,
   caBundle ? null,
   prometheus ? null,
@@ -60,37 +63,132 @@ let
     metricsServicePort
     ;
 
+  bucket = if s3Bucket == null then null else s3Bucket.out;
+  onBucket = bucket != null;
+  bucketEndpoint = if onBucket then kix.endpoints.parseUrl bucket.url else null;
+  instanceOf = dep: "${dep._meta.namespaceName or "?"}/${dep._meta.instanceName or "?"}";
+
+  # The registry keeps blobs in one place: the bucket when there is one,
+  # else the claim. It does not copy blobs from the claim to a bucket.
+  _blobStore =
+    if onBucket && storage != null then
+      scope.fail {
+        dependency = "storage";
+        message = "This instance has deps.s3Bucket (${instanceOf s3Bucket}) and deps.storage (${instanceOf storage}). With a bucket, the registry would keep every image layer in the bucket and would not read the claim, so the images already on the claim would no longer pull.";
+        fix = "To keep the images on the claim, stop the bucket ${instanceOf s3Bucket} from binding as s3Bucket: remove any deps.s3Bucket line, and set aliases = [ ] on ${instanceOf s3Bucket}${
+          lib.optionalString (
+            (s3Bucket._meta.instanceName or null) == "s3Bucket"
+          ) " and give it a name other than s3Bucket"
+        }. To start empty on the bucket, remove the claim instance ${instanceOf storage} and any deps.storage line that names it; a deploy with --prune then deletes the claim and, unless its volume's reclaim policy is Retain, the images on it. To move the images to the bucket, deploy a second Harbor on the bucket and copy them to it with Harbor's replication.";
+      }
+    else if !onBucket && storage == null then
+      scope.fail {
+        dependency = "storage";
+        message = "This instance has no deps.storage and no deps.s3Bucket, so the registry has nowhere to keep image layers.";
+        fix = "Add a persistent-volume-claim instance with a size in this namespace, which binds as storage by default, or connect deps.s3Bucket to a bucket.";
+      }
+    else
+      null;
+
+  replicas =
+    if config.registry.replicas == null then
+      if onBucket then
+        kix.availability.pick availability {
+          none = 1;
+          pod = 2;
+          node = 2;
+          zone = 2;
+        }
+      else
+        1
+    else if !onBucket && storage != null && config.registry.replicas > 1 then
+      scope.fail {
+        option = "registry.replicas";
+        message = "registry.replicas is ${toString config.registry.replicas}, but this instance keeps image layers on the claim ${instanceOf storage} (deps.storage), and the package runs one registry pod on a claim.";
+        fix = "Set registry.replicas to null or 1. Several registry pods need a bucket: on a new Harbor, connect deps.s3Bucket in place of the claim. To keep the images on this claim, deploy a second Harbor on a bucket and copy them to it with Harbor's replication.";
+      }
+    else
+      config.registry.replicas;
+
+  driver = if onBucket then "s3" else "filesystem";
   registryStorageKeys = [
     "cache"
     "maintenance"
     "delete"
     "redirect"
-    "tag"
+    driver
   ];
   # A non-attrset `storage` is left to mergeGuarded, which refuses it
-  # as the replaced ancestor of the locked storage.filesystem.
+  # as the replaced ancestor of the locked driver keys.
   storageSettings = config.registry.settings.storage or { };
   badStorageKeys = lib.optionals (builtins.isAttrs storageSettings) (
-    builtins.filter (k: !(builtins.elem k registryStorageKeys)) (builtins.attrNames storageSettings)
+    builtins.filter (k: !(builtins.elem k registryStorageKeys)) (
+      builtins.attrNames (lib.filterAttrs (_: v: v != null) storageSettings)
+    )
   );
+  # The bucket's address and name come from deps.s3Bucket, and the key
+  # arrives as REGISTRY_STORAGE_S3_ACCESSKEY and _SECRETKEY, which
+  # distribution reads over the file. A regionendpoint makes distribution
+  # use path-style addresses (<url>/<bucket>).
+  driverLocked =
+    if onBucket then
+      map
+        (k: [
+          "storage"
+          "s3"
+          k
+        ])
+        [
+          "accesskey"
+          "secretkey"
+          "bucket"
+          "region"
+          "regionendpoint"
+          "secure"
+        ]
+    else
+      [
+        [
+          "storage"
+          "filesystem"
+        ]
+      ];
+  driverSettings =
+    if onBucket then
+      {
+        s3 = {
+          inherit (bucket) bucket region;
+          regionendpoint = bucket.url;
+          secure = bucketEndpoint.scheme == "https";
+        };
+        # Clients fetch layers through Harbor. With redirects on, the
+        # registry sends each client to a signed URL on the bucket's own
+        # address instead (see the package header).
+        redirect.disable = true;
+      }
+    else
+      {
+        filesystem.rootdirectory = "/storage";
+        redirect.disable = false;
+      };
   registryConfig =
     if badStorageKeys != [ ] then
       scope.fail {
         option = "registry.settings.storage";
-        message = "registry.settings.storage sets ${lib.concatStringsSep ", " badStorageKeys}, a storage driver or an unknown key.";
-        fix = "This package stores blobs on the storage claim with the filesystem driver; object storage is not supported. registry.settings.storage accepts cache, maintenance, delete, redirect, and tag.";
+        message = "registry.settings.storage sets ${lib.concatStringsSep " and " badStorageKeys}, which Harbor's registry (distribution 2.8) reads as a second storage driver beside ${driver}, so it would not start.";
+        fix =
+          "Remove ${lib.concatStringsSep " and " badStorageKeys} from registry.settings.storage."
+          +
+            lib.optionalString (!onBucket && builtins.elem "s3" badStorageKeys)
+              " To store image layers in a bucket on a new Harbor, connect deps.s3Bucket in place of the claim. To keep the images on this claim, deploy a second Harbor on a bucket and copy them to it with Harbor's replication.";
       }
     else
-      lib.filterAttrsRecursive (_: v: v != null) (
+      builtins.seq _blobStore lib.filterAttrsRecursive (_: v: v != null) (
         kix.mergeGuarded
           {
             inherit scope;
             option = "registry.settings";
-            locked = [
-              [
-                "storage"
-                "filesystem"
-              ]
+            locked = driverLocked ++ [
               [
                 "redis"
                 "addr"
@@ -124,8 +222,7 @@ let
               level = "info";
               fields.service = "registry";
             };
-            storage = {
-              filesystem.rootdirectory = "/storage";
+            storage = driverSettings // {
               cache.layerinfo = "redis";
               maintenance.uploadpurging = {
                 enabled = true;
@@ -134,7 +231,6 @@ let
                 dryrun = false;
               };
               delete.enabled = true;
-              redirect.disable = false;
             };
             # The password arrives as REGISTRY_REDIS_PASSWORD;
             # distribution reads REGISTRY_* env over the file.
@@ -171,8 +267,75 @@ let
           }
           config.registry.settings
       );
+  # With redirects on, the registry answers a layer request with a signed
+  # URL on the bucket's address, and core and jobservice follow it too
+  # when they read a manifest or a layer through the registry.
+  redirectOn = onBucket && !(registryConfig.storage.redirect.disable or false);
+  storeReaders = [
+    "registry"
+  ]
+  ++ lib.optionals redirectOn [
+    "core"
+    "jobservice"
+  ];
+
+  # A bucket outside the cluster gets egress to the world on its port for
+  # each pod that reads it; the package's intent already opens 443. A bucket
+  # inside the cluster gets the policy Kix derives from the edge its
+  # `out.url` carries, such as garage-bucket's. A host inside the cluster
+  # with no edge cannot get a policy, so it is refused when egress is
+  # enforced. Redirects to a host inside the cluster are refused: clients
+  # outside it cannot reach that host.
+  storeInCluster =
+    onBucket && kix.endpoints.isClusterHost clusterConfig.clusterDomain bucketEndpoint.host;
+  storeEgress =
+    component:
+    if !onBucket || !(builtins.elem component storeReaders) then
+      null
+    else if redirectOn && storeInCluster then
+      scope.fail {
+        option = "registry.settings.storage.redirect";
+        message = "registry.settings.storage.redirect turns redirects on, so the registry answers each layer request with a URL on the bucket's address. deps.s3Bucket has url \"${bucket.url}\", a host inside the cluster, which clients outside the cluster and the nodes that pull images cannot reach.";
+        fix = "Remove redirect from registry.settings.storage, so that pulls go through Harbor, or, on a kix.mkImport bucket, set out.url to an address of the same store that the clients can reach.";
+      }
+    else if storeInCluster then
+      if builtins.hasContext bucket.url || !kix.endpoints.egressEnforced scope then
+        null
+      else
+        scope.fail {
+          dependency = "s3Bucket";
+          message = "deps.s3Bucket has url \"${bucket.url}\", a host inside the cluster that no Kix instance provides. This cluster blocks outgoing traffic that no network policy allows, and Kix cannot write a policy for a host it does not run.";
+          fix = "Connect deps.s3Bucket to an in-cluster bucket instance managed by Kix (such as garage-bucket), or point kix.mkImport's out.url at an S3 endpoint outside the cluster.";
+        }
+    else if bucketEndpoint.port == 443 then
+      null
+    else
+      kix.operandPolicy {
+        inherit scope;
+        name = "${name}-${component}-object-storage";
+        operandOf = null;
+        selector = componentSelector component;
+        egress =
+          (scope.networkPolicyEnforcer.netpol.translateIntentRules {
+            intents.store.egress = [
+              {
+                to = "world";
+                ports = [
+                  {
+                    inherit (bucketEndpoint) port;
+                    protocol = "TCP";
+                  }
+                ];
+              }
+            ];
+          }).egressRules;
+      };
 in
 {
+  registryStoreEgress = storeEgress "registry";
+  coreStoreEgress = storeEgress "core";
+  jobserviceStoreEgress = storeEgress "jobservice";
+
   registryConfigMap = scope.mkResource {
     apiVersion = "v1";
     kind = "ConfigMap";
@@ -226,10 +389,13 @@ in
         mountPath = "/etc/registryctl/config.yml";
         subPath = "ctl-config.yml";
       };
-      dataMount = kix.mount.pvc storage {
-        name = "registry-data";
-        mountPath = "/storage";
-      };
+      dataMounts = lib.optional (!onBucket) (
+        kix.mount.pvc storage {
+          name = "registry-data";
+          mountPath = "/storage";
+        }
+      );
+      credentials = if onBucket then bucket.credentials else null;
       authMount = kix.mount.emptyDir {
         name = "registry-auth";
         mountPath = "/etc/registry-auth";
@@ -238,26 +404,38 @@ in
       registryEnv =
         secrets.out.mkEnv { REGISTRY_HTTP_SECRET = "registryHttpSecret"; }
         ++ lib.optional redisAuth (redisPasswordRef "REGISTRY_REDIS_PASSWORD")
+        ++ lib.optionals onBucket (
+          kix.mkEnvVars {
+            REGISTRY_STORAGE_S3_ACCESSKEY = credentials.out.keyRef "accessKeyId";
+            REGISTRY_STORAGE_S3_SECRETKEY = credentials.out.keyRef "secretAccessKey";
+          }
+        )
         ++ kix.mkEnvVars caTrust;
     in
     {
       name = "${name}-registry";
       labels = componentSelector "registry";
+    }
+    // lib.optionalAttrs (!onBucket) {
       availability = {
         max = "none";
-        reason = "This package stores Harbor registry blobs and upload state on a single PersistentVolumeClaim (`storage`) using the filesystem driver, so pods across nodes cannot share storage.";
+        reason = "Without deps.s3Bucket, this package stores Harbor registry blobs and upload state on a single PersistentVolumeClaim (`storage`) using the filesystem driver, so pods across nodes cannot share storage.";
       };
+    }
+    // {
       spec = {
-        replicas = 1;
+        inherit replicas;
         revisionHistoryLimit = 5;
-        strategy.type = "Recreate";
+        # Two pods on one claim cannot run at once; pods on a bucket can.
+        strategy.type = if onBucket then "RollingUpdate" else "Recreate";
         selector.matchLabels = componentSelector "registry";
         template.metadata.annotations = {
           "checksum/config" = self.registryConfigMap.out.contentHash;
         }
         // checksumOf "harbor-secrets" secrets
         // checksumOf "ca-bundle" ca
-        // valkeyChecksum;
+        // valkeyChecksum
+        // checksumOf "s3-credentials" credentials;
         template.spec = harborPodDefaults // {
           securityContext = harborPodDefaults.securityContext // {
             fsGroupChangePolicy = "OnRootMismatch";
@@ -348,7 +526,7 @@ in
     |> kix.withMountsOn [ "registry" "registryctl" ] [ configMount ]
     |> kix.withMountsOn "registryctl" [ ctlConfigMount ]
     |> kix.withMountsOn [ "htpasswd" "registry" ] [ authMount ]
-    |> kix.withMountsOn [ "registry" "registryctl" ] [ dataMount ]
+    |> kix.withMountsOn [ "registry" "registryctl" ] dataMounts
     |> kix.withMountsOn "registry" [
       (tmpMount "registry-tmp")
       caBundleMount
@@ -361,6 +539,7 @@ in
       secrets
       ca
       valkeySecret
+      credentials
     ]
     |> scope.mkDeployment;
 }
