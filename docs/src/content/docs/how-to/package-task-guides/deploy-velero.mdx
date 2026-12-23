@@ -205,15 +205,34 @@ A resource built in any other namespace is never processed, and the deploy
 waits for it until it times out.
 
 `kix deploy` waits for each declared Backup and Restore to finish. One that
-ends `Failed` or `PartiallyFailed` never reports `Completed`, so the deploy
-waits until it times out; run `velero backup describe` or
-`velero restore describe` on it.
+ends `Failed` or `PartiallyFailed` fails the deploy, and Velero does not run
+it again. Run `velero backup describe` or `velero restore describe` on it, fix
+the cause, and create it again under a new name.
 
 A Backup runs once. Velero deletes the Backup when its `ttl` expires (30 days
 unless set), and the next `kix deploy` creates it again, which runs a new
 backup under the same name. Use a schedule for recurring backups and a
 declared Backup for a one-off backup you remove from the cluster definition
 afterwards.
+
+### Deploy with Kix after a restore
+
+When Velero restores a namespace that Kix deployed, run `kix status` and then
+`kix deploy` for the cluster. The deploy adopts the restored objects and
+creates the ones that Velero left out. Three differences need attention:
+
+- **A claim that was created from a snapshot loses its `dataSource`.** Velero
+  removes the field, Kubernetes does not let anyone add it again, and
+  `kix deploy` refuses the change. Remove `dataSource` from the claim in your
+  cluster definition. The claim keeps the restored data.
+- **`kix status` can report the restored `Namespace` as missing** although it
+  exists. The next `kix deploy` corrects this.
+- **On EKS, a backup also contains the `PolicyEndpoint` objects** that the
+  Amazon VPC CNI creates for each `NetworkPolicy`. Restored copies have no
+  owner, so nothing removes them, and they can allow traffic that no policy
+  allows. List `policyendpoints.networking.k8s.aws` in the Backup's
+  `spec.excludedResources`. To clean up after an earlier restore, delete the
+  `PolicyEndpoint` objects that have no `ownerReferences`.
 
 ## What the package sets up
 
