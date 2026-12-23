@@ -333,7 +333,7 @@ in
             };
             template = lib.mkOption {
               default = { };
-              description = "The Backup spec each run uses. Keys not listed pass through.";
+              description = "The Backup spec each run uses. Keys not listed pass through. Without `includeClusterResources = true`, Velero leaves out each cluster-wide object that nothing in a backed-up namespace uses, such as a StorageClass, also when it backs up all namespaces.";
               type = lib.types.submodule {
                 freeformType = lib.types.attrsOf lib.types.anything;
                 options.storageLocation = lib.mkOption {
