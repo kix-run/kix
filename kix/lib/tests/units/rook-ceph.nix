@@ -359,6 +359,7 @@ in
       continueUnhealthy = refused { continueUpgradeAfterChecksEvenIfNotHealthy = true; };
       hostNetwork = refused { network.provider = "host"; };
       monitors = refused { mon.count = 1; };
+      poolSize = refused { cephConfig.global.osd_pool_default_size = "1"; };
       # The network policy of the version Jobs selects this label.
       jobLabel = refused { labels.all."app.kubernetes.io/component" = "x"; };
       free =
@@ -839,6 +840,7 @@ in
             requireSafeReplicaSize = false;
           }
         ]
+        && (cephClusterOf oneCopyAll).cephConfig.global.osd_pool_default_size == "1"
         && (cephClusterOf oneCopyAll).healthCheck.muteHealthWarning.POOL_NO_REDUNDANCY.policy == "mute"
         && (cephClusterOf noneAll).healthCheck.muteHealthWarning.POOL_NO_REDUNDANCY.policy == "unmute";
       # Data is kept when a pool's resource is deleted by hand.
@@ -1332,24 +1334,17 @@ in
           id = m: "${m.kind}/${m.metadata.namespace or ""}/${m.metadata.name}";
         in
         lib.listToAttrs (
-          map (m: lib.nameValuePair (id m) (m.spec.selector or null)) (
-            builtins.filter (
-              m:
-              !(builtins.elem m.kind [
-                "PackageInstance"
-                "PrometheusRule"
-              ])
-              # Kix names these after the instance, and makes the new ones
-              # before it prunes the old ones.
-              && !(
-                (m.metadata.namespace or null) == "rook-ceph"
-                && builtins.elem m.kind [
-                  "CiliumNetworkPolicy"
-                  "ServiceMonitor"
-                ]
-              )
-            ) all
-          )
+          map
+            (m: lib.nameValuePair (id m) (if m.kind == "ServiceMonitor" then null else m.spec.selector or null))
+            (
+              builtins.filter (
+                m:
+                m.kind != "PackageInstance"
+                # Kix names the policies it writes itself after the instance, and
+                # makes the new ones before it prunes the old ones.
+                && !((m.metadata.namespace or null) == "rook-ceph" && m.kind == "CiliumNetworkPolicy")
+              ) all
+            )
         );
       before = objects { };
       after = objects {

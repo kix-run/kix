@@ -275,7 +275,7 @@ of service:
 
 <Command commands={["kubectl taint nodes <node> node.kubernetes.io/out-of-service=nodeshutdown:NoExecute"]} />
 
-The pod starts on its new node within a minute. Remove the taint after the node is
+The pod starts on its new node within a few minutes. Remove the taint after the node is
 back:
 
 <Command commands={["kubectl taint nodes <node> node.kubernetes.io/out-of-service-"]} />

@@ -927,6 +927,7 @@ in
         operator = "Rook operator ${ns}/${name}";
       in
       kix.monitor {
+        inherit name;
         service = "metricsService";
         alerts = {
           RookCephOperatorDown = {

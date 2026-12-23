@@ -205,8 +205,8 @@
 # set `extraSpec.security.cephx.csi.keyType = "aes256k"`. The package then stops
 # muting the three warnings.
 #
-# One copy: with `copies = 1`, Ceph warns for as long as a pool has no second
-# copy (POOL_NO_REDUNDANCY). The definition says so already, and the package
+# One copy: with `copies = 1`, Ceph would warn for as long as a pool has no
+# second copy (POOL_NO_REDUNDANCY). The definition says so already, and the package
 # mutes this warning, so that CephHealthWarning still reports the next problem.
 
 {
@@ -340,6 +340,14 @@ let
       {
         path = [ "dashboard" ];
         use = "dashboard.enabled";
+      }
+      {
+        path = [
+          "cephConfig"
+          "global"
+          "osd_pool_default_size"
+        ];
+        use = "copies";
       }
     ]
     ++ [
@@ -784,6 +792,9 @@ in
             // {
               POOL_NO_REDUNDANCY = muteWhen (config.copies == 1);
             };
+          # Ceph warns when it has fewer OSDs than this. Rook keeps the value
+          # of an entry that goes away, so it is always set.
+          cephConfig.global.osd_pool_default_size = toString config.copies;
           labels.cmdreporter = versionJobLabels;
           crashCollector.disable = false;
           logCollector.enabled = false;

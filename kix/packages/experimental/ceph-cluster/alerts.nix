@@ -29,6 +29,7 @@ let
   disks = diskCount config;
 in
 kix.alerts {
+  name = clusterName;
   alerts = {
     CephMetricsMissing = {
       expr = "absent(ceph_health_status{${sel}})";
