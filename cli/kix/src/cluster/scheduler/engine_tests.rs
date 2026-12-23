@@ -3263,6 +3263,42 @@ async fn a_target_that_stays_unready_does_not_hold_back_its_autoscaler() {
     assert_eq!((result.created, result.failed, result.cancelled), (1, 1, 1));
 }
 
+/// A deploy that changes only the autoscaler still fails when the Deployment
+/// it scales does not run, and it applies the autoscaler all the same.
+#[tokio::test(start_paused = true)]
+async fn a_deploy_of_an_autoscaler_reports_a_target_that_does_not_run() {
+    let manifests = vec![m("Deployment", "web", &[]), autoscaler("web-hpa", "web")];
+    let ops = Arc::new(ScriptedOps::new());
+    ops.script(
+        rid("Deployment", "web"),
+        NodeScript::default().ready(Behaviour::Now(Ready::Failed("CrashLoopBackOff".into()))),
+    );
+    let result = run(
+        &ops,
+        plan_with_skips(&manifests, &["web"]),
+        &config(quiet_watchdog()),
+        Arc::new(Recorder::default()),
+    )
+    .await
+    .unwrap();
+    assert_eq!((result.created, result.failed, result.cancelled), (1, 1, 0));
+}
+
+/// A plan of the autoscaler alone holds the Deployment it scales.
+#[test]
+fn a_plan_of_an_autoscaler_holds_its_unchanged_target() {
+    let manifests = vec![
+        m("Deployment", "web", &[]),
+        autoscaler("web-hpa", "web"),
+        m("ConfigMap", "other", &[]),
+    ];
+    let mut plan = plan_with_skips(&manifests, &["web"]);
+    let hpa = NodeId::Resource(ResourceId::from_value(&manifests[1]));
+    let left = plan.retain_closure(&HashSet::from([hpa]), |_| &[]);
+    let left: Vec<&NodeId> = left.iter().map(|n| &n.id).collect();
+    assert_eq!(left, [&NodeId::Resource(rid("ConfigMap", "other"))]);
+}
+
 /// An autoscaler waits for a Deployment that the same deploy changes, and an
 /// object that names the Deployment in any other way waits for it too.
 #[tokio::test(start_paused = true)]

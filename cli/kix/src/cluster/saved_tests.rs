@@ -248,3 +248,29 @@ fn saved_objects_come_from_lists_documents_and_folders() {
     let err = SavedObjects::read(&[bare]).unwrap_err();
     assert!(err.to_string().contains("Object 1 of"), "{err}");
 }
+
+/// A pipe, such as `<(kubectl get ...)` gives, can be read only once, and
+/// Kix reads every form of saved objects from it.
+#[cfg(unix)]
+#[test]
+fn saved_objects_come_from_a_pipe() {
+    use std::io::Write;
+    use std::os::fd::AsRawFd;
+
+    let one = json!({
+        "apiVersion": "v1",
+        "kind": "Namespace",
+        "metadata": { "name": "d", "managedFields": [] },
+    });
+    let list = json!({ "apiVersion": "v1", "kind": "List", "items": [one] });
+    let yaml = "apiVersion: v1\nkind: Namespace\nmetadata: {name: d, managedFields: []}\n";
+    for text in [one.to_string(), list.to_string(), yaml.to_string()] {
+        let (reader, mut writer) = std::io::pipe().unwrap();
+        writer.write_all(text.as_bytes()).unwrap();
+        drop(writer);
+        let path = PathBuf::from(format!("/dev/fd/{}", reader.as_raw_fd()));
+        let saved = SavedObjects::read(&[path]).unwrap();
+        assert_eq!(saved.objects().len(), 1, "{text}");
+        assert_eq!(saved.objects()[0]["metadata"]["name"], "d");
+    }
+}

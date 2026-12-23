@@ -145,9 +145,7 @@ impl SavedObjects {
                         source,
                     },
                 )?;
-                if !saved.add_json_list(text.as_bytes()) {
-                    saved.add_text("standard input", &text)?;
-                }
+                saved.add_whole("standard input", &text)?;
             } else if path.is_dir() {
                 let files = files_in(path)?;
                 if files.is_empty() {
@@ -201,12 +199,26 @@ impl SavedObjects {
             path: shown.clone(),
             source,
         };
-        let file = std::fs::File::open(path).map_err(unread)?;
+        let mut file = std::fs::File::open(path).map_err(unread)?;
+        // A pipe, such as `<(kubectl get ...)`, can be read only once.
+        if !file.metadata().map_err(unread)?.is_file() {
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut file, &mut text).map_err(unread)?;
+            return self.add_whole(&shown, &text);
+        }
         if self.add_json_list(std::io::BufReader::new(file)) {
             return Ok(());
         }
         let text = std::fs::read_to_string(path).map_err(unread)?;
         self.add_text(&shown, &text)
+    }
+
+    /// Add the objects in `text`, all that the source `shown` holds.
+    fn add_whole(&mut self, shown: &str, text: &str) -> Result<(), SavedError> {
+        if self.add_json_list(text.as_bytes()) {
+            return Ok(());
+        }
+        self.add_text(shown, text)
     }
 
     /// Add the items of the JSON `List` in `reader`, as `kubectl get -o json`

@@ -57,13 +57,16 @@ pub enum LastRuns {
 /// only inside the library; callers read [`DeployPlan::nodes`].
 ///
 /// Each entry in `edges` is `(dependent, predecessor)`, where the dependent
-/// waits for the predecessor. Both endpoints must appear in `nodes`. A
-/// dependency on an unchanged object that only has to exist is not an edge
-/// ([`needs_only_existence`]), because it is met before the run starts.
+/// waits for the predecessor. Both endpoints must appear in `nodes`.
 #[derive(Debug, Clone, Default)]
 pub struct DeployPlan {
     pub(crate) nodes: Vec<PlanNodeEntry>,
     pub(crate) edges: Vec<(NodeId, NodeId)>,
+    /// Dependencies on an unchanged object that only has to exist
+    /// ([`needs_only_existence`]), written like `edges`. The dependent does
+    /// not wait for the object. Like any other dependency, the run still
+    /// checks that the object is ready, and a plan of some instances holds it.
+    pub(crate) existence_edges: Vec<(NodeId, NodeId)>,
     /// The controllers that the kind of each object names
     /// ([`super::super::graph::controllers_of`]), which a stuck delete before
     /// a recreate or an apply reports on.
@@ -135,6 +138,7 @@ impl DeployPlan {
 
         // ResourceGraph edges point from dependent to predecessor.
         let mut edges = Vec::new();
+        let mut existence_edges = Vec::new();
         for idx in graph.graph.node_indices() {
             let dependent_id = NodeId::Resource(graph.graph[idx].id.clone());
             for pred_idx in graph
@@ -143,10 +147,12 @@ impl DeployPlan {
             {
                 let pred = &graph.graph[pred_idx].id;
                 let unchanged = matches!(by_id.get(pred), Some(ChangeAction::Skip(_)));
+                let edge = (dependent_id.clone(), NodeId::Resource(pred.clone()));
                 if unchanged && needs_only_existence(graph.graph[idx].manifest, pred) {
-                    continue;
+                    existence_edges.push(edge);
+                } else {
+                    edges.push(edge);
                 }
-                edges.push((dependent_id.clone(), NodeId::Resource(pred.clone())));
             }
         }
 
@@ -156,6 +162,7 @@ impl DeployPlan {
         Ok(DeployPlan {
             nodes,
             edges,
+            existence_edges,
             controllers: super::super::graph::controllers_of(
                 &manifests,
                 &crate::cluster::edges::Edges::of_build(&manifests),
@@ -271,7 +278,7 @@ impl DeployPlan {
         together: impl Fn(&NodeId) -> &'a [NodeId],
     ) -> Vec<PlanNodeEntry> {
         let mut predecessors: HashMap<&NodeId, Vec<&NodeId>> = HashMap::new();
-        for (dependent, predecessor) in &self.edges {
+        for (dependent, predecessor) in self.edges.iter().chain(&self.existence_edges) {
             predecessors.entry(dependent).or_default().push(predecessor);
         }
         let mut kept: HashSet<NodeId> = HashSet::new();
@@ -295,9 +302,11 @@ impl DeployPlan {
                 .into_iter()
                 .partition(|n| kept.contains(&n.id));
         self.nodes = nodes;
-        self.edges.retain(|(dependent, predecessor)| {
-            kept.contains(dependent) && kept.contains(predecessor)
-        });
+        for edges in [&mut self.edges, &mut self.existence_edges] {
+            edges.retain(|(dependent, predecessor)| {
+                kept.contains(dependent) && kept.contains(predecessor)
+            });
+        }
         left
     }
 
@@ -369,6 +378,12 @@ impl SchedulerState {
                 .entry(pred.clone())
                 .or_default()
                 .push(dep.clone());
+            predecessors
+                .entry(dep.clone())
+                .or_default()
+                .push(pred.clone());
+        }
+        for (dep, pred) in &plan.existence_edges {
             predecessors
                 .entry(dep.clone())
                 .or_default()
