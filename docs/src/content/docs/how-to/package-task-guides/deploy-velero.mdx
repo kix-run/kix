@@ -112,14 +112,9 @@ PriorityClasses, ClusterRoles that are bound only to users or groups,
 cluster-wide network policies, and custom resource definitions that no object
 uses.
 
-To back up all of them, set `includeClusterResources` in the schedule:
-
-```nix
-schedules.everything = {
-  schedule = "CRON_TZ=UTC 0 3 * * *";
-  template.includeClusterResources = true;
-};
-```
+To back up all of them, set `template.includeClusterResources = true` in the
+schedule, or `spec.includeClusterResources = true` on a Backup that you declare
+with `velero.out.mkBackup`.
 
 `kix deploy` creates the cluster-wide objects in your cluster definition again,
 so you need this for the objects that Kix does not deploy. A restore leaves
