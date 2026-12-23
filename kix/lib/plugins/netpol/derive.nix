@@ -22,7 +22,7 @@ let
     ;
   inherit (import ../../core/markers.nix { inherit lib; }) isProvidedLoadBalancerClass;
   inherit (import ../../core/pod-spec.nix { inherit lib; }) podSpecOf podTemplateOf serviceAccountOf;
-  inherit (import ./interface.nix { inherit lib; }) checkEntities checkIntentEntities;
+  inherit (import ./interface.nix { inherit lib; }) checkEntities checkPlatformIntent;
 
   # Return whether Kix may write an ingress policy over the target of
   # `edge`. The target's namespace must be in scope (`inScope`). Then Kix
@@ -77,7 +77,7 @@ in
             intentRules =
               if packageIntents != { } then
                 enforcerApi.translateIntentRules {
-                  intents = checkIntentEntities "${namespaceName}/${instanceName}: meta.network.intents" packageIntents;
+                  intents = packageIntents;
                 }
               else
                 {
@@ -556,11 +556,9 @@ in
             if nsName != null && builtins.hasAttr nsName nsResources then nsResources.${nsName} else null;
         in
         enforcerApi.materializePlatformIntent {
-          intent =
-            (checkIntentEntities "networkPolicy.platformIntents.${intentName}" { single = intent; }).single
-            // {
-              name = intentName;
-            };
+          intent = checkPlatformIntent intentName intent // {
+            name = intentName;
+          };
           # Platform intents target pods outside any Kix scope and use the
           # hook's core constructor, which does not add scope labels. Add
           # `managed-by = "kix"` here because cross-resource checks, garbage
