@@ -98,8 +98,8 @@
 #       (720h unless set), and the next deploy creates it again, which runs a
 #       new backup under the same name. A Backup that ends Failed or
 #       PartiallyFailed fails the deploy, and Velero does not run it again. A
-#       Schedule is the durable form. Both leave out the VPC CNI's
-#       PolicyEndpoint objects.
+#       Schedule is the durable form. Both leave out the objects a CNI derives
+#       from network policies, such as the VPC CNI's PolicyEndpoint.
 #
 # Escape hatches: the location, snapshot location, and schedule options pass
 # unknown keys through to their CR spec; `server.extraArgs`,

@@ -232,13 +232,50 @@ To create the claim from the snapshot again instead, delete the workload that
 mounts it and then the claim with `kubectl`, and run `kix deploy`. This loses
 everything written to the volume after the snapshot was taken.
 
-**Policy objects on EKS.** The Amazon VPC CNI creates `PolicyEndpoint` objects
-from each `NetworkPolicy`. Restored copies have no owner, so nothing removes
-them, and they can allow traffic that no policy allows. Backups from
-`schedules`, `velero.out.mkBackup`, and `velero.out.mkSchedule` leave them
-out. For any other backup, add `policyendpoints.networking.k8s.aws` to
-`spec.excludedResources` of the `Restore`. If you already restored such a
-backup, delete the `PolicyEndpoint` objects that have no `ownerReferences`.
+### Keep old network policy state out of a restore
+
+A CNI writes objects of its own from your pods and network policies. A restored
+copy describes the pods and addresses of the time of the backup, so it can
+allow traffic that no policy allows. Backups from `schedules`,
+`velero.out.mkBackup`, and `velero.out.mkSchedule` leave out these kinds:
+
+- `policyendpoints.networking.k8s.aws` and
+  `clusterpolicyendpoints.networking.k8s.aws` (Amazon VPC CNI)
+- `ciliumendpointslices.cilium.io` and `ciliumidentities.cilium.io` (Cilium)
+
+A backup that you made with the `velero` command or with an earlier version of
+Kix can contain them. Exclude them when you restore it:
+
+<Command
+  commands={[
+    "velero restore create --from-backup <backup> --exclude-resources policyendpoints.networking.k8s.aws,clusterpolicyendpoints.networking.k8s.aws,ciliumendpointslices.cilium.io,ciliumidentities.cilium.io --namespace velero-system",
+  ]}
+/>
+
+In a `Restore` object, list the same kinds in `spec.excludedResources`. You can
+list kinds that your cluster does not have.
+
+If you already restored such a backup on EKS, look for copies. Velero labels
+every object that it restores:
+
+<Command
+  commands={[
+    "kubectl get policyendpoints --all-namespaces --selector velero.io/restore-name",
+  ]}
+/>
+
+Delete the copies. The VPC CNI has its own objects for the policies in the
+cluster:
+
+<Command
+  commands={[
+    "kubectl delete policyendpoints --all-namespaces --selector velero.io/restore-name",
+  ]}
+/>
+
+If you restored the whole cluster and it has the kind `clusterpolicyendpoints`,
+run both commands for that kind too, without `--all-namespaces`. Cilium's
+operator removes old copies of its own kinds.
 
 ## What the package sets up
 

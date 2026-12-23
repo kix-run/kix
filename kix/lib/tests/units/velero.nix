@@ -458,11 +458,18 @@ in
     (builds cluster && !(builtins.any (w: lib.hasInfix "more than once" w.message) warnings))
     || throw "velero requires warnings: ${builtins.toJSON warnings}";
 
-  # Every backup the package builds leaves out PolicyEndpoint objects, with
-  # the filter that fits the others in its spec, unless the spec names them.
-  velero-backups-leave-out-policy-endpoints =
+  # Every backup the package builds leaves out the objects a CNI derives from
+  # network policies, unless its spec includes them by name. A spec with one
+  # of Velero's older filters gets `excludedResources`, and any other spec
+  # the scoped filters, because Velero refuses a mix.
+  velero-backups-leave-out-network-policy-state =
     let
-      kind = "policyendpoints.networking.k8s.aws";
+      namespaced = [ "policyendpoints.networking.k8s.aws" ];
+      clusterScoped = [
+        "ciliumendpointslices.cilium.io"
+        "ciliumidentities.cilium.io"
+        "clusterpolicyendpoints.networking.k8s.aws"
+      ];
       consumer = {
         meta.version = "test";
         build =
@@ -489,9 +496,13 @@ in
               data.a = "b";
             };
             plain = backup "plain" { };
-            merged = backup "merged" { excludedResources = [ "events" ]; };
-            scoped = backup "scoped" { includedNamespaceScopedResources = [ "configmaps" ]; };
-            named = backup "named" { includedResources = [ kind ]; };
+            older = backup "older" { excludedResources = [ "events" ]; };
+            cluster = backup "cluster" { includeClusterResources = true; };
+            scoped = backup "scoped" {
+              includedNamespaceScopedResources = [ "configmaps" ];
+              excludedClusterScopedResources = [ "*" ];
+            };
+            named = backup "named" { includedNamespaceScopedResources = namespaced; };
             schedule = velero.out.mkSchedule scope {
               name = "own";
               spec.schedule = "@daily";
@@ -518,9 +529,14 @@ in
       filtersOf = lib.filterAttrs (n: _: lib.hasSuffix "Resources" n);
       backup = name: filtersOf (byName name (ofKind "Backup" objects)).spec;
       schedule = name: filtersOf (byName name (ofKind "Schedule" objects)).spec.template;
+      default = {
+        excludedNamespaceScopedResources = namespaced;
+        excludedClusterScopedResources = clusterScoped;
+      };
       got = {
         plain = backup "plain";
-        merged = backup "merged";
+        older = backup "older";
+        cluster = backup "cluster";
         scoped = backup "scoped";
         named = backup "named";
         own = schedule "own";
@@ -528,18 +544,23 @@ in
       };
     in
     got == {
-      plain.excludedResources = [ kind ];
-      merged.excludedResources = [
-        "events"
-        kind
-      ];
+      plain = default;
+      own = default;
+      nightly = default;
+      older.excludedResources = [ "events" ] ++ namespaced ++ clusterScoped;
+      cluster = {
+        includeClusterResources = true;
+        excludedResources = namespaced ++ clusterScoped;
+      };
       scoped = {
         includedNamespaceScopedResources = [ "configmaps" ];
-        excludedNamespaceScopedResources = [ kind ];
+        excludedNamespaceScopedResources = namespaced;
+        excludedClusterScopedResources = [ "*" ];
       };
-      named.includedResources = [ kind ];
-      own.excludedResources = [ kind ];
-      nightly.excludedResources = [ kind ];
+      named = {
+        includedNamespaceScopedResources = namespaced;
+        excludedClusterScopedResources = clusterScoped;
+      };
     }
     || throw "velero backup filters: ${builtins.toJSON got}";
 
