@@ -96,7 +96,7 @@ use crate::manifest::fixed::Stored;
 use crate::manifest::hash;
 use crate::manifest::keys;
 use crate::manifest::lifecycle::{self, KeptWhenRemoved, PHASE_DEGRADED};
-use crate::manifest::types::{ResourceId, to_manifest_value};
+use crate::manifest::types::ResourceId;
 
 /// Why a decision writes an object, or why it leaves it alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -694,7 +694,7 @@ pub fn fixed_replaces<'a>(
     };
     let by_id: HashMap<ResourceId, &kube::api::DynamicObject> = live
         .iter()
-        .map(|obj| (ResourceId::from_value(&to_manifest_value(obj)), *obj))
+        .map(|obj| (crate::cluster::drift::resource_id(obj), *obj))
         .collect();
     manifests
         .into_iter()

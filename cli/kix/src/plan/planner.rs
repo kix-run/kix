@@ -1732,7 +1732,7 @@ impl<'a> Planner<'a> {
         let orphan_markers = import_markers(&[&orphan_manifests, &baseline_manifests], &orphans);
         let prior = {
             let manifests =
-                crate::cluster::apply::baseline_manifests(&baseline_manifests, &[orphan_manifests]);
+                crate::cluster::apply::baseline_manifests(baseline_manifests, orphan_manifests);
             match ledger {
                 Some(ledger) => ledger.prior(manifests),
                 None => Prior::of_build(manifests),

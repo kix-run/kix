@@ -1,6 +1,7 @@
 //! A live object as a comparison with a build sees it: the fields Kix's
 //! server-side apply owns, with Secret values redacted.
 
+use std::borrow::Borrow;
 use std::collections::HashMap;
 
 use super::field_manager::FieldManager;
@@ -221,17 +222,14 @@ fn decode_base64(text: &str) -> Option<Vec<u8>> {
 /// Project each object in `objects` with [`kix_owned_view`] and upgrade retired
 /// Kix annotation domains to the current domain.
 pub fn kix_owned_manifests(
-    objects: impl IntoIterator<Item = DynamicObject>,
+    objects: impl IntoIterator<Item = impl Borrow<DynamicObject>>,
     manager: &FieldManager,
-) -> Vec<serde_json::Value> {
-    objects
-        .into_iter()
-        .map(|obj| {
-            let mut manifest = kix_owned_view(&obj, manager);
-            crate::legacy_domain::upgrade_manifest(&mut manifest);
-            manifest
-        })
-        .collect()
+) -> impl Iterator<Item = serde_json::Value> {
+    objects.into_iter().map(|obj| {
+        let mut manifest = kix_owned_view(obj.borrow(), manager);
+        crate::legacy_domain::upgrade_manifest(&mut manifest);
+        manifest
+    })
 }
 
 /// A Kix object as a comparison with a build reads it: its served form and
@@ -1294,7 +1292,9 @@ mod tests {
         );
         assert_no_live_value(&view);
         assert_no_live_value(
-            &kix_owned_manifests([live()], &FieldManager::unmigrated("a")).remove(0),
+            &kix_owned_manifests([live()], &FieldManager::unmigrated("a"))
+                .next()
+                .unwrap(),
         );
 
         let built = json!({

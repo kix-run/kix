@@ -7,6 +7,7 @@
 //! Uses `nix-store -q --graph` for bulk graph loading (one subprocess call
 //! for the entire closure) instead of per-path `--references` queries.
 
+use std::borrow::Borrow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -786,7 +787,7 @@ impl StoreGraph {
     /// when an older Kix wrote it, and names it by kind, namespace, and name
     /// otherwise. Other resources are placed as `synthesize` places them.
     pub fn synthesize_placed(
-        manifests: &[serde_json::Value],
+        manifests: &[impl Borrow<serde_json::Value>],
         reference: &StoreGraph,
         deployed: &[&RecordPackageIndex],
     ) -> StoreGraph {
@@ -855,7 +856,7 @@ impl StoreGraph {
         let mut pi_by_pkg: HashMap<String, (PathBuf, Option<String>, Option<String>)> =
             HashMap::new();
 
-        for (i, m) in manifests.iter().enumerate() {
+        for (i, m) in manifests.iter().map(Borrow::borrow).enumerate() {
             // An object whose identity hash names a reference manifest for the
             // same resource came from that manifest file, so it takes the
             // reference path. This is the rule `kix deploy` uses to skip an

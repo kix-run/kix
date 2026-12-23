@@ -11,6 +11,7 @@ mod ssa;
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 
 use crate::manifest::fixed::{FixedChange, FixedFields, Stored};
@@ -295,15 +296,12 @@ pub(crate) fn detect_changes(
 ///
 /// Provides manifests for orphans originating from failed deploys so they can
 /// be topologically sorted for pruning and rendered in plan output.
-pub(crate) fn baseline_manifests(active: &[Value], failed: &[Vec<Value>]) -> Vec<Value> {
-    let mut seen: HashSet<ResourceId> = active.iter().map(ResourceId::from_value).collect();
-    let mut out = active.to_vec();
-    for closure in failed {
-        for manifest in closure {
-            if seen.insert(ResourceId::from_value(manifest)) {
-                out.push(manifest.clone());
-            }
-        }
-    }
-    out
+pub(crate) fn baseline_manifests<M: Borrow<Value>>(
+    mut active: Vec<M>,
+    failed: impl IntoIterator<Item = M>,
+) -> Vec<M> {
+    let id = |m: &M| ResourceId::from_value(m.borrow());
+    let mut seen: HashSet<ResourceId> = active.iter().map(id).collect();
+    active.extend(failed.into_iter().filter(|m| seen.insert(id(m))));
+    active
 }

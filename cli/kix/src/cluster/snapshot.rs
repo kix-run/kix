@@ -10,6 +10,7 @@
 //! ([`Observed::redacted`]), and its applied hash, computed before the
 //! redaction, says whether it still holds what Kix applied.
 
+use std::io::Write;
 use std::path::Path;
 
 use kube::api::DynamicObject;
@@ -98,8 +99,9 @@ impl Snapshot {
 
     /// Write the state file into `dir`.
     pub fn write(&self, dir: &Path) -> std::io::Result<()> {
-        let text = serde_json::to_string(self).map_err(std::io::Error::other)?;
-        std::fs::write(dir.join(STATE_FILE), text)
+        let mut file = std::io::BufWriter::new(std::fs::File::create(dir.join(STATE_FILE))?);
+        serde_json::to_writer(&mut file, self).map_err(std::io::Error::other)?;
+        file.flush()
     }
 
     /// Read the state file of the snapshot in `dir`. Return `None` when
