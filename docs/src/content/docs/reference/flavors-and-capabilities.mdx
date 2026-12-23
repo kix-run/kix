@@ -143,7 +143,7 @@ Each flavor configures [`cluster.roles.<role>.binding`](/docs/reference/cluster-
 | Flavor | `cni` | `dns` | `storageClasses` | `loadBalancer` | `metricsApi` | `snapshotController` | `gatewayApi` | `registryMirror` |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `aks` | `exclusive` (`azure-cni`) | `shadowable` | `shadowable` | `shadowable` (`azure-lb`) | `exclusive` | `null` | `null` | `null` |
-| `eks` | `exclusive` (`aws-vpc-cni`) | `shadowable` | `absent` | `shadowable` (`aws-cloud-provider`) | `absent` | `null` | `null` | `null` |
+| `eks` | `exclusive` (`aws-vpc-cni`) | `shadowable` | `absent` | `shadowable` (`aws-cloud-provider`) | `absent` | `absent` | `null` | `null` |
 | `gke` | `exclusive` (`gke-native`) | `shadowable` | `shadowable` | `shadowable` (`gcp-network-lb`) | `exclusive` | `null` | `null` | `null` |
 | `gke-autopilot` | `exclusive` (`gke-native`) | `shadowable` | `shadowable` | `exclusive` (`gcp-network-lb`) | `exclusive` | `null` | `null` | `null` |
 | `k3s` | `exclusive` (`flannel`) | `shadowable` | `shadowable` | `exclusive` (`servicelb`) | `exclusive` | `null` | `null` | `null` |

@@ -109,6 +109,8 @@ in
       storageClasses.binding = lib.mkDefault "absent";
       # EKS does not install metrics-server by default.
       metricsApi.binding = lib.mkDefault "absent";
+      # Nor does it install the snapshot API or its controller.
+      snapshotController.binding = lib.mkDefault "absent";
       loadBalancer = {
         binding = lib.mkDefault "shadowable";
         provider = lib.mkDefault "aws-cloud-provider";
