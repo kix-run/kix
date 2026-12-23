@@ -98,48 +98,55 @@ let
         fix = "Set `deps.karpenter = ref.<namespace>.<instance>` to an instance of packages.experimental.karpenter.";
       };
 
-  # What Karpenter may choose when a pool's requirements do not name the key.
-  # Karpenter reads a missing key as "any value", so without these a list of
-  # the user's own would also allow Spot instances and other architectures.
-  baseRequirements =
-    lib.mapAttrsToList
-      (key: value: {
-        inherit key;
-        operator = "In";
-        values = [ value ];
-      })
-      {
-        "kubernetes.io/os" = "linux";
+  # The operating system of a pool's nodes. Karpenter takes it from the image
+  # family: `amiFamily`, or else the family in `alias`.
+  osOf =
+    nodeClass:
+    let
+      aliases = lib.concatMap (t: lib.optional (t ? alias) t.alias) nodeClass.amiSelectorTerms;
+      family = lib.toLower (toString (nodeClass.amiFamily or (lib.concatStrings (lib.take 1 aliases))));
+    in
+    if lib.hasPrefix "windows" family then "windows" else "linux";
+
+  # Return a pool's requirements, with a default for each of these keys that
+  # they do not name. Karpenter reads a missing key as "any value", so without
+  # the defaults a list of the user's own would also allow Spot instances and
+  # other architectures.
+  requirementsOf =
+    config:
+    let
+      given = config.nodePool.template.spec.requirements;
+      defaults = {
+        "kubernetes.io/os" = osOf config.nodeClass;
         "kubernetes.io/arch" = "amd64";
         "karpenter.sh/capacity-type" = "on-demand";
       };
+      missing = removeAttrs defaults (map (r: r.key or "") given);
+    in
+    given
+    ++ lib.mapAttrsToList (key: value: {
+      inherit key;
+      operator = "In";
+      values = [ value ];
+    }) missing;
 
-  # Return a pool's requirements with a default for each key of
-  # `baseRequirements` that they do not name.
-  withBase =
-    requirements:
-    requirements
-    ++ builtins.filter (
-      base: !(builtins.any (r: (r.key or "") == base.key) requirements)
-    ) baseRequirements;
-
-  # Whether Karpenter may choose Spot: every requirement on the capacity type
-  # allows it.
-  allowsSpot =
-    requirements:
+  # Whether a pool's requirements let the label `key` have `value`.
+  allows =
+    config: key: value:
     builtins.all (
       r:
       let
-        listed = builtins.elem "spot" (r.values or [ ]);
+        listed = builtins.elem value (r.values or [ ]);
       in
-      (r.key or "") != "karpenter.sh/capacity-type"
+      (r.key or "") != key
       || {
         In = listed;
         NotIn = !listed;
         DoesNotExist = false;
       }
       .${r.operator or ""} or true
-    ) (withBase requirements);
+    ) (requirementsOf config);
+  allowsSpot = config: allows config "karpenter.sh/capacity-type" "spot";
 in
 {
   meta = {
@@ -254,7 +261,7 @@ in
                         values = [ "2" ];
                       }
                     ];
-                    description = "Which instances Karpenter may choose. The default allows categories c, m, and r from the third generation on. A list here replaces it. Without an entry for `kubernetes.io/os`, `kubernetes.io/arch`, or `karpenter.sh/capacity-type`, the package adds `linux`, `amd64`, or `on-demand`.";
+                    description = "Which instances Karpenter may choose. The default allows categories c, m, and r from the third generation on. A list here replaces it. Without an entry for `kubernetes.io/os`, `kubernetes.io/arch`, or `karpenter.sh/capacity-type`, the package adds the operating system of the image, `amd64`, or `on-demand`.";
                   };
                 };
               };
@@ -302,6 +309,12 @@ in
         message = "`nodePool.template.spec.nodeClassRef` is set, but this instance creates its own EC2NodeClass from `nodeClass`.";
         fix = "Remove `nodeClassRef`, and describe the class in `nodeClass`.";
       }
+      {
+        assertion = allows config "kubernetes.io/os" (osOf config.nodeClass);
+        option = "nodePool.template.spec.requirements";
+        message = "The pool's machine image runs ${osOf config.nodeClass}, but the requirements do not allow `kubernetes.io/os` to be `${osOf config.nodeClass}`. Karpenter would never start a node for this pool.";
+        fix = "Remove the requirement on `kubernetes.io/os`, or choose another image in `nodeClass`.";
+      }
       (tags.assertion "nodeClass.tags" config.nodeClass.tags)
     ];
 
@@ -314,19 +327,17 @@ in
       {
         rule = "latestImage";
         message = "`nodeClass.amiSelectorTerms` uses `@latest`. Whenever AWS publishes an image, Karpenter replaces every node of this pool, without a deploy.";
-        fix = "Pin a version, such as `al2023@v20261209`, and change it when you want new nodes.";
+        fix =
+          if osOf config.nodeClass == "windows" then
+            "Karpenter accepts no other version in a Windows `alias`. Select the image by `id` or `name`, set `nodeClass.amiFamily`, and change the image when you want new nodes."
+          else
+            "Pin a version, such as `al2023@v20261209`, and change it when you want new nodes.";
       }
-    ++
-      lib.optional
-        (
-          allowsSpot config.nodePool.template.spec.requirements
-          && (deps.karpenter.out.interruptionQueue or null) == null
-        )
-        {
-          rule = "spotWithoutQueue";
-          message = "The pool allows Spot instances, but the karpenter instance has no `interruptionQueue`. When AWS takes back a Spot instance, its pods stop without being drained.";
-          fix = "Create the SQS queue and EventBridge rules, and set `interruptionQueue` on the karpenter instance, or remove `spot` from the requirements.";
-        };
+    ++ lib.optional (allowsSpot config && (deps.karpenter.out.interruptionQueue or null) == null) {
+      rule = "spotWithoutQueue";
+      message = "The pool allows Spot instances, but the karpenter instance has no `interruptionQueue`. When AWS takes back a Spot instance, its pods stop without being drained.";
+      fix = "Create the SQS queue and EventBridge rules, and set `interruptionQueue` on the karpenter instance, or remove `spot` from the requirements.";
+    };
 
   build =
     {
@@ -381,7 +392,7 @@ in
             // nodePool.disruption;
             template = nodePool.template // {
               spec = nodePool.template.spec // {
-                requirements = withBase nodePool.template.spec.requirements;
+                requirements = requirementsOf config;
                 nodeClassRef = {
                   group = "karpenter.k8s.aws";
                   kind = "EC2NodeClass";

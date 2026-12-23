@@ -28,6 +28,9 @@ CoreDNS, which Karpenter uses to find the AWS APIs. At availability `node`,
 Karpenter runs two replicas on two nodes. At `zone`, those nodes must be in two
 availability zones.
 
+These packages are not for a cluster with EKS Auto Mode, which runs a Karpenter of
+its own.
+
 ## Describe the controller and a node pool
 
 <Snippet {...karpenter} />
@@ -35,8 +38,9 @@ availability zones.
 - `clusterName` is the name of the cluster in AWS.
 - `nodeRoles` lists the IAM roles that nodes may run as. A node pool uses the
   only role in the list, or the one you set in `nodeClass.role`.
-- `interruptionQueue` is optional. See
-  [Drain nodes before AWS stops them](#drain-nodes-before-aws-stops-them).
+- `interruptionQueue` is the SQS queue in which AWS announces that it will stop an
+  instance. Leave it out if you do not create
+  [the queue](#the-interruption-queue).
 - `tags` go on every instance, volume, network interface, launch template, and
   instance profile that Karpenter creates. A node pool adds its own in
   `nodeClass.tags`.
@@ -47,13 +51,27 @@ availability zones.
 - `nodeClass.amiSelectorTerms` has no default. With a pinned image such as
   `al2023@v20261209`, Karpenter replaces nodes when you change the version. With
   `@latest`, it replaces every node whenever AWS publishes an image, and
-  `kix check` warns.
+  `kix check` warns. A Windows `alias` allows only `@latest`, so select a Windows
+  image by `id` or `name` and set `nodeClass.amiFamily`.
+- `nodePool.template.spec.requirements` limits which instances Karpenter may
+  choose. If your list does not name the architecture or the capacity type, Kix
+  adds `amd64` and `on-demand`.
 
 ## Prepare AWS
 
-Kix creates nothing in AWS. Create these before the first deploy.
+Kix creates nothing in AWS. Choose the names of the roles and of the queue first,
+because the cluster definition needs them. With the definition written, Kix can
+tell you which permissions the controller's role needs. Create everything in this
+section before the first deploy.
 
 ### The controller's role
+
+Create the role with the name in `deps.controllerIdentity`. It must trust the
+ServiceAccount of the `karpenter` instance.
+`kix list resources my-cluster` shows that ServiceAccount under "Cloud
+identities", and [Cloud identities](/docs/reference/instances-and-composition/#cloud-identities)
+describes the trust policy for IAM roles for service accounts and for EKS Pod
+Identity.
 
 `out.iamPolicies` on the `karpenter` instance holds the policies from upstream's
 installation template, filled in with your cluster name, region, account, node
@@ -66,13 +84,12 @@ roles, and queue. Write them to a file:
   ]}
 />
 
-Then attach each policy to the role that `deps.controllerIdentity` names. In
-Terraform:
+Then attach each policy to the role. In Terraform:
 
 ```hcl
 resource "aws_iam_policy" "karpenter" {
   for_each = jsondecode(file("karpenter-iam.json"))
-  name     = "karpenter-${each.key}"
+  name     = "my-cluster-karpenter-${each.key}"
   policy   = jsonencode(each.value)
 }
 
@@ -83,9 +100,8 @@ resource "aws_iam_role_policy_attachment" "karpenter" {
 }
 ```
 
-The role must trust the ServiceAccount of the `karpenter` instance. See
-[Cloud identities](/docs/reference/instances-and-composition/#cloud-identities).
-Write the file again after you change the instance or upgrade Kix, and update
+The names contain the cluster's name, because policy names are unique in an AWS
+account. Write the file again after you change the instance or upgrade Kix, and update
 AWS before you deploy.
 
 ### The nodes' role
@@ -110,6 +126,24 @@ Tag the subnets and the security groups that new nodes should use with
 another way, set `nodeClass.subnetSelectorTerms` and
 `nodeClass.securityGroupSelectorTerms`.
 
+### The interruption queue
+
+AWS gives notice before it takes back a Spot instance or stops an instance for
+maintenance. Karpenter reads these notices from an SQS queue and drains the node.
+Without a queue, it learns afterwards that a node is gone. `kix check` warns when
+a pool allows Spot instances and the `karpenter` instance has no
+`interruptionQueue`.
+
+Upstream's
+[CloudFormation template](https://karpenter.sh/docs/reference/cloudformation/)
+shows what to create: `KarpenterInterruptionQueue`, its
+`KarpenterInterruptionQueuePolicy`, and the five resources of type
+`AWS::Events::Rule`. You do not need the template's roles and policies.
+
+When the queue does not exist, or the role may not read it, Karpenter still starts
+and the deploy succeeds. The alert `KarpenterInterruptionQueueUnread` reports it,
+and so does the controller's log.
+
 ## Deploy
 
 <Command commands={["kix check my-cluster", "kix deploy my-cluster"]} />
@@ -128,18 +162,6 @@ The controller's log has the reason:
 
 To run a workload only on one pool, take the `karpenter-node-pool` instance as a
 dependency and set the pod's `nodeSelector` to `out.nodeSelector`.
-
-## Drain nodes before AWS stops them
-
-AWS gives notice before it takes back a Spot instance or stops an instance for
-maintenance. Karpenter reads these notices from an SQS queue and drains the node.
-Without a queue, it learns that a node is gone afterwards. `kix check` warns when
-a pool allows Spot instances and the `karpenter` instance has no
-`interruptionQueue`.
-
-Create the queue and the EventBridge rules that fill it from upstream's
-[CloudFormation template](https://karpenter.sh/docs/reference/cloudformation/),
-then set `interruptionQueue` to the queue's name.
 
 ## How Karpenter replaces nodes
 

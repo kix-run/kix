@@ -71,6 +71,24 @@ tests:
       - eval_time: 20m
         alertname: AWSLoadBalancerControllerDown
         exp_alerts: []
+  # The Ingresses of group shared keep failing. A group has no namespace.
+  - interval: 1m
+    input_series:
+      - series: 'awslbc_controller_reconcile_condition{namespace="kube-system",service="aws-load-balancer-controller-metrics",pod="aws-load-balancer-controller-0",controller="ingress",exported_namespace="",name="shared"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: AWSLoadBalancerNotReconciled
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "kube-system"
+              service: "aws-load-balancer-controller-metrics"
+              controller: "ingress"
+              name: "shared"
+            exp_annotations:
+              summary: "An AWS load balancer does not match its Kubernetes object."
+              description: "The AWS Load Balancer Controller kube-system/aws-load-balancer-controller has failed for 15 minutes to apply every Ingress of group shared (controller ingress), so its load balancer may be missing or out of date. Run `kubectl describe` on the object to see the error in its events. Common causes are no tagged subnet, a certificate that ACM does not have, or a missing IAM permission."
   # Ingress shop/web fails once and then succeeds.
   - interval: 1m
     input_series:

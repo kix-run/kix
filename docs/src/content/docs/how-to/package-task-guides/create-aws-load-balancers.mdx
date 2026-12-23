@@ -18,7 +18,8 @@ The package is experimental, so any release may change it. It has not run on a
 live EKS cluster yet.
 
 An EKS cluster without this package still gets load balancers: AWS creates a
-Classic Load Balancer for each Service of type `LoadBalancer`.
+Classic Load Balancer for each Service of type `LoadBalancer`. This package is not
+for a cluster with EKS Auto Mode, which creates load balancers itself.
 
 ## Install the controller
 
@@ -38,8 +39,17 @@ a Service, or `defaultScheme = "internet-facing"` for all.
 
 ## Prepare AWS
 
-Kix creates nothing in AWS. `out.iamPolicies` holds upstream's IAM policy for the
-controller's role. Write it to a file:
+Kix creates nothing in AWS. Choose the name of the controller's role first, because
+the cluster definition needs it. Create the role and tag the subnets before the
+first deploy.
+
+The role must trust the ServiceAccount of the `aws-load-balancer-controller`
+instance. `kix list resources my-cluster` shows that ServiceAccount under "Cloud
+identities", and [Cloud identities](/docs/reference/instances-and-composition/#cloud-identities)
+describes the trust policy for IAM roles for service accounts and for EKS Pod
+Identity.
+
+`out.iamPolicies` holds upstream's IAM policy for the role. Write it to a file:
 
 <Command
   commands={[
@@ -48,13 +58,12 @@ controller's role. Write it to a file:
   ]}
 />
 
-In Terraform, create the policies and attach them to the role that
-`deps.controllerIdentity` names:
+In Terraform, create the policies and attach them to the role:
 
 ```hcl
 resource "aws_iam_policy" "load_balancer" {
   for_each = jsondecode(file("load-balancer-iam.json"))
-  name     = each.key
+  name     = "my-cluster-${each.key}"
   policy   = jsonencode(each.value)
 }
 
@@ -65,8 +74,6 @@ resource "aws_iam_role_policy_attachment" "load_balancer" {
 }
 ```
 
-The role must trust the ServiceAccount of the instance. See
-[Cloud identities](/docs/reference/instances-and-composition/#cloud-identities).
 Update the policy in AWS before you deploy a new version of the package.
 
 Tag the subnets for public load balancers with `kubernetes.io/role/elb = 1`, and
@@ -104,7 +111,9 @@ Kix creates an Ingress for the application, and the ALB connects to its pods.
 and `http` otherwise.
 
 An ALB takes certificates only from AWS Certificate Manager. It ignores
-certificates from cert-manager, so `kix.expose` adds none to this Ingress.
+certificates from cert-manager, so `kix.expose` adds none to this Ingress. `kix
+check` warns (`library.clusterIssuerUnused`) when an application has a
+`clusterIssuer` and the ALB serves plain HTTP.
 
 ## Use a Gateway
 

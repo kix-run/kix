@@ -42,6 +42,8 @@
 # a CoreDNS that has none. Upstream recommends namespace kube-system, where
 # the API server gives requests a higher priority.
 #
+# Not for a cluster with EKS Auto Mode, which runs a Karpenter of its own.
+#
 # Startup: the controller exits when it cannot reach EC2 or read the
 # cluster from the EKS API (pkg/operator/operator.go), so a wrong role,
 # region, or cluster name shows as a pod that keeps restarting.
@@ -49,7 +51,9 @@
 # Interruptions: with `interruptionQueue`, the controller drains a node
 # when AWS announces a Spot interruption, a scheduled maintenance event, or
 # a stop. Without a queue it learns of a lost instance only afterwards. The
-# queue and the EventBridge rules that fill it are created outside Kix.
+# queue and the EventBridge rules that fill it are created outside Kix. The
+# controller starts without an error when the queue does not exist, so the
+# alert KarpenterInterruptionQueueUnread reports it.
 #
 # Deleting: an EC2NodeClass, a NodeClaim, and a Node each carry the
 # finalizer karpenter.sh/termination, which only the running controller
@@ -76,6 +80,9 @@
 #   KarpenterNodePoolNotReady (warning)   the same for a NodePool.
 #   KarpenterNodePoolNearLimit (warning)  a pool uses over 90% of a limit.
 #   KarpenterCloudErrors (warning)        AWS calls keep failing.
+#   KarpenterInterruptionQueueUnread (warning)
+#                                         the interruption queue is missing or
+#                                         the role may not read it.
 #   KarpenterStateNotSynced (critical)    the controller's view of the nodes
 #                                         is stale, which stops scaling.
 #   KarpenterReconcileErrors (warning)    reconciles of one kind fail.
@@ -572,6 +579,12 @@ in
                 ];
               };
             };
+          }
+          # With one replica, let the old pod stop first, as the chart does. A
+          # second pod may find no room, because Karpenter adds no node for
+          # itself. With two, Kix sets the strategy.
+          // lib.optionalAttrs (!(kix.availability.atLeast "node" availability)) {
+            strategy.rollingUpdate.maxUnavailable = 1;
           };
         };
 
@@ -699,6 +712,18 @@ in
             summary = "Karpenter is failing to reconcile resources.";
             impact = "nodes or node pools it manages may be out of date";
             nextStep = logs;
+          };
+        }
+        // lib.optionalAttrs (config.interruptionQueue != null) {
+          # The controller asks the queue again every 20 seconds, also when it
+          # is empty. When a call fails, the pauses between its attempts grow
+          # to 17 minutes, so a count of errors would drop again.
+          KarpenterInterruptionQueueUnread = {
+            expr = ''sum by (namespace, service) (increase(controller_runtime_reconcile_total{${sel},controller="interruption",result!="error"}[15m])) == 0'';
+            "for" = "5m";
+            severity = "warning";
+            summary = "Karpenter cannot read its interruption queue.";
+            description = "The ${controller} has not read its interruption queue for 15 minutes, so it does not drain nodes before AWS stops them. Check that the SQS queue in `interruptionQueue` exists in the cluster's region and that the controller's IAM role has the `interruption` policy from `out.iamPolicies`. ${logs}";
           };
         };
       } args

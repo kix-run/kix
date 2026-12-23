@@ -78,6 +78,7 @@ let
     (warning "listenerSelectorUnverified" "An HTTPRoute uses a Gateway listener whose namespace label selector Kix cannot verify")
     (warning "routePolicyMissing" "Kix could not generate a network policy from the ingress controller or gateway to a route's backend")
     (warning "acmeSolverPolicyUnknown" "A `clusterIssuer` omits `out.http01SolverSelector`, so Kix could not generate an HTTP-01 solver network policy")
+    (warning "clusterIssuerUnused" "An Ingress serves plain HTTP although the instance has a `clusterIssuer`, because its load balancer runs outside the cluster and has no certificate")
     (warning "upstreamRbacResourceUnknown" "A Role or ClusterRole from a vendored upstream file or Helm chart names an unknown resource or subresource in a built-in API group")
   ];
 

@@ -71,6 +71,13 @@ let
   poolManifest = args: byName "general" (ofKind "NodePool" (manifests (clusterWith args)));
   classManifest = args: byName "general" (ofKind "EC2NodeClass" (manifests (clusterWith args)));
 
+  osIs = os: [
+    {
+      key = "kubernetes.io/os";
+      operator = "In";
+      values = [ os ];
+    }
+  ];
   gpuOnly.nodePool.template.spec.requirements = [
     {
       key = "karpenter.k8s.aws/instance-gpu-count";
@@ -102,6 +109,15 @@ in
             role = "test-node";
             instanceProfile = "profile";
           };
+        };
+        windowsImageOnLinux = clusterWith {
+          pool = {
+            nodeClass.amiSelectorTerms = [ { alias = "windows2022@latest"; } ];
+            nodePool.template.spec.requirements = osIs "linux";
+          };
+        };
+        linuxImageOnWindows = clusterWith {
+          pool.nodePool.template.spec.requirements = osIs "windows";
         };
         ownClassRef = clusterWith { pool.nodePool.template.spec.nodeClassRef.name = "x"; };
         ambiguousRole = clusterWith {
@@ -263,6 +279,12 @@ in
         requirements: lib.mapAttrs (_: map (r: r.values)) (builtins.groupBy (r: r.key) requirements);
       requirementsOf = pool: valuesOf (poolManifest { inherit pool; }).spec.template.spec.requirements;
       gpu = requirementsOf gpuOnly;
+      windows = requirementsOf {
+        nodeClass = {
+          amiSelectorTerms = [ { id = "ami-0123"; } ];
+          amiFamily = "Windows2022";
+        };
+      };
       arm = requirementsOf {
         nodePool.template.spec.requirements = [
           {
@@ -280,10 +302,11 @@ in
         "kubernetes.io/arch" = [ [ "amd64" ] ];
         "karpenter.sh/capacity-type" = [ [ "on-demand" ] ];
       }
+      && windows."kubernetes.io/os" == [ [ "windows" ] ]
       && arm."kubernetes.io/arch" == [ [ "arm64" ] ]
       && arm."karpenter.sh/capacity-type" == [ [ "on-demand" ] ]
     )
-    || throw "karpenter-node-pool base requirements: ${builtins.toJSON { inherit gpu arm; }}";
+    || throw "karpenter-node-pool base requirements: ${builtins.toJSON { inherit gpu windows arm; }}";
 
   karpenter-node-pool-warnings =
     let
@@ -323,6 +346,37 @@ in
     }
     || throw "karpenter-node-pool warnings: ${builtins.toJSON got}";
 
+  # With one replica the old pod may stop first. With two, Kix's own strategy
+  # stays.
+  karpenter-update-strategy =
+    let
+      strategyAt =
+        level:
+        (byName "karpenter" (
+          ofKind "Deployment" (
+            manifests (clusterWith {
+              extra = {
+                cluster.availability.default = level;
+                cluster.capabilities.availabilityZones = [
+                  "a"
+                  "b"
+                ];
+              };
+            })
+          )
+        )).spec.strategy.rollingUpdate;
+      got = lib.genAttrs [ "none" "pod" "node" ] strategyAt;
+    in
+    got == {
+      none.maxUnavailable = 1;
+      pod.maxUnavailable = 1;
+      node = {
+        maxSurge = 0;
+        maxUnavailable = 1;
+      };
+    }
+    || throw "karpenter update strategy: ${builtins.toJSON got}";
+
   karpenter-reserved-tags =
     let
       check = tagHelpers.assertion "tags";
@@ -361,19 +415,23 @@ in
   karpenter-alerts =
     let
       rulesWith =
-        enabled:
+        enabled: queue:
         alertRulesOf "PrometheusRule" "karpenter" (
           manifests (clusterWith {
-            config.metrics.enabled = enabled;
+            config = {
+              metrics.enabled = enabled;
+              interruptionQueue = queue;
+            };
             extra.instances.monitoring.prometheus.package = prometheusStub;
           })
         );
-      rules = rulesWith true;
+      rules = rulesWith true "queue";
     in
     (
       allSelect ''namespace="kube-system",service="karpenter-metrics"'' rules
-      && builtins.length (builtins.attrNames rules) == 7
-      && rulesWith false == null
+      && builtins.length (builtins.attrNames rules) == 8
+      && !(rulesWith true null ? KarpenterInterruptionQueueUnread)
+      && rulesWith false null == null
     )
     || throw "karpenter alerts: ${builtins.toJSON rules}";
 }

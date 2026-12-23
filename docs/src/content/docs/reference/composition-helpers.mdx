@@ -205,7 +205,15 @@ Even before the route resource is built, `kix.expose` populates `self.exposure` 
 
 In `"ingress"` mode, when a `clusterIssuer` dependency is bound, `kix.expose` applies `clusterIssuer.out.withCert` to annotate the `Ingress` and populate `spec.tls` (`secretName = "<name>-tls"`, where `<name>` is the route's name: the instance name, or `<instance>-<route>`). In `"gateway"` mode, TLS termination is owned by the Gateway listener and no `Certificate` resource is created by `kix.expose`.
 
-Some Ingress controllers route through a load balancer outside the cluster, such as an AWS Application Load Balancer. Their package sets `out.externalRouter = { scheme = "https"; }` (or `"http"`) on the `ingressNginx` dependency. `self.exposure.scheme` then takes that value, `kix.expose` adds no `tls` to the `Ingress` even with a `clusterIssuer`, and the generated network policy allows traffic from outside the cluster to the exposed port. `experimental/aws-load-balancer-controller` sets this field.
+Some Ingress controllers route through a load balancer outside the cluster, such as an AWS Application Load Balancer. Their package sets `out.externalRouter` on the `ingressNginx` dependency:
+
+| `out.externalRouter` field | Description |
+| --- | --- |
+| `scheme` | `"https"` or `"http"`: what the load balancer serves. `self.exposure.scheme` takes this value. |
+| `annotations` | Optional. Annotations for every `Ingress` that `kix.expose` creates. Annotations from the package or the instance replace them. |
+| `httpsFix` | Optional. A sentence that says how to give the load balancer a certificate. |
+
+`kix.expose` then adds no `tls` to the `Ingress`, because the load balancer does not use certificates from cert-manager. If the instance has a `clusterIssuer` and `scheme` is `"http"`, Kix warns (`library.clusterIssuerUnused`). The generated network policy allows traffic from outside the cluster to the exposed port. `experimental/aws-load-balancer-controller` sets this field.
 
 ### Publishing a second route
 

@@ -22,11 +22,14 @@ let
       };
 
   # Return `out.externalRouter` of an `ingressNginx` dependency, or null. An
-  # ingress controller sets it to `{ scheme = "http" | "https"; }` when the
-  # proxy for its Ingresses is a load balancer outside the cluster, such as
-  # an AWS Application Load Balancer. Requests then come from addresses
-  # outside the cluster, and the load balancer, not a certificate Secret,
-  # decides whether the host serves HTTPS.
+  # ingress controller sets it when the proxy for its Ingresses is a load
+  # balancer outside the cluster, such as an AWS Application Load Balancer.
+  # Requests then come from addresses outside the cluster, and the load
+  # balancer, not a certificate Secret, decides whether the host serves HTTPS.
+  # Its fields:
+  #   scheme       "http" or "https".
+  #   annotations  optional: what every Ingress needs for this load balancer.
+  #   httpsFix     optional: how to give the load balancer a certificate.
   externalRouterOf =
     ingressNginx: if ingressNginx == null then null else ingressNginx.out.externalRouter or null;
 
@@ -640,7 +643,8 @@ rec {
       hasExposure = info.via != null;
       useGateway = info.via == "gateway";
       useIngress = info.via == "ingress";
-      outsideRouter = useIngress && externalRouterOf ingressNginx != null;
+      externalRouter = if useIngress then externalRouterOf ingressNginx else null;
+      outsideRouter = externalRouter != null;
       hasTls = useIngress && clusterIssuer != null && !outsideRouter;
       tlsSecretName = "${name}-tls";
 
@@ -652,7 +656,8 @@ rec {
         });
 
       configAnnotations = settings.annotations or { };
-      routeAnnotations = defaultAnnotations // configAnnotations;
+      routerAnnotations = if outsideRouter then externalRouter.annotations or { } else { };
+      routeAnnotations = routerAnnotations // defaultAnnotations // configAnnotations;
       extraHosts = settings.extraHosts or [ ];
       hosts = [ effectiveHost ] ++ extraHosts;
       instanceTimeouts = settings.timeouts or null;
@@ -848,6 +853,20 @@ rec {
               + "creates that policy), or `out.http01SolverSelector = null;` otherwise.";
           };
 
+      # The load balancer takes no certificate from cert-manager.
+      issuerUnusedWarnings =
+        lib.optional (outsideRouter && clusterIssuer != null && info.scheme == "http")
+          (
+            {
+              rule = "library.clusterIssuerUnused";
+              message =
+                "Ingress ${scope.namespaceName}/${name} serves plain HTTP, although the instance has a "
+                + "`clusterIssuer` dependency. Its load balancer runs outside the cluster and does not use "
+                + "certificates from cert-manager.";
+            }
+            // lib.optionalAttrs (externalRouter ? httpsFix) { fix = externalRouter.httpsFix; }
+          );
+
       # Attach the route's warnings to the route resource as `_warnings`,
       # which the instance collects into its warnings.
       withRouteWarnings =
@@ -862,6 +881,7 @@ rec {
               ++ controllerEdgeWarnings
               ++ selectorlessWarnings
               ++ acmeUnknownWarnings
+              ++ issuerUnusedWarnings
             );
         };
 

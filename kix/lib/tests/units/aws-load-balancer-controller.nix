@@ -24,6 +24,7 @@
 let
   controllerPackage = import ../../../packages/experimental/aws-load-balancer-controller;
   certManager = import ../../../packages/experimental/cert-manager;
+  clusterIssuer = import ../../../packages/experimental/cluster-issuer;
   gatewayApi = import ../../../packages/experimental/gateway-api;
   name = "aws-load-balancer-controller";
 
@@ -143,7 +144,10 @@ let
   exposedCluster =
     params:
     clusterWith {
-      config.ingressClass = { inherit params; };
+      config = {
+        ingressClass = { inherit params; };
+        defaultTargetType = "instance";
+      };
       extra =
         { ref, ... }:
         {
@@ -155,9 +159,14 @@ let
             apiServer.sources = [ { cidr = "192.168.0.0/16"; } ];
           };
           cluster.domain = "test.local";
+          instances.cert-manager.issuer = {
+            package = clusterIssuer;
+            config.spec.selfSigned = { };
+          };
           instances.appns.web = {
             package = exposedPackage;
             deps.ingressNginx = ref.kube-system.${name};
+            deps.clusterIssuer = ref.cert-manager.issuer;
           };
         };
     };
@@ -354,7 +363,9 @@ in
 
   # Behind a load balancer outside the cluster, the pods accept connections
   # from outside on the routed port only, and the certificate of the load
-  # balancer decides the scheme of the URL.
+  # balancer decides the scheme of the URL. A cluster issuer that this leaves
+  # unused raises a warning. The Ingress asks for the target type that works
+  # with its ClusterIP Service.
   expose-external-router =
     let
       plain = exposedCluster { };
@@ -362,7 +373,9 @@ in
       url = cluster: builtins.unsafeDiscardStringContext cluster.instances.appns.web.out.url;
       policy = byName "web-from-ingress-controller" (ofKind "NetworkPolicy" (manifests plain));
       ingress = byName "web" (ofKind "Ingress" (manifests tls));
-      warnings = map (w: w.rule) plain.instances.appns.web._diagnostics.warnings;
+      warningsOf = cluster: map (w: w.rule) cluster.instances.appns.web._diagnostics.warnings;
+      warnings = warningsOf plain;
+      issuerUnused = cluster: builtins.elem "library.clusterIssuerUnused" (warningsOf cluster);
     in
     (
       url plain == "http://web.test.local"
@@ -372,6 +385,9 @@ in
       && lib.concatMap (r: map (p: p.port) r.ports) policy.spec.ingress == [ 8080 ]
       && !(ingress.spec ? tls && ingress.spec.tls != [ ])
       && !(builtins.elem "library.routePolicyMissing" warnings)
+      && ingress.metadata.annotations."alb.ingress.kubernetes.io/target-type" == "ip"
+      && issuerUnused plain
+      && !(issuerUnused tls)
     )
     || throw "kix.expose through an external router: ${
       builtins.toJSON {

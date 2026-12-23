@@ -68,6 +68,8 @@
 # leaves the Deployment as rendered. While the controller is down, pods start
 # without the gate.
 #
+# Not for a cluster with EKS Auto Mode, which creates load balancers itself.
+#
 # Left out: the QUIC, ALB target control, and Global Accelerator features,
 # with their webhooks and CRDs.
 #
@@ -95,8 +97,9 @@
 # `out`:
 #   out.loadBalancerClass      the class for a Service of type LoadBalancer.
 #   out.ingressClassName       the IngressClass.
-#   out.externalRouter.scheme  "https" when `ingressClass.params` names a
-#                              certificate, else "http". kix.expose reads it.
+#   out.externalRouter         for kix.expose: `scheme` is "https" when
+#                              `ingressClass.params` names a certificate, else
+#                              "http"; `annotations` go on each Ingress.
 #   out.gatewayClassNames.alb, out.gatewayClassNames.nlb
 #                              the GatewayClasses, or null without gatewayApi.
 #   out.crds                   handles for TargetGroupBinding,
@@ -1075,8 +1078,13 @@ in
             # A load balancer with a certificate listens only on HTTPS
             # (computeIngressListenPorts in
             # pkg/ingress/model_build_listener.go).
-            externalRouter.scheme =
-              if (config.ingressClass.params.certificateArn or [ ]) != [ ] then "https" else "http";
+            externalRouter = {
+              scheme = if (config.ingressClass.params.certificateArn or [ ]) != [ ] then "https" else "http";
+              # kix.expose creates ClusterIP Services, which only the target
+              # type `ip` can reach, whatever `defaultTargetType` says.
+              annotations."alb.ingress.kubernetes.io/target-type" = "ip";
+              httpsFix = "Set `ingressClass.params.certificateArn` on instance ${ns}/${name} to the ARN of a certificate in AWS Certificate Manager.";
+            };
             gatewayClassNames =
               if servesGateways then
                 {
@@ -1136,7 +1144,7 @@ in
             "for" = "15m";
             severity = "warning";
             summary = "An AWS load balancer does not match its Kubernetes object.";
-            description = "The ${controller} has failed for 15 minutes to apply {{ $labels.exported_namespace }}/{{ $labels.name }} (controller {{ $labels.controller }}), so its load balancer may be missing or out of date. Run `kubectl describe` on the object to see the error in its events. Common causes are no tagged subnet, a certificate that ACM does not have, or a missing IAM permission.";
+            description = "The ${controller} has failed for 15 minutes to apply {{ if $labels.exported_namespace }}{{ $labels.exported_namespace }}/{{ $labels.name }}{{ else }}every Ingress of group {{ $labels.name }}{{ end }} (controller {{ $labels.controller }}), so its load balancer may be missing or out of date. Run `kubectl describe` on the object to see the error in its events. Common causes are no tagged subnet, a certificate that ACM does not have, or a missing IAM permission.";
           };
           AWSLoadBalancerControllerReconcileErrors = kix.reconcileErrorsAlert {
             selector = sel;
