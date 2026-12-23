@@ -142,9 +142,10 @@
 #   credentials file and so assumes the public cloud. For another Azure
 #   cloud, set the location's `storageAccountURI` and
 #   `activeDirectoryAuthorityURI`.
-# - With a cloud identity, the egress policy opens only the store's port
-#   (443 by default) outside the cluster, which covers AWS STS and Entra ID.
-#   It does not open the GKE metadata server.
+# - With a cloud identity, this package's egress policy opens only the
+#   store's port (443 by default) outside the cluster, which covers AWS STS
+#   and Entra ID. Kix itself opens the node-local address of EKS Pod Identity
+#   and of GKE to the pods that carry the identity.
 # - With the key pair form, the AWS SDK prefers the pair in the environment
 #   to a location's own credentials file. Another location with a
 #   `credential` must set `config.profile` (for example "default") for its
