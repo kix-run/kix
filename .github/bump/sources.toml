@@ -236,6 +236,21 @@ through = "minor"
 packages = ["experimental.loki", "experimental.loki-microservices"]
 repo = "https://github.com/grafana/loki"
 
+[mariadb-cluster-mariadb]
+packages = ["experimental.mariadb-cluster"]
+repo = "https://github.com/MariaDB/server"
+tags = '^mariadb-(\d+\.\d+\.\d+)$'
+# 12.3 is a long-term support series, and MariaDB cannot go back to an older
+# series once a server has run a newer one.
+track = "minor"
+pinned = { file = "kix/packages/experimental/mariadb-cluster/options.nix", match = 'tag = "(\d+\.\d+\.\d+)"' }
+
+[mariadb-operator]
+packages = ["experimental.mariadb-operator"]
+# The agent in each server's pod runs the operator's image.
+also = ["experimental.mariadb-cluster"]
+repo = "https://github.com/mariadb-operator/mariadb-operator"
+
 [mayastor]
 packages = ["experimental.mayastor"]
 repo = "https://github.com/openebs/mayastor"

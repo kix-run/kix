@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use kube::{
-    api::{Api, DynamicObject},
+    api::{Api, DynamicObject, ListParams},
     client::Client,
     discovery::{ApiResource, Scope},
 };
@@ -275,9 +275,8 @@ pub(crate) async fn wait_for_import_target(
                     } else if target.group_kind() == kinds::SERVICE {
                         // Wait for at least one ready endpoint because a controller
                         // may create the Service before its backing pods are ready.
-                        // Headless Services and manual Endpoints populate the
-                        // Endpoints object the same way; ExternalName Services have
-                        // no endpoints and are not supported as Service imports.
+                        // ExternalName Services have no endpoints and are not
+                        // supported as Service imports.
                         let ns = target.namespace.as_deref().unwrap_or("default");
                         match check_service_has_ready_endpoints(client, ns, &target.name).await {
                             Ok(true) => return Ok(ReadinessResult::Ready),
@@ -337,44 +336,46 @@ fn timeout_message(target: &ImportTarget, last_status: &str) -> String {
     )
 }
 
-/// Check whether a Service has at least one ready endpoint by querying the
-/// `v1/Endpoints` resource. Returns `Ok(true)` if at least one address appears
-/// in a ready subset, `Ok(false)` if none are ready yet, or `Err` on API errors.
+/// Check whether a Service has at least one ready endpoint in its
+/// EndpointSlices.
 ///
-/// Queries `v1/Endpoints` rather than `EndpointSlice` because the Endpoints
-/// object shares the Service's name and can be fetched in a single `GET`
-/// without listing by label selector.
+/// Every way to give a Service endpoints ends in EndpointSlices: Kubernetes
+/// writes them for a Service with a selector and mirrors a manual `Endpoints`
+/// object into them, and an operator that picks the pods itself writes them
+/// directly. In that last case no `Endpoints` object exists.
 async fn check_service_has_ready_endpoints(
     client: &Client,
     namespace: &str,
     service_name: &str,
 ) -> Result<bool, kube::Error> {
     let ar = ApiResource {
-        group: "".into(),
+        group: "discovery.k8s.io".into(),
         version: "v1".into(),
-        api_version: "v1".into(),
-        kind: "Endpoints".into(),
-        plural: "endpoints".into(),
+        api_version: "discovery.k8s.io/v1".into(),
+        kind: "EndpointSlice".into(),
+        plural: "endpointslices".into(),
     };
     let api: Api<DynamicObject> = Api::namespaced_with(client.clone(), namespace, &ar);
-    match api.get_opt(service_name).await? {
-        Some(ep) => {
-            let has_ready = ep
-                .data
-                .pointer("/subsets")
-                .and_then(Value::as_array)
-                .map(|subsets| {
-                    subsets.iter().any(|s| {
-                        s.pointer("/addresses")
-                            .and_then(Value::as_array)
-                            .is_some_and(|addrs| !addrs.is_empty())
-                    })
-                })
-                .unwrap_or(false);
-            Ok(has_ready)
-        }
-        None => Ok(false),
-    }
+    let of_service =
+        ListParams::default().labels(&format!("kubernetes.io/service-name={service_name}"));
+    let slices = api.list(&of_service).await?;
+    Ok(slices
+        .items
+        .iter()
+        .any(|s| slice_has_ready_endpoint(&s.data)))
+}
+
+/// Return whether an EndpointSlice lists an endpoint that takes traffic. The
+/// API defines an absent `ready` condition as ready.
+fn slice_has_ready_endpoint(slice: &Value) -> bool {
+    slice
+        .pointer("/endpoints")
+        .and_then(Value::as_array)
+        .is_some_and(|endpoints| {
+            endpoints
+                .iter()
+                .any(|e| e.pointer("/conditions/ready").and_then(Value::as_bool) != Some(false))
+        })
 }
 
 /// Return the subset of `expected` keys not present in the live Secret's `data`
@@ -556,5 +557,25 @@ mod tests {
             "imported Service/rabbitmq (apiVersion v1) was not ready before the timeout. Last status: Service exists, waiting for ready endpoints."
         );
         assert!(!message.contains("not found"));
+    }
+
+    /// The slices of a Service without a selector, which an operator writes,
+    /// count like those that Kubernetes writes.
+    #[test]
+    fn a_slice_is_ready_with_one_ready_endpoint() {
+        let slice = |endpoints: Value| serde_json::json!({ "endpoints": endpoints });
+        let pod = |ready: Value| serde_json::json!({ "addresses": ["10.0.0.1"], "conditions": { "ready": ready } });
+        assert!(slice_has_ready_endpoint(&slice(serde_json::json!([
+            pod(false.into()),
+            pod(true.into())
+        ]))));
+        assert!(slice_has_ready_endpoint(&slice(serde_json::json!([{
+            "addresses": ["10.0.0.1"]
+        }]))));
+        assert!(!slice_has_ready_endpoint(&slice(serde_json::json!([pod(
+            false.into()
+        )]))));
+        assert!(!slice_has_ready_endpoint(&slice(serde_json::json!([]))));
+        assert!(!slice_has_ready_endpoint(&slice(Value::Null)));
     }
 }

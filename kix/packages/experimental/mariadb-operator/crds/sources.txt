@@ -1,0 +1,3 @@
+# mariadb-operator's CustomResourceDefinitions, one file with every kind, at
+# `release` in default.nix (also the tag in rbac/sources.txt).
+https://raw.githubusercontent.com/mariadb-operator/mariadb-operator/26.10.2/deploy/crds/crds.yaml
