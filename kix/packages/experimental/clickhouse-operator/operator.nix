@@ -172,6 +172,11 @@ let
       user = "chk/users.d";
     };
 
+    # The operator copies the annotations of an installation to its pods. An
+    # upgrade of Kix would then restart every Keeper pod to add this one,
+    # which only a deploy reads, from the installation itself.
+    annotation.exclude = [ kix.keys.dataVersion ];
+
     # The operator reads templates for ClickHouseInstallations only.
     template.chi.path = "chi/templates.d";
 

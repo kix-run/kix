@@ -11,6 +11,7 @@
   manifests,
   ofKind,
   byName,
+  dataVersionsOf,
   evalFails,
   ...
 }:
@@ -321,4 +322,34 @@ in
       })
     )
     || throw "valkey maxmemory: default ${builtins.toJSON defaultConf}, no limit ${builtins.toJSON noLimitConf}";
+
+  # The StatefulSet carries the major.minor of the image tag, and nothing when
+  # the tag names no version.
+  valkey-data-version =
+    let
+      got =
+        map
+          (
+            tag:
+            dataVersionsOf (
+              manifests (valkeyCluster {
+                config.image = {
+                  inherit tag;
+                  digest = null;
+                };
+              })
+            )
+          )
+          [
+            "9.2.2-alpine"
+            "9.1.5"
+            "latest"
+          ];
+    in
+    got == [
+      { "StatefulSet/valkey" = "9.2"; }
+      { "StatefulSet/valkey" = "9.1"; }
+      { }
+    ]
+    || throw "valkey-data-version: ${builtins.toJSON got}";
 }

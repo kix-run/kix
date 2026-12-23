@@ -219,7 +219,8 @@
 # runs on the first start with a new version
 # (updateStrategy.mariadbAutoUpgradeEnabled). MariaDB does not start with an
 # older major.minor version on data a newer one has used, so take a backup
-# before the change. The way back is a restore into a new instance. When a
+# before the change. A deploy with an older one stops with `[K3398]`. The way
+# back is a restore into a new instance. When a
 # server needs more than a few minutes to start, pass a longer timeout, such as
 # `kix deploy --timeout 20m`. When a deploy runs out of time, the operator
 # carries on, and the next deploy waits for it again.
@@ -1292,6 +1293,9 @@ in
             else
               scope.mkCR operator.crds.MariaDB {
                 inherit name spec;
+                # MariaDB may change its data files and system tables in a new
+                # major or minor version ("Downgrading MariaDB" in its docs).
+                dataVersion = minor;
                 factBehavior = {
                   endpoint = "terminate";
                   podSelector = dataLabels;
