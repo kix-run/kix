@@ -225,17 +225,9 @@ project` and change nothing. Before you start, check three things:
 Add the input to `flake.nix`, and move the cluster to it in `kix.toml` (the
 version numbers are examples):
 
-```nix title="flake.nix"
-{
+```nix title="flake.nix (excerpt)"
   inputs.kix.url      = "github:kix-run/kix/v0.15.0";
   inputs.kix-next.url = "github:kix-run/kix/v0.16.0-nightly.202702010317";
-
-  outputs = inputs: inputs.kix.lib.mkFlake {
-    inherit inputs;
-    clusters.staging = ./clusters/staging.nix;
-    clusters.prod    = ./clusters/prod.nix;
-  };
-}
 ```
 
 ```toml title="kix.toml"

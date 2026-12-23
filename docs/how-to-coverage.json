@@ -1104,7 +1104,7 @@
       "page": "start-and-inspect/hold-clusters-on-different-kix-versions",
       "scenario": "application",
       "status": "implemented",
-      "unverifiedNixBlocks": 1
+      "unverifiedNixBlocks": 2
     },
     {
       "page": "start-and-inspect/install-and-run-the-kix-cli",
