@@ -92,8 +92,9 @@
 #
 # Upgrades: a new version migrates the database when it starts, and the
 # Recreate strategy stops the old pod first. Rocket.Chat does not undo
-# migrations, so going back to an older version needs a backup of the
-# database from before the upgrade.
+# migrations, so a deploy with an older major.minor version stops with
+# `[K3398]`. To go back, restore a backup of the database from before the
+# upgrade, then deploy the older version with `--accept-migrations`.
 #
 # Port for other pods: Rocket.Chat also listens on a random port for more pods
 # of itself, with or without a licence. The package sets
@@ -536,6 +537,7 @@ in
           deployment =
             {
               inherit name;
+              dataVersion = kix.image.minorVersion config.image;
               spec = {
                 replicas = 1;
                 strategy.type = "Recreate";

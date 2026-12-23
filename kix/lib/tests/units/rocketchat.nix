@@ -20,6 +20,7 @@
   ofKind,
   byName,
   evalFails,
+  dataVersionsOf,
   netpolOn,
   alertRulesOf,
   allSelect,
@@ -279,6 +280,24 @@ in
       && !evalFails (clusterWith { })
     )
     || throw "rocketchat evaluated without an address, or the control failed";
+
+  # The Deployment carries the major.minor of the image tag, and its pod does
+  # not.
+  rocketchat-data-version =
+    let
+      got = dataVersionsOf (
+        manifests (clusterWith {
+          config.image = {
+            tag = "9.1.2";
+            digest = null;
+          };
+        })
+      );
+    in
+    got == {
+      "Deployment/rocketchat" = "9.1";
+    }
+    || throw "rocketchat data versions: ${builtins.toJSON got}";
 
   # MongoDB before 7.0 is refused. A version the stand-in does not know, and
   # 8.0, pass.

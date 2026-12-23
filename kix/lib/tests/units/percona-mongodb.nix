@@ -15,6 +15,7 @@
   ofKind,
   byName,
   evalFails,
+  dataVersionsOf,
   multiZone,
   singleNode,
   alertRulesOf,
@@ -737,6 +738,34 @@ in
       })
     )
     || throw "backup tasks: ${builtins.toJSON { inherit all three named; }}";
+
+  # The replica set carries the major.minor of the image tag, and its pods do
+  # not.
+  percona-mongodb-cluster-data-version =
+    let
+      got =
+        map
+          (
+            tag:
+            dataVersionsOf (
+              manifests (perconaMongodb {
+                clusterConfig.image = {
+                  inherit tag;
+                  digest = null;
+                };
+              })
+            )
+          )
+          [
+            "8.0.38-16"
+            "7.0.18-11"
+          ];
+    in
+    got == [
+      { "PerconaServerMongoDB/mongodb" = "8.0"; }
+      { "PerconaServerMongoDB/mongodb" = "7.0"; }
+    ]
+    || throw "percona-mongodb-cluster data versions: ${builtins.toJSON got}";
 
   # Garage publishes its S3 address as a finished URL, where a Service
   # publishes a function that builds one.

@@ -195,7 +195,8 @@
 #
 # Restoring when the PerconaServerMongoDBBackup is gone, such as after the
 # namespace was deleted: deploy the instance again with the same `backup`
-# settings and Secrets, and name the folder of the backup in the store:
+# settings and Secrets, and create a restore that names the folder of the backup
+# in the store, `<destinationPath>/<namespace>/<instance>/<time>`:
 #
 #   apiVersion: psmdb.percona.com/v1
 #   kind: PerconaServerMongoDBRestore
@@ -206,6 +207,10 @@
 #     backupSource:
 #       type: logical
 #       destination: s3://mongodb-backups/data/mongodb/2026-01-31T00:00:21Z
+#
+# `pitr` works here too, beside `backupSource`. When only the replica set was
+# deleted, the bootstrap Job of each `percona-mongodb-database` is still there and
+# does not run again, so applications cannot log in until the restore is done.
 #
 # Users after a restore: a `logical` restore replaces every MongoDB user,
 # except the backup user it logs in as, with those in the backup. Restore with
@@ -232,7 +237,9 @@
 # new password does not restart MongoDB. Each member gives about 5,800 series.
 #
 # Upgrades: a new patch release of the image rolls the members one at a time,
-# the primary last. MongoDB moves up one major version at a time. After the new
+# the primary last. MongoDB moves up one major version at a time, and supports no
+# way back, so a deploy with an older major.minor version stops with `[K3398]`.
+# Take a backup before the upgrade. After the new
 # major version has run well, set `extraSpec.upgradeOptions.setFCV = true`: the
 # operator then raises MongoDB's feature compatibility version, which the next
 # major version needs, and going back is no longer possible. Remove the setting
@@ -1183,6 +1190,9 @@ in
             else
               scope.mkCR operator.crds.PerconaServerMongoDB {
                 inherit name spec;
+                # MongoDB does not support a downgrade of its free edition (the
+                # downgrade page in the release notes of each major version).
+                dataVersion = kix.image.minorVersion config.image;
                 requires = [ self.caSecret ];
                 # On deletion the operator scales the replica set down from the
                 # last member to the first. The finalizer that would delete the
