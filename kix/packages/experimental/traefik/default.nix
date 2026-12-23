@@ -165,6 +165,7 @@ in
     defaultAliases = [ "gateway" ];
     # One Gateway accepts HTTPRoutes from every namespace, so consumers in
     # any namespace find it by name.
+    classes = [ "GatewayClass" ];
     scope = "cluster";
     # Traefik's docs say it supports the latest three Kubernetes minor
     # versions (docs/content/includes/kubernetes-requirements.md). Nothing is
@@ -782,6 +783,7 @@ in
               # only.
               public = serviceType != "ClusterIP";
               version = kix.image.version config.image;
+              classNames.GatewayClass = [ self.gatewayClass.out.name ];
             };
           };
         }

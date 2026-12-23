@@ -358,6 +358,8 @@ the defaults fails there.
   selectors, `crds.<Kind>` handles, and builders only where they gate,
   default, or refuse (D9, D13). Every value that names a resource derives
   from `self.<part>.out.*` so it carries string context (D24).
+- `meta.classes` with `out.classNames` when its controller serves an
+  IngressClass, a GatewayClass, or a `loadBalancerClass` (N14);
 - `meta.defaultAliases` when others consume it (M8); `meta.scope = "cluster"`
   when consumers in every namespace should find its one instance by name
   (an operator, an ingress controller, or an issuer) and it claims no role and

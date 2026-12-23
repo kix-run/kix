@@ -198,6 +198,11 @@ in
     version = release;
     description = "AWS Load Balancer Controller, which creates Network and Application Load Balancers for Services, Ingresses, and Gateways on Amazon EKS";
     owner = "platform";
+    classes = [
+      "GatewayClass"
+      "IngressClass"
+      "LoadBalancerClass"
+    ];
     scope = "cluster";
     roles = [ "loadBalancer" ];
     defaultAliases = [ "awsLoadBalancerController" ];
@@ -1075,6 +1080,16 @@ in
             # controller, and be deleted before it.
             loadBalancerClass = scope.augmentEdge [ self.deployment ] loadBalancerClass;
             ingressClassName = self.ingressClass.out.name;
+            classNames = {
+              LoadBalancerClass = [ (scope.augmentEdge [ self.deployment ] loadBalancerClass) ];
+              IngressClass = [ self.ingressClass.out.name ];
+              GatewayClass = map (c: c.out.name) (
+                builtins.filter (c: c != null) [
+                  self.gatewayClassAlb
+                  self.gatewayClassNlb
+                ]
+              );
+            };
             # A load balancer with a certificate listens only on HTTPS
             # (computeIngressListenPorts in
             # pkg/ingress/model_build_listener.go).
