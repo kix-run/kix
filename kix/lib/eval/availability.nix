@@ -568,12 +568,27 @@ in
           max = effectiveMaxOf scaler;
           perZone = (zoneLimitOf zoneKey r).maxSkew;
           capacity = zoneCapacityOf r;
-          option =
+          options =
             {
-              ScaledObject = "spec.maxReplicaCount";
-              HTTPScaledObject = "spec.replicas.max";
+              ScaledObject = {
+                max = "spec.maxReplicaCount";
+                min = "spec.minReplicaCount";
+              };
+              HTTPScaledObject = {
+                max = "spec.replicas.max";
+                min = "spec.replicas.min";
+              };
             }
-            .${scaler.rawManifest.kind} or "spec.maxReplicas";
+            .${scaler.rawManifest.kind} or {
+              max = "spec.maxReplicas";
+              min = "spec.minReplicas";
+            };
+          option = options.max;
+          # A minimum above the capacity has to come down with the maximum,
+          # because Kubernetes refuses a maximum below the minimum.
+          min = lib.attrByPath (lib.splitString "." options.min) null scaler.rawManifest;
+          lowered =
+            if builtins.isInt min && min > capacity then "`${options.min}` and `${option}`" else "`${option}`";
           owner = ownerOf r;
           instancePath =
             if owner == null then
@@ -593,7 +608,7 @@ in
             } (cluster.capabilities.availabilityZones), ${toString capacity} in total. "
             + "Replicas above ${toString capacity} would stay Pending, and later deploys would fail while waiting for them.";
           fix =
-            "Set `${option}` of ${scaler.rawManifest.kind} '${scaler.rawManifest.metadata.name}' to ${toString capacity} or fewer, "
+            "Set ${lowered} of ${scaler.rawManifest.kind} '${scaler.rawManifest.metadata.name}' to ${toString capacity} or fewer, "
             + "or set ${instancePath}availability = \"node\";` to allow several replicas per zone.";
         };
 
