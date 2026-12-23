@@ -9,7 +9,7 @@
 rec {
   name = scope.instanceName;
   ns = scope.namespaceName;
-  release = "2.15.5";
+  release = "2.16.0";
   tag = "v${release}";
 
   # Every component serves /metrics on this port when metrics are on.
