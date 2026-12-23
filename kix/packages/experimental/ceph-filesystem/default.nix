@@ -177,12 +177,12 @@ in
           defaults.allowVolumeExpansion = true;
         }
       );
-      default.${name} = { };
+      default = { };
       defaultText = lib.literalExpression "{ <instance> = { }; }";
       example = {
         shared.reclaimPolicy = "Retain";
       };
-      description = "StorageClasses for volumes on this file system, by class name. The package sets the file system, the cluster, and the Secrets in `parameters`.";
+      description = "StorageClasses for volumes on this file system, by class name. The class with the instance's name always exists, unless you replace all classes with `lib.mkForce`. The package sets the file system, the cluster, and the Secrets in `parameters`.";
     };
     volumeSnapshotClasses = lib.mkOption {
       type = lib.types.attrsOf kix.types.volumeSnapshotClass;
@@ -202,6 +202,10 @@ in
       description = "Merged over the CephFilesystem spec. The build refuses the fields that this package sets.";
     };
   };
+
+  # A default on the option itself would go away as soon as an instance adds a
+  # class of its own, and a deploy with `--prune` would delete the first class.
+  config.storageClasses.${name} = lib.mkDefault { };
 
   build =
     {

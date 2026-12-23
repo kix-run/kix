@@ -300,7 +300,7 @@ rec {
           scope.fail {
             option = "storageClasses";
             message = "the rook-ceph-operator runs no ${type} driver (`csi.${type}.enabled` is false), so no volume of this instance's StorageClasses could be created.";
-            fix = "Set `csi.${type}.enabled = true` on the rook-ceph-operator instance, or set `storageClasses = { }` and `volumeSnapshotClasses = { }` here.";
+            fix = "Set `csi.${type}.enabled = true` on the rook-ceph-operator instance, or set `storageClasses = lib.mkForce { }` and `volumeSnapshotClasses = { }` here.";
           }
         else if owned != [ ] then
           let

@@ -101,13 +101,13 @@ in
           defaults.allowVolumeExpansion = true;
         }
       );
-      default.${name} = { };
+      default = { };
       defaultText = lib.literalExpression "{ <instance> = { }; }";
       example = {
         ceph-block.annotations."storageclass.kubernetes.io/is-default-class" = "true";
         ceph-block-retain.reclaimPolicy = "Retain";
       };
-      description = "StorageClasses for volumes from this pool, by class name. `parameters` takes the RBD driver's own settings, such as `\"csi.storage.k8s.io/fstype\"` (ext4 by default) and `imageFeatures`. The package sets the pool, the cluster, and the Secrets.";
+      description = "StorageClasses for volumes from this pool, by class name. The class with the instance's name always exists, unless you replace all classes with `lib.mkForce`. `parameters` takes the RBD driver's own settings, such as `\"csi.storage.k8s.io/fstype\"` (ext4 by default) and `imageFeatures`. The package sets the pool, the cluster, and the Secrets.";
     };
     volumeSnapshotClasses = lib.mkOption {
       type = lib.types.attrsOf kix.types.volumeSnapshotClass;
@@ -118,6 +118,10 @@ in
       description = "VolumeSnapshotClasses for volumes from this pool, by class name. A snapshot stays in the same Ceph cluster, so it is not a backup.";
     };
   };
+
+  # A default on the option itself would go away as soon as an instance adds a
+  # class of its own, and a deploy with `--prune` would delete the first class.
+  config.storageClasses.${name} = lib.mkDefault { };
 
   build =
     {

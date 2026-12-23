@@ -1059,6 +1059,20 @@ in
         && (class "block").parameters.pool == "block"
         && (class "block").parameters."csi.storage.k8s.io/fstype" == "ext4"
         && (class "block").allowVolumeExpansion;
+      # A class of the user's own is added to the one with the instance's name.
+      added =
+        let
+          both = manifests (rook {
+            others.block = {
+              package = packages.ceph-block-pool;
+              config.storageClasses.block-retain.reclaimPolicy = "Retain";
+            };
+          });
+        in
+        map (c: c.metadata.name) (ofKind "StorageClass" both) == [
+          "block"
+          "block-retain"
+        ];
       custom =
         (class "block-xfs").reclaimPolicy == "Retain"
         && (class "block-xfs").parameters."csi.storage.k8s.io/fstype" == "xfs"
