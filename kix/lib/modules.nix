@@ -101,6 +101,7 @@ in
   imports = [
     ./plugins/netpol/module.nix
     ./plugins/availability/module.nix
+    ./plugins/custom-resource-metrics/module.nix
   ];
 
   options = {

@@ -679,6 +679,19 @@ in
         cluster = clusterCtx;
         inherit nsResources realNsNames;
         resources = builtins.concatMap collectResources allInstancesList;
+        # The `out` of every active instance Kix deploys. An import is left
+        # out, because the cluster it stands for writes its objects.
+        instances =
+          map
+            (inst: {
+              inherit (inst._meta) namespaceName instanceName;
+              inherit (inst) out;
+            })
+            (
+              builtins.filter (
+                inst: !(isImportAt inst._meta.namespaceName inst._meta.instanceName)
+              ) allInstancesList
+            );
         # The ingress each Service granted to a consumer cluster needs.
         consumerIngressGrants = if platformSide == null then [ ] else platformSide.ingressGrants;
         # A cluster processor builds outside any package, with the core

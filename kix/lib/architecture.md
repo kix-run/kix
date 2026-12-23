@@ -19,7 +19,7 @@ vocab/    The helpers packages read as `kix.*`. Sits above core/.
 scope/    Ring 1: the authoring surface a package receives as `scope`. Builders, validators, labels.
 eval/     Ring 1: the pipeline. Module evaluation, dependency resolution, the fixpoints, edge analysis, hooks, checks.
 helm/     Chart import (`helm.nix` is its entry). Renders charts and wraps their objects for scope.
-plugins/  Ring 2: cross-cutting layers that attach only through hooks (netpol, availability).
+plugins/  Ring 2: cross-cutting layers that attach only through hooks (netpol, availability, custom-resource-metrics).
 rules/    The registry of finding names and the built-in scorecard rules.
 ```
 
@@ -186,7 +186,9 @@ name.
   `ctx.marksOf r` returns the marks the interceptor of the same name left on
   `r`.
 - `clusterProcessors`: `{ resources, checks, warnings }`, at aggregation.
-  `checks` are forced before the cluster result returns.
+  `checks` are forced before the cluster result returns. `ctx.resources` holds
+  every resource of the build, and `ctx.instances` holds the namespace, name,
+  and `out` of every active instance that is not an import.
 
 A hook builds objects only through `ctx.emit`, which writes
 `kix.run/derived-by` with the hook's name. The package builders refuse that
@@ -216,6 +218,17 @@ spec and the workload spec. The builders add the pod labels before
 `checkSelectorSubset`, and the interceptors run after it, so an interceptor
 that set labels could break the selector unchecked. The egress reaches the netpol interceptor as
 `ctx.cloudIdentityEgress`, and one hook cannot pass data to another.
+
+**Custom resource metrics.** The plugin `custom-resource-metrics` reads the
+ready condition of each custom resource from its `kix.run/readiness`
+annotation, so the deploy and the metric follow one declaration. An instance
+asks for the configuration by publishing `out.customResourceMetrics`, which
+names the ConfigMap, its key, and the ServiceAccount to grant. The
+kube-state-metrics package cannot build that ConfigMap itself, because its
+content depends on every instance and would change the package's identity with
+each new kind. The pod names it with `kix.untrackedRef`, and the audit rule
+`architecture.noUntrackedReferences` skips names that a cluster processor
+created.
 
 **Roles.** `meta.roles` claims a role from the closed list in `eval/roles.nix`
 (`dns`, `network-policy-enforcer`, `cloudIdentity`, and others). A role name is
@@ -379,6 +392,7 @@ together.
 | `plugins/netpol/interface.nix` | The enforcer contract (`out.netpol`). |
 | `plugins/netpol/standard.nix`, `widening.nix` | The standard NetworkPolicy enforcer, and where it allows more than Cilium. |
 | `plugins/availability/module.nix` | Derived topology spread, the Deployment rollout strategy, and PodDisruptionBudgets. |
+| `plugins/custom-resource-metrics/module.nix` | The kube-state-metrics configuration behind `kix_custom_resource_ready`, and the ClusterRole to read the kinds it lists. |
 
 ### Outside `kix/lib`
 
