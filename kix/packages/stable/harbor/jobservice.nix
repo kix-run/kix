@@ -274,6 +274,10 @@ in
                     REGISTRY_HTTP_CLIENT_TIMEOUT = "30";
                     JOBSERVICE_WEBHOOK_JOB_MAX_RETRY = "3";
                     JOBSERVICE_WEBHOOK_JOB_HTTP_CLIENT_TIMEOUT = "3";
+                    # Webhook and Slack notifications go to addresses
+                    # project admins choose, so by default they reach
+                    # public addresses only.
+                    HARBOR_WEBHOOK_EGRESS_POLICY = "public_only";
                   };
                   env = config.jobservice.env;
                 }
