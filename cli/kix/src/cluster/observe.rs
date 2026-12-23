@@ -348,7 +348,7 @@ pub async fn observe(
         .cloned()
         .collect();
     let apis = Apis::of(discovery, &sweep.forbidden);
-    let live = Live::of(&sweep.managed);
+    let live = Live::of(&sweep.managed).or_named(&sweep.copies);
     let mut clusters: Vec<ClusterView> = Vec::with_capacity(current.len());
     for (cluster, deploy) in current {
         let applied = AppliedHashes::of(
@@ -397,6 +397,11 @@ pub async fn observe(
         });
         clusters.push(view);
     }
+    let recorded: HashSet<&ResourceId> = clusters
+        .iter()
+        .flat_map(|view| view.objects.iter().map(|o| &o.rid))
+        .collect();
+    copies.retain(|copy| !recorded.contains(&copy.rid));
     for view in &mut clusters {
         describe_from_pods(client, &mut view.objects, &live).await;
         if let Some(failed) = &mut view.failed {
@@ -520,6 +525,18 @@ impl<'a> Live<'a> {
                 .collect(),
             by_rid: objects().map(|o| (drift::resource_id(o), o)).collect(),
         }
+    }
+
+    /// Return this index with each of `copies` found by name, unless Kix
+    /// wrote an object of that name. An object a deploy record names can be
+    /// among them: a restore from a backup can create it again without the
+    /// entry of Kix's field manager. It is on the cluster, so it is not
+    /// missing, and the drift check says that Kix did not write it.
+    fn or_named(mut self, copies: &'a [impl Borrow<DynamicObject>]) -> Live<'a> {
+        for copy in copies.iter().map(Borrow::borrow) {
+            self.by_rid.entry(drift::resource_id(copy)).or_insert(copy);
+        }
+        self
     }
 }
 
