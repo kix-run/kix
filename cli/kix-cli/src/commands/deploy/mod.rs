@@ -1378,16 +1378,17 @@ pub(crate) enum Runner {
     Operator,
 }
 
-/// Return the objects whose replace in the plan `p` deletes their data and
-/// that the person who runs the command accepted with `--accept-migrations`.
-/// A command that hands the deploy to the operator writes this list onto
-/// the Activation record, because the operator plans again and asks no one.
-/// The operator then makes no replace that deletes data outside the list.
+/// Return the objects whose replace in the plan `p` deletes their data, or
+/// whose data goes back to an older version, and that the person who runs
+/// the command accepted with `--accept-migrations`. A command that hands the
+/// deploy to the operator writes this list onto the Activation record,
+/// because the operator plans again and asks no one. The operator then makes
+/// neither change to an object outside the list.
 pub(crate) fn accepted_replaces(
     p: &kix::plan::Planned,
 ) -> std::collections::BTreeSet<kix::manifest::types::ResourceId> {
     if p.checked.flags().accept_migrations {
-        kix::cluster::migrate::replaced_objects(&p.migration_pairs)
+        kix::cluster::migrate::objects_operator_stops_on(&p.migration_pairs)
     } else {
         Default::default()
     }

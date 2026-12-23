@@ -6,6 +6,7 @@ pub mod binding;
 pub mod cancel;
 pub mod classify;
 pub mod client;
+pub mod data_version;
 pub mod deploy_log;
 pub mod discovery;
 pub mod drift;

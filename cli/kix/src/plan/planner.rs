@@ -66,7 +66,8 @@ use crate::cluster::inventory::SharedOrphan;
 use crate::cluster::inventory::{Live, LiveObjects};
 use crate::cluster::kubernetes_version;
 use crate::cluster::migrate::{
-    DataHeld, MigrationPair, detect_migration_pairs, replaces_losing_data,
+    DataHeld, MigrationPair, builds_going_back, detect_migration_pairs, replaces_losing_data,
+    with_older_data,
 };
 use crate::cluster::ops::ResourceIo;
 use crate::cluster::ops::{
@@ -124,6 +125,8 @@ struct Changes {
     /// The objects the run takes over ([`decide::Adopted`]), or `None` when
     /// the plan did not read the cluster.
     adopts: Option<Vec<decide::Adopted>>,
+    /// The objects whose data the run takes back to an older version.
+    older_data: Vec<MigrationPair>,
 }
 
 /// Where a plan runs: a connection to the cluster, its discovery read
@@ -230,6 +233,8 @@ pub struct CheckedPlan {
     /// The objects the run takes over, sorted, or `None` when the plan did
     /// not read the cluster.
     adopts: Option<Vec<super::document::Adoption>>,
+    /// The objects whose data the run takes back to an older version.
+    older_data: Vec<MigrationPair>,
 }
 
 /// What [`CheckedPlan::run`] passes to the engine about the migration write.
@@ -354,6 +359,12 @@ impl CheckedPlan {
     /// when the plan did not read the cluster.
     pub fn adopts(&self) -> Option<&[super::document::Adoption]> {
         self.adopts.as_deref()
+    }
+
+    /// Return the objects whose data the run takes back to an older version
+    /// ([`crate::cluster::migrate::goes_back`]).
+    pub fn older_data(&self) -> &[MigrationPair] {
+        &self.older_data
     }
 
     /// Return the flags that the plan was made and checked with.
@@ -1110,7 +1121,8 @@ pub struct Replanned {
 
 /// Return the stateful migrations of `checked`, the plan of `new_manifests`
 /// against `baseline`: objects that hold data and leave the build for
-/// another, and replaces that delete data.
+/// another, replaces that delete data, and objects whose data goes back to
+/// an older version.
 fn migration_pairs(
     checked: &CheckedPlan,
     new_manifests: &[Value],
@@ -1137,8 +1149,9 @@ fn migration_pairs(
             .collect();
         pairs.retain(|pair| written.contains(&pair.target));
     }
-    pairs.extend(replaces_losing_data(
-        checked.plan.nodes().iter().map(|n| &n.action),
+    pairs.extend(with_older_data(
+        replaces_losing_data(checked.plan.nodes().iter().map(|n| &n.action)),
+        checked.older_data().iter().cloned(),
     ));
     pairs
 }
@@ -1557,6 +1570,7 @@ impl<'a> Planner<'a> {
             migrations: Migrations::default(),
             orphan_migrations: Vec::new(),
             adopts: None,
+            older_data: builds_going_back(new_manifests, &baseline.active_manifests),
         }
     }
 
@@ -1620,6 +1634,7 @@ impl<'a> Planner<'a> {
             orphan_manifests,
             orphan_migrations: decided.orphan_migrations,
             adopts: Some(decided.adopts),
+            older_data: decided.older_data,
             migrations: Migrations {
                 objects: decided.migrations.into_iter().collect(),
                 renamed: decided.renamed.into_iter().collect(),
@@ -1669,6 +1684,7 @@ impl<'a> Planner<'a> {
             mut migrations,
             orphan_migrations,
             adopts,
+            mut older_data,
         } = match (ledger, read) {
             (Some(ledger), Some((_, live))) => self.decided(new_manifests, ledger, live)?,
             _ => self.changes(new_manifests, baseline),
@@ -1813,7 +1829,8 @@ impl<'a> Planner<'a> {
 
         pkg_diff.replaces =
             super::document::Replaced::of_changes(plan.nodes().iter().map(|n| &n.action));
-        // A deploy with `--only` adopts only the objects it writes.
+        // A deploy with `--only` adopts only the objects it writes, and
+        // takes only their data back to an older version.
         let written: HashSet<ResourceId> = plan
             .nodes()
             .iter()
@@ -1824,6 +1841,7 @@ impl<'a> Planner<'a> {
                 ChangeAction::Skip(_) | ChangeAction::Orphan(_) => None,
             })
             .collect();
+        older_data.retain(|pair| written.contains(&pair.target));
         let adopts = adopts.map(|adopts| {
             adopts
                 .into_iter()
@@ -1866,6 +1884,7 @@ impl<'a> Planner<'a> {
             migrations,
             converts: ledger.is_some_and(Ledger::converts),
             adopts,
+            older_data,
         })
     }
 }

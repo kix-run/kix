@@ -1114,7 +1114,7 @@ fn first_failure(result: &DeployResult) -> Option<String> {
 fn gave_up_reason(attempts: u32, retries: u32, current: Option<&str>, cause: &str) -> String {
     let restore = match current {
         Some(current) => format!(
-            "Activation '{current}' remains the current deployment, and the operator will restore the cluster to match it. "
+            "Activation '{current}' remains the current deployment. If it was deployed with `--operator`, the operator will restore the cluster to match it, unless that would delete stored data or take data back to an older version. "
         ),
         None => String::new(),
     };
@@ -2685,7 +2685,7 @@ mod tests {
         let reason = status["failure"]["reason"].as_str().unwrap();
         assert!(
             reason.contains(
-                "Activation 'a-old' remains the current deployment, and the operator will restore the cluster to match it."
+                "Activation 'a-old' remains the current deployment. If it was deployed with `--operator`, the operator will restore the cluster to match it, unless that would delete stored data or take data back to an older version."
             ),
             "{reason}"
         );

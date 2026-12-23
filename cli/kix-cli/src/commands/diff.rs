@@ -13,7 +13,8 @@ use kix::cluster::binding::Connection;
 use kix::cluster::drift::{self, DriftReport, DriftVerdict};
 use kix::cluster::field_manager::FieldManager;
 use kix::cluster::migrate::{
-    DataHeld, Instances, MigrationPair, detect_migration_pairs, replaces_losing_data,
+    DataHeld, Instances, MigrationPair, builds_going_back, detect_migration_pairs,
+    replaces_losing_data, with_older_data,
 };
 use kix::cluster::owned_view::{self, Observed};
 use kix::cluster::revision::AppliedHashes;
@@ -364,7 +365,10 @@ fn diff_graphs(old: &StoreGraph, new: &StoreGraph, side: &OldSide, detail: Detai
         OldSide::Live(live) => live.replaces.clone(),
         OldSide::Build | OldSide::Manifests => Vec::new(),
     };
-    migration_pairs.extend(replaces_losing_data(&replaces));
+    migration_pairs.extend(with_older_data(
+        replaces_losing_data(&replaces),
+        builds_going_back(&new_manifests, &old_manifests),
+    ));
     // Against the cluster, or objects read from it and saved to a directory,
     // compare what a deploy sends, as `kix plan` does. A live object carries
     // no graph notes, so a comparison that kept them would find every object

@@ -71,6 +71,12 @@
 //! hash for it, so it is applied. [`decide`] lists it, so the plan shows
 //! the takeover and a deploy can refuse one its plan did not show.
 //!
+//! A live object whose `kix.run/data-version` is newer than the one the new
+//! build gives it is one the deploy takes back to an older version
+//! ([`migrate::goes_back`]). [`decide`] reads the live object, because a
+//! deploy that failed after it applied the newer version leaves a current
+//! record that names the older one.
+//!
 //! An import marker stands for an object Kix does not make, such as a CRD
 //! another tool installs. It is a node of the build's graph, and Kix writes
 //! nothing for it: [`decide`] leaves it unchanged without reading the
@@ -95,6 +101,7 @@ use crate::cluster::edges::{Edges, Prior};
 use crate::cluster::field_manager::FieldManager;
 use crate::cluster::fieldsv1;
 use crate::cluster::inventory::{self, Live, LiveObjects, ReadForbidden};
+use crate::cluster::migrate::{self, MigrationPair};
 use crate::cluster::migration_write;
 use crate::cluster::revision::{AppliedHashes, Need, RevisionObject};
 use crate::cluster::tenancy::{Problem, Tenancy};
@@ -198,6 +205,9 @@ pub(crate) struct Decided {
     pub orphan_migrations: Vec<ResourceId>,
     /// The objects of the new build the deploy takes over, sorted.
     pub adopts: Vec<Adopted>,
+    /// The objects of the new build whose data the deploy takes back to an
+    /// older version, in its order.
+    pub older_data: Vec<MigrationPair>,
 }
 
 /// A live object of the new build that this deploy takes over: a person or
@@ -653,6 +663,11 @@ pub(crate) fn decide(
             Live::Present(obj) if obj.metadata.deletion_timestamp.is_none() => {
                 out.adopts
                     .extend(Adopted::of(manifest, &id, obj, &ledger.tenancy));
+                let annotations = obj.metadata.annotations.as_ref();
+                out.older_data.extend(migrate::goes_back(
+                    manifest,
+                    annotations.and_then(|a| keys::get_meta(a, keys::DATA_VERSION)),
+                ));
                 if !lifecycle::is_record(manifest) && ledger.migrates(obj) {
                     out.migrations.push(id.clone());
                     if migration_write::renames(obj, &ledger.manager, &ledger.tenancy) {
