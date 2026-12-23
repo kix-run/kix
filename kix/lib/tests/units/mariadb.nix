@@ -956,6 +956,7 @@ in
       };
       serverRules = removeAttrs backup [
         "MariaDBBackupMissing"
+        "MariaDBNotReady"
       ];
       monthly = {
         backup.schedule = "0 0 1 * *";
@@ -963,7 +964,8 @@ in
     in
     (
       allSelect sel serverRules
-      && allSelect sel three
+      && allSelect sel (removeAttrs three [ "MariaDBNotReady" ])
+      && lib.hasInfix ''kind="MariaDB",namespace="data",name="mariadb"'' one.MariaDBNotReady.expr
       && one ? MariaDBDown
       && !(one ? MariaDBServerDown)
       && !(one ? MariaDBBackupMissing)

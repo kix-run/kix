@@ -1,0 +1,3 @@
+# 2026-12-23 · `cli/kix-operator` · When a run applies or fails several objects, the Events on the Activation record name only the first few.
+
+The Kubernetes recorder (`kube::runtime::events::Recorder`) counts an Event as a repeat of an earlier one when the type, reason, action, and record are the same. It ignores the note, and it keeps the note of the first Event. `node_event` in `src/k8s_events.rs` puts the object's name only in the note, so a run that fails ten objects can show one `NodeFailed` Event with a count of ten and one name. The same happens to `ResourceReady`, `Replaced`, `Rerun`, `NodeCancelled`, and `DriftDetected`. The operator's log names every object.

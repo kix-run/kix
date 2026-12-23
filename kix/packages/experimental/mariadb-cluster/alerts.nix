@@ -1,7 +1,8 @@
 # PrometheusRule alerts for the mariadb-cluster package. The server series come
 # from the exporter, one scrape per server, so `instance` is the server's pod.
 # The backup series come from kube-state-metrics, because neither the server nor
-# the operator reports when a backup completed.
+# the operator reports when a backup completed. So does the ready condition of
+# the MariaDB, which the operator reports only in the object's status.
 {
   config,
   scope,
@@ -67,6 +68,15 @@ kix.alerts {
       severity = "warning";
       summary = "The metrics exporter of a MariaDB instance does not answer.";
       description = "Prometheus has had no metrics about ${server} for 15 minutes, so the alerts about its servers and replication cannot fire. Check the pod of the Deployment ${name}-exporter in namespace ${ns}.";
+    };
+    MariaDBNotReady = {
+      # Filling a replica again and a rolling update both make the MariaDB not
+      # ready for a while.
+      expr = ''max by (namespace, name) (kix_custom_resource_ready{group="k8s.mariadb.com",kind="MariaDB",namespace="${ns}",name="${name}"}) == 0'';
+      "for" = "30m";
+      severity = "warning";
+      summary = "A MariaDB instance is not ready.";
+      description = "The operator has reported ${server} as not ready for 30 minutes. While it is not ready, the operator may not apply a changed root password or renew certificates before they expire. The reason and message of the condition Ready say what is wrong: ${status}. The reason ArchiveBinlogsError means that binary logs are no longer uploaded, so a restore cannot replay the latest writes.";
     };
     MariaDBConnectionsHigh = {
       expr = "max by (namespace, job, instance) (mysql_global_status_threads_connected{${sel}} / mysql_global_variables_max_connections{${sel}}) > 0.8";
