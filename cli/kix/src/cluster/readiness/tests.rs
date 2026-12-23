@@ -2079,6 +2079,48 @@ fn declared_failure_reason_must_match_when_declared() {
     );
 }
 
+// Strimzi writes several Warning conditions on one Kafka, each with a reason
+// of its own. A declared reason is found wherever its condition stands.
+#[test]
+fn declared_reason_is_found_behind_another_condition_of_its_type() {
+    let warning = r#"{"condition":{"reason":"KafkaStorage","status":"True","type":"Warning"}"#;
+    let ready = r#""condition":{"status":"True","type":"Ready"}"#;
+    let kafka = |rule: &str, reasons: &[&str]| {
+        let mut conditions: Vec<Value> = reasons
+            .iter()
+            .map(|r| json!({"type": "Warning", "status": "True", "reason": r, "message": r}))
+            .collect();
+        conditions.push(json!({"type": "Ready", "status": "True"}));
+        with_generation(
+            make_annotated_obj(
+                rule,
+                json!({"status": {"observedGeneration": 1, "conditions": conditions}}),
+            ),
+            1,
+        )
+    };
+
+    let failed = format!(r#"{{{ready},"failed":[{warning}}}]}}"#);
+    let behind = kafka(&failed, &["KafkaMetadataVersion", "KafkaStorage"]);
+    let failure = declared_failure(&behind, gk("Kafka"), None).expect("matches");
+    assert!(
+        failure
+            .message
+            .contains("Warning=True (KafkaStorage): KafkaStorage"),
+        "{}",
+        failure.message
+    );
+    let other = kafka(&failed, &["KafkaMetadataVersion"]);
+    assert!(declared_failure(&other, gk("Kafka"), None).is_none());
+
+    let pending = format!(r#"{{{ready},"pendingRestart":{warning}}}}}"#);
+    let behind = kafka(&pending, &["KafkaMetadataVersion", "KafkaStorage"]);
+    let report = declared_pending_restart(&behind, None).expect("matches");
+    assert!(report.contains("Warning=True (KafkaStorage)"), "{report}");
+    let other = kafka(&pending, &["KafkaMetadataVersion"]);
+    assert!(declared_pending_restart(&other, None).is_none());
+}
+
 // The path form compares the scalar at the path by its text. A plain entry
 // is a runtime outcome: the message names the field, quotes the declared
 // `message` pointers, and ends with the package's hint or a generic step. An
